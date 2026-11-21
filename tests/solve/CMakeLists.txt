@@ -313,3 +313,22 @@ if(_solve_backend)
     set_tests_properties(solve_cutgeom_nc_consume_outline PROPERTIES
         TIMEOUT 180 LABELS "cut;contract")
 endif()
+
+# Body PieceUnion acceptance through the public CLI and region consumer API.
+if(_solve_backend)
+    add_test(NAME solve_region_piece_union COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_region_piece_union.py
+        $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE} ${PROJECT_SOURCE_DIR})
+    set_tests_properties(solve_region_piece_union PROPERTIES
+        TIMEOUT 900 LABELS "cut;numerical;parts" SKIP_RETURN_CODE 77)
+
+    add_executable(chipcae_test_solve_cutgeom_nc_consume_region test_cutgeom_nc_consume_region.cpp)
+    target_link_libraries(chipcae_test_solve_cutgeom_nc_consume_region PRIVATE
+        chipcae_mesh_cut jsoncons)
+    chipcae_set_warnings(chipcae_test_solve_cutgeom_nc_consume_region)
+    add_test(NAME solve_cutgeom_nc_consume_region
+        COMMAND chipcae_test_solve_cutgeom_nc_consume_region
+        ${PROJECT_SOURCE_DIR}/tests/contract/fixtures/cutgeom-nc-1.0)
+    set_tests_properties(solve_cutgeom_nc_consume_region PROPERTIES
+        TIMEOUT 180 LABELS "cut;contract")
+endif()
