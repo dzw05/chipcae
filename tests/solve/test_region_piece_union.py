@@ -2,11 +2,17 @@
 
 Catches missing union coverage/early return, accidental cutting of other bodies,
 loss of physical cut volume, winding dependence and MPI partition dependence.
+
+The convex baseline is saved before the nonconvex checks, including summary bits,
+mesh digest, inputs and the existing event log. Use --convex-reference with that
+JSON after a production change to check the before/after convex contract.
 """
+import argparse
 import json
 import math
 import os
 from pathlib import Path
+import shutil
 import struct
 import subprocess
 import sys
@@ -24,6 +30,9 @@ L_SHAPE = [[.002, .002], [.018, .002], [.018, .0105],
            [.0105, .0105], [.0105, .018], [.002, .018]]
 OTHER = [[.0185, .0185], [.0195, .0185], [.0195, .0195], [.0185, .0195]]
 BOW_TIE = [[.002, .002], [.018, .018], [.018, .002], [.002, .018]]
+# The asymmetric crossing has nonzero signed area, so R4's degenerate-first
+# precedence cannot hide a missing I11 self-intersection diagnostic.
+ASYMMETRIC_BOW_TIE = [[.002, .002], [.018, .018], [.018, .002], [.002, .014]]
 
 
 def material(name, alpha):
@@ -65,6 +74,17 @@ def near(actual, expected, tolerance, context):
 
 def bits(value):
     return struct.pack('>d', float(value))
+
+
+def exact_convex(actual, reference):
+    assert actual['inputs'] == reference['inputs'], 'convex comparison inputs changed'
+    for name in ('T_max', 'warpage_pv'):
+        assert actual['summary_bits'][name] == reference['summary_bits'][name], (
+            'convex summary differs bitwise', name, actual['summary_bits'][name],
+            reference['summary_bits'][name])
+    assert actual['mesh_sha256'] == reference['mesh_sha256'], (
+        'convex mesh digest changed', actual['mesh_sha256'], reference['mesh_sha256'])
+    print('convex T_max/warpage_pv bits and mesh_sha256 unchanged', flush=True)
 
 
 def hex_volumes(group):
@@ -130,7 +150,16 @@ def read_output(out):
                   for mat, rows in cells.items()}
     print(json.dumps(dict(summary=summary, volumes=totals,
                           mesh=manifest.get('mesh', {})), sort_keys=True), flush=True)
-    return summary, totals, signatures
+    snapshot = dict(summary=summary,
+                    summary_bits={name: bits(summary[name]).hex()
+                                  for name in ('T_max', 'warpage_pv')},
+                    mesh_sha256=manifest.get('mesh', {}).get('mesh_sha256'),
+                    volumes=totals)
+    # Store the exact synthetic inputs so a changed mesh axis or solver setting
+    # cannot masquerade as a before/after comparison of the same case.
+    snapshot['inputs'] = {name: json.loads((out.parent / (name + '.json')).read_text())
+                          for name in ('case', 'stack', 'materials', 'profile')}
+    return summary, totals, signatures, snapshot
 
 
 class Acceptance:
@@ -191,12 +220,38 @@ class Acceptance:
 
 
 def main():
-    executable, mpiexec, source = sys.argv[1:]
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('executable')
+    parser.add_argument('mpiexec')
+    parser.add_argument('source', type=Path)
+    parser.add_argument('--baseline-output', type=Path,
+                        default=Path.cwd() / 'region-piece-union-convex.json')
+    parser.add_argument('--convex-reference', type=Path,
+                        help='saved pre-change convex JSON; never regenerated as an expectation')
+    args = parser.parse_args()
+    reference = None
+    if args.convex_reference is not None:
+        assert args.convex_reference.resolve() != args.baseline_output.resolve(), (
+            'baseline output must not overwrite the pre-change reference')
+        reference = json.loads(args.convex_reference.read_text())
     with tempfile.TemporaryDirectory(prefix='region-piece-union-') as tmp:
-        t = Acceptance(Path(tmp), executable, mpiexec)
+        t = Acceptance(Path(tmp), args.executable, args.mpiexec)
         # Baseline gate runs first. A failure here must never prompt a solve fix.
         convex = t.run('convex-baseline', SQUARE)
         near(convex[1][3], 1.28e-7, 1e-10, 'convex volume m^3')
+        args.baseline_output.parent.mkdir(parents=True, exist_ok=True)
+        args.baseline_output.write_text(json.dumps(convex[3], sort_keys=True, indent=2) + '\n')
+        # Preserve existing stage/timing evidence without adding a timer or
+        # deriving numeric expectations from timings. Some backends omit it.
+        events = Path(tmp) / 'convex-baseline/events.bin'
+        if events.is_file():
+            shutil.copyfile(events, args.baseline_output.with_suffix('.events.bin'))
+        print(f'convex baseline saved: {args.baseline_output}', flush=True)
+        if reference is not None:
+            exact_convex(convex[3], reference)
+        else:
+            print('未执行: pre/post-change convex comparison requires --convex-reference',
+                  flush=True)
         failures = []
 
         def attempt(name, function):
@@ -234,18 +289,26 @@ def main():
             print(name + ': other-body parent GIDs and all volume bits unchanged', flush=True)
 
         def fixture_mixed():
-            fixture = Path(source) / 'tests/contract/fixtures/cutgeom-nc-1.0/l_shape'
+            fixture = args.source / 'tests/contract/fixtures/cutgeom-nc-1.0/l_shape'
             ring = [[float(v) for v in p] for p in
                     json.loads((fixture / 'input.json').read_text())['outline']]
             expected = json.loads((fixture / 'expected.json').read_text())
             mixed(ring, float(expected['volume']), .001, 'fixture-L-mixed')
 
+        def convex_repeat():
+            repeat = t.run('convex-repeat', SQUARE)
+            near(repeat[1][3], 1.28e-7, 1e-10, 'repeated convex volume m^3')
+            exact_convex(repeat[3], convex[3])
+
+        attempt('convex bitwise repeat', convex_repeat)
         attempt('L MPI/winding/early-return', l_checks)
         attempt('mixed analytic L', lambda: mixed(L_SHAPE, 9.9875e-8, .0005, 'L-mixed'))
         attempt('mixed fixture L', fixture_mixed)
         # This literal brief fixture has zero signed area. Keep its requested
         # diagnostic visible: R4's degenerate-first rule needs an architect ruling.
         attempt('bow-tie diagnostic', lambda: t.run('bow-tie', BOW_TIE, negative=True))
+        attempt('nondegenerate self-intersection diagnostic', lambda: t.run(
+            'asymmetric-bow-tie', ASYMMETRIC_BOW_TIE, negative=True))
         assert not failures, '\n'.join(failures)
 
 
