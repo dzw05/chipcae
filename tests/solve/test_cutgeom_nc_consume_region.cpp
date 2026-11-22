@@ -1,6 +1,7 @@
 // Region consumer acceptance: catches dropped unions, incorrect body dispatch,
 // internal caps and per-piece rather than union volume accounting.
 #include "chipcae/mesh/background/tensor_grid.hpp"
+#include "chipcae/mesh/cut/detail/convex_pieces.hpp"
 #include "chipcae/mesh/cut/detail/outline_nonconvex.hpp"
 #include "chipcae/mesh/cut/region_cut.hpp"
 
@@ -399,18 +400,20 @@ CutGeometry geometry(Fixture& f, const HexMeshArrays& mesh) {
               g.planes.begin(), g.planes.end(), [&](const Plane& p) { return p.body == body; }),
           "union body must not leak into legacy planes");
     const auto& u = g.unions.front();
+    const auto decomposition = value(chipcae::mesh::cut::detail::convex_pieces(u.ring),
+                                     "contract 1.0.3 region decomposition");
     std::cout << f.input.at("case").as<std::string>() << " union.body=" << body
               << " piece_count=" << u.pieces.size()
-              << " expected=" << f.expected.at("piece_count").as<std::size_t>() << '\n';
-    check(u.pieces.size() == f.expected.at("piece_count").as<std::size_t>(),
-          "fixture union piece_count");
+              << " decomposition_count=" << decomposition.pieces.size() << '\n';
+    check(!u.pieces.empty() && u.pieces.size() == decomposition.pieces.size(),
+          "contract 1.0.3 region union follows convex_pieces");
     check(u.internal.size() == u.pieces.size(), "union internal outer shape");
     for (std::size_t k = 0; k < u.pieces.size(); ++k) {
         check(!u.pieces[k].empty() && u.internal[k].size() == u.pieces[k].size(),
               "nonempty piece and matching internal flags");
         for (std::size_t j = 0; j < u.pieces[k].size(); ++j) {
-            check(u.pieces[k][j].body == 0,
-                  "cutgeom-nc/1.0: piece plane body must be zero; actual=" +
+            check(u.pieces[k][j].body == u.body,
+                  "cutgeom-nc/1.0.3: piece plane body must equal union body; actual=" +
                       std::to_string(u.pieces[k][j].body) + " union.body=" + std::to_string(body));
             if (u.internal[k][j])
                 f.internal_caps.push_back({u.pieces[k][j], u.pieces[k]});
@@ -465,6 +468,7 @@ void invariants(const Fixture& f, const Output& out) {
     check(cut_cells.size() == c.cut_elem.size(), "cut cells must be unique");
     std::set<Local> void_cells(c.void_elem.begin(), c.void_elem.end());
     long double volume = 0;
+    long double embedded_area = 0;
     Real maximum_closure = 0;
     for (std::size_t e = 0; e < m.elem_gid.size(); ++e)
         if (!cut_cells.contains(static_cast<Local>(e)) &&
@@ -515,6 +519,7 @@ void invariants(const Fixture& f, const Output& out) {
                 }
                 check(best <= plane_tol, "embedded sample has no outward EB triangle plane");
                 ++embedded_samples;
+                embedded_area += weight;
                 if (!f.exterior(p, normal))
                     ++internal_samples;
             }
@@ -533,7 +538,18 @@ void invariants(const Fixture& f, const Output& out) {
     const auto expected_internal = f.expected.at("internal_side_minus1_faces").as<std::size_t>();
     check(internal_samples == expected_internal, "decomposition-only embedded samples");
     near(static_cast<Real>(volume), number(f.expected.at("volume")), 1e-12, "fixture volume");
-    std::cout << "volume=" << std::setprecision(17) << volume
+    near(static_cast<Real>(volume) / (f.hi[2] - f.lo[2]),
+         number(f.expected.at("area")),
+         1e-12,
+         "fixture cross-section area");
+    near(static_cast<Real>(embedded_area),
+         number(f.expected.at("embedded_area")),
+         1e-12,
+         "fixture embedded area");
+    std::cout << "volume=" << std::setprecision(17) << volume << " embedded area=" << embedded_area
+              << " embedded area relative error="
+              << std::abs(
+                     static_cast<Real>(embedded_area) / number(f.expected.at("embedded_area")) - 1)
               << " embedded samples=" << embedded_samples
               << " decomposition faces=" << internal_faces
               << " max closure relative=" << maximum_closure << " volume relative error="

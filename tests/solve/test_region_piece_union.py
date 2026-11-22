@@ -30,8 +30,8 @@ L_SHAPE = [[.002, .002], [.018, .002], [.018, .0105],
            [.0105, .0105], [.0105, .018], [.002, .018]]
 OTHER = [[.0185, .0185], [.0195, .0185], [.0195, .0195], [.0185, .0195]]
 BOW_TIE = [[.002, .002], [.018, .018], [.018, .002], [.002, .018]]
-# The asymmetric crossing has nonzero signed area, so R4's degenerate-first
-# precedence cannot hide a missing I11 self-intersection diagnostic.
+# Also cover a crossing with nonzero signed area. Revision R4 requires the
+# self-intersection diagnostic for both this ring and the equal-lobed bow tie.
 ASYMMETRIC_BOW_TIE = [[.002, .002], [.018, .018], [.018, .002], [.002, .014]]
 
 
@@ -184,7 +184,7 @@ class Acceptance:
                        material('other_material', 3e-5)])))
 
     def run(self, name, ring, ranks=1, other=False, thickness=.0005, negative=False,
-            target_box=None):
+            target_box=None, material_layer=False):
         regions = [region('lid', ring, 'lid_material')]
         if target_box is not None:
             regions[0]['footprint']['box'] = target_box
@@ -194,6 +194,8 @@ class Acceptance:
                      outline=dict(box=[0, 0, .02, .02]), symmetry='none', package_type='FCBGA',
                      layers=[layer('base', .001, 'solid', minimum=2),
                              layer('lidl', thickness, regions=regions)])
+        if material_layer:
+            stack['layers'][1]['material'] = 'solid'
         for key, data in [('stack', stack), ('case', self.case),
                           ('profile', dict(schema='chipcae.run_profile/1.0', ranks=ranks,
                                            backend='cpu', gpus=0))]:
@@ -209,6 +211,11 @@ class Acceptance:
         tail = '\n'.join(result.stderr.splitlines()[-20:])
         print(f'{name}: exit={result.returncode}\n{tail}', flush=True)
         assert 'pending cut cell without cut planes' not in result.stderr, (name, tail)
+        if material_layer:
+            assert result.returncode == 13, (name, result.returncode, tail)
+            assert not list(out.rglob('manifest.json')), name
+            assert 'internal material cuts are not supported' in result.stderr, (name, tail)
+            return None
         if negative:
             assert result.returncode == 13, (name, result.returncode, tail)
             assert not list(out.rglob('manifest.json')), name
@@ -236,7 +243,8 @@ def main():
         reference = json.loads(args.convex_reference.read_text())
     with tempfile.TemporaryDirectory(prefix='region-piece-union-') as tmp:
         t = Acceptance(Path(tmp), args.executable, args.mpiexec)
-        # Baseline gate runs first. A failure here must never prompt a solve fix.
+        # Baseline gate runs first; only revision R1's void-layer loader fix is
+        # permitted before recording the pre-coverage/early-return baseline.
         convex = t.run('convex-baseline', SQUARE)
         near(convex[1][3], 1.28e-7, 1e-10, 'convex volume m^3')
         args.baseline_output.parent.mkdir(parents=True, exist_ok=True)
@@ -304,8 +312,9 @@ def main():
         attempt('L MPI/winding/early-return', l_checks)
         attempt('mixed analytic L', lambda: mixed(L_SHAPE, 9.9875e-8, .0005, 'L-mixed'))
         attempt('mixed fixture L', fixture_mixed)
-        # This literal brief fixture has zero signed area. Keep its requested
-        # diagnostic visible: R4's degenerate-first rule needs an architect ruling.
+        attempt('material-layer polygon remains unsupported', lambda: t.run(
+            'material-layer', SQUARE, material_layer=True))
+        # Revision R4 keeps the exact I11 diagnostic even for zero signed area.
         attempt('bow-tie diagnostic', lambda: t.run('bow-tie', BOW_TIE, negative=True))
         attempt('nondegenerate self-intersection diagnostic', lambda: t.run(
             'asymmetric-bow-tie', ASYMMETRIC_BOW_TIE, negative=True))
