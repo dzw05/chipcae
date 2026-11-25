@@ -1,0 +1,350 @@
+"""Public CLI acceptance for body PieceUnions; all geometry is synthetic.
+
+Catches missing union coverage/early return, accidental cutting of other bodies,
+loss of physical cut volume, winding dependence and MPI partition dependence.
+
+FEM checks temperature and warpage; thermal-only FVM reads exported cell volumes.
+Baselines retain exact inputs and summary bits for convex, no-region and
+outline-only cases. Use --convex-reference and --comparison-base to compare
+against a saved run on the same main base (convex requires main plus R1).
+"""
+import argparse
+import copy
+import json
+import math
+import os
+from pathlib import Path
+import shlex
+import struct
+import subprocess
+import sys
+import tempfile
+
+try:
+    import h5py
+    import numpy as np
+except ImportError as error:
+    print(f'未执行: numpy/h5py unavailable: {error}', file=sys.stderr)
+    sys.exit(77)
+
+SQUARE = [[.002, .002], [.018, .002], [.018, .018], [.002, .018]]
+L_SHAPE = [[.002, .002], [.018, .002], [.018, .0105],
+           [.0105, .0105], [.0105, .018], [.002, .018]]
+OTHER = [[.0185, .0185], [.0195, .0185], [.0195, .0195], [.0185, .0195]]
+BOW_TIE = [[.002, .002], [.018, .018], [.018, .002], [.002, .018]]
+# Also cover a crossing with nonzero signed area. Revision R4 requires the
+# self-intersection diagnostic for both this ring and the equal-lobed bow tie.
+ASYMMETRIC_BOW_TIE = [[.002, .002], [.018, .018], [.018, .002], [.002, .014]]
+
+
+def material(name, alpha):
+    def table(columns):
+        return dict(temperatures=[300], columns={k: [v] for k, v in columns.items()},
+                    interpolation='constant', extrapolation='clamp')
+    return dict(id=name, schema_version='1', unit_system='SI', model='thermo_elastic',
+                density=2000, conductivity=2,
+                elastic=dict(symmetry='isotropic', table=table(dict(E=25e9, nu=.3))),
+                thermal_expansion=dict(symmetry='isotropic', cte_type='tangent',
+                                       stress_free_temperature=300,
+                                       table=table(dict(alpha=alpha))),
+                provenance=dict(source_type='illustrative', confidence='illustrative'))
+
+
+def layer(name, thickness, mat=None, regions=None, minimum=1):
+    result = dict(name=name, kind='Explicit', thickness=thickness,
+                  n_elem_min=minimum, grading=1)
+    if mat is not None:
+        result['material'] = mat
+    if regions is not None:
+        result['regions'] = regions
+    return result
+
+
+def region(name, ring, mat):
+    return dict(name=name, body=name, material=mat,
+                footprint=dict(box=[min(p[0] for p in ring), min(p[1] for p in ring),
+                                    max(p[0] for p in ring), max(p[1] for p in ring)],
+                               polygon=ring))
+
+
+def near(actual, expected, tolerance, context):
+    error = abs(actual - expected) / abs(expected)
+    assert math.isfinite(actual) and error <= tolerance, (
+        context, actual, expected, error, tolerance)
+    print(f'{context}: actual={actual:.17g} relative_error={error:.17g}', flush=True)
+
+
+def bits(value):
+    return struct.pack('>d', float(value))
+
+
+def exact_convex(actual, reference):
+    assert actual['inputs'] == reference['inputs'], 'convex comparison inputs changed'
+    for name in ('T_max', 'warpage_pv'):
+        assert actual['summary_bits'][name] == reference['summary_bits'][name], (
+            'convex summary differs bitwise', name, actual['summary_bits'][name],
+            reference['summary_bits'][name])
+    assert actual['mesh_sha256'] == reference['mesh_sha256'], (
+        'convex mesh digest changed', actual['mesh_sha256'], reference['mesh_sha256'])
+    print('convex T_max/warpage_pv bits and mesh_sha256 unchanged', flush=True)
+
+
+def read_output(out, family, require_cut=True):
+    manifest = json.loads((out / 'manifest.json').read_text())
+    summary = {entry['name']: entry['value'] for entry in manifest['summary']}
+    names = ('T_max', 'warpage_pv') if family == 'fem' else ('T_max',)
+    for name in names:
+        assert math.isfinite(summary[name]), (name, summary)
+    if family == 'fem':
+        assert summary['warpage_pv'] > 0, summary
+    # Material IDs follow stack registration: solid=1, void=2,
+    # lid_material=3, other_material=4. Distinct materials identify bodies.
+    cells = {3: {}, 4: {}}
+    with h5py.File(out / 'out/step-0.vtkhdf') as file:
+        vtk = file['VTKHDF']
+        if require_cut:
+            assert 'cut' in vtk, 'body-only union must export VTKHDF/cut'
+            assert sum(vtk['cut/NumberOfCells'][:]) > 0, 'body-only path returned early'
+        if family == 'fvm':
+            for block in ('hex', 'cut'):
+                if block not in vtk:
+                    assert block == 'cut' and not require_cut, block
+                    continue
+                group = vtk[block]
+                ncell = int(sum(group['NumberOfCells'][:]))
+                data = group['CellData']
+                assert 'volume' in data, (block, 'FVM must export CellData/volume')
+                volumes = data['volume'][:]
+                assert len(volumes) == ncell, (block, len(volumes), ncell)
+                assert np.all(np.isfinite(volumes)) and np.all(volumes > 0), (block, volumes)
+                # Counts describe concatenated MPI partitions. Metadata and physical
+                # volumes have one row per exported cell; never infer polyhedron
+                # volumes from an eight-node or coordinate-bounding-box formula.
+                for key in ('layer_id', 'material_id', 'elem_gid'):
+                    assert len(data[key]) == ncell, (block, key)
+                for lid, mat, gid, volume in zip(data['layer_id'][:], data['material_id'][:],
+                                                data['elem_gid'][:], volumes):
+                    if int(lid) == 2:
+                        assert int(mat) in cells, ('unexpected lidl body material', mat)
+                        # Keep all pieces for a parent GID. Sorted bit lists ignore
+                        # only output order; summing would hide body-dispatch errors.
+                        cells[int(mat)].setdefault(int(gid), []).append(float(volume))
+    totals = {mat: math.fsum(v for pieces in rows.values() for v in pieces)
+              for mat, rows in cells.items()}
+    signatures = {mat: {gid: sorted(bits(v) for v in pieces) for gid, pieces in rows.items()}
+                  for mat, rows in cells.items()}
+    print(json.dumps(dict(family=family, summary=summary, volumes=totals,
+                          mesh=manifest.get('mesh', {})), sort_keys=True), flush=True)
+    snapshot = dict(family=family, summary=summary,
+                    summary_bits={name: bits(summary[name]).hex() for name in names},
+                    mesh_sha256=manifest.get('mesh', {}).get('mesh_sha256'), volumes=totals)
+    snapshot['inputs'] = {name: json.loads((out.parent / (name + '.json')).read_text())
+                          for name in ('case', 'stack', 'materials', 'profile')}
+    return summary, totals, signatures, snapshot
+
+
+class Acceptance:
+    def __init__(self, root, executable, mpiexec):
+        self.root, self.executable, self.mpiexec = root, executable, mpiexec
+        self.results = {'fem': {}, 'fvm': {}}
+        self.case = dict(
+            schema='chipcae.case/1.0', stack=dict(ref='stack.json'),
+            materials=dict(ref='materials.json'),
+            mesh=dict(type='aligned_cartesian_cut', nx=8, ny=8, levels=1,
+                      min_elems_per_layer=1, max_ratio=10),
+            physics=[dict(id='thermal', solver='fem.conduction', mode='steady'),
+                     dict(id='mech', solver='fem.solid', temp_from='thermal', T_ref=300)],
+            loads=[dict(type='fixed_temperature', target='face:zmin', T=300),
+                   dict(type='convection', target='layer:lidl', h=1000, T_inf=350)],
+            constraints=dict(rigid='3-2-1'),
+            solver=dict(linear=dict(preconditioner='direct', rtol=1e-12)),
+            output=dict(format='vtkhdf', fields=['T', 'U', 'layer_id', 'material_id',
+                                               'cell_kind', 'elem_gid']))
+        self.materials = dict(
+            schema='chipcae.material_library/1',
+            materials=[material('solid', 1e-5), material('lid_material', 2e-5),
+                       material('other_material', 3e-5)])
+
+    def run(self, name, ring, ranks=1, other=False, thickness=.0005, negative=False,
+            target_box=None, material_layer=False, family='fem', outline_only=False):
+        assert family in ('fem', 'fvm'), family
+        folder = self.root / name
+        folder.mkdir()
+        case = copy.deepcopy(self.case)
+        if family == 'fvm':
+            case['physics'] = [dict(id='thermal', solver='fvm.conduction', mode='steady')]
+            case['solver']['linear']['preconditioner'] = 'jacobi'
+            case['output']['fields'] = ['T', 'layer_id', 'material_id', 'cell_kind',
+                                         'elem_gid', 'volume']
+        regions = [] if ring is None else [region('lid', ring, 'lid_material')]
+        if target_box is not None:
+            regions[0]['footprint']['box'] = target_box
+        if other:
+            regions.append(region('other', OTHER, 'other_material'))
+        stack = dict(id='synthetic-region-piece-union', unit='m',
+                     outline=dict(box=[0, 0, .02, .02]), symmetry='none', package_type='FCBGA',
+                     layers=[layer('base', .001, 'solid', minimum=2),
+                             layer('lidl', thickness, regions=regions or None)])
+        if material_layer:
+            stack['layers'][1]['material'] = 'solid'
+        elif ring is None:
+            stack['layers'][1]['material'] = 'lid_material'
+        if outline_only:
+            assert ring is None
+            stack['outline']['polygon'] = SQUARE
+        for key, data in [('stack', stack), ('case', case), ('materials', self.materials),
+                          ('profile', dict(schema='chipcae.run_profile/1.0', ranks=ranks,
+                                           backend='cpu', gpus=0))]:
+            (folder / (key + '.json')).write_text(json.dumps(data))
+        out = folder / 'out'
+        command = [self.executable, '--case', str(folder / 'case.json'),
+                   '--profile', str(folder / 'profile.json'), '--out', str(out)]
+        if ranks > 1:
+            command = [self.mpiexec, '-np', str(ranks), *command]
+        env = dict(os.environ, OMPI_ALLOW_RUN_AS_ROOT='1', OMPI_ALLOW_RUN_AS_ROOT_CONFIRM='1',
+                   OMP_NUM_THREADS='2', OPENBLAS_NUM_THREADS='1', OMP_PROC_BIND='false')
+        print('COMMAND ' + shlex.join(command), flush=True)
+        result = subprocess.run(command, capture_output=True, text=True, timeout=240, env=env)
+        tail = '\n'.join(result.stderr.splitlines()[-20:])
+        print(f'{name}: exit={result.returncode}\n{tail}', flush=True)
+        assert 'pending cut cell without cut planes' not in result.stderr, (name, tail)
+        if material_layer:
+            assert result.returncode == 13, (name, result.returncode, tail)
+            assert not list(out.rglob('manifest.json')), name
+            assert 'internal material cuts are not supported' in result.stderr, (name, tail)
+            return None
+        if negative:
+            assert result.returncode == 13, (name, result.returncode, tail)
+            assert not list(out.rglob('manifest.json')), name
+            assert 'lid: self-intersecting polygon' in result.stderr, (name, tail)
+            assert 'outline.unsupported' not in result.stderr, (name, tail)
+            return None
+        assert result.returncode == 0, (name, result.returncode, tail)
+        output = read_output(out, family, require_cut=ring is not None or outline_only)
+        self.results[family][name] = output[3]
+        return output
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('executable')
+    parser.add_argument('mpiexec')
+    parser.add_argument('source', type=Path)
+    parser.add_argument('--baseline-output', type=Path,
+                        default=Path.cwd() / 'region-piece-union-baselines.json')
+    parser.add_argument('--convex-reference', type=Path,
+                        help='saved FEM baselines; never regenerated as expectations')
+    parser.add_argument('--comparison-base', help='common main SHA for pre/post-change comparison')
+    args = parser.parse_args()
+    if args.comparison_base is None:
+        try:
+            base = subprocess.run(['git', '-C', str(args.source), 'merge-base', 'HEAD', 'origin/main'],
+                                  capture_output=True, text=True, timeout=10, check=False)
+            if base.returncode == 0:
+                args.comparison_base = base.stdout.strip()
+        except OSError:
+            pass  # Exported source trees can supply --comparison-base explicitly.
+    reference = None
+    if args.convex_reference is not None:
+        assert args.convex_reference.resolve() != args.baseline_output.resolve(), (
+            'baseline output must not overwrite the pre-change reference')
+        reference = json.loads(args.convex_reference.read_text())
+        assert args.comparison_base and reference['base'] == args.comparison_base, (
+            'pre/post-change runs must declare the same main base')
+    args.baseline_output.parent.mkdir(parents=True, exist_ok=True)
+    baselines = dict(base=args.comparison_base, cases={})
+    failures = []
+
+    def attempt(name, function):
+        try:
+            function()
+            print(f'PASS {name}', flush=True)
+        except (AssertionError, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
+            failures.append(f'{name}: {error}')
+            print(f'FAIL {name}: {error}', flush=True)
+
+    with tempfile.TemporaryDirectory(prefix='region-piece-union-') as tmp:
+        t = Acceptance(Path(tmp), args.executable, args.mpiexec)
+
+        def baseline(name, ring, outline_only=False):
+            actual = t.run(name + '-baseline-fem', ring, outline_only=outline_only)
+            baselines['cases'][name] = actual[3]
+            # Save successful cases immediately, even when another case fails.
+            args.baseline_output.parent.mkdir(parents=True, exist_ok=True)
+            args.baseline_output.write_text(json.dumps(baselines, sort_keys=True, indent=2) + '\n')
+            events = Path(tmp) / (name + '-baseline-fem') / 'out/events.bin'
+            if events.is_file():
+                args.baseline_output.with_name(name + '.events.bin').write_bytes(events.read_bytes())
+            repeat = t.run(name + '-repeat-fem', ring, outline_only=outline_only)
+            exact_convex(repeat[3], actual[3])
+            if reference is not None:
+                exact_convex(actual[3], reference['cases'][name])
+            else:
+                print(f'未执行: {name} pre/post comparison requires --convex-reference', flush=True)
+
+        # Keep independent gates so an unimplemented void-region loader cannot
+        # hide the L-positive or self-intersection diagnostic acceptance failures.
+        attempt('no-region FEM bitwise baseline', lambda: baseline('no-region', None))
+        attempt('outline-only FEM bitwise baseline', lambda: baseline('outline-only', None, True))
+        attempt('convex FEM bitwise baseline (main plus R1)', lambda: baseline('convex', SQUARE))
+
+        def convex_volume():
+            convex = t.run('convex-fvm', SQUARE, family='fvm')
+            near(convex[1][3], 1.28e-7, 1e-10, 'convex FVM volume m^3')
+        attempt('convex FVM volume', convex_volume)
+
+        def l_fem():
+            one = t.run('L-fem-np1', L_SHAPE)
+            two = t.run('L-fem-np2', L_SHAPE, ranks=2)
+            for key in ('T_max', 'warpage_pv'):
+                near(two[0][key], one[0][key], 1e-9, 'FEM MPI ' + key)
+
+        def l_fvm():
+            one = t.run('L-fvm-np1', L_SHAPE, family='fvm')
+            near(one[1][3], 9.9875e-8, 1e-10, 'L FVM volume m^3')
+            two = t.run('L-fvm-np2', L_SHAPE, ranks=2, family='fvm')
+            near(two[1][3], one[1][3], 1e-9, 'FVM MPI region volume')
+            reverse = t.run('L-fvm-reverse', list(reversed(L_SHAPE)), family='fvm')
+            near(reverse[1][3], one[1][3], 1e-12, 'FVM reversed winding volume')
+
+        def mixed(ring, volume, thickness, name):
+            # Identical footprint boxes preserve axes/GIDs in the convex control.
+            common_box = region('lid', ring, 'lid_material')['footprint']['box']
+            actual = t.run(name, ring, other=True, thickness=thickness,
+                           target_box=common_box, family='fvm')
+            control = t.run(name + '-convex', SQUARE, other=True, thickness=thickness,
+                            target_box=common_box, family='fvm')
+            near(actual[1][3], volume, 1e-12, name + ' target volume')
+            for label, output in [('actual', actual), ('convex control', control)]:
+                near(output[1][4], 1e-6 * thickness, 1e-10, name + ' other volume ' + label)
+            assert actual[2][4] and actual[2][4] == control[2][4], (
+                name, 'other-body parent GIDs and per-piece volume bits changed',
+                actual[2][4], control[2][4])
+            print(name + ': other-body parent GIDs and all volume bits unchanged', flush=True)
+
+        def fixture_mixed():
+            fixture = args.source / 'tests/contract/fixtures/cutgeom-nc-1.0/l_shape'
+            ring = [[float(v) for v in p] for p in
+                    json.loads((fixture / 'input.json').read_text())['outline']]
+            expected = json.loads((fixture / 'expected.json').read_text())
+            mixed(ring, float(expected['volume']), .001, 'fixture-L-mixed')
+
+        attempt('L FEM MPI/temperature/warpage', l_fem)
+        attempt('L FVM MPI/winding/early-return/volume', l_fvm)
+        attempt('mixed analytic L', lambda: mixed(L_SHAPE, 9.9875e-8, .0005, 'L-mixed'))
+        attempt('mixed fixture L', fixture_mixed)
+        attempt('material-layer polygon remains unsupported', lambda: t.run(
+            'material-layer', SQUARE, material_layer=True))
+        attempt('bow-tie diagnostic', lambda: t.run('bow-tie', BOW_TIE, negative=True))
+        attempt('nondegenerate self-intersection diagnostic', lambda: t.run(
+            'asymmetric-bow-tie', ASYMMETRIC_BOW_TIE, negative=True))
+        # FEM summary and FVM volume snapshots remain separate, including the
+        # measured L temperatures, without making cross-family accuracy a gate.
+        for family, snapshots in t.results.items():
+            args.baseline_output.with_name('region-piece-union-' + family + '.json').write_text(
+                json.dumps(snapshots, sort_keys=True, indent=2) + '\n')
+    assert not failures, '\n'.join(failures)
+
+
+if __name__ == '__main__':
+    main()
