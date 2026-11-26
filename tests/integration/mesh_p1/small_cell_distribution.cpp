@@ -1360,6 +1360,24 @@ int main(int argc, char** argv) {
     run("rank-one", [] { ranks(1, false); });
     run("rank-one-inplane", rank_one_inplane);
     run("phi-bits-and-layer-lookup", phi_bits_and_layer_lookup);
+    run("phi-with-retained-void", [] {
+        // A retained void has a synthetic attribute named "void", without a stack-layer
+        // entry. Only the thin solid CV and its whole-cell root participate in phi.
+        auto m = grid(3, 1, 1);
+        m.attribute[1] = 1;
+        m.attr_table.entries.push_back({"void", "", 0, 0});
+        m.attribute[2] = 5;
+        m.copper_layer_of_layer = {0, -1};
+        m.copper_phi.assign(3, .5);
+        CutLayerArrays c;
+        append(m, c, 0, {slab(.1, 1)});
+        c.void_elem = {2};
+        c.void_attribute = 5;
+        const auto d = distribution(m, c);
+        check(d.bad == 1 && d.groups == 1 && d.no_target == 0 && d.groups_phi_mixed == 0,
+              "retained void does not require copper metadata or join a group");
+        compare_reference(m, c);
+    });
     run("rank-two", cross_layer_direct);
     run("rank-three", [] { ranks(2, false); });
     run("rank-four", [] { ranks(2, true); });
