@@ -191,6 +191,9 @@ if __name__ == '__main__':
         profile = json.loads(a.profile.read_text())
         a.windows = profile.get('x-mock-windows', a.windows)
         a.delay = profile.get('x-mock-delay', a.delay)
+        if profile.get('x-mock-stderr'):
+            sys.stderr.write(profile['x-mock-stderr'])
+            sys.stderr.flush()
         if profile.get('x-mock-exit'): sys.exit(profile['x-mock-exit'])
         if profile.get('x-mock-missing-exit'): sys.exit(0)
     run(output,a.windows,a.delay)

@@ -131,6 +131,10 @@ LocalJobService::~LocalJobService() {
         }
     }
 }
+// Test-first stub: stderr capture is intentionally not implemented yet.
+QString LocalJobService::lastStderrLine(const std::string&) const {
+    return {};
+}
 LocalJobService::Run& LocalJobService::run(const std::string& id) {
     auto it = runs_.find(id);
     if (it == runs_.end())

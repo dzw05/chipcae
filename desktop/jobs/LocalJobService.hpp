@@ -16,6 +16,7 @@ public:
                      const QString& casePath,
                      const QString& jsonProfilePath);
     jobs::Job Get(const jobs::JobRef& request) const;
+    QString lastStderrLine(const std::string& runId) const;
     jobs::ListJobsResponse List(const jobs::ListJobsRequest& request) const;
     jobs::ControlReply Control(const jobs::ControlRequest& request);
     jobs::Job Cancel(const jobs::CancelRequest& request);
