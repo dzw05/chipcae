@@ -871,8 +871,6 @@ void test_rap_spd() {
 void test_galerkin() {
     Fixture f(small);
     check_transfer(f);
-    auto h = hierarchy(f);
-    (void)h;
     Matrix rap, difference;
     check(MatPtAP(f.high.A, f.P, MAT_INITIAL_MATRIX, PETSC_DEFAULT, rap.out()), "Q2/Q1 Galerkin");
     check(MatDuplicate(f.low.A, MAT_COPY_VALUES, difference.out()), "Galerkin difference");
@@ -882,8 +880,15 @@ void test_galerkin() {
     check(MatNorm(f.low.A, NORM_FROBENIUS, &norm), "Galerkin reference norm");
     // Literal brief requirement. Raw geometric P and independent DIAG_ONE
     // elimination need a constraint-policy ruling; do not silently weaken this.
+    std::cerr << "Galerkin fixture: relative Frobenius difference = " << std::setprecision(17)
+              << error / norm << '\n';
     require(error / norm <= 1e-12,
             "eliminated Galerkin vs rediscretized Q1 relative Frobenius <= 1e-12");
+    // This identity depends only on the independently assembled fixture and
+    // geometric transfer. Check it before calling the aggregation component so
+    // a missing hierarchy cannot mask an incompatible constraint definition.
+    auto h = hierarchy(f);
+    (void)h;
 }
 
 Vector duplicate(Vec source) {
@@ -938,6 +943,15 @@ Vector reference_lu(Fixture& f) {
     check(KSPGetConvergedReason(lu, &reason), "reference LU reason");
     require(reason > 0, "reference LU has no zero pivot", 3);
     require(relative_difference(x, f.high.exact) <= 1e-6, "reference LU R1 <= 1e-6");
+    Mat factor = nullptr;
+    check(PCFactorGetMatrix(pc, &factor), "reference LU factor matrix");
+    MatInfo info{};
+    check(MatGetInfo(factor, MAT_LOCAL, &info), "reference LU factor statistics");
+    const char* factor_type = nullptr;
+    check(MatGetType(factor, &factor_type), "reference LU factor type");
+    std::cerr << "Native PETSc reference factor: type = " << factor_type
+              << ", nnz = " << std::setprecision(17) << info.nz_used
+              << ", MatGetInfo.memory = " << info.memory << '\n';
     return x;
 }
 
