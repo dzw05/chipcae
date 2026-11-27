@@ -1,0 +1,424 @@
+#ifndef CHIPCAE_OPENING_STACK_VALIDATION
+#error "Opening acceptance must link chipcae_stack and validate CLI products"
+#endif
+
+#include "chipcae/geometry/ecad/ipc2581.hpp"
+#include "chipcae/schema/stack.hpp"
+#include "stack_writer.hpp"
+
+#include <algorithm>
+#include <clipper2/clipper.h>
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iomanip>
+#include <iostream>
+#include <jsoncons/json.hpp>
+#include <numbers>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <tuple>
+#include <vector>
+
+namespace {
+namespace fs = std::filesystem;
+namespace clip = Clipper2Lib;
+namespace ecad = chipcae::geometry::ecad;
+namespace mesh = chipcae::mesh;
+using J = jsoncons::json;
+const fs::path source{CHIPCAE_SOURCE_DIR};
+const auto schema = source / "schema/stack-0.2.schema.json";
+constexpr double tolerance = 3e-4;
+
+void require(bool ok, const std::string& message) {
+    if (!ok)
+        throw std::runtime_error(message);
+}
+std::string bytes(const fs::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    require(bool(in), "cannot read " + file.string());
+    return {(std::istreambuf_iterator<char>(in)), {}};
+}
+J json(const fs::path& file) {
+    return J::parse(bytes(file));
+}
+const J& named(const J& layers, const std::string& name) {
+    for (const auto& layer : layers.array_range())
+        if (layer.at("name").as<std::string>() == name)
+            return layer;
+    throw std::runtime_error("missing JSON layer " + name);
+}
+const mesh::PolysetLayer& named(const mesh::Polyset& ps, const std::string& name) {
+    for (const auto& layer : ps.layers)
+        if (layer.name == name)
+            return layer;
+    throw std::runtime_error("missing polyset layer " + name + "; Circle opening was not exported");
+}
+clip::Paths64 paths(const mesh::PolysetLayer& layer) {
+    clip::Paths64 result;
+    require(!layer.ring_offsets.empty() && layer.ring_offsets.front() == 0,
+            "polyset offsets must start at zero");
+    require(layer.coordinates.size() % 2 == 0, "odd coordinate count");
+    require(layer.ring_offsets.back() == static_cast<std::int64_t>(layer.coordinates.size() / 2),
+            "polyset final offset");
+    for (std::size_t i = 1; i < layer.ring_offsets.size(); ++i) {
+        const auto first = layer.ring_offsets[i - 1], last = layer.ring_offsets[i];
+        require(first >= 0 && last >= first &&
+                    last <= static_cast<std::int64_t>(layer.coordinates.size() / 2),
+                "invalid ring offsets");
+        clip::Path64 ring;
+        for (auto k = first; k < last; ++k) {
+            const auto offset = static_cast<std::size_t>(k) * 2;
+            ring.emplace_back(layer.coordinates[offset], layer.coordinates[offset + 1]);
+        }
+        require(ring.size() >= 3, "degenerate opening ring");
+        result.push_back(std::move(ring));
+    }
+    return result;
+}
+std::int64_t signed_area2(const clip::Paths64& polygons) {
+    std::int64_t area = 0;
+    for (const auto& ring : polygons) {
+        if (ring.empty())
+            continue;
+        auto previous = ring.back();
+        for (const auto& p : ring) {
+            // These synthetic 10 mm boards fit int64 even on a 0.1 nm grid.
+            require(std::abs(p.x) <= 100000000 && std::abs(p.y) <= 100000000,
+                    "synthetic geometry exceeds exact area accumulator bounds");
+            area += previous.x * p.y - previous.y * p.x;
+            previous = p;
+        }
+    }
+    return area;
+}
+std::int64_t area2(const clip::Paths64& paths) {
+    return std::abs(signed_area2(paths));
+}
+clip::Paths64 profile(double dbu) {
+    const auto edge = std::llround(.010 / dbu);
+    const auto zero = 0LL;
+    require(std::abs(edge * dbu - .010) <= 1e-12, "profile edge must lie on dbu grid");
+    return {{{zero, zero}, {edge, zero}, {edge, edge}, {zero, edge}}};
+}
+mesh::Polyset polyset(const fs::path& dir) {
+    auto ps = mesh::read_polyset(dir / "board.polyset");
+    require(bool(ps), ps ? "" : "read_polyset: " + ps.error().reason);
+    require(std::isfinite(ps.value().dbu_m) && ps.value().dbu_m > 0, "invalid polyset dbu");
+    return std::move(ps.value());
+}
+void successful(const fs::path& dir) {
+    const auto exit = bytes(dir / "exit.txt");
+    require(exit == "0", "CLI exit=" + exit + ": " + bytes(dir / "stderr.txt"));
+}
+double lens(double radius, double distance) {
+    if (distance >= 2 * radius)
+        return 0;
+    if (distance <= 0)
+        return std::numbers::pi * radius * radius;
+    return 2 * radius * radius * std::acos(distance / (2 * radius)) -
+           .5 * distance * std::sqrt(4 * radius * radius - distance * distance);
+}
+double reference_area(const J& test) {
+    const auto& circles = test.at("circles");
+    require(!circles.empty(), "geometry case requires independent source circles");
+    const auto mode = test.at("mode").as<std::string>();
+    double area = 0;
+    for (const auto& circle : circles.array_range()) {
+        const auto radius = circle.at(2).as<double>() * 1e-3; // source mm -> m
+        area += std::numbers::pi * radius * radius;
+    }
+    // Synthetic scans and the four-circle hole have no positive-area triple overlaps.
+    for (std::size_t i = 0; i < circles.size(); ++i)
+        for (std::size_t k = i + 1; k < circles.size(); ++k) {
+            const double radius = circles.at(i).at(2).as<double>() * 1e-3;
+            const double dx = circles.at(i).at(0).as<double>() - circles.at(k).at(0).as<double>();
+            const double dy = circles.at(i).at(1).as<double>() - circles.at(k).at(1).as<double>();
+            area -= lens(radius, std::hypot(dx, dy) * 1e-3);
+        }
+    return mode == "half" ? area / 2 : area;
+}
+void geometry(const fs::path& products, const J& test, double& maximum_error) {
+    const auto name = test.at("name").as<std::string>();
+    const auto dir = products / name;
+    successful(dir);
+    const auto ps = polyset(dir);
+    const auto opening = paths(named(ps, "F.Mask#opening"));
+    require(!opening.empty(), "empty opening polygons");
+    const auto outline = profile(ps.dbu_m);
+    const auto clipped = clip::Intersect(opening, outline, clip::FillRule::NonZero);
+    require(area2(clip::Xor(opening, clipped, clip::FillRule::NonZero)) == 0,
+            name + ": opening extends outside Profile");
+    require(area2(clip::Difference(opening, outline, clip::FillRule::NonZero)) == 0,
+            name + ": area outside Profile is nonzero");
+    const auto mask = clip::Difference(outline, opening, clip::FillRule::NonZero);
+    require(area2(mask) + area2(opening) == area2(outline),
+            name + ": exact integer 2A_mask + 2A_opening != 2A_profile");
+    require(area2(clip::Union(opening, clip::FillRule::NonZero)) == area2(opening),
+            name + ": exported rings still double-count overlapping area");
+    const double actual = .5 * static_cast<double>(area2(opening)) * ps.dbu_m * ps.dbu_m;
+    const double expected = reference_area(test);
+    const double relative = std::abs(actual - expected) / expected;
+    maximum_error = std::max(maximum_error, relative);
+    std::ostringstream message;
+    message << std::setprecision(17) << name << ": measured area=" << actual
+            << " m^2, analytic=" << expected << ", relative_error=" << relative
+            << ", maximum_measured=" << maximum_error << ", limit=" << tolerance;
+    std::cout << message.str() << '\n';
+    require(relative <= tolerance, message.str());
+    if (test.at("mode").as<std::string>() == "hole") {
+        const auto outside = signed_area2(outline);
+        require(std::any_of(
+                    opening.begin(),
+                    opening.end(),
+                    [&](const auto& ring) { return (signed_area2({ring}) > 0) != (outside > 0); }),
+                "union hole must retain opposite ring orientation");
+        const auto center = std::llround(.005 / ps.dbu_m);
+        const clip::Paths64 center_box{{{center - 1, center - 1},
+                                        {center + 1, center - 1},
+                                        {center + 1, center + 1},
+                                        {center - 1, center + 1}}};
+        require(area2(clip::Intersect(opening, center_box, clip::FillRule::NonZero)) == 0,
+                "NonZero union filled the central hole");
+    }
+}
+void contract(const fs::path& products) {
+    const auto dir = products / "single";
+    successful(dir);
+    const auto text = json(dir / "stack.json");
+    const auto& mask = named(text.at("layers"), "F.Mask");
+    require(mask.at("kind").as<std::string>() == "Patterned",
+            "F.Mask kind must be Patterned; baseline still exports Homogenized");
+    require(mask.at("material").as<std::string>() == "mask_eq", "mask material");
+    const auto& copper = mask.at("copper");
+    require(copper.size() == 3 && copper.contains("metal") && copper.contains("role") &&
+                copper.contains("polygons") && !copper.contains("orientation"),
+            "opening copper must have exactly metal, role, polygons and omit orientation");
+    require(copper.at("role").as<std::string>() == "opening", "opening role");
+    require(copper.at("metal").as<std::string>() == "air_opening_reg", "fill material");
+    require(copper.at("polygons").at("file").as<std::string>() == "board.polyset" &&
+                copper.at("polygons").at("layer").as<std::string>() == "F.Mask#opening",
+            "opening polygons must use a local sidecar filename and #opening layer");
+    const auto ps = polyset(dir);
+    const std::vector<std::string> expected{
+        "F.Mask", "F.Mask#opening", "F.Cu", "Core", "B.Cu", "B.Mask"};
+    std::vector<std::string> actual;
+    for (const auto& layer : ps.layers)
+        actual.push_back(layer.name);
+    require(actual == expected, "opening polyset item must immediately follow original empty mask");
+    require(paths(named(ps, "F.Mask")).empty(), "public mask polyset item must remain empty");
+    require(!paths(named(ps, "F.Mask#opening")).empty(), "opening polyset item must be nonempty");
+
+    auto loaded = mesh::load_stack(dir / "stack.json", schema);
+    require(bool(loaded), loaded ? "" : "load_stack: " + loaded.error().reason);
+    const auto found = std::find_if(loaded.value().layers.begin(),
+                                    loaded.value().layers.end(),
+                                    [](const auto& layer) { return layer.name == "F.Mask"; });
+    require(found != loaded.value().layers.end(), "load_stack omitted F.Mask");
+    require(found->kind == "Patterned" && found->material == "mask_eq" && found->copper &&
+                found->copper->role == "opening" && found->copper->orientation == "planar" &&
+                found->copper->metal == "air_opening_reg" && found->copper->polygons,
+            "load_stack must preserve opening/planar/Patterned/mask/fill/polygons");
+    require(std::abs(found->thickness - 1e-5) <= 1e-15, "load_stack mask thickness");
+    const auto reference = *found->copper->polygons;
+    auto written = chipcae::importer::write_stack(loaded.value(), dir / "roundtrip.json");
+    require(bool(written), written ? "" : "write_stack: " + written.error().reason);
+    auto again = mesh::load_stack(dir / "roundtrip.json", schema);
+    require(bool(again), again ? "" : "load_stack roundtrip: " + again.error().reason);
+    const auto& original_layers = loaded.value().layers;
+    const auto& final_layers = again.value().layers;
+    require(original_layers.size() == final_layers.size(), "roundtrip layer count");
+    for (std::size_t i = 0; i < final_layers.size(); ++i) {
+        const auto& a = original_layers[i];
+        const auto& b = final_layers[i];
+        require(std::tie(a.name, a.kind, a.material) == std::tie(b.name, b.kind, b.material) &&
+                    std::abs(a.thickness - b.thickness) <= 1e-15,
+                "roundtrip layer fields");
+        if (a.copper) {
+            require(b.copper && a.copper->role == b.copper->role &&
+                        a.copper->orientation == b.copper->orientation &&
+                        a.copper->metal == b.copper->metal && b.copper->polygons &&
+                        a.copper->polygons->file == b.copper->polygons->file &&
+                        a.copper->polygons->layer == b.copper->polygons->layer,
+                    "roundtrip copper fields or polygons reference changed");
+        }
+    }
+    require(reference.file == "board.polyset" && reference.layer == "F.Mask#opening",
+            "load_stack polygons reference");
+    const auto roundtrip_text = json(dir / "roundtrip.json");
+    const auto& roundtrip_copper = named(roundtrip_text.at("layers"), "F.Mask").at("copper");
+    require(roundtrip_copper.at("role").as<std::string>() == "opening" &&
+                !roundtrip_copper.contains("orientation"),
+            "write_stack must retain opening role and omit default orientation");
+    std::cout << "load_stack + write_stack + load_stack: opening contract validated\n";
+}
+
+using Record = std::tuple<std::string, std::string, std::uint64_t, std::string>;
+std::vector<Record> records(const ecad::EcadModel& model) {
+    std::vector<Record> result;
+    for (const auto& entry : model.report.unsupported)
+        result.emplace_back(entry.code, entry.element, entry.line, entry.context);
+    return result;
+}
+bool same_layer(const ecad::EcadLayer& a, const ecad::EcadLayer& b) {
+    if (std::tie(a.name, a.material, a.function, a.copper, a.metal) !=
+            std::tie(b.name, b.material, b.function, b.copper, b.metal) ||
+        std::abs(a.thickness_m - b.thickness_m) > 1e-15 || a.polygons.size() != b.polygons.size())
+        return false;
+    for (std::size_t i = 0; i < a.polygons.size(); ++i)
+        if (a.polygons[i].points != b.polygons[i].points)
+            return false;
+    return true;
+}
+void same_model(const ecad::EcadModel& a, const ecad::EcadModel& b) {
+    require(a.id == b.id && std::abs(a.dbu_m - b.dbu_m) <= 1e-15 &&
+                a.outline.points == b.outline.points && a.layers.size() == b.layers.size() &&
+                a.omitted_masks.size() == b.omitted_masks.size() && records(a) == records(b),
+            "public model identity, outline, captures or report changed");
+    for (std::size_t i = 0; i < a.layers.size(); ++i)
+        require(same_layer(a.layers[i], b.layers[i]), "public layer changed: " + a.layers[i].name);
+    for (std::size_t i = 0; i < a.omitted_masks.size(); ++i)
+        require(a.omitted_masks[i].position == b.omitted_masks[i].position &&
+                    same_layer(a.omitted_masks[i].layer, b.omitted_masks[i].layer),
+                "public omitted mask changed");
+    require(a.vias.empty() && b.vias.empty() && a.via_fractions.empty() &&
+                b.via_fractions.empty() && a.components.empty() && b.components.empty(),
+            "artwork-only synthetic board acquired vias/components/fractions");
+}
+ecad::EcadModel read(const fs::path& file) {
+    auto result = ecad::read_ipc2581(file);
+    require(bool(result), "read_ipc2581: " + result.error);
+    return std::move(result.model);
+}
+void public_chain(ecad::EcadModel& model, const fs::path& map) {
+    std::string error;
+    require(ecad::restore_solder_masks(model, map, &error), "restore_solder_masks: " + error);
+    const auto first = model;
+    require(ecad::restore_solder_masks(model, map, &error), "repeated restore: " + error);
+    same_model(model, first);
+    require(ecad::apply_material_map(model, map, &error), "apply_material_map: " + error);
+    require(ecad::validate_mapped_targets(model, &error), "validate_mapped_targets: " + error);
+}
+void public_compatibility(const fs::path& products) {
+    // Deliberately interleave two independent public imports with different source lines.
+    // Private-context assertions belong to Phase B after its interface exists.
+    auto first = read(products / "single.xml");
+    auto other = read(products / "mixed.xml");
+    auto disabled = read(products / "single.xml");
+    public_chain(first, products / "single/map.json");
+    public_chain(other, products / "mixed/map.json");
+    public_chain(disabled, products / "single-disabled/map.json");
+    same_model(first, disabled);
+    auto other_disabled = read(products / "mixed.xml");
+    public_chain(other_disabled, products / "mixed-disabled/map.json");
+    same_model(other, other_disabled);
+    const auto xml = bytes(products / "single.xml");
+    const auto position = xml.find("<!-- F1 -->");
+    require(position != std::string::npos, "missing independent source marker");
+    const auto line =
+        1 + static_cast<std::uint64_t>(
+                std::count(xml.begin(), xml.begin() + static_cast<std::ptrdiff_t>(position), '\n'));
+    require(std::any_of(first.report.unsupported.begin(),
+                        first.report.unsupported.end(),
+                        [&](const auto& entry) {
+                            return entry.element == "StandardPrimitiveRef" && entry.line == line;
+                        }),
+            "public chain must retain the mask SPR even when mapping includes opening key");
+    for (const auto& mask : first.layers)
+        if (mask.name.ends_with(".Mask"))
+            require(!mask.copper && mask.material == "mask_eq" && mask.polygons.empty() &&
+                        mask.metal.empty(),
+                    "public mask must remain non-copper with empty polygons and no fill metal");
+    const auto out = products / "public-compatibility";
+    fs::create_directories(out / "enabled");
+    fs::create_directories(out / "disabled");
+    std::string error;
+    require(
+        ecad::to_stack(first, out / "enabled/stack.json", out / "enabled/board.polyset", &error),
+        "public enabled-map to_stack: " + error);
+    require(ecad::to_stack(
+                disabled, out / "disabled/stack.json", out / "disabled/board.polyset", &error),
+            "public disabled-map to_stack: " + error);
+    for (const auto* filename : {"stack.json", "board.polyset"})
+        require(bytes(out / "enabled" / filename) == bytes(out / "disabled" / filename),
+                std::string("public-chain byte compatibility: ") + filename);
+    const auto exported = json(out / "enabled/stack.json");
+    require(named(exported.at("layers"), "F.Mask").at("kind").as<std::string>() == "Homogenized",
+            "public chain acquired opening behavior");
+    require(polyset(out / "enabled").layers.size() == first.layers.size(),
+            "public writer added private opening layer");
+    auto loaded = mesh::load_stack(out / "enabled/stack.json", schema);
+    require(bool(loaded), loaded ? "" : "public stack: " + loaded.error().reason);
+    std::cout << "public read/restore/map/validate/write compatibility validated\n";
+}
+void all_cli_stacks_load(const fs::path& products) {
+    std::size_t loaded_count = 0;
+    std::vector<std::string> failures;
+    for (const auto& entry : fs::directory_iterator(products)) {
+        const auto file = entry.path() / "stack.json";
+        if (!entry.is_directory() || !fs::exists(file))
+            continue;
+        auto loaded = mesh::load_stack(file, schema);
+        if (!loaded)
+            failures.push_back(entry.path().filename().string() + ": " + loaded.error().reason);
+        else
+            ++loaded_count;
+    }
+    std::cout << "load_stack accepted " << loaded_count << " generated CLI stacks\n";
+    require(loaded_count >= 20, "too few real CLI stack products for contract validation");
+    std::string message;
+    for (const auto& failure : failures)
+        message += "\n" + failure;
+    require(failures.empty(), "load_stack rejected CLI products:" + message);
+}
+} // namespace
+
+int main(int argc, char** argv) {
+    if (argc != 2) {
+        std::cerr << "expected CTest product directory argument\n";
+        return 1;
+    }
+    const fs::path products = argv[1];
+    int failures = 0;
+    auto test = [&](const std::string& name, const std::function<void()>& run) {
+        try {
+            run();
+            std::cout << "PASS " << name << '\n';
+        } catch (const std::exception& e) {
+            ++failures;
+            std::cerr << "FAIL " << name << ": " << e.what() << '\n';
+        }
+    };
+    test("public_entrypoints_remain_compatible", [&] { public_compatibility(products); });
+    test("load_stack_all_CLI_outputs", [&] { all_cli_stacks_load(products); });
+    test("opening_contract_roundtrip", [&] { contract(products); });
+    double maximum = -1;
+    test("source_manifest_available", [&] {
+        const auto manifest = json(products / "manifest.json");
+        require(std::count_if(manifest.array_range().begin(),
+                              manifest.array_range().end(),
+                              [](const auto& entry) {
+                                  return entry.at("name").template as<std::string>().starts_with(
+                                      "scan-");
+                              }) == 15,
+                "the 3 radii x 5 distances scan must contain all 15 cases");
+        for (const auto& entry : manifest.array_range())
+            if (!entry.at("circles").empty() && entry.at("name").as<std::string>() != "two-faces" &&
+                entry.at("name").as<std::string>() != "one-face" &&
+                entry.at("name").as<std::string>() != "unknown-fill" &&
+                entry.at("name").as<std::string>() != "duplicate-key") {
+                const auto name = entry.at("name").as<std::string>();
+                test("geometry_" + name, [&] { geometry(products, entry, maximum); });
+            }
+    });
+    if (maximum >= 0)
+        std::cout << "maximum measured area relative error=" << std::setprecision(17) << maximum
+                  << "; acceptance limit=" << tolerance << '\n';
+    else
+        std::cout << "area error unavailable: no opening geometry was exported\n";
+    std::cout << failures << " failing acceptance cases\n";
+    return failures ? 1 : 0;
+}
