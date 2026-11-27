@@ -197,6 +197,19 @@ if(_solve_backend AND TARGET chipcae-solve AND MFEM_USE_PETSC)
         PROPERTIES RESOURCE_LOCK chipcae_highmem)
     set_property(TEST solve_column_gmg_fcbga solve_column_gmg_fcbga_scaling
         APPEND PROPERTY LABELS highmem)
+
+    add_executable(chipcae_ls_b2_q2 perf/ls_b2/ls_b2_q2.cpp)
+    target_link_libraries(chipcae_ls_b2_q2 PRIVATE mfem MPI::MPI_CXX)
+    chipcae_set_warnings(chipcae_ls_b2_q2)
+    add_test(NAME solve_ls_b2_selftest_transfer COMMAND chipcae_ls_b2_q2 --selftest transfer)
+    add_test(NAME solve_ls_b2_selftest_rbm COMMAND chipcae_ls_b2_q2 --selftest rbm)
+    add_test(NAME solve_ls_b2_selftest_rhs COMMAND chipcae_ls_b2_q2 --selftest lineartemp-rhs)
+    add_test(NAME solve_ls_b2_small COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/perf/ls_b2/run_ls_b2.py
+        $<TARGET_FILE:chipcae_ls_b2_q2> --out ${CMAKE_CURRENT_BINARY_DIR}/ls_b2_small --small)
+    set_tests_properties(solve_ls_b2_selftest_transfer solve_ls_b2_selftest_rbm
+        solve_ls_b2_selftest_rhs solve_ls_b2_small PROPERTIES
+        TIMEOUT 300 LABELS "numerical")
 endif()
 
 if(_solve_backend)
