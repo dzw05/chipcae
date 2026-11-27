@@ -106,8 +106,20 @@ fv::ThermalProblem thermal_problem(const RunInputs& inputs,
     problem.k.resize(nc);
     problem.q_vol.resize(nc, 0);
     std::map<MaterialId, const Material*> materials;
-    for (const auto& [name, id] : arrays.attr_table.materials)
-        materials.emplace(id, &inputs.materials.at(name));
+    std::set<MaterialId> used_materials;
+    for (auto attribute : grid.cv_attribute)
+        used_materials.insert(arrays.attr_table.entries.at(attribute - 1).material);
+    for (auto id : used_materials) {
+        std::string name;
+        for (const auto& [candidate, number] : arrays.attr_table.materials)
+            if (number == id)
+                name = candidate;
+        const auto material = inputs.materials.find(name);
+        if (material == inputs.materials.end())
+            throw InputError(ErrorCode::MATERIAL_MAPPING_MISSING,
+                             "material mapping missing: " + name);
+        materials.emplace(id, &material->second);
+    }
     for (std::size_t c = 0; c < nc; ++c) {
         const auto& record = arrays.attr_table.entries.at(grid.cv_attribute[c] - 1);
         const auto& base = *materials.at(record.material);

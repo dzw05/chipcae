@@ -418,6 +418,8 @@ if(_solve_backend)
         $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE} ${PROJECT_SOURCE_DIR})
     set_tests_properties(solve_region_piece_union PROPERTIES
         TIMEOUT 900 LABELS "cut;numerical;parts" SKIP_RETURN_CODE 77)
+    set_tests_properties(solve_region_piece_union PROPERTIES RESOURCE_LOCK chipcae_highmem)
+    set_property(TEST solve_region_piece_union APPEND PROPERTY LABELS highmem)
 
     add_executable(chipcae_test_solve_cutgeom_nc_consume_region test_cutgeom_nc_consume_region.cpp)
     target_link_libraries(chipcae_test_solve_cutgeom_nc_consume_region PRIVATE

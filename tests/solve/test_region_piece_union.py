@@ -176,6 +176,10 @@ class Acceptance:
             case['solver']['linear']['preconditioner'] = 'jacobi'
             case['output']['fields'] = ['T', 'layer_id', 'material_id', 'cell_kind',
                                          'elem_gid', 'volume']
+        if other:
+            # Feature-aligned mixed bodies need 80 x 80 x 3 cells at this
+            # resolution, within the default 50,000-cell hierarchy budget.
+            case['mesh'].update(nx=2, ny=2)
         regions = [] if ring is None else [region('lid', ring, 'lid_material')]
         if target_box is not None:
             regions[0]['footprint']['box'] = target_box
@@ -219,6 +223,8 @@ class Acceptance:
             assert 'lid: self-intersecting polygon' in result.stderr, (name, tail)
             assert 'outline.unsupported' not in result.stderr, (name, tail)
             return None
+        if family == 'fvm':
+            assert 'map::at' not in result.stderr, (name, tail)
         assert result.returncode == 0, (name, result.returncode, tail)
         output = read_output(out, family, require_cut=ring is not None or outline_only)
         self.results[family][name] = output[3]
