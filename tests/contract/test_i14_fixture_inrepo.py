@@ -140,6 +140,22 @@ class I14FixtureAcceptance(unittest.TestCase):
             os.environ.pop(OVERRIDE, None)
             self.assertEqual(module.frozen_i14_fixture(), (FIXTURE, None))
 
+    def test_t4_valid_override_takes_precedence(self):
+        module = self.resolver()
+        with tempfile.TemporaryDirectory(prefix='i14-valid-override-') as temporary:
+            selected = Path(temporary)
+            (selected / 'cases.json').write_text('{}')
+            with patch.dict(os.environ, {OVERRIDE: str(selected)}):
+                self.assertEqual(module.frozen_i14_fixture(), (selected, None))
+
+    def test_t4_index_directory_is_missing(self):
+        module = self.resolver()
+        with tempfile.TemporaryDirectory(prefix='i14-index-directory-') as temporary:
+            selected = Path(temporary)
+            (selected / 'cases.json').mkdir()
+            with patch.dict(os.environ, {OVERRIDE: str(selected)}):
+                self.assert_missing(module.frozen_i14_fixture(), selected)
+
     def test_t4_missing_default_has_diagnostic(self):
         module = self.resolver()
         with tempfile.TemporaryDirectory(prefix='i14-default-') as temporary:
