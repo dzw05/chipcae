@@ -6,15 +6,105 @@ The original implementation stopped at acceptance. The revised brief retains
 PETSc 3.26.1 GAMG 单结点聚合零列缺陷未修复。The prescribed B small assertion
 and the protected 1e-12 residual criterion remain unchanged.
 
-**Current status: acceptance remains red.** Release compilation, three numerical
-selftests, 14 runner checks and four analyzer checks pass. Small's seven A
-children pass; B pbj returns 6 after 1000 iterations, true residual
-1.9757299532673489e-7. The diagnostic CTest timed out twice under its mandatory
-load wait and 300-second limit. The full diagnostic round stopped with exit 2
-after a 30-minute load/memory wait before E3A. E1/E2J/E2S are measured below;
-E3A/E3M/E4/L1/L5 and full A/B/C research rounds are 未测. No parameter, gate,
-budget, or assertion was relaxed. This is a stopped implementation, not a claim
-of full brief delivery or a product-method recommendation.
+**Current status: acceptance remains red.** The latest brief adds a ninth small
+child, B `pmg_colagg c4`, after the existing B `pbj` child. The required product
+component `solvers/fem/src/colagg.hpp` is absent from main. The driver reports
+the prescribed dependency error; the runner records it and stops with exit 1.
+The B `pbj` expectation and all protected numerical assertions remain unchanged.
+The previous round measured B `pbj` returning 6 after 1000 iterations, true
+residual 1.9757299532673489e-7. Its full diagnostic round stopped with exit 2
+after the mandated 30-minute resource wait. E1/E2J/E2S are measured below;
+E3A/E3M/E4/L1/L5 and full A/B/C research rounds remain 未测. This is a stopped
+implementation, with no claim of full brief delivery or product selection.
+
+## c4 dependency revision
+
+The current resume starts at `2be9b014c4dd9ef8c535c65939c625c0eef7239a`.
+A fresh fetch confirmed main at `2c071cd59ebabafa3fb31a5ad06b34d2399dec00`
+without `colagg.hpp`. As explicitly required by the revised brief, this state
+does not include that header or add conditional compilation. A valid request:
+
+```sh
+build-ls-b2/tests/solve/chipcae_ls_b2_q2 --group B --nx 4 --ny 3 --kz 1 \
+  --method pmg_colagg --variant c4 --format aij --json c4.json
+```
+
+returns 2, writes no JSON, and prints exactly:
+
+```text
+pmg_colagg c4 requires solve-ls-colagg-4level (colagg.hpp) on main
+```
+
+The CLI also rejects c4 with group A, BAIJ, or `--floor-diagnostic`. The small
+schedule retains the original eight runs in order and appends c4. All nine
+children must return 0 and meet the existing correctness and true-residual
+guards for small to pass. No skip, xfail, replacement, or altered tolerance is
+used for the missing component or the B `pbj` negative result.
+
+The runner additionally validates the c4 record specified for after the
+dependency lands: exactly four `pc_mg_log` levels, fine smoothing calls at least
+twice the iteration count, coarse solves at least the iteration count, factor
+nnz at least coarse nnz, and null `colagg_rank_deficient_aggregates`. These are
+schema tests on synthetic records, not measured c4 solver results. Three-level
+`pbj`/`sj` records retain their existing `wrapped` assertions.
+
+After the component lands, c4 must call its default Q2 four-level algorithm,
+pass G6's constrained-column P_c and A_Q1=P_cᵀA_Q2P_c, and supply the six Q1
+constraints. That integration remains pending. The research `pbj`/`sj` paths
+keep their original transfers and smoothers, as prescribed by the brief.
+
+## 实测: ninth-run acceptance revision
+
+Release, PETSc 3.26.1, one process per child, `OMP_NUM_THREADS=1`.
+Small finished in 31.19 seconds and failed, with child exits
+`[0,0,0,0,0,0,0,6,2]`. All seven A records passed the exact schema,
+protected residual, R1, and applicable R2/PV checks. B `pbj` remains the
+prescribed negative result; c4 wrote no JSON and stopped the runner with
+exit 1. The table retains both B runs. The t01l1 row is a measurement
+variant: **实测，根因待确认**; it does not repair singleton zero columns.
+
+| run | exit | iterations | true residual | R1 | R2 | PV difference | peak RSS MiB |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| A lu | 0 | 1 | 1.04011207e-13 | 2.877717e-11 | null | null | 79.1015625 |
+| A gamg | 0 | 149 | 7.58672628e-13 | 2.22971893e-11 | 6.75351505e-12 | 1.50151356e-11 | 88.2109375 |
+| A gamg_tuned t01l1 | 0 | 80 | 8.74741448e-13 | 2.36881222e-11 | 5.4091832e-12 | 1.34437915e-11 | 89.3632812 |
+| A boomeramg s08 | 0 | 53 | 2.66690671e-13 | 2.5594741e-11 | 3.89437535e-12 | 9.88319275e-12 | 206.886719 |
+| A pmg_colagg pbj | 0 | 36 | 9.89804048e-13 | 2.49204066e-11 | 4.46904193e-12 | 1.26521268e-11 | 85.8476562 |
+| A pmg_colagg sj | 0 | 37 | 5.48903234e-13 | 2.33648328e-11 | 6.02627165e-12 | 1.45391906e-11 | 85.8828125 |
+| A pmg_colagg pbj floor | 0 | 36 | 9.89804048e-13 | 2.49204066e-11 | 4.46904193e-12 | 1.26521268e-11 | 86.0664062 |
+| B pmg_colagg pbj | 6 | 1000 | 1.97572995e-07 | null | null | null | 60.7109375 |
+| B pmg_colagg c4 | 2 | null | null | null | null | null | null |
+
+The p-MG floor diagnostic has minimum 9.89804048166697e-13, last-20 range
+[9.89804048166697e-13, 1.084645526122242e-6], theoretical floor
+1.4325624159290356e-14, and κ-type bound 5.5321567817591854e-6.
+Fine smoothing/coarse solves were 72/36 for pbj and 74/37 for sj;
+factor nnz 101500 exceeds coarse nnz 48100. One-shot WU/digit was
+25.5909014 (pbj) and 23.1951349 (sj), both above gate c=15. These small
+observations supply no robustness sweep, memory slope, or fill extrapolation.
+
+Launch MemAvailable ranged from 4652.06
+to 5839.34 MiB; one-minute load ranged
+from 6.65771 to 8.40283.
+Raw records and conditions remain under the build directory in
+`tests/solve/ls_b2_small/{results.jsonl,table.md,raw/}`.
+
+Runner selfchecks: 16 passed; analyzer selfchecks: four passed. Independent
+real-driver malformed CLI checks: 36 passed (exit 2, stderr, no JSON). The
+exact valid-c4 dependency message and invalid c4 format/floor combinations
+also passed. clang-format 23.1.5 and whitespace checks are clean.
+
+The five-test CTest invocation finished with **three passed, two failed**
+(exit 8, 328.40 seconds): all numerical selftests passed, small failed as above,
+and `solve_ls_b2_gamg_zeropivot_diag` timed out after 305.33 seconds under its
+unchanged TIMEOUT 300. Its five resource-wait samples had one-minute loads
+8.44, 6.56, 6.69, 7.25, and 21.41 (required ≤6); available memory ranged from
+1296 to 5488 MiB. It launched no new diagnostic child. The earlier E1/E2J/E2S
+tables below remain historical measurements. No retry or resource-policy change
+was made in this resume.
+
+Full A/B/C rounds remain unrun under the task’s stop-on-scope-blocker rule.
+No measured research fit or full brief completion is claimed.
 
 ## Reproduction
 
@@ -255,7 +345,7 @@ The monitor stops a round on a 600-second or 4096-MiB child limit.
 Exits 0/5/6 with valid records are retained; 5 fails the round. Undefined exits or
 missing JSON are missing results and fail the round. Exits 2/3/4 stop the round,
 except BAIJ exit 2, labelled `实测：PETSc 不支持`. Small acceptance requires all
-eight children to return 0 and pass all specified schema/numerical assertions.
+nine children to return 0 and pass all specified schema/numerical assertions.
 
 The fifth CTest runs the two diagnostic variants and the prior zero-column
 identities. Run the full E1–E4 diagnosis separately (it includes E2J/E2S/E3A/E3M

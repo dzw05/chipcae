@@ -249,7 +249,8 @@ Config parse(int argc, char** argv) {
     const bool diag_variant =
         c.variant == "d2j" || c.variant == "d2s" || c.variant == "d3a" || c.variant == "d3m";
     require(!diag_variant || !c.diag_gamg.empty(), "diagnostic --variant requires --diag-gamg");
-    require((c.method == "pmg_colagg" && (c.variant == "pbj" || c.variant == "sj")) ||
+    require((c.method == "pmg_colagg" &&
+             (c.variant == "pbj" || c.variant == "sj" || c.variant == "c4")) ||
                 (c.method == "gamg_tuned" &&
                  (c.variant == "t01" || c.variant == "t05" || c.variant == "t01l1" ||
                   c.variant == "t05l1" || diag_variant)) ||
@@ -263,6 +264,13 @@ Config parse(int argc, char** argv) {
     require(c.diag_gamg.empty() ||
                 (c.group == "A" && c.method == "gamg_tuned" && !c.diagnostic && c.format == "aij"),
             "--diag-gamg requires A gamg_tuned aij without --floor-diagnostic");
+    if (c.variant == "c4") {
+        require(c.group == "B" && c.format == "aij" && !c.diagnostic,
+                "pmg_colagg c4 requires B aij without --floor-diagnostic");
+        // The brief requires this error until the four-level product component
+        // lands on main. Do not substitute this driver's three-level hierarchy.
+        throw Failure(2, "pmg_colagg c4 requires solve-ls-colagg-4level (colagg.hpp) on main");
+    }
     c.json = args.at("--json");
     require(std::isfinite(c.height()) && c.height() > 0, "unrepresentable --ar geometry");
     const double dofs = 3. * (2. * c.nx + 1) * (2. * c.ny + 1) * (2 * c.nz() + 1);

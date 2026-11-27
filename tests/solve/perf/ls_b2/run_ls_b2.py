@@ -75,7 +75,9 @@ def schedule(mode, previous):
         runs = [Run("small", nx=12, ny=4, method=m, variant=v) for m, v in configs]
         return runs + [replace(runs[4], diagnostic=True),
                        Run("small", group="B", nx=4, ny=3, ar=167, ratio=47,
-                           kz=1, method="pmg_colagg", variant="pbj")]
+                           kz=1, method="pmg_colagg", variant="pbj"),
+                       Run("small", group="B", nx=4, ny=3, ar=167, ratio=47,
+                           kz=1, method="pmg_colagg", variant="c4")]
     if mode == "a":
         runs = [r for ar, ratio in ((3.3, 1), (33, 1), (167, 1), (33, 47000))
                 for m, v in CONFIGS
@@ -212,14 +214,20 @@ def validate(data, run):
             require(data["gate_c"] == (expected_wu <= 15), "gate_c disagrees with WU")
         else:
             require(data["gate_c"] is None, "LU/nonconverged gate_c must be null")
+    c4 = run.method == "pmg_colagg" and run.variant == "c4"
     if run.method != "pmg_colagg":
         nulls(data, COARSE + ["colagg_rank_deficient_aggregates"])
     else:
-        for key in COARSE + ["colagg_rank_deficient_aggregates"]:
+        for key in COARSE:
             number(data[key], key, integer=key not in ("coarse_factor_bytes", "coarse_factor_seconds"))
+        if c4:
+            nulls(data, ["colagg_rank_deficient_aggregates"])
+        else:
+            number(data["colagg_rank_deficient_aggregates"], "colagg_rank_deficient_aggregates", integer=True)
         require(data["coarse_factor_nnz"] >= data["coarse_nnz"], "factor nnz below coarse nnz")
         require(data["coarse_columns"] == (run.nx + 1) * (run.ny + 1), "wrong column count")
-    source = {"pmg_colagg": "wrapped", "gamg": "pc_mg_log", "gamg_tuned": "pc_mg_log"}.get(run.method)
+    source = "pc_mg_log" if c4 else {
+        "pmg_colagg": "wrapped", "gamg": "pc_mg_log", "gamg_tuned": "pc_mg_log"}.get(run.method)
     require(data["level_stats_source"] == source, "wrong level_stats_source")
     levels = data["level_stats"]
     if source is None or run.diagnostic:
@@ -227,7 +235,10 @@ def validate(data, run):
     else:
         require(isinstance(levels, list) and len(levels) >= 1, "missing MG levels")
         if run.method == "pmg_colagg":
-            require(len(levels) == 3, "p-MG must have exactly three levels")
+            if c4:
+                require(len(levels) == 4, "c4 must have exactly four levels")
+            else:
+                require(len(levels) == 3, "p-MG must have exactly three levels")
         for index, level in enumerate(levels):
             require(isinstance(level, dict) and set(level) == LEVEL_KEYS, "wrong level keys")
             require(level["level"] == index, "MG levels must be ordered coarse to fine")
@@ -253,7 +264,7 @@ def validate(data, run):
                     "restrict_calls", "restrict_seconds", "interp_calls", "interp_seconds")
                 for key in required:
                     number(level[key], key, integer=key.endswith("calls"))
-        if source == "wrapped":
+        if source == "wrapped" or c4:
             require(number(levels[-1]["smooth_calls"], "fine smooth_calls", integer=True) >= 2 * data["iterations"],
                     "fine smoothing calls below 2*iterations")
             require(number(levels[0]["coarse_solve_calls"], "coarse_solve_calls", integer=True) >= data["iterations"],
@@ -601,6 +612,11 @@ def invalid_cli_checks(executable, out):
                  tuned + ["--diag-gamg", str(executable)]]
     variants += [Run("small", method="gamg_tuned", variant=v).args(out / "invalid.json")
                  for v in ("d2j", "d2s", "d3a", "d3m")]
+    variants += [Run("small", method="pmg_colagg", variant="c4").args(out / "invalid.json"),
+                 Run("small", group="B", method="pmg_colagg", variant="c4",
+                     fmt="baij").args(out / "invalid.json"),
+                 Run("small", group="B", method="pmg_colagg", variant="c4",
+                     diagnostic=True).args(out / "invalid.json")]
     for i, args in enumerate(variants):
         target = Path(args[args.index("--json") + 1]) if "--json" in args else out / "invalid.json"
         target.unlink(missing_ok=True)
@@ -829,15 +845,60 @@ class RunnerAcceptance(unittest.TestCase):
         self.assertEqual([(r.method, r.variant) for r in small[:6]],
                          [("lu", None), ("gamg", None), ("gamg_tuned", "t01l1"),
                           ("boomeramg", "s08"), ("pmg_colagg", "pbj"), ("pmg_colagg", "sj")])
-        self.assertEqual(len(small), 8)
+        self.assertEqual(len(small), 9)
         self.assertTrue(small[6].diagnostic)
         self.assertEqual((small[7].group, small[7].nx, small[7].ny, small[7].kz), ("B", 4, 3, 1))
+        self.assertEqual((small[7].method, small[7].variant), ("pmg_colagg", "pbj"))
+        self.assertEqual((small[8].group, small[8].nx, small[8].ny, small[8].kz,
+                          small[8].method, small[8].variant, small[8].fmt, small[8].diagnostic),
+                         ("B", 4, 3, 1, "pmg_colagg", "c4", "aij", False))
         a = schedule("a", [])
         self.assertEqual(len(a), 161)
         self.assertEqual(sum(r.diagnostic for r in a), 40)
         self.assertEqual(sum(r.fmt == "baij" for r in a), 1)
         self.assertEqual(len(schedule("b", [])), 36)
         self.assertEqual([(r.nx, r.ny) for r in schedule("c", [])], [(12, 4), (24, 8), (48, 16)])
+        for mode in ("a", "b", "c"):
+            self.assertFalse(any(r.variant == "c4" for r in schedule(mode, [])))
+
+    def test_c4_requires_four_logged_levels_and_keeps_acceptance_guards(self):
+        run = Run("small", group="B", nx=4, ny=3, ar=167, ratio=47,
+                  kz=1, method="pmg_colagg", variant="c4")
+        data = acceptance_record()
+        data.update(group="B", nx=4, ny=3, ar=167, e_ratio=47, kz=1, n_dof=5859,
+                    variant="c4", level_stats_source="pc_mg_log",
+                    colagg_rank_deficient_aggregates=None, coarse_columns=20,
+                    r2_max_rel_diff=None, r2_pv_rel_diff=None)
+        levels = data["level_stats"]
+        levels[-1]["n_rows"] = 1950
+        levels.append(dict(levels[-1], n_rows=5859))
+        for index, level in enumerate(levels):
+            level.update(level=index, smooth_matmult_calls=None, restrict_calls=None,
+                         restrict_seconds=None, interp_calls=None, interp_seconds=None,
+                         interp_restrict_calls=None if index == 0 else 20,
+                         interp_restrict_seconds=None if index == 0 else 0.01)
+        for key, value in data["memory"].items():
+            if key != "rss_checkpoints":
+                value["bytes_per_dof"] = value["bytes"] / 5859
+        validate(data, run)
+        # Reject c4 output that silently substitutes the old three-level path,
+        # loses the log counters, or reports success past a numerical guard.
+        mutations = [("level_stats_source", "wrapped"),
+                     ("level_stats", levels[:3]),
+                     ("level_stats", levels + [dict(levels[-1], level=4)]),
+                     ("colagg_rank_deficient_aggregates", 0),
+                     ("coarse_factor_nnz", 9999), ("true_rel_residual", 1.01e-12),
+                     ("r1_max_rel_err", 1.01e-6)]
+        for key, value in mutations:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                validate(dict(data, **{key: value}), run)
+        for index, key, value in ((3, "smooth_calls", 19), (3, "smooth_calls", None),
+                                  (0, "coarse_solve_calls", 9),
+                                  (0, "coarse_solve_calls", None)):
+            changed = [dict(level) for level in levels]
+            changed[index][key] = value
+            with self.subTest(index=index, key=key), self.assertRaises(ValueError):
+                validate(dict(data, level_stats=changed), run)
 
     def test_diagnostic_variants_cannot_enter_benchmark_schedules(self):
         for mode in ("small", "a", "b", "c"):
@@ -909,7 +970,7 @@ class RunnerAcceptance(unittest.TestCase):
         gate_row = next(line for line in gate_section.splitlines() if line.startswith("| ('small'"))
         self.assertEqual(gate_row.split("|")[-2].strip(), "N/A")
 
-    def test_stub_round_records_all_eight_missing_results(self):
+    def test_stub_round_records_all_nine_missing_results(self):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
             driver = directory / "stub"
@@ -925,9 +986,37 @@ class RunnerAcceptance(unittest.TestCase):
                 globals()["wait_memory"] = original_wait
             self.assertEqual(result, 1)
             records = [json.loads(line) for line in (directory / "results/results.jsonl").read_text().splitlines()]
-            self.assertEqual(len(records), 8)
+            self.assertEqual(len(records), 9)
             self.assertTrue(all(r["status"] == "缺失" and r["returncode"] == 1 for r in records))
             self.assertIn("缺失", (directory / "results/table.md").read_text())
+
+    def test_c4_dependency_exit_stops_round_and_retains_prior_results(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            driver = directory / "pending-component"
+            driver.write_text(
+                "#!/usr/bin/env python3\nimport sys\n"
+                "if '--variant' in sys.argv and sys.argv[sys.argv.index('--variant') + 1] == 'c4':\n"
+                "    print('pmg_colagg c4 requires solve-ls-colagg-4level (colagg.hpp) on main', file=sys.stderr)\n"
+                "    sys.exit(2)\n"
+                "sys.exit(1)\n")
+            driver.chmod(0o755)
+            original_wait = globals()["wait_memory"]
+            try:
+                globals()["wait_memory"] = lambda required, history: None
+                result = main([str(driver), "--out", str(directory / "results"), "--small"])
+            finally:
+                globals()["wait_memory"] = original_wait
+            self.assertEqual(result, 1)
+            records = [json.loads(line) for line in (directory / "results/results.jsonl").read_text().splitlines()]
+            self.assertEqual(len(records), 9)
+            self.assertTrue(all(r["returncode"] == 1 for r in records[:8]))
+            self.assertEqual(records[-2]["run"]["variant"], "pbj")
+            self.assertEqual(records[-1]["run"]["variant"], "c4")
+            self.assertEqual(records[-1]["returncode"], 2)
+            self.assertIsNone(records[-1]["data"])
+            self.assertIn("colagg.hpp", records[-1]["stderr"])
+            self.assertIn("driver returned 2", (directory / "results/table.md").read_text())
 
     def test_linear_fit_known_independent_points(self):
         intercept, slope = linear_fit([1, 2, 4], [5, 8, 14])
