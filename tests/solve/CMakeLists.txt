@@ -179,6 +179,9 @@ if(_solve_backend AND TARGET chipcae-solve AND MFEM_USE_PETSC)
     chipcae_set_warnings(chipcae_test_column_gmg)
     add_test(NAME solve_column_gmg_prolongation COMMAND chipcae_test_column_gmg prolongation)
     add_test(NAME solve_column_gmg_unsupported COMMAND chipcae_test_column_gmg unsupported)
+    add_test(NAME solve_column_gmg_coarse_321 COMMAND chipcae_test_column_gmg coarse_321)
+    set_tests_properties(solve_column_gmg_coarse_321
+        PROPERTIES TIMEOUT 120 LABELS "gmg;numerical")
     add_test(NAME solve_column_gmg_fcbga COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/test_column_gmg.py
         $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE} ${PROJECT_SOURCE_DIR}
