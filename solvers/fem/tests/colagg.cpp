@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -13,14 +14,21 @@
 #include <map>
 #include <mfem.hpp>
 #include <numeric>
+#include <optional>
 #include <petscblaslapack.h>
 #include <random>
 #include <set>
+#include <spawn.h>
 #include <sstream>
 #include <string>
 #include <sys/resource.h>
+#include <sys/wait.h>
+#include <type_traits>
+#include <unistd.h>
 #include <utility>
 #include <vector>
+
+extern char** environ;
 
 namespace {
 using namespace chipcae::fem;
@@ -38,6 +46,22 @@ void require(bool value, const std::string& message, int code = 5) {
 
 void check(PetscErrorCode error, const std::string& operation, int code = 5) {
     require(error == PETSC_SUCCESS, operation + " PETSc error " + std::to_string(error), code);
+}
+
+// Keep independent regressions visible when the builder is still a link stub.
+void run_checks(const std::vector<std::pair<std::string, std::function<void()>>>& cases) {
+    std::optional<Failure> first;
+    for (const auto& [name, test] : cases) {
+        try {
+            test();
+        } catch (const Failure& error) {
+            std::cerr << "FAIL [" << name << "]: " << error.what() << '\n';
+            if (!first)
+                first = error;
+        }
+    }
+    if (first)
+        throw *first;
 }
 
 template <typename T, PetscErrorCode (*Destroy)(T*)>
@@ -59,6 +83,97 @@ using Matrix = Owner<Mat, MatDestroy>;
 using Vector = Owner<Vec, VecDestroy>;
 using Solver = Owner<KSP, KSPDestroy>;
 using Preconditioner = Owner<PC, PCDestroy>;
+using Container = Owner<PetscContainer, PetscContainerDestroy>;
+
+static_assert(!std::is_copy_constructible_v<ColaggHierarchy>);
+static_assert(!std::is_copy_assignable_v<ColaggHierarchy>);
+static_assert(std::is_nothrow_move_constructible_v<ColaggHierarchy>);
+static_assert(std::is_nothrow_move_assignable_v<ColaggHierarchy>);
+
+void test_ownership() {
+    // External references keep the objects alive so missing/double releases are
+    // observable independently of aggregation and numerical rank policy.
+    std::array<Matrix, 8> observers;
+    bool moved_from_empty = false, assigned_from_empty = false, destination_preserved = false;
+    bool replaced_released = true;
+    {
+        ColaggHierarchy source, destination;
+        const std::array<Mat*, 8> slots{&source.P1,
+                                        &source.A1,
+                                        &source.P2,
+                                        &source.A0,
+                                        &destination.P1,
+                                        &destination.A1,
+                                        &destination.P2,
+                                        &destination.A0};
+        for (std::size_t i = 0; i < slots.size(); ++i) {
+            check(MatCreateSeqAIJ(PETSC_COMM_SELF, 3, 3, 1, nullptr, observers[i].out()),
+                  "ownership matrix");
+            check(PetscObjectReference(reinterpret_cast<PetscObject>(observers[i].value)),
+                  "independent ownership observer");
+            *slots[i] = observers[i];
+        }
+        source.n_q1 = 18;
+        source.n_colagg = 12;
+        source.n_coarse = 6;
+        source.n_rank3_aggregates_p1 = 2;
+        source.n_rank_deficient_aggregates_p2 = 1;
+        ColaggHierarchy moved(std::move(source));
+        moved_from_empty = !source.P1 && !source.A1 && !source.P2 && !source.A0;
+        destination = std::move(moved);
+        assigned_from_empty = !moved.P1 && !moved.A1 && !moved.P2 && !moved.A0;
+        destination_preserved =
+            destination.P1 == observers[0].value && destination.A1 == observers[1].value &&
+            destination.P2 == observers[2].value && destination.A0 == observers[3].value &&
+            destination.n_q1 == 18 && destination.n_colagg == 12 && destination.n_coarse == 6 &&
+            destination.n_rank3_aggregates_p1 == 2 &&
+            destination.n_rank_deficient_aggregates_p2 == 1;
+        for (std::size_t i = 4; i < observers.size(); ++i) {
+            PetscInt references = 0;
+            check(PetscObjectGetReference(reinterpret_cast<PetscObject>(observers[i].value),
+                                          &references),
+                  "replaced matrix reference count");
+            replaced_released &= references == 1;
+        }
+    }
+    bool destroyed = true;
+    for (const auto& observer : observers) {
+        PetscInt references = 0;
+        check(PetscObjectGetReference(reinterpret_cast<PetscObject>(observer.value), &references),
+              "destroyed hierarchy reference count");
+        destroyed &= references == 1;
+        // Release leaked ownership references after recording the failure so a
+        // RED lifecycle regression does not itself leave PETSc objects behind.
+        while (references > 1) {
+            check(PetscObjectDereference(reinterpret_cast<PetscObject>(observer.value)),
+                  "ownership-test cleanup");
+            --references;
+        }
+    }
+    run_checks(
+        {{"move construction",
+          [&] {
+              require(moved_from_empty, "move construction must clear all four source Mat handles");
+          }},
+         {"move assignment",
+          [&] {
+              require(assigned_from_empty,
+                      "move assignment must clear all four source Mat handles");
+          }},
+         {"move identity",
+          [&] {
+              require(destination_preserved,
+                      "moves preserve matrix identity and hierarchy dimensions");
+          }},
+         {"move replacement",
+          [&] {
+              require(replaced_released,
+                      "move assignment releases the destination's previous matrices");
+          }},
+         {"destruction", [&] {
+              require(destroyed, "hierarchy destruction releases each owned Mat exactly once");
+          }}});
+}
 
 struct Case {
     std::string group;
@@ -71,6 +186,7 @@ const Case small{"S", 8, 6, 2, 2, .75, 3.3, 1};
 struct Arguments {
     std::string command;
     std::filesystem::path out;
+    std::filesystem::path executable{};
 };
 
 Arguments parse(const std::vector<std::string>& args) {
@@ -87,7 +203,10 @@ Arguments parse(const std::vector<std::string>& args) {
     return {args[0], report ? std::filesystem::path(args[2]) : std::filesystem::path{}};
 }
 
-void check_cli() {
+void check_cli(const std::filesystem::path& executable) {
+    const auto scratch =
+        std::filesystem::temp_directory_path() / ("colagg-cli-" + std::to_string(getpid()));
+    require(std::filesystem::create_directory(scratch), "create isolated CLI output directory");
     const std::vector<std::vector<std::string>> invalid{{},
                                                         {"Rbm"},
                                                         {"AR-scan", "--out", "unused"},
@@ -109,7 +228,26 @@ void check_cli() {
             rejected = error.code == 2;
         }
         require(rejected, "malformed/duplicate/case-mismatched CLI must return 2");
+        std::vector<std::string> storage{executable.string()};
+        for (const auto& argument : args)
+            storage.push_back(argument == "unused" || argument == "a" || argument == "b"
+                                  ? (scratch / argument).string()
+                                  : argument);
+        std::vector<char*> argv;
+        for (auto& argument : storage)
+            argv.push_back(argument.data());
+        argv.push_back(nullptr);
+        pid_t child = 0;
+        require(posix_spawn(&child, executable.c_str(), nullptr, nullptr, argv.data(), environ) ==
+                    0,
+                "launch real CLI regression");
+        int status = 0;
+        require(waitpid(child, &status, 0) == child && WIFEXITED(status) &&
+                    WEXITSTATUS(status) == 2,
+                "real malformed CLI process exits 2");
+        require(std::filesystem::is_empty(scratch), "invalid CLI must perform no report I/O");
     }
+    require(std::filesystem::remove(scratch), "remove isolated CLI output directory");
 }
 
 ColaggCoordinates coordinates(mfem::FiniteElementSpace& fes) {
@@ -366,8 +504,20 @@ ColaggHierarchy hierarchy(Fixture& f, ColaggOptions options = {}) {
     PetscInt n = 0, m = 0;
     check(MatGetSize(f.low.A, &n, &m), "Q1 size");
     require(h.n_q1 == n && h.n_colagg > 0 && h.n_coarse > 0, "hierarchy measured dimensions");
-    if (options.three_level)
+    const auto dimensions = [](Mat a, PetscInt rows, PetscInt cols, const std::string& name) {
+        PetscInt actual_rows = 0, actual_cols = 0;
+        check(MatGetSize(a, &actual_rows, &actual_cols), name + " dimensions");
+        require(actual_rows == rows && actual_cols == cols, name + " matches hierarchy counts");
+    };
+    dimensions(h.P1, n, h.n_colagg, "P1");
+    dimensions(h.A1, h.n_colagg, h.n_colagg, "A1");
+    if (options.three_level) {
         require(h.P2 == nullptr && h.A0 == nullptr, "three_level omits P2/A0");
+        require(h.n_coarse == h.n_colagg, "three-level coarse space is A1");
+    } else {
+        dimensions(h.P2, h.n_colagg, h.n_coarse, "P2");
+        dimensions(h.A0, h.n_coarse, h.n_coarse, "A0");
+    }
     return h;
 }
 
@@ -391,8 +541,10 @@ std::vector<double> values(Vec v) {
 // Independent least-squares oracle. Small systems use LAPACK SVD (essential
 // columns can vanish on free rows); large systems use sparse LSQR to keep the
 // H fixture below the memory stop. Always recompute the physical residual.
-double
-range_residual(Mat p, const std::vector<double>& target, const std::vector<PetscInt>& excluded) {
+double range_residual(Mat p,
+                      const std::vector<double>& target,
+                      const std::vector<PetscInt>& excluded,
+                      std::vector<double>* fitted = nullptr) {
     PetscInt rows = 0, cols = 0;
     check(MatGetSize(p, &rows, &cols), "range test dimensions");
     require(static_cast<PetscInt>(target.size()) == rows, "range target size");
@@ -437,6 +589,8 @@ range_residual(Mat p, const std::vector<double>& target, const std::vector<Petsc
         PetscReal residual = 0, target_norm = 0;
         check(VecNorm(difference, NORM_2, &residual), "LSQR residual norm");
         check(VecNorm(rhs, NORM_2, &target_norm), "LSQR target norm");
+        if (fitted)
+            *fitted = values(coefficients);
         return residual / std::max(target_norm, std::numeric_limits<double>::min());
     }
     Matrix dense;
@@ -473,6 +627,8 @@ range_residual(Mat p, const std::vector<double>& target, const std::vector<Petsc
                  &lwork,
                  &info);
     require(info == 0, "independent least squares SVD succeeds");
+    if (fitted)
+        fitted->assign(rhs.begin(), rhs.begin() + n);
     double residual = 0;
     for (PetscBLASInt i = 0; i < m; ++i) {
         double r = -original_rhs[static_cast<std::size_t>(i)];
@@ -600,6 +756,20 @@ std::vector<PetscInt> essential_columns(Mat p, const std::vector<PetscInt>& fine
     }
     require(std::set<PetscInt>(result.begin(), result.end()).size() == 6,
             "G6 retains six distinct essential coarse columns");
+    // Unit coarse diagonals and exact SPD RAP require these to be injection
+    // columns too. This asserts the invariant without choosing enrichment ranks.
+    const std::set<PetscInt> pinned(fine_pins.begin(), fine_pins.end());
+    PetscInt rows = 0;
+    check(MatGetSize(p, &rows, nullptr), "constraint-space rows");
+    for (PetscInt row = 0; row < rows; ++row) {
+        if (pinned.contains(row))
+            continue;
+        std::array<PetscScalar, 6> entries{};
+        check(MatGetValues(p, 1, &row, 6, result.data(), entries.data()),
+              "essential column free-row contributions");
+        for (const auto value : entries)
+            require(std::abs(value) <= 1e-12, "G6 essential columns have no free-row contribution");
+    }
     return result;
 }
 
@@ -704,8 +874,10 @@ void check_transfer(Fixture& f) {
     }
 }
 
-void test_maps() {
-    check_cli();
+void test_build_validation(Fixture& f);
+
+void test_maps(const std::filesystem::path& executable) {
+    check_cli(executable);
     const Case spec{"maps", 4, 2, 2, 2, .5, 3.3, 1};
     Fixture f(spec);
     // Five z planes, 15 nodes each. Literal expectations, in tensor order;
@@ -736,10 +908,15 @@ void test_maps() {
         require(f.low.maps.layer_lo[n] == lo[index], "handwritten layer_lo array");
         require(f.low.maps.layer_hi[n] == hi[index], "handwritten layer_hi array");
     }
-    auto h = hierarchy(f);
-    // 15 columns * (rank 5 lower layer + rank 5 upper layer).
-    require(h.n_colagg == 150 && h.n_rank3_aggregates_p1 == 0,
-            "interface nodes belong to layer_lo, retaining two rank-5 aggregates per column");
+    run_checks({{"move ownership", test_ownership},
+                {"builder validation", [&] { test_build_validation(f); }},
+                {"maps hierarchy", [&] {
+                     auto h = hierarchy(f);
+                     // Literal brief rank; constraint-enriched dimensions still need a ruling.
+                     require(h.n_colagg == 150 && h.n_rank3_aggregates_p1 == 0,
+                             "interface nodes belong to layer_lo, retaining two rank-5 "
+                             "aggregates per column");
+                 }}});
 }
 
 template <typename F>
@@ -753,7 +930,7 @@ void unsupported(F&& call, const std::string& field) {
     require(rejected, "invalid input must throw ColaggUnsupported naming " + field);
 }
 
-void test_validation(Fixture& f, const ColaggHierarchy& h) {
+void test_build_validation(Fixture& f) {
     const auto build = [&](Mat a,
                            const ColaggMaps& maps,
                            const ColaggCoordinates& xyz,
@@ -761,79 +938,208 @@ void test_validation(Fixture& f, const ColaggHierarchy& h) {
                            ColaggOptions options = {}) {
         (void)build_colagg_hierarchy(a, maps, xyz, constraints, options);
     };
-    unsupported([&] { build(nullptr, f.low.maps, f.low.xyz, f.low.constraints); }, "A_q1");
+    std::vector<std::string> failures;
+    const auto reject = [&](auto&& call, const std::string& field) {
+        try {
+            unsupported(call, field);
+        } catch (const Failure& error) {
+            failures.push_back(error.what());
+            std::cerr << "FAIL [builder " << field << "]: " << error.what() << '\n';
+        }
+    };
+    reject([&] { build(nullptr, f.low.maps, f.low.xyz, f.low.constraints); }, "A_q1");
+    reject([&] { build(f.low.A, f.low.maps, f.low.xyz, {}); }, "essential_dofs");
     for (int which = 0; which < 3; ++which) {
         auto maps = f.low.maps;
         auto& entries = which == 0 ? maps.column_id : which == 1 ? maps.layer_lo : maps.layer_hi;
-        entries.pop_back();
-        unsupported([&] { build(f.low.A, maps, f.low.xyz, f.low.constraints); },
-                    which == 0   ? "column_id"
-                    : which == 1 ? "layer_lo"
-                                 : "layer_hi");
+        for (const bool empty : {false, true}) {
+            if (empty)
+                entries.clear();
+            else
+                entries.pop_back();
+            reject([&] { build(f.low.A, maps, f.low.xyz, f.low.constraints); },
+                   which == 0   ? "column_id"
+                   : which == 1 ? "layer_lo"
+                                : "layer_hi");
+        }
     }
     for (int which = 0; which < 3; ++which) {
         auto xyz = f.low.xyz;
         auto& entries = which == 0 ? xyz.x : which == 1 ? xyz.y : xyz.z;
         entries.clear();
-        unsupported([&] { build(f.low.A, f.low.maps, xyz, f.low.constraints); },
-                    which == 0   ? "x"
-                    : which == 1 ? "y"
-                                 : "z");
+        reject([&] { build(f.low.A, f.low.maps, xyz, f.low.constraints); },
+               which == 0   ? "x"
+               : which == 1 ? "y"
+                            : "z");
         xyz = f.low.xyz;
         auto& finite = which == 0 ? xyz.x : which == 1 ? xyz.y : xyz.z;
-        finite[0] = std::numeric_limits<double>::quiet_NaN();
-        unsupported([&] { build(f.low.A, f.low.maps, xyz, f.low.constraints); },
-                    which == 0   ? "x"
-                    : which == 1 ? "y"
-                                 : "z");
+        for (const double invalid :
+             {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
+            finite[0] = invalid;
+            reject([&] { build(f.low.A, f.low.maps, xyz, f.low.constraints); },
+                   which == 0   ? "x"
+                   : which == 1 ? "y"
+                                : "z");
+        }
     }
-    for (int kind = 0; kind < 4; ++kind) {
+    for (int kind = 0; kind < 6; ++kind) {
         auto constraints = f.low.constraints;
         if (kind == 0)
             constraints.essential_dofs.clear();
         else if (kind == 1)
             constraints.essential_dofs.pop_back();
+        else if (kind == 2)
+            constraints.essential_dofs[0] = constraints.essential_dofs[1];
+        else if (kind == 3)
+            constraints.essential_dofs[0] = -1;
+        else if (kind == 4)
+            constraints.essential_dofs[0] = static_cast<PetscInt>(3 * f.low.xyz.x.size());
         else
-            constraints.essential_dofs[0] = kind == 2 ? constraints.essential_dofs[1] : -1;
-        unsupported([&] { build(f.low.A, f.low.maps, f.low.xyz, constraints); }, "essential_dofs");
+            constraints.essential_dofs.push_back(1);
+        reject([&] { build(f.low.A, f.low.maps, f.low.xyz, constraints); }, "essential_dofs");
     }
     Matrix wrong;
     check(MatDuplicate(f.low.A, MAT_COPY_VALUES, wrong.out()), "invalid matrix fixture");
     check(MatSetBlockSize(wrong, 1), "wrong block size");
-    unsupported([&] { build(wrong, f.low.maps, f.low.xyz, f.low.constraints); }, "block");
-    Matrix dense, rectangular, empty;
+    reject([&] { build(wrong, f.low.maps, f.low.xyz, f.low.constraints); }, "block");
+    Matrix dense, rectangular, empty, nonnodal;
     check(MatConvert(f.low.A, MATSEQDENSE, MAT_INITIAL_MATRIX, dense.out()),
           "invalid dense fixture");
-    unsupported([&] { build(dense, f.low.maps, f.low.xyz, f.low.constraints); }, "AIJ");
+    reject([&] { build(dense, f.low.maps, f.low.xyz, f.low.constraints); }, "AIJ");
     check(MatCreateSeqAIJ(PETSC_COMM_SELF, 6, 9, 0, nullptr, rectangular.out()),
           "rectangular fixture");
-    unsupported([&] { build(rectangular, f.low.maps, f.low.xyz, f.low.constraints); }, "square");
+    reject([&] { build(rectangular, f.low.maps, f.low.xyz, f.low.constraints); }, "square");
     check(MatCreateSeqAIJ(PETSC_COMM_SELF, 0, 0, 0, nullptr, empty.out()), "empty fixture");
-    unsupported([&] { build(empty, {}, {}, {}); }, "A_q1");
+    reject([&] { build(empty, {}, {}, {}); }, "A_q1");
+    check(MatCreateSeqAIJ(PETSC_COMM_SELF, 8, 8, 0, nullptr, nonnodal.out()),
+          "order not divisible by three");
+    reject([&] { build(nonnodal, f.low.maps, f.low.xyz, f.low.constraints); }, "A_q1");
     auto maps = f.low.maps;
     maps.column_id[0] = *std::max_element(maps.column_id.begin(), maps.column_id.end()) + 2;
-    unsupported([&] { build(f.low.A, maps, f.low.xyz, f.low.constraints); }, "column_id");
+    reject([&] { build(f.low.A, maps, f.low.xyz, f.low.constraints); }, "column_id");
     maps = f.low.maps;
     maps.layer_lo[0] = -1;
-    unsupported([&] { build(f.low.A, maps, f.low.xyz, f.low.constraints); }, "layer_lo");
+    reject([&] { build(f.low.A, maps, f.low.xyz, f.low.constraints); }, "layer_lo");
+    maps = f.low.maps;
+    maps.layer_hi[0] = -1;
+    reject([&] { build(f.low.A, maps, f.low.xyz, f.low.constraints); }, "layer_hi");
+    maps = f.low.maps;
+    for (auto& layer : maps.layer_lo)
+        if (layer == 1)
+            layer = 0; // Column x layer 1 is now empty, despite layer_hi retaining it.
+    reject([&] { build(f.low.A, maps, f.low.xyz, f.low.constraints); }, "layer");
+    maps = f.low.maps;
+    for (auto& column : maps.column_id)
+        column = (column + 1) % ((f.spec.nx + 1) * (f.spec.ny + 1));
+    reject([&] { build(f.low.A, maps, f.low.xyz, f.low.constraints); }, "column_id");
+    auto thin = f.low.xyz;
+    for (auto& z : thin.z)
+        z *= 1e-20;
+    reject([&] { build(f.low.A, f.low.maps, thin, f.low.constraints); }, "QR");
+    const std::vector<std::pair<std::string, std::function<void(ColaggOptions&)>>> invalid_options{
+        {"inplane_m", [](auto& o) { o.inplane_m = 0; }},
+        {"inplane_n", [](auto& o) { o.inplane_n = -1; }},
+        {"rtol", [](auto& o) { o.rtol = -1; }},
+        {"rtol", [](auto& o) { o.rtol = std::numeric_limits<double>::quiet_NaN(); }},
+        {"atol", [](auto& o) { o.atol = -1; }},
+        {"atol", [](auto& o) { o.atol = std::numeric_limits<double>::infinity(); }},
+        {"max_iter", [](auto& o) { o.max_iter = 0; }},
+        {"chebyshev_degree", [](auto& o) { o.chebyshev_degree = 0; }}};
+    for (const auto& [field, mutate] : invalid_options) {
+        ColaggOptions options;
+        mutate(options);
+        reject([&] { build(f.low.A, f.low.maps, f.low.xyz, f.low.constraints, options); }, field);
+    }
+    require(failures.empty(),
+            "builder rejected invalid inputs with field diagnostics; " +
+                std::to_string(failures.size()) + " cases failed");
+}
+
+void test_setup_validation(Fixture& f, const ColaggHierarchy& h) {
     Solver ksp;
     check(KSPCreate(PETSC_COMM_SELF, ksp.out()), "validation KSP");
+    Matrix wrong;
+    check(MatDuplicate(f.low.A, MAT_COPY_VALUES, wrong.out()), "distinct Q1 operator pointer");
+    unsupported([&] { setup_colagg_ksp(nullptr, f.low.A, h, nullptr, nullptr); }, "ksp");
+    unsupported([&] { setup_colagg_ksp(ksp, nullptr, h, nullptr, nullptr); }, "A_fine");
     unsupported([&] { setup_colagg_ksp(ksp, f.high.A, h, f.high.A, nullptr); }, "P_q2q1");
     unsupported([&] { setup_colagg_ksp(ksp, f.high.A, h, nullptr, f.P); }, "A_q2");
     unsupported([&] { setup_colagg_ksp(ksp, f.low.A, h, f.high.A, f.P); }, "A_fine");
     unsupported([&] { setup_colagg_ksp(ksp, wrong, h, nullptr, nullptr); }, "A_fine");
     unsupported([&] { setup_colagg_ksp(ksp, f.high.A, h, f.high.A, f.low.A); }, "P_q2q1");
+    Matrix other_high;
+    check(MatDuplicate(f.high.A, MAT_COPY_VALUES, other_high.out()), "distinct Q2 pointer");
+    unsupported([&] { setup_colagg_ksp(ksp, other_high, h, f.high.A, f.P); }, "A_fine");
+    ColaggHierarchy empty;
+    unsupported([&] { setup_colagg_ksp(ksp, f.low.A, empty, nullptr, nullptr); }, "hierarchy");
     ColaggOptions options;
-    options.inplane_m = 0;
-    unsupported([&] { build(f.low.A, f.low.maps, f.low.xyz, f.low.constraints, options); },
-                "inplane_m");
-    options = {};
     options.rtol = -1;
     unsupported([&] { setup_colagg_ksp(ksp, f.low.A, h, nullptr, nullptr, options); }, "rtol");
+    options = {};
+    options.three_level = true;
+    unsupported([&] { setup_colagg_ksp(ksp, f.low.A, h, nullptr, nullptr, options); },
+                "three_level");
 }
 
-void test_rbm() {
-    Fixture f(small);
+void check_tentative_blocks(Fixture& f, const ColaggHierarchy& h) {
+    using Block = std::array<int, 3>;
+    std::map<PetscInt, Block> modal_block, coarse_block;
+    std::map<std::pair<int, int>, std::set<PetscInt>> group_columns;
+    for (std::size_t node = 0; node < f.low.xyz.x.size(); ++node) {
+        const int column = f.low.maps.column_id[node], layer = f.low.maps.layer_lo[node];
+        const Block block{(column % (f.spec.nx + 1)) / 4, (column / (f.spec.nx + 1)) / 4, layer};
+        for (int component = 0; component < 3; ++component) {
+            const auto row = static_cast<PetscInt>(3 * node + component);
+            PetscInt count = 0;
+            const PetscInt* columns = nullptr;
+            const PetscScalar* entries = nullptr;
+            check(MatGetRow(h.P1, row, &count, &columns, &entries), "aggregate support");
+            for (PetscInt j = 0; j < count; ++j) {
+                if (std::abs(entries[j]) <= 1e-15)
+                    continue;
+                const auto [position, inserted] = modal_block.emplace(columns[j], block);
+                require(inserted || position->second == block, "P1 columns are aggregate-local");
+                group_columns[{column, layer}].insert(columns[j]);
+            }
+            check(MatRestoreRow(h.P1, row, &count, &columns, &entries), "aggregate restore");
+        }
+    }
+    PetscInt next = 0;
+    for (const auto& [key, columns] : group_columns) {
+        (void)key;
+        require(!columns.empty(), "each column-layer aggregate has modes");
+        for (const auto column : columns)
+            require(column == next++, "P1 modes are contiguous in column/layer order");
+    }
+    require(next == h.n_colagg, "P1 contains no empty modal columns");
+    std::set<Block> represented;
+    for (PetscInt row = 0; row < h.n_colagg; ++row) {
+        PetscInt count = 0;
+        const PetscInt* columns = nullptr;
+        const PetscScalar* entries = nullptr;
+        check(MatGetRow(h.P2, row, &count, &columns, &entries), "tentative block support");
+        for (PetscInt j = 0; j < count; ++j) {
+            if (std::abs(entries[j]) <= 1e-15)
+                continue;
+            const auto block = modal_block.at(row);
+            const auto [position, inserted] = coarse_block.emplace(columns[j], block);
+            require(inserted || position->second == block,
+                    "unsmoothed P2 columns stay in origin-aligned 4x4 blocks and layers");
+            represented.insert(block);
+        }
+        check(MatRestoreRow(h.P2, row, &count, &columns, &entries), "tentative block restore");
+    }
+    std::set<Block> expected;
+    for (int layer = 0; layer < f.spec.nlayers; ++layer)
+        for (int j = 0; j <= f.spec.ny / 4; ++j)
+            for (int i = 0; i <= f.spec.nx / 4; ++i)
+                expected.insert({i, j, layer});
+    require(represented == expected, "all full and remainder blocks are represented");
+    require(static_cast<PetscInt>(coarse_block.size()) == h.n_coarse,
+            "tentative P2 has no empty coarse columns");
+}
+
+void check_smoothing(Fixture& f) {
     for (int mode = 0; mode < 6; ++mode)
         require(range_residual(f.P, rigid(f.high.xyz, mode), {}) <= 1e-12,
                 "independent geometric transfer/least-squares oracle preserves rigid modes");
@@ -842,8 +1148,49 @@ void test_rbm() {
     ColaggOptions unsmoothed;
     unsmoothed.smoothed_inplane = false;
     auto control = hierarchy(f, unsmoothed);
+    check_tentative_blocks(f, control);
     check_rbm(f, control, true);
-    test_validation(f, h);
+    test_setup_validation(f, h);
+    PetscBool same = PETSC_FALSE;
+    check(MatEqual(h.P1, control.P1, &same), "smoothing leaves P1 deterministic");
+    require(same == PETSC_TRUE, "P1 is independent of in-plane smoothing");
+    auto tentative = product(control.P1, control.P2);
+    auto smoothed = product(h.P1, h.P2);
+    for (int mode = 0; mode < 6; ++mode) {
+        const auto target = rigid(f.low.xyz, mode);
+        std::vector<double> coefficients;
+        require(range_residual(tentative, target, {}, &coefficients) <= 1e-12,
+                "tentative interpolation reproduces nodal rigid modes");
+        mfem::Vector input(coefficients.data(), static_cast<int>(coefficients.size()));
+        auto coarse = petsc_vector(input);
+        Vector image;
+        check(MatCreateVecs(smoothed, nullptr, image.out()), "smoothed RBM image");
+        check(MatMult(smoothed, coarse, image), "smoothed interpolation with RBM coefficients");
+        const auto actual = values(image);
+        double error = 0, squared_norm = 0;
+        for (std::size_t i = 0; i < actual.size(); ++i) {
+            error += std::pow(actual[i] - target[i], 2);
+            squared_norm += target[i] * target[i];
+        }
+        require(std::sqrt(error / squared_norm) <= 1e-12,
+                "smoothing update annihilates each tentative RBM coefficient vector");
+    }
+}
+
+void test_rbm() {
+    Fixture f(small);
+    std::vector<std::pair<std::string, std::function<void()>>> cases{
+        {"S smoothed/unsmoothed RBMs", [&] { check_smoothing(f); }}};
+    // Column counts are (nx+1, ny+1). These exercise isolated 1x1,
+    // both strip orientations, 2/3-wide remainders, and exact 4x4 tiling.
+    for (const auto [nx, ny] : {std::pair{4, 4}, {4, 5}, {5, 4}, {6, 6}, {7, 7}}) {
+        cases.emplace_back("remainder " + std::to_string(nx + 1) + "x" + std::to_string(ny + 1),
+                           [nx, ny] {
+                               Fixture remainder({"remainder", nx, ny, 2, 2, .75, 3.3, 1});
+                               check_smoothing(remainder);
+                           });
+    }
+    run_checks(cases);
 }
 
 void test_rap_spd() {
@@ -1004,6 +1351,9 @@ void check_setup(
     check(KSPGetPC(ksp, &pc), "outer PC");
     check(PCGetType(pc, &type), "outer PC type");
     require(std::string(type) == PCMG, "colagg installs PCMG");
+    PCMGType mg_type;
+    check(PCMGGetType(pc, &mg_type), "PCMG cycle composition");
+    require(mg_type == PC_MG_MULTIPLICATIVE, "PCMG uses a multiplicative cycle");
     PetscInt levels = 0;
     check(PCMGGetLevels(pc, &levels), "PCMG level count");
     require(levels == (q2 ? 4 : 3) - (options.three_level ? 1 : 0),
@@ -1049,6 +1399,60 @@ void check_setup(
     MatFactorShiftType shift;
     check(PCFactorGetShiftType(coarse_pc, &shift), "coarse shift type");
     require(shift == MAT_SHIFT_NONE, "coarse LU has no diagonal shift");
+    for (Mat geometric : {f.low.A.value, q2 ? f.high.A.value : f.low.A.value}) {
+        MatNullSpace near = nullptr;
+        check(MatGetNearNullSpace(geometric, &near), "geometric near-nullspace");
+        require(near != nullptr, "geometric operators retain rigid-body near-nullspace data");
+        PetscBool constant = PETSC_FALSE;
+        PetscInt count = 0;
+        check(MatNullSpaceGetVecs(near, &constant, &count, nullptr), "near-nullspace mode count");
+        require(count == 6 && constant == PETSC_FALSE, "six geometric rigid-body vectors");
+    }
+}
+
+PetscErrorCode failing_column_apply(PC pc, Vec, Vec) {
+    PetscObject object = nullptr;
+    PetscCall(PetscObjectQuery(reinterpret_cast<PetscObject>(pc), "acceptance_failure", &object));
+    void* pointer = nullptr;
+    PetscCall(PetscContainerGetPointer(reinterpret_cast<PetscContainer>(object), &pointer));
+    ++*static_cast<int*>(pointer);
+    return PETSC_ERR_USER;
+}
+
+void test_callback_failure() {
+    Fixture f(small);
+    auto h = hierarchy(f);
+    Solver ksp;
+    check(KSPCreate(PETSC_COMM_SELF, ksp.out()), "callback-failure KSP");
+    setup_colagg_ksp(ksp, f.high.A, h, f.high.A, f.P);
+    check_setup(ksp, f, h, {});
+    PC mg = nullptr, column = nullptr;
+    KSP smoother = nullptr;
+    check(KSPGetPC(ksp, &mg), "callback-failure MG");
+    check(PCMGGetSmoother(mg, 1, &smoother), "column smoother");
+    check(KSPGetPC(smoother, &column), "column shell");
+    int calls = 0;
+    Container context;
+    check(PetscContainerCreate(PETSC_COMM_SELF, context.out()), "failure-injection context");
+    check(PetscContainerSetPointer(context, &calls), "failure counter");
+    check(PetscObjectCompose(reinterpret_cast<PetscObject>(column),
+                             "acceptance_failure",
+                             reinterpret_cast<PetscObject>(context.value)),
+          "PC-owned failure counter");
+    // Retain the production shell context and its destructor. Only this nested
+    // callback returns a controlled PETSc failure to exercise solver propagation.
+    check(PCShellSetApply(column, failing_column_apply), "inject nested callback failure");
+    auto x = duplicate(f.high.b);
+    check(VecSet(x, 0), "failure initial iterate");
+    bool surfaced = false;
+    try {
+        const auto record = solve_colagg(ksp, f.high.b, x, f.high.A);
+        surfaced = record.converged == PETSC_FALSE && record.reason <= 0;
+    } catch (const std::exception&) {
+        surfaced = true;
+    }
+    require(calls > 0, "solve_colagg actually invokes the nested column callback");
+    require(surfaced, "nested PCSHELL failure propagates without reporting convergence");
 }
 
 double peak_rss() {
@@ -1065,12 +1469,39 @@ void safety_limit() {
     require(peak_rss() < 4096, "4096 MiB safety stop reached; stop the entire scan", 6);
 }
 
+void available_memory_limit() {
+#if defined(__linux__)
+    // The box exposes MemAvailable through free. Keep procfs parsing out of
+    // C++; this guard runs before each large fixture, after the S preflight.
+    FILE* pipe = popen("LC_ALL=C free -b", "r");
+    require(pipe != nullptr, "cannot query available box memory; stop the entire scan", 6);
+    std::array<char, 512> line{};
+    std::uint64_t available = 0;
+    bool found = false;
+    while (fgets(line.data(), static_cast<int>(line.size()), pipe)) {
+        std::istringstream fields(line.data());
+        std::string label;
+        std::uint64_t total = 0, used = 0, free = 0, shared = 0, cached = 0;
+        if (fields >> label && label == "Mem:" &&
+            fields >> total >> used >> free >> shared >> cached >> available)
+            found = true;
+    }
+    const int status = pclose(pipe);
+    require(status == 0 && found, "cannot read MemAvailable; stop the entire scan", 6);
+    require(
+        available >= (std::uint64_t{4} << 30), "MemAvailable below 4 GiB; stop the entire scan", 6);
+#endif
+}
+
 struct Measurement {
     Case spec;
     ColaggOptions options;
     ColaggSolveRecord record;
     PetscInt n_dof = 0, fine_nnz = 0, rank3 = 0, deficient = 0;
     double r1 = 0, r2 = 0, pv = 0, rbm = 0;
+    double hierarchy_bytes = 0;
+    std::optional<double> rss_delta_factor_bytes;
+    bool factor_bytes_applicable = false;
     Spd spd;
     bool correct = false, gate_a1 = false, gate_b = false, gate_c = false;
     double setup_wu() const { return record.setup_seconds / record.wu_seconds; }
@@ -1162,10 +1593,26 @@ Measurement measure(Fixture& f, ColaggOptions options = {}) {
     check(MatGetInfo(factor, MAT_LOCAL, &info), "coarse factor statistics");
     require(record.coarse_factor_nnz == static_cast<PetscInt>(info.nz_used),
             "factor nnz comes from MatGetInfo");
-    // Keep the specified metric. PETSc 3.26 SeqAIJ reports zero memory; an
-    // alternative needs approval and must not be silently substituted here.
-    require(std::abs(record.coarse_factor_bytes - info.memory) <= 1e-12,
-            "factor bytes use the brief's MatGetInfo.memory metric");
+    PetscBool sequential = PETSC_FALSE;
+    check(PetscObjectTypeCompare(reinterpret_cast<PetscObject>(factor), MATSEQAIJ, &sequential),
+          "factor storage type");
+    MatSolverType package = nullptr;
+    check(PCFactorGetMatSolverType(lu, &package), "measured factor package");
+    measured.factor_bytes_applicable =
+        sequential == PETSC_TRUE && package && std::string(package) == MATSOLVERPETSC;
+    if (measured.factor_bytes_applicable) {
+        PetscInt factor_n = 0;
+        check(MatGetSize(factor, &factor_n, nullptr), "factor order for analytic bytes");
+        const double n = static_cast<double>(factor_n);
+        // Approved runtime formula, including row/col/icol permutation indices.
+        // This is analytic storage, independent of MatGetInfo.memory (often zero).
+        const double expected_bytes = info.nz_allocated * (sizeof(PetscScalar) + sizeof(PetscInt)) +
+                                      2 * (n + 1) * sizeof(PetscInt) + n * sizeof(PetscScalar) +
+                                      3 * n * sizeof(PetscInt);
+        require(expected_bytes > 0 &&
+                    std::abs(record.coarse_factor_bytes - expected_bytes) <= 1e-12 * expected_bytes,
+                "coarse_factor_bytes uses analytic factor storage including permutations");
+    }
     check(MatGetInfo(coarse_a, MAT_LOCAL, &info), "coarse operator nnz");
     PetscInt coarse_n = 0;
     check(MatGetSize(coarse_a, &coarse_n, nullptr), "coarse operator size");
@@ -1173,11 +1620,36 @@ Measurement measure(Fixture& f, ColaggOptions options = {}) {
             "coarse dimensions/nnz reflect actual operator");
     require(record.coarse_factor_seconds >= 0 && record.coarse_solve_seconds >= 0,
             "separate factor and accumulated coarse solve times");
+    std::set<Mat> stored{f.high.A.value, f.low.A.value, f.P.value, h.P1, h.A1, h.P2, h.A0};
+    PetscInt levels = 0;
+    check(PCMGGetLevels(mg, &levels), "hierarchy storage level count");
+    for (PetscInt level = 1; level < levels; ++level) {
+        Mat restriction = nullptr;
+        check(PCMGGetRestriction(mg, level, &restriction), "hierarchy restriction storage");
+        if (restriction) {
+            PetscBool explicit_aij = PETSC_FALSE;
+            check(PetscObjectTypeCompare(
+                      reinterpret_cast<PetscObject>(restriction), MATSEQAIJ, &explicit_aij),
+                  "explicit restriction type");
+            if (explicit_aij == PETSC_TRUE)
+                stored.insert(restriction);
+        }
+    }
+    for (Mat a : stored) {
+        if (!a)
+            continue;
+        PetscInt rows = 0;
+        check(MatGetSize(a, &rows, nullptr), "explicit hierarchy matrix rows");
+        check(MatGetInfo(a, MAT_LOCAL, &info), "explicit hierarchy storage");
+        measured.hierarchy_bytes += info.nz_allocated * (sizeof(PetscScalar) + sizeof(PetscInt)) +
+                                    (4. * static_cast<double>(rows) + 1) * sizeof(PetscInt);
+    }
+    require(measured.hierarchy_bytes > 0, "analytic explicit hierarchy storage is positive");
     safety_limit();
     return measured;
 }
 
-void test_analytic() {
+void check_analytic() {
     Fixture f(small);
     const auto result = measure(f);
     require(result.gate_a1, "S converged with explicit true residual <= 1e-12", 6);
@@ -1188,6 +1660,11 @@ void test_analytic() {
     check(KSPCreate(PETSC_COMM_SELF, ksp.out()), "Q1 KSP");
     setup_colagg_ksp(ksp, f.low.A, h, nullptr, nullptr);
     check_setup(ksp, f, h, {}, false);
+}
+
+void test_analytic() {
+    run_checks({{"S analytic solve and Q1 setup", check_analytic},
+                {"nested callback failure", test_callback_failure}});
 }
 
 const std::string alternatives =
@@ -1263,6 +1740,9 @@ void write_json(std::ostream& output, const Measurement& m) {
         {"coarse_nnz", number(r.coarse_nnz)},
         {"coarse_factor_nnz", number(r.coarse_factor_nnz)},
         {"coarse_factor_bytes", number(r.coarse_factor_bytes)},
+        {"hierarchy_bytes", number(m.hierarchy_bytes)},
+        {"rss_delta_factor_bytes",
+         m.rss_delta_factor_bytes ? number(*m.rss_delta_factor_bytes) : JsonValue{'0', "null"}},
         {"coarse_factor_seconds", number(r.coarse_factor_seconds)},
         {"coarse_solve_seconds", number(r.coarse_solve_seconds)},
         {"coarse_solve_wu_per_iter",
@@ -1310,6 +1790,8 @@ void write_json(std::ostream& output, const Measurement& m) {
                                              {"coarse_nnz", 'n'},
                                              {"coarse_factor_nnz", 'n'},
                                              {"coarse_factor_bytes", 'n'},
+                                             {"hierarchy_bytes", 'n'},
+                                             {"rss_delta_factor_bytes", '?'},
                                              {"coarse_factor_seconds", 'n'},
                                              {"coarse_solve_seconds", 'n'},
                                              {"coarse_solve_wu_per_iter", 'n'},
@@ -1356,6 +1838,27 @@ void report_row(std::ostream& report, const Measurement& m) {
            << m.record.peak_rss_mib << " | " << m.record.wu_per_digit << " | "
            << m.record.coarse_factor_nnz << " | " << m.record.coarse_factor_bytes << " | "
            << m.solve_proxy() << " | " << (m.correct && m.gate_a1 ? "PASS" : "FAIL") << " |\n";
+    if (m.rss_delta_factor_bytes && m.factor_bytes_applicable) {
+        const long page_bytes = sysconf(_SC_PAGESIZE);
+        // Eight arrays: a, j, i, diag, solve_work, row, col, icol.
+        if (page_bytes > 0 &&
+            *m.rss_delta_factor_bytes < m.record.coarse_factor_bytes - 8. * page_bytes)
+            report << "metric_anomaly: RSS factor delta below analytic storage minus page slack "
+                      "(informational).\n";
+    }
+}
+
+void check_report_rows(const std::filesystem::path& path, std::size_t expected) {
+    std::ifstream input(path);
+    require(input.good(), "reopen results.jsonl");
+    std::string line;
+    std::size_t rows = 0;
+    while (std::getline(input, line)) {
+        require(!line.empty() && line.front() == '{' && line.back() == '}',
+                "each completed measurement is persisted as one JSON object");
+        ++rows;
+    }
+    require(input.eof() && rows == expected, "exact persisted JSONL record count");
 }
 
 void test_scan(const Arguments& args) {
@@ -1366,7 +1869,7 @@ void test_scan(const Arguments& args) {
     report << "实测：只有成功完成测量的运行才写 JSON；未执行的运行不伪造指标。\n\n"
               "进程 RSS 为保守的组内累计峰值。内存门通过只表明本卡规模，实板门以 K1/E8 为准。\n\n"
               "| group | mesh | AR | E ratio | three_level | iterations | residual | RSS MiB | "
-              "WU/digit | factor nnz | factor bytes | coarse WU proxy | correctness |\n"
+              "WU/digit | factor nnz | factor bytes (analytic) | coarse WU proxy | correctness |\n"
               "|---|---|---|---|---|---|---|---|---|---|---|---|---|\n";
     try {
         // Exercise the actual entry point on S before allocating large cases.
@@ -1385,12 +1888,14 @@ void test_scan(const Arguments& args) {
             std::vector<Measurement> runs;
             for (const auto& spec : cases) {
                 safety_limit();
+                available_memory_limit();
                 Fixture f(spec);
                 runs.push_back(measure(f));
                 write_json(json, runs.back());
                 report_row(report, runs.back());
             }
             require(runs.size() == 5, "exactly four A and one additional H records");
+            check_report_rows(args.out / "results.jsonl", 5);
             const bool a2 = runs[0].gate_a1 &&
                             runs[1].record.iterations <= 1.5 * runs[0].record.iterations &&
                             runs[2].record.iterations <= 1.5 * runs[0].record.iterations;
@@ -1402,6 +1907,7 @@ void test_scan(const Arguments& args) {
                 individual &= run.correct && run.gate_a1 && run.gate_b && run.gate_c;
             require(individual && a2 && a3 && a4, "A/H correctness and all three gates", 6);
         } else {
+            available_memory_limit();
             Fixture f({"C", 32, 16, 6, 1, .5, 33, 1});
             ColaggOptions options;
             const auto four = measure(f, options);
@@ -1411,15 +1917,23 @@ void test_scan(const Arguments& args) {
             const auto three = measure(f, options);
             write_json(json, three);
             report_row(report, three);
+            check_report_rows(args.out / "results.jsonl", 2);
             const bool nnz_lower = four.record.coarse_factor_nnz < three.record.coarse_factor_nnz;
-            const bool bytes_lower =
-                four.record.coarse_factor_bytes < three.record.coarse_factor_bytes;
+            const bool bytes_applicable =
+                four.factor_bytes_applicable && three.factor_bytes_applicable;
+            const bool bytes_lower = bytes_applicable && four.record.coarse_factor_bytes <
+                                                             three.record.coarse_factor_bytes;
             const bool wu_lower = four.solve_proxy() < three.solve_proxy();
-            report << "\ncompare_nnz_lower: " << nnz_lower
-                   << "\ncompare_bytes_lower: " << bytes_lower << "\ncompare_wu_lower: " << wu_lower
-                   << '\n';
+            report << "\ncompare_nnz_lower: " << nnz_lower << "\ncompare_bytes_lower: "
+                   << (bytes_applicable ? (bytes_lower ? "true" : "false") : "not_applicable")
+                   << "\ncompare_wu_lower: " << wu_lower << '\n';
+            if (!bytes_applicable) {
+                report << "Factor-memory formula not_applicable: report to architect.\n";
+                std::cerr << "Factor-memory formula not_applicable: report to architect.\n";
+            }
             require(
-                four.correct && four.gate_a1 && nnz_lower && bytes_lower && wu_lower,
+                four.correct && four.gate_a1 && nnz_lower && (!bytes_applicable || bytes_lower) &&
+                    wu_lower,
                 "C four-level correctness/residual and strictly lower factor nnz/bytes/WU proxy",
                 6);
         }
@@ -1435,7 +1949,7 @@ void test_scan(const Arguments& args) {
 
 int run(const Arguments& args) {
     if (args.command == "maps")
-        test_maps();
+        test_maps(args.executable);
     else if (args.command == "rbm")
         test_rbm();
     else if (args.command == "rap-spd")
@@ -1454,6 +1968,7 @@ int main(int argc, char** argv) {
     Arguments args;
     try {
         args = parse(std::vector<std::string>(argv + 1, argv + argc));
+        args.executable = std::filesystem::absolute(argv[0]);
     } catch (const Failure& error) {
         std::cerr << error.what() << '\n';
         return error.code; // Parse before initialization and all report I/O.
