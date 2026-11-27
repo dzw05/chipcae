@@ -282,8 +282,8 @@ if(TARGET chipcae_solve_inputs)
         endforeach()
     endif()
 
-    # Restore the other eight B cases in stage 2 after solve-region-piece-union-finish
-    # merges the case_loader void-layer polygon support.
+    # The remaining eight B cases stay disabled until parts-disabled-restore stage 2,
+    # after solve-region-piece-union-finish merges case_loader void-layer polygon support.
     foreach(_parts_case IN ITEMS pending_missing pending_missing_reverse)
         _parts_test(${_parts_case})
         set_tests_properties(solve_parts_${_parts_case} PROPERTIES
