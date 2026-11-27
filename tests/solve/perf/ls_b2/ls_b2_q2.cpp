@@ -2,6 +2,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -76,6 +77,7 @@ using Matrix = Handle<Mat, MatDestroy>;
 using Vector = Handle<Vec, VecDestroy>;
 using Solver = Handle<KSP, KSPDestroy>;
 using NullSpace = Handle<MatNullSpace, MatNullSpaceDestroy>;
+using Viewer = Handle<PetscViewer, PetscViewerDestroy>;
 
 // A small serializer keeps this standalone target independent of product JSON helpers.
 struct Json {
@@ -142,10 +144,11 @@ struct Json {
 };
 
 struct Config {
-    std::string group = "A", method, variant, format = "aij", json, selftest;
+    std::string group = "A", method, variant, format = "aij", json, selftest, diag_gamg;
     int nx = 0, ny = 0, kz = 2;
     double ar = 3.3, ratio = 1;
     bool diagnostic = false;
+    bool untimed() const { return diagnostic || !diag_gamg.empty(); }
     int layers() const { return group == "A" ? 2 : 15; }
     int nz() const { return layers() * kz; }
     double ly() const { return group == "A" ? 1. / 3 : .75; }
@@ -176,6 +179,7 @@ Config parse(int argc, char** argv) {
                                         "--format",
                                         "--json",
                                         "--floor-diagnostic",
+                                        "--diag-gamg",
                                         "--selftest"};
     for (const auto& [k, v] : args) {
         (void)v;
@@ -238,8 +242,17 @@ Config parse(int argc, char** argv) {
         c.variant = args.at("--variant");
     if (c.method == "pmg_colagg" && !args.contains("--variant"))
         c.variant = "pbj";
+    if (args.contains("--diag-gamg")) {
+        c.diag_gamg = args.at("--diag-gamg");
+        require(!c.diag_gamg.empty(), "empty --diag-gamg directory");
+    }
+    const bool diag_variant =
+        c.variant == "d2j" || c.variant == "d2s" || c.variant == "d3a" || c.variant == "d3m";
+    require(!diag_variant || !c.diag_gamg.empty(), "diagnostic --variant requires --diag-gamg");
     require((c.method == "pmg_colagg" && (c.variant == "pbj" || c.variant == "sj")) ||
-                (c.method == "gamg_tuned" && (c.variant == "t01" || c.variant == "t05")) ||
+                (c.method == "gamg_tuned" &&
+                 (c.variant == "t01" || c.variant == "t05" || c.variant == "t01l1" ||
+                  c.variant == "t05l1" || diag_variant)) ||
                 (c.method == "boomeramg" && (c.variant == "s05" || c.variant == "s08")) ||
                 ((c.method == "lu" || c.method == "gamg") && !args.contains("--variant")),
             "--variant missing or incompatible with --method");
@@ -247,11 +260,28 @@ Config parse(int argc, char** argv) {
         c.format = args.at("--format");
     require(c.format == "aij" || c.format == "baij", "unknown --format");
     c.diagnostic = args.contains("--floor-diagnostic");
+    require(c.diag_gamg.empty() ||
+                (c.group == "A" && c.method == "gamg_tuned" && !c.diagnostic && c.format == "aij"),
+            "--diag-gamg requires A gamg_tuned aij without --floor-diagnostic");
     c.json = args.at("--json");
     require(std::isfinite(c.height()) && c.height() > 0, "unrepresentable --ar geometry");
     const double dofs = 3. * (2. * c.nx + 1) * (2. * c.ny + 1) * (2 * c.nz() + 1);
     require(dofs < std::numeric_limits<int>::max() / 400.,
             "mesh exceeds supported CSR index range");
+    if (!c.diag_gamg.empty()) {
+        const auto directory = std::filesystem::path(c.diag_gamg);
+        std::error_code error;
+        std::filesystem::create_directories(directory, error);
+        require(!error && std::filesystem::is_directory(directory),
+                "unwritable --diag-gamg directory");
+        // A unique probe cannot truncate an existing diagnostic artifact.
+        const auto probe_path =
+            directory / (".write-probe-" + std::to_string(Clock::now().time_since_epoch().count()));
+        std::ofstream probe(probe_path);
+        require(probe.good(), "unwritable --diag-gamg directory");
+        probe.close();
+        std::filesystem::remove(probe_path);
+    }
     std::ofstream probe(c.json);
     require(probe.good(), "unwritable --json " + c.json);
     probe.close();
@@ -954,6 +984,60 @@ void fixed_options() {
         check(PetscOptionsSetValue(nullptr, "-log_view", logging));
     check(PetscLogDefaultBegin());
 }
+void diagnostic_options(const Config& c, const Geometry& g, const std::vector<int>& essential) {
+    if (c.diag_gamg.empty())
+        return;
+    auto path = [&](const char* name) {
+        return (std::filesystem::path(c.diag_gamg) / name).string();
+    };
+    // PetscInfoSetFile appends the MPI rank (.0 in this serial benchmark).
+    check(PetscInfoSetFile(path("info.log").c_str(), "w"));
+    check(PetscInfoAllow(PETSC_TRUE));
+    for (const char* name : {"P0.bin", "P.bin"}) {
+        std::ofstream empty(path(name), std::ios::binary | std::ios::trunc);
+        require(empty.good(), "cannot initialize diagnostic matrix export");
+    }
+    // ViewFromOptions creates/destroys a viewer at each coarsening. Its default
+    // WRITE mode overwrites earlier levels, so request APPEND explicitly.
+    set_option("-pc_gamg_agg_view_initial_prolongation",
+               ("binary:" + path("P0.bin") + "::append").c_str());
+    set_option("-pc_gamg_agg_view_prolongation", ("binary:" + path("P.bin") + "::append").c_str());
+    set_option("-ksp_view_pmat", ("binary:" + path("A.bin")).c_str());
+    Json::Array nodes, pinned;
+    for (std::size_t i = 0; i < g.l2.xyz.size(); ++i) {
+        Json::Array xyz, dofs;
+        for (double v : g.l2.xyz[i])
+            xyz.emplace_back(v);
+        for (int d : g.l2.vdof[i])
+            dofs.emplace_back(d);
+        nodes.emplace_back(Json::Object{{"xyz", xyz}, {"dofs", dofs}});
+    }
+    for (int d : essential)
+        pinned.emplace_back(d);
+    std::ofstream stream(path("geom.json"));
+    require(stream.good(), "cannot write diagnostic geometry");
+    Json(Json::Object{{"nodes", nodes}, {"essential", pinned}}).write(stream);
+    stream << '\n';
+    require(stream.good(), "failed writing diagnostic geometry");
+}
+void export_gamg_levels(PC pc, const Config& c) {
+    if (c.diag_gamg.empty())
+        return;
+    Index levels = 0;
+    check(PCMGGetLevels(pc, &levels));
+    for (Index l = 0; l < levels; ++l) {
+        KSP sub = nullptr;
+        Mat p = nullptr;
+        check(PCMGGetSmoother(pc, l, &sub));
+        check(KSPGetOperators(sub, nullptr, &p));
+        Viewer viewer;
+        const auto path =
+            std::filesystem::path(c.diag_gamg) / ("A_level" + std::to_string(l) + ".bin");
+        check(PetscViewerBinaryOpen(
+            PETSC_COMM_SELF, path.string().c_str(), FILE_MODE_WRITE, viewer.out()));
+        check(MatView(p, viewer));
+    }
+}
 struct Hierarchy {
     std::vector<Matrix> real, transfers;
     Instrumentation counts;
@@ -1061,14 +1145,27 @@ void build_hierarchy(Hierarchy& h, AssembledSystem& s, Geometry& g, const Config
         check(PCSetType(pc, PCGAMG));
         set_option("-pc_mg_log", "true");
         if (c.method == "gamg_tuned") {
-            set_option("-pc_gamg_threshold", c.variant == "t01" ? "0.01" : "0.05");
-            set_option("-pc_gamg_aggressive_coarsening", "0");
+            const bool high_threshold = c.variant == "t05" || c.variant == "t05l1";
+            const bool l1 = c.variant == "t01l1" || c.variant == "t05l1";
+            set_option("-pc_gamg_threshold", high_threshold ? "0.05" : "0.01");
+            set_option("-pc_gamg_aggressive_coarsening", c.variant == "d3a" ? "1" : "0");
             set_option("-mg_levels_ksp_type", "chebyshev");
             set_option("-mg_levels_ksp_max_it", "3");
-            set_option("-mg_levels_pc_type", "pbjacobi");
+            set_option("-mg_levels_pc_type",
+                       l1 || c.variant == "d2j" ? "jacobi"
+                       : c.variant == "d2s"     ? "sor"
+                                                : "pbjacobi");
+            if (l1) {
+                set_option("-mg_levels_pc_jacobi_type", "rowl1");
+                set_option("-pc_gamg_use_sa_esteig", "false");
+            }
+            if (c.variant == "d3m")
+                set_option("-pc_gamg_mis_k_minimum_degree_ordering", "true");
         }
         check(KSPSetFromOptions(h.ksp));
-        check(KSPSetUp(h.ksp));
+        const auto setup_code = KSPSetUp(h.ksp);
+        export_gamg_levels(pc, c);
+        check(setup_code);
         PCFailedReason setup_reason = PC_NOERROR;
         check(PCGetFailedReason(pc, &setup_reason));
         if (setup_reason != PC_NOERROR)
@@ -1165,7 +1262,7 @@ RunResult guarded_solve(Hierarchy& h, AssembledSystem& s, Vec x, const Config& c
     int stagnant = 0;
     do {
         const auto start = Clock::now();
-        h.counts.active = !c.diagnostic;
+        h.counts.active = !c.untimed();
         const auto code = KSPSolve(h.ksp, s.b, x);
         h.counts.active = false;
         result.solve_seconds += seconds(start);
@@ -1405,7 +1502,7 @@ Json level_report(const Hierarchy& h,
                   const Config& c,
                   const EventSnapshot& before,
                   const EventSnapshot& after) {
-    if (c.diagnostic || h.real.empty())
+    if (c.untimed() || h.real.empty())
         return nullptr;
     Json::Array levels;
     for (std::size_t l = 0; l < h.real.size(); ++l) {
@@ -1521,6 +1618,7 @@ int run(const Config& c) {
     try {
         Geometry geometry(c);
         auto system = assemble(geometry, c);
+        diagnostic_options(c, geometry, system.essential);
         auto x = duplicate(system.b);
         Hierarchy hierarchy;
         Observation observation;
@@ -1564,7 +1662,7 @@ int run(const Config& c) {
         if (gamg)
             after = snapshot(hierarchy);
         system.checkpoints["solve"] = memory_usage();
-        const double wu = c.diagnostic ? 0 : work_unit(system.a, x);
+        const double wu = c.untimed() ? 0 : work_unit(system.a, x);
         out["n_dof"] = rows(system.a);
         out["nnz"] = static_cast<long long>(info(system.a).nz_used);
         out["iterations"] = result.iterations;
@@ -1584,7 +1682,7 @@ int run(const Config& c) {
         out["omega_inf"] = norm(r, NORM_INFINITY) / (anorm * xnorm + bnorm);
         const double digits = result.relative > 0 ? -std::log10(result.relative) : 0;
         out["digits"] = digits;
-        if (!c.diagnostic) {
+        if (!c.untimed()) {
             out["setup_seconds"] = setup;
             out["solve_seconds"] = result.solve_seconds;
             out["wu_seconds"] = wu;
@@ -1596,7 +1694,7 @@ int run(const Config& c) {
             }
         }
         out["level_stats"] = level_report(hierarchy, c, before, after);
-        if (c.method != "lu" && !c.diagnostic) {
+        if (c.method != "lu" && !c.untimed()) {
             out["outer_matmult_calls"] = hierarchy.counts.outer.calls;
             out["outer_matmult_seconds"] = hierarchy.counts.outer.seconds;
             out["fine_matmult_calls"] = hierarchy.counts.fine.calls;
@@ -1633,7 +1731,10 @@ int run(const Config& c) {
         check(VecDot(diff, adiff, &energy));
         check(VecDot(system.analytic, analytic_action, &denominator));
         const double energy_scale = std::sqrt(std::max(0., PetscRealPart(denominator)));
-        out["energy_err_exact"] = std::sqrt(std::max(0., PetscRealPart(energy))) / energy_scale;
+        // std::max(0, NaN) returns 0: never turn a failed, nonfinite solve into
+        // an apparent zero energy error. The serializer represents it as null.
+        if (std::isfinite(PetscRealPart(energy)) && std::isfinite(energy_scale) && energy_scale > 0)
+            out["energy_err_exact"] = std::sqrt(std::max(0., PetscRealPart(energy))) / energy_scale;
         if (observation.cg && observation.objectives.size() >= 5)
             out["energy_err_hs_estimate"] = std::sqrt(observation.hs_squared) / energy_scale;
         bool correct = result.converged;

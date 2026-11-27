@@ -210,6 +210,11 @@ if(_solve_backend AND TARGET chipcae-solve AND MFEM_USE_PETSC)
     set_tests_properties(solve_ls_b2_selftest_transfer solve_ls_b2_selftest_rbm
         solve_ls_b2_selftest_rhs solve_ls_b2_small PROPERTIES
         TIMEOUT 300 LABELS "numerical")
+    add_test(NAME solve_ls_b2_gamg_zeropivot_diag COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/perf/ls_b2/diag_gamg.py
+        $<TARGET_FILE:chipcae_ls_b2_q2> --out ${CMAKE_CURRENT_BINARY_DIR}/ls_b2_gamg_diag --check)
+    set_tests_properties(solve_ls_b2_gamg_zeropivot_diag PROPERTIES
+        TIMEOUT 300 LABELS "numerical")
 endif()
 
 if(_solve_backend)

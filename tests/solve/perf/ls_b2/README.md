@@ -1,10 +1,20 @@
 # LS-B2 Q2 thin-layer benchmark
 
-Implementation is **blocked at acceptance**, with three numerical selftests passing.
-The small solver acceptance remains red. The prescribed tuned-GAMG configuration
-fails inside PETSc before instrumentation is attached. The brief's stop condition
-was applied; the full A/B/C research rounds have not been run. No threshold,
-assertion, solver parameter, or optional-dependency requirement was relaxed.
+The original implementation stopped at acceptance. The revised brief retains
+`t01` as a negative result and adds **measurement variants** `t01l1`/`t05l1`
+(l1-Jacobi, 不修复单结点聚合零列), plus an independent GAMG diagnostic.
+PETSc 3.26.1 GAMG 单结点聚合零列缺陷未修复。The prescribed B small assertion
+and the protected 1e-12 residual criterion remain unchanged.
+
+**Current status: acceptance remains red.** Release compilation, three numerical
+selftests, 14 runner checks and four analyzer checks pass. Small's seven A
+children pass; B pbj returns 6 after 1000 iterations, true residual
+1.9757299532673489e-7. The diagnostic CTest timed out twice under its mandatory
+load wait and 300-second limit. The full diagnostic round stopped with exit 2
+after a 30-minute load/memory wait before E3A. E1/E2J/E2S are measured below;
+E3A/E3M/E4/L1/L5 and full A/B/C research rounds are 未测. No parameter, gate,
+budget, or assertion was relaxed. This is a stopped implementation, not a claim
+of full brief delivery or a product-method recommendation.
 
 ## Reproduction
 
@@ -21,13 +31,16 @@ cmake -S . -B build-ls-b2 -G Ninja -DCMAKE_BUILD_TYPE=Release \
 cmake --build build-ls-b2 -j2 --target chipcae_ls_b2_q2
 ctest --test-dir build-ls-b2 -R '^solve_ls_b2_' --output-on-failure
 python3 tests/solve/perf/ls_b2/run_ls_b2.py --test-runner
+python3 tests/solve/perf/ls_b2/diag_gamg.py --test-analysis
 ```
 
 The test-first commit is `803197f28d72835a154dde71f6d63135450c9634`, based on
 `fda5947de1359b0d5f4d30bf921691af5c86eaca`. Its Release build succeeded, and all
 four functional acceptance tests failed against the stderr-only exit-1 stub.
 The runner continued all eight missing-result children. That evidence remains in
-history. This implementation replaces the stub without changing those tests.
+history. The resume adds the fifth diagnostic registration directly on top of
+the implementation; it does not rewrite history or restore a stub. The revised
+small schedule replaces t01 with t01l1 as explicitly required by the brief.
 
 Selftests use seed 20261127 and 100 random Q1 inputs against MFEM's independent
 `PRefinementTransferOperator`, plus a trilinear reproduction check. The RBM check
@@ -46,13 +59,21 @@ matrix storage is released after the PETSc copy. Product helpers and interfaces
 are unchanged.
 
 The solver paths implement reference ND LU without shift and up to three
-Richardson refinements, default GAMG, tuned GAMG t01/t05, BoomerAMG s05/s08, and
+Richardson refinements, default GAMG, tuned GAMG t01/t05, the measurement variants
+t01l1/t05l1 (实测，根因待确认), BoomerAMG s05/s08, and
 three-level p-MG Q2→Q1→column/layer aggregates with pbj/sj smoothers. Iterative
 solves use CG, an unpreconditioned norm, zero initial guess, rtol=1e-12, atol=0,
 and a total budget of 1000. Every completed solve is checked with an explicit
 `b-Ax`; positive recursive convergence alone cannot pass. Residual-guard restarts
 retain x and the remaining budget, with zero-progress/stagnation protection.
 External PETSc solver options are cleared; only `-log_view` is retained.
+
+The l1 measurement variants use exactly the prescribed threshold, no aggressive
+coarsening, three Chebyshev steps, `jacobi rowl1`, the default row-l1 scale 1.0,
+and `pc_gamg_use_sa_esteig false`. They retain the original interpolation and
+coarse operators. They are measurement variants and do not repair zero columns.
+`d2j/d2s/d3a/d3m` require `--diag-gamg`; the benchmark runner rejects them in its
+run schedules before launching a child.
 
 Real Galerkin products are formed before p-MG wrapping. Forwarding operator and
 transfer shells, smoother/coarse callbacks, and a forwarding residual callback
@@ -68,11 +89,11 @@ after three warmups. Phase counters exclude these operations. Current PETSc
 memory usage is sampled at all six stages, and platform-specific `getrusage`
 peak RSS includes auxiliary reference LU.
 
-## 实测: acceptance and stop evidence
+## 实测: historical acceptance and stop evidence (before the revision)
 
 Measured on the shared Linux box with Release, serial MFEM, PETSc 3.26.1 with
 hypre, and `OMP_NUM_THREADS=1`. Shared-host timing is observational, not a
-three-repeat research median. Values below are from the final acceptance round.
+three-repeat research median. Values below are from the original acceptance round.
 
 Release build passed without compiler diagnostics. Final CTest: **3 passed,
 1 failed** (`solve_ls_b2_small`), exit 8, 23.83 seconds. All eight small
@@ -145,6 +166,14 @@ cause has been fully diagnosed. No shift, different block size, coarsening
 parameter, smoother, or near-nullspace replacement was tried to bypass it.
 Resolving the required configuration needs an architect/dependency decision.
 
+The t01 small record is the historical 2026-11-27 13:29 measurement, SHA-256
+`eb5b2725ea3db433b83f7b682ba50e0a70dbfc8217ae9c058a523d1097efdd77`.
+Its exact error is
+`PETSc preconditioner setup failed; level=2 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT`;
+exit 6, `converged:false`, reason −11, iterations 0, peak RSS 90.1953125 MiB.
+It remains a red row in the small results above. The full A t01 row is 未测
+until the prescribed full A round runs; historical small data does not replace it.
+
 The small B 4×3 kz1 p-MG pbj solve also exhausts the 1000-step budget. A separate
 diagnostic on this same prescribed geometry found:
 
@@ -196,8 +225,8 @@ are superseded and are not used as final measurements.
 - Work stopped on the required small acceptance failure. Full A/B/C, AIJ/BAIJ
   research comparison, three-repeat timing medians, robustness ratios, memory
   slopes, coarse-fill fits, and the full instrumented benchmark audit are 未测.
-  Automatic malformed-driver checks are withheld by the runner while the small
-  numerical round is failing. The runner's own ten checks pass.
+  The revised runner also executes malformed-driver checks when a numerical
+  small result fails, so those independent checks remain observable.
 - Existing solve regressions were not run: memory was below 4 GiB at initial
   inspection, followed by the prescribed acceptance stop. No full CTest suite
   was run. No numerical result from the unrun research schedules is claimed.
@@ -215,7 +244,7 @@ python3 tests/solve/perf/ls_b2/run_ls_b2.py \
   build-ls-b2/tests/solve/chipcae_ls_b2_q2 --out build-ls-b2/ls_b2 --group-c
 ```
 
-A schedules 128 timed/diagnostic children plus the prescribed BAIJ solve. B uses
+A schedules 160 timed/diagnostic children plus the prescribed BAIJ solve. B uses
 four sizes, with mandatory GAMG and p-MG pbj and the specified A-based selection
 rule; it adds one BAIJ run per size. C schedules three p-MG pbj runs. Fresh serial
 children retain raw JSON/stdout/stderr, resource conditions, and exits under
@@ -227,6 +256,42 @@ Exits 0/5/6 with valid records are retained; 5 fails the round. Undefined exits 
 missing JSON are missing results and fail the round. Exits 2/3/4 stop the round,
 except BAIJ exit 2, labelled `实测：PETSc 不支持`. Small acceptance requires all
 eight children to return 0 and pass all specified schema/numerical assertions.
+
+The fifth CTest runs the two diagnostic variants and the prior zero-column
+identities. Run the full E1–E4 diagnosis separately (it includes E2J/E2S/E3A/E3M
+and both l1 measurement variants):
+
+```sh
+python3 tests/solve/perf/ls_b2/diag_gamg.py \
+  build-ls-b2/tests/solve/chipcae_ls_b2_q2 --out build-ls-b2/ls_b2_diag --check
+python3 tests/solve/perf/ls_b2/diag_gamg.py \
+  build-ls-b2/tests/solve/chipcae_ls_b2_q2 --out build-ls-b2/ls_b2_diag_full
+```
+
+Diagnostics wait for load average ≤6 and MemAvailable ≥2 GiB. A child exceeding
+1024 MiB or 600 seconds stops the diagnostic round. `--diag-gamg` adds only
+exports: P0/P/A binary viewers, each real level Pmat, geometry/DOFs, and PETSc
+info (PETSc appends `.0` to `info.log`). It does not change solver options;
+timings and per-level solve counters are null. The analyzer uses only the Python
+standard library and retains raw matrices and JSON. Its small-direction weights
+are normalized squared interpolation provenance, with singleton/pinned classes
+allowed to overlap. Local B_a rank uses Jacobi eigenvalues of its Gram matrix
+and a disclosed 1e-14 relative eigenvalue cutoff; this diagnostic cutoff does
+not set an acceptance gate.
+
+Viewer syntax adjustment: P0/P use `binary:<file>::append`, after truncating the
+two files once at startup. PETSc 3.26.1 creates and destroys a fresh viewer for
+each `MatViewFromOptions`; its default write mode would overwrite prior levels.
+Explicit append realizes the brief's required sequence of exported matrices and
+changes no solver parameter. The analyzer rejects incomplete level sequences.
+
+PC setup failure with zero iterates has no measured floor: floor fields remain
+null, and the runner retains that negative result. Other floor diagnostics still
+require finite positive minima. Repeated nullable timing metrics stay null.
+Nonfinite solutions also have null energy error; the revised driver prevents
+`max(0, NaN)` from turning unavailable data into a reported zero.
+The aggregate three-gate result stays N/A when a required robustness sweep is
+unavailable; passing the available subset cannot produce an overall PASS.
 
 ## 推断 / inference
 
@@ -242,3 +307,533 @@ coarse-fill models are `a·N_c^p` and `a·N_c·log2(N_c)`.
 For a future measured matrix-free WU′, the recorded-operation recalculation is
 `solve_seconds′ = solve_seconds − fine_matmult_seconds + fine_matmult_calls·WU′`
 and `E_solve′ = solve_seconds′/(WU′·digits)`. No WU′ is substituted here.
+
+<!-- revised-small:begin -->
+## 实测: revised small acceptance
+
+Release, PETSc 3.26.1, OMP_NUM_THREADS=1. Eight fresh children; exits `[0,0,0,0,0,0,0,6]`. All records pass schema checks. All seven A children pass the protected residual and correctness checks. The unchanged B pbj child exhausts 1000 iterations (reason −3). Small remains **FAIL**; no assertion or budget changed. The t01l1 result is a measurement variant: **实测，根因待确认**; it does not repair zero columns.
+
+The first attempt timed out at 300 seconds while waiting for memory after four successful children. The retry completed in 104.70 seconds, including waiting. These are one-shot observations on a shared host, not three-repeat medians. All 33 malformed CLI cases passed.
+
+| case/config | exit | n_dof | nnz | iterations | restarts | true_rel_residual | omega_inf | digits | setup_seconds | solve_seconds | wu_seconds | wu_per_digit | setup_wu | peak_rss_mib | operator_complexity | energy_err_exact | energy_err_hs_estimate | r1_max_rel_err | r2_max_rel_diff | r2_pv_rel_diff |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| A lu  | 0 | 6075 | 950677 | 1 | 0 | 1.0401121e-13 | 3.6905653e-16 | 12.98292 | 0.4119052 | 0.008318703 | 0.0016115335 | N/A | 255.59829 | 78.894531 | N/A | 3.9771723e-12 | N/A | 2.877717e-11 | N/A | N/A |
+| A gamg  | 0 | 6075 | 950677 | 149 | 0 | 7.5867263e-13 | 1.3348601e-15 | 12.119946 | 0.1968215 | 0.76962699 | 0.0005711875 | 111.17341 | 344.58299 | 88.292969 | 1.0071949 | 3.2385116e-12 | 0 | 2.2297189e-11 | 6.753515e-12 | 1.5015136e-11 |
+| A gamg_tuned t01l1 [实测，根因待确认；测量变体] | 0 | 6075 | 950677 | 80 | 0 | 8.7474145e-13 | 1.0943085e-15 | 12.05812 | 0.38574278 | 0.75416421 | 0.000688297 | 90.867887 | 560.43072 | 88.800781 | 1.1940722 | 3.4636387e-12 | 0 | 2.3688122e-11 | 5.4091832e-12 | 1.3443792e-11 |
+| A boomeramg s08 | 0 | 6075 | 950677 | 53 | 0 | 2.6669067e-13 | 5.2672287e-16 | 12.573992 | 0.25739595 | 2.2119591 | 0.001655601 | 106.25472 | 155.46979 | 206.89844 | N/A | 3.4065407e-12 | 0 | 2.5594741e-11 | 3.8943754e-12 | 9.8831927e-12 |
+| A pmg_colagg pbj | 0 | 6075 | 950677 | 36 | 0 | 9.8980405e-13 | 1.4316341e-15 | 12.004451 | 0.031499974 | 0.20577236 | 0.000607499 | 28.216242 | 51.851894 | 85.667969 | 1.1097923 | 3.5165935e-12 | 0 | 2.4920407e-11 | 4.4690419e-12 | 1.2652127e-11 |
+| A pmg_colagg sj | 0 | 6075 | 950677 | 37 | 0 | 5.4890323e-13 | 9.3238593e-16 | 12.260504 | 0.029241074 | 0.21322676 | 0.000757442 | 22.96064 | 38.605034 | 85.5625 | 1.1097923 | 3.1591514e-12 | 0 | 2.3364833e-11 | 6.0262717e-12 | 1.4539191e-11 |
+| A pmg_colagg pbj floor diagnostic | 0 | 6075 | 950677 | 36 | 0 | 9.8980405e-13 | 1.4316341e-15 | 12.004451 | N/A | N/A | N/A | N/A | N/A | 86.089844 | 1.1097923 | 3.5165935e-12 | 0 | 2.4920407e-11 | 4.4690419e-12 | 1.2652127e-11 |
+| B pmg_colagg pbj | 6 | 5859 | 898413 | 1000 | 0 | 1.97573e-07 | 2.5725267e-10 | 6.7042724 | 0.040431965 | 7.3734615 | 0.000480049 | N/A | 84.224662 | 60.449219 | 1.119956 | 6.9997324e-06 | 1.3103033e-06 | N/A | N/A | N/A |
+
+The t01l1 hierarchy is 6075/588/78/12 (fine to coarse), with operator complexity 1.1940722243201425, bitwise equal to historical t01. The original t01 negative row remains in the historical table, with its exact error and SHA-256. Full A t01 remains 未测.
+
+### 实测: revised floor and operation counts
+
+| case/config | floor_measured_min | floor_last20_min | floor_last20_max | x_iterate_max_norm_inf | floor_theory | floor_kappa_bound | kappa_inf_est |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| A pmg_colagg pbj floor diagnostic | 9.8980405e-13 | 9.8980405e-13 | 1.0846455e-06 | 0.0027510585 | 1.4325624e-14 | 5.5321568e-06 | 4.9810066e+10 |
+
+| case/config | coarse_solve_calls | coarse_solve_seconds | interp_calls | interp_restrict_calls | interp_restrict_seconds | interp_seconds | level | n_rows | nnz | residual_calls | residual_seconds | restrict_calls | restrict_seconds | smooth_calls | smooth_matmult_calls | smooth_seconds |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| A gamg  | 149 | 0.001741387 | N/A | N/A | N/A | N/A | 0 | 12 | 144 | 0 | 0 | N/A | N/A | 0 | N/A | 0 |
+| A gamg  | N/A | N/A | N/A | 298 | 0.000623902 | N/A | 1 | 96 | 6696 | 149 | 0.000779066 | N/A | N/A | 298 | N/A | 0.012193139 |
+| A gamg  | N/A | N/A | N/A | 298 | 0.019183873 | N/A | 2 | 6075 | 950677 | 149 | 0.14300003 | N/A | N/A | 298 | N/A | 0.43982598 |
+| A gamg_tuned t01l1 [实测，根因待确认；测量变体] | 80 | 0.00100123 | N/A | N/A | N/A | N/A | 0 | 12 | 144 | 0 | 0 | N/A | N/A | 0 | N/A | 0 |
+| A gamg_tuned t01l1 [实测，根因待确认；测量变体] | N/A | N/A | N/A | 160 | 0.000257644 | N/A | 1 | 78 | 6084 | 80 | 0.000544129 | N/A | N/A | 160 | N/A | 0.004000641 |
+| A gamg_tuned t01l1 [实测，根因待确认；测量变体] | N/A | N/A | N/A | 160 | 0.002573604 | N/A | 2 | 588 | 178272 | 80 | 0.007033541 | N/A | N/A | 160 | N/A | 0.046254689 |
+| A gamg_tuned t01l1 [实测，根因待确认；测量变体] | N/A | N/A | N/A | 160 | 0.022847359 | N/A | 3 | 6075 | 950677 | 80 | 0.091955803 | N/A | N/A | 160 | N/A | 0.48351454 |
+| A pmg_colagg pbj | 36 | 0.004502533 | N/A | N/A | N/A | N/A | 0 | 650 | 48100 | 0 | 0 | N/A | N/A | 0 | 0 | 0 |
+| A pmg_colagg pbj | N/A | N/A | 36 | N/A | N/A | 5.9365e-05 | 1 | 975 | 56277 | 36 | 0.000879748 | 36 | 9.1762e-05 | 72 | 180 | 0.005616825 |
+| A pmg_colagg pbj | N/A | N/A | 36 | N/A | N/A | 0.000431184 | 2 | 6075 | 950677 | 36 | 0.026725853 | 36 | 0.000617397 | 72 | 180 | 0.13892008 |
+| A pmg_colagg sj | 37 | 0.005391348 | N/A | N/A | N/A | N/A | 0 | 650 | 48100 | 0 | 0 | N/A | N/A | 0 | 0 | 0 |
+| A pmg_colagg sj | N/A | N/A | 37 | N/A | N/A | 5.4924e-05 | 1 | 975 | 56277 | 37 | 0.001007876 | 37 | 7.9731e-05 | 74 | 185 | 0.005548906 |
+| A pmg_colagg sj | N/A | N/A | 37 | N/A | N/A | 0.000385554 | 2 | 6075 | 950677 | 37 | 0.028358593 | 37 | 0.000615382 | 74 | 185 | 0.14256793 |
+| B pmg_colagg pbj | 1001 | 0.19735968 | N/A | N/A | N/A | N/A | 0 | 940 | 53950 | 0 | 0 | N/A | N/A | 0 | 0 | 0 |
+| B pmg_colagg pbj | N/A | N/A | 1001 | N/A | N/A | 0.001496403 | 1 | 960 | 53820 | 1001 | 0.056342742 | 1001 | 0.002440391 | 2002 | 5005 | 0.29946971 |
+| B pmg_colagg pbj | N/A | N/A | 1001 | N/A | N/A | 0.011676528 | 2 | 5859 | 898413 | 1001 | 0.96120166 | 1001 | 0.019175639 | 2002 | 5005 | 4.8285696 |
+
+| case/config | outer_matmult_calls | outer_matmult_seconds | fine_matmult_calls | fine_matmult_seconds |
+| --- | --- | --- | --- | --- |
+| A lu  | N/A | N/A | N/A | N/A |
+| A gamg  | 149 | 0.14797131 | 745 | 0.7205303 |
+| A gamg_tuned t01l1 [实测，根因待确认；测量变体] | 90 | 0.10717139 | 570 | 0.65890376 |
+| A boomeramg s08 | 53 | 0.098280584 | 53 | 0.098280584 |
+| A pmg_colagg pbj | 36 | 0.026602829 | 252 | 0.18898021 |
+| A pmg_colagg sj | 37 | 0.027986818 | 259 | 0.19632341 |
+| A pmg_colagg pbj floor diagnostic | N/A | N/A | N/A | N/A |
+| B pmg_colagg pbj | 1000 | 0.96029739 | 7006 | 6.6523286 |
+
+### 实测: revised memory
+
+MatGetInfo raw bytes are zero; formula storage is separate. These raw zeros do not establish zero physical PC storage. Peak RSS includes independent reference LU.
+
+| case/config | component | bytes and bytes/DOF (formula/checkpoints separate) |
+| --- | --- | --- |
+| A lu  | krylov | {"bytes": 291600, "bytes_per_dof": 48} |
+| A lu  | mfem_sparse | {"bytes": 11432428, "bytes_per_dof": 1881.8811522633746} |
+| A lu  | pc_coarse_factor | {"bytes": 0, "bytes_per_dof": 0} |
+| A lu  | pc_interp | null |
+| A lu  | pc_levels | null |
+| A lu  | petsc_fine | {"bytes": 0, "bytes_per_dof": 0, "formula_bytes": 11432428} |
+| A lu  | rss_checkpoints | {"mesh_fes": 31006720, "mfem_assembled": 44093440, "mfem_released": 45088768, "pc_setup": 83316736, "petsc_copied": 56434688, "solve": 83316736} |
+| A gamg  | krylov | {"bytes": 291600, "bytes_per_dof": 48} |
+| A gamg  | mfem_sparse | {"bytes": 11432428, "bytes_per_dof": 1881.8811522633746} |
+| A gamg  | pc_coarse_factor | {"bytes": 0, "bytes_per_dof": 0} |
+| A gamg  | pc_interp | {"bytes": 0, "bytes_per_dof": 0} |
+| A gamg  | pc_levels | {"bytes": 0, "bytes_per_dof": 0} |
+| A gamg  | petsc_fine | {"bytes": 0, "bytes_per_dof": 0, "formula_bytes": 11432428} |
+| A gamg  | rss_checkpoints | {"mesh_fes": 31289344, "mfem_assembled": 44449792, "mfem_released": 45441024, "pc_setup": 56078336, "petsc_copied": 56786944, "solve": 56078336} |
+| A gamg_tuned t01l1 [实测，根因待确认；测量变体] | krylov | {"bytes": 291600, "bytes_per_dof": 48} |
+| A gamg_tuned t01l1 [实测，根因待确认；测量变体] | mfem_sparse | {"bytes": 11432428, "bytes_per_dof": 1881.8811522633746} |
+| A gamg_tuned t01l1 [实测，根因待确认；测量变体] | pc_coarse_factor | {"bytes": 0, "bytes_per_dof": 0} |
+| A gamg_tuned t01l1 [实测，根因待确认；测量变体] | pc_interp | {"bytes": 0, "bytes_per_dof": 0} |
+| A gamg_tuned t01l1 [实测，根因待确认；测量变体] | pc_levels | {"bytes": 0, "bytes_per_dof": 0} |
+| A gamg_tuned t01l1 [实测，根因待确认；测量变体] | petsc_fine | {"bytes": 0, "bytes_per_dof": 0, "formula_bytes": 11432428} |
+| A gamg_tuned t01l1 [实测，根因待确认；测量变体] | rss_checkpoints | {"mesh_fes": 31031296, "mfem_assembled": 44109824, "mfem_released": 45101056, "pc_setup": 55902208, "petsc_copied": 56446976, "solve": 56045568} |
+| A boomeramg s08 | krylov | {"bytes": 291600, "bytes_per_dof": 48} |
+| A boomeramg s08 | mfem_sparse | {"bytes": 11432428, "bytes_per_dof": 1881.8811522633746} |
+| A boomeramg s08 | pc_coarse_factor | null |
+| A boomeramg s08 | pc_interp | null |
+| A boomeramg s08 | pc_levels | null |
+| A boomeramg s08 | petsc_fine | {"bytes": 0, "bytes_per_dof": 0, "formula_bytes": 11432428} |
+| A boomeramg s08 | rss_checkpoints | {"mesh_fes": 31027200, "mfem_assembled": 44105728, "mfem_released": 45096960, "pc_setup": 183865344, "petsc_copied": 56442880, "solve": 183869440} |
+| A pmg_colagg pbj | krylov | {"bytes": 291600, "bytes_per_dof": 48} |
+| A pmg_colagg pbj | mfem_sparse | {"bytes": 11432428, "bytes_per_dof": 1881.8811522633746} |
+| A pmg_colagg pbj | pc_coarse_factor | {"bytes": 0, "bytes_per_dof": 0} |
+| A pmg_colagg pbj | pc_interp | {"bytes": 0, "bytes_per_dof": 0} |
+| A pmg_colagg pbj | pc_levels | {"bytes": 0, "bytes_per_dof": 0} |
+| A pmg_colagg pbj | petsc_fine | {"bytes": 0, "bytes_per_dof": 0, "formula_bytes": 11432428} |
+| A pmg_colagg pbj | rss_checkpoints | {"mesh_fes": 31035392, "mfem_assembled": 44113920, "mfem_released": 45105152, "pc_setup": 52686848, "petsc_copied": 56451072, "solve": 52686848} |
+| A pmg_colagg sj | krylov | {"bytes": 291600, "bytes_per_dof": 48} |
+| A pmg_colagg sj | mfem_sparse | {"bytes": 11432428, "bytes_per_dof": 1881.8811522633746} |
+| A pmg_colagg sj | pc_coarse_factor | {"bytes": 0, "bytes_per_dof": 0} |
+| A pmg_colagg sj | pc_interp | {"bytes": 0, "bytes_per_dof": 0} |
+| A pmg_colagg sj | pc_levels | {"bytes": 0, "bytes_per_dof": 0} |
+| A pmg_colagg sj | petsc_fine | {"bytes": 0, "bytes_per_dof": 0, "formula_bytes": 11432428} |
+| A pmg_colagg sj | rss_checkpoints | {"mesh_fes": 30978048, "mfem_assembled": 44060672, "mfem_released": 45035520, "pc_setup": 52416512, "petsc_copied": 56397824, "solve": 52416512} |
+| A pmg_colagg pbj floor diagnostic | krylov | {"bytes": 291600, "bytes_per_dof": 48} |
+| A pmg_colagg pbj floor diagnostic | mfem_sparse | {"bytes": 11432428, "bytes_per_dof": 1881.8811522633746} |
+| A pmg_colagg pbj floor diagnostic | pc_coarse_factor | {"bytes": 0, "bytes_per_dof": 0} |
+| A pmg_colagg pbj floor diagnostic | pc_interp | {"bytes": 0, "bytes_per_dof": 0} |
+| A pmg_colagg pbj floor diagnostic | pc_levels | {"bytes": 0, "bytes_per_dof": 0} |
+| A pmg_colagg pbj floor diagnostic | petsc_fine | {"bytes": 0, "bytes_per_dof": 0, "formula_bytes": 11432428} |
+| A pmg_colagg pbj floor diagnostic | rss_checkpoints | {"mesh_fes": 31043584, "mfem_assembled": 44118016, "mfem_released": 45101056, "pc_setup": 52682752, "petsc_copied": 56455168, "solve": 52813824} |
+| B pmg_colagg pbj | krylov | {"bytes": 281232, "bytes_per_dof": 48} |
+| B pmg_colagg pbj | mfem_sparse | {"bytes": 10804396, "bytes_per_dof": 1844.068271036013} |
+| B pmg_colagg pbj | pc_coarse_factor | {"bytes": 0, "bytes_per_dof": 0} |
+| B pmg_colagg pbj | pc_interp | {"bytes": 0, "bytes_per_dof": 0} |
+| B pmg_colagg pbj | pc_levels | {"bytes": 0, "bytes_per_dof": 0} |
+| B pmg_colagg pbj | petsc_fine | {"bytes": 0, "bytes_per_dof": 0, "formula_bytes": 10804396} |
+| B pmg_colagg pbj | rss_checkpoints | {"mesh_fes": 31088640, "mfem_assembled": 44396544, "mfem_released": 45383680, "pc_setup": 52846592, "petsc_copied": 56107008, "solve": 52846592} |
+
+### 实测: launch conditions
+
+| case/config | MemAvailable MiB at launch | load averages at launch |
+| --- | --- | --- |
+| A lu  | 5642.5938 | [20.48583984375, 15.30810546875, 14.7978515625] |
+| A gamg  | 5435.8555 | [19.80615234375, 15.2529296875, 14.78271484375] |
+| A gamg_tuned t01l1 [实测，根因待确认；测量变体] | 4598.8477 | [19.6611328125, 15.298828125, 14.80029296875] |
+| A boomeramg s08 | 5471.6836 | [11.43212890625, 13.73583984375, 14.29345703125] |
+| A pmg_colagg pbj | 5327.4648 | [10.9169921875, 13.59033203125, 14.2431640625] |
+| A pmg_colagg sj | 5304.8984 | [10.84326171875, 13.5302734375, 14.22021484375] |
+| A pmg_colagg pbj floor diagnostic | 5342.5859 | [10.84326171875, 13.5302734375, 14.22021484375] |
+| B pmg_colagg pbj | 5301.7383 | [10.455078125, 13.40478515625, 14.17578125] |
+<!-- revised-small:end -->
+
+<!-- revised-gamg:begin -->
+## GAMG 零主元诊断
+
+实测；t01l1/t05l1：测量变体（l1-Jacobi，不修复单结点聚合零列）；实测，根因待确认。
+PETSc 3.26.1 GAMG 单结点聚合零列缺陷未修复。
+
+diagnostic load/memory wait exceeded 30 minutes; report M3-LS
+Stopped round: E3A/E3M/E4/L1/L5 未测. Full A/B/C research schedules 未测 after this resource stop. E1 four interpretations are true; E2J/E2S match their prior predictions. M3-LS archival is pending; all l1 measurement results retain 实测，根因待确认.
+
+| case | exit | layer rows fine→coarse | OC | reason | iterations | peak MiB | histogram | zero columns | E1 interpretations | error |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| E1 | 6 | [6075, 588, 78, 12] | 1.1940722 | -11 | 0 | 90.144531 | {1: 11, 2: 8, 3: 2, 4: 4, 6: 7, 7: 4, 8: 9, 9: 2, 10: 1, 11: 2, 12: 2, 14: 3, 15: 1, 17: 2, 18: 1, 19: 2, 20: 1, 23: 2, 24: 3, 25: 1, 27: 2, 28: 1, 30: 1, 33: 1, 34: 1, 35: 3, 37: 1, 39: 1, 41: 1, 42: 2, 43: 3, 44: 1, 49: 1, 51: 1, 52: 1, 53: 1, 58: 1, 64: 1, 65: 1, 67: 1, 73: 1, 74: 1, 91: 1, 94: 1} | 33 | [True, True, True, True] | PETSc preconditioner setup failed; level=2 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT |
+| E2J | 0 | [6075, 588, 78, 12] | 1.1940722 | 2 | 68 | 90.042969 | {1: 11, 2: 8, 3: 2, 4: 4, 6: 7, 7: 4, 8: 9, 9: 2, 10: 1, 11: 2, 12: 2, 14: 3, 15: 1, 17: 2, 18: 1, 19: 2, 20: 1, 23: 2, 24: 3, 25: 1, 27: 2, 28: 1, 30: 1, 33: 1, 34: 1, 35: 3, 37: 1, 39: 1, 41: 1, 42: 2, 43: 3, 44: 1, 49: 1, 51: 1, 52: 1, 53: 1, 58: 1, 64: 1, 65: 1, 67: 1, 73: 1, 74: 1, 91: 1, 94: 1} | 33 | [True, True, False, True] | N/A |
+| E2S | 6 | [6075, 588, 78, 12] | 1.1940722 | -11 | 0 | 90.847656 | {1: 11, 2: 8, 3: 2, 4: 4, 6: 7, 7: 4, 8: 9, 9: 2, 10: 1, 11: 2, 12: 2, 14: 3, 15: 1, 17: 2, 18: 1, 19: 2, 20: 1, 23: 2, 24: 3, 25: 1, 27: 2, 28: 1, 30: 1, 33: 1, 34: 1, 35: 3, 37: 1, 39: 1, 41: 1, 42: 2, 43: 3, 44: 1, 49: 1, 51: 1, 52: 1, 53: 1, 58: 1, 64: 1, 65: 1, 67: 1, 73: 1, 74: 1, 91: 1, 94: 1} | 33 | [True, True, False, True] | PETSc preconditioner setup failed; level=2 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT |
+
+### E1
+
+squared interpolation weights, normalized per coarse column; singleton and pinned classes may overlap
+two-pass global rigid-mode orthonormalization, then B_a^T B_a symmetric Jacobi; eigenvalue cutoff 1e-14*lambda_max (singular-value resolution 1e-7); raw rigid-field zero columns retained separately
+
+| asz | aggregates | B_a zero column | B_a rank<6 | pinned |
+| --- | --- | --- | --- | --- |
+| 1 | 11 | 0 | 11 | 0 |
+| 2 | 8 | 0 | 8 | 0 |
+| 3 | 2 | 0 | 1 | 0 |
+| 4 | 4 | 0 | 0 | 0 |
+| 6 | 7 | 0 | 0 | 0 |
+| 7 | 4 | 0 | 0 | 0 |
+| 8 | 9 | 0 | 0 | 0 |
+| 9 | 2 | 0 | 0 | 0 |
+| 10 | 1 | 0 | 0 | 0 |
+| 11 | 2 | 0 | 0 | 0 |
+| 12 | 2 | 0 | 0 | 0 |
+| 14 | 3 | 0 | 0 | 0 |
+| 15 | 1 | 0 | 0 | 0 |
+| 17 | 2 | 0 | 0 | 0 |
+| 18 | 1 | 0 | 0 | 0 |
+| 19 | 2 | 0 | 0 | 0 |
+| 20 | 1 | 0 | 0 | 0 |
+| 23 | 2 | 0 | 0 | 0 |
+| 24 | 3 | 0 | 0 | 1 |
+| 25 | 1 | 0 | 0 | 0 |
+| 27 | 2 | 0 | 0 | 0 |
+| 28 | 1 | 0 | 0 | 1 |
+| 30 | 1 | 0 | 0 | 0 |
+| 33 | 1 | 0 | 0 | 0 |
+| 34 | 1 | 0 | 0 | 0 |
+| 35 | 3 | 0 | 0 | 0 |
+| 37 | 1 | 0 | 0 | 0 |
+| 39 | 1 | 0 | 0 | 0 |
+| 41 | 1 | 0 | 0 | 0 |
+| 42 | 2 | 0 | 0 | 0 |
+| 43 | 3 | 0 | 0 | 0 |
+| 44 | 1 | 0 | 0 | 0 |
+| 49 | 1 | 0 | 0 | 0 |
+| 51 | 1 | 0 | 0 | 0 |
+| 52 | 1 | 0 | 0 | 0 |
+| 53 | 1 | 0 | 0 | 0 |
+| 58 | 1 | 0 | 0 | 0 |
+| 64 | 1 | 0 | 0 | 0 |
+| 65 | 1 | 0 | 0 | 0 |
+| 67 | 1 | 0 | 0 | 0 |
+| 73 | 1 | 0 | 0 | 0 |
+| 74 | 1 | 0 | 0 | 0 |
+| 91 | 1 | 0 | 0 | 0 |
+| 94 | 1 | 0 | 0 | 0 |
+
+Local B_a zero-column/rank cases and all pinned aggregates (larger rank-deficient aggregates remain separate from singleton zero-row blocks):
+
+| block | asz | pinned | B_a rank | B_a zero columns | raw rigid-field zero columns |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 24 | PASS | 6 | [] | [] |
+| 18 | 28 | PASS | 6 | [] | [] |
+| 26 | 1 | FAIL | 3 | [] | [] |
+| 27 | 1 | FAIL | 3 | [] | [] |
+| 30 | 1 | FAIL | 3 | [] | [] |
+| 31 | 1 | FAIL | 3 | [] | [] |
+| 59 | 3 | FAIL | 5 | [] | [] |
+| 61 | 2 | FAIL | 5 | [] | [] |
+| 70 | 2 | FAIL | 5 | [] | [] |
+| 74 | 2 | FAIL | 5 | [] | [] |
+| 75 | 1 | FAIL | 3 | [] | [] |
+| 76 | 2 | FAIL | 5 | [] | [] |
+| 78 | 1 | FAIL | 3 | [] | [] |
+| 79 | 2 | FAIL | 5 | [] | [] |
+| 80 | 1 | FAIL | 3 | [] | [] |
+| 84 | 1 | FAIL | 3 | [] | [] |
+| 86 | 2 | FAIL | 5 | [] | [] |
+| 87 | 2 | FAIL | 5 | [] | [] |
+| 89 | 1 | FAIL | 3 | [] | [] |
+| 90 | 1 | FAIL | 3 | [] | [] |
+| 94 | 1 | FAIL | 3 | [] | [] |
+| 95 | 2 | FAIL | 5 | [] | [] |
+
+Zero-row blocks
+
+| block | asz | pinned | zero rows | lambda min | lambda max |
+| --- | --- | --- | --- | --- | --- |
+| 26 | 1 | FAIL | [3, 4, 5] | 0 | 3.0926355e+08 |
+| 27 | 1 | FAIL | [3, 4, 5] | 0 | 3.0926355e+08 |
+| 30 | 1 | FAIL | [3, 4, 5] | 0 | 3.0926355e+08 |
+| 31 | 1 | FAIL | [3, 4, 5] | 0 | 3.0926355e+08 |
+| 75 | 1 | FAIL | [3, 4, 5] | 0 | 2.6958802e+09 |
+| 78 | 1 | FAIL | [3, 4, 5] | 0 | 2.6958802e+09 |
+| 80 | 1 | FAIL | [3, 4, 5] | 0 | 2.6958802e+09 |
+| 84 | 1 | FAIL | [3, 4, 5] | 0 | 2.6958802e+09 |
+| 89 | 1 | FAIL | [3, 4, 5] | 0 | 2.6958802e+09 |
+| 90 | 1 | FAIL | [3, 4, 5] | 0 | 2.6958802e+09 |
+| 94 | 1 | FAIL | [3, 4, 5] | 0 | 2.6958802e+09 |
+
+Numerically singular without zero rows
+
+| block | asz | pinned | zero rows | lambda min | lambda max |
+| --- | --- | --- | --- | --- | --- |
+
+Level 1 eigenvalues: `[51451.67720861318, 93909.35594141897, 144794.56241106137, 279554.23258453695, 513563.3356780942, 975147.2414736658, 3425330.273208989, 4710980.312396489, 5324063.451006219, 6485068.862178198, 8923330.483372513, 12739906.858584808, 16697597.398176698, 19513002.926665526, 26895493.525262713, 27964112.604614772, 28895682.09513979, 31882850.57768875, 32511925.56643726, 34901849.65197497, 35764464.31626831, 38754892.167770304, 39787811.53596969, 40608868.951289915, 42239507.84836916, 42798372.674193636, 44142086.8788181, 44985379.93421046, 47447544.23520918, 48897729.66661766, 50460047.59507284, 52399834.08589166, 53969688.84037659, 54624301.42033889, 55715967.95429888, 56818420.58651869, 57496131.136554204, 59950006.74663716, 62408947.318101004, 63559877.00740373, 65043280.72955314, 65745484.82417437, 68337720.35652459, 68687878.49007224, 71574378.58859645, 72906087.15655117, 73089227.30175616, 74276980.68276611, 76149036.61234654, 78025041.39562917, 80954345.3200243, 83664671.80024146, 84414279.74991463, 86101299.33162266, 88426942.9459869, 90894794.54575321, 92532722.73542672, 93691706.68833116, 96380575.21880803, 97861274.12627986, 102938119.04681829, 106017318.93907093, 107595546.34707843, 120220160.26126394, 124077345.56316102, 127402846.12913562, 129586165.35765763, 130328233.05989943, 139836499.28292927, 140712662.24072105, 145520876.82784113, 151304077.69508296, 162347246.31884667, 168833337.79894564, 179783514.28600648, 183617055.68996063, 204491705.7794369, 370511075.4827732]`
+
+| small eigenvalue | singleton weight | pinned-aggregate weight |
+| --- | --- | --- |
+
+Level 0 eigenvalues: `[52318.662857332325, 99629.61082689212, 161826.77571329504, 283505.0078985552, 633048.3610424118, 728245.5004845074, 972021.0376706264, 3756241.60834799, 4261796.251455404, 4339820.095969596, 8357399.500243394, 10283557.314422134]`
+
+| small eigenvalue | singleton weight | pinned-aggregate weight |
+| --- | --- | --- |
+
+shift_inblocks counts: []; Zero pivot row distribution: {'3': 11}; Zero pivot lines (11):
+```text
+[0] <sys> PetscKernel_A_gets_inverse_A_6(): Zero pivot, row 3
+[0] <sys> PetscKernel_A_gets_inverse_A_6(): Zero pivot, row 3
+[0] <sys> PetscKernel_A_gets_inverse_A_6(): Zero pivot, row 3
+[0] <sys> PetscKernel_A_gets_inverse_A_6(): Zero pivot, row 3
+[0] <sys> PetscKernel_A_gets_inverse_A_6(): Zero pivot, row 3
+[0] <sys> PetscKernel_A_gets_inverse_A_6(): Zero pivot, row 3
+[0] <sys> PetscKernel_A_gets_inverse_A_6(): Zero pivot, row 3
+[0] <sys> PetscKernel_A_gets_inverse_A_6(): Zero pivot, row 3
+[0] <sys> PetscKernel_A_gets_inverse_A_6(): Zero pivot, row 3
+[0] <sys> PetscKernel_A_gets_inverse_A_6(): Zero pivot, row 3
+[0] <sys> PetscKernel_A_gets_inverse_A_6(): Zero pivot, row 3
+```
+
+Conditions: `[{"time": 1795763416.8936656, "available_bytes": 1755795456, "load_average": [8.55810546875, 9.490234375, 13.37451171875]}, {"time": 1795763478.0735424, "available_bytes": 1210929152, "load_average": [17.84130859375, 11.25, 13.6953125]}, {"time": 1795763538.4249628, "available_bytes": 3202711552, "load_average": [24.7255859375, 15.546875, 15.0888671875]}, {"time": 1795763598.4314315, "available_bytes": 2726072320, "load_average": [19.4912109375, 16.05224609375, 15.31201171875]}, {"time": 1795763658.4328296, "available_bytes": 2028883968, "load_average": [12.79150390625, 14.7861328125, 14.923828125]}, {"time": 1795763718.4347656, "available_bytes": 2296475648, "load_average": [9.48583984375, 13.43603515625, 14.4462890625]}, {"time": 1795763778.4355295, "available_bytes": 3371798528, "load_average": [7.9013671875, 12.2255859375, 13.96240234375]}, {"time": 1795763838.4361339, "available_bytes": 4287275008, "load_average": [7.0947265625, 11.197265625, 13.49755859375]}, {"time": 1795763898.4368145, "available_bytes": 3889491968, "load_average": [24.23046875, 15.7197265625, 14.92041015625]}, {"time": 1795763958.4378138, "available_bytes": 6185902080, "load_average": [13.95361328125, 14.361328125, 14.5048828125]}, {"time": 1795764018.438573, "available_bytes": 7374172160, "load_average": [9.53515625, 13.0048828125, 14.02734375]}, {"time": 1795764078.439091, "available_bytes": 6507532288, "load_average": [7.05419921875, 11.64013671875, 13.4912109375]}, {"time": 1795764138.4395397, "available_bytes": 5737521152, "load_average": [6.35595703125, 10.6103515625, 13.01953125]}, {"time": 1795764198.4399474, "available_bytes": 7385362432, "load_average": [6.99853515625, 10.0625, 12.681640625]}, {"time": 1795764258.4404702, "available_bytes": 6714294272, "load_average": [6.595703125, 9.31005859375, 12.25244140625]}, {"time": 1795764318.441011, "available_bytes": 7137652736, "load_average": [5.91259765625, 8.6513671875, 11.841796875]}]`
+
+### E2J
+
+squared interpolation weights, normalized per coarse column; singleton and pinned classes may overlap
+two-pass global rigid-mode orthonormalization, then B_a^T B_a symmetric Jacobi; eigenvalue cutoff 1e-14*lambda_max (singular-value resolution 1e-7); raw rigid-field zero columns retained separately
+
+| asz | aggregates | B_a zero column | B_a rank<6 | pinned |
+| --- | --- | --- | --- | --- |
+| 1 | 11 | 0 | 11 | 0 |
+| 2 | 8 | 0 | 8 | 0 |
+| 3 | 2 | 0 | 1 | 0 |
+| 4 | 4 | 0 | 0 | 0 |
+| 6 | 7 | 0 | 0 | 0 |
+| 7 | 4 | 0 | 0 | 0 |
+| 8 | 9 | 0 | 0 | 0 |
+| 9 | 2 | 0 | 0 | 0 |
+| 10 | 1 | 0 | 0 | 0 |
+| 11 | 2 | 0 | 0 | 0 |
+| 12 | 2 | 0 | 0 | 0 |
+| 14 | 3 | 0 | 0 | 0 |
+| 15 | 1 | 0 | 0 | 0 |
+| 17 | 2 | 0 | 0 | 0 |
+| 18 | 1 | 0 | 0 | 0 |
+| 19 | 2 | 0 | 0 | 0 |
+| 20 | 1 | 0 | 0 | 0 |
+| 23 | 2 | 0 | 0 | 0 |
+| 24 | 3 | 0 | 0 | 1 |
+| 25 | 1 | 0 | 0 | 0 |
+| 27 | 2 | 0 | 0 | 0 |
+| 28 | 1 | 0 | 0 | 1 |
+| 30 | 1 | 0 | 0 | 0 |
+| 33 | 1 | 0 | 0 | 0 |
+| 34 | 1 | 0 | 0 | 0 |
+| 35 | 3 | 0 | 0 | 0 |
+| 37 | 1 | 0 | 0 | 0 |
+| 39 | 1 | 0 | 0 | 0 |
+| 41 | 1 | 0 | 0 | 0 |
+| 42 | 2 | 0 | 0 | 0 |
+| 43 | 3 | 0 | 0 | 0 |
+| 44 | 1 | 0 | 0 | 0 |
+| 49 | 1 | 0 | 0 | 0 |
+| 51 | 1 | 0 | 0 | 0 |
+| 52 | 1 | 0 | 0 | 0 |
+| 53 | 1 | 0 | 0 | 0 |
+| 58 | 1 | 0 | 0 | 0 |
+| 64 | 1 | 0 | 0 | 0 |
+| 65 | 1 | 0 | 0 | 0 |
+| 67 | 1 | 0 | 0 | 0 |
+| 73 | 1 | 0 | 0 | 0 |
+| 74 | 1 | 0 | 0 | 0 |
+| 91 | 1 | 0 | 0 | 0 |
+| 94 | 1 | 0 | 0 | 0 |
+
+Local B_a zero-column/rank cases and all pinned aggregates (larger rank-deficient aggregates remain separate from singleton zero-row blocks):
+
+| block | asz | pinned | B_a rank | B_a zero columns | raw rigid-field zero columns |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 24 | PASS | 6 | [] | [] |
+| 18 | 28 | PASS | 6 | [] | [] |
+| 26 | 1 | FAIL | 3 | [] | [] |
+| 27 | 1 | FAIL | 3 | [] | [] |
+| 30 | 1 | FAIL | 3 | [] | [] |
+| 31 | 1 | FAIL | 3 | [] | [] |
+| 59 | 3 | FAIL | 5 | [] | [] |
+| 61 | 2 | FAIL | 5 | [] | [] |
+| 70 | 2 | FAIL | 5 | [] | [] |
+| 74 | 2 | FAIL | 5 | [] | [] |
+| 75 | 1 | FAIL | 3 | [] | [] |
+| 76 | 2 | FAIL | 5 | [] | [] |
+| 78 | 1 | FAIL | 3 | [] | [] |
+| 79 | 2 | FAIL | 5 | [] | [] |
+| 80 | 1 | FAIL | 3 | [] | [] |
+| 84 | 1 | FAIL | 3 | [] | [] |
+| 86 | 2 | FAIL | 5 | [] | [] |
+| 87 | 2 | FAIL | 5 | [] | [] |
+| 89 | 1 | FAIL | 3 | [] | [] |
+| 90 | 1 | FAIL | 3 | [] | [] |
+| 94 | 1 | FAIL | 3 | [] | [] |
+| 95 | 2 | FAIL | 5 | [] | [] |
+
+Zero-row blocks
+
+| block | asz | pinned | zero rows | lambda min | lambda max |
+| --- | --- | --- | --- | --- | --- |
+| 26 | 1 | FAIL | [3, 4, 5] | 0 | 3.0926355e+08 |
+| 27 | 1 | FAIL | [3, 4, 5] | 0 | 3.0926355e+08 |
+| 30 | 1 | FAIL | [3, 4, 5] | 0 | 3.0926355e+08 |
+| 31 | 1 | FAIL | [3, 4, 5] | 0 | 3.0926355e+08 |
+| 75 | 1 | FAIL | [3, 4, 5] | 0 | 2.6958802e+09 |
+| 78 | 1 | FAIL | [3, 4, 5] | 0 | 2.6958802e+09 |
+| 80 | 1 | FAIL | [3, 4, 5] | 0 | 2.6958802e+09 |
+| 84 | 1 | FAIL | [3, 4, 5] | 0 | 2.6958802e+09 |
+| 89 | 1 | FAIL | [3, 4, 5] | 0 | 2.6958802e+09 |
+| 90 | 1 | FAIL | [3, 4, 5] | 0 | 2.6958802e+09 |
+| 94 | 1 | FAIL | [3, 4, 5] | 0 | 2.6958802e+09 |
+
+Numerically singular without zero rows
+
+| block | asz | pinned | zero rows | lambda min | lambda max |
+| --- | --- | --- | --- | --- | --- |
+
+Level 1 eigenvalues: `[51451.67720861318, 93909.35594141897, 144794.56241106137, 279554.23258453695, 513563.3356780942, 975147.2414736658, 3425330.273208989, 4710980.312396489, 5324063.451006219, 6485068.862178198, 8923330.483372513, 12739906.858584808, 16697597.398176698, 19513002.926665526, 26895493.525262713, 27964112.604614772, 28895682.09513979, 31882850.57768875, 32511925.56643726, 34901849.65197497, 35764464.31626831, 38754892.167770304, 39787811.53596969, 40608868.951289915, 42239507.84836916, 42798372.674193636, 44142086.8788181, 44985379.93421046, 47447544.23520918, 48897729.66661766, 50460047.59507284, 52399834.08589166, 53969688.84037659, 54624301.42033889, 55715967.95429888, 56818420.58651869, 57496131.136554204, 59950006.74663716, 62408947.318101004, 63559877.00740373, 65043280.72955314, 65745484.82417437, 68337720.35652459, 68687878.49007224, 71574378.58859645, 72906087.15655117, 73089227.30175616, 74276980.68276611, 76149036.61234654, 78025041.39562917, 80954345.3200243, 83664671.80024146, 84414279.74991463, 86101299.33162266, 88426942.9459869, 90894794.54575321, 92532722.73542672, 93691706.68833116, 96380575.21880803, 97861274.12627986, 102938119.04681829, 106017318.93907093, 107595546.34707843, 120220160.26126394, 124077345.56316102, 127402846.12913562, 129586165.35765763, 130328233.05989943, 139836499.28292927, 140712662.24072105, 145520876.82784113, 151304077.69508296, 162347246.31884667, 168833337.79894564, 179783514.28600648, 183617055.68996063, 204491705.7794369, 370511075.4827732]`
+
+| small eigenvalue | singleton weight | pinned-aggregate weight |
+| --- | --- | --- |
+
+Level 0 eigenvalues: `[52318.662857332325, 99629.61082689212, 161826.77571329504, 283505.0078985552, 633048.3610424118, 728245.5004845074, 972021.0376706264, 3756241.60834799, 4261796.251455404, 4339820.095969596, 8357399.500243394, 10283557.314422134]`
+
+| small eigenvalue | singleton weight | pinned-aggregate weight |
+| --- | --- | --- |
+
+shift_inblocks counts: []; Zero pivot row distribution: {}; Zero pivot lines (0):
+```text
+```
+
+Conditions: `[{"time": 1795764321.3869982, "available_bytes": 6962892800, "load_average": [6.080078125, 8.64013671875, 11.82080078125]}, {"time": 1795764381.387601, "available_bytes": 6777442304, "load_average": [6.41552734375, 8.2529296875, 11.4853515625]}, {"time": 1795764441.3896096, "available_bytes": 6665064448, "load_average": [6.51513671875, 7.94677734375, 11.17529296875]}, {"time": 1795764501.3902643, "available_bytes": 7718080512, "load_average": [5.76220703125, 7.4677734375, 10.806640625]}]`
+
+### E2S
+
+squared interpolation weights, normalized per coarse column; singleton and pinned classes may overlap
+two-pass global rigid-mode orthonormalization, then B_a^T B_a symmetric Jacobi; eigenvalue cutoff 1e-14*lambda_max (singular-value resolution 1e-7); raw rigid-field zero columns retained separately
+
+| asz | aggregates | B_a zero column | B_a rank<6 | pinned |
+| --- | --- | --- | --- | --- |
+| 1 | 11 | 0 | 11 | 0 |
+| 2 | 8 | 0 | 8 | 0 |
+| 3 | 2 | 0 | 1 | 0 |
+| 4 | 4 | 0 | 0 | 0 |
+| 6 | 7 | 0 | 0 | 0 |
+| 7 | 4 | 0 | 0 | 0 |
+| 8 | 9 | 0 | 0 | 0 |
+| 9 | 2 | 0 | 0 | 0 |
+| 10 | 1 | 0 | 0 | 0 |
+| 11 | 2 | 0 | 0 | 0 |
+| 12 | 2 | 0 | 0 | 0 |
+| 14 | 3 | 0 | 0 | 0 |
+| 15 | 1 | 0 | 0 | 0 |
+| 17 | 2 | 0 | 0 | 0 |
+| 18 | 1 | 0 | 0 | 0 |
+| 19 | 2 | 0 | 0 | 0 |
+| 20 | 1 | 0 | 0 | 0 |
+| 23 | 2 | 0 | 0 | 0 |
+| 24 | 3 | 0 | 0 | 1 |
+| 25 | 1 | 0 | 0 | 0 |
+| 27 | 2 | 0 | 0 | 0 |
+| 28 | 1 | 0 | 0 | 1 |
+| 30 | 1 | 0 | 0 | 0 |
+| 33 | 1 | 0 | 0 | 0 |
+| 34 | 1 | 0 | 0 | 0 |
+| 35 | 3 | 0 | 0 | 0 |
+| 37 | 1 | 0 | 0 | 0 |
+| 39 | 1 | 0 | 0 | 0 |
+| 41 | 1 | 0 | 0 | 0 |
+| 42 | 2 | 0 | 0 | 0 |
+| 43 | 3 | 0 | 0 | 0 |
+| 44 | 1 | 0 | 0 | 0 |
+| 49 | 1 | 0 | 0 | 0 |
+| 51 | 1 | 0 | 0 | 0 |
+| 52 | 1 | 0 | 0 | 0 |
+| 53 | 1 | 0 | 0 | 0 |
+| 58 | 1 | 0 | 0 | 0 |
+| 64 | 1 | 0 | 0 | 0 |
+| 65 | 1 | 0 | 0 | 0 |
+| 67 | 1 | 0 | 0 | 0 |
+| 73 | 1 | 0 | 0 | 0 |
+| 74 | 1 | 0 | 0 | 0 |
+| 91 | 1 | 0 | 0 | 0 |
+| 94 | 1 | 0 | 0 | 0 |
+
+Local B_a zero-column/rank cases and all pinned aggregates (larger rank-deficient aggregates remain separate from singleton zero-row blocks):
+
+| block | asz | pinned | B_a rank | B_a zero columns | raw rigid-field zero columns |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 24 | PASS | 6 | [] | [] |
+| 18 | 28 | PASS | 6 | [] | [] |
+| 26 | 1 | FAIL | 3 | [] | [] |
+| 27 | 1 | FAIL | 3 | [] | [] |
+| 30 | 1 | FAIL | 3 | [] | [] |
+| 31 | 1 | FAIL | 3 | [] | [] |
+| 59 | 3 | FAIL | 5 | [] | [] |
+| 61 | 2 | FAIL | 5 | [] | [] |
+| 70 | 2 | FAIL | 5 | [] | [] |
+| 74 | 2 | FAIL | 5 | [] | [] |
+| 75 | 1 | FAIL | 3 | [] | [] |
+| 76 | 2 | FAIL | 5 | [] | [] |
+| 78 | 1 | FAIL | 3 | [] | [] |
+| 79 | 2 | FAIL | 5 | [] | [] |
+| 80 | 1 | FAIL | 3 | [] | [] |
+| 84 | 1 | FAIL | 3 | [] | [] |
+| 86 | 2 | FAIL | 5 | [] | [] |
+| 87 | 2 | FAIL | 5 | [] | [] |
+| 89 | 1 | FAIL | 3 | [] | [] |
+| 90 | 1 | FAIL | 3 | [] | [] |
+| 94 | 1 | FAIL | 3 | [] | [] |
+| 95 | 2 | FAIL | 5 | [] | [] |
+
+Zero-row blocks
+
+| block | asz | pinned | zero rows | lambda min | lambda max |
+| --- | --- | --- | --- | --- | --- |
+| 26 | 1 | FAIL | [3, 4, 5] | 0 | 3.0926355e+08 |
+| 27 | 1 | FAIL | [3, 4, 5] | 0 | 3.0926355e+08 |
+| 30 | 1 | FAIL | [3, 4, 5] | 0 | 3.0926355e+08 |
+| 31 | 1 | FAIL | [3, 4, 5] | 0 | 3.0926355e+08 |
+| 75 | 1 | FAIL | [3, 4, 5] | 0 | 2.6958802e+09 |
+| 78 | 1 | FAIL | [3, 4, 5] | 0 | 2.6958802e+09 |
+| 80 | 1 | FAIL | [3, 4, 5] | 0 | 2.6958802e+09 |
+| 84 | 1 | FAIL | [3, 4, 5] | 0 | 2.6958802e+09 |
+| 89 | 1 | FAIL | [3, 4, 5] | 0 | 2.6958802e+09 |
+| 90 | 1 | FAIL | [3, 4, 5] | 0 | 2.6958802e+09 |
+| 94 | 1 | FAIL | [3, 4, 5] | 0 | 2.6958802e+09 |
+
+Numerically singular without zero rows
+
+| block | asz | pinned | zero rows | lambda min | lambda max |
+| --- | --- | --- | --- | --- | --- |
+
+Level 1 eigenvalues: `[51451.67720861318, 93909.35594141897, 144794.56241106137, 279554.23258453695, 513563.3356780942, 975147.2414736658, 3425330.273208989, 4710980.312396489, 5324063.451006219, 6485068.862178198, 8923330.483372513, 12739906.858584808, 16697597.398176698, 19513002.926665526, 26895493.525262713, 27964112.604614772, 28895682.09513979, 31882850.57768875, 32511925.56643726, 34901849.65197497, 35764464.31626831, 38754892.167770304, 39787811.53596969, 40608868.951289915, 42239507.84836916, 42798372.674193636, 44142086.8788181, 44985379.93421046, 47447544.23520918, 48897729.66661766, 50460047.59507284, 52399834.08589166, 53969688.84037659, 54624301.42033889, 55715967.95429888, 56818420.58651869, 57496131.136554204, 59950006.74663716, 62408947.318101004, 63559877.00740373, 65043280.72955314, 65745484.82417437, 68337720.35652459, 68687878.49007224, 71574378.58859645, 72906087.15655117, 73089227.30175616, 74276980.68276611, 76149036.61234654, 78025041.39562917, 80954345.3200243, 83664671.80024146, 84414279.74991463, 86101299.33162266, 88426942.9459869, 90894794.54575321, 92532722.73542672, 93691706.68833116, 96380575.21880803, 97861274.12627986, 102938119.04681829, 106017318.93907093, 107595546.34707843, 120220160.26126394, 124077345.56316102, 127402846.12913562, 129586165.35765763, 130328233.05989943, 139836499.28292927, 140712662.24072105, 145520876.82784113, 151304077.69508296, 162347246.31884667, 168833337.79894564, 179783514.28600648, 183617055.68996063, 204491705.7794369, 370511075.4827732]`
+
+| small eigenvalue | singleton weight | pinned-aggregate weight |
+| --- | --- | --- |
+
+Level 0 eigenvalues: `[52318.662857332325, 99629.61082689212, 161826.77571329504, 283505.0078985552, 633048.3610424118, 728245.5004845074, 972021.0376706264, 3756241.60834799, 4261796.251455404, 4339820.095969596, 8357399.500243394, 10283557.314422134]`
+
+| small eigenvalue | singleton weight | pinned-aggregate weight |
+| --- | --- | --- |
+
+shift_inblocks counts: []; Zero pivot row distribution: {'3': 11, '161': 1, '167': 1, '185': 1, '191': 1, '455': 1, '473': 1, '485': 1, '509': 1, '539': 1, '545': 1, '569': 1}; Zero pivot lines (22):
+```text
+[0] <sys> PetscKernel_A_gets_inverse_A_5(): Zero pivot, row 3
+[0] <mat:seqaij> MatInvertDiagonalForSOR_SeqAIJ_Inode(): Zero pivot, row 161
+[0] <sys> PetscKernel_A_gets_inverse_A_5(): Zero pivot, row 3
+[0] <mat:seqaij> MatInvertDiagonalForSOR_SeqAIJ_Inode(): Zero pivot, row 167
+[0] <sys> PetscKernel_A_gets_inverse_A_5(): Zero pivot, row 3
+[0] <mat:seqaij> MatInvertDiagonalForSOR_SeqAIJ_Inode(): Zero pivot, row 185
+[0] <sys> PetscKernel_A_gets_inverse_A_5(): Zero pivot, row 3
+[0] <mat:seqaij> MatInvertDiagonalForSOR_SeqAIJ_Inode(): Zero pivot, row 191
+[0] <sys> PetscKernel_A_gets_inverse_A_5(): Zero pivot, row 3
+[0] <mat:seqaij> MatInvertDiagonalForSOR_SeqAIJ_Inode(): Zero pivot, row 455
+[0] <sys> PetscKernel_A_gets_inverse_A_5(): Zero pivot, row 3
+[0] <mat:seqaij> MatInvertDiagonalForSOR_SeqAIJ_Inode(): Zero pivot, row 473
+[0] <sys> PetscKernel_A_gets_inverse_A_5(): Zero pivot, row 3
+[0] <mat:seqaij> MatInvertDiagonalForSOR_SeqAIJ_Inode(): Zero pivot, row 485
+[0] <sys> PetscKernel_A_gets_inverse_A_5(): Zero pivot, row 3
+[0] <mat:seqaij> MatInvertDiagonalForSOR_SeqAIJ_Inode(): Zero pivot, row 509
+[0] <sys> PetscKernel_A_gets_inverse_A_5(): Zero pivot, row 3
+[0] <mat:seqaij> MatInvertDiagonalForSOR_SeqAIJ_Inode(): Zero pivot, row 539
+[0] <sys> PetscKernel_A_gets_inverse_A_5(): Zero pivot, row 3
+[0] <mat:seqaij> MatInvertDiagonalForSOR_SeqAIJ_Inode(): Zero pivot, row 545
+[0] <sys> PetscKernel_A_gets_inverse_A_5(): Zero pivot, row 3
+[0] <mat:seqaij> MatInvertDiagonalForSOR_SeqAIJ_Inode(): Zero pivot, row 569
+```
+
+Conditions: `[{"time": 1795764504.5807917, "available_bytes": 7714066432, "load_average": [5.76220703125, 7.4677734375, 10.806640625]}]`
+<!-- revised-gamg:end -->

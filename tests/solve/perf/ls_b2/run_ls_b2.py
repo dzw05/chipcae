@@ -18,7 +18,8 @@ import unittest
 
 MIB = 1024 * 1024
 CONFIGS = (("lu", None), ("gamg", None), ("gamg_tuned", "t01"),
-           ("gamg_tuned", "t05"), ("boomeramg", "s05"), ("boomeramg", "s08"),
+           ("gamg_tuned", "t05"), ("gamg_tuned", "t01l1"), ("gamg_tuned", "t05l1"),
+           ("boomeramg", "s05"), ("boomeramg", "s08"),
            ("pmg_colagg", "pbj"), ("pmg_colagg", "sj"))
 TIMINGS = "setup_seconds solve_seconds wu_seconds wu_per_digit setup_wu".split()
 FLOORS = "floor_measured_min floor_last20_min floor_last20_max x_iterate_max_norm_inf floor_theory floor_kappa_bound kappa_inf_est".split()
@@ -69,7 +70,8 @@ def repeated(run):
 
 def schedule(mode, previous):
     if mode == "small":
-        configs = (CONFIGS[0], CONFIGS[1], CONFIGS[2], CONFIGS[5], CONFIGS[6], CONFIGS[7])
+        configs = (("lu", None), ("gamg", None), ("gamg_tuned", "t01l1"),
+                   ("boomeramg", "s08"), ("pmg_colagg", "pbj"), ("pmg_colagg", "sj"))
         runs = [Run("small", nx=12, ny=4, method=m, variant=v) for m, v in configs]
         return runs + [replace(runs[4], diagnostic=True),
                        Run("small", group="B", nx=4, ny=3, ar=167, ratio=47,
@@ -99,6 +101,11 @@ def schedule(mode, previous):
         runs.append(Run("b", group="B", nx=nx, ny=ny, kz=kz, ar=167, ratio=47,
                         method="pmg_colagg", variant="pbj", fmt="baij"))
     return runs
+
+
+def reject_diagnostic_variants(runs):
+    require(not any(r.variant in ("d2j", "d2s", "d3a", "d3m") for r in runs),
+            "diagnostic variant in benchmark schedule")
 
 
 def require(condition, message):
@@ -155,6 +162,8 @@ def validate(data, run):
     else:
         require(data["correct"] is False, "nonconverged result cannot claim correctness")
         nulls(data, ["r1_max_rel_err", "r2_max_rel_diff", "r2_pv_rel_diff"])
+        if data["true_rel_residual"] is None:
+            require(data["energy_err_exact"] is None, "nonfinite solution: energy error must be null")
     if run.group == "B" or run.method == "lu":
         nulls(data, ["r2_max_rel_diff", "r2_pv_rel_diff"])
     elif data["converged"] and data["correct"]:
@@ -170,15 +179,22 @@ def validate(data, run):
     require(data["gate_b"] == (data["peak_rss_mib"] <= 15360), "gate_b disagrees with RSS")
     if run.diagnostic:
         nulls(data, TIMINGS)
-        for key in FLOORS[:5]:
-            number(data[key], key, positive=True)
-        require(data["floor_measured_min"] <= data["floor_last20_min"] <= data["floor_last20_max"],
-                "diagnostic minimum/last20 range is inconsistent")
-        if run.group == "A":
-            for key in FLOORS[5:]:
-                number(data[key], key, positive=True)
+        failed_setup = (not data["converged"] and data["iterations"] == 0
+                        and data["ksp_reason"] == -11 and bool(data["error"]))
+        if failed_setup:
+            # No iterate exists after PC setup fails. Keep the negative result;
+            # fabricated positive floors would misrepresent the measurement.
+            nulls(data, FLOORS)
         else:
-            nulls(data, FLOORS[5:])
+            for key in FLOORS[:5]:
+                number(data[key], key, positive=True)
+            require(data["floor_measured_min"] <= data["floor_last20_min"] <= data["floor_last20_max"],
+                    "diagnostic minimum/last20 range is inconsistent")
+            if run.group == "A":
+                for key in FLOORS[5:]:
+                    number(data[key], key, positive=True)
+            else:
+                nulls(data, FLOORS[5:])
         require(data["gate_c"] is None, "diagnostic gate_c must be null")
     else:
         nulls(data, FLOORS)
@@ -381,7 +397,8 @@ def aggregate(records):
         else:
             row["data"] = dict(first["data"])
             for key in TIMINGS + ["peak_rss_mib"]:
-                row["data"][key] = statistics.median(r["data"][key] for r in records_for_run)
+                values = [r["data"][key] for r in records_for_run]
+                row["data"][key] = statistics.median(values) if all(v is not None for v in values) else None
             row["valid"] = all(r["data"]["correct"] and r["data"]["converged"] for r in records_for_run)
             iterations = [r["data"]["iterations"] for r in records_for_run]
             row["repeatability"] = {"iterations": iterations,
@@ -454,9 +471,10 @@ def report(records, notes):
     gate_rows = []
     for row in rows:
         values = gates(row, rows)
-        applicable = [v for v in values.values() if v is not None]
+        total = (False if any(v is False for v in values.values()) else
+                 True if all(v is True for v in values.values()) else None)
         gate_rows.append([str(identity(Run(**row["run"]))), *values.values(),
-                          all(applicable) if applicable else None])
+                          total])
     table(lines, ["case/config", "a①", "a②", "a③", "b", "c", "三门同过"], gate_rows)
     if not any(r[-1] is True for r in gate_rows):
         lines += ["", "无方法三门同过"]
@@ -478,7 +496,9 @@ def report(records, notes):
     table(lines, ["case/config", "status", *FLOORS],
           [[str(identity(Run(**r["run"]))), r["status"], *[(r.get("data") or {}).get(k) for k in FLOORS]]
            for r in diagnostics])
-    high_floors = [r for r in diagnostics if r.get("data") and r["data"]["floor_measured_min"] > 1e-12]
+    high_floors = [r for r in diagnostics if r.get("data")
+                   and r["data"]["floor_measured_min"] is not None
+                   and r["data"]["floor_measured_min"] > 1e-12]
     if high_floors:
         lines += ["", "## 地板高于受保护门", "", "待首席整理选项、Zhiwei 裁定。受保护门仍为 1e-12。"]
         table(lines, ["case", "measured", "theory", "kappa bound", "omega_inf"],
@@ -572,6 +592,15 @@ def invalid_cli_checks(executable, out):
                  Run("small", method="pmg_colagg", variant="t01").args(out / "invalid.json"),
                  Run("small", method="gamg_tuned", variant="s05").args(out / "invalid.json"),
                  Run("small").args(out / "nonexistent-directory" / "invalid.json")]
+    diag_dir = str(out / "invalid-diagnostic")
+    tuned = Run("small", method="gamg_tuned", variant="t01").args(out / "invalid.json")
+    variants += [good + ["--diag-gamg", diag_dir], b + ["--diag-gamg", diag_dir],
+                 tuned + ["--diag-gamg", diag_dir, "--floor-diagnostic"],
+                 ["--diag-gamg", diag_dir, *Run("small", method="gamg_tuned", variant="t01",
+                      fmt="baij").args(out / "invalid.json")],
+                 tuned + ["--diag-gamg", str(executable)]]
+    variants += [Run("small", method="gamg_tuned", variant=v).args(out / "invalid.json")
+                 for v in ("d2j", "d2s", "d3a", "d3m")]
     for i, args in enumerate(variants):
         target = Path(args[args.index("--json") + 1]) if "--json" in args else out / "invalid.json"
         target.unlink(missing_ok=True)
@@ -599,6 +628,11 @@ def main(argv=None):
     if selected == "b" and not any(r["run"]["suite"] == "a" for r in records):
         notes.append("A results absent: B uses only mandatory gamg and pmg_colagg pbj.")
     runs = schedule(selected, records)
+    try:
+        reject_diagnostic_variants(runs)
+    except ValueError as error:
+        print(str(error), file=sys.stderr)
+        return 1
     # Replace only the selected round; keep A results available to B and C.
     records = [r for r in records if r["run"]["suite"] != selected]
     failure = False
@@ -644,7 +678,7 @@ def main(argv=None):
                 failure = True
                 record["error"] = record["error"] or f"undefined driver exit {child_code} or missing JSON"
             print(f"{stem}: {record['status']} (driver exit {child_code})", flush=True)
-        if selected == "small" and not failure:
+        if selected == "small":
             invalid_cli_checks(args.executable.resolve(), raw)
     except StopRound as error:
         notes.append(str(error))
@@ -793,17 +827,24 @@ class RunnerAcceptance(unittest.TestCase):
     def test_prescribed_schedules(self):
         small = schedule("small", [])
         self.assertEqual([(r.method, r.variant) for r in small[:6]],
-                         [("lu", None), ("gamg", None), ("gamg_tuned", "t01"),
+                         [("lu", None), ("gamg", None), ("gamg_tuned", "t01l1"),
                           ("boomeramg", "s08"), ("pmg_colagg", "pbj"), ("pmg_colagg", "sj")])
         self.assertEqual(len(small), 8)
         self.assertTrue(small[6].diagnostic)
         self.assertEqual((small[7].group, small[7].nx, small[7].ny, small[7].kz), ("B", 4, 3, 1))
         a = schedule("a", [])
-        self.assertEqual(len(a), 129)
-        self.assertEqual(sum(r.diagnostic for r in a), 32)
+        self.assertEqual(len(a), 161)
+        self.assertEqual(sum(r.diagnostic for r in a), 40)
         self.assertEqual(sum(r.fmt == "baij" for r in a), 1)
         self.assertEqual(len(schedule("b", [])), 36)
         self.assertEqual([(r.nx, r.ny) for r in schedule("c", [])], [(12, 4), (24, 8), (48, 16)])
+
+    def test_diagnostic_variants_cannot_enter_benchmark_schedules(self):
+        for mode in ("small", "a", "b", "c"):
+            reject_diagnostic_variants(schedule(mode, []))
+        for variant in ("d2j", "d2s", "d3a", "d3m"):
+            with self.subTest(variant=variant), self.assertRaisesRegex(ValueError, "diagnostic"):
+                reject_diagnostic_variants([replace(self.run, variant=variant)])
 
     def test_first_iterations_median_timing_and_repeatability(self):
         records = []
@@ -815,6 +856,35 @@ class RunnerAcceptance(unittest.TestCase):
         self.assertEqual(row["data"]["iterations"], 10)
         self.assertAlmostEqual(row["data"]["solve_seconds"], 0.2)
         self.assertEqual(row["repeatability"]["max_difference"], 2)
+
+    def test_failed_setup_floor_is_unavailable_and_repeats_keep_null_timings(self):
+        run = replace(self.run, method="gamg_tuned", variant="t01", diagnostic=True)
+        data = acceptance_record()
+        data.update(method="gamg_tuned", variant="t01", floor_diagnostic=True,
+                    converged=False, correct=False, iterations=0, ksp_reason=-11,
+                    gate_a1=False, gate_c=None, error="FACTOR_NUMERIC_ZEROPIVOT",
+                    level_stats=None, level_stats_source="pc_mg_log",
+                    colagg_rank_deficient_aggregates=None,
+                    r1_max_rel_err=None, r2_max_rel_diff=None, r2_pv_rel_diff=None)
+        data.update({key: None for key in TIMINGS + COARSE})
+        validate(data, run)
+        data["floor_measured_min"] = 1e-12
+        with self.assertRaisesRegex(ValueError, "must be null"):
+            validate(data, run)
+        timed = acceptance_record()
+        timed["wu_per_digit"] = None
+        records = [{"run": dict(replace(self.run, repeat=i).__dict__), "data": timed,
+                    "status": "实测"} for i in range(3)]
+        self.assertIsNone(aggregate(records)[0]["data"]["wu_per_digit"])
+
+    def test_nonfinite_solution_does_not_report_zero_energy_error(self):
+        data = acceptance_record()
+        data.update(converged=False, correct=False, iterations=0, ksp_reason=-11,
+                    gate_a1=False, gate_c=None, true_rel_residual=None, omega_inf=None,
+                    x_norm_inf=None, energy_err_exact=0.,
+                    r1_max_rel_err=None, r2_max_rel_diff=None, r2_pv_rel_diff=None)
+        with self.assertRaisesRegex(ValueError, "energy"):
+            validate(data, self.run)
 
     def test_robustness_gates_and_b_method_selection(self):
         records = []
@@ -831,6 +901,13 @@ class RunnerAcceptance(unittest.TestCase):
         rows = aggregate(records)
         self.assertFalse(gates(rows[2], rows)["a2"])
         self.assertFalse(any(r.method == "gamg_tuned" for r in schedule("b", records)))
+
+    def test_report_cannot_claim_total_success_without_robustness_sweeps(self):
+        record = {"run": dict(self.run.__dict__), "status": "实测", "data": acceptance_record()}
+        rendered = report([record], [])
+        gate_section = rendered.split("## Three gates", 1)[1].split("## A iteration robustness", 1)[0]
+        gate_row = next(line for line in gate_section.splitlines() if line.startswith("| ('small'"))
+        self.assertEqual(gate_row.split("|")[-2].strip(), "N/A")
 
     def test_stub_round_records_all_eight_missing_results(self):
         with tempfile.TemporaryDirectory() as tmp:
