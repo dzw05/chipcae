@@ -282,9 +282,14 @@ if(TARGET chipcae_solve_inputs)
         endforeach()
     endif()
 
-    # B is written today and remains disabled until region cutting is integrated.
-    foreach(_parts_case IN ITEMS solve_ring_rotated_c pending_covered pending_missing
-            pending_missing_reverse region_cut_receiver)
+    # Restore the other eight B cases in stage 2 after solve-region-piece-union-finish
+    # merges the case_loader void-layer polygon support.
+    foreach(_parts_case IN ITEMS pending_missing pending_missing_reverse)
+        _parts_test(${_parts_case})
+        set_tests_properties(solve_parts_${_parts_case} PROPERTIES
+            LABELS "solve;parts;cut;sp6-b")
+    endforeach()
+    foreach(_parts_case IN ITEMS solve_ring_rotated_c pending_covered region_cut_receiver)
         _parts_test(${_parts_case})
         set_tests_properties(solve_parts_${_parts_case} PROPERTIES
             DISABLED TRUE LABELS "solve;parts;cut;sp6-b")
