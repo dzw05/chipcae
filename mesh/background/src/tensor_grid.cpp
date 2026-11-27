@@ -984,4 +984,8 @@ Expected<HexMeshArrays>
 build_tensor_grid(const StackModel& s, const GridOptions& o, const Polyset& polyset) {
     return build_tensor_grid(s, o, &polyset);
 }
+// Test-first link stub: keep acceptance failures at assertions until implementation.
+Expected<std::vector<Local>> layer_divisions(const StackModel&, const HexMeshArrays&) {
+    return Error{"layers/kz_min", "layer_divisions not implemented (test-first stub)"};
+}
 } // namespace chipcae::mesh
