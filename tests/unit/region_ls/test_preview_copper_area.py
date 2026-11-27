@@ -13,6 +13,8 @@ import sys
 import tempfile
 import unittest
 
+from preview_event_stream import EventStreamError, check_serial_stdout, read_events, stdout_mixed
+
 import h5py
 import numpy as np
 
@@ -106,8 +108,10 @@ class PreviewCopperArea(unittest.TestCase):
 
     def invoke(self, name, source, nx=4, ny=4, launcher=(), unpadded=False, flags=()):
         stem = self.root / name
+        event_path = self.root / f'events-{name}.jsonl'
         command = [*launcher, str(self.preview), str(source), '-o', str(stem),
-                   '--nx', str(nx), '--ny', str(ny), '--levels', '1', *flags]
+                   '--nx', str(nx), '--ny', str(ny), '--levels', '1',
+                   '--events-file', str(event_path), *flags]
         try:
             result = subprocess.run(command, capture_output=True, text=True,
                                     env=self.env, timeout=8)
@@ -117,11 +121,15 @@ class PreviewCopperArea(unittest.TestCase):
         context = diagnostics(result)
         self.assertEqual(result.returncode, 0, context)
         try:
-            lines = [line for line in result.stdout.splitlines() if line.strip()]
-            events = [json.loads(line) for line in lines]
-            pairs = [json.loads(line, object_pairs_hook=list) for line in lines]
-        except json.JSONDecodeError as error:
-            self.fail(f'invalid stdout JSON: {error}{context}')
+            events = read_events(event_path)
+            pairs = read_events(event_path, object_pairs_hook=list)
+            if launcher:
+                if stdout_mixed(result.stdout, event_path):
+                    print(f'PREVIEW_STDOUT_MIXED: {self.id()}', file=sys.stderr)
+            else:
+                check_serial_stdout(result.stdout, event_path)
+        except EventStreamError as error:
+            self.fail(f'invalid events-file JSON: {error}{context}')
         found = [event for event in events if event.get('stage') == 'success']
         ordered = [event for event in pairs if ('stage', 'success') in event]
         self.assertEqual(len(found), 1, context)
@@ -200,7 +208,8 @@ class PreviewCopperArea(unittest.TestCase):
                 options.append(argument)
         compiler = next(line.split('=', 1)[1] for line in self.cache.splitlines()
                         if line.startswith(('CMAKE_CXX_COMPILER:FILEPATH=',
-                                            'CMAKE_CXX_COMPILER:STRING=')))
+                                            'CMAKE_CXX_COMPILER:STRING=',
+                                            'CMAKE_CXX_COMPILER:UNINITIALIZED=')))
         generator = next(line.split('=', 1)[1] for line in self.cache.splitlines()
                          if line.startswith('CMAKE_GENERATOR:INTERNAL='))
         harness = self.root / 'columns.cpp'
@@ -237,6 +246,27 @@ add_test(NAME column_contributions COMMAND columns)
             result = subprocess.run(command, capture_output=True, text=True,
                                     env=self.env, timeout=40)
             self.assertEqual(result.returncode, 0, diagnostics(result))
+
+    def test_cpp_harness_compiler_cache_types(self):
+        original_cache, original_root = self.cache, self.root
+        compiler = next(line.split('=', 1)[1] for line in self.cache.splitlines()
+                        if line.startswith('CMAKE_CXX_COMPILER:'))
+        other_entries = [line for line in self.cache.splitlines()
+                         if not line.startswith('CMAKE_CXX_COMPILER:')]
+        try:
+            for cache_type in ('FILEPATH', 'STRING', 'UNINITIALIZED'):
+                with self.subTest(cache_type=cache_type):
+                    self.cache = '\n'.join([
+                        *other_entries, f'CMAKE_CXX_COMPILER:{cache_type}={compiler}'])
+                    self.root = original_root / cache_type
+                    self.root.mkdir()
+                    try:
+                        self.test_raster_column_contributions()
+                    except StopIteration:
+                        self.fail(f'C++ raster harness must recognize {cache_type} '
+                                  'compiler cache entries and compile/run the assertions')
+        finally:
+            self.cache, self.root = original_cache, original_root
 
     def test_raster_column_contributions(self):
         # Compile the real private preview reduction, with unused CLI code removed
@@ -441,13 +471,19 @@ endif()
             data.extend(struct.pack('<2q', *point))
         sidecar.write_bytes(data)
         stem = self.root / 'missing-layer'
+        event_path = self.root / 'events-missing-layer.jsonl'
         command = [str(self.preview), str(source), '--polyset', str(sidecar),
-                   '--nx', '4', '--ny', '4', '--levels', '1', '-o', str(stem)]
+                   '--nx', '4', '--ny', '4', '--levels', '1', '-o', str(stem),
+                   '--events-file', str(event_path)]
         result = subprocess.run(command, capture_output=True, text=True,
                                 env=self.env, timeout=8)
         context = diagnostics(result)
         self.assertGreater(result.returncode, 0, context)
-        events = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
+        try:
+            events = read_events(event_path)
+            check_serial_stdout(result.stdout, event_path)
+        except EventStreamError as error:
+            self.fail(f'invalid events-file JSON: {error}{context}')
         self.assertEqual([event['stage'] for event in events], ['load', 'mesh', 'error'], context)
         self.assertIn('polyset does not contain layer F.Cu', events[-1]['message'], context)
         self.assertFalse(list(self.root.glob('missing-layer*')), context)
