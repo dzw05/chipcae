@@ -29,3 +29,6 @@ if(CHIPCAE_ENABLE_JSONCONS)
     add_test(NAME contract_stack_relpath COMMAND chipcae_contract_stack_relpath ${PROJECT_SOURCE_DIR})
     set_tests_properties(contract_stack_relpath PROPERTIES LABELS "contract" TIMEOUT 60)
 endif()
+
+add_test(NAME contract_i14_fixture_inrepo COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_i14_fixture_inrepo.py ${PROJECT_SOURCE_DIR})
+set_tests_properties(contract_i14_fixture_inrepo PROPERTIES LABELS "contract" TIMEOUT 120)
