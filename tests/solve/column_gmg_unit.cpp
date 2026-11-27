@@ -1069,6 +1069,69 @@ void check_scalar_dirichlet() {
             "one Dirichlet value and homogeneous Neumann data give constant 1");
 }
 
+void check_coarse_zero_pivot() {
+    Fixture f(2, 1);
+    f.essential.SetSize(0);
+    const auto h = fem::build_column_gmg_hierarchy(f.arrays, false, 1, f.space, f.essential);
+    const auto& p = h.P[0];
+    const auto& order = h.levels.back().col_dof;
+    std::vector<int> injection(static_cast<std::size_t>(p.Width()), -1);
+    for (int row = 0; row < p.Height(); ++row)
+        if (p.GetI()[row + 1] - p.GetI()[row] == 1 &&
+            std::abs(p.GetData()[p.GetI()[row]] - 1.) < 1e-13)
+            injection[p.GetJ()[p.GetI()[row]]] = static_cast<int>(order[row]);
+    require(std::find(injection.begin(), injection.end(), -1) == injection.end(),
+            "each coarse node must have a finest injection row");
+    // C measures interpolation surplus, so C*P=0. With R extracting coarse nodes,
+    // R*P=I and A=C^T*C+R^T*B*R has RAP=B. Dyadic weights make this identity exact.
+    // B is identity except for one singular [[1,-1],[-1,1]] block spanning columns;
+    // the fine column blocks remain positive and the coarse diagonal check passes.
+    mfem::SparseMatrix a(f.space.GetVSize());
+    for (int row = 0; row < p.Height(); ++row) {
+        std::vector<std::pair<int, double>> surplus{{static_cast<int>(order[row]), 1.}};
+        for (int j = p.GetI()[row]; j < p.GetI()[row + 1]; ++j)
+            surplus.emplace_back(injection[p.GetJ()[j]], -p.GetData()[j]);
+        for (const auto& [i, wi] : surplus)
+            for (const auto& [j, wj] : surplus)
+                a.Add(i, j, wi * wj);
+    }
+    for (int node : injection)
+        a.Add(node, node, 1.);
+    a.Add(injection.front(), injection.back(), -1.);
+    a.Add(injection.back(), injection.front(), -1.);
+    a.Finalize();
+    const auto matrices = galerkin_matrices(a, h);
+    const auto& coarse = *matrices[0];
+    double rap_error = 0.;
+    for (int row = 0; row < coarse.Height(); ++row)
+        for (int j = coarse.GetI()[row]; j < coarse.GetI()[row + 1]; ++j) {
+            const int col = coarse.GetJ()[j];
+            const bool pair =
+                (row == 0 && col == coarse.Width() - 1) || (col == 0 && row == coarse.Height() - 1);
+            const double expected = row == col ? 1. : (pair ? -1. : 0.);
+            rap_error = std::max(rap_error, std::abs(coarse.GetData()[j] - expected));
+        }
+    std::cout << "controlled singular RAP error=" << rap_error << '\n';
+    require(rap_error <= 1e-13, "controlled singular RAP must match B");
+    mfem::Vector b(a.Height()), x;
+    b = 1.;
+    try {
+        (void)fem::solve_column_gmg(f.arrays, false, 1, f.space, a, f.essential, b, x);
+    } catch (const fem::ColumnGmgUnsupported& e) {
+        throw std::runtime_error("coarse zero pivot must not be unsupported: " +
+                                 std::string(e.what()));
+    } catch (const std::runtime_error& e) {
+        const std::string message = e.what();
+        std::cout << "coarse zero-pivot diagnostic=" << message << '\n';
+        require(message.find("coarse") != std::string::npos &&
+                    message.find("level 0") != std::string::npos &&
+                    message.find("numeric zero pivot") != std::string::npos,
+                "coarse numeric zero pivot must be identified after setup; got: " + message);
+        return;
+    }
+    throw std::runtime_error("singular coarse factorization must be rejected");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1113,6 +1176,7 @@ int main(int argc, char** argv) {
             }
         run("valid-3-2-1-zero-RHS", check_321_zero_rhs);
         run("scalar-dirichlet-spd", check_scalar_dirichlet);
+        run("coarse-numeric-zero-pivot", check_coarse_zero_pivot);
     } else if (mode == "unsupported") {
         run("diagonal-only positive operator", [] { check_diagonal_only_operator(2.); });
         for (double diagonal : {0.,
