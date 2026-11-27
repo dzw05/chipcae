@@ -1,0 +1,6 @@
+{
+ "ok": false,
+ "path": "fvm.elastic",
+ "reason": "INPUT_INVALID: conflicting prescribed displacement",
+ "reason_match": "exact"
+}

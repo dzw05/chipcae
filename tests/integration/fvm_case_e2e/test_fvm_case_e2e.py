@@ -17,6 +17,15 @@ import fvm_case_util as u
 SOURCE = Path(__file__).resolve().parents[3]
 
 
+def frozen_i14_fixture() -> tuple[Path | None, str | None]:
+    directory = Path(os.environ['CHIPCAE_FVM_I14_FIXTURE_DIR']) if (
+        'CHIPCAE_FVM_I14_FIXTURE_DIR' in os.environ) else (
+        SOURCE / 'tests/contract/fixtures/fvm-elastic-api-1.0')
+    if (directory / 'cases.json').is_file():
+        return directory, None
+    return None, f"selected fixture directory {directory}: missing cases.json"
+
+
 def snapshot_cases():
     default = u.thermal_case('fem')
     default.pop('solver')
@@ -167,9 +176,7 @@ class AdapterAcceptance(unittest.TestCase):
         cls.temp = tempfile.TemporaryDirectory(prefix='fvm-adapter-')
         cls.addClassCleanup(cls.temp.cleanup)
         cls.root = Path(cls.temp.name)
-        fixture = Path(os.environ.get('CHIPCAE_FVM_I14_FIXTURE_DIR',
-                                      SOURCE.parent / 'handoff/fixtures/fvm-elastic-api-1.0'))
-        cls.contract = fixture if (fixture / 'cases.json').is_file() else None
+        cls.contract, cls.contract_missing = frozen_i14_fixture()
         cls.adapter, cls.contract_probe, cls.replay = u.build_adapter_probe(cls.root, SOURCE, cls.contract)
 
     def actual(self, mode, *args):
@@ -336,7 +343,7 @@ class AdapterAcceptance(unittest.TestCase):
 
     def test_frozen_i14_fourteen_cases_including_embedded_top_and_bad_metadata(self):
         if self.contract is None:
-            self.skipTest('set CHIPCAE_FVM_I14_FIXTURE_DIR to the frozen I14 fixture package')
+            self.fail('frozen I14 fixture missing: ' + self.contract_missing)
         cases = u.read_json(self.contract / 'cases.json')['cases']
         self.assertEqual(len(cases), 14)
         self.assertEqual(cases['P5_cut_step_embedded_top'], 'positive')

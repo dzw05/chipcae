@@ -1,0 +1,6 @@
+{
+ "ok": false,
+ "path": "fvm.elastic",
+ "reason": "INPUT_INVALID: mixed Fixed and Rigid321 supports",
+ "reason_match": "exact"
+}

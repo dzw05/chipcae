@@ -1,0 +1,10 @@
+{
+ "ok": true,
+ "kind": "timoshenko",
+ "L": 0.08,
+ "kappa_ref": 0.3607613469985358,
+ "kappa_rel_tol": 0.05,
+ "warpage_method": "FVM top-face centroids; least-squares plane removal",
+ "U_mag_method": "FVM cell centers",
+ "derivation": "Timoshenko 1925 bimetal: kappa = 6(a2-a1)dT(1+m)^2 / (h(3(1+m)^2+(1+mn)(m^2+1/(mn)))), m=h1/h2, n=E1/E2; fit = #207 fit_curvature (central half, quadratic + y)"
+}

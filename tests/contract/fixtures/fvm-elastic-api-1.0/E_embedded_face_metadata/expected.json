@@ -1,0 +1,6 @@
+{
+ "ok": false,
+ "path": "fvm.elastic",
+ "reason": "INPUT_INVALID: embedded face metadata",
+ "reason_match": "exact"
+}

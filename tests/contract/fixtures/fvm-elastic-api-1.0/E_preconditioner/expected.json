@@ -1,0 +1,6 @@
+{
+ "ok": false,
+ "path": "fvm.elastic",
+ "reason": "INPUT_INVALID: preconditioner must be jacobi or gamg",
+ "reason_match": "exact"
+}

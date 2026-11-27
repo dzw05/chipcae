@@ -1,0 +1,21 @@
+{
+ "contract": "fvm-elastic-api/1.0",
+ "baseline_main": "8a182e1",
+ "pr207_head": "5100515017a47a5cccfa2d94597374d927b067db",
+ "cases": {
+  "P1_free_iso_rigid": "positive",
+  "P2_free_bilayer_aniso_rigid": "positive",
+  "P3_fixed_bottom_prescribed": "positive",
+  "P4_bimetal_timoshenko": "positive",
+  "P5_cut_step_embedded_top": "positive",
+  "E_embedded_face_metadata": "negative",
+  "E_mixed_support": "negative",
+  "E_duplicate_gid": "negative",
+  "E_C_not_spd": "negative",
+  "E_fixed_no_bc": "negative",
+  "E_conflicting_prescribed": "negative",
+  "E_preconditioner": "negative",
+  "E_unmatched_layer": "negative",
+  "E_not_converged": "negative"
+ }
+}
