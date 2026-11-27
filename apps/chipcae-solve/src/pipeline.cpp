@@ -6,10 +6,12 @@
 #include "chipcae/solvers/fem/column_gmg.hpp"
 #include "chipcae/solvers/fem/cut_fem.hpp"
 #include "column_gmg_assembly.hpp"
+#include "copper_guard.hpp"
 #include "cut_convection.hpp"
 #include "cut_output.hpp"
 #include "direct_refine.hpp"
 #include "outline_contains.hpp"
+#include "q2_export.hpp"
 #include "sha256.hpp"
 
 #include <algorithm>
@@ -653,6 +655,7 @@ int run(const RunInputs& inputs, const std::filesystem::path& output) {
             lookup.base = &m;
             lookup.layer = static_cast<std::size_t>(layer - inputs.stack.layers.begin());
             if (layer->copper) {
+                detail::require_planar_metal_copper(*layer);
                 has_copper = true;
                 lookup.metal = &materials.at(layer->copper->metal);
             }
@@ -1156,6 +1159,21 @@ int run(const RunInputs& inputs, const std::filesystem::path& output) {
                                  [&](const auto& layer) { return layer.name == record.layer; });
                 part.layer_id.push_back(static_cast<int>(it - inputs.stack.layers.begin()) + 1);
             }
+        if (detail::q2_export_requested()) {
+            const auto stats = detail::write_q2_export(
+                output / ("accuracy-q2-rank" + std::to_string(rank) + ".json"),
+                mesh,
+                scalar,
+                displacement,
+                temperature,
+                arrays.elem_gid,
+                arrays.partitioning,
+                rank);
+            std::ostringstream line;
+            line << "q2_export elements=" << stats.elements << " nodes=" << stats.nodes
+                 << " bytes=" << stats.bytes << " seconds=" << stats.seconds;
+            emit(io::LogLine{1, rank, line.str(), "", 0});
+        }
         writer.write_step(0, 0, result);
         // Thermal-only runs retain the zero displacement field. Publish its zero
         // summaries explicitly to satisfy the unchanged ResultsWriter contract.
