@@ -25,6 +25,7 @@ public:
 private:
     struct Run {
         jobs::Job job;
+        QString lastStderr;
         std::unique_ptr<PreviewWorker> worker;
         std::map<std::string, jobs::ControlReply> controls;
         uint64_t cmdSeq = 0;
