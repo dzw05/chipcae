@@ -30,7 +30,7 @@ Non-convex outlines, holes, general curved solids and internal material cuts
 are unsupported. A sphere in numerical tests is an explicitly faceted convex
 plane approximation, refined together with the background mesh.
 
-Body region cross-sections may be simple non-convex polygons (without
+Body region cross-sections in void layers may be simple non-convex polygons (without
 self-intersections or holes), cut by the mesh module's PieceUnion path.
 Polygon regions in material layers remain unsupported.
 
