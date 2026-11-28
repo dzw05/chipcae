@@ -246,19 +246,16 @@ void load_vector(const fs::path& path, int count, Vector& vector) {
 struct Exported {
     Matrix A;
     Vector b, x;
-    int solves = 0;
     explicit Exported(const CaseFiles& files) {
         std::array<int, 3> counts{};
         root_io([&] {
             counts = {records(files.directory / "A", true),
                       records(files.directory / "b", false),
                       records(files.directory / "x", false)};
-            require(counts[0] == counts[1] && counts[1] == counts[2],
-                    "matrix/RHS/solution export record counts disagree");
         });
         MPI_Bcast(counts.data(), 3, MPI_INT, 0, PETSC_COMM_WORLD);
-        solves = counts[0];
-        // Each viewer may contain several solves after restarts; keep the final records.
+        // Viewer record counts need not equal the number of KSPSolve calls.
+        // Load each object's final record; reason.txt independently records every solve.
         load_matrix(files.directory / "A", counts[0], A);
         load_vector(files.directory / "b", counts[1], b);
         load_vector(files.directory / "x", counts[2], x);
@@ -274,18 +271,18 @@ struct Exported {
         return denominator > 0 ? numerator / denominator : numerator;
     }
 };
-void solve_history(const CaseFiles& files,
-                   const Exported& exported,
-                   int reported_iterations,
-                   int cap,
-                   const std::string& expected_reason,
-                   int minimum_solves = 1) {
+int solve_history(const CaseFiles& files,
+                  int reported_iterations,
+                  int cap,
+                  const std::string& expected_reason,
+                  int minimum_solves = 1) {
+    int count = 0;
     root_io([&] {
         const auto text = read_text(files.directory / "reason.txt");
         // Select only the outer solver; GAMG's nested KSPs have different prefixes.
         const std::regex record("Linear fvm_thermal_ solve (converged|did not converge) due to "
                                 "([A-Z0-9_]+) iterations ([0-9]+)");
-        int count = 0, total = 0, previous_iterations = 0;
+        int total = 0, previous_iterations = 0;
         std::string final_reason;
         for (auto it = std::sregex_iterator(text.begin(), text.end(), record);
              it != std::sregex_iterator();
@@ -302,7 +299,6 @@ void solve_history(const CaseFiles& files,
             ++count;
         }
         require(count >= minimum_solves, "missing initial/restarted outer KSP reason records");
-        require(count == exported.solves, "KSP reason and A/b/x solve record counts disagree");
         require(total == reported_iterations,
                 "reported total iterations=" + std::to_string(reported_iterations) +
                     " differs from independent KSP history total=" + std::to_string(total));
@@ -313,6 +309,8 @@ void solve_history(const CaseFiles& files,
             std::cout << "outer_solves=" << count << " independent_total_iterations=" << total
                       << " final_reason=" << final_reason << '\n';
     });
+    MPI_Bcast(&count, 1, MPI_INT, 0, PETSC_COMM_WORLD);
+    return count;
 }
 void converged_text(const CaseFiles& files) {
     root_io([&] {
@@ -334,12 +332,12 @@ void converged_text(const CaseFiles& files) {
                 "final KSP must use UNPRECONDITIONED norm type for convergence test");
     });
 }
-void accepted(const fv::ThermalResult& result,
-              const Exported& exported,
-              const CaseFiles& files,
-              int cap,
-              int minimum_solves = 1,
-              double target = rtol) {
+int accepted(const fv::ThermalResult& result,
+             const Exported& exported,
+             const CaseFiles& files,
+             int cap,
+             int minimum_solves = 1,
+             double target = rtol) {
     const auto rho = exported.residual();
     together(std::isfinite(rho) && rho <= target,
              "independent true relative residual must be finite and <= rtol");
@@ -356,12 +354,13 @@ void accepted(const fv::ThermalResult& result,
     }
     together(error.empty(), error.empty() ? "residual mismatch on another rank" : error);
     together(!result.T_cell.empty(), "successful thermal result must contain cell temperatures");
-    solve_history(files, exported, result.iterations, cap, "CONVERGED_", minimum_solves);
+    const auto solves = solve_history(files, result.iterations, cap, "CONVERGED_", minimum_solves);
     if (rank() == 0)
         std::cout << std::setprecision(17) << "iterations=" << result.iterations
                   << " rho_test=" << rho
                   << " T_max=" << *std::max_element(result.T_cell.begin(), result.T_cell.end())
                   << '\n';
+    return solves;
 }
 double diagnostic_real(const std::string& token) {
     std::size_t consumed = 0;
@@ -420,7 +419,7 @@ int failure(const mesh::Expected<fv::ThermalResult>& result,
     require(reason >= KSP_DIVERGED_INNER_SOLVE_FAILED &&
                 reason <= KSP_CONVERGED_ATOL_NORMAL_EQUATIONS,
             "diagnostic must contain a valid PETSc convergence reason");
-    solve_history(files, exported, its, cap, KSPConvergedReasons[reason], minimum_solves);
+    solve_history(files, its, cap, KSPConvergedReasons[reason], minimum_solves);
     return reason;
 }
 void convergence(bool cut, const std::string& pc, bool mpi = false) {
@@ -458,9 +457,8 @@ void configured_target() {
     auto result = solve(f);
     together(bool(result), "configured relative tolerance must govern independent acceptance");
     Exported exported(files);
-    accepted(result.value(), exported, files, f.problem.max_iter, 1, 9e-9);
-    together(exported.solves == 1,
-             "configured convergence must not trigger an unnecessary restart");
+    const auto solves = accepted(result.value(), exported, files, f.problem.max_iter, 1, 9e-9);
+    together(solves == 1, "configured convergence must not trigger an unnecessary restart");
     together(exported.residual() > f.problem.rtol,
              "fixture must distinguish configured tolerance from the problem tolerance");
     converged_text(files);
@@ -497,6 +495,7 @@ OldResult old_criterion(Exported& exported, const std::string& pc, double target
     check(KSPGetIterationNumber(solver.value, &iterations), "old iterations");
     together(reason > 0, "old criterion reference must claim convergence");
     const auto rho = exported.residual();
+    together(std::isfinite(rho), "old criterion reference residual must be finite");
     if (rank() == 0)
         std::cout << "old criterion pc=" << pc << " reason=" << static_cast<int>(reason)
                   << " its_old=" << iterations << " rho_old=" << std::setprecision(17) << rho
@@ -535,7 +534,7 @@ void false_green() {
             std::cout << "preconditioned injection: restarted and passed independent residual\n";
     } else {
         // A positive reason with an excessive true residual is also a valid rejection.
-        failure(result, injected, "preconditioned", f.problem.max_iter);
+        failure(result, injected, "unpreconditioned", f.problem.max_iter);
         if (rank() == 0)
             std::cout << "preconditioned injection: rejected: " << result.error().reason << '\n';
     }
@@ -564,8 +563,84 @@ void restart_budget() {
         require(result.value().iterations > old.iterations && result.value().iterations <= cap,
                 "successful restart must count all iterations and respect the prefixed total cap");
     } else {
-        failure(result, injected, "preconditioned", cap, 2);
+        failure(result, injected, "unpreconditioned", cap, 2);
     }
+}
+// Deterministically claim convergence after one real Richardson step per solve.
+// Public PETSc registration keeps the production solver and its restart loop under test.
+struct RestartProbe {
+    PetscViewer history = nullptr;
+};
+PetscErrorCode probe_destroy(void* context) {
+    auto** probe = static_cast<RestartProbe**>(context);
+    PetscFunctionBeginUser;
+    PetscCall(PetscViewerDestroy(&(*probe)->history));
+    PetscCall(PetscFree(*probe));
+    PetscFunctionReturn(PETSC_SUCCESS);
+}
+PetscErrorCode probe_convergence(
+    KSP solver, PetscInt iteration, PetscReal, KSPConvergedReason* reason, void* context) {
+    auto* probe = static_cast<RestartProbe*>(context);
+    PetscFunctionBeginUser;
+    if (iteration == 0) {
+        PetscInt remaining = 0;
+        KSPNormType norm;
+        PetscBool nonzero;
+        PetscCall(KSPGetTolerances(solver, nullptr, nullptr, nullptr, &remaining));
+        PetscCall(KSPGetNormType(solver, &norm));
+        PetscCall(KSPGetInitialGuessNonzero(solver, &nonzero));
+        PetscCall(PetscViewerASCIIPrintf(probe->history,
+                                         "%d %d %d\n",
+                                         static_cast<int>(remaining),
+                                         static_cast<int>(norm),
+                                         static_cast<int>(nonzero)));
+    }
+    *reason = iteration > 0 ? KSP_CONVERGED_ITS : KSP_CONVERGED_ITERATING;
+    PetscFunctionReturn(PETSC_SUCCESS);
+}
+PetscErrorCode probe_create(KSP solver) {
+    PetscFunctionBeginUser;
+    PetscCall(KSPSetType(solver, KSPRICHARDSON));
+    RestartProbe* probe = nullptr;
+    PetscCall(PetscNew(&probe));
+    PetscCall(KSPSetConvergenceTest(solver, probe_convergence, probe, probe_destroy));
+    char path[PETSC_MAX_PATH_LEN]{};
+    PetscCall(PetscOptionsGetString(
+        nullptr, "fvm_thermal_", "-guard_history", path, sizeof(path), nullptr));
+    PetscCall(PetscViewerASCIIOpen(PETSC_COMM_WORLD, path, &probe->history));
+    PetscFunctionReturn(PETSC_SUCCESS);
+}
+void multiple_restarts() {
+    CaseFiles files;
+    check(KSPRegister("thermal_guard_probe", probe_create), "register restart probe");
+    files.set("ksp_type", "thermal_guard_probe");
+    files.set("ksp_norm_type", "preconditioned");
+    files.set("ksp_richardson_scale", "0.1");
+    files.set("guard_history", (files.directory / "history.txt").string());
+    constexpr int cap = 5;
+    files.set("ksp_max_it", std::to_string(cap));
+    auto f = fixture(true, "jacobi");
+    auto result = solve(f);
+    require(failure(result, files, "unpreconditioned", cap, cap) == KSP_CONVERGED_ITS,
+            "exhausted restarts must reject a positive reason with excessive true residual");
+    require(solve_history(files, cap, cap, "CONVERGED_ITS", cap) == cap,
+            "one-step solves must exhaust the total budget exactly");
+    root_io([&] {
+        std::ifstream history(files.directory / "history.txt");
+        require(bool(history), "missing independent restart probe history");
+        for (int i = 0; i < cap; ++i) {
+            int remaining = 0, norm = 0, nonzero = 0;
+            require(bool(history >> remaining >> norm >> nonzero), "missing restart probe record");
+            require(remaining == cap - i,
+                    "each solve must receive only the remaining total budget");
+            require(norm == (i == 0 ? KSP_NORM_PRECONDITIONED : KSP_NORM_UNPRECONDITIONED),
+                    "every restart must constrain and verify the unpreconditioned norm");
+            require(nonzero == (i == 0 ? PETSC_FALSE : PETSC_TRUE),
+                    "restarts must preserve the current iterate as their initial guess");
+        }
+        std::string extra;
+        require(!(history >> extra), "restart loop must stop when the total budget is exhausted");
+    });
 }
 void restart_target() {
     auto f = fixture(true, "gamg");
@@ -585,6 +660,7 @@ void restart_target() {
     together(bool(result), "restart must reach the requested global target");
     Exported exported(injected);
     accepted(result.value(), exported, injected, f.problem.max_iter, 2, 9e-9);
+    converged_text(injected);
     together(result.value().iterations > old.iterations, "old-norm injection must restart");
     root_io([&] {
         const auto view = read_text(injected.directory / "view.txt");
@@ -627,10 +703,8 @@ void zero_progress() {
             "zero-progress rejection must preserve the positive KSP reason");
     require(result.error().reason.find(" iterations=0 ") != std::string::npos,
             "zero-progress rejection must report zero total iterations");
-    root_io([&] {
-        require(records(files.directory / "x", false) == 1,
-                "zero-progress rejection must stop after the initial solve");
-    });
+    require(solve_history(files, 0, f.problem.max_iter, "CONVERGED_ATOL") == 1,
+            "zero-progress rejection must stop after the initial solve");
 }
 void zero_rhs() {
     CaseFiles files;
@@ -698,6 +772,7 @@ int main(int argc, char** argv) {
         run("np2 cut/Jacobi global true residual and bitwise rank agreement",
             [] { convergence(true, "jacobi", true); });
         run("np2 iteration cap returns identical full errors", [] { capped(false); });
+        run("np2 multiple restarts share the total budget and norm", multiple_restarts);
     } else {
         for (bool cut : {true, false})
             for (const std::string pc : {"jacobi", "gamg"})
@@ -711,6 +786,7 @@ int main(int argc, char** argv) {
         run("prefixed rtol is preserved in nonconvergence diagnostics", configured_failure);
         run("old positive convergence cannot bypass true residual guard", false_green);
         run("old-norm restart respects prefixed total iteration budget", restart_budget);
+        run("multiple restarts constrain the norm and consume one total budget", multiple_restarts);
         run("restart preserves the effective configured global target", restart_target);
         run("injected no-PC one-iteration divergence is structured", divergence);
         run("positive reason with zero progress rejects without restarting", zero_progress);
