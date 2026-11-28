@@ -7,6 +7,7 @@ FEM checks temperature and warpage; thermal-only FVM reads exported cell volumes
 Baselines retain exact inputs and summary bits for convex, no-region and
 outline-only cases. Use --convex-reference and --comparison-base to compare
 against a saved run on the same main base (convex requires main plus R1).
+The convex FVM reference also needs R2's referenced-material lookup fix.
 """
 import argparse
 import copy
@@ -19,6 +20,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 
 try:
     import h5py
@@ -80,16 +82,22 @@ def bits(value):
 
 def exact_convex(actual, reference):
     assert actual['inputs'] == reference['inputs'], 'convex comparison inputs changed'
-    for name in ('T_max', 'warpage_pv'):
+    assert actual['family'] == reference['family'], 'comparison physics changed'
+    names = ('T_max', 'warpage_pv') if actual['family'] == 'fem' else ('T_max',)
+    for name in names:
         assert actual['summary_bits'][name] == reference['summary_bits'][name], (
             'convex summary differs bitwise', name, actual['summary_bits'][name],
             reference['summary_bits'][name])
     assert actual['mesh_sha256'] == reference['mesh_sha256'], (
         'convex mesh digest changed', actual['mesh_sha256'], reference['mesh_sha256'])
-    print('convex T_max/warpage_pv bits and mesh_sha256 unchanged', flush=True)
+    if actual['family'] == 'fvm':
+        assert actual['cell_bits'] == reference['cell_bits'], 'FVM cell fields changed bitwise'
+    print(actual['family'] + ' summary bits and mesh_sha256 unchanged', flush=True)
+    if actual['family'] == 'fvm':
+        print('FVM exported cell fields unchanged bitwise', flush=True)
 
 
-def read_output(out, family, require_cut=True):
+def read_output(out, family, require_cut=True, region_bodies=True):
     manifest = json.loads((out / 'manifest.json').read_text())
     summary = {entry['name']: entry['value'] for entry in manifest['summary']}
     names = ('T_max', 'warpage_pv') if family == 'fem' else ('T_max',)
@@ -100,6 +108,7 @@ def read_output(out, family, require_cut=True):
     # Material IDs follow stack registration: solid=1, void=2,
     # lid_material=3, other_material=4. Distinct materials identify bodies.
     cells = {3: {}, 4: {}}
+    cell_bits = {}
     with h5py.File(out / 'out/step-0.vtkhdf') as file:
         vtk = file['VTKHDF']
         if require_cut:
@@ -122,9 +131,12 @@ def read_output(out, family, require_cut=True):
                 # volumes from an eight-node or coordinate-bounding-box formula.
                 for key in ('layer_id', 'material_id', 'elem_gid'):
                     assert len(data[key]) == ncell, (block, key)
+                cell_bits[block] = {key: data[key][:].tolist()
+                                    for key in ('layer_id', 'material_id', 'elem_gid')}
+                cell_bits[block]['volume'] = [bits(v).hex() for v in volumes]
                 for lid, mat, gid, volume in zip(data['layer_id'][:], data['material_id'][:],
                                                 data['elem_gid'][:], volumes):
-                    if int(lid) == 2:
+                    if region_bodies and int(lid) == 2:
                         assert int(mat) in cells, ('unexpected lidl body material', mat)
                         # Keep all pieces for a parent GID. Sorted bit lists ignore
                         # only output order; summing would hide body-dispatch errors.
@@ -138,6 +150,8 @@ def read_output(out, family, require_cut=True):
     snapshot = dict(family=family, summary=summary,
                     summary_bits={name: bits(summary[name]).hex() for name in names},
                     mesh_sha256=manifest.get('mesh', {}).get('mesh_sha256'), volumes=totals)
+    if family == 'fvm':
+        snapshot['cell_bits'] = cell_bits
     snapshot['inputs'] = {name: json.loads((out.parent / (name + '.json')).read_text())
                           for name in ('case', 'stack', 'materials', 'profile')}
     return summary, totals, signatures, snapshot
@@ -208,7 +222,18 @@ class Acceptance:
         env = dict(os.environ, OMPI_ALLOW_RUN_AS_ROOT='1', OMPI_ALLOW_RUN_AS_ROOT_CONFIRM='1',
                    OMP_NUM_THREADS='2', OPENBLAS_NUM_THREADS='1', OMP_PROC_BIND='false')
         print('COMMAND ' + shlex.join(command), flush=True)
+        start = time.perf_counter()
         result = subprocess.run(command, capture_output=True, text=True, timeout=240, env=env)
+        elapsed = time.perf_counter() - start
+        print(f'{name}: wall_seconds={elapsed:.9f}', flush=True)
+        if hasattr(self, 'evidence'):
+            saved = self.evidence / name
+            saved.mkdir(parents=True, exist_ok=True)
+            (saved / 'stderr.txt').write_text(result.stderr)
+            (saved / 'stdout.txt').write_text(result.stdout)
+            for source in [*folder.glob('*.json'), out / 'manifest.json', out / 'events.bin']:
+                if source.is_file():
+                    (saved / source.name).write_bytes(source.read_bytes())
         tail = '\n'.join(result.stderr.splitlines()[-20:])
         print(f'{name}: exit={result.returncode}\n{tail}', flush=True)
         assert 'pending cut cell without cut planes' not in result.stderr, (name, tail)
@@ -226,7 +251,9 @@ class Acceptance:
         if family == 'fvm':
             assert 'map::at' not in result.stderr, (name, tail)
         assert result.returncode == 0, (name, result.returncode, tail)
-        output = read_output(out, family, require_cut=ring is not None or outline_only)
+        output = read_output(out, family, require_cut=ring is not None or outline_only,
+                             region_bodies=ring is not None)
+        output[3]['wall_seconds'] = elapsed
         self.results[family][name] = output[3]
         return output
 
@@ -239,7 +266,7 @@ def main():
     parser.add_argument('--baseline-output', type=Path,
                         default=Path.cwd() / 'region-piece-union-baselines.json')
     parser.add_argument('--convex-reference', type=Path,
-                        help='saved FEM baselines; never regenerated as expectations')
+                        help='saved FEM/FVM baselines; never regenerated as expectations')
     parser.add_argument('--comparison-base', help='common main SHA for pre/post-change comparison')
     args = parser.parse_args()
     if args.comparison_base is None:
@@ -271,20 +298,30 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix='region-piece-union-') as tmp:
         t = Acceptance(Path(tmp), args.executable, args.mpiexec)
+        t.evidence = args.baseline_output.parent / 'region-piece-union-evidence'
 
-        def baseline(name, ring, outline_only=False):
-            actual = t.run(name + '-baseline-fem', ring, outline_only=outline_only)
-            baselines['cases'][name] = actual[3]
+        def baseline(name, ring, outline_only=False, family='fem'):
+            key = name if family == 'fem' else 'fvm-' + name
+            actual = t.run(name + '-baseline-' + family, ring,
+                           outline_only=outline_only, family=family)
+            baselines['cases'][key] = actual[3]
             # Save successful cases immediately, even when another case fails.
             args.baseline_output.parent.mkdir(parents=True, exist_ok=True)
             args.baseline_output.write_text(json.dumps(baselines, sort_keys=True, indent=2) + '\n')
-            events = Path(tmp) / (name + '-baseline-fem') / 'out/events.bin'
+            events = Path(tmp) / (name + '-baseline-' + family) / 'out/events.bin'
             if events.is_file():
-                args.baseline_output.with_name(name + '.events.bin').write_bytes(events.read_bytes())
-            repeat = t.run(name + '-repeat-fem', ring, outline_only=outline_only)
+                args.baseline_output.with_name(key + '.events.bin').write_bytes(events.read_bytes())
+            repeat = t.run(name + '-repeat-' + family, ring,
+                           outline_only=outline_only, family=family)
             exact_convex(repeat[3], actual[3])
+            third = t.run(name + '-third-' + family, ring,
+                          outline_only=outline_only, family=family)
+            exact_convex(third[3], actual[3])
+            walls = sorted(run[3]['wall_seconds'] for run in (actual, repeat, third))
+            baselines['cases'][key]['wall_seconds_median'] = walls[1]
+            args.baseline_output.write_text(json.dumps(baselines, sort_keys=True, indent=2) + '\n')
             if reference is not None:
-                exact_convex(actual[3], reference['cases'][name])
+                exact_convex(actual[3], reference['cases'][key])
             else:
                 print(f'未执行: {name} pre/post comparison requires --convex-reference', flush=True)
 
@@ -293,6 +330,11 @@ def main():
         attempt('no-region FEM bitwise baseline', lambda: baseline('no-region', None))
         attempt('outline-only FEM bitwise baseline', lambda: baseline('outline-only', None, True))
         attempt('convex FEM bitwise baseline (main plus R1)', lambda: baseline('convex', SQUARE))
+        attempt('no-region FVM bitwise baseline', lambda: baseline('no-region', None, family='fvm'))
+        attempt('outline-only FVM bitwise baseline', lambda: baseline(
+            'outline-only', None, True, family='fvm'))
+        attempt('convex FVM bitwise baseline (main plus R1/R2)', lambda: baseline(
+            'convex', SQUARE, family='fvm'))
 
         def convex_volume():
             convex = t.run('convex-fvm', SQUARE, family='fvm')
