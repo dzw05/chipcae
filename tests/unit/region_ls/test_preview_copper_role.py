@@ -262,8 +262,9 @@ class PreviewCopperRole(unittest.TestCase):
         baseline = self.invoke(source, nx=10, ny=8)
         self.check_reports(baseline, stack)
         stack['layers'][0]['copper']['role'] = 'opening'
-        source.write_text(json.dumps(stack), encoding='utf-8')
-        routed = self.invoke(source, nx=10, ny=8)
+        opening_source = self.root / 'copper_polygons_opening.stack.json'
+        opening_source.write_text(json.dumps(stack), encoding='utf-8')
+        routed = self.invoke(opening_source, nx=10, ny=8)
         self.check_reports(routed, stack)
         name = stack['layers'][0]['name']
         area = routed[1]['opening_area_m2'][name]
