@@ -393,7 +393,7 @@ void region_length(bool graded, std::size_t length) {
         detail::evaluate_elastic_interfaces(p.mesh, p.problem, p.exact_cells(), MPI_COMM_SELF));
 }
 
-void region_bypass(bool graded, bool unconstrained = false) {
+void region_bypass(bool graded, bool unconstrained = false, bool smooth_temperature = false) {
     auto p = patch_grid(graded);
     const auto& f = p.mesh.faces[p.interfaces().front()];
     require(p.problem.C[f.lo] != p.problem.C[f.hi] &&
@@ -402,10 +402,16 @@ void region_bypass(bool graded, bool unconstrained = false) {
     if (unconstrained) {
         p.problem.support = ElasticProblem::Support::Rigid321;
         p.problem.prescribed.clear();
+    }
+    if (unconstrained || smooth_temperature) {
         for (std::size_t c = 0; c < p.mesh.volume.size(); ++c) {
             const auto& x = p.mesh.centroid[c];
             p.problem.dT[c] += 5 * (x[0] + 2 * x[1] * x[2]);
         }
+        const auto [lo, hi] = std::minmax_element(p.problem.dT.begin(), p.problem.dT.end());
+        require(*hi - *lo > 1, "heterogeneous bypass has a smooth, nonconstant temperature");
+        require(std::abs(p.problem.dT[f.hi] - p.problem.dT[f.lo]) > 1e-3,
+                "smooth temperature varies across the material interface");
     }
     p.problem.region.clear();
     auto same = p.problem;
@@ -970,6 +976,8 @@ int main(int argc, char** argv) {
             });
             suite.run("T3/T6 " + name + " empty and equal regions bypass heterogeneous data",
                       [&] { region_bypass(graded); });
+            suite.run("T3/T6 " + name + " heterogeneous smooth-temperature region bypass",
+                      [&] { region_bypass(graded, false, true); });
             suite.run("T6 " + name + " free nonaffine empty and equal region bytes",
                       [&] { region_bypass(graded, true); });
             const auto cells = patch_grid(graded).mesh.volume.size();

@@ -1189,6 +1189,8 @@ void eliminate_interfaces(const ElasticMesh& m,
     // Block Gauss-Jordan elimination keeps each pivot local to a face's three
     // displacement components. Update every dependent row, including earlier
     // pivots, so fill never leaves a dependency on an already processed face.
+    // The map chooses a deterministic pivot order; updating earlier pivots and
+    // tracking new fill makes dependency resolution independent of face order.
     // No connected-interface dense matrix or inverse is allocated.
     for (auto& [k, face] : faces) {
         const Index key = -1 - static_cast<Index>(k);
