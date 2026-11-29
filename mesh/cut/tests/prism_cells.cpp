@@ -1,6 +1,7 @@
 #include "prism_cells.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -18,6 +19,7 @@
 #include <string>
 #include <sys/resource.h>
 #include <sys/wait.h>
+#include <tuple>
 #include <unistd.h>
 
 using namespace chipcae;
@@ -48,10 +50,80 @@ Ring2 rectangle(Real x0, Real x1, Real y0 = 0, Real y1 = 1) {
 PrismFragmentInput fragment(Index id, Ring2 ring, std::vector<Real> z = {0, 1}) {
     return {id, id + 100, 2, 3, 4, std::move(ring), std::move(z)};
 }
+std::uint64_t z_bits(Real z) {
+    return std::bit_cast<std::uint64_t>(z == 0 ? Real{0} : z);
+}
+// Expected identity and thickness data come directly from the inputs. In
+// particular, an output's own z0/z1 must not define its expected extrusion.
+void identities(const std::vector<PrismFragmentInput>& in, const PrismMergeResult& r) {
+    std::map<Index, const PrismFragmentInput*> inputs;
+    for (const auto& f : in)
+        require(inputs.emplace(f.fragment_id, &f).second, "unique input identity");
+    std::map<Index, std::vector<const MergedPrismCell*>> columns;
+    for (std::size_t i = 0; i < r.cells.size(); ++i) {
+        const auto& c = r.cells[i];
+        if (i > 0) {
+            const auto& previous = r.cells[i - 1];
+            require(std::tie(previous.layer_id, previous.aggregate_id, previous.z0) <
+                        std::tie(c.layer_id, c.aggregate_id, c.z0),
+                    "strict layer/aggregate/z order");
+        }
+        columns[c.aggregate_id].push_back(&c);
+    }
+    std::set<Index> assigned;
+    for (const auto& [id, cells] : columns) {
+        const auto& first = *cells.front();
+        require(!first.source_ids.empty() && first.source_ids.front() == id &&
+                    std::is_sorted(first.source_ids.begin(), first.source_ids.end()),
+                "minimum sorted aggregate identity");
+        const auto& reference = *inputs.at(id);
+        std::set<Index> parents;
+        for (const auto source : first.source_ids) {
+            require(assigned.insert(source).second, "one aggregate per source identity");
+            const auto& f = *inputs.at(source);
+            require(f.body == reference.body && f.material_id == reference.material_id &&
+                        f.layer_id == reference.layer_id &&
+                        f.z_breaks.size() == reference.z_breaks.size(),
+                    "compatible source identities");
+            for (std::size_t k = 0; k < f.z_breaks.size(); ++k)
+                require(z_bits(f.z_breaks[k]) == z_bits(reference.z_breaks[k]),
+                        "complete source z table identity");
+            parents.insert(f.parent_elem_gid);
+        }
+        const std::vector<Index> expected_parents(parents.begin(), parents.end());
+        require(cells.size() == reference.z_breaks.size() - 1, "complete thickness intervals");
+        for (std::size_t k = 0; k < cells.size(); ++k) {
+            const auto& c = *cells[k];
+            require(c.source_ids == first.source_ids && c.parent_elem_gids == expected_parents &&
+                        c.body == reference.body && c.material_id == reference.material_id &&
+                        c.layer_id == reference.layer_id,
+                    "complete repeated aggregate provenance");
+            require(
+                std::bit_cast<std::uint64_t>(c.area) == std::bit_cast<std::uint64_t>(first.area) &&
+                    std::bit_cast<std::uint64_t>(c.eta) == std::bit_cast<std::uint64_t>(first.eta),
+                "repeated footprint metrics");
+            const auto bottom = z_bits(reference.z_breaks[k]);
+            const auto top = z_bits(reference.z_breaks[k + 1]);
+            require(std::bit_cast<std::uint64_t>(c.z0) == bottom &&
+                        std::bit_cast<std::uint64_t>(c.z1) == top,
+                    "input thickness endpoints including canonical zero");
+            require(c.vertices.size() >= 6 && c.vertices.size() % 2 == 0,
+                    "bottom/top vertex counts");
+            for (std::size_t v = 0; v < c.vertices.size(); ++v)
+                require(std::bit_cast<std::uint64_t>(c.vertices[v][2]) ==
+                            (v < c.vertices.size() / 2 ? bottom : top),
+                        "vertex height from input z table");
+        }
+    }
+    require(assigned.size() == in.size(), "complete source-to-aggregate mapping");
+    require(r.merged_fragments == static_cast<Index>(in.size() - columns.size()),
+            "merge count independent of thickness intervals");
+}
 PrismMergeResult success(const std::vector<PrismFragmentInput>& in, Real h = 1) {
     auto r = merge_and_extrude_prisms(in, h);
     require(static_cast<bool>(r),
             static_cast<bool>(r) ? "" : r.error().path + ": " + r.error().reason);
+    identities(in, r.value());
     return r.value();
 }
 void error(const std::vector<PrismFragmentInput>& in, const std::string& code, Real h = 1) {
@@ -755,12 +827,14 @@ void test_robustness() {
                     require(groups(r) == (small ? std::vector<std::vector<Index>>{{10, 20}}
                                                 : std::vector<std::vector<Index>>{{10}, {20}}),
                             "scale threshold groups");
+                    long double strip_volume = 0;
                     for (const auto& c : r.cells)
-                        cell(c,
-                             small ? rectangle(ox, ox + h, oy, oy + h)
-                                   : (c.aggregate_id == 10 ? a.polygon : b.polygon),
-                             h,
-                             {ox, oy});
+                        strip_volume += cell(c,
+                                             small ? rectangle(ox, ox + h, oy, oy + h)
+                                                   : (c.aggregate_id == 10 ? a.polygon : b.polygon),
+                                             h,
+                                             {ox, oy});
+                    relative(strip_volume, static_cast<long double>(h) * h * h * thickness);
                     boundary(r, {rectangle(ox, ox + h, oy, oy + h)}, h, {ox, oy});
                     // An L family: the right neighbour occupies only the lower half.
                     const auto leg = fragment(20, rectangle(x, ox + h, oy, oy + h / 2), z);
@@ -771,13 +845,19 @@ void test_robustness() {
                                   {x, oy + h / 2},
                                   {x, oy + h},
                                   {ox, oy + h}};
+                    // Full-height eta strip plus a half-height (1-eta) strip.
+                    const auto l_area = static_cast<long double>(h) * h * (1.L + eta) / 2;
                     counters(lr, small ? 1 : 0, small ? 1 : 0, area(l));
+                    relative(lr.area_after, l_area);
                     require(groups(lr) == groups(r), "L threshold groups");
+                    long double l_volume = 0;
                     for (const auto& c : lr.cells)
-                        cell(c,
-                             small ? l : (c.aggregate_id == 10 ? a.polygon : leg.polygon),
-                             h,
-                             {ox, oy});
+                        l_volume +=
+                            cell(c,
+                                 small ? l : (c.aggregate_id == 10 ? a.polygon : leg.polygon),
+                                 h,
+                                 {ox, oy});
+                    relative(l_volume, l_area * h * thickness);
                     boundary(lr, {l}, h, {ox, oy});
                     for (int variant = 1; variant <= 3; ++variant) {
                         equivalent(r, success(permuted(strip, variant), h), h, {ox, oy});
