@@ -319,13 +319,17 @@ does not stop refinement. The smallest binary64 relative residual is retained, w
 later iterates winning ties. Nonfinite inputs, intermediates or statistics invalidate
 the solve. Invalid results or a retained residual above the gate fail with
 `K1 stop measure failed: ...`; there is no fallback to legacy.
+Continuing after the gate is met preserves that accepted iterate when later finite
+iterates have larger residuals, because the smallest `rel_d` is retained. A later
+nonfinite value still invalidates the solve, even if an earlier iterate met the gate.
 
 The existing U timing line gains `k1_stop`, `rel_d`, `rel_e`, `est_inf`, `est_abs`,
 `ir_corrections`, `gate`, `atol`, `gate_precision=binary64`, `gate_order=csr_row`,
-`residual_precision=double-double` and `k1_ir_seconds`. The estimates and backward
-errors are diagnostics only. Structured Residual events retain their existing norm
-and the result formats remain unchanged. T and column_gmg (including its direct
-fallback) retain their existing refinement.
+`residual_precision=double-double` and `k1_ir_seconds`. In IR mode, `k1_ir_seconds`
+reports the same refinement interval as `refine_seconds`. The estimates and backward
+errors are diagnostics only; nonfinite statistics invalidate the solve. Structured
+Residual events retain their existing norm and the result formats remain unchanged.
+T and column_gmg (including its direct fallback) retain their existing refinement.
 
 The intended scope is the structured Q2 direct solve on synthetic boxes with 2–16
 cells per layer (up to about 44,000 displacement DOFs), and manufactured unit systems
