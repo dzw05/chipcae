@@ -17,7 +17,30 @@ after the mandated 30-minute resource wait. E1/E2J/E2S are measured below;
 E3A/E3M/E4/L1/L5 and full A/B/C research rounds remain 未测. This is a stopped
 implementation, with no claim of full brief delivery or product selection.
 
-## c4 dependency revision
+## Dependency recheck at latest main
+
+On 2026-11-30, this resume started at
+`bda6df53f9a53afad031241359679ffd11443095`. A fresh fetch found main at
+`78755eef452e3e470573b60df684e94e22ba6578`; it was merged without rebasing.
+`solvers/fem/src/colagg.hpp` is still absent from that main tree and the merged
+worktree. The required c4 product implementation remains outside this card's
+allowed files.
+
+The Release target build completed with exit 0. A fresh valid B c4 invocation
+returned 2, produced no JSON, and printed the exact dependency message below.
+Runner selfchecks passed 16/16, and diagnostic analyzer selfchecks passed 4/4.
+These checks confirm dependency handling, not a four-level numerical result.
+The transfer, RBM/mapping, and thermal-RHS CTests passed 3/3 in 3.18 seconds.
+Pinned clang-format 23.1.5 and the whitespace check also passed.
+
+No solver code, fixed parameter, acceptance assertion, or run schedule changed
+in this resume. The B pbj failure in the previous round remains evidence for
+the unchanged configuration; it was not rerun. The full small and GAMG
+diagnostic CTests and the A/B/C research rounds were not rerun after confirming
+the dependency blocker. Work stops under the out-of-scope rule; acceptance
+remains red, and no new timing, robustness, or extrapolation result is claimed.
+
+## c4 dependency revision (previous round)
 
 The current resume starts at `2be9b014c4dd9ef8c535c65939c625c0eef7239a`.
 A fresh fetch confirmed main at `2c071cd59ebabafa3fb31a5ad06b34d2399dec00`
@@ -53,7 +76,7 @@ pass G6's constrained-column P_c and A_Q1=P_cᵀA_Q2P_c, and supply the six Q1
 constraints. That integration remains pending. The research `pbj`/`sj` paths
 keep their original transfers and smoothers, as prescribed by the brief.
 
-## 实测: ninth-run acceptance revision
+## 实测: ninth-run acceptance revision (previous round)
 
 Release, PETSc 3.26.1, one process per child, `OMP_NUM_THREADS=1`.
 Small finished in 31.19 seconds and failed, with child exits
