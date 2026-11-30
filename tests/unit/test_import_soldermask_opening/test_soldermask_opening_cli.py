@@ -1,4 +1,4 @@
-"""Phase A acceptance: real CLI outputs, independent source IDs, no private API.
+"""Opening acceptance: real CLI outputs and independent source IDs.
 
 --generate creates the CTest fixture even when opening assertions are still red.
 It checks execution infrastructure; the consumer tests own feature assertions.
@@ -23,6 +23,33 @@ ARTIFACTS = ("stack.json", "board.polyset", "import_layers.json", "import_report
              "defects.json", "import_report.csv")
 NOTICE = "solder mask modeled as patterned layer with openings: "
 FULL = "solder mask modeled as full-coverage homogenized layer: "
+
+
+# Produced with the unchanged importer at baseline 583d7df1b83d8985d2a83a945ee620bce3b4af97.
+BASELINE_HASHES = {
+    "single-disabled": {
+        "stack.json": "e5fad87a1df7caad4e3d5010ca3f0a7ed55a9d21461e0ff3aff85fb838b65994",
+        "board.polyset": "67bb205d3b53da095fc90fc802106b81fb85956800460569d4ca54864ee3e3fc",
+    },
+    "outside": {
+        "stack.json": "e5fad87a1df7caad4e3d5010ca3f0a7ed55a9d21461e0ff3aff85fb838b65994",
+        "board.polyset": "67bb205d3b53da095fc90fc802106b81fb85956800460569d4ca54864ee3e3fc",
+    },
+    "no-pad": {
+        "stack.json": "a3fe5436b80dfb01a97c1f8411c9cb420499a57b1984ca37ccf86fdd33949f0a",
+        "board.polyset": "84952d10b85479c6cd47875e13889972b7aa1d5b1e573bdac234af65663be5a1",
+    },
+    "kicad": {
+        "stack.json": "7cb2c8951a426607a5ef5862be46a994c0414671d6d6fe6e0d4267e8c198881e",
+        "board.polyset": "ec34cc7e8d1ebb6b008d2fb226d4b467e59dc91336ad6f08f054549382edd01d",
+    },
+}
+
+
+def baseline_bytes(test, out, case):
+    for name, digest in BASELINE_HASHES[case].items():
+        test.assertEqual(hashlib.sha256((out / name).read_bytes()).hexdigest(), digest)
+    test.assertAlmostEqual(polyset(out / "board.polyset")[0], 1e-6, delta=1e-18)
 
 
 def executable():
@@ -189,6 +216,9 @@ def generate(directory, exe):
             circles = [(3, 5, r), (3 + distance, 5, r)]
             front = pad(x=3, labels=("F1",)) + "\n" + pad(x=3 + distance, labels=("F2",))
             add(f"scan-{radius}-{ratio:g}", board(front, radius_um=radius), circles, ("F1", "F2"))
+    add("back-only", board("", back="\n\n" + pad(x=7, labels=("B1",))),
+        mapping={**BASE, "soldermask_opening": "other_fill"})
+    add("fine-center", board(pad(x=3.00005)), [(3.00005, 5, .1)], ("F1",))
     # Four pairwise overlaps surrounding a hole exercise NonZero ring orientation.
     centers = ((4, 5), (5, 4), (6, 5), (5, 6))
     add("hole", board("\n".join(pad(x=x, y=y, labels=(f"H{i}",))
@@ -220,6 +250,32 @@ class SoldermaskOpeningCLI(unittest.TestCase):
         out = self.directory / name
         self.assertEqual((out / "exit.txt").read_text(), "0", (out / "stderr.txt").read_text())
         return out
+
+    def test_mixed_references_on_one_source_line_keep_ambiguous_diagnostics(self):
+        for other in ("O", "HUGE"):
+            with self.subTest(other=other):
+                xml = board(pad(("C", other), labels=("circle", "other")))
+                xml = xml.replace('<!-- circle -->\n', '<!-- circle -->')
+                xml = xml.replace('</DictionaryStandard>',
+                                  '<EntryStandard id="HUGE"><Circle diameter="1e300"/>'
+                                  '</EntryStandard></DictionaryStandard>', 1)
+                source = self.directory / f"same-line-{other}.xml"
+                source.write_text(xml, encoding="utf-8")
+                out = [invoke(self.exe, source, self.directory / f"same-line-{other}-{i}", mapping)
+                       for i, mapping in enumerate((BASE, ENABLED))]
+                for path in out:
+                    self.assertEqual((path / "exit.txt").read_text(), "0")
+                # Element+line identifies both references. Keep that ambiguous line unmodeled
+                # until the report identity contract can distinguish unsupported references.
+                self.assertEqual(products(out[0]), products(out[1]))
+                self.assertEqual((out[0] / "stderr.txt").read_bytes(),
+                                 (out[1] / "stderr.txt").read_bytes())
+
+    def test_fine_dbu_and_unchanged_baseline_bytes(self):
+        for name in ("single", "fine-center", "half", "hole"):
+            self.assertAlmostEqual(polyset(self.success(name) / "board.polyset")[0], 1e-7, delta=1e-19)
+        for name in ("single-disabled", "outside"):
+            baseline_bytes(self, self.success(name), name)
 
     def test_single_patterned_contract_and_exact_notice(self):
         out = self.success("single")
@@ -365,6 +421,7 @@ class SoldermaskOpeningCLI(unittest.TestCase):
                 self.assertEqual((out[0] / "import_report.json").read_bytes(),
                                  (out[1] / "import_report.json").read_bytes())
                 if wanted == "0":
+                    baseline_bytes(self, out[1], "kicad")
                     self.assertEqual(products(out[0]), products(out[1]))
                     self.assertEqual((out[0] / "stderr.txt").read_bytes(), (out[1] / "stderr.txt").read_bytes())
                     masks = [l for l in document(out[1], "stack.json")["layers"] if l["name"].endswith(".Mask")]
@@ -396,6 +453,7 @@ class SoldermaskOpeningCLI(unittest.TestCase):
                for i, m in enumerate((mapping, {**mapping, "soldermask_opening": "air_opening_reg"}))]
         for path in out:
             self.assertEqual((path / "exit.txt").read_text(), "0", (path / "stderr.txt").read_text())
+        baseline_bytes(self, out[1], "no-pad")
         self.assertEqual(products(out[0]), products(out[1]))
         self.assertEqual((out[0] / "stderr.txt").read_bytes(), (out[1] / "stderr.txt").read_bytes())
         mask = document(out[1], "stack.json")["layers"][-1]

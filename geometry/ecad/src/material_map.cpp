@@ -1,4 +1,5 @@
 #include "chipcae/geometry/ecad/ipc2581.hpp"
+#include "soldermask_opening_internal.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -12,6 +13,8 @@
 
 namespace chipcae::geometry::ecad {
 namespace {
+constexpr std::string_view id_rule = "must match ^[a-z0-9_-]+$ (lowercase letters, digits, '_' "
+                                     "or '-'; no dots, e.g. cu, fr4_eq)";
 // Matches material/src/schema.cpp:295-302.
 bool valid_material_id(std::string_view id) {
     if (id.empty())
@@ -85,7 +88,8 @@ bool read_material_map(const std::filesystem::path& file, MaterialMap& map, std:
             return fail("invalid material map: material names and IDs must be nonempty strings");
         // Reserved base keys never participate in source-material lookup. Repeated
         // reserved keys use the last value; ordinary duplicate keys remain errors.
-        if (name == "copper_base" || name.starts_with("copper_base@"))
+        if (name == "copper_base" || name.starts_with("copper_base@") ||
+            name == "soldermask_opening")
             bases.insert_or_assign(std::move(name), std::move(id));
         else if (!mapping.emplace(std::move(name), std::move(id)).second)
             return fail("invalid material map: duplicate material name");
@@ -256,6 +260,48 @@ bool restore_solder_masks(EcadModel& model,
     return true;
 }
 
+bool detail::restore_solder_masks_openings(EcadModel& model,
+                                           const std::filesystem::path& material_map,
+                                           SoldermaskOpeningContext& context,
+                                           std::string* error) {
+    if (!restore_solder_masks(model, material_map, error))
+        return false;
+    MaterialMap map;
+    if (!read_material_map(material_map, map, error))
+        return false;
+    const auto fill = map.bases.find("soldermask_opening");
+    std::map<std::string, std::size_t> captures;
+    for (const auto& mask : model.omitted_masks)
+        ++captures[mask.layer.name];
+    std::set<std::uint64_t> consumed;
+    // Run even when public restoration had no new layers: a repeated call may enable
+    // masks restored by an earlier mapping, without changing their insertion order.
+    for (auto& [name, opening] : context.layers) {
+        opening.enabled = false;
+        opening.fill_material.clear();
+        if (fill == map.bases.end() || opening.openings.empty() || captures[name] != 1)
+            continue;
+        const auto found =
+            std::find_if(model.layers.begin(), model.layers.end(), [&](const auto& layer) {
+                return layer.name == name && !layer.copper &&
+                       folded(layer.function) == "SOLDERMASK";
+            });
+        const bool omitted =
+            std::any_of(model.report.unsupported.begin(),
+                        model.report.unsupported.end(),
+                        [&](const auto& entry) { return entry.element == "SolderMask:" + name; });
+        if (found == model.layers.end() || omitted)
+            continue;
+        opening.enabled = true;
+        opening.fill_material = fill->second;
+        consumed.insert(opening.opening_lines.begin(), opening.opening_lines.end());
+    }
+    std::erase_if(model.report.unsupported, [&](const auto& entry) {
+        return entry.element == "StandardPrimitiveRef" && consumed.contains(entry.line);
+    });
+    return true;
+}
+
 bool apply_material_map(EcadModel& model, const std::filesystem::path& file, std::string* error) {
     auto fail = [&](std::string message) {
         if (error)
@@ -343,8 +389,6 @@ bool validate_mapped_targets(const EcadModel& model, std::string* error) {
                      "': " + std::string(reason);
         return false;
     };
-    constexpr std::string_view id_rule = "must match ^[a-z0-9_-]+$ (lowercase letters, digits, '_' "
-                                         "or '-'; no dots, e.g. cu, fr4_eq)";
     for (const auto& layer : model.layers) {
         if ((!layer.copper || !layer.material.empty()) && !valid_material_id(layer.material))
             return fail(layer, "material", layer.material, id_rule);
@@ -357,4 +401,21 @@ bool validate_mapped_targets(const EcadModel& model, std::string* error) {
                 layer, "material", layer.material, "homogenized material must end with _eq");
     return true;
 }
+bool detail::validate_mapped_targets_openings(const EcadModel& model,
+                                              const SoldermaskOpeningContext& context,
+                                              std::string* error) {
+    if (!validate_mapped_targets(model, error))
+        return false;
+    for (const auto& layer : model.layers) {
+        const auto* opening = enabled_opening(&context, layer.name);
+        if (opening && !valid_material_id(opening->fill_material)) {
+            if (error)
+                *error = "layer '" + layer.name + "' metal '" + opening->fill_material +
+                         "': " + std::string(id_rule);
+            return false;
+        }
+    }
+    return true;
+}
+
 } // namespace chipcae::geometry::ecad

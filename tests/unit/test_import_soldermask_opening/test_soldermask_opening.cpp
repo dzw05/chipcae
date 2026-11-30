@@ -2,6 +2,7 @@
 #error "Opening acceptance must link chipcae_stack and validate CLI products"
 #endif
 
+#include "../../../geometry/ecad/src/soldermask_opening_internal.hpp"
 #include "chipcae/geometry/ecad/ipc2581.hpp"
 #include "chipcae/schema/stack.hpp"
 #include "stack_writer.hpp"
@@ -20,6 +21,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <vector>
 
@@ -126,6 +128,20 @@ double reference_area(const J& test) {
     const auto& circles = test.at("circles");
     require(!circles.empty(), "geometry case requires independent source circles");
     const auto mode = test.at("mode").as<std::string>();
+    // In the four-circle fixture every triple includes a disjoint pair. This
+    // independently proves the <=2 coverage required by the pairwise lens oracle.
+    auto disjoint = [&](std::size_t i, std::size_t j) {
+        const auto& a = circles.at(i);
+        const auto& b = circles.at(j);
+        return std::hypot(a.at(0).as<double>() - b.at(0).as<double>(),
+                          a.at(1).as<double>() - b.at(1).as<double>()) >=
+               a.at(2).as<double>() + b.at(2).as<double>();
+    };
+    for (std::size_t i = 0; i < circles.size(); ++i)
+        for (std::size_t j = i + 1; j < circles.size(); ++j)
+            for (std::size_t k = j + 1; k < circles.size(); ++k)
+                require(disjoint(i, j) || disjoint(i, k) || disjoint(j, k),
+                        "analytic reference requires source coverage multiplicity <=2");
     double area = 0;
     for (const auto& circle : circles.array_range()) {
         const auto radius = circle.at(2).as<double>() * 1e-3; // source mm -> m
@@ -146,6 +162,7 @@ void geometry(const fs::path& products, const J& test, double& maximum_error) {
     const auto dir = products / name;
     successful(dir);
     const auto ps = polyset(dir);
+    require(std::abs(ps.dbu_m - 1e-7) <= 1e-19, "modeled openings require the fine sidecar DBU");
     const auto opening = paths(named(ps, "F.Mask#opening"));
     require(!opening.empty(), "empty opening polygons");
     const auto outline = profile(ps.dbu_m);
@@ -354,6 +371,178 @@ void public_compatibility(const fs::path& products) {
     require(bool(loaded), loaded ? "" : "public stack: " + loaded.error().reason);
     std::cout << "public read/restore/map/validate/write compatibility validated\n";
 }
+std::set<std::uint64_t> source_lines(const fs::path& file, const std::vector<std::string>& labels) {
+    std::set<std::uint64_t> result;
+    std::istringstream input(bytes(file));
+    std::string line;
+    std::uint64_t number = 0;
+    while (std::getline(input, line)) {
+        ++number;
+        for (const auto& label : labels)
+            if (line.find("<!-- " + label + " -->") != std::string::npos)
+                result.insert(number);
+    }
+    require(result.size() == labels.size(), "missing independent source markers");
+    return result;
+}
+clip::Paths64 paths(const std::vector<ecad::Polygon>& polygons) {
+    clip::Paths64 result;
+    for (const auto& polygon : polygons) {
+        clip::Path64 ring;
+        for (const auto& p : polygon.points)
+            ring.emplace_back(p[0], p[1]);
+        result.push_back(std::move(ring));
+    }
+    return result;
+}
+ecad::EcadModel private_read(const fs::path& file,
+                             ecad::detail::SoldermaskOpeningContext& context) {
+    auto imported = ecad::detail::read_ipc2581_openings(file, context);
+    require(bool(imported), "private read: " + imported.error);
+    require(std::abs(imported.model.dbu_m - 1e-6) <= 1e-18, "public model DBU changed");
+    return std::move(imported.model);
+}
+void private_restore(ecad::EcadModel& model,
+                     const fs::path& map,
+                     ecad::detail::SoldermaskOpeningContext& context) {
+    std::string error;
+    require(ecad::detail::restore_solder_masks_openings(model, map, context, &error), error);
+    const auto first = model;
+    require(ecad::detail::restore_solder_masks_openings(model, map, context, &error), error);
+    same_model(first, model);
+    require(ecad::apply_material_map(model, map, &error), error);
+    require(ecad::detail::validate_mapped_targets_openings(model, context, &error), error);
+}
+void private_contract(const fs::path& products) {
+    ecad::detail::SoldermaskOpeningContext context;
+    auto model = private_read(products / "single.xml", context);
+    same_model(model, read(products / "single.xml"));
+    const auto lines = source_lines(products / "single.xml", {"F1"});
+    require(context.layers.at("F.Mask").opening_lines == lines, "private source line provenance");
+    private_restore(model, products / "single/map.json", context);
+    const auto& opening = context.layers.at("F.Mask");
+    require(opening.enabled && opening.fill_material == "air_opening_reg" &&
+                !opening.openings.empty(),
+            "private opening was not enabled with explicit fill");
+    require(!context.layers.contains("B.Mask"), "empty back face acquired opening geometry");
+    auto disabled = read(products / "single.xml");
+    public_chain(disabled, products / "single-disabled/map.json");
+    std::erase_if(disabled.report.unsupported, [&](const auto& entry) {
+        return entry.element == "StandardPrimitiveRef" && lines.contains(entry.line);
+    });
+    same_model(model, disabled);
+    for (const auto& layer : model.layers)
+        if (layer.name.ends_with(".Mask"))
+            require(!layer.copper && layer.polygons.empty() && layer.metal.empty(),
+                    "public mask must not carry private geometry or fill");
+    const auto root = products / "private-contract";
+    const auto dir = root / "single";
+    fs::create_directories(dir);
+    std::string error;
+    require(ecad::detail::to_stack_openings(
+                model, context, dir / "stack.json", dir / "board.polyset", &error),
+            error);
+    std::ofstream(dir / "exit.txt") << '0';
+    std::ofstream(dir / "stderr.txt");
+    contract(root);
+    const auto ps = polyset(dir);
+    require(area2(clip::Xor(paths(named(ps, "F.Mask#opening")),
+                            paths(opening.openings),
+                            clip::FillRule::NonZero)) == 0,
+            "private writer changed context geometry");
+    const auto geometry = paths(opening.openings);
+    const auto outline = profile(context.dbu_m);
+    require(area2(clip::Difference(geometry, outline, clip::FillRule::NonZero)) == 0,
+            "private context geometry exceeds Profile");
+    require(area2(clip::Difference(outline, geometry, clip::FillRule::NonZero)) + area2(geometry) ==
+                area2(outline),
+            "private context integer area conservation");
+    require(
+        !ecad::detail::to_stack_openings(
+            model, context, dir / "missing/stack.json", dir / "missing/board.polyset", &error) &&
+            error == "cannot create polyset sidecar",
+        "private writer sidecar error path");
+    require(!ecad::detail::to_stack_openings(
+                model, context, dir / "missing/stack.json", dir / "board.polyset", &error) &&
+                error == "cannot create stack JSON",
+            "private writer JSON error path");
+    std::cout << "private context and direct writer: opening contract + exact symmetric difference "
+                 "validated\n";
+}
+void private_disabled(const fs::path& products) {
+    for (const auto& name :
+         {"single-disabled", "no-restore", "outside", "no-pad", "unsupported", "forward"}) {
+        const auto source_name = std::string(name) == "single-disabled" ? "single" : name;
+        ecad::detail::SoldermaskOpeningContext context;
+        auto model = private_read(products / (std::string(source_name) + ".xml"), context);
+        auto baseline = read(products / (std::string(source_name) + ".xml"));
+        same_model(model, baseline);
+        std::string error;
+        const auto map = products / name / "map.json";
+        require(ecad::detail::restore_solder_masks_openings(model, map, context, &error), error);
+        require(ecad::restore_solder_masks(baseline, map, &error), error);
+        same_model(model, baseline);
+        for (const auto& [layer, opening] : context.layers)
+            require(!opening.enabled && opening.fill_material.empty(),
+                    "disabled context enabled: " + layer);
+        if (std::string(name) == "outside")
+            require(context.layers.at("F.Mask").openings.empty(),
+                    "fully clipped candidate survived");
+    }
+    // Restoration may occur before the opt-in key is supplied. The second call must
+    // enable already-restored masks even though public restoration returns early.
+    ecad::detail::SoldermaskOpeningContext context;
+    auto model = private_read(products / "single.xml", context);
+    std::string error;
+    require(ecad::detail::restore_solder_masks_openings(
+                model, products / "single-disabled/map.json", context, &error),
+            error);
+    const auto count = model.layers.size();
+    require(ecad::detail::restore_solder_masks_openings(
+                model, products / "single/map.json", context, &error),
+            error);
+    require(context.layers.at("F.Mask").enabled && model.layers.size() == count,
+            "repeated restoration failed to enable existing mask");
+}
+void private_isolation(const fs::path& products) {
+    ecad::detail::SoldermaskOpeningContext first, second;
+    auto a = private_read(products / "single.xml", first);
+    auto b = private_read(products / "back-only.xml", second);
+    private_restore(b, products / "back-only/map.json", second);
+    private_restore(a, products / "single/map.json", first);
+    require(first.layers.size() == 1 && first.layers.at("F.Mask").enabled &&
+                first.layers.at("F.Mask").fill_material == "air_opening_reg" &&
+                first.layers.at("F.Mask").opening_lines ==
+                    source_lines(products / "single.xml", {"F1"}),
+            "first context changed during interleaved import");
+    require(second.layers.size() == 1 && second.layers.at("B.Mask").enabled &&
+                second.layers.at("B.Mask").fill_material == "other_fill" &&
+                second.layers.at("B.Mask").opening_lines ==
+                    source_lines(products / "back-only.xml", {"B1"}),
+            "second context contains another import's layers, lines or fill");
+    auto reused = private_read(products / "back-only.xml", first);
+    private_restore(reused, products / "back-only/map.json", first);
+    same_model(reused, b);
+    require(first.layers.size() == 1 && !first.layers.contains("F.Mask") &&
+                first.layers.at("B.Mask").fill_material == "other_fill",
+            "sequential context reuse retained stale state");
+    ecad::detail::SoldermaskOpeningContext fine;
+    auto shifted = private_read(products / "fine-center.xml", fine);
+    private_restore(shifted, products / "fine-center/map.json", fine);
+    ecad::detail::SoldermaskOpeningContext normal;
+    auto centered = private_read(products / "single.xml", normal);
+    auto expected = paths(normal.layers.at("F.Mask").openings);
+    const auto displacement = std::llround(3.00005 * 1e-3 / fine.dbu_m) - 50000;
+    require(displacement == -19999, "test center must round at the fine grid");
+    for (auto& ring : expected)
+        for (auto& p : ring)
+            p.x += displacement;
+    require(area2(clip::Xor(
+                expected, paths(fine.layers.at("F.Mask").openings), clip::FillRule::NonZero)) == 0,
+            "opening center was rounded to coarse model DBU before fine generation");
+    std::cout << "sequential/interleaved context isolation and fine source center validated\n";
+}
+
 void all_cli_stacks_load(const fs::path& products) {
     std::size_t loaded_count = 0;
     std::vector<std::string> failures;
@@ -377,6 +566,38 @@ void all_cli_stacks_load(const fs::path& products) {
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 3 && std::string_view(argv[1]) == "--validate-stack") {
+        auto loaded = mesh::load_stack(argv[2], schema);
+        if (!loaded) {
+            std::cerr << "load_stack: " << loaded.error().reason << '\n';
+            return 1;
+        }
+        std::size_t openings = 0;
+        for (const auto& layer : loaded.value().layers)
+            if (layer.copper && layer.copper->role == "opening") {
+                if (layer.kind != "Patterned" || layer.copper->orientation != "planar" ||
+                    !layer.copper->polygons || layer.copper->metal != "air_opening_reg")
+                    return 1;
+                ++openings;
+            }
+        const auto ps = polyset(fs::path(argv[2]).parent_path());
+        clip::Path64 outline;
+        const auto document = json(argv[2]);
+        for (const auto& p : document.at("outline").at("polygon").array_range())
+            outline.emplace_back(std::llround(p.at(0).as<double>() / ps.dbu_m),
+                                 std::llround(p.at(1).as<double>() / ps.dbu_m));
+        for (const auto& layer : loaded.value().layers)
+            if (layer.copper && layer.copper->role == "opening") {
+                const auto opening = paths(named(ps, layer.copper->polygons->layer));
+                const auto mask = clip::Difference({outline}, opening, clip::FillRule::NonZero);
+                if (area2(mask) + area2(opening) != area2({outline}) ||
+                    area2(clip::Difference(opening, {outline}, clip::FillRule::NonZero)) != 0)
+                    return 1;
+            }
+        std::cout << "real-board exact integer area conservation validated\n";
+        std::cout << "load_stack accepted real-board stack; opening layers=" << openings << '\n';
+        return openings == 2 ? 0 : 1;
+    }
     if (argc != 2) {
         std::cerr << "expected CTest product directory argument\n";
         return 1;
@@ -394,6 +615,9 @@ int main(int argc, char** argv) {
     };
     test("public_entrypoints_remain_compatible", [&] { public_compatibility(products); });
     test("load_stack_all_CLI_outputs", [&] { all_cli_stacks_load(products); });
+    test("private_context_contract", [&] { private_contract(products); });
+    test("private_disabled_and_repeated_restore", [&] { private_disabled(products); });
+    test("private_context_isolation", [&] { private_isolation(products); });
     test("opening_contract_roundtrip", [&] { contract(products); });
     double maximum = -1;
     test("source_manifest_available", [&] {
@@ -407,6 +631,7 @@ int main(int argc, char** argv) {
                 "the 3 radii x 5 distances scan must contain all 15 cases");
         for (const auto& entry : manifest.array_range())
             if (!entry.at("circles").empty() && entry.at("name").as<std::string>() != "two-faces" &&
+                entry.at("name").as<std::string>() != "back-only" &&
                 entry.at("name").as<std::string>() != "one-face" &&
                 entry.at("name").as<std::string>() != "unknown-fill" &&
                 entry.at("name").as<std::string>() != "duplicate-key") {

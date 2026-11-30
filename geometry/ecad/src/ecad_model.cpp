@@ -1,8 +1,10 @@
 #include "../../../schema/src/sha256.hpp"
 #include "chipcae/geometry/ecad/ipc2581.hpp"
 #include "chipcae/schema/stack.hpp"
+#include "soldermask_opening_internal.hpp"
 
 #include <bit>
+#include <cmath>
 #include <fstream>
 #include <iomanip>
 #include <sstream>
@@ -17,11 +19,19 @@ void put(std::ostream& out, U x) {
 void put_i64(std::ostream& out, std::int64_t x) {
     put(out, std::bit_cast<std::uint64_t>(x));
 }
-} // namespace
-bool to_stack(const EcadModel& model,
-              const std::filesystem::path& json_file,
-              const std::filesystem::path& polyset_file,
-              std::string* error) {
+// The via-ring importer can extend this single switch when its implementation lands.
+bool needs_fine_dbu(const EcadModel& model, const detail::SoldermaskOpeningContext* context) {
+    for (const auto& layer : model.layers)
+        if (const auto* opening = detail::enabled_opening(context, layer.name);
+            opening && !opening->openings.empty())
+            return true;
+    return false;
+}
+bool to_stack_impl(const EcadModel& model,
+                   const detail::SoldermaskOpeningContext* context,
+                   const std::filesystem::path& json_file,
+                   const std::filesystem::path& polyset_file,
+                   std::string* error) {
     auto fail = [&](std::string s) {
         if (error)
             *error = std::move(s);
@@ -33,22 +43,35 @@ bool to_stack(const EcadModel& model,
         if (layer.copper && (layer.material.empty() || layer.metal.empty()))
             return fail("MATERIAL_MAPPING_MISSING: copper layer requires base and metal: " +
                         layer.name);
-    if (!validate_mapped_targets(model, error))
+    for (const auto& layer : model.layers)
+        if (const auto* opening = detail::enabled_opening(context, layer.name);
+            opening && (layer.material.empty() || opening->fill_material.empty()))
+            return fail("MATERIAL_MAPPING_MISSING: copper layer requires base and metal: " +
+                        layer.name);
+    if (!(context ? detail::validate_mapped_targets_openings(model, *context, error)
+                  : validate_mapped_targets(model, error)))
         return false;
     chipcae::mesh::Polyset ps;
-    ps.dbu_m = model.dbu_m;
-    for (const auto& layer : model.layers) {
-        chipcae::mesh::PolysetLayer pl;
-        pl.name = layer.name;
-        pl.ring_offsets.push_back(0);
-        for (const auto& polygon : layer.polygons) {
-            for (const auto& p : polygon.points) {
-                pl.coordinates.push_back(p[0]);
-                pl.coordinates.push_back(p[1]);
+    ps.dbu_m = needs_fine_dbu(model, context) ? context->dbu_m : model.dbu_m;
+    const auto scale = std::llround(model.dbu_m / ps.dbu_m);
+    auto append =
+        [&](const std::string& name, const std::vector<Polygon>& polygons, std::int64_t factor) {
+            chipcae::mesh::PolysetLayer pl;
+            pl.name = name;
+            pl.ring_offsets.push_back(0);
+            for (const auto& polygon : polygons) {
+                for (const auto& p : polygon.points) {
+                    pl.coordinates.push_back(p[0] * factor);
+                    pl.coordinates.push_back(p[1] * factor);
+                }
+                pl.ring_offsets.push_back(static_cast<std::int64_t>(pl.coordinates.size() / 2));
             }
-            pl.ring_offsets.push_back(static_cast<std::int64_t>(pl.coordinates.size() / 2));
-        }
-        ps.layers.push_back(std::move(pl));
+            ps.layers.push_back(std::move(pl));
+        };
+    for (const auto& layer : model.layers) {
+        append(layer.name, layer.polygons, scale);
+        if (const auto* opening = detail::enabled_opening(context, layer.name))
+            append(layer.name + "#opening", opening->openings, 1);
     }
     std::ofstream po(polyset_file, std::ios::binary);
     if (!po)
@@ -96,15 +119,21 @@ bool to_stack(const EcadModel& model,
     out << "]},\"layers\":[";
     for (std::size_t i = 0; i < model.layers.size(); ++i) {
         const auto& l = model.layers[i];
+        const auto* opening = detail::enabled_opening(context, l.name);
         if (i)
             out << ',';
         out << "{\"name\":\"" << l.name << "\",\"thickness\":" << l.thickness_m << ",\"kind\":\""
-            << (l.copper ? "Patterned" : "Homogenized")
+            << (l.copper || opening ? "Patterned" : "Homogenized")
             << "\",\"n_elem_min\":1,\"grading\":1,\"material\":\""
             << (l.material.empty() ? "dielectric" : l.material) << '"';
-        if (l.copper)
-            out << ",\"copper\":{\"metal\":\"" << l.metal << "\",\"polygons\":{\"file\":\""
-                << polyset_file.filename().string() << "\",\"layer\":\"" << l.name << "\"}}";
+        if (l.copper || opening) {
+            out << ",\"copper\":{\"metal\":\"" << (opening ? opening->fill_material : l.metal)
+                << '"';
+            if (opening)
+                out << ",\"role\":\"opening\"";
+            out << ",\"polygons\":{\"file\":\"" << polyset_file.filename().string()
+                << "\",\"layer\":\"" << l.name << (opening ? "#opening" : "") << "\"}}";
+        }
         out << '}';
     }
     out << "],\"symmetry\":\"none\",\"package_type\":\"ipc2581\",\"external_refs\":[{\"path\":\""
@@ -113,4 +142,19 @@ bool to_stack(const EcadModel& model,
         return fail("failed writing stack JSON");
     return true;
 }
+} // namespace
+bool to_stack(const EcadModel& model,
+              const std::filesystem::path& json_file,
+              const std::filesystem::path& polyset_file,
+              std::string* error) {
+    return to_stack_impl(model, nullptr, json_file, polyset_file, error);
+}
+bool detail::to_stack_openings(const EcadModel& model,
+                               const SoldermaskOpeningContext& context,
+                               const std::filesystem::path& json_file,
+                               const std::filesystem::path& polyset_file,
+                               std::string* error) {
+    return to_stack_impl(model, &context, json_file, polyset_file, error);
+}
+
 } // namespace chipcae::geometry::ecad
