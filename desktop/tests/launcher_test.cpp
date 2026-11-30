@@ -181,6 +181,10 @@ int main(int argc, char** argv) {
             saveProfile();
             auto failed = wait(service, service.Submit(launch, casePath, profilePath));
             check(failed.failure().category() == jobs::FAILURE_CATEGORY_INTERNAL, "abnormal exit");
+            check(failed.state() == jobs::JOB_STATE_FAILED, "abnormal exit fails the job");
+            check(failed.failure().message() == "Solver/launcher exited abnormally",
+                  "abnormal exit preserves the exact failure message without stderr");
+            check(failed.failure().exit_code() == 9, "abnormal exit preserves exit code 9");
             check(service.lastStderrLine("no-such-run") == QString(),
                   "unknown run has no stderr and does not throw");
             check(service.lastStderrLine(done.run_id()) == QString(),
