@@ -218,6 +218,16 @@ int main(int argc, char** argv) {
             auto longLine = submitStderrFailure(9, QString(600, 'a'));
             check(service.lastStderrLine(longLine.run_id()) == QString(512, 'a'),
                   "last stderr line is truncated to exactly 512 QChar");
+            const auto emoji = QString::fromUtf8("\xF0\x9F\x98\x80");
+            auto splitPair = submitStderrFailure(9, QString(511, 'a') + emoji + "tail");
+            check(service.lastStderrLine(splitPair.run_id()) == QString(511, 'a'),
+                  "last stderr line truncation drops a surrogate pair crossing the limit");
+            auto completePair = submitStderrFailure(9, QString(510, 'a') + emoji + "tail");
+            check(service.lastStderrLine(completePair.run_id()) == QString(510, 'a') + emoji,
+                  "last stderr line preserves a complete surrogate pair at the limit");
+            auto shortPair = submitStderrFailure(9, "short " + emoji);
+            check(service.lastStderrLine(shortPair.run_id()) == "short " + emoji,
+                  "last stderr line preserves a surrogate pair below the limit");
             auto empty = submitStderrFailure(9, QString());
             check(service.lastStderrLine(empty.run_id()) == QString(),
                   "failed job without stderr has no last line");

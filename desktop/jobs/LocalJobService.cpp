@@ -227,8 +227,14 @@ jobs::Job LocalJobService::Submit(const jobs::SubmitRequest& request,
                 this,
                 [this, id](const QByteArray& line) {
                     const auto s = QString::fromUtf8(line).trimmed();
-                    if (!s.isEmpty())
-                        run(id).lastStderr = s.left(512);
+                    if (!s.isEmpty()) {
+                        qsizetype length = 512;
+                        // Keep the size bound without splitting a UTF-16 surrogate pair.
+                        if (s.size() > length && s.at(length - 1).isHighSurrogate() &&
+                            s.at(length).isLowSurrogate())
+                            --length;
+                        run(id).lastStderr = s.left(length);
+                    }
                 });
         connect(active.worker.get(), &PreviewWorker::started, this, [this, id](qint64 pid) {
             auto& r = run(id);
