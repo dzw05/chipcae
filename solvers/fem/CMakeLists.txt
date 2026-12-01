@@ -70,3 +70,6 @@ if(CHIPCAE_ENABLE_MFEM AND MFEM_USE_PETSC)
         endforeach()
     endif()
 endif()
+
+# Standalone adaptive estimators and private background/recut adapter.
+add_subdirectory(../adapt ${CMAKE_CURRENT_BINARY_DIR}/adapt)

@@ -1,0 +1,169 @@
+#include "common.hpp"
+
+#include <array>
+
+using namespace chipcae::adapt;
+using namespace test;
+
+void marking_and_reconstruction() {
+    const std::array<double, 3> indicators{4.0, 9.0, 0.0};
+    const auto marked = doerfler(indicators, kDoerflerTheta);
+    require(marked && *marked.value == std::vector<std::size_t>{1, 0}, "Dorfler bulk coverage");
+    require(!doerfler(indicators, 0.0), "zero theta must fail");
+    // A fixed algorithm-contract probe, not a per-MMS marking adjustment.
+    constexpr double kSelectiveTheta = 0.5;
+    const auto selective = doerfler(indicators, kSelectiveTheta);
+    require(selective && *selective.value == std::vector<std::size_t>{1},
+            "Dorfler returns the minimal sorted bulk, not all positive cells");
+    const std::array<double, 2> negative{1.0, -1.0};
+    require(!doerfler(negative, kDoerflerTheta), "negative indicator must fail");
+    const std::array<double, 1> nan{std::numeric_limits<double>::quiet_NaN()};
+    require(!doerfler(nan, kDoerflerTheta), "NaN must fail");
+    const std::array<double, 2> zeros{};
+    require(doerfler(zeros, kDoerflerTheta).value->empty(), "zero error needs no refinement");
+
+    // Independent constrained quadratic: min 2*x*x+y*y with x+y=3 gives (1,2).
+    EquilibrationSystem system{
+        Matrix(2, 2), Matrix(1, 2), {0.0, 0.0}, {3.0}, kEquilibriumTolerance, 0.0};
+    system.metric(0, 0) = 2.0;
+    system.metric(1, 1) = 1.0;
+    system.constraints(0, 0) = 1.0;
+    system.constraints(0, 1) = 1.0;
+    const auto heat = equilibrated_heat(system), stress = equilibrated_stress(system);
+    require(heat && stress, "both reconstructions must solve admissibility constraints");
+    close(heat.value->coefficients[0], 1.0, "minimum complementary energy x");
+    close(heat.value->coefficients[1], 2.0, "minimum complementary energy y");
+    close(heat.value->energy_bound, std::sqrt(6.0), "Prager Synge energy norm");
+    close(stress.value->energy_bound, std::sqrt(6.0), "stress compliance energy norm");
+    const std::array<double, 2> dual{2.0, 1.0};
+    auto eq = equilibrated_goal(system, *heat.value, dual, 0.0, 0.0, 0.0);
+    require(static_cast<bool>(eq), "goal conversion");
+    close(eq.value->eta, 4.0, "paired goal units");
+    require(!equilibrated_goal(system, *heat.value, dual, std::nullopt, 0.0, 0.0),
+            "missing dual bound");
+    auto oscillation_system = system;
+    oscillation_system.data_oscillation_bound = 1.0;
+    auto with_osc = equilibrated_heat(oscillation_system);
+    eq = equilibrated_goal(oscillation_system, *with_osc.value, dual, 0.0, 0.0, 0.0);
+    close(eq.value->eta, 4.0 + std::sqrt(3.0), "data oscillation separate goal contribution");
+    const std::array<double, 1> residual{3.0}, adjoint{4.0 / 3.0};
+    close(dwr(residual, adjoint, 0.0, 0.0).value->eta, 4.0, "DWR residual adjoint pairing");
+    require(!dwr(residual, adjoint, 0.0, std::nullopt), "missing nonlinear remainder fails");
+    system.relative_equilibrium_tolerance.reset();
+    require(!equilibrated_heat(system), "missing equilibrium tolerance fails");
+    system.relative_equilibrium_tolerance = kEquilibriumTolerance;
+    system.metric(0, 0) = -2.0;
+    require(!equilibrated_stress(system), "indefinite compliance fails");
+    system.metric(0, 0) = 2.0;
+    system.constraints = Matrix(2, 2);
+    system.loads = {1.0, 2.0};
+    system.constraints(0, 0) = 1.0;
+    system.constraints(1, 0) = 1.0;
+    require(!equilibrated_heat(system), "dependent constraints fail");
+    system.loads = {1.0, 1.0};
+    require(!equilibrated_heat(system), "consistent redundant constraints also fail");
+}
+
+StopInput passing_input() {
+    StopInput input;
+    input.characteristic = characteristic();
+    input.tol_rel = {kHeatTolerance, kWarpageTolerance, kTractionTolerance};
+    input.equilibrated_eta = {0.001, 0.001, 0.001};
+    input.dwr_eta = input.equilibrated_eta;
+    input.gci_policy.fill(gci_policy());
+    input.effectivity_policy = effectivity_policy();
+    for (std::size_t level = 0; level < 3; ++level) {
+        const double h = std::ldexp(1.0, -static_cast<int>(level + 1));
+        LevelRecord record;
+        record.qoi.fill(1.0 + h * h / 8.0);
+        record.counts.fill(std::size_t{8} << (3 * level));
+        record.peak_rss_mib = 1;
+        input.history.push_back(record);
+    }
+    for (auto& evidence : input.effectivity) {
+        // Independent formal sequence Q(h)=1+h^2 at h=0.2 and h=0.1;
+        // prescribed estimator ratios 1 / (1.5 then 1.2) exercise the doors.
+        evidence.origin = ReferenceOrigin::Analytic;
+        evidence.levels = {{0.04, 0.04, 0.06}, {0.01, 0.01, 0.012}};
+    }
+    return input;
+}
+void stop_contracts() {
+    auto input = passing_input();
+    auto report = check_stop(input);
+    require(report.converged, "all three dimensionless doors must pass analytic h^2 sequence");
+    close(report.doors[0].observed_order, kTheoreticalOrder, "equal ratio observed order");
+    close(report.doors[0].safety_factor, 1.25, "three level safety factor");
+    input.tol_rel[1].reset();
+    require(!check_stop(input).converged, "omitted warpage tol_rel must FAIL CLOSED");
+    input = passing_input();
+    input.dwr_eta[2].reset();
+    require(!check_stop(input).converged, "missing estimator fails");
+    input = passing_input();
+    input.equilibrated_eta[1] = 1.0;
+    require(!check_stop(input).converged, "warpage cannot be manually stopped");
+    input = passing_input();
+    input.history[1].peak_rss_mib = kRssLimitMiB + 1;
+    report = check_stop(input);
+    require(!report.converged && report.terminal_failure, "any level excessive RSS terminates");
+    input = passing_input();
+    input.history[0].peak_rss_mib.reset();
+    require(!check_stop(input).converged, "unknown RSS fails");
+    input = passing_input();
+    input.history[0].qoi[0] = 1.0;
+    input.history[1].qoi[0] = 2.0;
+    input.history[2].qoi[0] = 4.0;
+    require(!check_stop(input).converged, "forced non-positive p_obs cannot converge");
+    input = passing_input();
+    input.history[1].qoi[0] = 0.0;
+    require(!check_stop(input).converged, "oscillating Q cannot converge");
+    input = passing_input();
+    input.effectivity[1].origin = ReferenceOrigin::Unspecified;
+    require(!check_stop(input).converged, "unverified effectivity fails");
+    input = passing_input();
+    input.effectivity[0].levels = {{0.04, 0.04, 0.06}, {0.01, 0.01, 0.015}};
+    require(!check_stop(input).converged, "constant DWR effectivity away from one is not a trend");
+    input = passing_input();
+    input.effectivity_policy.dwr_upper.reset();
+    require(!check_stop(input).converged, "missing effectivity band fails");
+    input = passing_input();
+    input.history[0].peak_rss_mib = kRssLimitMiB;
+    require(check_stop(input).converged, "RSS boundary is inclusive");
+
+    const std::array<double, 3> near_zero{};
+    const CharacteristicInput phys{2.0, 1.0, 1.0, 0.0, 0.1, 3.0, 4.0};
+    auto scales = qoi_scales(near_zero, phys);
+    require(static_cast<bool>(scales), "near zero characteristic scales");
+    close((*scales.value)[0], 2.0, "P/kL");
+    close((*scales.value)[1], 0.2, "alpha dT L");
+    close((*scales.value)[2], 1.2, "E deltaAlpha dT sqrtArea");
+    auto boundary = phys;
+    boundary.absolute_source_power = 0.0;
+    boundary.max_dirichlet_rise = 5.0;
+    close((*qoi_scales(near_zero, boundary).value)[0], 5.0, "Dirichlet zero-source scale");
+
+    // Unequal effective ratios: h={1/2,1/3,1/5}, Q=1+h^2/8.
+    const std::array<std::size_t, 3> n{8, 27, 125};
+    const std::array<double, 3> q{1.0 + 1.0 / 32.0, 1.0 + 1.0 / 72.0, 1.0 + 1.0 / 200.0};
+    const auto unequal = gci(q, n, 1.0, gci_policy());
+    require(static_cast<bool>(unequal), "unequal-ratio generalized Richardson root");
+    close(unequal.value->observed_order, 2.0, "unequal-ratio observed order");
+    close(unequal.value->value, 1.25 / 200.0, "analytic fine GCI");
+    const std::array<double, 3> first_order{1.0 + 0.5 / 8.0, 1.0 + 0.25 / 8.0, 1.0 + 0.125 / 8.0};
+    const std::array<std::size_t, 3> equal_n{8, 64, 512};
+    close(gci(first_order, equal_n, 1.0, gci_policy()).value->safety_factor,
+          3.0,
+          "outside order neighborhood");
+    close(gci(std::span(q).first(2), std::span(n).first(2), 1.0, gci_policy()).value->safety_factor,
+          3.0,
+          "two level safety factor");
+}
+int main() {
+    try {
+        marking_and_reconstruction();
+        stop_contracts();
+    } catch (const std::exception& e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
+}
