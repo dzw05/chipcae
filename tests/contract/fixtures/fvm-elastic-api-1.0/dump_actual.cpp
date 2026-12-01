@@ -48,8 +48,8 @@ void read_case(const std::string& file, ElasticMesh& m, ElasticProblem& p) {
     }
     std::string support;
     in >> m.z_top >> support >> p.preconditioner >> p.rtol >> p.max_iter;
-    p.support =
-        support == "Fixed" ? ElasticProblem::Support::Fixed : ElasticProblem::Support::Rigid321;
+    p.support = support == "Fixed" ? ElasticProblem::Support::Fixed
+                                   : ElasticProblem::Support::Rigid321;
     std::size_t n;
     in >> n;
     p.fixed_side.resize(n);
@@ -92,8 +92,7 @@ template <class A>
 std::string vecs(const std::vector<A>& v) {
     std::string o = "[";
     for (std::size_t i = 0; i < v.size(); ++i)
-        o += (i ? "," : "") + std::string("[") + d(v[i][0]) + "," + d(v[i][1]) + "," + d(v[i][2]) +
-             "]";
+        o += (i ? "," : "") + std::string("[") + d(v[i][0]) + "," + d(v[i][1]) + "," + d(v[i][2]) + "]";
     return o + "]";
 }
 } // namespace
@@ -121,10 +120,9 @@ int main(int argc, char** argv) {
                   << ",\"face_prescribed\":[";
         for (std::size_t k = 0; k < v.face_prescribed.size(); ++k)
             std::cout << (k ? "," : "") << int(v.face_prescribed[k]);
-        std::cout << "],\"top_samples\":" << vecs(v.top_samples)
-                  << ",\"warpage_pv\":" << d(v.warpage_pv) << ",\"U_mag_max\":" << d(v.U_mag_max)
-                  << ",\"iterations\":" << v.iterations << ",\"residual\":" << d(v.residual)
-                  << ",\"warpage_method\":" << q(v.warpage_method)
+        std::cout << "],\"top_samples\":" << vecs(v.top_samples) << ",\"warpage_pv\":" << d(v.warpage_pv)
+                  << ",\"U_mag_max\":" << d(v.U_mag_max) << ",\"iterations\":" << v.iterations
+                  << ",\"residual\":" << d(v.residual) << ",\"warpage_method\":" << q(v.warpage_method)
                   << ",\"U_mag_method\":" << q(v.U_mag_method)
                   << ",\"min_dn_ratio\":" << d(v.min_dn_ratio) << ",\"min_dn_gid\":" << v.min_dn_gid
                   << ",\"gradient_corrections\":" << v.gradient_corrections
