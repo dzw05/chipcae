@@ -157,7 +157,7 @@ The tests print scales, true errors, effectivities and measured RSS. Negative
 tests cover missing tolerances/bounds, oscillation, nonpositive order, memory,
 rank, indefinite metrics, conservation, recut rollback and invalid state.
 
-Dependency-free verification (only these targets):
+Target-only verification with the production M2 builders (only these targets):
 
 ```sh
 cmake -S solvers/adapt -B build-adapt -G Ninja -DCHIPCAE_WARNINGS_AS_ERRORS=ON
@@ -187,3 +187,28 @@ Use the task's build-slot shims and memory guard when running these commands.
 
 The supplied historical reference headers were read for interface context only;
 no source code or numerical output was copied from them or a Python prototype.
+
+
+## Production recut adapter
+
+`m2_recut.hpp` supplies `CutModel` and retained per-leaf `CutCell` data.
+`Background::create/refine(..., CutModel)` calls the existing M2 plane, outline
+and region builders; no private mesh implementation headers are included and no
+M2 public contracts change. Refinement first finishes unconditional 2:1 closure,
+then recuts every output leaf and installs geometry/state transactionally.
+The compatibility `axis_plane_cut` now calls M2 too; it contains no analytic
+fraction stand-in. P0 fields retain the documented whole-background conservation
+semantics, while cut fractions are freshly integrated geometry.
+
+This is an M3 adapter, not an assertion that M2 already exports an adaptive
+forest. Leaf IDs identify retained one-parent CutLayerArrays; local M2 GIDs are
+local to that leaf. Shared global face identities, hanging-face mechanics traces,
+merged prism export and global material-interface AMR connectivity remain deferred.
+The gap was registered in the mesh and architect handoff inboxes. The new oblique
+half-space and concave L-outline test has analytic solid volumes 1/2 and 3/4,
+respectively, and checks conservation, closure, fresh retained cuts and rollback.
+
+`Background::from_tensor_grid` seeds deterministic roots from existing homogeneous
+affine M2 HexMeshArrays. It rejects duplicate GIDs, overlapping boxes, invalid
+connectivity, mismatched directional sizes and budget overflow, and recuts every
+root. This provides a bounded starting mesh without claiming a new M2 AMR API.

@@ -1,5 +1,7 @@
 #include "chipcae/adapt/background.hpp"
 
+#include "chipcae/adapt/m2_recut.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -119,6 +121,7 @@ Result<bool> split(std::vector<Cell>& cells,
                         }
                     }
                     child.cut_fraction = std::numeric_limits<double>::quiet_NaN();
+                    child.geometry.reset();
                     if (!valid(child.box))
                         return fail<bool>("invalid refined box");
                     output.push_back(child);
@@ -140,9 +143,14 @@ Recut axis_plane_cut(std::size_t axis, double coordinate) {
     return [axis, coordinate](const Box& b) -> Result<double> {
         if (axis >= 3 || !std::isfinite(coordinate) || !valid(b))
             return fail<double>("invalid implicit plane or background box");
-        return {
-            std::clamp((coordinate - b.lower[axis]) / (b.upper[axis] - b.lower[axis]), 0.0, 1.0),
-            {}};
+        CutModel model;
+        std::array<double, 3> normal{};
+        normal[axis] = 1;
+        model.geometry.planes = {{0, normal, coordinate}};
+        const auto cut = recut_m2(b, model);
+        if (!cut)
+            return {std::nullopt, cut.error};
+        return {cut.value->fraction, {}};
     };
 }
 Result<Background> Background::create(Box box, const Recut& recut, std::size_t budget) {
@@ -215,6 +223,7 @@ Result<bool> Background::refine(std::span<const Request> requests, const Recut& 
         if (!cut || !fraction(*cut.value))
             return fail<bool>("recut failed or returned a nonfinite/out-of-range fraction");
         cell.cut_fraction = *cut.value;
+        cell.geometry.reset();
     }
     leaves_ = std::move(updated);
     next_id_ = next_id;

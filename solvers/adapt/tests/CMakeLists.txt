@@ -15,3 +15,11 @@ add_custom_target(chipcae_adapt_check
     DEPENDS chipcae_test_adapt_marking chipcae_test_adapt_contracts
             chipcae_test_adapt_background chipcae_test_adapt_manufactured
     USES_TERMINAL)
+
+if(TARGET chipcae_mesh_cut)
+    add_executable(chipcae_test_product_recut ${CMAKE_CURRENT_SOURCE_DIR}/../../../tests/solve/product/test_m2_recut.cpp)
+    target_link_libraries(chipcae_test_product_recut PRIVATE chipcae::adapt)
+    chipcae_set_warnings(chipcae_test_product_recut)
+    add_test(NAME solve_product_m2_recut COMMAND chipcae_test_product_recut)
+    set_tests_properties(solve_product_m2_recut PROPERTIES TIMEOUT 120 LABELS "solve;numerical;adapt;tierA;module;owner:M3")
+endif()
