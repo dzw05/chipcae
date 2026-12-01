@@ -116,6 +116,7 @@ fv::ThermalProblem thermal_problem(const RunInputs& inputs,
                                         arrays.attr_table.materials.end(),
                                         [&](const auto& entry) { return entry.second == id; });
         if (found == arrays.attr_table.materials.end()) {
+            // Retain the stack name in the same diagnostic as a missing library entry.
             std::string name;
             const auto layer = std::find_if(inputs.stack.layers.begin(),
                                             inputs.stack.layers.end(),
@@ -133,8 +134,7 @@ fv::ThermalProblem thermal_problem(const RunInputs& inputs,
                 }
             }
             throw InputError(ErrorCode::MATERIAL_MAPPING_MISSING,
-                             "material ID missing from attribute table: " + std::to_string(id) +
-                                 ": " + name);
+                             "material mapping missing: " + name);
         }
         used_materials.emplace(id, found->first);
     }

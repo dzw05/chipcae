@@ -1,9 +1,68 @@
+// The adapter mode exercises the real private material lookup without running a solve.
+#ifdef CHIPCAE_REGION_THERMAL_MAPPING_TEST
+#include "../../apps/chipcae-solve/src/fvm_pipeline.cpp"
+
+#include <iostream>
+
+int main() {
+    using namespace chipcae;
+    using namespace chipcae::solve;
+    RunInputs inputs;
+    mesh::Layer layer;
+    layer.name = "lid";
+    layer.material = "layer_material";
+    mesh::Inclusion region;
+    region.name = "island";
+    region.material = "region_material";
+    layer.regions.push_back(region);
+    inputs.stack.layers.push_back(layer);
+    mesh::HexMeshArrays arrays;
+    arrays.attr_table.entries.push_back({"lid", "", 7, 1});
+    solvers::fvm::FvGrid grid;
+    grid.cv_volume = {1};
+    grid.cv_attribute = {1};
+    for (const bool region_record : {false, true}) {
+        arrays.attr_table.entries[0].region = region_record ? "island" : "";
+        const std::string name = region_record ? "region_material" : "layer_material";
+        // Both absent-ID and absent-library paths must retain the stack name.
+        for (const bool missing_id : {true, false}) {
+            // Missing-ID coverage must also reject recovery from a valid library entry.
+            if (missing_id)
+                inputs.materials[name].k = 2;
+            else
+                inputs.materials.erase(name);
+            arrays.attr_table.materials.clear();
+            if (!missing_id)
+                arrays.attr_table.materials.emplace(name, 7);
+            try {
+                thermal_problem(inputs, arrays, grid, {0});
+                std::cerr << "missing material was accepted\n";
+                return 1;
+            } catch (const InputError& error) {
+                if (error.code != ErrorCode::MATERIAL_MAPPING_MISSING ||
+                    std::string(error.what()) != "material mapping missing: " + name) {
+                    std::cerr << error.code << ": " << error.what() << '\n';
+                    return 1;
+                }
+            }
+        }
+    }
+    // An unused void/unknown material must never be queried.
+    inputs.materials["region_material"].k = 2;
+    arrays.attr_table.materials = {{"", 8}, {"region_material", 7}, {"unused", 9}};
+    const auto problem = thermal_problem(inputs, arrays, grid, {0});
+    if (problem.k.size() != 1 || std::abs(problem.k[0][0] - 2) > 1e-12)
+        return 1;
+    std::cout << "PASS named layer/region missing-ID/library and unused-material lookup\n";
+}
+#else
 // Region consumer acceptance: catches dropped unions, incorrect body dispatch,
 // internal caps and per-piece rather than union volume accounting.
 #include "chipcae/mesh/background/tensor_grid.hpp"
 #include "chipcae/mesh/cut/detail/convex_pieces.hpp"
 #include "chipcae/mesh/cut/detail/outline_nonconvex.hpp"
 #include "chipcae/mesh/cut/region_cut.hpp"
+#include "chipcae/solve/case_loader.hpp"
 
 #include <algorithm>
 #include <array>
@@ -463,7 +522,7 @@ std::size_t check_internal_sides(const Fixture& f, const Output& out) {
     return internal_faces;
 }
 
-void invariants(const Fixture& f, const Output& out) {
+Real invariants(const Fixture& f, const Output& out) {
     const auto& m = out.mesh;
     const auto& c = out.cut;
     check(!c.cut_elem.empty(), "fixture must exercise cut cells");
@@ -559,6 +618,7 @@ void invariants(const Fixture& f, const Output& out) {
               << " decomposition faces=" << internal_faces
               << " max closure relative=" << maximum_closure << " volume relative error="
               << std::abs(static_cast<Real>(volume) / number(f.expected.at("volume")) - 1) << '\n';
+    return std::abs(static_cast<Real>(volume) / number(f.expected.at("volume")) - 1);
 }
 void l1(const Fixture& f, const Output& out, Real threshold) {
     const auto& m = out.mesh;
@@ -621,7 +681,132 @@ void l1(const Fixture& f, const Output& out, Real threshold) {
     std::cout << "L1 threshold=" << threshold << " small_subs=" << small.size()
               << " max fraction relative error=" << maximum_fraction_error << '\n';
 }
-void run(const std::filesystem::path& root, const std::string& name) {
+// Empty CutGeometry must leave build_mesh on its uncut early-return path,
+// reset a previously populated receiver, and also accept a null receiver.
+void empty_region_geometry() {
+    solve::RunInputs inputs;
+    inputs.stack.id = "empty-region-geometry";
+    inputs.stack.unit = "m";
+    inputs.stack.outline.box = {0, 0, .02, .02};
+    Layer layer;
+    layer.name = "solid";
+    layer.kind = "Explicit";
+    layer.thickness = .001;
+    layer.n_elem_min = 1;
+    layer.grading = 1;
+    layer.material = "synthetic";
+    inputs.stack.layers = {layer};
+    inputs.grid.nx = inputs.grid.ny = 2;
+    inputs.grid.levels = 1;
+    const auto background = value(build_tensor_grid(inputs.stack, inputs.grid), "empty background");
+    const auto geometry = value(region_cut_planes(inputs.stack, background), "empty regions");
+    check(geometry.planes.empty() && geometry.unions.empty(), "empty region CutGeometry");
+    std::optional<CutLayerArrays> receiver{std::in_place};
+    const auto actual = solve::build_mesh(inputs, &receiver);
+    check(!receiver.has_value(), "uncut build_mesh resets cut receiver");
+    exact(actual, background, "empty region geometry preserves every background field");
+    exact(solve::build_mesh(inputs, nullptr), background, "uncut path accepts null cut receiver");
+}
+
+using BodyRows = std::map<BodyId, std::map<Index, std::vector<Real>>>;
+BodyRows body_rows(const Output& out) {
+    const auto& m = out.mesh;
+    const auto& c = out.cut;
+    BodyRows rows;
+    const std::set<Local> cut(c.cut_elem.begin(), c.cut_elem.end());
+    const std::set<Local> voids(c.void_elem.begin(), c.void_elem.end());
+    for (std::size_t e = 0; e < m.elem_gid.size(); ++e)
+        if (!cut.contains(static_cast<Local>(e)) && !voids.contains(static_cast<Local>(e)))
+            rows[m.attr_table.entries.at(m.attribute[e] - 1).body][m.elem_gid[e]].push_back(
+                bounds(m, e).volume());
+    for (std::size_t row = 0; row < c.cut_elem.size(); ++row) {
+        const auto e = static_cast<std::size_t>(c.cut_elem[row]);
+        for (auto sub = c.sub_off[row]; sub < c.sub_off[row + 1]; ++sub)
+            rows[m.attr_table.entries.at(c.sub_attribute.at(sub) - 1).body][m.elem_gid[e]]
+                .push_back(bounds(m, e).volume() * c.sub_volfrac.at(sub));
+    }
+    for (auto& [body, gids] : rows) {
+        (void)body;
+        for (auto& [gid, pieces] : gids) {
+            (void)gid;
+            std::sort(pieces.begin(), pieces.end());
+        }
+    }
+    return rows;
+}
+Real body_volume(const BodyRows& rows, BodyId body) {
+    long double volume = 0;
+    for (const auto& [gid, pieces] : rows.at(body)) {
+        (void)gid;
+        for (const auto piece : pieces)
+            volume += piece;
+    }
+    return static_cast<Real>(volume);
+}
+void multiple_bodies() {
+    StackModel stack;
+    stack.id = "same-layer-multiple-bodies";
+    stack.unit = "m";
+    stack.outline.box = {0, 0, .02, .02};
+    Layer layer;
+    layer.name = "void-lid";
+    layer.kind = "Explicit";
+    layer.thickness = .0005;
+    layer.n_elem_min = 1;
+    layer.grading = 1;
+    Inclusion lid;
+    lid.name = lid.body = "lid";
+    lid.material = "target";
+    lid.footprint = {
+        {.002, .002, .018, .018},
+        {{.002, .002}, {.018, .002}, {.018, .0105}, {.0105, .0105}, {.0105, .018}, {.002, .018}}};
+    Inclusion other;
+    other.name = other.body = "other";
+    other.material = "control";
+    other.footprint = {{.0185, .0185, .0195, .0195},
+                       {{.0185, .0185}, {.0195, .0185}, {.0195, .0195}, {.0185, .0195}}};
+    layer.regions = {lid, other};
+    stack.layers = {layer};
+    GridOptions options;
+    options.nx = options.ny = 2;
+    options.levels = 1;
+    auto build_mixed = [&](bool convex) {
+        auto source = stack;
+        if (convex)
+            source.layers[0].regions[0].footprint.polygon = {
+                {.002, .002}, {.018, .002}, {.018, .018}, {.002, .018}};
+        auto mesh = value(build_tensor_grid(source, options), "mixed-body background");
+        auto geometry = value(region_cut_planes(source, mesh), "mixed-body region geometry");
+        check(!geometry.planes.empty(), "mixed case retains convex other-body planes");
+        check(convex ? geometry.unions.empty() : geometry.unions.size() == 1,
+              "mixed case includes target union alongside legacy planes");
+        CutOptions cut_options;
+        cut_options.export_polyhedra = true;
+        auto cut = value(chipcae::mesh::cut::detail::apply_outline_cut_general(
+                             mesh, source.outline, cut_options, geometry),
+                         "mixed-body cut");
+        check(cut.has_value(), "mixed-body cut arrays");
+        return Output{std::move(mesh), std::move(*cut)};
+    };
+    const auto actual = build_mixed(false), control = build_mixed(true);
+    const auto lid_id = actual.mesh.attr_table.bodies.at("lid");
+    const auto other_id = actual.mesh.attr_table.bodies.at("other");
+    check(lid_id != other_id, "distinct registered body IDs in one layer");
+    const auto actual_rows = body_rows(actual), control_rows = body_rows(control);
+    check(actual_rows.size() == 2 && control_rows.size() == 2, "exactly two surviving bodies");
+    near(body_volume(actual_rows, lid_id), 9.9875e-8, 1e-12, "mixed L body volume");
+    near(body_volume(control_rows, lid_id), 1.28e-7, 1e-12, "mixed convex body volume");
+    near(body_volume(actual_rows, other_id), 5e-10, 1e-12, "mixed other body volume");
+    near(body_volume(control_rows, other_id), 5e-10, 1e-12, "control other body volume");
+    exact(actual_rows.at(other_id),
+          control_rows.at(other_id),
+          "other body parent GIDs and each piece volume remain bitwise identical");
+    std::cout << "mixed L=" << body_volume(actual_rows, lid_id)
+              << " convex=" << body_volume(control_rows, lid_id)
+              << " other=" << body_volume(actual_rows, other_id) << '\n';
+}
+Real run(const std::filesystem::path& root, const std::string& name) {
+    Real error = 0;
     Fixture f(root / name);
     if (name == "chamfer_lid_octagon") {
         auto legacy = f.background();
@@ -652,10 +837,10 @@ void run(const std::filesystem::path& root, const std::string& name) {
         check(a.has_value(), "legacy chamfer cut arrays exist");
         exact(legacy, b.mesh, "chamfer mesh every field");
         exact(*a, b.cut, "chamfer cut every field");
-        invariants(f, b);
+        error = invariants(f, b);
     } else if (name == "convex_split2") {
         const auto canonical = build(f, f.options());
-        invariants(f, canonical);
+        error = invariants(f, canonical);
         for (const auto* key : {"repeated_closing_outline", "consecutive_duplicate_outline"}) {
             f.ring.clear();
             for (const auto& p : f.input.at(key).array_range())
@@ -669,13 +854,14 @@ void run(const std::filesystem::path& root, const std::string& name) {
             auto options = f.options();
             options.small_sub_vf = threshold;
             const auto out = build(f, options);
-            invariants(f, out);
+            error = std::max(error, invariants(f, out));
             l1(f, out, threshold);
         }
     } else {
         const auto out = build(f, f.options());
-        invariants(f, out);
+        error = invariants(f, out);
     }
+    return error;
 }
 } // namespace
 int main(int argc, char** argv) {
@@ -684,15 +870,39 @@ int main(int argc, char** argv) {
         return 1;
     }
     int failures = 0;
-    for (const std::string name :
-         {"l_shape", "v_shape", "r_shape", "l1_corner", "convex_split2", "chamfer_lid_octagon"}) {
+    for (const auto& [name, test] : std::array<std::pair<const char*, void (*)()>, 2>{
+             {{"empty region geometry early return", empty_region_geometry},
+              {"multiple bodies in one layer", multiple_bodies}}}) {
         try {
-            run(argv[1], name);
+            test();
             std::cout << "PASS " << name << '\n';
         } catch (const std::exception& error) {
             ++failures;
             std::cerr << "FAIL " << name << ": " << error.what() << '\n';
         }
     }
+    Real maximum_error = 0;
+    std::size_t fixture_count = 0;
+    for (const std::string name :
+         {"l_shape", "v_shape", "r_shape", "l1_corner", "convex_split2", "chamfer_lid_octagon"}) {
+        try {
+            const auto error = run(argv[1], name);
+            if (name == "l_shape" || name == "v_shape" || name == "r_shape" ||
+                name == "l1_corner") {
+                maximum_error = std::max(maximum_error, error);
+                ++fixture_count;
+            }
+            std::cout << "PASS " << name << '\n';
+        } catch (const std::exception& error) {
+            ++failures;
+            std::cerr << "FAIL " << name << ": " << error.what() << '\n';
+        }
+    }
+    std::cout << "four-fixture maximum volume relative error=" << std::setprecision(17)
+              << maximum_error << '\n';
+    if (fixture_count != 4 || !std::isfinite(maximum_error) || maximum_error > 1e-12)
+        ++failures;
     return failures == 0 ? 0 : 1;
 }
+
+#endif

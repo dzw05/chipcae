@@ -3,11 +3,13 @@
 Catches missing union coverage/early return, accidental cutting of other bodies,
 loss of physical cut volume, winding dependence and MPI partition dependence.
 
-FEM checks temperature and warpage; thermal-only FVM reads exported cell volumes.
+FEM checks temperature and warpage; FVM reads exported cell volumes and summaries.
 Baselines retain exact inputs and summary bits for convex, no-region and
 outline-only cases. Use --convex-reference and --comparison-base to compare
 against a saved run on the same main base (convex requires main plus R1).
 The convex FVM reference also needs R2's referenced-material lookup fix.
+No-region and outline-only FVM comparisons against main are mandatory: supply
+--main-executable (or CHIPCAE_REGION_UNION_MAIN_EXECUTABLE) or a saved reference.
 """
 import argparse
 import copy
@@ -74,6 +76,7 @@ def near(actual, expected, tolerance, context):
     assert math.isfinite(actual) and error <= tolerance, (
         context, actual, expected, error, tolerance)
     print(f'{context}: actual={actual:.17g} relative_error={error:.17g}', flush=True)
+    return error
 
 
 def bits(value):
@@ -83,11 +86,15 @@ def bits(value):
 def exact_convex(actual, reference):
     assert actual['inputs'] == reference['inputs'], 'convex comparison inputs changed'
     assert actual['family'] == reference['family'], 'comparison physics changed'
-    names = ('T_max', 'warpage_pv') if actual['family'] == 'fem' else ('T_max',)
+    names = ('T_max', 'warpage_pv')
     for name in names:
-        assert actual['summary_bits'][name] == reference['summary_bits'][name], (
+        reference_bits = reference['summary_bits'].get(name)
+        if reference_bits is None:
+            # Older FVM snapshots retain warpage only in the numeric summary.
+            reference_bits = bits(reference['summary'][name]).hex()
+        assert actual['summary_bits'][name] == reference_bits, (
             'convex summary differs bitwise', name, actual['summary_bits'][name],
-            reference['summary_bits'][name])
+            reference_bits)
     assert actual['mesh_sha256'] == reference['mesh_sha256'], (
         'convex mesh digest changed', actual['mesh_sha256'], reference['mesh_sha256'])
     if actual['family'] == 'fvm':
@@ -97,10 +104,10 @@ def exact_convex(actual, reference):
         print('FVM exported cell fields unchanged bitwise', flush=True)
 
 
-def read_output(out, family, require_cut=True, region_bodies=True):
+def read_output(out, family, require_cut=True, region_bodies=True, expect_uncut=False):
     manifest = json.loads((out / 'manifest.json').read_text())
     summary = {entry['name']: entry['value'] for entry in manifest['summary']}
-    names = ('T_max', 'warpage_pv') if family == 'fem' else ('T_max',)
+    names = ('T_max', 'warpage_pv')
     for name in names:
         assert math.isfinite(summary[name]), (name, summary)
     if family == 'fem':
@@ -111,7 +118,7 @@ def read_output(out, family, require_cut=True, region_bodies=True):
     cell_bits = {}
     with h5py.File(out / 'out/step-0.vtkhdf') as file:
         vtk = file['VTKHDF']
-        if require_cut:
+        if require_cut or expect_uncut:
             cut_cells = 0
             for block in ('hex', 'cut'):
                 if block not in vtk:
@@ -122,7 +129,10 @@ def read_output(out, family, require_cut=True, region_bodies=True):
                 assert len(kinds) == ncell, (block, len(kinds), ncell)
                 assert np.all(np.isin(kinds, [0, 1])), (block, kinds)
                 cut_cells += int(np.count_nonzero(kinds == 1))
-            assert cut_cells > 0, 'body-only path returned early: no exported cut cells'
+            if require_cut:
+                assert cut_cells > 0, 'body-only path returned early: no exported cut cells'
+            if expect_uncut:
+                assert cut_cells == 0, 'empty region geometry unexpectedly exported cut cells'
         if family == 'fvm':
             for block in ('hex', 'cut'):
                 if block not in vtk:
@@ -264,7 +274,8 @@ class Acceptance:
             assert 'map::at' not in result.stderr, (name, tail)
         assert result.returncode == 0, (name, result.returncode, tail)
         output = read_output(out, family, require_cut=ring is not None or outline_only,
-                             region_bodies=ring is not None)
+                             region_bodies=ring is not None,
+                             expect_uncut=ring is None and not outline_only)
         output[3]['wall_seconds'] = elapsed
         self.results[family][name] = output[3]
         return output
@@ -275,10 +286,15 @@ def main():
     parser.add_argument('executable')
     parser.add_argument('mpiexec')
     parser.add_argument('source', type=Path)
+    parser.add_argument('--fvm-baselines-only', action='store_true',
+                        help='run the mandatory no-region/outline-only main regression gates')
     parser.add_argument('--baseline-output', type=Path,
                         default=Path.cwd() / 'region-piece-union-baselines.json')
     parser.add_argument('--convex-reference', type=Path,
                         help='saved FEM/FVM baselines; never regenerated as expectations')
+    parser.add_argument('--main-executable',
+                        default=os.environ.get('CHIPCAE_REGION_UNION_MAIN_EXECUTABLE'),
+                        help='main executable built at --comparison-base, with the same toolchain')
     parser.add_argument('--comparison-base', help='common main SHA for pre/post-change comparison')
     args = parser.parse_args()
     if args.comparison_base is None:
@@ -289,6 +305,10 @@ def main():
                 args.comparison_base = base.stdout.strip()
         except OSError:
             pass  # Exported source trees can supply --comparison-base explicitly.
+    if args.main_executable:
+        assert args.comparison_base, 'main comparison requires the common main SHA'
+        assert Path(args.main_executable).resolve() != Path(args.executable).resolve(), (
+            'main reference must be a separately built executable')
     reference = None
     if args.convex_reference is not None:
         assert args.convex_reference.resolve() != args.baseline_output.resolve(), (
@@ -332,10 +352,30 @@ def main():
             walls = sorted(run[3]['wall_seconds'] for run in (actual, repeat, third))
             baselines['cases'][key]['wall_seconds_median'] = walls[1]
             args.baseline_output.write_text(json.dumps(baselines, sort_keys=True, indent=2) + '\n')
-            if reference is not None:
+            if family == 'fvm' and name in ('no-region', 'outline-only'):
+                if args.main_executable:
+                    main_t = Acceptance(Path(tmp), args.main_executable, args.mpiexec)
+                    main_t.evidence = t.evidence
+                    main_run = main_t.run(name + '-main-' + family, ring,
+                                          outline_only=outline_only, family=family)
+                    exact_convex(actual[3], main_run[3])
+                else:
+                    assert reference is not None, (
+                        'mandatory main FVM comparison requires --main-executable or '
+                        '--convex-reference', name)
+                    exact_convex(actual[3], reference['cases'][key])
+            elif reference is not None:
                 exact_convex(actual[3], reference['cases'][key])
             else:
                 print(f'未执行: {name} pre/post comparison requires --convex-reference', flush=True)
+
+        if args.fvm_baselines_only:
+            attempt('no-region FVM bitwise baseline', lambda: baseline(
+                'no-region', None, family='fvm'))
+            attempt('outline-only FVM bitwise baseline', lambda: baseline(
+                'outline-only', None, True, family='fvm'))
+            assert not failures, '\n'.join(failures)
+            return
 
         # Keep independent gates so an unimplemented void-region loader cannot
         # hide the L-positive or self-intersection diagnostic acceptance failures.
@@ -353,14 +393,18 @@ def main():
             near(convex[1][3], 1.28e-7, 1e-10, 'convex FVM volume m^3')
         attempt('convex FVM volume', convex_volume)
 
+        l_summaries = {}
+
         def l_fem():
             one = t.run('L-fem-np1', L_SHAPE)
+            l_summaries['fem'] = one[0]
             two = t.run('L-fem-np2', L_SHAPE, ranks=2)
             for key in ('T_max', 'warpage_pv'):
                 near(two[0][key], one[0][key], 1e-9, 'FEM MPI ' + key)
 
         def l_fvm():
             one = t.run('L-fvm-np1', L_SHAPE, family='fvm')
+            l_summaries['fvm'] = one[0]
             near(one[1][3], 9.9875e-8, 1e-10, 'L FVM volume m^3')
             two = t.run('L-fvm-np2', L_SHAPE, ranks=2, family='fvm')
             near(two[1][3], one[1][3], 1e-9, 'FVM MPI region volume')
@@ -379,8 +423,13 @@ def main():
             control = t.run(name + '-convex', SQUARE, other=True, thickness=thickness,
                             target_box=common_box, family='fvm')
             near(actual[1][3], volume, 1e-12, name + ' target volume')
+            near(control[1][3], .016 ** 2 * thickness, 1e-12,
+                 name + ' convex target volume')
+            for output in (actual, control):
+                same_layer = output[3]['inputs']['stack']['layers'][1]['regions']
+                assert {r['body'] for r in same_layer} == {'lid', 'other'}, same_layer
             for label, output in [('actual', actual), ('convex control', control)]:
-                near(output[1][4], 1e-6 * thickness, 1e-10, name + ' other volume ' + label)
+                near(output[1][4], 1e-6 * thickness, 1e-12, name + ' other volume ' + label)
             assert actual[2][4] and actual[2][4] == control[2][4], (
                 name, 'other-body parent GIDs and per-piece volume bits changed',
                 actual[2][4], control[2][4])
@@ -388,13 +437,48 @@ def main():
 
         def fixture_mixed():
             fixture = args.source / 'tests/contract/fixtures/cutgeom-nc-1.0/l_shape'
-            ring = [[float(v) for v in p] for p in
-                    json.loads((fixture / 'input.json').read_text())['outline']]
+            data = json.loads((fixture / 'input.json').read_text())
+            ring = [[float(v) for v in p] for p in data['outline']]
             expected = json.loads((fixture / 'expected.json').read_text())
-            mixed(ring, float(expected['volume']), .001, 'fixture-L-mixed')
+            thickness = float(data['mesh_box'][1][2]) - float(data['mesh_box'][0][2])
+            mixed(ring, float(expected['volume']), thickness, 'fixture-L-mixed')
+
+        def fixture_volumes():
+            errors = {}
+
+            def fixture_volume(name):
+                fixture = args.source / 'tests/contract/fixtures/cutgeom-nc-1.0' / name
+                data = json.loads((fixture / 'input.json').read_text())
+                expected = json.loads((fixture / 'expected.json').read_text())
+                ring = [[float(v) for v in p] for p in data['outline']]
+                thickness = float(data['mesh_box'][1][2]) - float(data['mesh_box'][0][2])
+                output = t.run('fixture-' + name, ring, thickness=thickness, family='fvm')
+                errors[name] = near(output[1][3], float(expected['volume']), 1e-12,
+                                    name + ' CLI fixture volume')
+
+            for name in ('l_shape', 'v_shape', 'r_shape', 'l1_corner'):
+                attempt(name + ' CLI fixture volume', lambda name=name: fixture_volume(name))
+            assert len(errors) == 4, ('missing fixture volumes', errors)
+            maximum = max(errors.values())
+            print(f'CLI four-fixture maximum relative error={maximum:.17g}', flush=True)
+            assert maximum <= 1e-12, errors
+
+        def compare_l_physics():
+            assert set(l_summaries) == {'fem', 'fvm'}, ('missing L physics result', l_summaries)
+            comparison = {}
+            for key in ('T_max', 'warpage_pv'):
+                fem, fvm = l_summaries['fem'][key], l_summaries['fvm'][key]
+                assert math.isfinite(fem) and math.isfinite(fvm), (key, fem, fvm)
+                comparison[key] = dict(fem=fem, fvm=fvm, difference=fvm - fem)
+            print('实测 L FEM/FVM comparison (record only): ' +
+                  json.dumps(comparison, sort_keys=True), flush=True)
+            args.baseline_output.with_name('region-piece-union-physics-comparison.json').write_text(
+                json.dumps(comparison, sort_keys=True, indent=2) + '\n')
 
         attempt('L FEM MPI/temperature/warpage', l_fem)
         attempt('L FVM MPI/winding/early-return/volume', l_fvm)
+        attempt('L FEM/FVM temperature and warpage comparison', compare_l_physics)
+        attempt('four CLI fixture volumes and maximum relative error', fixture_volumes)
         attempt('mixed analytic L', lambda: mixed(L_SHAPE, 9.9875e-8, .0005, 'L-mixed'))
         attempt('mixed fixture L', fixture_mixed)
         attempt('material-layer polygon remains unsupported', lambda: t.run(

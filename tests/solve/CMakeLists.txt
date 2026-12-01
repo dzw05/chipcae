@@ -431,3 +431,29 @@ if(_solve_backend)
     set_tests_properties(solve_cutgeom_nc_consume_region PROPERTIES
         TIMEOUT 180 LABELS "cut;contract")
 endif()
+
+# Test the real thermal adapter, including malformed attribute-table diagnostics.
+if(_solve_backend AND TARGET chipcae::fvm AND TARGET chipcae::fvm_elastic)
+    add_executable(chipcae_test_region_thermal_mapping test_cutgeom_nc_consume_region.cpp)
+    target_include_directories(chipcae_test_region_thermal_mapping PRIVATE ${PROJECT_SOURCE_DIR}/schema/src)
+    target_compile_definitions(chipcae_test_region_thermal_mapping PRIVATE CHIPCAE_REGION_THERMAL_MAPPING_TEST=1)
+    target_link_libraries(chipcae_test_region_thermal_mapping PRIVATE
+        chipcae_solve_inputs chipcae::fvm chipcae::fvm_elastic chipcae::io chipcae::fem mfem)
+    chipcae_set_warnings(chipcae_test_region_thermal_mapping)
+    add_test(NAME solve_region_thermal_mapping COMMAND chipcae_test_region_thermal_mapping)
+    set_tests_properties(solve_region_thermal_mapping PROPERTIES TIMEOUT 60 LABELS "solve;cut;unit")
+endif()
+
+if(_solve_backend)
+    target_link_libraries(chipcae_test_solve_cutgeom_nc_consume_region PRIVATE chipcae_solve_inputs)
+endif()
+
+if(_solve_backend)
+    add_test(NAME solve_region_piece_union_fvm_baselines COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_region_piece_union.py
+        $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE} ${PROJECT_SOURCE_DIR}
+        --fvm-baselines-only
+        --baseline-output ${CMAKE_CURRENT_BINARY_DIR}/region-union-fvm-baselines/baselines.json)
+    set_tests_properties(solve_region_piece_union_fvm_baselines PROPERTIES
+        TIMEOUT 900 LABELS "cut;numerical;parts" SKIP_RETURN_CODE 77)
+endif()

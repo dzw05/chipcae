@@ -26,13 +26,12 @@ supply one ring in its `outline` layer. Clockwise and counterclockwise rings wor
 The solver constructs the complete bounding grid, clips it with mesh-owned plane
 half-spaces, removes exterior cells and their exclusive DOFs, and preserves
 surviving element/node GIDs. Layer interfaces remain aligned with z faces.
-Non-convex outlines, holes, general curved solids and internal material cuts
-are unsupported. A sphere in numerical tests is an explicitly faceted convex
-plane approximation, refined together with the background mesh.
-
+Non-convex stack outlines, holes and general curved solids are unsupported.
 Body region cross-sections in void layers may be simple non-convex polygons (without
 self-intersections or holes), cut by the mesh module's PieceUnion path.
-Polygon regions in material layers remain unsupported.
+Polygon regions in material layers and other internal material cuts remain unsupported.
+A sphere in numerical tests is an explicitly faceted convex plane approximation,
+refined together with the background mesh.
 
 For example, `mesh.cut` accepts:
 
@@ -296,3 +295,11 @@ This optional sidecar leaves the manifest and VTKHDF format unchanged. Expect ro
 4–5 KB per cell, or approximately 0.5 GB for 100,000 cells. Export streams one cell at a
 time and logs local `q2_export elements=… nodes=… bytes=… seconds=…` metrics through the
 existing event logger (persisted on rank 0).
+
+The `solve_region_piece_union` acceptance test requires a main reference for its
+no-region and outline-only FVM bitwise gates. Build main at the branch merge base
+with the same toolchain, then set `CHIPCAE_REGION_UNION_MAIN_EXECUTABLE` to that
+`chipcae-solve` executable when running CTest. A saved `--convex-reference` with
+the matching `--comparison-base` is also accepted by the Python test driver.
+Missing references fail these gates. L-case FEM/FVM temperature and warpage
+comparisons are recorded without imposing a cross-method accuracy threshold.
