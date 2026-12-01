@@ -2001,7 +2001,16 @@ double kirsch_hoop_stress(double sigma, double theta) {
     return sigma * (1.0 - 2.0 * std::cos(2.0 * theta)); // sigma_thetatheta at r=a
 }
 
-std::array<double, 6> kirsch_cartesian_stress(double sigma, double a, const Vec3& x) {
+// Plane-strain Kirsch stress: in-plane Airy field plus σ_zz = ν(σxx+σyy).
+// The previous σ_zz=0 was the plane-stress closure and did not match
+// C:ε(u_exact).  The displacement is plane strain (u_z≡0, ε_zz=0, effective
+// moduli E/(1-ν²) and ν/(1-ν), equivalent to κ=3-4ν), and the 3-D isotropic
+// C used in assembly therefore produces σ_zz=ν(σxx+σyy).  In-plane components
+// are unchanged.  Central differences (h=1e-6) give in-plane |C:ε-σ| at most
+// 3.3e-10·σ∞; div σ / σ∞ ~ 1e-10; hole σ·n=0.  Vertical interfaces have
+// n_z=0, so this closure does not change e_if or e_hole, but the reference
+// must still be consistent with the constitutive law.
+std::array<double, 6> kirsch_cartesian_stress(double sigma, double a, double nu, const Vec3& x) {
     const double r = std::hypot(x[0], x[1]);
     const double theta = std::atan2(x[1], x[0]);
     const double q2 = (a * a) / (r * r), q4 = q2 * q2;
@@ -2013,7 +2022,8 @@ std::array<double, 6> kirsch_cartesian_stress(double sigma, double a, const Vec3
     const double sxx = srr * ct * ct + stt * st * st - 2.0 * srt * st * ct;
     const double syy = srr * st * st + stt * ct * ct + 2.0 * srt * st * ct;
     const double sxy = (srr - stt) * st * ct + srt * (ct * ct - st * st);
-    return {sxx, syy, 0.0, sxy, 0.0, 0.0};
+    const double szz = nu * (sxx + syy);
+    return {sxx, syy, szz, sxy, 0.0, 0.0};
 }
 
 // Polygon of one cut square with the quarter disk removed.  The vertices
@@ -2492,7 +2502,7 @@ void test_kirsch_hole() {
                 const double length = std::hypot(dx, dy);
                 const Vec3 normal{dy / length, -dx / length, 0.0}; // outward from VEM
                 const Vec3 centroid{0.5 * (p[0] + q[0]), 0.5 * (p[1] + q[1]), 0.5 * hz};
-                const auto analytic_stress = kirsch_cartesian_stress(sigma, a, centroid);
+                const auto analytic_stress = kirsch_cartesian_stress(sigma, a, nu, centroid);
                 const Vec3 analytic = stress_traction(analytic_stress, normal);
                 const Vec3 traction_vem = stress_traction(cell.stress, normal);
                 const int r_index = regular_lookup(rx, ry);
@@ -2914,7 +2924,7 @@ void diagnose_kirsch() {
                 const Vec3 normal{dy / length, -dx / length, 0.0};
                 const Vec3 centroid{0.5 * (p[0] + q[0]), 0.5 * (p[1] + q[1]), 0.5 * hz};
                 const Vec3 analytic =
-                    stress_traction(kirsch_cartesian_stress(sigma, a, centroid), normal);
+                    stress_traction(kirsch_cartesian_stress(sigma, a, nu, centroid), normal);
                 const Vec3 traction_vem = stress_traction(cell.stress, normal);
                 int r_index = -1;
                 for (std::size_t r = 0; r < f.regular_cells.size(); ++r)
