@@ -109,7 +109,7 @@ if(_solve_backend AND TARGET chipcae_material)
     add_test(NAME solve_copper_trace_map COMMAND chipcae_test_copper_trace_map)
     set_tests_properties(solve_copper_trace_map PROPERTIES TIMEOUT 60 LABELS "solve;material;tierA")
 endif()
-if(_solve_backend)
+if(_solve_backend AND CHIPCAE_ENABLE_ECAD)
     add_test(NAME solve_copper_trace_map_paths COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/test_copper_trace_map.py
         $<TARGET_FILE:chipcae-solve> ${PROJECT_SOURCE_DIR})
@@ -299,12 +299,12 @@ if(TARGET chipcae_solve_inputs)
     endif()
 endif()
 
-if(_solve_backend)
+if(_solve_backend AND CHIPCAE_ENABLE_ECAD)
     add_test(NAME solve_fem_thermal_bow COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/test_fem_thermal_bow.py
         $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE})
     set_tests_properties(solve_fem_thermal_bow PROPERTIES
-        TIMEOUT 600 LABELS "solve;numerical" SKIP_RETURN_CODE 77)
+        TIMEOUT 600 LABELS "solve;numerical")
 endif()
 
 # Nonconvex outline acceptance; containment needs no numerical backend.
@@ -362,7 +362,7 @@ if(_solve_backend)
     add_test(NAME solve_direct_refine COMMAND chipcae_test_direct_refine)
     set_tests_properties(solve_direct_refine PROPERTIES TIMEOUT 120 LABELS "solve;numerical")
 endif()
-if(_solve_backend AND TARGET chipcae-import AND TARGET chipcae-preview)
+if(_solve_backend AND CHIPCAE_ENABLE_ECAD AND TARGET chipcae-import AND TARGET chipcae-preview)
     add_test(NAME solve_lu_refine_floor COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/test_lu_refine_floor.py
         $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE}
@@ -370,13 +370,27 @@ if(_solve_backend AND TARGET chipcae-import AND TARGET chipcae-preview)
     set_tests_properties(solve_lu_refine_floor PROPERTIES TIMEOUT 600 LABELS "solve;numerical;mpi;io"
         ENVIRONMENT "OMP_NUM_THREADS=2;OPENBLAS_NUM_THREADS=1;OMPI_ALLOW_RUN_AS_ROOT=1;OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1")
 endif()
-if(_solve_backend)
+if(_solve_backend AND CHIPCAE_ENABLE_ECAD)
     add_test(NAME solve_fvm_trace_map COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/test_fvm_trace_map.py
         $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE})
     set_tests_properties(solve_fvm_trace_map PROPERTIES
-        TIMEOUT 900 LABELS "fvm;numerical" SKIP_RETURN_CODE 77)
+        TIMEOUT 900 LABELS "fvm;numerical")
 endif()
+
+# Registration acceptance runs even when the optional solve inputs are absent.
+add_test(NAME solve_ecad_test_registration
+    COMMAND cmake
+        "-DBUILD_DIR=${CMAKE_BINARY_DIR}"
+        "-DGENERATOR=${CMAKE_GENERATOR}"
+        "-DCONFIG=$<CONFIG>"
+        "-DECAD=$<BOOL:${CHIPCAE_ENABLE_ECAD}>"
+        "-DSOLVE_BACKEND=$<BOOL:${_solve_backend}>"
+        "-DHAS_IMPORT=$<TARGET_EXISTS:chipcae-import>"
+        "-DHAS_PREVIEW=$<TARGET_EXISTS:chipcae-preview>"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/check_ecad_test_registration.cmake")
+set_tests_properties(solve_ecad_test_registration PROPERTIES
+    TIMEOUT 60 LABELS "solve;configuration;unit;owner:M3")
 
 if(_solve_backend)
     add_executable(chipcae_test_q2_export test_q2_export.cpp)
@@ -420,4 +434,24 @@ endif()
 if(_solve_backend AND TARGET chipcae_test_solve_parts)
     # The generated parts harness includes pipeline.cpp and needs its K1 implementation.
     target_link_libraries(chipcae_test_solve_parts PRIVATE chipcae_solve_k1_stop)
+endif()
+
+if(_solve_backend AND MFEM_USE_PETSC)
+    add_executable(chipcae_test_fvm_thermal_ksp_guard test_fvm_thermal_ksp_guard.cpp)
+    target_link_libraries(chipcae_test_fvm_thermal_ksp_guard PRIVATE chipcae::fvm chipcae::mesh)
+    target_include_directories(chipcae_test_fvm_thermal_ksp_guard PRIVATE
+        ${PROJECT_SOURCE_DIR}/solvers/fvm/tests ${PROJECT_SOURCE_DIR}/solvers/fvm/src)
+    chipcae_set_warnings(chipcae_test_fvm_thermal_ksp_guard)
+    add_test(NAME solve_fvm_thermal_ksp_guard COMMAND chipcae_test_fvm_thermal_ksp_guard)
+    set_tests_properties(solve_fvm_thermal_ksp_guard PROPERTIES
+        LABELS "solve;numerical;fvm" TIMEOUT 900 SKIP_RETURN_CODE 77
+        ENVIRONMENT "OMP_NUM_THREADS=2;OPENBLAS_NUM_THREADS=1")
+    if(CHIPCAE_ENABLE_MPI)
+        add_test(NAME solve_fvm_thermal_ksp_guard_np2
+            COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS}
+                $<TARGET_FILE:chipcae_test_fvm_thermal_ksp_guard> --mpi-only ${MPIEXEC_POSTFLAGS})
+        set_tests_properties(solve_fvm_thermal_ksp_guard_np2 PROPERTIES
+            LABELS "solve;numerical;fvm" TIMEOUT 900 SKIP_RETURN_CODE 77 PROCESSORS 2
+            ENVIRONMENT "OMP_NUM_THREADS=2;OPENBLAS_NUM_THREADS=1;OMPI_ALLOW_RUN_AS_ROOT=1;OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1")
+    endif()
 endif()

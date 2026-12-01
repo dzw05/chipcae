@@ -4,7 +4,9 @@
 #include "petsc_util.hpp"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <numeric>
 #include <set>
@@ -326,19 +328,92 @@ Expected<ThermalResult> detail::solve_thermal_on_comm(const FvGrid& g,
             check(PCSetType(pc, p.preconditioner == "jacobi" ? PCJACOBI : PCGAMG), "PCSetType");
             check(KSPSetTolerances(solver.value, p.rtol, 1e-50, PETSC_DEFAULT, p.max_iter),
                   "tolerances");
-            check(KSPSolve(solver.value, rhs.value, x.value), "KSPSolve");
-            KSPConvergedReason reason;
-            PetscInt its = 0;
-            PetscReal residual = 0;
-            check(KSPGetConvergedReason(solver.value, &reason), "reason");
-            check(KSPGetIterationNumber(solver.value, &its), "iterations");
-            check(KSPGetResidualNorm(solver.value, &residual), "residual");
-            result.iterations = static_cast<int>(its);
-            result.residual = residual;
-            if (reason <= 0) {
-                std::ostringstream s;
-                s << "INTERNAL: KSP nonconvergence iterations=" << its << " residual=" << residual;
-                return mesh::Error{"fvm/thermal", s.str()};
+            check(KSPSetNormType(solver.value, KSP_NORM_UNPRECONDITIONED), "norm type");
+            check(KSPSetInitialGuessNonzero(solver.value, PETSC_FALSE), "zero initial guess");
+            check(KSPSetOptionsPrefix(solver.value, "fvm_thermal_"), "options prefix");
+            // Production uses these defaults; prefixed options allow test injections.
+            check(KSPSetFromOptions(solver.value), "KSPSetFromOptions");
+            PetscReal configured_rtol = 0, atol = 0, divtol = 0;
+            PetscInt max_iterations = 0;
+            KSPNormType norm_type;
+            check(KSPGetTolerances(solver.value, &configured_rtol, &atol, &divtol, &max_iterations),
+                  "effective tolerances");
+            const PetscInt max_total = max_iterations;
+            check(KSPGetNormType(solver.value, &norm_type), "effective norm type");
+            check(VecSet(x.value, 0), "zero solution");
+            PetscReal bnorm = 0;
+            check(VecNorm(rhs.value, NORM_2, &bnorm), "RHS norm");
+            if (bnorm != 0) {
+                detail::Vector residual;
+                check(VecDuplicate(rhs.value, &residual.value), "residual vector");
+                KSPConvergedReason reason = KSP_CONVERGED_ITERATING;
+                PetscInt its_cumulative = 0;
+                PetscReal solve_rtol = configured_rtol;
+                PetscReal rho = std::numeric_limits<PetscReal>::infinity();
+                bool converged = false;
+                while (its_cumulative < max_total) {
+                    const PetscInt remaining = max_total - its_cumulative;
+                    check(KSPSetTolerances(solver.value, solve_rtol, atol, divtol, remaining),
+                          "remaining iteration budget");
+                    check(KSPSolve(solver.value, rhs.value, x.value), "KSPSolve");
+                    PetscInt count = 0;
+                    check(KSPGetConvergedReason(solver.value, &reason), "reason");
+                    check(KSPGetIterationNumber(solver.value, &count), "iterations");
+                    assert(count >= 0 && count <= remaining);
+                    its_cumulative += count;
+                    assert(its_cumulative <= max_total);
+                    check(MatMult(matrix.value, x.value, residual.value), "true residual MatMult");
+                    check(VecAYPX(residual.value, -1, rhs.value), "true residual b-Ax");
+                    PetscReal rnorm = 0;
+                    check(VecNorm(residual.value, NORM_2, &rnorm), "true residual norm");
+                    rho = rnorm / bnorm;
+                    if (reason > 0 && std::isfinite(rho) && rho <= configured_rtol) {
+                        converged = true;
+                        break;
+                    }
+                    if (reason <= 0 || !std::isfinite(rho) || count == 0 ||
+                        max_total - its_cumulative <= 0)
+                        break;
+                    check(KSPSetInitialGuessNonzero(solver.value, PETSC_TRUE), "restart guess");
+                    // rho uses the true residual: its norm must also be PETSc's restart
+                    // reference so solve_rtol*||r_initial|| = configured_rtol*||b||.
+                    check(KSPSetNormType(solver.value, KSP_NORM_UNPRECONDITIONED),
+                          "restart unpreconditioned norm");
+                    check(KSPGetNormType(solver.value, &norm_type), "restart effective norm type");
+                    check(norm_type == KSP_NORM_UNPRECONDITIONED ? PETSC_SUCCESS : PETSC_ERR_SUP,
+                          "verify restart unpreconditioned norm");
+                    check(KSPConvergedDefaultSetUIRNorm(solver.value),
+                          "restart initial residual norm");
+                    solve_rtol = configured_rtol / rho;
+                }
+                result.iterations = static_cast<int>(its_cumulative);
+                result.residual = rho;
+                if (!converged) {
+                    const char* norm_name = "unknown";
+                    switch (norm_type) {
+                    case KSP_NORM_NONE:
+                        norm_name = "none";
+                        break;
+                    case KSP_NORM_PRECONDITIONED:
+                        norm_name = "preconditioned";
+                        break;
+                    case KSP_NORM_UNPRECONDITIONED:
+                        norm_name = "unpreconditioned";
+                        break;
+                    case KSP_NORM_NATURAL:
+                        norm_name = "natural";
+                        break;
+                    default:
+                        break;
+                    }
+                    std::ostringstream s;
+                    s.precision(std::numeric_limits<PetscReal>::max_digits10);
+                    s << "INTERNAL: SOLVER_NOT_CONVERGED (KSP nonconvergence) field=T reason="
+                      << static_cast<int>(reason) << " iterations=" << its_cumulative
+                      << " true_residual=" << rho << " rtol=" << configured_rtol
+                      << " norm_type=" << norm_name;
+                    return mesh::Error{"fvm/thermal", s.str()};
+                }
             }
         }
         Dense lambda(nf);
