@@ -106,14 +106,39 @@ fv::ThermalProblem thermal_problem(const RunInputs& inputs,
     problem.k.resize(nc);
     problem.q_vol.resize(nc, 0);
     std::map<MaterialId, const Material*> materials;
-    std::set<MaterialId> used_materials;
-    for (auto attribute : grid.cv_attribute)
-        used_materials.insert(arrays.attr_table.entries.at(attribute - 1).material);
-    for (auto id : used_materials) {
-        std::string name;
-        for (const auto& [candidate, number] : arrays.attr_table.materials)
-            if (number == id)
-                name = candidate;
+    std::map<MaterialId, std::string> used_materials;
+    for (auto attribute : grid.cv_attribute) {
+        const auto& record = arrays.attr_table.entries.at(attribute - 1);
+        const auto id = record.material;
+        if (used_materials.contains(id))
+            continue;
+        const auto found = std::find_if(arrays.attr_table.materials.begin(),
+                                        arrays.attr_table.materials.end(),
+                                        [&](const auto& entry) { return entry.second == id; });
+        if (found == arrays.attr_table.materials.end()) {
+            std::string name;
+            const auto layer = std::find_if(inputs.stack.layers.begin(),
+                                            inputs.stack.layers.end(),
+                                            [&](const auto& l) { return l.name == record.layer; });
+            if (layer != inputs.stack.layers.end()) {
+                if (record.region.empty())
+                    name = layer->material;
+                else {
+                    const auto region =
+                        std::find_if(layer->regions.begin(),
+                                     layer->regions.end(),
+                                     [&](const auto& r) { return r.name == record.region; });
+                    if (region != layer->regions.end())
+                        name = region->material;
+                }
+            }
+            throw InputError(ErrorCode::MATERIAL_MAPPING_MISSING,
+                             "material ID missing from attribute table: " + std::to_string(id) +
+                                 ": " + name);
+        }
+        used_materials.emplace(id, found->first);
+    }
+    for (const auto& [id, name] : used_materials) {
         const auto material = inputs.materials.find(name);
         if (material == inputs.materials.end())
             throw InputError(ErrorCode::MATERIAL_MAPPING_MISSING,

@@ -112,12 +112,21 @@ def read_output(out, family, require_cut=True, region_bodies=True):
     with h5py.File(out / 'out/step-0.vtkhdf') as file:
         vtk = file['VTKHDF']
         if require_cut:
-            assert 'cut' in vtk, 'body-only union must export VTKHDF/cut'
-            assert sum(vtk['cut/NumberOfCells'][:]) > 0, 'body-only path returned early'
+            cut_cells = 0
+            for block in ('hex', 'cut'):
+                if block not in vtk:
+                    continue
+                group = vtk[block]
+                ncell = int(sum(group['NumberOfCells'][:]))
+                kinds = group['CellData/cell_kind'][:]
+                assert len(kinds) == ncell, (block, len(kinds), ncell)
+                assert np.all(np.isin(kinds, [0, 1])), (block, kinds)
+                cut_cells += int(np.count_nonzero(kinds == 1))
+            assert cut_cells > 0, 'body-only path returned early: no exported cut cells'
         if family == 'fvm':
             for block in ('hex', 'cut'):
                 if block not in vtk:
-                    assert block == 'cut' and not require_cut, block
+                    assert block == 'cut', block
                     continue
                 group = vtk[block]
                 ncell = int(sum(group['NumberOfCells'][:]))
@@ -180,7 +189,8 @@ class Acceptance:
                        material('other_material', 3e-5)])
 
     def run(self, name, ring, ranks=1, other=False, thickness=.0005, negative=False,
-            target_box=None, material_layer=False, family='fem', outline_only=False):
+            target_box=None, material_layer=False, family='fem', outline_only=False,
+            cut_as_hex=False):
         assert family in ('fem', 'fvm'), family
         folder = self.root / name
         folder.mkdir()
@@ -217,6 +227,8 @@ class Acceptance:
         out = folder / 'out'
         command = [self.executable, '--case', str(folder / 'case.json'),
                    '--profile', str(folder / 'profile.json'), '--out', str(out)]
+        if cut_as_hex:
+            command += ['--cut-output', 'hex']
         if ranks > 1:
             command = [self.mpiexec, '-np', str(ranks), *command]
         env = dict(os.environ, OMPI_ALLOW_RUN_AS_ROOT='1', OMPI_ALLOW_RUN_AS_ROOT_CONFIRM='1',
@@ -354,6 +366,10 @@ def main():
             near(two[1][3], one[1][3], 1e-9, 'FVM MPI region volume')
             reverse = t.run('L-fvm-reverse', list(reversed(L_SHAPE)), family='fvm')
             near(reverse[1][3], one[1][3], 1e-12, 'FVM reversed winding volume')
+            as_hex = t.run('L-fvm-as-hex', L_SHAPE, family='fvm', cut_as_hex=True)
+            near(as_hex[1][3], 9.9875e-8, 1e-10, 'L FVM hex-export volume m^3')
+            assert not as_hex[3]['cell_bits'].get('cut', {}).get('volume', []), (
+                'hex fallback must store cut cells in the hex block')
 
         def mixed(ring, volume, thickness, name):
             # Identical footprint boxes preserve axes/GIDs in the convex control.
