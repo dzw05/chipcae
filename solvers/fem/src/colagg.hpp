@@ -64,6 +64,8 @@ ColaggHierarchy build_colagg_hierarchy(Mat A_q1,
                                        const ColaggConstraints& constraints,
                                        const ColaggOptions& options = {});
 
+// P_q2q1 is the raw geometric transfer. Setup retains it unchanged and installs
+// a private G6 copy (essential columns inject only at the six vertex anchors).
 // A_fine is the operator at the finest PCMG level and must be the same Mat
 // pointer as the corresponding input:
 //   - Q2 mode: A_q2 and P_q2q1 are both non-null; A_fine must equal A_q2;

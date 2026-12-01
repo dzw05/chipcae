@@ -12,6 +12,7 @@
 #include <iostream>
 #include <limits>
 #include <map>
+#include <memory>
 #include <mfem.hpp>
 #include <numeric>
 #include <optional>
@@ -382,26 +383,28 @@ struct Discretization {
     ColaggCoordinates xyz;
     ColaggMaps maps;
     ColaggConstraints constraints;
-    Matrix A;
+    Matrix A, raw;
     Vector b, exact;
 };
 
 struct Fixture {
     Case spec;
+    bool keep_raw;
     mfem::Mesh mesh;
     mfem::H1_FECollection q1{1, 3}, q2{2, 3};
     mfem::FiniteElementSpace fes1, fes2;
     Discretization low, high;
-    Matrix P;
+    Matrix P, Pc;
 
-    explicit Fixture(Case input)
-        : spec(std::move(input)), mesh(mfem::Mesh::MakeCartesian3D(spec.nx,
-                                                                   spec.ny,
-                                                                   spec.nlayers * spec.kz,
-                                                                   mfem::Element::HEXAHEDRON,
-                                                                   1.,
-                                                                   spec.ly,
-                                                                   spec.height())),
+    explicit Fixture(Case input, bool raw_diagnostic = false)
+        : spec(std::move(input)), keep_raw(raw_diagnostic),
+          mesh(mfem::Mesh::MakeCartesian3D(spec.nx,
+                                           spec.ny,
+                                           spec.nlayers * spec.kz,
+                                           mfem::Element::HEXAHEDRON,
+                                           1.,
+                                           spec.ly,
+                                           spec.height())),
           fes1(&mesh, &q1, 3, mfem::Ordering::byVDIM), fes2(&mesh, &q2, 3, mfem::Ordering::byVDIM) {
         mfem::Vector center;
         for (int e = 0; e < mesh.GetNE(); ++e) {
@@ -414,6 +417,24 @@ struct Fixture {
         low = assemble(fes1);
         high = assemble(fes2);
         P = transfer();
+        check(MatDuplicate(P, MAT_COPY_VALUES, Pc.out()), "copy G6 transfer");
+        const std::set<PetscInt> pinned(low.constraints.essential_dofs.begin(),
+                                        low.constraints.essential_dofs.end());
+        const std::set<PetscInt> fine_pinned(high.constraints.essential_dofs.begin(),
+                                             high.constraints.essential_dofs.end());
+        for (PetscInt row = 0; row < fes2.GetVSize(); ++row) {
+            PetscInt count = 0;
+            const PetscInt* columns = nullptr;
+            const PetscScalar* entries = nullptr;
+            check(MatGetRow(P, row, &count, &columns, &entries), "raw transfer row");
+            for (PetscInt j = 0; j < count; ++j)
+                if (pinned.contains(columns[j]) && !fine_pinned.contains(row))
+                    check(MatSetValue(Pc, row, columns[j], 0., INSERT_VALUES),
+                          "G6 free/pinned zero");
+            check(MatRestoreRow(P, row, &count, &columns, &entries), "raw transfer restore");
+        }
+        check(MatAssemblyBegin(Pc, MAT_FINAL_ASSEMBLY), "G6 transfer assembly");
+        check(MatAssemblyEnd(Pc, MAT_FINAL_ASSEMBLY), "G6 transfer assembly");
     }
 
     Discretization assemble(mfem::FiniteElementSpace& fes) {
@@ -435,6 +456,10 @@ struct Fixture {
         form.SetDiagonalPolicy(mfem::Operator::DIAG_ONE);
         form.AddDomainIntegrator(new mfem::ElasticityIntegrator(lam, shear));
         form.Assemble();
+        if (keep_raw) {
+            form.Finalize();
+            data.raw = petsc_matrix(form.SpMat());
+        }
         mfem::LinearForm rhs(&fes);
         rhs.AddDomainIntegrator(new ThermalLoad(lam, shear));
         rhs.Assemble(); // Independently integrated thermal stress; never A*u_exact.
@@ -799,6 +824,18 @@ struct Spd {
 Spd check_spd(Mat a, Mat prolongation, const std::vector<PetscInt>& fine_pins) {
     PetscBool symmetric = PETSC_FALSE;
     check(MatIsSymmetric(a, 1e-12, &symmetric), "coarse symmetry");
+    if (symmetric != PETSC_TRUE) {
+        Matrix transpose;
+        check(MatTranspose(a, MAT_INITIAL_MATRIX, transpose.out()),
+              "symmetry diagnostic transpose");
+        check(MatAXPY(transpose, -1, a, DIFFERENT_NONZERO_PATTERN),
+              "symmetry diagnostic difference");
+        PetscReal skew = 0, scale = 0;
+        check(MatNorm(transpose, NORM_FROBENIUS, &skew), "symmetry skew norm");
+        check(MatNorm(a, NORM_FROBENIUS, &scale), "symmetry scale norm");
+        std::cerr << "Coarse symmetry diagnostic: skew Frobenius=" << std::setprecision(17) << skew
+                  << ", relative=" << skew / scale << '\n';
+    }
     require(symmetric == PETSC_TRUE, "coarse symmetry flag at 1e-12");
     const auto retained = essential_columns(prolongation, fine_pins);
     for (const auto i : retained) {
@@ -875,6 +912,7 @@ void check_transfer(Fixture& f) {
 }
 
 void test_build_validation(Fixture& f);
+void check_tentative_blocks(Fixture& f, const ColaggHierarchy& h);
 
 void test_maps(const std::filesystem::path& executable) {
     check_cli(executable);
@@ -912,10 +950,16 @@ void test_maps(const std::filesystem::path& executable) {
                 {"builder validation", [&] { test_build_validation(f); }},
                 {"maps hierarchy", [&] {
                      auto h = hierarchy(f);
-                     // Literal brief rank; constraint-enriched dimensions still need a ruling.
-                     require(h.n_colagg == 150 && h.n_rank3_aggregates_p1 == 0,
+                     // Constraint enrichment: 30*5 free modes plus 3+2+1 injections.
+                     require(h.n_colagg == 156 && h.n_rank3_aggregates_p1 == 0,
                              "interface nodes belong to layer_lo, retaining two rank-5 "
-                             "aggregates per column");
+                             "aggregates per column, plus six essential injections");
+                     require(h.n_coarse == 30 && h.n_rank_deficient_aggregates_p2 == 0,
+                             "two layers of 4x3 and 1x3 blocks each rank six, plus six injections");
+                     ColaggOptions control;
+                     control.smoothed_inplane = false;
+                     auto tentative = hierarchy(f, control);
+                     check_tentative_blocks(f, tentative);
                  }}});
 }
 
@@ -1106,13 +1150,31 @@ void check_tentative_blocks(Fixture& f, const ColaggHierarchy& h) {
     }
     PetscInt next = 0;
     for (const auto& [key, columns] : group_columns) {
-        (void)key;
+        std::array<int, 3> free{};
+        int injections = 0;
+        for (std::size_t node = 0; node < f.low.xyz.z.size(); ++node) {
+            if (f.low.maps.column_id[node] != key.first || f.low.maps.layer_lo[node] != key.second)
+                continue;
+            for (int c = 0; c < 3; ++c) {
+                const auto& pins = f.low.constraints.essential_dofs;
+                if (std::find(pins.begin(), pins.end(), static_cast<PetscInt>(3 * node + c)) ==
+                    pins.end())
+                    ++free[c];
+                else
+                    ++injections;
+            }
+        }
+        const int expected =
+            std::min(free[0], 2) + std::min(free[1], 2) + std::min(free[2], 1) + injections;
+        require(static_cast<int>(columns.size()) == expected,
+                "P1 free structural rank plus local injections (maps anchors: 8/7/6)");
         require(!columns.empty(), "each column-layer aggregate has modes");
         for (const auto column : columns)
             require(column == next++, "P1 modes are contiguous in column/layer order");
     }
     require(next == h.n_colagg, "P1 contains no empty modal columns");
     std::set<Block> represented;
+    std::map<Block, std::set<PetscInt>> block_columns;
     for (PetscInt row = 0; row < h.n_colagg; ++row) {
         PetscInt count = 0;
         const PetscInt* columns = nullptr;
@@ -1126,6 +1188,7 @@ void check_tentative_blocks(Fixture& f, const ColaggHierarchy& h) {
             require(inserted || position->second == block,
                     "unsmoothed P2 columns stay in origin-aligned 4x4 blocks and layers");
             represented.insert(block);
+            block_columns[block].insert(columns[j]);
         }
         check(MatRestoreRow(h.P2, row, &count, &columns, &entries), "tentative block restore");
     }
@@ -1134,6 +1197,29 @@ void check_tentative_blocks(Fixture& f, const ColaggHierarchy& h) {
         for (int j = 0; j <= f.spec.ny / 4; ++j)
             for (int i = 0; i <= f.spec.nx / 4; ++i)
                 expected.insert({i, j, layer});
+    PetscInt deficient = 0;
+    for (const auto& block : expected) {
+        const int width = std::min(4, f.spec.nx + 1 - 4 * block[0]);
+        const int height = std::min(4, f.spec.ny + 1 - 4 * block[1]);
+        const int nodes_per_column = f.spec.kz + (block[2] == 0 ? 1 : 0);
+        const int rank = width == 1 && height == 1   ? (nodes_per_column > 1 ? 5 : 3)
+                         : width == 1 || height == 1 ? (nodes_per_column > 1 ? 6 : 5)
+                                                     : 6;
+        int injections = 0;
+        for (const auto pin : f.low.constraints.essential_dofs) {
+            const auto node = static_cast<std::size_t>(pin / 3);
+            const int col = f.low.maps.column_id[node];
+            if (Block{col % (f.spec.nx + 1) / 4,
+                      col / (f.spec.nx + 1) / 4,
+                      f.low.maps.layer_lo[node]} == block)
+                ++injections;
+        }
+        require(static_cast<int>(block_columns[block].size()) == rank + injections,
+                "P2 full/strip/isolated remainder has prescribed structural rank and injections");
+        deficient += rank < 6 ? 1 : 0;
+    }
+    require(h.n_rank_deficient_aggregates_p2 == deficient,
+            "P2 deficient counter excludes injections");
     require(represented == expected, "all full and remainder blocks are represented");
     require(static_cast<PetscInt>(coarse_block.size()) == h.n_coarse,
             "tentative P2 has no empty coarse columns");
@@ -1216,17 +1302,27 @@ void test_rap_spd() {
 }
 
 void test_galerkin() {
-    Fixture f(small);
+    Fixture f(small, true);
     check_transfer(f);
     Matrix rap, difference;
-    check(MatPtAP(f.high.A, f.P, MAT_INITIAL_MATRIX, PETSC_DEFAULT, rap.out()), "Q2/Q1 Galerkin");
+    check(MatPtAP(f.high.raw, f.P, MAT_INITIAL_MATRIX, PETSC_DEFAULT, rap.out()),
+          "raw Q2/Q1 Galerkin");
+    check(MatDuplicate(f.low.raw, MAT_COPY_VALUES, difference.out()), "raw Galerkin difference");
+    check(MatAXPY(difference, -1, rap, DIFFERENT_NONZERO_PATTERN), "raw Galerkin subtraction");
+    PetscReal raw_error = 0, raw_norm = 0;
+    check(MatNorm(difference, NORM_FROBENIUS, &raw_error), "raw error norm");
+    check(MatNorm(f.low.raw, NORM_FROBENIUS, &raw_norm), "raw reference norm");
+    std::cerr << "Uneliminated Galerkin diagnostic (no gate): " << std::setprecision(17)
+              << raw_error / raw_norm << '\n';
+    rap = Matrix{};
+    difference = Matrix{};
+    check(MatPtAP(f.high.A, f.Pc, MAT_INITIAL_MATRIX, PETSC_DEFAULT, rap.out()),
+          "G6 Q2/Q1 Galerkin");
     check(MatDuplicate(f.low.A, MAT_COPY_VALUES, difference.out()), "Galerkin difference");
     check(MatAXPY(difference, -1, rap, DIFFERENT_NONZERO_PATTERN), "Galerkin subtraction");
     PetscReal error = 0, norm = 0;
     check(MatNorm(difference, NORM_FROBENIUS, &error), "Galerkin error norm");
     check(MatNorm(f.low.A, NORM_FROBENIUS, &norm), "Galerkin reference norm");
-    // Literal brief requirement. Raw geometric P and independent DIAG_ONE
-    // elimination need a constraint-policy ruling; do not silently weaken this.
     std::cerr << "Galerkin fixture: relative Frobenius difference = " << std::setprecision(17)
               << error / norm << '\n';
     require(error / norm <= 1e-12,
@@ -1382,10 +1478,19 @@ void check_setup(
         require(a == expected && p == expected, "PCMG level has the exact explicit operator");
         Mat interpolation = nullptr;
         check(PCMGGetInterpolation(pc, level, &interpolation), "explicit level interpolation");
-        Mat expected_interpolation = q2 && level == levels - 1              ? f.P.value
+        Mat expected_interpolation = q2 && level == levels - 1              ? f.Pc.value
                                      : (!options.three_level && level == 1) ? h.P2
                                                                             : h.P1;
-        require(interpolation == expected_interpolation, "PCMG level has the exact interpolation");
+        if (q2 && level == levels - 1) {
+            PetscBool equal = PETSC_FALSE;
+            check(MatEqual(interpolation, expected_interpolation, &equal),
+                  "PCMG G6 transfer values");
+            require(equal == PETSC_TRUE,
+                    "PCMG uses the independent G6 transfer with six pure injections");
+        } else {
+            require(interpolation == expected_interpolation,
+                    "PCMG level has the exact interpolation");
+        }
     }
     KSP coarse = nullptr;
     PC coarse_pc = nullptr;
@@ -1407,6 +1512,22 @@ void check_setup(
         PetscInt count = 0;
         check(MatNullSpaceGetVecs(near, &constant, &count, nullptr), "near-nullspace mode count");
         require(count == 6 && constant == PETSC_FALSE, "six geometric rigid-body vectors");
+        const Vec* vectors = nullptr;
+        check(MatNullSpaceGetVecs(near, nullptr, nullptr, &vectors), "near-nullspace vectors");
+        for (int mode = 0; mode < 6; ++mode) {
+            auto target = rigid(geometric == f.low.A.value ? f.low.xyz : f.high.xyz, mode);
+            mfem::Vector field(target.data(), static_cast<int>(target.size()));
+            auto residual = petsc_vector(field);
+            PetscReal original = 0, error = 0;
+            check(VecNorm(residual, NORM_2, &original), "geometric RBM norm");
+            for (PetscInt j = 0; j < count; ++j) {
+                PetscScalar dot = 0;
+                check(VecDot(residual, vectors[j], &dot), "geometric RBM projection");
+                check(VecAXPY(residual, -dot, vectors[j]), "geometric RBM subtraction");
+            }
+            check(VecNorm(residual, NORM_2, &error), "geometric RBM range error");
+            require(error / original <= 1e-12, "near-nullspace spans actual nodal geometric RBMs");
+        }
     }
 }
 
@@ -1590,6 +1711,16 @@ Measurement measure(Fixture& f, ColaggOptions options = {}) {
     check(PCMGGetCoarseSolve(mg, &coarse), "factor coarse KSP");
     check(KSPGetPC(coarse, &lu), "factor coarse PC");
     check(PCFactorGetMatrix(lu, &factor), "coarse factor matrix");
+    PetscObject rss_metadata = nullptr;
+    check(PetscObjectQuery(
+              reinterpret_cast<PetscObject>(lu), "colagg_factor_rss_delta", &rss_metadata),
+          "factor RSS metadata");
+    require(rss_metadata != nullptr, "factor RSS observation is retained by the PC");
+    void* rss_pointer = nullptr;
+    check(PetscContainerGetPointer(reinterpret_cast<PetscContainer>(rss_metadata), &rss_pointer),
+          "factor RSS observation");
+    measured.rss_delta_factor_bytes =
+        **static_cast<std::shared_ptr<std::optional<double>>*>(rss_pointer);
     check(MatGetInfo(factor, MAT_LOCAL, &info), "coarse factor statistics");
     require(record.coarse_factor_nnz == static_cast<PetscInt>(info.nz_used),
             "factor nnz comes from MatGetInfo");
@@ -1620,10 +1751,13 @@ Measurement measure(Fixture& f, ColaggOptions options = {}) {
             "coarse dimensions/nnz reflect actual operator");
     require(record.coarse_factor_seconds >= 0 && record.coarse_solve_seconds >= 0,
             "separate factor and accumulated coarse solve times");
-    std::set<Mat> stored{f.high.A.value, f.low.A.value, f.P.value, h.P1, h.A1, h.P2, h.A0};
+    std::set<Mat> stored{f.high.A.value, f.low.A.value, h.P1, h.A1, h.P2, h.A0};
     PetscInt levels = 0;
     check(PCMGGetLevels(mg, &levels), "hierarchy storage level count");
     for (PetscInt level = 1; level < levels; ++level) {
+        Mat interpolation = nullptr;
+        check(PCMGGetInterpolation(mg, level, &interpolation), "hierarchy interpolation storage");
+        stored.insert(interpolation);
         Mat restriction = nullptr;
         check(PCMGGetRestriction(mg, level, &restriction), "hierarchy restriction storage");
         if (restriction) {
@@ -1652,6 +1786,14 @@ Measurement measure(Fixture& f, ColaggOptions options = {}) {
 void check_analytic() {
     Fixture f(small);
     const auto result = measure(f);
+    std::cerr << "S measured: iterations=" << result.record.iterations << std::setprecision(17)
+              << ", true residual=" << result.record.true_rel_residual << ", R1=" << result.r1
+              << ", R2=" << result.r2 << ", detrended PV R2=" << result.pv << ", RBM=" << result.rbm
+              << ", coarse n=" << result.record.coarse_n
+              << ", factor nnz=" << result.record.coarse_factor_nnz
+              << ", factor bytes (analytic)=" << result.record.coarse_factor_bytes
+              << ", peak RSS MiB=" << result.record.peak_rss_mib
+              << ", WU/digit=" << result.record.wu_per_digit << '\n';
     require(result.gate_a1, "S converged with explicit true residual <= 1e-12", 6);
     require(result.correct, "S iterative/LU R1, displacement R2, and detrended PV R2 <= 1e-6");
     // Q1 mode must retain the original A_q1 identity and omit the Q2 level.
@@ -1988,7 +2130,7 @@ int main(int argc, char** argv) {
         result = 4;
     } catch (const std::exception& error) {
         std::cerr << "ASSERTION FAILED [" << args.command << "]: " << error.what() << '\n';
-        result = 5;
+        result = std::string(error.what()).find("zero pivot") != std::string::npos ? 3 : 5;
     }
     PetscPopErrorHandler();
     PetscFinalize();
