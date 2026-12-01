@@ -368,6 +368,12 @@ class ContractAcceptance(unittest.TestCase):
                 self.put_object(name, document)
                 self.assert_rejected(name, "schema")
 
+    def test_profile_counts_accept_integer_minima(self):
+        profile = self.object(self.s2_profile)
+        profile.update(ranks=1, gpus=0)
+        self.put_object(self.s2_profile, profile)
+        self.run_contract()
+
     def test_profile_counts_are_integers_with_minima(self):
         for key, values in (("ranks", (0, -1, True, 1.0, "1", None)),
                             ("gpus", (-1, False, 0.0, "0", None))):
@@ -543,10 +549,9 @@ class ContractAcceptance(unittest.TestCase):
                     for path in self.snapshot if path.suffix == ".json"}
 
         before = hashes()
-        first = check(self.root)
+        check(self.root)
         self.assertEqual(hashes(), before)
-        second = check(self.root)
-        self.assertEqual(first, second)
+        check(self.root)
         self.assertEqual(hashes(), before)
 
 

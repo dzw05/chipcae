@@ -96,6 +96,4 @@ This task's contract checks do not run a numerical solve. They check documented
 command tokens, file references, material temperature-array structure and the
 S2 single-knot column lengths. Physical explanations are reviewed manually.
 These structural checks do not establish full schema validity, numerical
-readiness, or mandatory cut-cell acceptance. This task did not run a numerical
-solve, including the S2 demonstration, and does not establish numerical accuracy
-or performance.
+readiness, mandatory cut-cell acceptance, numerical accuracy, or performance.
