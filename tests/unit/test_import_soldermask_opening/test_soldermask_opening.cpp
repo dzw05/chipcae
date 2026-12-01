@@ -1,4 +1,4 @@
-#ifndef CHIPCAE_OPENING_STACK_VALIDATION
+#ifndef CHIPCAE_SOLDERMASK_OPENING_STACK_VALIDATION
 #error "Opening acceptance must link chipcae_stack and validate CLI products"
 #endif
 
@@ -598,11 +598,11 @@ int main(int argc, char** argv) {
         std::cout << "load_stack accepted real-board stack; opening layers=" << openings << '\n';
         return openings == 2 ? 0 : 1;
     }
-    if (argc != 2) {
-        std::cerr << "expected CTest product directory argument\n";
+    if (argc > 2) {
+        std::cerr << "expected at most one CTest product directory argument\n";
         return 1;
     }
-    const fs::path products = argv[1];
+    const fs::path products = argc == 2 ? argv[1] : "products";
     int failures = 0;
     auto test = [&](const std::string& name, const std::function<void()>& run) {
         try {

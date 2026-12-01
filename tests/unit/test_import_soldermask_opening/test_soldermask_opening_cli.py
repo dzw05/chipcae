@@ -476,4 +476,8 @@ if __name__ == "__main__":
         generate(target, exe)
         print(f"Generated real CLI products in {target}; feature assertions run in consumers")
     else:
-        unittest.main()
+        # chipcae_auto_tests supplies the source root as its first argument.
+        arguments = sys.argv[1:]
+        if arguments and Path(arguments[0]).resolve() == ROOT.resolve():
+            arguments = arguments[1:]
+        unittest.main(argv=[sys.argv[0], *arguments], verbosity=2)
