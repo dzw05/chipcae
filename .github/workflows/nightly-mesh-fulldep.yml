@@ -463,6 +463,8 @@ jobs:
                                   self.assertIn(f"MFEM_USE_PETSC={value}", output(result))
 
           class PrefixFixture(unittest.TestCase):
+              use_real_verifier = False
+
               @classmethod
               def setUpClass(cls):
                   temp = tempfile.TemporaryDirectory()
@@ -538,11 +540,12 @@ jobs:
                   self.stamp = self.prefix / ".k1-ready"
                   self.manifest = self.prefix / ".k1-manifest"
                   self.trace = self.root / "legacy-verification.trace"
-                  # Isolate the unchanged MPI/HDF5 verifier, which needs the full runner
-                  # stack. The new capability/compile/link checks must still execute.
-                  (self.here / "verify_prefix.sh").write_text(
-                      '#!/usr/bin/env bash\nset -euo pipefail\nprintf "verified\\n" >> "$K1_LEGACY_VERIFY_TRACE"\n'
-                  )
+                  if not self.use_real_verifier:
+                      # Isolate the unchanged MPI/HDF5 verifier, which needs the full runner
+                      # stack. The new capability/compile/link checks must still execute.
+                      (self.here / "verify_prefix.sh").write_text(
+                          '#!/usr/bin/env bash\nset -euo pipefail\nprintf "verified\\n" >> "$K1_LEGACY_VERIFY_TRACE"\n'
+                      )
                   self.env = dict(os.environ, CMAKE_BUILD_PARALLEL_LEVEL="2",
                                   K1_LEGACY_VERIFY_TRACE=str(self.trace))
                   key = run("bash", "-c", "sha256sum build_deps_cpu.sh deps.lock | sha256sum | cut -d' ' -f1",
@@ -570,6 +573,43 @@ jobs:
               def install(self, *args):
                   return run("bash", str(self.here / "build_deps_cpu.sh"), *map(str, args),
                              cwd=self.root, env=self.env)
+
+          class RealVerifierAcceptance(PrefixFixture):
+              use_real_verifier = True
+
+              def setUp(self):
+                  super().setUp()
+                  result = run("bash", str(self.here / "write_manifest.sh"), str(self.prefix),
+                               cwd=self.root, env=self.env)
+                  self.assertEqual(result.returncode, 0, output(result))
+
+              def verify(self):
+                  verifier = self.here / "verify_prefix.sh"
+                  self.assertEqual(verifier.read_bytes(), (repo / ci / "verify_prefix.sh").read_bytes(),
+                                   "PrefixFixture replaced the real verifier with a stub")
+                  return run("bash", "-x", str(verifier), str(self.prefix),
+                             cwd=self.root, env=self.env)
+
+              def test_combined_stamp_reaches_post_stamp_checks(self):
+                  result = self.verify()
+                  self.assertNotIn(".k1-ready stamp does not match", output(result))
+                  self.assertIn("+ command -v dpkg-query", result.stderr.splitlines(), output(result))
+
+              def test_invalid_stamps_are_rejected(self):
+                  for stamp in (digest(self.here / "build_deps_cpu.sh"), "wrong-stamp\n", ""):
+                      with self.subTest(stamp=stamp):
+                          self.stamp.write_text(stamp)
+                          result = self.verify()
+                          self.assertNotEqual(result.returncode, 0, output(result))
+                          self.assertIn(".k1-ready stamp does not match", output(result))
+                          self.assertNotIn("+ command -v dpkg-query", result.stderr.splitlines())
+
+              def test_missing_stamp_is_rejected(self):
+                  self.stamp.unlink()
+                  result = self.verify()
+                  self.assertNotEqual(result.returncode, 0, output(result))
+                  self.assertIn(f"missing {self.stamp}", output(result))
+                  self.assertNotIn("+ command -v dpkg-query", result.stderr.splitlines())
 
           class PrefixAcceptance(PrefixFixture):
               def test_matching_stamp_with_missing_petsc_library_cannot_succeed(self):
