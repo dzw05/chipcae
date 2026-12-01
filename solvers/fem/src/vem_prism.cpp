@@ -14,7 +14,6 @@ namespace chipcae::fem::detail {
 namespace {
 
 constexpr double kWeightSumTolerance = 1e-12;
-constexpr double kMasterSpacingTolerance = 1e-14;
 
 bool finite(double v) {
     return std::isfinite(v);
