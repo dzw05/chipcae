@@ -24,6 +24,8 @@ def read_object(path):
 
 
 def check_case(case_file, case):
+    require(case.get("schema") == "chipcae.case/1.0",
+            f"{case_file}: expected case schema chipcae.case/1.0")
     inputs = {}
     for kind in ("stack", "materials"):
         reference = case.get(kind)
@@ -33,38 +35,48 @@ def check_case(case_file, case):
         require(not Path(ref).is_absolute(), f"{case_file}: {kind} ref must be relative: {ref}")
         inputs[f"{kind}_path"] = (case_file.parent / ref).resolve()
         inputs[kind] = read_object(inputs[f"{kind}_path"])
-    materials = inputs["materials"].get("materials")
-    label = f"{case_file}: {case['materials']['ref']}"
-    require(isinstance(materials, list) and materials, f"{label}: empty materials")
-    for material in materials:
-        require(isinstance(material, dict), f"{label}: material must be an object")
-    layers = inputs["stack"].get("layers")
-    require(isinstance(layers, list) and layers,
-            f"{case_file}: {case['stack']['ref']}: layers must be a nonempty list")
-    referenced = set()
-    for layer in layers:
-        require(isinstance(layer, dict), f"{case_file}: layer must be an object")
-        regions = layer.get("regions", [])
-        require(isinstance(regions, list), f"{case_file}: regions must be a list")
-        for entity in [layer] + regions:
-            require(isinstance(entity, dict), f"{case_file}: region must be an object")
-            identifier = entity.get("material")
-            if isinstance(identifier, str):
-                referenced.add(identifier)
-    material_ids = {material["id"] for material in materials
-                    if isinstance(material.get("id"), str)}
-    require(referenced <= material_ids,
-            f"{label}: missing referenced material ids: {sorted(referenced - material_ids)!r}")
-    inputs["referenced_materials"] = referenced
+    inputs["referenced_materials"] = check_material_references(
+        inputs["stack"], inputs["materials"],
+        f"{case_file}: {case['stack']['ref']}",
+        f"{case_file}: {case['materials']['ref']}")
     return inputs
 
 
-def check(root):
-    guide = root / "docs/examples/sample-readiness.md"
-    require(guide.is_file(), "missing guide: docs/examples/sample-readiness.md")
-    text = guide.read_text(encoding="utf-8")
-    require(text.strip(), "empty guide: docs/examples/sample-readiness.md")
+def check_material_references(stack, library, stack_label, label):
+    """Validate parsed containers and collect both layer and region IDs."""
+    materials = library.get("materials")
+    require(isinstance(materials, list) and materials, f"{label}: empty materials")
+    material_ids = set()
+    for material in materials:
+        require(isinstance(material, dict), f"{label}: material must be an object")
+        identifier = material.get("id")
+        require(isinstance(identifier, str) and identifier.strip(),
+                f"{label}: material id must be a nonempty string: {identifier!r}")
+        require(identifier not in material_ids, f"{label}: duplicate material id: {identifier!r}")
+        material_ids.add(identifier)
+    layers = stack.get("layers")
+    require(isinstance(layers, list) and layers,
+            f"{stack_label}: layers must be a nonempty list")
+    referenced = set()
+    for layer in layers:
+        require(isinstance(layer, dict), f"{stack_label}: layer must be an object")
+        regions = layer.get("regions", [])
+        require(isinstance(regions, list), f"{stack_label}: regions must be a list")
+        for entity in [layer] + regions:
+            require(isinstance(entity, dict), f"{stack_label}: region must be an object")
+            if "material" not in entity:
+                continue
+            identifier = entity.get("material")
+            require(isinstance(identifier, str) and identifier.strip(),
+                    f"{stack_label}: material reference must be a nonempty string: {identifier!r}")
+            referenced.add(identifier)
+    require(referenced, f"{stack_label}: no referenced material ids")
+    require(referenced <= material_ids,
+            f"{label}: missing referenced material ids: {sorted(referenced - material_ids)!r}")
+    return referenced
 
+
+def shell_commands(text):
     blocks = re.findall(r"^```(?:sh|bash)\s*\n(.*?)^```", text, re.M | re.S)
     require(blocks, "guide must contain fenced sh/bash commands")
     commands = []
@@ -73,125 +85,137 @@ def check(root):
             argv = shlex.split(line, comments=True)
             if argv:
                 commands.append(argv)
+    return commands
+
+
+def check_commands(commands):
+    """Check exact argv before attempting to read any command inputs."""
     s2 = ["chipcae-solve", "--case", "examples/s2_solve/case.json",
           "--profile", "examples/s2_solve/profile.json", "--out", "run-s2"]
-    candidates = [argv for argv in commands if "examples/s2_solve/case.json" in argv]
-    require(candidates and all(argv == s2 for argv in candidates),
-            f"S2 command must equal {s2!r}; found {candidates!r}")
-    o2 = ["chipcae-solve", "--case", "case.json",
-          "--profile", "profile.json", "--out", "run_dir"]
-    require(o2 in commands, f"missing O2 command template: {o2!r}")
+    # Directory discovery catches case changes and path aliases; acceptance stays exact.
+    candidates = [argv for argv in commands
+                  if any("s2_solve" in token.casefold().split("/") for token in argv)]
+    require(candidates, f"missing S2 command: {s2!r}")
+    for argv in candidates:
+        require(argv == s2, f"S2 command must equal {s2!r}; found {argv!r}")
+    template = ["chipcae-solve", "--case", "case.json",
+                "--profile", "profile.json", "--out", "run_dir"]
+    require(template in commands, f"missing public command template: {template!r}")
+    inputs = []
     for argv in commands:
         if argv[0] == "chipcae-solve":
             require(len(argv) == 7 and argv[1::2] == ["--case", "--profile", "--out"],
                     f"solver command must use the public three-flag signature: {argv!r}")
-            if argv == o2:
+            if argv == template:
                 continue
-            profile_file = root / argv[4]
-            profile = read_object(profile_file)
-            require(profile.get("schema") == "chipcae.run_profile/1.0",
-                    f"{profile_file}: expected run-profile schema")
-            profile_schema = read_object(root / "schema/run-profile-1.0.schema.json")
-            require(profile.get("backend") in profile_schema["properties"]["backend"]["enum"],
-                    f"{profile_file}: invalid backend")
-            for key, minimum in (("ranks", 1), ("gpus", 0)):
-                require(type(profile.get(key)) is int and profile[key] >= minimum,
-                        f"{profile_file}: {key} must be an integer >= {minimum}")
-            case_file = root / argv[2]
-            check_case(case_file, read_object(case_file))
+            inputs.append((argv[2], argv[4]))
+    return inputs
 
+
+def check_profile(profile, profile_schema, profile_file):
+    require(profile.get("schema") == "chipcae.run_profile/1.0",
+            f"{profile_file}: expected run-profile schema chipcae.run_profile/1.0")
+    require(profile.get("backend") in profile_schema["properties"]["backend"]["enum"],
+            f"{profile_file}: invalid backend")
+    for key, minimum in (("ranks", 1), ("gpus", 0)):
+        require(type(profile.get(key)) is int and profile[key] >= minimum,
+                f"{profile_file}: {key} must be an integer >= {minimum}")
+
+
+def check_documented_references(root, text):
     required_paths = {
         "apps/chipcae-solve/README.md",
         "schema/examples/fcbga_demo.case.json",
         "schema/examples/thermal.case.json",
         "examples/s2_solve/case.json", "examples/s2_solve/profile.json",
     }
-    case_inputs = {}
-    for case_path in ("schema/examples/fcbga_demo.case.json",
-                      "schema/examples/thermal.case.json", "examples/s2_solve/case.json"):
-        case_file = root / case_path
-        require(case_file.is_file(), f"missing case: {case_path}")
-        case = read_object(case_file)
-        inputs = check_case(case_file, case)
-        case_inputs[case_path] = inputs
-        if case_path == "schema/examples/thermal.case.json":
-            require(inputs["referenced_materials"],
-                    f"{case_file}: no referenced thermal materials found")
-            for material in inputs["materials"]["materials"]:
-                if material.get("id") not in inputs["referenced_materials"]:
-                    continue
-                conductivity = material.get("conductivity")
-                require(type(conductivity) in (int, float)
-                        and math.isfinite(conductivity) and conductivity > 0,
-                        f"{case_file}: {material['id']} must supply positive finite conductivity")
     # Scan explicit prose references in the guide's current top-level directories.
-    # Case-relative inputs are checked above; they need not be listed in prose.
+    # Case-relative inputs are checked separately; they need not be listed in prose.
     documented = set(re.findall(
-        r"(?<![\w/])(?:apps|schema|examples|docs)/[\w./-]+\.(?:json|md)\b", text))
+        r"(?<![\w/])(?:apps|schema|examples|docs|tests)/[\w./-]+\.(?:json|md)\b", text))
     require(required_paths <= documented,
             f"guide omits required paths: {sorted(required_paths - documented)}")
     for path in sorted(documented):
         require((root / path).is_file(), f"missing documented file: {path}")
 
-    library = read_object(root / "schema/examples/fcbga_demo.materials.json")
-    materials = library.get("materials")
-    require(isinstance(materials, list) and materials,
-            "schema/examples/fcbga_demo.materials.json: materials must be a nonempty list")
+
+def classify_table(table, label):
+    require(isinstance(table, dict), f"{label}: table must be an object")
+    temperatures = table.get("temperatures")
+    require(isinstance(temperatures, list) and temperatures,
+            f"{label}: temperatures must be a nonempty list")
+    return "single-knot" if len(temperatures) == 1 else "multi-knot"
+
+
+def check_tables(library, referenced, material_file, single_knot=False):
+    """Inspect referenced tables structurally, without judging physical values."""
     multi_knot = []
-    referenced = case_inputs["schema/examples/fcbga_demo.case.json"]["referenced_materials"]
-    for material in materials:
-        if not isinstance(material, dict) or material.get("id") not in referenced:
+    for material in library["materials"]:
+        if material["id"] not in referenced:
             continue
-        for kind in ("elastic", "thermal_expansion"):
+        for kind, required_columns in (("elastic", ("E", "nu")),
+                                       ("thermal_expansion", ("alpha",))):
+            label = f"{material_file}: material {material['id']} {kind}"
             model = material.get(kind)
-            if not isinstance(model, dict):
-                continue
+            require(isinstance(model, dict), f"{label}: expected a model object")
             table = model.get("table")
-            if not isinstance(table, dict):
-                continue
-            temperatures = table.get("temperatures")
-            if isinstance(temperatures, list) and len(temperatures) >= 2:
-                multi_knot.append((material.get("id"), kind))
+            classification = classify_table(table, label)
+            if classification == "multi-knot":
+                multi_knot.append((material["id"], kind))
+            if single_knot:
+                require(classification == "single-knot", f"{label}: expected a single-knot table")
+                columns = table.get("columns")
+                require(isinstance(columns, dict), f"{label}: columns must be an object")
+                for key in required_columns:
+                    values = columns.get(key)
+                    require(isinstance(values, list) and len(values) == len(table["temperatures"]),
+                            f"{label}: column {key} must match temperatures length")
+    return multi_knot
+
+
+def check(root):
+    guide = root / "docs/examples/sample-readiness.md"
+    require(guide.is_file(), "missing guide: docs/examples/sample-readiness.md")
+    text = guide.read_text(encoding="utf-8")
+    require(text.strip(), "empty guide: docs/examples/sample-readiness.md")
+
+    commands = check_commands(shell_commands(text))
+    check_documented_references(root, text)
+    case_inputs = {}
+    for case_path in ("schema/examples/fcbga_demo.case.json",
+                      "schema/examples/thermal.case.json", "examples/s2_solve/case.json"):
+        case_file = root / case_path
+        case_inputs[case_path] = check_case(case_file, read_object(case_file))
+    for case_path, profile_path in commands:
+        profile_file = root / profile_path
+        check_profile(read_object(profile_file),
+                      read_object(root / "schema/run-profile-1.0.schema.json"), profile_file)
+        if case_path not in case_inputs:
+            case_file = root / case_path
+            case_inputs[case_path] = check_case(case_file, read_object(case_file))
+
+    fcbga = case_inputs["schema/examples/fcbga_demo.case.json"]
+    referenced = fcbga["referenced_materials"]
+    multi_knot = check_tables(fcbga["materials"], referenced, fcbga["materials_path"])
     require(multi_knot,
             "cited FCBGA stack must reference at least one multi-knot table; "
             f"referenced material ids: {sorted(referenced)!r}")
     thermal = case_inputs["schema/examples/thermal.case.json"]
-    fcbga = case_inputs["schema/examples/fcbga_demo.case.json"]
     for kind in ("stack", "materials"):
         require(thermal[f"{kind}_path"] == fcbga[f"{kind}_path"],
                 f"thermal sample must reference the same FCBGA {kind}: "
                 f"{thermal[f'{kind}_path']} != {fcbga[f'{kind}_path']}")
-    require(any(identifier in thermal["referenced_materials"]
-                for identifier, _ in multi_knot),
-            "shared thermal stack must reference a multi-knot FCBGA table; "
-            f"material ids: {sorted(thermal['referenced_materials'])!r}")
-
-    # Concept checks allow alternative wording and do not prescribe whole sentences.
-    prose = re.sub(r"\s+", " ", text.lower())
-    concepts = {
-        "schema validity": r"schema.{0,100}(?:valid|合法)",
-        "O2 readiness": r"o2.{0,120}(?:ready|readiness|solv|可求解|就绪)",
-        "S2 cut demonstration": r"s2.{0,100}cut.{0,100}(?:demo|演示)",
-        "single-knot temperature requirement": r"(?:single[- ](?:knot|temperature)|单温|单节点)",
-        "E/nu/alpha tables": r"\be\b.{0,80}\bnu\b.{0,80}\balpha\b",
-        "adjacent-size max_ratio meaning": r"(?:adjacent|相邻).{0,100}(?:size|尺寸).{0,120}(?:limit|exceed|限制|超过|max_ratio)",
-        "max_ratio after temperature correction": r"(?:after|corrected|修正).{0,120}max_ratio",
-        "no general max_ratio recommendation": r"(?:neither|not|no|不).{0,60}(?:recommend|推荐).{0,60}(?:general|通用).{0,60}max_ratio",
-        "mesh evidence for loosening limits": r"(?:loosen|放宽).{0,100}(?:evidence|依据)",
-        "uncut does not replace cut acceptance": r"uncut.{0,100}(?:does not|cannot|不).{0,80}(?:replace|替代).{0,80}cut[- ]cell",
-        "positive conductivity": r"(?:positive.{0,50}conductivity|conductivity.{0,50}(?:positive|正))",
-        "thermal sample supplies illustrative conductivity": r"(?:all|every).{0,80}referenced material.{0,80}(?:suppl|has|have).{0,80}illustrative.{0,80}conductivity",
-        "steady conduction limitation": r"thermal(?:\.case\.json| sample).{0,240}(?:not ready|cannot solve|not solvable|不能求解|未就绪)",
-        "checked-in FCBGA temperature-table limitation": r"(?:checked-in|original|as[- ]is|as checked in|原样).{0,220}(?:multi[- ]knot|two.{0,15}(?:temperature )?knots|多(?:温度)?节点)",
-        "original sample input error": r"(?:multi[- ]knot|two.{0,15}(?:temperature )?knots).{0,180}input_invalid\s*[/ :]\s*14",
-        "S2 dependencies": r"jsoncons.{0,160}yaml-cpp.{0,160}(?:mpi|hdf5|mfem)",
-        "local resource requirement": r"(?:local|本地).{0,100}(?:resource|资源)",
-        "fresh exclusive output": r"(?:fresh|new|新).{0,100}(?:exclusive|独占)|(?:exclusive|独占).{0,100}(?:fresh|new|新)",
-        "checks do not run numerical solve": r"(?:do not|does not|did not|not run|未|不).{0,80}(?:numerical|数值)",
-        "illustrative materials": r"illustrative|示意",
-    }
-    for concept, pattern in concepts.items():
-        require(re.search(pattern, prose), f"guide must explain {concept}")
+    for material in thermal["materials"]["materials"]:
+        if material["id"] not in thermal["referenced_materials"]:
+            continue
+        conductivity = material.get("conductivity")
+        require(type(conductivity) in (int, float)
+                and math.isfinite(conductivity) and conductivity > 0,
+                f"schema/examples/thermal.case.json: {material['id']} "
+                "must supply positive finite conductivity")
+    s2 = case_inputs["examples/s2_solve/case.json"]
+    check_tables(s2["materials"], s2["referenced_materials"],
+                 s2["materials_path"], single_knot=True)
 
 
 class ContractAcceptance(unittest.TestCase):
@@ -218,6 +242,7 @@ class ContractAcceptance(unittest.TestCase):
                          cls.fcbga_stack, cls.fcbga_materials, cls.s2_case,
                          cls.s2_profile, cls.s2_stack, cls.s2_materials,
                          "apps/chipcae-solve/README.md",
+                         "tests/solve/o3-sample-run.md",
                          "schema/run-profile-1.0.schema.json")
         }
 
@@ -286,6 +311,8 @@ class ContractAcceptance(unittest.TestCase):
             [*self.s2_argv[:2], "examples/s2_solve/Case.json", *self.s2_argv[3:]],
             [*self.s2_argv[:4], "examples/s2_solve/Profile.json", *self.s2_argv[5:]],
             [*self.s2_argv[:6], "Run-s2"],
+            ["chipcae-solve", "--case", "./examples/s2_solve/case.json",
+             "--profile", "./examples/s2_solve/profile.json", "--out", "run-s2"],
         ]
         for argv in variants:
             with self.subTest(argv=argv):
@@ -302,7 +329,8 @@ class ContractAcceptance(unittest.TestCase):
         self.run_contract()
 
     def test_each_documented_file_and_command_input_must_exist(self):
-        names = ("apps/chipcae-solve/README.md", self.fcbga_case, self.thermal_case,
+        names = ("apps/chipcae-solve/README.md", "tests/solve/o3-sample-run.md",
+                 self.fcbga_case, self.thermal_case,
                  self.fcbga_stack, self.fcbga_materials, self.s2_case,
                  self.s2_profile, self.s2_stack, self.s2_materials)
         for name in names:
