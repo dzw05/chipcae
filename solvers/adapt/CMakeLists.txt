@@ -1,6 +1,9 @@
 # Also supports a target-only verification build with the production M2 builders.
-cmake_minimum_required(VERSION 3.28)
+# cmake_minimum_required(3.28) must stay inside the standalone guard: the
+# repo root requires 3.20, and add_subdirectory(solvers/adapt) from solvers/fem
+# would otherwise fail any 3.20–3.27 toolchain at configure.
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    cmake_minimum_required(VERSION 3.28)
     project(chipcae_adapt LANGUAGES CXX)
     set(CMAKE_CXX_STANDARD 20)
     set(CMAKE_CXX_STANDARD_REQUIRED ON)

@@ -42,10 +42,13 @@ Result<std::array<double, kQoiCount>> qoi_scales(const std::array<double, kQoiCo
         thermal = *c.max_dirichlet_rise;
     }
     std::array<double, kQoiCount> scales;
+    // Temperature may use max(|computed ΔT|, case thermal). Warpage and traction
+    // characteristic lengths must use the case-derived thermal scale only; a
+    // mis-computed ΔT must not inflate or shrink those doors.
     scales[0] = std::max(std::abs(q[0]), thermal);
-    scales[1] = std::max(q[1], *c.expansion_contrast * scales[0] * *c.in_plane_length);
+    scales[1] = std::max(q[1], *c.expansion_contrast * thermal * *c.in_plane_length);
     scales[2] = std::max(q[2],
-                         *c.min_interface_young * *c.expansion_contrast * scales[0] *
+                         *c.min_interface_young * *c.expansion_contrast * thermal *
                              std::sqrt(*c.interface_area));
     if (!finite(scales) ||
         std::any_of(scales.begin(), scales.end(), [](double v) { return !(v > 0.0); }))
