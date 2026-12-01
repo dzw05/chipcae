@@ -571,6 +571,43 @@ jobs:
                   return run("bash", str(self.here / "build_deps_cpu.sh"), *map(str, args),
                              cwd=self.root, env=self.env)
 
+          class RealVerifierAcceptance(PrefixFixture):
+              use_real_verifier = True
+
+              def setUp(self):
+                  super().setUp()
+                  result = run("bash", str(self.here / "write_manifest.sh"), str(self.prefix),
+                               cwd=self.root, env=self.env)
+                  self.assertEqual(result.returncode, 0, output(result))
+
+              def verify(self):
+                  verifier = self.here / "verify_prefix.sh"
+                  self.assertEqual(verifier.read_bytes(), (repo / ci / "verify_prefix.sh").read_bytes(),
+                                   "PrefixFixture replaced the real verifier with a stub")
+                  return run("bash", "-x", str(verifier), str(self.prefix),
+                             cwd=self.root, env=self.env)
+
+              def test_combined_stamp_reaches_post_stamp_checks(self):
+                  result = self.verify()
+                  self.assertNotIn(".k1-ready stamp does not match", output(result))
+                  self.assertIn("+ command -v dpkg-query", result.stderr.splitlines(), output(result))
+
+              def test_invalid_stamps_are_rejected(self):
+                  for stamp in (digest(self.here / "build_deps_cpu.sh"), "wrong-stamp\n", ""):
+                      with self.subTest(stamp=stamp):
+                          self.stamp.write_text(stamp)
+                          result = self.verify()
+                          self.assertNotEqual(result.returncode, 0, output(result))
+                          self.assertIn(".k1-ready stamp does not match", output(result))
+                          self.assertNotIn("+ command -v dpkg-query", result.stderr.splitlines())
+
+              def test_missing_stamp_is_rejected(self):
+                  self.stamp.unlink()
+                  result = self.verify()
+                  self.assertNotEqual(result.returncode, 0, output(result))
+                  self.assertIn(f"missing {self.stamp}", output(result))
+                  self.assertNotIn("+ command -v dpkg-query", result.stderr.splitlines())
+
           class PrefixAcceptance(PrefixFixture):
               def test_matching_stamp_with_missing_petsc_library_cannot_succeed(self):
                   (self.prefix / "lib/libpetsc.so").unlink()
