@@ -64,3 +64,16 @@ if(TARGET chipcae_solve_inputs)
         CHIPCAE_SOURCE_RELATIVE="$<IF:$<BOOL:${CMAKE_CONFIGURATION_TYPES}>,../,>${_chipcae_source_relative}")
     target_include_directories(chipcae_solve_inputs PRIVATE ${PROJECT_SOURCE_DIR}/apps/chipcae-solve/src)
 endif()
+
+# Area/eta helper is header-only and must run in PR CI (no MFEM required).
+if(CHIPCAE_BUILD_TESTS)
+    add_executable(chipcae_test_product_footprint_area
+        ${PROJECT_SOURCE_DIR}/tests/solve/product/test_footprint_area.cpp)
+    target_include_directories(chipcae_test_product_footprint_area PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_compile_features(chipcae_test_product_footprint_area PRIVATE cxx_std_20)
+    chipcae_set_warnings(chipcae_test_product_footprint_area)
+    add_test(NAME solve_product_footprint_area COMMAND chipcae_test_product_footprint_area)
+    set_tests_properties(solve_product_footprint_area PROPERTIES
+        TIMEOUT 30 LABELS "solve;numerical;tierA;module;owner:M3")
+endif()

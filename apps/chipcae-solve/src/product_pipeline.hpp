@@ -2,11 +2,14 @@
 #include "chipcae/io/vtkhdf_results.hpp"
 #include "chipcae/solve/case_loader.hpp"
 #include "chipcae/solvers/fem/product_thermoelastic.hpp"
+#include "footprint_area.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <map>
 #include <set>
+#include <span>
 
 namespace chipcae::solve::product {
 namespace pf = solvers::fem::product;
@@ -116,15 +119,21 @@ inline pf::Problem problem(const RunInputs& inputs,
                 if (!vertices.contains({x[0], x[1], c.z1}))
                     throw InputError(ErrorCode::CUT_UNSUPPORTED,
                                      "vem/input: oblique thickness cut is not a prism");
-            double area = 0;
+            double signed_sum = 0;
             for (std::size_t j = 0; j < c.footprint.size(); ++j) {
                 auto a = c.footprint[j], b = c.footprint[(j + 1) % c.footprint.size()];
-                area += a[0] * b[1] - a[1] * b[0];
+                signed_sum += a[0] * b[1] - a[1] * b[0];
             }
-            if (area < 0)
+            if (signed_sum < 0)
                 std::reverse(c.footprint.begin(), c.footprint.end());
             const auto h = std::max(hi[0] - lo[0], hi[1] - lo[1]);
-            c.eta = std::abs(area) / (2 * h * h);
+            // Area is |shoelace sum|/2.  eta = area/(h h) so a square of side h
+            // has eta = 1, the same assignment used for Hex27 cells.  Dividing
+            // the raw sum by 2*h*h already equalled area/(h h); dividing the
+            // true area by 2*h*h would halve eta and contradict eta = 1 on a
+            // square.
+            const double area = footprint_area(std::span<const std::array<double, 2>>{c.footprint});
+            c.eta = regularity_eta(area, h);
             if (!(c.eta >= .01))
                 throw InputError(
                     ErrorCode::CUT_UNSUPPORTED,
@@ -389,12 +398,8 @@ inline io::ResultsStep results(const pf::Problem& p,
         out.material_id.push_back(attr.material);
         out.layer_id.push_back(arrays.attr_table.layers.at(attr.layer));
         out.cell_kind.push_back(cell.kind == pf::Kind::Hex27 ? 0 : 1);
-        double area = 0;
-        for (std::size_t j = 0; j < n; ++j) {
-            auto a = cell.footprint[j], b = cell.footprint[(j + 1) % n];
-            area += a[0] * b[1] - a[1] * b[0];
-        }
-        out.volume.push_back(area * .5 * (cell.z1 - cell.z0));
+        const double area = footprint_area(std::span<const std::array<double, 2>>{cell.footprint});
+        out.volume.push_back(area * (cell.z1 - cell.z0));
     }
     return step;
 }
