@@ -31,6 +31,17 @@ inline Moduli validate_phase(const Material& phase, const char* name) {
                          std::string("invalid vertical derived K/G: ") + name);
     return {K, G};
 }
+
+inline void validate_matrix(const mfem::DenseMatrix& matrix) {
+    for (int r = 0; r < 6; ++r) {
+        if (matrix(r, r) <= 0)
+            throw InputError(ErrorCode::INPUT_INVALID, "invalid vertical constitutive diagonal");
+        for (int c = 0; c < 6; ++c)
+            if (!std::isfinite(matrix(r, c)))
+                throw InputError(ErrorCode::INPUT_INVALID,
+                                 "non-finite vertical constitutive value");
+    }
+}
 } // namespace vertical_detail
 
 // Column axis is z. K denotes plane-strain bulk, never the 3D bulk used by Levin.
@@ -39,13 +50,22 @@ inline Constitutive mixture_vertical(const Material& matrix, const Material& inc
     if (f == 0 || f == 1)
         return mixture(matrix, inclusion, f);
     vertical_detail::validate_fraction(f);
-    const auto m = vertical_detail::validate_phase(matrix, "matrix");
-    const auto i = vertical_detail::validate_phase(inclusion, "inclusion");
+    auto m = vertical_detail::validate_phase(matrix, "matrix");
+    auto i = vertical_detail::validate_phase(inclusion, "inclusion");
+
+    // Work in units of the largest modulus: products and matrix inversion must not
+    // overflow/underflow merely because both phases use very large/small E.
+    const double elastic_scale = std::max({matrix.E, inclusion.E, m.K, i.K, m.G, i.G});
+    m.K /= elastic_scale;
+    m.G /= elastic_scale;
+    i.K /= elastic_scale;
+    i.G /= elastic_scale;
+    const double Em = matrix.E / elastic_scale, Ei = inclusion.E / elastic_scale;
 
     const double v = 1 - f, dn = inclusion.nu - matrix.nu;
     const double den = f / m.K + v / i.K + 1 / m.G;
     // Hashin--Rosen (1964), with the 1965 erratum; Hill (1964).
-    const double Ez = f * inclusion.E + v * matrix.E + 4 * f * v * dn * dn / den;
+    const double Ez = f * Ei + v * Em + 4 * f * v * dn * dn / den;
     const double nuzt = f * inclusion.nu + v * matrix.nu + f * v * dn * (1 / m.K - 1 / i.K) / den;
     const double Gzt = m.G * (v * m.G + (1 + f) * i.G) / ((1 + f) * m.G + v * i.G);
     // Matrix-host HS bounds: lower for hard inclusions, upper for soft inclusions.
@@ -59,6 +79,11 @@ inline Constitutive mixture_vertical(const Material& matrix, const Material& inc
     const double nut = (Kt - factor * Gt) / (Kt + factor * Gt);
     const double nutz = nuzt * Et / Ez;
     const double p[9] = {Et, Et, Ez, nut, nutz, nutz, Gt, Gzt, Gzt};
+    for (double value : p)
+        if (!std::isfinite(value))
+            throw InputError(ErrorCode::INPUT_INVALID, "non-finite vertical engineering constant");
+    if (Et <= 0 || Ez <= 0 || Gt <= 0 || Gzt <= 0 || Kt <= 0)
+        throw InputError(ErrorCode::INPUT_INVALID, "invalid vertical effective modulus");
     // Match mixture.hpp's engineering shear ordering (xx, yy, zz, yz, xz, xy).
     mfem::DenseMatrix compliance(6);
     compliance = 0.0;
@@ -70,25 +95,46 @@ inline Constitutive mixture_vertical(const Material& matrix, const Material& inc
     compliance(3, 3) = 1 / p[8];
     compliance(4, 4) = 1 / p[7];
     compliance(5, 5) = 1 / p[6];
+    vertical_detail::validate_matrix(compliance);
     Constitutive result;
     mfem::DenseMatrixInverse inverse(compliance);
     inverse.GetInverseMatrix(result.C);
+    for (int r = 0; r < 6; ++r)
+        for (int c = 0; c < 6; ++c)
+            result.C(r, c) *= elastic_scale;
+    vertical_detail::validate_matrix(result.C);
 
     // Levin (1967), anisotropic form of Rosen--Hashin (1970). Contract the inverse
-    // of the actual stiffness so thermal expansion uses the same constitutive law.
-    mfem::DenseMatrixInverse stiffness_inverse(result.C);
+    // of the actual stiffness, scaled before inversion, so C and alpha use the same law.
+    for (int r = 0; r < 6; ++r)
+        for (int c = 0; c < 6; ++c)
+            compliance(r, c) = result.C(r, c) / elastic_scale;
+    // DenseMatrixInverse owns its factors, so reuse the existing compliance buffer.
+    mfem::DenseMatrixInverse stiffness_inverse(compliance);
     stiffness_inverse.GetInverseMatrix(compliance);
-    const double rm = 3 * (1 - 2 * matrix.nu) / matrix.E;
-    const double ri = 3 * (1 - 2 * inclusion.nu) / inclusion.E;
-    const double amean = f * inclusion.alpha + v * matrix.alpha;
-    const double diff = ri - rm;
-    const double meanS = (f * ri + v * rm) / 3;
+    vertical_detail::validate_matrix(compliance);
+    const double rm = 3 * (1 - 2 * matrix.nu) / Em;
+    const double ri = 3 * (1 - 2 * inclusion.nu) / Ei;
+    const double bulk_scale = std::max(ri, rm);
+    if (!std::isfinite(bulk_scale) || bulk_scale <= 0)
+        throw InputError(ErrorCode::INPUT_INVALID, "invalid vertical inverse bulk modulus");
+    const double bm = rm / bulk_scale, bi = ri / bulk_scale, diff = bi - bm;
+    const double meanS = (f * bi + v * bm) / 3;
+    const double alpha_scale = std::max(std::abs(matrix.alpha), std::abs(inclusion.alpha));
+    const double am = alpha_scale > 0 ? matrix.alpha / alpha_scale : 0;
+    const double ai = alpha_scale > 0 ? inclusion.alpha / alpha_scale : 0;
+    const double amean = f * ai + v * am;
     for (int d = 0; d < 3; ++d) {
-        const double row = compliance(d, 0) + compliance(d, 1) + compliance(d, 2);
-        result.alpha[d] =
-            std::abs(diff) <= vertical_detail::levin_equal_bulk_rel_tol * std::max(ri, rm)
-                ? amean
-                : amean + 3 * (inclusion.alpha - matrix.alpha) / diff * (row - meanS);
+        const double row = compliance(d, 0) / bulk_scale + compliance(d, 1) / bulk_scale +
+                           compliance(d, 2) / bulk_scale;
+        // Form the dimensionless compliance ratio before applying the CTE contrast.
+        // Scaling CTEs also prevents ai-am and the final cancellation from overflowing.
+        const double alpha = std::abs(diff) <= vertical_detail::levin_equal_bulk_rel_tol
+                                 ? amean
+                                 : std::fma(ai - am, 3 * (row - meanS) / diff, amean);
+        result.alpha[d] = alpha * alpha_scale;
+        if (!std::isfinite(result.alpha[d]))
+            throw InputError(ErrorCode::INPUT_INVALID, "non-finite vertical thermal expansion");
     }
     return result;
 }

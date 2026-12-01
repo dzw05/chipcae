@@ -324,6 +324,74 @@ int main(int argc, char** argv) {
         sweep("identical",
               material(fixture.at("materials").at("zero_contrast").at("matrix")),
               material(fixture.at("materials").at("zero_contrast").at("copper")));
+        // CTE homogeneity: a finite answer must survive an overflowing unscaled Levin slope.
+        for (const auto alphas : {std::array<double, 2>{0, 1}, {-1, 1}, {1, 1}})
+            for (double f : fractions)
+                cases.run("large finite CTE f=" + std::to_string(f) +
+                              " alpha_m=" + std::to_string(alphas[0]),
+                          [&] {
+                              auto a = m, b = i;
+                              a.alpha = alphas[0];
+                              b.alpha = alphas[1];
+                              constexpr double scale = 1e308;
+                              if (f == 0 || f == 1) {
+                                  a.alpha *= scale;
+                                  b.alpha *= scale;
+                                  endpoint(a, b, f);
+                                  return;
+                              }
+                              const auto expected = oracle(a, b, f);
+                              a.alpha *= scale;
+                              b.alpha *= scale;
+                              const auto actual = chipcae::solve::mixture_vertical(a, b, f);
+                              for (int d = 0; d < 3; ++d)
+                                  near(actual.alpha[d] / scale,
+                                       expected.alpha[d],
+                                       "scaled finite CTE",
+                                       tol);
+                          });
+        // Uniform E scaling leaves C/E and alpha unchanged; both extremes are representable.
+        for (double scale : {1e-300, 1e300})
+            for (double f : {0.05, 0.3})
+                cases.run(std::string("extreme finite stiffness ") +
+                              (scale < 1 ? "small" : "large") + " f=" + std::to_string(f),
+                          [&] {
+                              auto a = m, b = i;
+                              a.E = 1;
+                              b.E = 4.4;
+                              const auto expected = oracle(a, b, f);
+                              a.E *= scale;
+                              b.E *= scale;
+                              const auto actual = chipcae::solve::mixture_vertical(a, b, f);
+                              positive_definite(stiffness(actual), tol);
+                              for (int r = 0; r < 6; ++r) {
+                                  for (int c = 0; c < 6; ++c)
+                                      near(actual.C(r, c) / scale,
+                                           expected.C[r][c],
+                                           "scaled finite stiffness",
+                                           tol);
+                                  if (r < 3)
+                                      near(actual.alpha[r],
+                                           expected.alpha[r],
+                                           "stiffness-invariant CTE",
+                                           tol);
+                              }
+                          });
+        cases.run("reject unrepresentable effective CTE", [&] {
+            auto a = m, b = i;
+            a.nu = 0.49;
+            b.E = a.E * 1000;
+            b.nu = 0;
+            a.alpha = std::numeric_limits<double>::max();
+            b.alpha = -a.alpha;
+            invalid([&] { (void)chipcae::solve::mixture_vertical(a, b, 0.3); });
+        });
+        cases.run("reject unrepresentable effective stiffness", [&] {
+            auto a = m, b = i;
+            a.E = b.E = std::numeric_limits<double>::max();
+            a.nu = b.nu = 0.3; // K and G fit, but the normal stiffness diagonal does not.
+            invalid([&] { (void)chipcae::solve::mixture_vertical(a, b, 0.3); });
+        });
         // Finite equal conductivities must not overflow in the MG numerator product.
         for (const double k :
              {std::numeric_limits<double>::max(), std::numeric_limits<double>::min()}) {
@@ -511,6 +579,9 @@ int main(int argc, char** argv) {
                 reject_fraction(f, "fixture invalid f=" + std::to_string(f));
             }
         }
+        // 1+1e-16 rounds to the valid endpoint in this double API. Exercise the closest
+        // representable illegal fraction instead; the frozen fixture is read-only.
+        reject_fraction(std::nextafter(1., inf), "nearest representable f above one");
         for (double f : {1.001, -1., nan, inf, -inf})
             reject_fraction(f, "additional invalid f=" + std::to_string(f));
 
