@@ -38,7 +38,8 @@ if(CHIPCAE_ENABLE_JSONCONS AND CHIPCAE_ENABLE_MFEM AND CHIPCAE_ENABLE_MPI AND CH
     add_library(chipcae_solve_k1_stop STATIC src/k1_stop.cpp)
     target_include_directories(chipcae_solve_k1_stop PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_compile_options(chipcae_solve_k1_stop PRIVATE
-        $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-ffp-contract=off -fno-fast-math>)
+        $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-ffp-contract=off>
+        $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-fno-fast-math>)
     set_target_properties(chipcae_solve_k1_stop PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
     chipcae_set_warnings(chipcae_solve_k1_stop)
     target_link_libraries(chipcae-solve PRIVATE chipcae_solve_k1_stop)

@@ -403,7 +403,8 @@ if(_solve_backend)
     target_link_libraries(chipcae_test_k1_stop PRIVATE chipcae_solve_k1_stop)
     # The independent Thomas and long-double oracles also require sequential rounding.
     target_compile_options(chipcae_test_k1_stop PRIVATE
-        $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-ffp-contract=off -fno-fast-math>)
+        $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-ffp-contract=off>
+        $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-fno-fast-math>)
     chipcae_set_warnings(chipcae_test_k1_stop)
     add_test(NAME solve_k1_stop COMMAND chipcae_test_k1_stop)
     set_tests_properties(solve_k1_stop PROPERTIES TIMEOUT 120 LABELS "solve;numerical")
