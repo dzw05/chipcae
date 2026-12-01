@@ -1,6 +1,6 @@
 #include "chipcae/solvers/fvm/thermal.hpp"
 
-#include "mfd_local.hpp"
+#include "hybrid_local.hpp"
 #include "petsc_util.hpp"
 
 #include <algorithm>
@@ -185,19 +185,20 @@ Expected<ThermalResult> detail::solve_thermal_on_comm(const FvGrid& g,
     for (auto& b : bc)
         if (b.kind == 0 || b.kind == 1)
             b.value -= reference;
-    std::vector<detail::LocalMfd> local;
+    std::vector<detail::LocalHybrid> local;
     local.reserve(nc);
     ThermalResult result;
     result.k_used = p.k;
     for (std::size_t c = 0; c < nc; ++c) {
-        auto op = detail::build_local_mfd(g, c, p.k[c], p.stabilization);
+        auto op = detail::build_local_hybrid(g, c, p.k[c]);
         if (!op)
             return op.error();
         if (op.value().condition > result.max_local_condition) {
             result.max_local_condition = op.value().condition;
             result.max_condition_gid = g.cv_elem_gid[c];
         }
-        result.gamma_floor_count += op.value().gamma_floor_count;
+        // TPFA/HMM need no gamma/distance floor. Legacy stabilization names
+        // remain accepted inputs; HMM uses one fixed geometric SPD member.
         local.push_back(std::move(op.value()));
     }
     try {
@@ -457,8 +458,8 @@ Expected<ThermalResult> detail::solve_thermal_on_comm(const FvGrid& g,
                 u += value / op.alpha;
             }
             result.T_cell[c] = static_cast<double>(u + reference);
-            // Recover the residual of the same row-sum-adjusted operator that
-            // was assembled. Raw Cholesky application would undo that adjustment.
+            // Recover the residual of the same row-sum-adjusted condensed
+            // operator used in assembly, preserving its constant nullspace.
             long double load = p.q_vol[c] * g.cv_volume[c];
             if (fixed[c]) {
                 load = op.alpha * (*fixed[c] - lc[0]);

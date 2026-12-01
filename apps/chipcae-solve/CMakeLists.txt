@@ -35,15 +35,26 @@ if(CHIPCAE_ENABLE_JSONCONS AND CHIPCAE_ENABLE_MFEM AND CHIPCAE_ENABLE_MPI AND CH
     if(NOT MFEM_USE_PETSC)
         message(FATAL_ERROR "chipcae-solve requires MFEM built with PETSc support")
     endif()
-    target_sources(chipcae-solve PRIVATE src/pipeline.cpp)
-    target_sources(chipcae-solve PRIVATE src/fvm_pipeline.cpp)
-    target_link_libraries(chipcae-solve PRIVATE chipcae::fvm)
+    add_library(chipcae_solve_backend STATIC src/pipeline.cpp src/fvm_pipeline.cpp)
+    target_link_libraries(chipcae_solve_backend PUBLIC chipcae_solve_inputs chipcae::fvm chipcae::io chipcae::fem)
     if(TARGET chipcae::fvm_elastic)
-        target_link_libraries(chipcae-solve PRIVATE chipcae::fvm_elastic)
+        target_link_libraries(chipcae_solve_backend PUBLIC chipcae::fvm_elastic)
     endif()
-    target_link_libraries(chipcae-solve PRIVATE chipcae::io chipcae::fem)
-    target_include_directories(chipcae-solve PRIVATE ${PROJECT_SOURCE_DIR}/schema/src ${PROJECT_SOURCE_DIR}/material/include)
+    target_include_directories(chipcae_solve_backend PRIVATE ${PROJECT_SOURCE_DIR}/schema/src ${PROJECT_SOURCE_DIR}/material/include)
+    chipcae_set_warnings(chipcae_solve_backend)
+    target_link_libraries(chipcae-solve PRIVATE chipcae_solve_backend)
     target_compile_definitions(chipcae-solve PRIVATE CHIPCAE_SOLVE_BACKEND=1)
+    if(CHIPCAE_BUILD_TESTS)
+        # A new test target builds the exact product CLI/backend without asking
+        # the task's bounded build to build any unrelated executable.
+        add_executable(chipcae_test_product_cli src/main.cpp)
+        target_link_libraries(chipcae_test_product_cli PRIVATE chipcae_solve_backend)
+        target_compile_definitions(chipcae_test_product_cli PRIVATE CHIPCAE_SOLVE_INPUTS=1 CHIPCAE_SOLVE_MFEM=1 CHIPCAE_SOLVE_BACKEND=1)
+        chipcae_set_warnings(chipcae_test_product_cli)
+        find_package(Python3 COMPONENTS Interpreter REQUIRED)
+        add_test(NAME solve_product_cli COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/solve/product/test_product_cli.py $<TARGET_FILE:chipcae_test_product_cli>)
+        set_tests_properties(solve_product_cli PROPERTIES TIMEOUT 120 LABELS "solve;numerical;tierA;module;owner:M3" ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1")
+    endif()
 endif()
 
 if(TARGET chipcae_solve_inputs)
@@ -52,4 +63,17 @@ if(TARGET chipcae_solve_inputs)
     target_compile_definitions(chipcae_solve_inputs PRIVATE
         CHIPCAE_SOURCE_RELATIVE="$<IF:$<BOOL:${CMAKE_CONFIGURATION_TYPES}>,../,>${_chipcae_source_relative}")
     target_include_directories(chipcae_solve_inputs PRIVATE ${PROJECT_SOURCE_DIR}/apps/chipcae-solve/src)
+endif()
+
+# Area/eta helper is header-only and must run in PR CI (no MFEM required).
+if(CHIPCAE_BUILD_TESTS)
+    add_executable(chipcae_test_product_footprint_area
+        ${PROJECT_SOURCE_DIR}/tests/solve/product/test_footprint_area.cpp)
+    target_include_directories(chipcae_test_product_footprint_area PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_compile_features(chipcae_test_product_footprint_area PRIVATE cxx_std_20)
+    chipcae_set_warnings(chipcae_test_product_footprint_area)
+    add_test(NAME solve_product_footprint_area COMMAND chipcae_test_product_footprint_area)
+    set_tests_properties(solve_product_footprint_area PROPERTIES
+        TIMEOUT 30 LABELS "solve;numerical;tierA;module;owner:M3")
 endif()

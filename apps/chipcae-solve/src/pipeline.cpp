@@ -10,6 +10,7 @@
 #include "cut_convection.hpp"
 #include "cut_output.hpp"
 #include "direct_refine.hpp"
+#include "fvm_pipeline.hpp"
 #include "outline_contains.hpp"
 #include "q2_export.hpp"
 #include "sha256.hpp"
@@ -372,6 +373,8 @@ std::string file_bytes(const std::filesystem::path& path) {
 }
 } // namespace
 int run(const RunInputs& inputs, const std::filesystem::path& output) {
+    if (inputs.family == "fem_vem")
+        return run_fvm(inputs, output);
     PetscSession petsc;
     int rank = 0;
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
