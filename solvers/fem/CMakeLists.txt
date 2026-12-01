@@ -16,6 +16,19 @@ if(CHIPCAE_ENABLE_MFEM)
         src/vem_prism.cpp)
     target_link_libraries(chipcae_fem PUBLIC mfem chipcae_mesh_cut)
     target_compile_definitions(chipcae_fem PUBLIC CHIPCAE_ENABLE_MFEM=1)
+
+    if(CHIPCAE_BUILD_TESTS)
+        add_executable(chipcae_test_vem_prism tests/vem_prism.cpp)
+        target_include_directories(chipcae_test_vem_prism PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+        target_link_libraries(chipcae_test_vem_prism PRIVATE chipcae::fem)
+        chipcae_set_warnings(chipcae_test_vem_prism)
+        foreach(_vem_case patch rigid spd thermal ordering trace invalid)
+            add_test(NAME solve_vem_prism_${_vem_case}
+                COMMAND chipcae_test_vem_prism ${_vem_case})
+            set_tests_properties(solve_vem_prism_${_vem_case} PROPERTIES
+                TIMEOUT 120 LABELS "solve;vem;numerical" ENVIRONMENT "OPENBLAS_NUM_THREADS=1")
+        endforeach()
+    endif()
 endif()
 
 if(CHIPCAE_ENABLE_MFEM AND MFEM_USE_PETSC)
@@ -40,12 +53,9 @@ if(CHIPCAE_ENABLE_MFEM AND MFEM_USE_PETSC)
         set_tests_properties(solve_gmg_batched_lu PROPERTIES
             TIMEOUT 120 LABELS "gmg;numerical" ENVIRONMENT "OPENBLAS_NUM_THREADS=1")
 
-        add_executable(chipcae_test_vem_prism tests/vem_prism.cpp)
-        target_include_directories(chipcae_test_vem_prism PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-        target_link_libraries(chipcae_test_vem_prism PRIVATE chipcae::fem)
-        chipcae_set_warnings(chipcae_test_vem_prism)
-        foreach(_vem_case patch rigid spd thermal ordering trace hex27_patch pcg_amg
-                          invalid traction)
+        # Only these cases call the PETSc hybrid solver path.
+        target_compile_definitions(chipcae_test_vem_prism PRIVATE CHIPCAE_TEST_VEM_PETSC=1)
+        foreach(_vem_case hex27_patch pcg_amg traction)
             add_test(NAME solve_vem_prism_${_vem_case}
                 COMMAND chipcae_test_vem_prism ${_vem_case})
             set_tests_properties(solve_vem_prism_${_vem_case} PROPERTIES

@@ -24,6 +24,11 @@ constexpr double kMasterSpacingTolerance = 1e-14;
 constexpr double kConstraintRankTolerance = 1e-8;
 constexpr double kModeTolerance = 1e-12;
 constexpr double kIdentityTolerance = 1e-14;
+// Near-null modes are *not* exact null modes after essential elimination; this
+// gate only rules out a mode that is indistinguishable from an ordinary field.
+// Constrained rigid fields are near-null, not exact zeros: measured ratios
+// ||H_c v|| / (max row sum of H_c * ||v||) stay below 0.3 on the fixtures.
+constexpr double kNearNullResidualGate = 0.5;
 
 using Clock = std::chrono::steady_clock;
 
@@ -124,7 +129,14 @@ PetscErrorCode shell_mult(Mat A, Vec x, Vec y) {
 
 Mat sparse_to_mat(const mfem::SparseMatrix& a) {
     Mat result = nullptr;
-    check_petsc(MatCreateSeqAIJ(PETSC_COMM_SELF, a.Height(), a.Width(), 0, nullptr, &result));
+    std::vector<PetscInt> row_nnz(static_cast<std::size_t>(a.Height()));
+    for (int row = 0; row < a.Height(); ++row)
+        row_nnz[static_cast<std::size_t>(row)] = static_cast<PetscInt>(a.RowSize(row));
+    check_petsc(
+        MatCreateSeqAIJ(PETSC_COMM_SELF, a.Height(), a.Width(), 0, row_nnz.data(), &result));
+    // PETSc 3.26 rejects any uncounted insertion; the MFEM row sizes above
+    // are exact, and this keeps the copy robust to duplicate entries.
+    check_petsc(MatSetOption(result, MAT_NEW_NONZERO_ALLOCATION_ERR, PETSC_FALSE));
     check_petsc(MatSetUp(result));
     for (int row = 0; row < a.Height(); ++row) {
         const PetscInt i = row;
@@ -317,20 +329,18 @@ Expected<Prepared> prepare(const HybridPrismInput& input) {
     if (basis.size() < 6)
         return Error{"vem/constraints", "essential DOFs leave a rigid body mode unconstrained"};
 
-    // Six near-null modes for GAMG.  Orthonormalisation is done in the full
-    // master space, not only on the free DOFs: after essential conditions the
-    // small free space can be three-dimensional, and six vectors restricted to
-    // it would collapse to zero (a zero near-null vector makes GAMG's
-    // aggregation divide by zero).  Sufficiency of the boundary conditions is
-    // checked above on the essential rows; the modes handed to AMG are the
-    // rigid fields after the Galerkin trace and orthonormalisation.
+    // Six near-null modes for GAMG.  Brief section 6 / contract section 4
+    // require the rigid fields to go through the same trace map, essential
+    // handling and orthonormalisation as the matrix.  The trace map represents
+    // a rigid (affine) field exactly, so the master-space fields above are the
+    // trace-mapped rigid fields; the essential rows are then cleared exactly
+    // as eliminate() clears the corresponding matrix rows and columns.  The
+    // resulting vectors are near-null (not exact zeros) of the constrained
+    // auxiliary operator, which is checked below.
     std::vector<int> all_master_dofs(static_cast<std::size_t>(dim_master));
     for (int i = 0; i < dim_master; ++i)
         all_master_dofs[static_cast<std::size_t>(i)] = i;
-    for (const auto& mode : modes) {
-        mfem::Vector vector(dim_master);
-        for (int i = 0; i < dim_master; ++i)
-            vector[i] = mode[static_cast<std::size_t>(i)];
+    const auto orthogonalise = [&](mfem::Vector& vector) -> double {
         for (const auto& previous : out.rigid_modes) {
             double dot = 0.0;
             for (int i = 0; i < dim_master; ++i)
@@ -338,9 +348,35 @@ Expected<Prepared> prepare(const HybridPrismInput& input) {
             for (int i = 0; i < dim_master; ++i)
                 vector[i] -= dot * previous[i];
         }
-        const double norm = scaled_norm(vector, all_master_dofs);
-        if (norm <= kModeTolerance)
-            return Error{"vem/constraints", "rigid modes are linearly dependent"};
+        return scaled_norm(vector, all_master_dofs);
+    };
+    for (const auto& mode : modes) {
+        mfem::Vector vector(dim_master);
+        for (int i = 0; i < dim_master; ++i)
+            vector[i] = mode[static_cast<std::size_t>(i)];
+        // Essential-boundary handling, identical to the matrix elimination.
+        for (int d : out.essential)
+            vector[d] = 0.0;
+
+        double norm = orthogonalise(vector);
+        if (norm <= kModeTolerance) {
+            // A very small free space cannot carry six independent rigid
+            // restrictions.  Fill with a unit free DOF vector instead; this
+            // keeps every mode zero on the essential rows (GAMG must never
+            // see a zero near-null vector).
+            bool found = false;
+            for (int d : out.free_dofs) {
+                vector = 0.0;
+                vector[d] = 1.0;
+                norm = orthogonalise(vector);
+                if (norm > kModeTolerance) {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found)
+                return Error{"vem/constraints", "fewer than six independent constrained modes"};
+        }
         for (int i = 0; i < dim_master; ++i)
             vector[i] /= norm;
         out.rigid_modes.push_back(std::move(vector));
@@ -350,6 +386,29 @@ Expected<Prepared> prepare(const HybridPrismInput& input) {
     mfem::SparseMatrix h_full = sum_sparse(input.hex27_lor, input.vem_stiffness);
     out.h_master = rap(h_full, trace);
     eliminate(out.h_master, out.essential);
+
+    // Check each constrained mode against the constrained auxiliary operator.
+    // After elimination the modes are near-null, not exact zeros: the
+    // essential rows are exactly zero, and the remaining response stays well
+    // below an ordinary field of the same scale.
+    double h_scale = 0.0;
+    for (int i = 0; i < dim_master; ++i) {
+        double row_sum = 0.0;
+        for (int k = 0; k < out.h_master.RowSize(i); ++k)
+            row_sum += std::abs(out.h_master.GetRowEntries(i)[k]);
+        h_scale = std::max(h_scale, row_sum);
+    }
+    if (!(h_scale > 0.0) || !finite(h_scale))
+        return Error{"vem/solver", "non-finite auxiliary row scale"};
+    for (const auto& mode : out.rigid_modes) {
+        mfem::Vector response(dim_master);
+        out.h_master.Mult(mode, response);
+        const double mode_norm = scaled_norm(mode, all_master_dofs);
+        const double response_norm = scaled_norm(response, all_master_dofs);
+        if (!finite(response_norm) ||
+            !(response_norm <= kNearNullResidualGate * h_scale * mode_norm))
+            return Error{"vem/solver", "rigid mode is not near-null for the constrained auxiliary"};
+    }
 
     const auto* explicit_q2 = dynamic_cast<const mfem::SparseMatrix*>(&input.hex27_operator);
     if (explicit_q2 != nullptr) {
@@ -401,6 +460,9 @@ struct SolveOutcome {
 // KSP (and hence GAMG) is gone.
 struct PetscKspGuard {
     Mat matrix = nullptr, pmat = nullptr;
+    // A shell matrix keeps the raw context pointer.  Own it here so the
+    // context outlives every MatMult, KSPSetUp, KSPSolve and MatDestroy.
+    std::unique_ptr<ShellContext> shell_context;
     std::vector<Vec> modes;
     MatNullSpace nullspace = nullptr;
     Vec rhs = nullptr, result = nullptr;
@@ -438,9 +500,12 @@ run_ksp(const Prepared& prepared, mfem::Vector& solution, mfem::SparseMatrix* pm
         guard.matrix = sparse_to_mat(*prepared.k_master_explicit);
         guard.pmat = sparse_to_mat(prepared.h_master);
     } else {
-        // The shell context lives for the whole call, including KSPSetUp.
-        ShellContext context{static_cast<const ConstrainedOperator*>(prepared.k_constrained)};
-        check_petsc(MatCreateShell(PETSC_COMM_SELF, n, n, n, n, &context, &guard.matrix));
+        // The context is owned by the guard, hence has the same lifetime as
+        // the shell matrix itself (through KSP destruction).
+        guard.shell_context = std::make_unique<ShellContext>(
+            ShellContext{static_cast<const ConstrainedOperator*>(prepared.k_constrained)});
+        check_petsc(
+            MatCreateShell(PETSC_COMM_SELF, n, n, n, n, guard.shell_context.get(), &guard.matrix));
         check_petsc(MatShellSetOperation(
             guard.matrix, MATOP_MULT, reinterpret_cast<void (*)(void)>(&shell_mult)));
         guard.pmat = sparse_to_mat(prepared.h_master);

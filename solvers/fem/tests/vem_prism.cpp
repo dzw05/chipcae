@@ -14,7 +14,9 @@
 #include <limits>
 #include <map>
 #include <numeric>
+#ifdef CHIPCAE_TEST_VEM_PETSC
 #include <petscksp.h>
+#endif
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -42,6 +44,7 @@ constexpr double kHybridEnergyGate = 1e-9;
 constexpr double kTrueResidualGate = 1e-7;
 constexpr double kOrderingGate = 1e-12;
 constexpr double kDirectSolveGate = 1e-8;
+constexpr double kAuxiliaryGate = 1e-12;
 constexpr double kTractionGate = 1e-9;
 constexpr double kMinConvergenceOrder = 0.8;
 constexpr double kCoincidentTolerance = 1e-14;
@@ -55,7 +58,9 @@ void require(bool condition, const std::string& message) {
 
 template <class T>
 void require(const Expected<T>& value, const std::string& message) {
-    require(static_cast<bool>(value), message);
+    if (!value)
+        throw std::runtime_error(message + " [" + value.error().path + ": " + value.error().reason +
+                                 "]");
 }
 
 template <class T>
@@ -927,6 +932,11 @@ struct NodeTable {
     }
 };
 
+#ifdef CHIPCAE_TEST_VEM_PETSC
+// ---------------------------------------------------------------------------
+// Coupled Hex27 + prism VEM fixtures.  These need the PETSc hybrid path; the
+// local kernel cases above remain available in an MFEM-only build.
+// ---------------------------------------------------------------------------
 struct HybridFixture {
     int n_full = 0, n_master = 0;
     std::vector<Vec3> coordinates;
@@ -957,13 +967,14 @@ HybridFixture build_patch(bool nonconvex, bool one_ulp, double vem_E, double vem
     NodeTable nodes;
     const Vec3 lower{0.0, 0.0, 0.0};
     const Vec3 size{1.0, 1.0, 1.0};
-    for (int i = 0; i < 3; ++i)
+    // Node index must be i + 3*j + 9*k, matching hex_element's shape order
+    // (x fastest, z slowest).
+    for (int k = 0; k < 3; ++k)
         for (int j = 0; j < 3; ++j)
-            for (int k = 0; k < 3; ++k) {
+            for (int i = 0; i < 3; ++i) {
                 const Vec3 p{0.5 * i, 0.5 * j, 0.5 * k};
                 fixture.q2_cell_nodes.push_back(nodes.add(p));
             }
-    const int center_node = fixture.q2_cell_nodes[static_cast<std::size_t>(1 + 3 * (1 + 3 * 1))];
     const auto q2_c = kernel_elasticity(1e9, 0.3);
     auto q2_local = hex_element(2, fixture.q2_cell_nodes, lower, size, q2_c);
 
@@ -1000,7 +1011,10 @@ HybridFixture build_patch(bool nonconvex, bool one_ulp, double vem_E, double vem
             if (p[0] == 1.0 || (one_ulp && std::abs(p[0] - 1.0) <= 1e-15)) {
                 Vec3 target{1.0, p[1], p[2]};
                 const int master = nodes.find(target);
-                constraints.push_back({node, {master}, {1.0}});
+                // A bit-identical point is already the same full node; only a
+                // distinct (1-ulp shifted) point needs a unit-weight trace.
+                if (master != node)
+                    constraints.push_back({node, {master}, {1.0}});
             }
         }
     }
@@ -1016,7 +1030,7 @@ HybridFixture build_patch(bool nonconvex, bool one_ulp, double vem_E, double vem
                         for (int k = 0; k < 2; ++k)
                             ids[static_cast<std::size_t>(i + 2 * (j + 2 * k))] =
                                 fixture.q2_cell_nodes[static_cast<std::size_t>(
-                                    (2 * a + i) + 3 * ((2 * b + j) + 3 * (2 * d + k)))];
+                                    (2 * a + i) + 3 * ((2 * b + j) + 3 * (d + k)))];
                 subcells.push_back(ids);
             }
 
@@ -1035,9 +1049,9 @@ HybridFixture build_patch(bool nonconvex, bool one_ulp, double vem_E, double vem
                 const Vec3 sub_lower{0.5 * a, 0.5 * b, 0.5 * d};
                 const Vec3 sub_size{0.5, 0.5, 0.5};
                 const auto& ids = subcells[static_cast<std::size_t>(a + 2 * (b + 2 * d))];
-                fixture.scatter(fixture.lor,
-                                hex_element(1, {ids.begin(), ids.end()}, sub_lower, sub_size, q2_c),
-                                {ids.begin(), ids.end()});
+                std::vector<int> sub_ids(ids.begin(), ids.end());
+                auto sub_local = hex_element(1, sub_ids, sub_lower, sub_size, q2_c);
+                fixture.scatter(fixture.lor, sub_local, sub_ids);
             }
     fixture.scatter(fixture.vem, element.stiffness, footprint_ids);
     fixture.q2.Finalize();
@@ -1067,18 +1081,45 @@ HybridFixture build_patch(bool nonconvex, bool one_ulp, double vem_E, double vem
     for (int j = 0; j < fixture.n_master; ++j)
         master_index[fixture.master_global[static_cast<std::size_t>(j)]] = j;
     fixture.gradient = symmetric_gradient({0.2, -0.1, 0.3, -0.25, 0.15, 0.35});
-    for (int node : fixture.master_global) {
+    // A genuine coupled solve: fix just a 3-2-1 set of corner components.  All
+    // other master DOFs stay free, so the elliptic operator really has to be
+    // solved and the constrained near-null space has room for six modes.  An
+    // affine (or piecewise affine) manufactured field still satisfies the
+    // free-node equations exactly, so the patch doors are unchanged.
+    const int n0 = fixture.q2_cell_nodes[static_cast<std::size_t>(0)]; // (0,0,0)
+    const int n1 = fixture.q2_cell_nodes[static_cast<std::size_t>(2)]; // (1,0,0)
+    const int n2 = fixture.q2_cell_nodes[static_cast<std::size_t>(6)]; // (0,1,0)
+    const auto fix_component = [&](int node, int component) {
         const Vec3 value = affine_value(
             fixture.origin, fixture.gradient, fixture.coordinates[static_cast<std::size_t>(node)]);
-        if (node == center_node)
-            continue; // keep at least one interior free node
         const int j = master_index.at(node);
-        for (int c = 0; c < 3; ++c) {
-            fixture.essential.push_back(3 * j + c);
-            fixture.essential_values.push_back(value[c]);
-        }
-    }
+        fixture.essential.push_back(3 * j + component);
+        fixture.essential_values.push_back(value[static_cast<std::size_t>(component)]);
+    };
+    for (int component = 0; component < 3; ++component)
+        fix_component(n0, component);
+    for (int component = 1; component < 3; ++component)
+        fix_component(n1, component);
+    fix_component(n2, 2);
     return fixture;
+}
+
+// Overwrite the 3-2-1 essential values with a piecewise affine field whose
+// kink lies on x = interface_x.  Both pieces are exact discrete fields.
+void set_piecewise_essential(HybridFixture& fixture,
+                             const Mat3& regular_gradient,
+                             const Mat3& cut_gradient,
+                             double interface_x) {
+    const Vec3 interface{interface_x, 0.0, 0.0};
+    for (std::size_t i = 0; i < fixture.essential.size(); ++i) {
+        const int dof = fixture.essential[i];
+        const int master = dof / 3, component = dof % 3;
+        const Vec3& x = fixture.coordinates[static_cast<std::size_t>(
+            fixture.master_global[static_cast<std::size_t>(master)])];
+        const Mat3& gradient = x[0] <= interface_x ? regular_gradient : cut_gradient;
+        const Vec3 value = affine_value(interface, gradient, x);
+        fixture.essential_values[i] = value[static_cast<std::size_t>(component)];
+    }
 }
 
 HybridPrismInput make_input(const HybridFixture& fixture,
@@ -1239,6 +1280,81 @@ mfem::SparseMatrix permute_matrix_trace(const mfem::SparseMatrix& a,
     return result;
 }
 
+// Independent dense algebra used only by the pcg_amg auxiliary checks.
+mfem::DenseMatrix sparse_to_dense(const mfem::SparseMatrix& a) {
+    mfem::DenseMatrix dense(a.Height(), a.Width());
+    dense = 0.0;
+    for (int i = 0; i < a.Height(); ++i)
+        for (int k = 0; k < a.RowSize(i); ++k)
+            dense(i, a.GetRowColumns(i)[k]) = a.GetRowEntries(i)[k];
+    return dense;
+}
+
+mfem::DenseMatrix add_dense(const mfem::DenseMatrix& a, const mfem::DenseMatrix& b) {
+    mfem::DenseMatrix result(a);
+    result += b;
+    return result;
+}
+
+// Explicit P^T A P from a dense full-space matrix; shares no code with the
+// kernel's sparse Galerkin product.
+mfem::DenseMatrix independent_rap(const mfem::DenseMatrix& a, const mfem::SparseMatrix& p) {
+    mfem::DenseMatrix ap(a.Height(), p.Width());
+    ap = 0.0;
+    for (int k = 0; k < p.Height(); ++k)
+        for (int r = 0; r < p.RowSize(k); ++r) {
+            const int column = p.GetRowColumns(k)[r];
+            const double weight = p.GetRowEntries(k)[r];
+            for (int i = 0; i < a.Height(); ++i)
+                ap(i, column) += a(i, k) * weight;
+        }
+    mfem::DenseMatrix result(p.Width(), p.Width());
+    result = 0.0;
+    for (int k = 0; k < p.Height(); ++k)
+        for (int r1 = 0; r1 < p.RowSize(k); ++r1) {
+            const int j1 = p.GetRowColumns(k)[r1];
+            const double w1 = p.GetRowEntries(k)[r1];
+            for (int r2 = 0; r2 < p.RowSize(k); ++r2)
+                result(j1, p.GetRowColumns(k)[r2]) +=
+                    w1 * p.GetRowEntries(k)[r2] * ap(k, p.GetRowColumns(k)[r2]);
+        }
+    return result;
+}
+
+mfem::Vector cholesky_solve(const mfem::DenseMatrix& a, const mfem::Vector& b) {
+    const int n = a.Height();
+    std::vector<std::vector<double>> l(static_cast<std::size_t>(n),
+                                       std::vector<double>(static_cast<std::size_t>(n), 0.0));
+    for (int i = 0; i < n; ++i)
+        for (int j = 0; j <= i; ++j) {
+            double sum = a(i, j);
+            for (int k = 0; k < j; ++k)
+                sum -= l[static_cast<std::size_t>(i)][static_cast<std::size_t>(k)] *
+                       l[static_cast<std::size_t>(j)][static_cast<std::size_t>(k)];
+            if (i == j) {
+                require(sum > 0.0, "independent reduced operator is SPD");
+                l[static_cast<std::size_t>(i)][static_cast<std::size_t>(i)] = std::sqrt(sum);
+            } else {
+                l[static_cast<std::size_t>(i)][static_cast<std::size_t>(j)] =
+                    sum / l[static_cast<std::size_t>(j)][static_cast<std::size_t>(j)];
+            }
+        }
+    mfem::Vector y(n), x(n);
+    for (int i = 0; i < n; ++i) {
+        double sum = b[i];
+        for (int k = 0; k < i; ++k)
+            sum -= l[static_cast<std::size_t>(i)][static_cast<std::size_t>(k)] * y[k];
+        y[i] = sum / l[static_cast<std::size_t>(i)][static_cast<std::size_t>(i)];
+    }
+    for (int i = n - 1; i >= 0; --i) {
+        double sum = y[i];
+        for (int k = i + 1; k < n; ++k)
+            sum -= l[static_cast<std::size_t>(k)][static_cast<std::size_t>(i)] * x[k];
+        x[i] = sum / l[static_cast<std::size_t>(i)][static_cast<std::size_t>(i)];
+    }
+    return x;
+}
+
 void test_pcg_amg() {
     const auto fixture = build_patch(false, false, 1e9, 0.3);
     auto input = make_input(fixture);
@@ -1268,6 +1384,64 @@ void test_pcg_amg() {
             emap[expected.GetRowColumns(i)[k]] = expected.GetRowEntries(i)[k];
         require(cmap == emap, "GAMG Pmat equals h_master entry by entry");
     }
+
+    // Independent small assembly of P^T (K_Q1 + K_VEM) P, with the same
+    // symmetric essential-DOF treatment.  This is not produced by prepare();
+    // it uses explicit dense loops over the caller's matrices and trace.
+    const mfem::DenseMatrix full_aux =
+        add_dense(sparse_to_dense(fixture.lor), sparse_to_dense(fixture.vem));
+    const mfem::DenseMatrix independent =
+        constrain(independent_rap(full_aux, fixture.trace), fixture.essential);
+    require(relative_frobenius_difference(sparse_to_dense(expected), independent) <= kAuxiliaryGate,
+            "h_master equals independent P^T(K_Q1+K_VEM)P");
+    const mfem::DenseMatrix independent_q1 =
+        constrain(independent_rap(sparse_to_dense(fixture.lor), fixture.trace), fixture.essential);
+    const mfem::DenseMatrix independent_vem =
+        constrain(independent_rap(sparse_to_dense(fixture.vem), fixture.trace), fixture.essential);
+    mfem::DenseMatrix independent_sum = independent_q1;
+    independent_sum += independent_vem;
+    require(relative_frobenius_difference(sparse_to_dense(expected), independent_sum) <=
+                kAuxiliaryGate,
+            "Q1 and VEM blocks are each added exactly once");
+
+    mfem::SparseMatrix zero_block(fixture.vem.Height(), fixture.vem.Width());
+    mfem::Vector zero_load(fixture.vem.Height());
+    zero_load = 0.0;
+    const HybridPrismInput q1_only{fixture.q2,
+                                   fixture.lor,
+                                   fixture.q2_load,
+                                   zero_block,
+                                   zero_load,
+                                   fixture.trace,
+                                   fixture.master_vertices,
+                                   fixture.essential,
+                                   fixture.essential_values};
+    const HybridPrismInput vem_only{fixture.q2,
+                                    zero_block,
+                                    zero_load,
+                                    fixture.vem,
+                                    fixture.vem_load,
+                                    fixture.trace,
+                                    fixture.master_vertices,
+                                    fixture.essential,
+                                    fixture.essential_values};
+    const auto h_q1 = assemble_hybrid_auxiliary(q1_only);
+    const auto h_vem = assemble_hybrid_auxiliary(vem_only);
+    require(h_q1 && h_vem, "single-block auxiliary assemblies");
+    require(relative_frobenius_difference(sparse_to_dense(h_q1.value().h_master), independent_q1) <=
+                kAuxiliaryGate,
+            "Q1-only auxiliary matches the independent Q1 block");
+    require(relative_frobenius_difference(sparse_to_dense(h_vem.value().h_master),
+                                          independent_vem) <= kAuxiliaryGate,
+            "VEM-only auxiliary matches the independent VEM block");
+
+    mfem::DenseMatrix transposed(expected.Height(), expected.Width());
+    for (int i = 0; i < expected.Height(); ++i)
+        for (int j = 0; j < expected.Width(); ++j)
+            transposed(j, i) = expected(i, j);
+    require(relative_frobenius_difference(sparse_to_dense(expected), transposed) <= kSymmetryGate,
+            "h_master is symmetric without post-processing");
+
     require(auxiliary.value().k_master.has_value(), "explicit Q2 gives a k_master");
     const auto& km = auxiliary.value().k_master.value();
     for (int i = 0; i < km.Height(); ++i)
@@ -1285,23 +1459,42 @@ void test_pcg_amg() {
     require(free_result.value().ksp_type == "cg" && free_result.value().pc_type == "gamg",
             "matrix-free uses CG/GAMG");
 
-    // Independent direct solve on the three free master DOFs.
-    std::vector<int> masters;
-    for (int j = 0; j < fixture.n_master; ++j)
-        masters.push_back(j);
-    std::map<int, int> index;
-    for (std::size_t j = 0; j < masters.size(); ++j)
-        index[masters[j]] = static_cast<int>(j);
-    std::vector<int> free_dofs;
-    for (auto& item : fixture.essential) {
-        (void)item;
-    }
+    // Independent dense direct solve on all free master DOFs, using only the
+    // caller's assemblies and the explicit trace map.
     std::set<int> essential_set(fixture.essential.begin(), fixture.essential.end());
+    std::vector<int> free_dofs;
     for (int j = 0; j < fixture.n_master; ++j)
         for (int c = 0; c < 3; ++c)
             if (essential_set.find(3 * j + c) == essential_set.end())
                 free_dofs.push_back(3 * j + c);
-    require(free_dofs.size() == 3, "single interior free node");
+    require(free_dofs.size() >= 6, "coupled solve keeps genuinely free DOFs");
+    const mfem::DenseMatrix k_master = independent_rap(
+        add_dense(sparse_to_dense(fixture.q2), sparse_to_dense(fixture.vem)), fixture.trace);
+    mfem::Vector u_ess(3 * fixture.n_master);
+    u_ess = 0.0;
+    for (std::size_t i = 0; i < fixture.essential.size(); ++i)
+        u_ess[fixture.essential[i]] = fixture.essential_values[i];
+    mfem::Vector lifted(k_master.Height());
+    k_master.Mult(u_ess, lifted);
+    mfem::DenseMatrix reduced(static_cast<int>(free_dofs.size()),
+                              static_cast<int>(free_dofs.size()));
+    mfem::Vector rhs_reduced(static_cast<int>(free_dofs.size()));
+    for (std::size_t i = 0; i < free_dofs.size(); ++i) {
+        rhs_reduced[static_cast<int>(i)] = -lifted[free_dofs[i]];
+        for (std::size_t j = 0; j < free_dofs.size(); ++j)
+            reduced(static_cast<int>(i), static_cast<int>(j)) =
+                k_master(free_dofs[i], free_dofs[j]);
+    }
+    const mfem::Vector direct = cholesky_solve(reduced, rhs_reduced);
+    double direct_worst = 0.0, direct_norm = 0.0;
+    for (std::size_t i = 0; i < free_dofs.size(); ++i) {
+        direct_worst =
+            std::max(direct_worst,
+                     std::abs(result.displacement[free_dofs[i]] - direct[static_cast<int>(i)]));
+        direct_norm = std::max(direct_norm, std::abs(direct[static_cast<int>(i)]));
+    }
+    require(direct_norm > 0.0, "nonzero independent direct solution");
+    require(direct_worst <= kDirectSolveGate * direct_norm, "PCG vs independent direct solve");
 
     // Zero RHS: f_r is identically zero when all master DOFs are essential.
     HybridPrismInput zero_input = make_input(fixture);
@@ -1319,6 +1512,9 @@ void test_pcg_amg() {
             "zero RHS counters");
     require(zero_result.value().true_residual_norm == 0.0 && zero_result.value().rhs_norm == 0.0,
             "zero RHS norms");
+    for (int i = 0; i < zero_result.value().displacement.Size(); ++i)
+        require(zero_result.value().displacement[i] == 0.0,
+                "zero RHS gives an exactly zero displacement when KSP is not called");
 
     // Tiny but nonzero RHS must take the nonzero branch.
     HybridPrismInput tiny_input = make_input(fixture);
@@ -1396,225 +1592,702 @@ void test_pcg_amg() {
 }
 
 // ---------------------------------------------------------------------------
-// 10. traction: two-sided interface traction from a manufactured piecewise
-// affine field with traction continuity, and Kirsch hole-edge stress sampled
-// by the lowest-order VEM constant-stress projection.  All references are
-// analytic/manufactured; no implementation output is used as an expected value.
+// 10. traction: two-sided interface traction from a traction-continuous
+//     piecewise affine field, and the plane-strain Kirsch quarter plate.
+//     Every expected value comes from an analytic/manufactured expression or
+//     from stress recovered from the solved field; no implementation output
+//     is used as a reference.  All doors are named and required (no default).
 // ---------------------------------------------------------------------------
 
-// Traction sigma*n in kernel engineering order (xx,yy,zz,xy,yz,xz), with
-// n = +e_x for the interface checks below.
-double normal_x_traction(const std::array<std::array<double, 6>, 6>& c,
-                         const std::array<double, 6>& strain,
-                         int component) {
-    // sigma*e_x = (sigma_xx, sigma_yx=sigma_xy, sigma_zx=sigma_xz).
-    const int row = component == 0 ? 0 : (component == 1 ? 3 : 5);
-    double value = 0.0;
-    for (int j = 0; j < 6; ++j)
-        value += c[static_cast<std::size_t>(row)][static_cast<std::size_t>(j)] *
-                 strain[static_cast<std::size_t>(j)];
-    return value;
+// A missing threshold must fail: gate is a required argument and is checked.
+void require_relative_max(const Vec3& computed,
+                          const Vec3& analytic,
+                          double normaliser,
+                          double gate,
+                          const std::string& message) {
+    require(gate > 0.0 && std::isfinite(gate), "missing traction threshold: " + message);
+    require(normaliser > 0.0 && std::isfinite(normaliser), "zero traction normaliser");
+    for (int c = 0; c < 3; ++c)
+        require(std::abs(computed[static_cast<std::size_t>(c)] -
+                         analytic[static_cast<std::size_t>(c)]) <= gate * normaliser,
+                message);
 }
 
-// A strain whose sigma*e_x traction is exactly the prescribed vector while
-// the other strain components stay zero.  Derived from the isotropic tensor.
+double dot3(const Vec3& a, const Vec3& b) {
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+double length3(const Vec3& a) {
+    return std::sqrt(dot3(a, a));
+}
+
+Vec3 subtract3(const Vec3& a, const Vec3& b) {
+    return {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
+}
+
+// sigma*n in the kernel's engineering order (xx,yy,zz,xy,yz,xz).
+Vec3 stress_traction(const std::array<double, 6>& stress, const Vec3& n) {
+    return {stress[0] * n[0] + stress[3] * n[1] + stress[5] * n[2],
+            stress[3] * n[0] + stress[1] * n[1] + stress[4] * n[2],
+            stress[5] * n[0] + stress[4] * n[1] + stress[2] * n[2]};
+}
+
+std::array<double, 6> stress_from_strain(const std::array<double, 6>& strain, const CMatrix& c) {
+    std::array<double, 6> stress{};
+    for (int i = 0; i < 6; ++i)
+        for (int j = 0; j < 6; ++j)
+            stress[static_cast<std::size_t>(i)] +=
+                c[static_cast<std::size_t>(i)][static_cast<std::size_t>(j)] *
+                strain[static_cast<std::size_t>(j)];
+    return stress;
+}
+
+std::array<double, 6> vem_strain(const PrismElement& element, const mfem::Vector& u) {
+    const std::vector<double> projected = matvec(element.strain_projection, u);
+    std::array<double, 6> strain{};
+    for (int i = 0; i < 6; ++i)
+        strain[static_cast<std::size_t>(i)] = projected[static_cast<std::size_t>(i)];
+    return strain;
+}
+
+struct ShapeValues {
+    std::vector<double> value;
+    std::vector<double> derivative; // dN/dt on [-1,1]
+};
+
+ShapeValues shape_at(int order, double t) {
+    ShapeValues out;
+    if (order == 2) {
+        out.value = {0.5 * t * (t - 1.0), 1.0 - t * t, 0.5 * t * (t + 1.0)};
+        out.derivative = {t - 0.5, -2.0 * t, t + 0.5};
+    } else {
+        out.value = {0.5 * (1.0 - t), 0.5 * (1.0 + t)};
+        out.derivative = {-0.5, 0.5};
+    }
+    return out;
+}
+
+// Recover strain directly from a solved Q1/Q2 field at a physical point.
+std::array<double, 6> hex_strain_at(
+    const Vec3& point, const Vec3& lower, const Vec3& size, const mfem::Vector& u, int order) {
+    const int per = (order == 2) ? 3 : 2;
+    const Vec3 reference{2.0 * (point[0] - lower[0]) / size[0] - 1.0,
+                         2.0 * (point[1] - lower[1]) / size[1] - 1.0,
+                         2.0 * (point[2] - lower[2]) / size[2] - 1.0};
+    const auto sx = shape_at(order, reference[0]);
+    const auto sy = shape_at(order, reference[1]);
+    const auto sz = shape_at(order, reference[2]);
+    std::array<double, 6> strain{};
+    for (int i = 0; i < per; ++i)
+        for (int j = 0; j < per; ++j)
+            for (int k = 0; k < per; ++k) {
+                const int node = i + per * (j + per * k);
+                const double gx = sx.derivative[static_cast<std::size_t>(i)] * (2.0 / size[0]) *
+                                  sy.value[static_cast<std::size_t>(j)] *
+                                  sz.value[static_cast<std::size_t>(k)];
+                const double gy = sx.value[static_cast<std::size_t>(i)] *
+                                  sy.derivative[static_cast<std::size_t>(j)] * (2.0 / size[1]) *
+                                  sz.value[static_cast<std::size_t>(k)];
+                const double gz = sx.value[static_cast<std::size_t>(i)] *
+                                  sy.value[static_cast<std::size_t>(j)] *
+                                  sz.derivative[static_cast<std::size_t>(k)] * (2.0 / size[2]);
+                const double ux = u[3 * node + 0], uy = u[3 * node + 1], uz = u[3 * node + 2];
+                strain[0] += gx * ux;
+                strain[1] += gy * uy;
+                strain[2] += gz * uz;
+                strain[3] += gy * ux + gx * uy;
+                strain[4] += gz * uy + gy * uz;
+                strain[5] += gz * ux + gx * uz;
+            }
+    return strain;
+}
+
+// A strain whose sigma*e_x traction equals the prescribed vector while the
+// other traction-carrying combinations follow from the isotropic tensor.
 std::array<double, 6> strain_with_x_traction(double E, double nu, const Vec3& traction) {
     const double mu = E / (2.0 * (1.0 + nu));
     const double lambda = E * nu / ((1.0 + nu) * (1.0 - 2.0 * nu));
     return {traction[0] / (2.0 * mu + lambda), 0.0, 0.0, traction[1] / mu, traction[2] / mu, 0.0};
 }
 
+// ---------------------------------------------------------------------------
+// 10(a). Bimaterial plane interface.  All master DOFs are NOT fixed: a 3-2-1
+// set carries the manufactured field and the coupled PCG solve recovers the
+// remaining DOFs.  Q2 stress is recovered from the solved Q2 field.
+// ---------------------------------------------------------------------------
 void test_interface_traction() {
     const double E_q2 = 1.0e9, nu_q2 = 0.30;
     const double E_vem = 2.1e9, nu_vem = 0.28;
     const Vec3 target{6.0e5, 1.8e5, -1.2e5}; // Pa, analytic interface traction
-
-    const auto fixture = build_patch(false, false, E_vem, nu_vem);
-
-    const auto strain_q2 = strain_with_x_traction(E_q2, nu_q2, target);
-    const auto strain_vem = strain_with_x_traction(E_vem, nu_vem, target);
-    const Mat3 g_q2 = symmetric_gradient(strain_q2);
-    const Mat3 g_vem = symmetric_gradient(strain_vem);
-    const Vec3 interface{1.0, 0.0, 0.0};
-
-    // Manufactured nodal field: zero on the interface x=1, affine with the
-    // side-specific gradient away from it.  Both pieces are exact discrete
-    // fields, so the solve must reproduce them at every master node.
-    std::map<int, int> master_index;
-    for (int j = 0; j < fixture.n_master; ++j)
-        master_index[fixture.master_global[static_cast<std::size_t>(j)]] = j;
-    std::vector<int> constrained = fixture.essential;
-    std::vector<double> values(static_cast<std::size_t>(3 * fixture.n_master), 0.0);
-    for (std::size_t i = 0; i < fixture.essential.size(); ++i)
-        values[static_cast<std::size_t>(fixture.essential[i])] = fixture.essential_values[i];
-    for (int node : fixture.master_global) {
-        const Vec3& x = fixture.coordinates[static_cast<std::size_t>(node)];
-        const Mat3& g = x[0] <= 1.0 ? g_q2 : g_vem;
-        const Vec3 u = affine_value(interface, g, x);
-        const int j = master_index.at(node);
-        for (int c = 0; c < 3; ++c) {
-            const int dof = 3 * j + c;
-            values[static_cast<std::size_t>(dof)] = u[static_cast<std::size_t>(c)];
-            if (std::find(constrained.begin(), constrained.end(), dof) == constrained.end())
-                constrained.push_back(dof);
-        }
-    }
-    HybridPrismInput bc_input = make_input(fixture);
-    bc_input.essential_dofs = std::span<const int>(constrained);
-    bc_input.essential_values = std::span<const double>(values);
-    auto bc_result = solve_hybrid_prisms(bc_input);
-    require(bc_result, "manufactured interface field must solve");
-    double worst = 0.0, reference = 0.0;
-    for (int node : fixture.master_global) {
-        const Vec3& x = fixture.coordinates[static_cast<std::size_t>(node)];
-        const Mat3& g = x[0] <= 1.0 ? g_q2 : g_vem;
-        const Vec3 exact = affine_value(interface, g, x);
-        for (int c = 0; c < 3; ++c) {
-            const int dof = 3 * node + c;
-            worst = std::max(worst, std::abs(bc_result.value().displacement[dof] - exact[c]));
-            reference = std::max(reference, std::abs(exact[c]));
-        }
-    }
-    require(worst <= kHybridNodeGate * reference, "bimaterial manufactured nodal field");
-
-    // VEM side: constant stress from the projected strain of the returned
-    // nodal displacements, evaluated on the interface face centroid.
-    const auto footprint = std::vector<std::array<double, 2>>{{1, 0}, {2, 0}, {2, 1}, {1, 1}};
-    const auto cell = make_cell(footprint, 0.0, 1.0, E_vem, nu_vem);
-    const auto element = prism_element(cell).value();
-    mfem::Vector u_vem(static_cast<int>(6 * footprint.size()));
-    for (std::size_t i = 0; i < fixture.vem_nodes.size(); ++i)
-        for (int c = 0; c < 3; ++c)
-            u_vem[static_cast<int>(3 * i + c)] =
-                bc_result.value()
-                    .displacement[3 * fixture.vem_nodes[static_cast<std::size_t>(i)] + c];
-    const std::vector<double> projected = matvec(element.strain_projection, u_vem);
-    const auto c_vem = kernel_elasticity(E_vem, nu_vem);
+    const double interface_x = 1.0;
+    const Vec3 interface_origin{interface_x, 0.0, 0.0};
+    const Vec3 normal{1.0, 0.0, 0.0}; // one geometric normal for both sides
     const auto c_q2 = kernel_elasticity(E_q2, nu_q2);
-
+    const auto c_vem = kernel_elasticity(E_vem, nu_vem);
+    const Mat3 g_q2 = symmetric_gradient(strain_with_x_traction(E_q2, nu_q2, target));
+    const Mat3 g_vem = symmetric_gradient(strain_with_x_traction(E_vem, nu_vem, target));
     double analytic_norm = 0.0;
-    for (double v : target)
-        analytic_norm = std::max(analytic_norm, std::abs(v));
-    require(analytic_norm > 0.0, "nonzero analytic traction");
-    for (int comp = 0; comp < 3; ++comp) {
-        double q2_side = normal_x_traction(c_q2, strain_q2, comp);
-        double vem_side = 0.0;
-        for (int j = 0; j < 6; ++j)
-            vem_side += c_vem[static_cast<std::size_t>(comp)][static_cast<std::size_t>(j)] *
-                        projected[static_cast<std::size_t>(j)];
-        require(std::abs(q2_side - target[static_cast<std::size_t>(comp)]) <=
-                    kTractionGate * analytic_norm,
-                "analytic interface traction on the Hex27 side");
-        require(std::abs(vem_side - target[static_cast<std::size_t>(comp)]) <=
-                    kTractionGate * analytic_norm,
-                "analytic interface traction on the VEM side");
-        require(std::abs(q2_side - vem_side) <= kTractionGate * analytic_norm,
-                "two-sided interface traction balance");
+    for (double value : target)
+        analytic_norm = std::max(analytic_norm, std::abs(value));
+    require(analytic_norm > 0.0, "nonzero analytic interface traction");
+
+    for (bool nonconvex : {false, true}) {
+        auto fixture = build_patch(nonconvex, false, E_vem, nu_vem);
+        set_piecewise_essential(fixture, g_q2, g_vem, interface_x);
+        auto input = make_input(fixture);
+        const auto result = solve_hybrid_prisms(input);
+        require(result, "bimaterial coupled solve must converge");
+
+        const std::vector<std::array<double, 2>> footprint =
+            nonconvex ? std::vector<std::array<double, 2>>{{1, 0},
+                                                           {2, 0},
+                                                           {2, 1},
+                                                           {1.5, 1},
+                                                           {1.5, 0.5},
+                                                           {1, 0.5}}
+                      : std::vector<std::array<double, 2>>{{1, 0}, {2, 0}, {2, 1}, {1, 1}};
+        const auto cell = make_cell(footprint, 0.0, 1.0, E_vem, nu_vem);
+        const auto element = prism_element(cell).value();
+        mfem::Vector u_vem(static_cast<int>(6 * footprint.size()));
+        for (std::size_t i = 0; i < fixture.vem_nodes.size(); ++i)
+            for (int component = 0; component < 3; ++component)
+                u_vem[static_cast<int>(3 * i + component)] =
+                    result.value().displacement[3 * fixture.vem_nodes[static_cast<std::size_t>(i)] +
+                                                component];
+        const auto stress_vem = stress_from_strain(vem_strain(element, u_vem), c_vem);
+
+        // Q2 nodal field of the solved Hex27 cube (same node ordering as
+        // hex_element and build_patch).
+        mfem::Vector u_q2(81);
+        for (std::size_t i = 0; i < fixture.q2_cell_nodes.size(); ++i)
+            for (int component = 0; component < 3; ++component)
+                u_q2[static_cast<int>(3 * i + component)] =
+                    result.value()
+                        .displacement[3 * fixture.q2_cell_nodes[static_cast<std::size_t>(i)] +
+                                      component];
+
+        int interface_facets = 0;
+        for (std::size_t k = 0; k < footprint.size(); ++k) {
+            const auto& p = footprint[k];
+            const auto& q = footprint[(k + 1) % footprint.size()];
+            if (std::abs(p[0] - interface_x) > 1e-13 || std::abs(q[0] - interface_x) > 1e-13)
+                continue;
+            ++interface_facets;
+            const Vec3 centroid{interface_x, 0.5 * (p[1] + q[1]), 0.5};
+            const auto strain_q2 =
+                hex_strain_at(centroid, {0.0, 0.0, 0.0}, {1.0, 1.0, 1.0}, u_q2, 2);
+            const auto stress_q2 = stress_from_strain(strain_q2, c_q2);
+            const Vec3 traction_vem = stress_traction(stress_vem, normal);
+            const Vec3 traction_q2 = stress_traction(stress_q2, normal);
+            require_relative_max(
+                traction_vem, target, analytic_norm, kTractionGate, "VEM interface traction");
+            require_relative_max(
+                traction_q2, target, analytic_norm, kTractionGate, "Q2 interface traction");
+            require_relative_max(traction_q2,
+                                 traction_vem,
+                                 analytic_norm,
+                                 kTractionGate,
+                                 "two-sided interface traction");
+        }
+        require(interface_facets > 0, "at least one interface facet per side");
     }
 }
 
-// Kirsch (Timoshenko & Goodier, Theory of Elasticity 3rd ed. section 35)
-// displacement for an infinite plate with a circular hole under remote uniaxial
-// tension.  Plane strain is obtained with the effective E,nu substitution.
+// ---------------------------------------------------------------------------
+// 10(b). Plane-strain Kirsch quarter plate.  The polygonal hole is fixed a
+// priori from circle/grid intersections plus equal-angle points; all cells
+// crossing the hole are prism VEM, the rest are Hex27 Q2, coupled by the
+// item-6 trace map.  No isolated element is substituted for the solve.
+// ---------------------------------------------------------------------------
+constexpr int kArcSubdivisions = 6; // fixed a priori, independent of any result
+constexpr double kMinimumEta = 0.01;
+
 Vec3 kirsch_displacement(double sigma, double E, double nu, double a, double r, double theta) {
     const double ep = E / (1.0 - nu * nu);
     const double nup = nu / (1.0 - nu);
     const double ct = std::cos(theta), st = std::sin(theta);
-    const double c2 = std::cos(2.0 * theta), s2 = std::sin(2.0 * theta);
+    const double c2 = std::cos(2.0 * theta);
     const double a2 = a * a, r2 = r * r;
     const double ur = sigma / (2.0 * ep) *
                       ((1.0 - nup) * r + (1.0 + nup) * a2 / r +
                        ((1.0 + nup) * r + 4.0 * a2 / r - (1.0 + nup) * a2 * a2 / (r2 * r)) * c2);
     const double ut =
         -sigma / (2.0 * ep) *
-        ((1.0 + nup) * r + 2.0 * (1.0 - nup) * a2 / r + (1.0 + nup) * a2 * a2 / (r2 * r)) * s2;
+        ((1.0 + nup) * r + 2.0 * (1.0 - nup) * a2 / r + (1.0 + nup) * a2 * a2 / (r2 * r)) *
+        std::sin(2.0 * theta);
     return {ur * ct - ut * st, ur * st + ut * ct, 0.0};
 }
 
 double kirsch_hoop_stress(double sigma, double theta) {
-    // sigma_thetatheta at r=a; independent of E and nu.
-    return sigma * (1.0 - 2.0 * std::cos(2.0 * theta));
+    return sigma * (1.0 - 2.0 * std::cos(2.0 * theta)); // sigma_thetatheta at r=a
+}
+
+std::array<double, 6> kirsch_cartesian_stress(double sigma, double a, const Vec3& x) {
+    const double r = std::hypot(x[0], x[1]);
+    const double theta = std::atan2(x[1], x[0]);
+    const double q2 = (a * a) / (r * r), q4 = q2 * q2;
+    const double ct = std::cos(theta), st = std::sin(theta);
+    const double srr =
+        0.5 * sigma * ((1.0 - q2) + (1.0 - 4.0 * q2 + 3.0 * q4) * std::cos(2.0 * theta));
+    const double stt = 0.5 * sigma * ((1.0 + q2) - (1.0 + 3.0 * q4) * std::cos(2.0 * theta));
+    const double srt = -0.5 * sigma * (1.0 + 2.0 * q2 - 3.0 * q4) * std::sin(2.0 * theta);
+    const double sxx = srr * ct * ct + stt * st * st - 2.0 * srt * st * ct;
+    const double syy = srr * st * st + stt * ct * ct + 2.0 * srt * st * ct;
+    const double sxy = (srr - stt) * st * ct + srt * (ct * ct - st * st);
+    return {sxx, syy, 0.0, sxy, 0.0, 0.0};
+}
+
+// Polygon of one cut square with the quarter disk removed.  The vertices are
+// the retained Q2 node positions, circle/coarse-grid intersections and a
+// fixed equal-angle sampling of the circular arc.
+std::vector<std::array<double, 2>>
+kirsch_cut_footprint(double x0, double y0, double h, double a, double L) {
+    const double tolerance = 1e-12 * L;
+    std::vector<std::array<double, 2>> points;
+    const auto add = [&](double x, double y) { points.push_back({x, y}); };
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) {
+            const double x = x0 + 0.5 * h * i, y = y0 + 0.5 * h * j;
+            if (std::hypot(x, y) >= a - tolerance)
+                add(x, y);
+        }
+    std::vector<double> angles;
+    const auto intersection = [&](double x, double y) {
+        if (std::abs(std::hypot(x, y) - a) <= tolerance && x >= -tolerance && y >= -tolerance) {
+            add(x, y);
+            angles.push_back(std::atan2(y, x));
+        }
+    };
+    if (x0 < a) {
+        const double y = std::sqrt(a * a - x0 * x0);
+        if (y >= y0 - tolerance && y <= y0 + h + tolerance)
+            intersection(x0, y);
+    }
+    if (x0 + h < a) {
+        const double y = std::sqrt(a * a - (x0 + h) * (x0 + h));
+        if (y >= y0 - tolerance && y <= y0 + h + tolerance)
+            intersection(x0 + h, y);
+    }
+    if (y0 < a) {
+        const double x = std::sqrt(a * a - y0 * y0);
+        if (x >= x0 - tolerance && x <= x0 + h + tolerance)
+            intersection(x, y0);
+    }
+    if (y0 + h < a) {
+        const double x = std::sqrt(a * a - (y0 + h) * (y0 + h));
+        if (x >= x0 - tolerance && x <= x0 + h + tolerance)
+            intersection(x, y0 + h);
+    }
+    std::sort(angles.begin(), angles.end());
+    angles.erase(std::unique(angles.begin(),
+                             angles.end(),
+                             [&](double lhs, double rhs) { return std::abs(lhs - rhs) <= 1e-10; }),
+                 angles.end());
+    for (std::size_t k = 1; k < angles.size(); ++k)
+        for (int s = 1; s < kArcSubdivisions; ++s) {
+            const double theta = angles[k - 1] + (angles[k] - angles[k - 1]) *
+                                                     static_cast<double>(s) /
+                                                     static_cast<double>(kArcSubdivisions);
+            add(a * std::cos(theta), a * std::sin(theta));
+        }
+
+    // One vertex per bit pattern, then CCW around the cell centre.
+    std::set<std::array<std::uint64_t, 2>> seen;
+    std::vector<std::array<double, 2>> unique;
+    for (const auto& p : points) {
+        std::array<std::uint64_t, 2> key{};
+        for (int c = 0; c < 2; ++c) {
+            const double value =
+                p[static_cast<std::size_t>(c)] == 0.0 ? 0.0 : p[static_cast<std::size_t>(c)];
+            std::memcpy(&key[static_cast<std::size_t>(c)], &value, sizeof(double));
+        }
+        if (seen.insert(key).second)
+            unique.push_back(p);
+    }
+    const double cx = x0 + 0.5 * h, cy = y0 + 0.5 * h;
+    std::stable_sort(unique.begin(), unique.end(), [&](const auto& lhs, const auto& rhs) {
+        return std::atan2(lhs[1] - cy, lhs[0] - cx) < std::atan2(rhs[1] - cy, rhs[0] - cx);
+    });
+    require(unique.size() >= 3, "cut footprint needs three vertices");
+    return unique;
+}
+
+struct KirschVemCell {
+    std::vector<std::array<double, 2>> footprint;
+    std::vector<int> ids; // bottom n then top n
+    PrismElement element;
+    std::array<double, 6> stress{}; // constant VEM stress from the solved field
+    double area = 0.0;
+    double eta = 0.0;
+    std::vector<int> hole_edges;
+    // Footprint edge index and the adjacent regular Q2 cell (cell_x, cell_y).
+    std::vector<std::pair<int, std::array<int, 2>>> q2_edges;
+};
+
+struct KirschFixture : HybridFixture {
+    double L = 0.0, a = 0.0, hz = 0.0, h = 0.0;
+    std::vector<KirschVemCell> cells;
+    std::vector<std::array<int, 2>> regular_cells;
+    std::vector<std::vector<int>> regular_ids;
+};
+
+KirschFixture
+build_kirsch(int n, double L, double a, double hz, double E, double nu, double sigma) {
+    const double h = L / static_cast<double>(n);
+    KirschFixture f;
+    f.L = L;
+    f.a = a;
+    f.hz = hz;
+    f.h = h;
+    NodeTable nodes;
+    std::map<std::array<int, 3>, int> q2_node;
+    const auto get_q2 = [&](int i, int j, int k) -> int {
+        const std::array<int, 3> key{i, j, k};
+        const auto found = q2_node.find(key);
+        if (found != q2_node.end())
+            return found->second;
+        const int id = nodes.add({i * h / 2.0, j * h / 2.0, k * hz / 2.0});
+        q2_node.emplace(key, id);
+        return id;
+    };
+    const auto is_regular = [&](int i, int j) {
+        return (i * h) * (i * h) + (j * h) * (j * h) >= a * a - 1e-14 * L;
+    };
+    const auto is_fully_hole = [&](int i, int j) {
+        return (i + 1) * h * (i + 1) * h + (j + 1) * h * (j + 1) * h < a * a - 1e-14 * L;
+    };
+    std::map<std::array<int, 2>, int> regular_index;
+
+    for (int bx = 0; bx < n; ++bx)
+        for (int by = 0; by < n; ++by) {
+            if (is_fully_hole(bx, by))
+                continue;
+            const double x0 = bx * h, y0 = by * h;
+            if (is_regular(bx, by)) {
+                std::vector<int> ids;
+                for (int k = 0; k < 3; ++k)
+                    for (int j = 0; j < 3; ++j)
+                        for (int i = 0; i < 3; ++i)
+                            ids.push_back(get_q2(2 * bx + i, 2 * by + j, k));
+                regular_index.emplace(std::array<int, 2>{bx, by},
+                                      static_cast<int>(f.regular_cells.size()));
+                f.regular_cells.push_back({bx, by});
+                f.regular_ids.push_back(ids);
+                continue;
+            }
+            KirschVemCell cell;
+            cell.footprint = kirsch_cut_footprint(x0, y0, h, a, L);
+            cell.area = footprint_area(cell.footprint);
+            cell.eta = cell.area / (h * h);
+            // Fail closed on the brief's eta floor before any assembly/solve.
+            require(cell.eta >= kMinimumEta, "Kirsch prism eta below the 0.01 floor");
+            for (const auto& p : cell.footprint) {
+                int i_pos = -1, j_pos = -1;
+                for (int i = 0; i < 3; ++i)
+                    for (int j = 0; j < 3; ++j)
+                        if (std::abs(p[0] - (x0 + 0.5 * h * i)) <= 1e-12 * L &&
+                            std::abs(p[1] - (y0 + 0.5 * h * j)) <= 1e-12 * L) {
+                            i_pos = i;
+                            j_pos = j;
+                        }
+                if (i_pos >= 0) {
+                    cell.ids.push_back(get_q2(2 * bx + i_pos, 2 * by + j_pos, 0));
+                    cell.ids.push_back(get_q2(2 * bx + i_pos, 2 * by + j_pos, 2));
+                } else {
+                    cell.ids.push_back(nodes.add({p[0], p[1], 0.0}));
+                    cell.ids.push_back(nodes.add({p[0], p[1], hz}));
+                }
+            }
+            for (std::size_t k = 0; k < cell.footprint.size(); ++k) {
+                const auto& p = cell.footprint[k];
+                const auto& q = cell.footprint[(k + 1) % cell.footprint.size()];
+                const bool on_hole = std::abs(std::hypot(p[0], p[1]) - a) <= 1e-11 * L &&
+                                     std::abs(std::hypot(q[0], q[1]) - a) <= 1e-11 * L;
+                if (on_hole) {
+                    cell.hole_edges.push_back(static_cast<int>(k));
+                    continue;
+                }
+                std::array<int, 2> neighbour{-1, -1};
+                if (std::abs(p[0] - x0) <= 1e-13 * L && std::abs(q[0] - x0) <= 1e-13 * L)
+                    neighbour = {bx - 1, by};
+                else if (std::abs(p[0] - x0 - h) <= 1e-13 * L &&
+                         std::abs(q[0] - x0 - h) <= 1e-13 * L)
+                    neighbour = {bx + 1, by};
+                else if (std::abs(p[1] - y0) <= 1e-13 * L && std::abs(q[1] - y0) <= 1e-13 * L)
+                    neighbour = {bx, by - 1};
+                else if (std::abs(p[1] - y0 - h) <= 1e-13 * L &&
+                         std::abs(q[1] - y0 - h) <= 1e-13 * L)
+                    neighbour = {bx, by + 1};
+                if (neighbour[0] >= 0 && neighbour[0] < n && neighbour[1] >= 0 &&
+                    neighbour[1] < n && is_regular(neighbour[0], neighbour[1]))
+                    cell.q2_edges.emplace_back(static_cast<int>(k), neighbour);
+            }
+            f.cells.push_back(std::move(cell));
+        }
+
+    f.n_full = static_cast<int>(nodes.coordinates.size());
+    f.coordinates = nodes.coordinates;
+    const int dim = 3 * f.n_full;
+    const auto c = kernel_elasticity(E, nu);
+    f.q2 = mfem::SparseMatrix(dim, dim);
+    f.lor = mfem::SparseMatrix(dim, dim);
+    f.vem = mfem::SparseMatrix(dim, dim);
+    for (std::size_t r = 0; r < f.regular_cells.size(); ++r) {
+        const int bx = f.regular_cells[r][0], by = f.regular_cells[r][1];
+        const Vec3 lower{bx * h, by * h, 0.0}, size{h, h, hz};
+        const auto& ids = f.regular_ids[r];
+        f.scatter(f.q2, hex_element(2, ids, lower, size, c), ids);
+        for (int a = 0; a < 2; ++a)
+            for (int b = 0; b < 2; ++b)
+                for (int d = 0; d < 2; ++d) {
+                    std::vector<int> sub(static_cast<std::size_t>(8));
+                    for (int i = 0; i < 2; ++i)
+                        for (int j = 0; j < 2; ++j)
+                            for (int k = 0; k < 2; ++k)
+                                sub[static_cast<std::size_t>(i + 2 * (j + 2 * k))] =
+                                    ids[static_cast<std::size_t>((2 * a + i) +
+                                                                 3 * ((2 * b + j) + 3 * (d + k)))];
+                    const Vec3 sub_lower{bx * h + a * h / 2.0, by * h + b * h / 2.0, d * hz / 2.0};
+                    const Vec3 sub_size{h / 2.0, h / 2.0, hz / 2.0};
+                    f.scatter(f.lor, hex_element(1, sub, sub_lower, sub_size, c), sub);
+                }
+    }
+    for (auto& cell : f.cells) {
+        const auto local_cell = make_cell(cell.footprint, 0.0, hz, E, nu, 0.0, cell.eta, 0.0);
+        cell.element = prism_element(local_cell).value();
+        f.scatter(f.vem, cell.element.stiffness, cell.ids);
+    }
+    f.q2.Finalize();
+    f.lor.Finalize();
+    f.vem.Finalize();
+    f.q2_load.SetSize(dim);
+    f.vem_load.SetSize(dim);
+    f.q2_load = 0.0;
+    f.vem_load = 0.0;
+
+    // Item-6 trace map: Hex27 edge midpoints shared with a VEM cell are
+    // bilinear slaves of the four corners of the adjacent regular cell.
+    std::vector<TraceConstraint> constraints;
+    std::set<int> constrained;
+    for (std::size_t cell_id = 0; cell_id < f.cells.size(); ++cell_id) {
+        const auto& cell = f.cells[cell_id];
+        // cell origin recovered from its first Q2-aligned footprint point
+        int bx = -1, by = -1;
+        for (const auto& p : cell.footprint) {
+            const int ci = static_cast<int>(std::round(p[0] / h));
+            const int cj = static_cast<int>(std::round(p[1] / h));
+            if (ci * h >= 0.0 && cj * h >= 0.0 && ci < n && cj < n &&
+                std::abs(p[0] - ci * h) <= 1e-12 * L && std::abs(p[1] - cj * h) <= 1e-12 * L) {
+                bx = ci;
+                by = cj;
+                break;
+            }
+        }
+        require(bx >= 0 && by >= 0, "cut cell origin");
+        const double x0 = bx * h, y0 = by * h;
+        for (const auto& p : cell.footprint) {
+            int i_pos = -1, j_pos = -1;
+            for (int i = 0; i < 3; ++i)
+                for (int j = 0; j < 3; ++j)
+                    if (std::abs(p[0] - (x0 + 0.5 * h * i)) <= 1e-12 * L &&
+                        std::abs(p[1] - (y0 + 0.5 * h * j)) <= 1e-12 * L) {
+                        i_pos = i;
+                        j_pos = j;
+                    }
+            if (i_pos < 0 || ((i_pos != 1) == (j_pos != 1)))
+                continue; // corners and the face centre stay masters
+            std::array<int, 2> neighbour{-1, -1};
+            double s = 0.5, t = 0.5;
+            if (i_pos == 0) {
+                neighbour = {bx - 1, by};
+                s = 1.0;
+            } else if (i_pos == 2) {
+                neighbour = {bx + 1, by};
+                s = 0.0;
+            } else if (j_pos == 0) {
+                neighbour = {bx, by - 1};
+                t = 1.0;
+            } else {
+                neighbour = {bx, by + 1};
+                t = 0.0;
+            }
+            const auto found = regular_index.find(neighbour);
+            if (found == regular_index.end())
+                continue;
+            const int nx = neighbour[0], ny = neighbour[1];
+            const std::array<int, 4> corners{get_q2(2 * nx, 2 * ny, 0),
+                                             get_q2(2 * (nx + 1), 2 * ny, 0),
+                                             get_q2(2 * (nx + 1), 2 * (ny + 1), 0),
+                                             get_q2(2 * nx, 2 * (ny + 1), 0)};
+            const int slave = nodes.find({p[0], p[1], 0.0});
+            if (constrained.insert(slave).second) {
+                auto trace = bilinear_trace_constraint(slave, corners, s, t);
+                require(trace, "Kirsch interface trace constraint");
+                constraints.push_back(trace.value());
+            }
+        }
+    }
+
+    auto trace_or = build_vector_trace_map(f.n_full, constraints);
+    require(trace_or, "Kirsch trace map");
+    f.trace = trace_or.value();
+    f.n_master = f.trace.Width() / 3;
+    std::vector<bool> slave(static_cast<std::size_t>(f.n_full), false);
+    for (const auto& constraint : constraints)
+        slave[static_cast<std::size_t>(constraint.slave_node)] = true;
+    for (int i = 0; i < f.n_full; ++i)
+        if (!slave[static_cast<std::size_t>(i)])
+            f.master_global.push_back(i);
+    require(static_cast<int>(f.master_global.size()) == f.n_master, "Kirsch master identity");
+    for (int node : f.master_global)
+        f.master_vertices.push_back(f.coordinates[static_cast<std::size_t>(node)]);
+    std::map<int, int> master_index;
+    for (int j = 0; j < f.n_master; ++j)
+        master_index[f.master_global[static_cast<std::size_t>(j)]] = j;
+    std::set<int> essential_set;
+    const auto fix = [&](int node, int component, double value) {
+        const int dof = 3 * master_index.at(node) + component;
+        if (essential_set.insert(dof).second) {
+            f.essential.push_back(dof);
+            f.essential_values.push_back(value);
+        }
+    };
+    for (int node : f.master_global) {
+        const Vec3& x = f.coordinates[static_cast<std::size_t>(node)];
+        fix(node, 2, 0.0); // plane strain, one z layer
+        if (std::abs(x[0]) <= 1e-12 * L)
+            fix(node, 0, 0.0); // symmetry x=0
+        if (std::abs(x[1]) <= 1e-12 * L)
+            fix(node, 1, 0.0); // symmetry y=0
+        if (std::abs(x[0] - L) <= 1e-12 * L || std::abs(x[1] - L) <= 1e-12 * L) {
+            const Vec3 value = kirsch_displacement(
+                sigma, E, nu, a, std::hypot(x[0], x[1]), std::atan2(x[1], x[0]));
+            for (int component = 0; component < 3; ++component)
+                fix(node, component, value[static_cast<std::size_t>(component)]);
+        }
+    }
+    require(3 * f.n_full < 5000 && 3 * f.n_master < 5000, "Kirsch DOF budget");
+    return f;
 }
 
 void test_kirsch_hole() {
     const double sigma = 1.0e6, E = 1.0e9, nu = 0.28, L = 1.0;
     const double a = 0.3 * L;
-    std::vector<double> errors;
-    for (int n : {2, 4, 8}) {
-        const double dtheta = (0.5 * std::acos(-1.0)) / static_cast<double>(n);
-        const double delta = a / static_cast<double>(n); // radial thickness ~ O(h)
-        double numerator = 0.0, denominator = 0.0;
-        for (int k = 0; k < n; ++k) {
-            const double t0 = dtheta * static_cast<double>(k);
-            const double t1 = dtheta * static_cast<double>(k + 1);
-            const auto polar = [&](double r, double theta) -> std::array<double, 2> {
-                return {r * std::cos(theta), r * std::sin(theta)};
-            };
-            const std::vector<std::array<double, 2>> footprint{
-                polar(a, t0), polar(a, t1), polar(a + delta, t1), polar(a + delta, t0)};
-            auto cell = make_cell(footprint, 0.0, 0.1 * L, E, nu, 1e-5, 0.02, 0.0);
-            require(cell.eta >= 0.01, "Kirsch prism eta below threshold");
-            const auto element = prism_element(cell).value();
-            const double theta_mid = 0.5 * (t0 + t1);
-            const Vec3 face{a * std::cos(theta_mid), a * std::sin(theta_mid), 0.0};
-            const Vec3 normal{face[0] / a, face[1] / a, 0.0};
-            mfem::Vector u(static_cast<int>(6 * footprint.size()));
-            const auto set_node = [&](int node, double r, double theta, double z) {
-                const auto p = polar(r, theta);
-                const Vec3 x{p[0], p[1], z};
-                const Vec3 value = kirsch_displacement(
-                    sigma, E, nu, a, std::hypot(x[0], x[1]), std::atan2(x[1], x[0]));
-                u[3 * node + 0] = value[0];
-                u[3 * node + 1] = value[1];
-                u[3 * node + 2] = 0.0;
-            };
-            set_node(0, a, t0, 0.0);
-            set_node(1, a, t1, 0.0);
-            set_node(2, a + delta, t1, 0.0);
-            set_node(3, a + delta, t0, 0.0);
-            set_node(4, a, t0, 0.1 * L);
-            set_node(5, a, t1, 0.1 * L);
-            set_node(6, a + delta, t1, 0.1 * L);
-            set_node(7, a + delta, t0, 0.1 * L);
+    const double hz = 0.1 * L;
+    const auto c = kernel_elasticity(E, nu);
+    std::vector<std::array<double, 3>> errors; // {e_hole, e_if VEM, e_if Q2}
 
-            const std::vector<double> strain = matvec(element.strain_projection, u);
-            const auto c = kernel_elasticity(E, nu);
-            std::array<double, 6> stress{};
-            for (int i = 0; i < 6; ++i)
-                for (int j = 0; j < 6; ++j)
-                    stress[static_cast<std::size_t>(i)] +=
-                        c[static_cast<std::size_t>(i)][static_cast<std::size_t>(j)] *
-                        strain[static_cast<std::size_t>(j)];
-            // sigma_theta = n^T sigma n on the hole face.
-            const double hoop = stress[0] * normal[0] * normal[0] +
-                                stress[1] * normal[1] * normal[1] +
-                                2.0 * stress[3] * normal[0] * normal[1];
-            const double analytic = kirsch_hoop_stress(sigma, theta_mid);
-            const double face_length = 2.0 * a * std::sin(0.5 * dtheta);
-            const double diff = hoop - analytic;
-            numerator += diff * diff * face_length;
-            denominator += sigma * sigma * face_length;
+    for (int n : {2, 4, 8}) {
+        KirschFixture f = build_kirsch(n, L, a, hz, E, nu, sigma);
+        const auto result = solve_hybrid_prisms(make_input(f));
+        require(result, "Kirsch coupled PCG solve must converge");
+        for (auto& cell : f.cells) {
+            mfem::Vector u(static_cast<int>(3 * cell.ids.size()));
+            for (std::size_t i = 0; i < cell.ids.size(); ++i)
+                for (int component = 0; component < 3; ++component)
+                    u[static_cast<int>(3 * i + component)] =
+                        result.value()
+                            .displacement[3 * cell.ids[static_cast<std::size_t>(i)] + component];
+            // Constant VEM stress recovered from the solved field, never from
+            // a prescribed analytic stress.
+            cell.stress = stress_from_strain(vem_strain(cell.element, u), c);
         }
-        errors.push_back(std::sqrt(numerator / denominator));
+        const auto regular_lookup = [&](int bx, int by) -> int {
+            for (std::size_t r = 0; r < f.regular_cells.size(); ++r)
+                if (f.regular_cells[r][0] == bx && f.regular_cells[r][1] == by)
+                    return static_cast<int>(r);
+            require(false, "adjacent Q2 cell missing");
+            return -1;
+        };
+
+        double hole_num = 0.0, hole_area = 0.0;
+        double if_num_vem = 0.0, if_num_q2 = 0.0, if_area = 0.0;
+        double peak_90 = 0.0, peak_90_theta = 0.0;
+        for (const auto& cell : f.cells) {
+            for (int edge : cell.hole_edges) {
+                const auto& p = cell.footprint[static_cast<std::size_t>(edge)];
+                const auto& q =
+                    cell.footprint[(static_cast<std::size_t>(edge) + 1) % cell.footprint.size()];
+                const Vec3 centroid{0.5 * (p[0] + q[0]), 0.5 * (p[1] + q[1]), 0.5 * hz};
+                const double theta = std::atan2(centroid[1], centroid[0]);
+                // Circumferential basis e_θ = (-sin θ, cos θ); n·σ·n would be σ_rr.
+                const Vec3 hoop_dir{-std::sin(theta), std::cos(theta), 0.0};
+                const auto stress = cell.stress;
+                const double hoop = dot3(stress_traction(stress, hoop_dir), hoop_dir);
+                const double analytic = kirsch_hoop_stress(sigma, theta);
+                const double length = std::hypot(q[0] - p[0], q[1] - p[1]);
+                const double weight = length * hz;
+                const double diff = hoop - analytic;
+                hole_num += diff * diff * weight;
+                hole_area += weight;
+                if (std::abs(std::abs(theta) - 0.5 * std::acos(-1.0)) < peak_90_theta ||
+                    peak_90 == 0.0) {
+                    peak_90_theta = std::abs(std::abs(theta) - 0.5 * std::acos(-1.0));
+                    peak_90 = hoop / sigma;
+                }
+            }
+            for (const auto& item : cell.q2_edges) {
+                const int edge = item.first;
+                const int rx = item.second[0], ry = item.second[1];
+                const auto& p = cell.footprint[static_cast<std::size_t>(edge)];
+                const auto& q =
+                    cell.footprint[(static_cast<std::size_t>(edge) + 1) % cell.footprint.size()];
+                const double dx = q[0] - p[0], dy = q[1] - p[1];
+                const double length = std::hypot(dx, dy);
+                const Vec3 normal{dy / length, -dx / length, 0.0}; // outward from VEM
+                const Vec3 centroid{0.5 * (p[0] + q[0]), 0.5 * (p[1] + q[1]), 0.5 * hz};
+                const auto analytic_stress = kirsch_cartesian_stress(sigma, a, centroid);
+                const Vec3 analytic = stress_traction(analytic_stress, normal);
+                const Vec3 traction_vem = stress_traction(cell.stress, normal);
+                const int r_index = regular_lookup(rx, ry);
+                mfem::Vector u_q2(
+                    static_cast<int>(3 * f.regular_ids[static_cast<std::size_t>(r_index)].size()));
+                for (std::size_t i = 0; i < f.regular_ids[static_cast<std::size_t>(r_index)].size();
+                     ++i)
+                    for (int component = 0; component < 3; ++component)
+                        u_q2[static_cast<int>(3 * i + component)] =
+                            result.value()
+                                .displacement[3 * f.regular_ids[static_cast<std::size_t>(r_index)]
+                                                               [static_cast<std::size_t>(i)] +
+                                              component];
+                const auto strain_q2 =
+                    hex_strain_at(centroid, {rx * f.h, ry * f.h, 0.0}, {f.h, f.h, f.hz}, u_q2, 2);
+                const Vec3 traction_q2 = stress_traction(stress_from_strain(strain_q2, c), normal);
+                const double weight = length * hz;
+                const double dv = length3(subtract3(traction_vem, analytic));
+                const double dq = length3(subtract3(traction_q2, analytic));
+                if_num_vem += dv * dv * weight;
+                if_num_q2 += dq * dq * weight;
+                if_area += weight;
+            }
+        }
+        require(hole_area > 0.0 && if_area > 0.0, "nonzero error integration areas");
+        // ||e||_L2 = sqrt(∫ e² dA); brief normalises by σ∞ · (area)^{1/2}.
+        const double e_hole = std::sqrt(hole_num) / (sigma * std::sqrt(hole_area));
+        const double e_if_vem = std::sqrt(if_num_vem) / (sigma * std::sqrt(if_area));
+        const double e_if_q2 = std::sqrt(if_num_q2) / (sigma * std::sqrt(if_area));
+        for (double error : {e_hole, e_if_vem, e_if_q2})
+            require(std::isfinite(error), "finite Kirsch error");
+        errors.push_back({e_hole, e_if_vem, e_if_q2});
+        std::cout << "report Kirsch n=" << n << " e_hole=" << e_hole << " e_if_vem=" << e_if_vem
+                  << " e_if_q2=" << e_if_q2 << " peak_hoop_90=" << peak_90 << " (analytic 3)\n";
     }
     require(errors.size() == 3, "three Kirsch refinement levels");
-    for (double value : errors)
-        require(std::isfinite(value), "finite Kirsch hole error");
-    // Fail-closed convergence: strictly monotone decrease and at least the
-    // pre-registered first-asymptotic order (O(h) VEM stress is the floor).
-    require(errors[0] > errors[1] && errors[1] > errors[2],
-            "Kirsch hole error must decrease with refinement");
-    const double order = std::log(errors[1] / errors[2]) / std::log(2.0);
-    require(order >= kMinConvergenceOrder, "Kirsch hole convergence order");
-    // Report-only peak hoop stress at theta = 90 degrees; the constant-stress
-    // limitation of the lowest-order element is not a gate.
-    (void)kirsch_hoop_stress(sigma, 0.5 * std::acos(-1.0));
+    for (int metric = 0; metric < 3; ++metric) {
+        const double coarse = errors[0][static_cast<std::size_t>(metric)];
+        const double middle = errors[1][static_cast<std::size_t>(metric)];
+        const double fine = errors[2][static_cast<std::size_t>(metric)];
+        require(coarse > middle && middle > fine, "Kirsch errors strictly decrease with n");
+        const double order = std::log(middle / fine) / std::log(2.0);
+        require(order >= kMinConvergenceOrder, "Kirsch convergence order gate");
+    }
 }
 
 void test_traction() {
     test_interface_traction();
     test_kirsch_hole();
 }
+#endif // CHIPCAE_TEST_VEM_PETSC
 
 // ---------------------------------------------------------------------------
 // 9. invalid: fail-closed error classification for all boundary cases.
@@ -1645,10 +2318,12 @@ void test_invalid() {
 } // namespace
 
 int main(int argc, char** argv) {
+#ifdef CHIPCAE_TEST_VEM_PETSC
     PetscBool petsc_ready = PETSC_FALSE;
     PetscInitialized(&petsc_ready);
     if (!petsc_ready)
         PetscInitialize(&argc, &argv, nullptr, nullptr);
+#endif
     int failures = 0;
     const auto run = [&](const std::string& name, const std::function<void()>& test) {
         try {
@@ -1672,14 +2347,16 @@ int main(int argc, char** argv) {
         run("ordering", test_ordering);
     else if (mode == "trace")
         run("trace", test_trace);
+#ifdef CHIPCAE_TEST_VEM_PETSC
     else if (mode == "hex27_patch")
         run("hex27_patch", test_hex27_patch);
     else if (mode == "pcg_amg")
         run("pcg_amg", test_pcg_amg);
-    else if (mode == "invalid")
-        run("invalid", test_invalid);
     else if (mode == "traction")
         run("traction", test_traction);
+#endif
+    else if (mode == "invalid")
+        run("invalid", test_invalid);
     else {
         std::cerr << "usage: chipcae_test_vem_prism <test-name>\n";
         return 2;
