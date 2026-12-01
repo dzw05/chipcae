@@ -40,3 +40,6 @@ if(CHIPCAE_ENABLE_MFEM AND MFEM_USE_PETSC)
             TIMEOUT 120 LABELS "gmg;numerical" ENVIRONMENT "OPENBLAS_NUM_THREADS=1")
     endif()
 endif()
+
+# Standalone adaptive estimators and private background/recut adapter.
+add_subdirectory(../adapt ${CMAKE_CURRENT_BINARY_DIR}/adapt)
