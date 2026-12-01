@@ -50,9 +50,32 @@ void same_area(const Report::CopperArea& actual, const Report::CopperArea& expec
             "raster area bits changed");
 }
 
+void fraction_conservation(const HexMeshArrays& mesh, const StackModel& stack) {
+    const auto& report = mesh.grid_report;
+    require(chipcae::preview::detail::digest(mesh).padded_cells == 0,
+            "fraction conservation requires an unpadded grid");
+    const auto& box = stack.outline.box;
+    const auto box_area = (box[2] - box[0]) * (box[3] - box[1]);
+    for (const auto& layer : stack.layers) {
+        if (!layer.copper)
+            continue;
+        const auto& areas =
+            layer.copper->role == "opening" ? report.opening_area_m2 : report.copper_area_m2;
+        const auto& area = areas.at(layer.name);
+        const auto reference = *layer.copper->fraction * box_area;
+        require(std::bit_cast<std::uint64_t>(area.polygons) ==
+                    std::bit_cast<std::uint64_t>(area.raster),
+                "fraction polygon and raster areas must be bitwise equal");
+        for (const auto value : {area.polygons, area.raster})
+            require(std::abs(value - reference) / std::abs(reference) <= 1e-12,
+                    "fraction area must conserve fraction times outline box area");
+    }
+}
+
 void acceptance() {
     auto s = fraction_stack();
     const auto baseline = sp5::grid(s);
+    fraction_conservation(baseline, s);
     const auto& base = baseline.grid_report;
     require(keys(base.copper_area_m2) == std::set<std::string>{"A", "B"},
             "default roles must both report copper");
@@ -62,6 +85,7 @@ void acceptance() {
 
     s.layers[2].copper->role = "opening";
     const auto routed = sp5::grid(s);
+    fraction_conservation(routed, s);
     const auto& report = routed.grid_report;
     require(keys(report.copper_area_m2) == std::set<std::string>{"A"},
             "opening B must be excluded from copper_area_m2");
@@ -80,6 +104,7 @@ void acceptance() {
     s = fraction_stack();
     s.layers[1].copper->orientation = "vertical";
     const auto vertical = sp5::grid(s);
+    fraction_conservation(vertical, s);
     require(keys(vertical.grid_report.copper_area_m2) == std::set<std::string>{"A", "B"},
             "vertical metal must remain copper");
     require(vertical.grid_report.opening_area_m2.empty(), "vertical metal is not opening");
@@ -89,6 +114,7 @@ void acceptance() {
     s.layers[1].copper->role = "opening";
     s.layers[2].copper->role = "opening";
     const auto all = sp5::grid(s);
+    fraction_conservation(all, s);
     require(all.grid_report.copper_area_m2.empty(), "all-opening stack must have no copper areas");
     require(keys(all.grid_report.opening_area_m2) == std::set<std::string>{"A", "B"},
             "all-opening stack must report both openings");
@@ -97,6 +123,7 @@ void acceptance() {
     for (auto& layer : s.layers)
         layer.copper.reset();
     const auto none = sp5::grid(s);
+    fraction_conservation(none, s);
     require(none.grid_report.copper_area_m2.empty(), "no-copper copper report must be empty");
     require(none.grid_report.opening_area_m2.empty(), "no-copper opening report must be empty");
     require(none.copper_phi.empty(), "no-copper phi must be empty");
