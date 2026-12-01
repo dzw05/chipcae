@@ -463,6 +463,8 @@ jobs:
                                   self.assertIn(f"MFEM_USE_PETSC={value}", output(result))
 
           class PrefixFixture(unittest.TestCase):
+              use_real_verifier = False
+
               @classmethod
               def setUpClass(cls):
                   temp = tempfile.TemporaryDirectory()
@@ -538,11 +540,12 @@ jobs:
                   self.stamp = self.prefix / ".k1-ready"
                   self.manifest = self.prefix / ".k1-manifest"
                   self.trace = self.root / "legacy-verification.trace"
-                  # Isolate the unchanged MPI/HDF5 verifier, which needs the full runner
-                  # stack. The new capability/compile/link checks must still execute.
-                  (self.here / "verify_prefix.sh").write_text(
-                      '#!/usr/bin/env bash\nset -euo pipefail\nprintf "verified\\n" >> "$K1_LEGACY_VERIFY_TRACE"\n'
-                  )
+                  if not self.use_real_verifier:
+                      # Isolate the unchanged MPI/HDF5 verifier, which needs the full runner
+                      # stack. The new capability/compile/link checks must still execute.
+                      (self.here / "verify_prefix.sh").write_text(
+                          '#!/usr/bin/env bash\nset -euo pipefail\nprintf "verified\\n" >> "$K1_LEGACY_VERIFY_TRACE"\n'
+                      )
                   self.env = dict(os.environ, CMAKE_BUILD_PARALLEL_LEVEL="2",
                                   K1_LEGACY_VERIFY_TRACE=str(self.trace))
                   key = run("bash", "-c", "sha256sum build_deps_cpu.sh deps.lock | sha256sum | cut -d' ' -f1",
