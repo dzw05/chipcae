@@ -65,16 +65,14 @@ def decode_polyset(path):
     return dbu, layers
 
 
-class PreviewCopperRole(unittest.TestCase):
+class CopperRoleTestCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.build = Path(os.environ['CHIPCAE_BINARY_DIR'])
         cls.source_root = Path(os.environ['CHIPCAE_SOURCE_DIR'])
-        cls.preview = cls.build / 'preview/chipcae-preview'
         cls.cache = (cls.build / 'CMakeCache.txt').read_text(encoding='utf-8')
-        for feature in ('CHIPCAE_ENABLE_JSONCONS', 'CHIPCAE_ENABLE_HDF5'):
-            if f'{feature}:BOOL=OFF' in cls.cache:
-                raise unittest.SkipTest(f'preview requires {feature}=ON')
+        if 'CHIPCAE_ENABLE_JSONCONS:BOOL=OFF' in cls.cache:
+            raise unittest.SkipTest('copper reports require CHIPCAE_ENABLE_JSONCONS=ON')
 
     def setUp(self):
         self.started = time.perf_counter()
@@ -86,6 +84,19 @@ class PreviewCopperRole(unittest.TestCase):
         self.root = Path(temporary.name)
         self.env = dict(os.environ, OMPI_ALLOW_RUN_AS_ROOT='1',
                         OMPI_ALLOW_RUN_AS_ROOT_CONFIRM='1')
+
+    def same_area(self, actual, expected):
+        for key in ('polygons', 'raster'):
+            self.assertEqual(float(actual[key]).hex(), float(expected[key]).hex(), key)
+
+
+class PreviewCopperRole(CopperRoleTestCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.preview = cls.build / 'preview/chipcae-preview'
+        if 'CHIPCAE_ENABLE_HDF5:BOOL=OFF' in cls.cache:
+            raise unittest.SkipTest('preview requires CHIPCAE_ENABLE_HDF5=ON')
 
     def write_stack(self, stack):
         path = self.root / 'stack.json'
@@ -161,10 +172,6 @@ class PreviewCopperRole(unittest.TestCase):
         opening_keys = set(message.get('opening_area_m2', {}))
         self.assertFalse(copper_keys & opening_keys)
         self.assertEqual(copper_keys | opening_keys, {l['name'] for l in copper_layers})
-
-    def same_area(self, actual, expected):
-        for key in ('polygons', 'raster'):
-            self.assertEqual(float(actual[key]).hex(), float(expected[key]).hex(), key)
 
     def close_area(self, actual, expected):
         self.assertLessEqual(abs(actual - expected) / abs(expected), 1e-12)
@@ -259,7 +266,7 @@ class PreviewCopperRole(unittest.TestCase):
                          for (x, y), (u, v) in zip(ring, ring[1:] + ring[:1]))
         reference = twice_area / 2 * dbu**2
         self.close_area(reference, 2e-6)
-        baseline = self.invoke(source, nx=10, ny=8)
+        baseline = self.invoke(self.write_stack(stack), nx=10, ny=8)
         self.check_reports(baseline, stack)
         stack['layers'][0]['copper']['role'] = 'opening'
         opening_source = self.root / 'copper_polygons_opening.stack.json'
@@ -276,6 +283,113 @@ class PreviewCopperRole(unittest.TestCase):
         stack = fraction_stack()
         stack['layers'][2]['copper'].update(role='opening', orientation='vertical')
         self.invoke(self.write_stack(stack), success=False)
+
+
+class FixtureCopperRole(CopperRoleTestCase):
+    def test_fixture_opening_roundtrip(self):
+        # Reuse the configured fixture compiler flags without changing shared CMake files.
+        commands = json.loads((self.build / 'compile_commands.json').read_text())
+        source = self.source_root / 'mesh/testing/src/mesh_fixture.cpp'
+        entry = next(item for item in commands if Path(item['file']) == source)
+        arguments = iter(entry.get('arguments') or shlex.split(entry['command']))
+        next(arguments)
+        options = []
+        for argument in arguments:
+            if argument in ('-o', '-MF', '-MT', '-MQ'):
+                next(arguments)
+            elif argument in ('-I', '-isystem', '-imsvc', '-D', '-Xpreprocessor',
+                              '-isysroot', '-target', '-arch', '/I', '/D'):
+                options.append('SHELL:' + shlex.join((argument, next(arguments))))
+            elif (argument not in ('-c', '-MD', '-MMD', '/c', str(source))
+                  and not argument.startswith('/Fo')):
+                options.append(argument)
+        compiler = next(line.split('=', 1)[1] for line in self.cache.splitlines()
+                        if line.startswith('CMAKE_CXX_COMPILER:'))
+        generator = next(line.split('=', 1)[1] for line in self.cache.splitlines()
+                         if line.startswith('CMAKE_GENERATOR:INTERNAL='))
+        (self.root / 'fixture.cpp').write_text(r'''
+#include "chipcae/mesh/testing/mesh_fixture.hpp"
+
+#include <cmath>
+#include <iostream>
+#include <string_view>
+int main(int argc, char** argv) {
+    if (argc != 4)
+        return 2;
+    auto mesh = chipcae::mesh::testing::load_mesh_fixture(argv[1]);
+    if (!mesh) {
+        std::cerr << mesh.error().reason << '\n';
+        return 1;
+    }
+    if (std::string_view(argv[3]) == "decorate") {
+        mesh.value().grid_report.copper_area_m2 = {{"cu", {std::nextafter(.3, 1.), .3}},
+                                                   {"Cu", {std::nextafter(.125, 1.), .125}}};
+        mesh.value().grid_report.opening_area_m2 = {{"sm", {std::nextafter(.6, 1.), .6}},
+                                                    {"SM", {-0., std::nextafter(.125, 0.)}}};
+    }
+    const auto saved = chipcae::mesh::testing::save_mesh_fixture(mesh.value(), argv[2]);
+    if (!saved) {
+        std::cerr << saved.error().reason << '\n';
+        return 1;
+    }
+}
+''', encoding='utf-8')
+        flags = ' '.join(f'[==[{option}]==]' for option in options)
+        library_dir = self.build / 'mesh/background/testing'
+        (self.root / 'CMakeLists.txt').write_text(f'''
+cmake_minimum_required(VERSION 3.20)
+project(copper_role_fixture LANGUAGES CXX)
+add_executable(fixture fixture.cpp)
+target_compile_features(fixture PRIVATE cxx_std_20)
+target_compile_options(fixture PRIVATE {flags})
+find_library(fixture_library NAMES chipcae_mesh_fixture
+    PATHS [==[{library_dir}]==] NO_DEFAULT_PATH REQUIRED)
+target_link_libraries(fixture PRIVATE "${{fixture_library}}")
+''', encoding='utf-8')
+        binary = self.root / 'build'
+
+        def run(command):
+            result = subprocess.run(command, capture_output=True, text=True, env=self.env)
+            self.assertEqual(result.returncode, 0,
+                             f'{shlex.join(command)}\n{result.stdout}\n{result.stderr}')
+
+        run(['cmake', '-S', str(self.root), '-B', str(binary), '-G', generator,
+             '-DCMAKE_BUILD_TYPE=Release', f'-DCMAKE_CXX_COMPILER={compiler}'])
+        run(['cmake', '--build', str(binary), '-j2'])
+        legacy_path = self.source_root / 'tests/fixtures/mesh/i5_fcbga_small.mesh.json'
+        original = json.loads(legacy_path.read_text(encoding='utf-8'))
+        saved_path = self.root / 'saved.json'
+        restored_path = self.root / 'restored.json'
+        run([str(binary / 'fixture'), str(legacy_path), str(saved_path), 'decorate'])
+        saved = json.loads(saved_path.read_text(encoding='utf-8'))
+        expected = {
+            'copper_area_m2': [('Cu', math.nextafter(.125, 1.), .125),
+                               ('cu', math.nextafter(.3, 1.), .3)],
+            'opening_area_m2': [('SM', -0., math.nextafter(.125, 0.)),
+                                ('sm', math.nextafter(.6, 1.), .6)],
+        }
+
+        def check(document, opening=True):
+            self.assertEqual(document['mesh_sha256'], original['mesh_sha256'])
+            report = document['mesh']['grid_report']
+            for key, entries in expected.items():
+                if key == 'opening_area_m2' and not opening:
+                    self.assertNotIn(key, report)
+                    continue
+                self.assertIn(key, report)
+                self.assertEqual([name for name, _ in report[key]],
+                                 [name for name, _, _ in entries])
+                for (_, area), (_, polygons, raster) in zip(report[key], entries):
+                    self.assertEqual(set(area), {'polygons', 'raster'})
+                    self.same_area(area, dict(polygons=polygons, raster=raster))
+
+        check(saved)
+        run([str(binary / 'fixture'), str(saved_path), str(restored_path), 'roundtrip'])
+        check(json.loads(restored_path.read_text(encoding='utf-8')))
+        del saved['mesh']['grid_report']['opening_area_m2']
+        saved_path.write_text(json.dumps(saved), encoding='utf-8')
+        run([str(binary / 'fixture'), str(saved_path), str(restored_path), 'roundtrip'])
+        check(json.loads(restored_path.read_text(encoding='utf-8')), opening=False)
 
 
 if __name__ == '__main__':

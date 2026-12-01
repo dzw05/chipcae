@@ -424,8 +424,6 @@ void fixture_roundtrip() {
     // Supply nontrivial bits independently of the still-missing area producer.
     m.grid_report.copper_area_m2 = {{"cu", {std::nextafter(.3, 1.), .3}},
                                     {"Cu", {std::nextafter(.125, 1.), .125}}};
-    m.grid_report.opening_area_m2 = {{"sm", {std::nextafter(.6, 1.), .6}},
-                                     {"SM", {-0., std::nextafter(.125, 0.)}}};
     const auto p = temp.path / "new.json";
     const auto saved = save_mesh_fixture(m, p);
     require(bool(saved), saved ? "" : "F save: " + saved.error().reason);
@@ -439,39 +437,14 @@ void fixture_roundtrip() {
     require(pairs[0][1].size() == 2 && pairs[0][1].contains("polygons") &&
                 pairs[0][1].contains("raster"),
             "F CopperArea has both fields");
-    require(j.at("mesh").at("grid_report").contains("opening_area_m2"),
-            "F writer omitted nonempty opening_area_m2");
-    const auto& opening_pairs = j.at("mesh").at("grid_report").at("opening_area_m2");
-    require(opening_pairs.is_array() && opening_pairs.size() == 2 &&
-                opening_pairs[0][0].as<std::string>() == "SM" &&
-                opening_pairs[1][0].as<std::string>() == "sm",
-            "F sorted opening map pair encoding");
-    for (const auto& pair : opening_pairs.array_range())
-        require(pair[1].size() == 2 && pair[1].contains("polygons") && pair[1].contains("raster"),
-                "F opening CopperArea has both fields");
     auto loaded = load_mesh_fixture(p);
     require(bool(loaded), loaded ? "" : "F reload: " + loaded.error().reason);
     require(loaded.value().grid_report.copper_area_m2.size() == 2,
             "F report entries survive roundtrip");
     for (const auto& [name, a] : m.grid_report.copper_area_m2)
         bit_equal(a, report(loaded.value(), name));
-    require(loaded.value().grid_report.opening_area_m2.size() == 2,
-            "F opening report entries survive roundtrip");
-    for (const auto& [name, a] : m.grid_report.opening_area_m2)
-        bit_equal(a, loaded.value().grid_report.opening_area_m2.at(name));
     require(j.at("mesh_sha256").as<std::string>() == chipcae::preview::detail::digest(m).sha256,
             "F unchanged saved digest");
-    auto legacy = j;
-    legacy["mesh"]["grid_report"].erase("opening_area_m2");
-    write(p, legacy);
-    auto legacy_loaded = load_mesh_fixture(p);
-    require(bool(legacy_loaded), "F load fixture without optional opening_area_m2");
-    require(legacy_loaded.value().grid_report.opening_area_m2.empty(),
-            "F missing opening key defaults to empty map");
-    require(legacy_loaded.value().grid_report.copper_area_m2.size() == 2,
-            "F legacy copper entries survive load");
-    for (const auto& [name, a] : m.grid_report.copper_area_m2)
-        bit_equal(a, report(legacy_loaded.value(), name));
 }
 void fixture_legacy() {
     TempDirectory temp;
