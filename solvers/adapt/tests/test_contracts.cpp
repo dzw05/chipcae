@@ -141,6 +141,13 @@ void stop_contracts() {
     boundary.absolute_source_power = 0.0;
     boundary.max_dirichlet_rise = 5.0;
     close((*qoi_scales(near_zero, boundary).value)[0], 5.0, "Dirichlet zero-source scale");
+    const std::array<double, 3> inflated{200.0, 0.0, 0.0};
+    auto inflated_scales = qoi_scales(inflated, phys);
+    require(static_cast<bool>(inflated_scales), "inflated DeltaT still yields scales");
+    close((*inflated_scales.value)[0], 200.0, "temperature scale may follow computed QoI");
+    close((*inflated_scales.value)[1], 0.2, "warpage scale uses case thermal, not computed DeltaT");
+    close(
+        (*inflated_scales.value)[2], 1.2, "traction scale uses case thermal, not computed DeltaT");
 
     // Unequal effective ratios: h={1/2,1/3,1/5}, Q=1+h^2/8.
     const std::array<std::size_t, 3> n{8, 27, 125};

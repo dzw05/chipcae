@@ -11,7 +11,7 @@ using namespace fvm_test;
 // Acceptance doors fixed before measurements. The slack is part of the stated
 // minimum order, not a tolerance to be increased after observing a failure.
 constexpr double kAffineDoor = 1e-12;
-constexpr double kGeometryDoor = 1e-10;
+constexpr double kGeometryDoor = 1e-12;
 constexpr double kMomentDoor = 1e-12;
 constexpr double kTemperatureOrder = .8;
 constexpr double kFluxOrder = .7;
