@@ -1,4 +1,4 @@
-if(CHIPCAE_ENABLE_ECAD AND TARGET chipcae-import)
+if(CHIPCAE_ENABLE_ECAD AND TARGET chipcae-import AND CHIPCAE_ENABLE_JSONCONS)
     if(NOT TARGET chipcae_stack)
         message(FATAL_ERROR "Soldermask opening acceptance requires chipcae_stack; report the missing dependency to the module owner")
     endif()
