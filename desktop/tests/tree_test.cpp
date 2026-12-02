@@ -311,6 +311,79 @@ static void heatSourceAddedAcceptance() {
     requireHeatSourceRejected(tree, "die_layer", 1.0);
 }
 
+static void heatSourceMalformedLoadsAcceptance() {
+    struct LoadsCase {
+        const char* name;
+        const char* json;
+        bool accepted = false;
+    };
+    const LoadsCase cases[] = {
+        {"missing", nullptr},
+        {"null", "null"},
+        {"object", "{}"},
+        {"string", R"("")"},
+        {"number", "0"},
+        {"number element", "[1]"},
+        {"null element", "[null]"},
+        {"duplicate followed by non-object",
+         R"([{"type":"heat_source","target":"layer:die_layer","power":1.0},1])"},
+        {"empty array", "[]", true}};
+    const auto convection =
+        Json::parse(R"({"type":"convection","target":"face:zmax","h":2,"T_inf":300})");
+    int failures = 0;
+    for (const auto& item : cases) {
+        for (const bool directLoad : {false, true}) {
+            // addLoad's contract rejects missing/non-array loads; element checks belong to
+            // addHeatSource.
+            if (directLoad && item.json && Json::parse(item.json).is_array())
+                continue;
+            const auto* api = directLoad ? "addLoad" : "addHeatSource";
+            try {
+                CaseDocument doc;
+                loadHeatSourceFixture(doc);
+                CaseTreeModel tree(&doc);
+                tree.setThermalMode(true);
+                require(doc.validate().empty(), "malformed loads fixture starts valid and thermal");
+                auto injected = doc.toJson();
+                if (item.json)
+                    injected["loads"] = Json::parse(item.json);
+                else
+                    injected.erase("loads");
+                doc.applyJson(injected);
+                require(doc.toJson() == injected, "malformed loads injection is exact");
+                if (directLoad) {
+                    const auto before = doc.toJson();
+                    require(tree.addLoad(convection).isEmpty(),
+                            "rejected convection load returns empty identity");
+                    require(doc.toJson() == before,
+                            "rejected convection load leaves document unchanged");
+                } else if (item.accepted) {
+                    const auto identity = tree.addHeatSource("die_layer", 1.0);
+                    requireHeatSourceAdded(
+                        doc,
+                        identity,
+                        0,
+                        Json::parse(
+                            R"({"type":"heat_source","target":"layer:die_layer","power":1.0})"));
+                } else {
+                    requireHeatSourceRejected(tree, "die_layer", 1.0);
+                }
+                std::cout << "PASS D14o-1 " << api << " loads " << item.name << '\n';
+            } catch (const std::exception& error) {
+                ++failures;
+                std::cerr << "FAIL D14o-1 " << api << " loads " << item.name << ": " << error.what()
+                          << '\n';
+            } catch (...) {
+                ++failures;
+                std::cerr << "FAIL D14o-1 " << api << " loads " << item.name
+                          << ": unexpected exception\n";
+            }
+        }
+    }
+
+    require(failures == 0, "D14o-1 malformed loads acceptance failures");
+}
+
 static void heatSourceEdgeCasesAcceptance() {
     CaseDocument doc;
     loadHeatSourceFixture(doc);
@@ -517,6 +590,7 @@ static void heatSourceAcceptance() {
     const Test tests[] = {
         {"heat source rejected outside thermal mode", heatSourceOutsideThermalAcceptance},
         {"heat source added on layer", heatSourceAddedAcceptance},
+        {"heat source malformed loads", heatSourceMalformedLoadsAcceptance},
         {"heat source edge cases", heatSourceEdgeCasesAcceptance},
         {"heat source volumetric duplicate", heatSourceVolumetricDuplicateAcceptance},
         {"heat source missing layers", heatSourceMissingLayersAcceptance},
