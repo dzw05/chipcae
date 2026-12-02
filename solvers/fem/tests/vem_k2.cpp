@@ -1,3 +1,4 @@
+#include "vem_k2_solve.hpp"
 #include "vem_k2_wire.hpp"
 #include "vem_prism_k2.hpp"
 
@@ -674,6 +675,159 @@ void rate() {
     require(previous_u <= kMaximumFineDisplacementError && previous_s <= kMaximumFineStressError,
             "fine hole-edge absolute error gate");
 }
+
+// Dense eliminated solve of the condensed k=2 operator. Bottom-vertex
+// essentials kill rigid modes; free dofs must recover the exact quadratic
+// interpolant, and the true residual must pass the R5-shaped door. The
+// two-sided mixed patch is solved the same way against the manufactured
+// piecewise-quadratic field, not against a computed oracle.
+void solved_patch() {
+    for (auto cell :
+         {cube(),
+          PrismK2Input{{{0, 0}, {1, 0}, {0.2, 0.8}}, -0.1, 0.7, 9, 0.2},
+          PrismK2Input{{{0, 0}, {1, 0}, {1.3, 0.6}, {0.7, 1.1}, {0, 0.8}}, 0, 0.6, 3, 0.28},
+          PrismK2Input{{{2, 3}, {3, 3}, {3.2, 3.8}, {2.1, 4}}, 1, 1.4, 6, -0.1},
+          PrismK2Input{{{0, 0}, {2, 0}, {2, 1}, {1, 1}, {1, 2}, {0, 2}}, 0, 0.5, 5, 0.2},
+          PrismK2Input{{{0, 0}, {1, 0}, {0.2, 0.2}, {0, 1}}, 0, 0.5, 5, 0.2}}) {
+        auto element = take(prism_element_k2(cell));
+        auto load = take(prism_k2_body_load(element, [=](const K2Point&) {
+            const double mu = cell.young / (2 * (1 + cell.poisson));
+            const double lambda =
+                cell.young * cell.poisson / ((1 + cell.poisson) * (1 - 2 * cell.poisson));
+            const double force = -(2 * lambda + 4 * mu);
+            return K2Point{force, force, force};
+        }));
+        for (std::size_t f = 0; f < element.faces.size(); ++f) {
+            add_load(load, take(prism_k2_face_load(element, f, [&](const K2Point& p) {
+                         return traction(stress(quadratic_gradient(p), cell.young, cell.poisson),
+                                         element.faces[f].normal);
+                     })));
+        }
+        const auto exact = samples(element, quadratic);
+        const auto condensed = take(prism_k2_condense_load(element, load));
+        const auto boundary = std::span<const double>(exact).first(condensed.size());
+        std::vector<PrismK2Essential> essentials;
+        const std::size_t corners = cell.vertices.size();
+        for (std::size_t a = 0; a < corners; ++a) {
+            for (std::size_t d = 0; d < 3; ++d) {
+                essentials.push_back({3 * a + d, boundary[3 * a + d]});
+            }
+        }
+        const auto solved =
+            take(solve_prism_k2(element.condensed_stiffness, condensed, essentials));
+        require(solved.reason == 1, "k=2 solve reason");
+        require(solved.true_residual_norm <= kK2TrueResidualDoor * solved.rhs_norm,
+                "k=2 true residual door");
+        for (std::size_t i = 0; i < boundary.size(); ++i) {
+            near(solved.reduced[i], boundary[i], kPatchTolerance, "solved quadratic boundary");
+        }
+        const auto mean = take(prism_k2_recover_mean(element, solved.reduced, load));
+        for (std::size_t d = 0; d < 3; ++d) {
+            near(mean[d], exact[exact.size() - 3 + d], kPatchTolerance, "solved quadratic mean");
+        }
+        std::cout << "solved patch residual=" << solved.true_residual_norm
+                  << " rhs=" << solved.rhs_norm << '\n';
+    }
+    rejected(solve_prism_k2(K2Matrix{}, {}, {}));
+    const auto element = take(prism_element_k2(cube()));
+    const auto load = take(prism_k2_condense_load(element, samples(element, quadratic)));
+    rejected(solve_prism_k2(element.condensed_stiffness, load, {}));
+    std::vector<PrismK2Essential> all;
+    for (std::size_t i = 0; i < load.size(); ++i) {
+        all.push_back({i, 0});
+    }
+    rejected(solve_prism_k2(element.condensed_stiffness, load, all));
+    const std::array<PrismK2Essential, 2> duplicate{{{0, 0}, {0, 1}}};
+    rejected(solve_prism_k2(element.condensed_stiffness, load, duplicate));
+    auto nan_load = load;
+    nan_load[0] = std::numeric_limits<double>::quiet_NaN();
+    const std::array<PrismK2Essential, 3> bottom{{{0, 0}, {1, 0}, {2, 0}}};
+    rejected(solve_prism_k2(element.condensed_stiffness, nan_load, bottom));
+}
+
+void solved_traction() {
+    constexpr double kLeftYoung = 7, kLeftPoisson = 0.23, kLeftCurvature = 2;
+    constexpr double kRightYoung = 19, kRightPoisson = 0.31, kRightCurvature = -1;
+    PrismK2Input geometry{{{-1, 0}, {0, 0}, {0, 1}}, 0, 1, kLeftYoung, kLeftPoisson};
+    const auto modulus = [](double e, double nu) {
+        return e * (1 - nu) / ((1 + nu) * (1 - 2 * nu));
+    };
+    const K2Field left = [&](const K2Point& p) {
+        return K2Point{
+            (p[0] + kLeftCurvature * p[0] * p[0]) / modulus(kLeftYoung, kLeftPoisson), 0, 0};
+    };
+    const K2Field right = [&](const K2Point& p) {
+        return K2Point{
+            (p[0] + kRightCurvature * p[0] * p[0]) / modulus(kRightYoung, kRightPoisson), 0, 0};
+    };
+    auto element = take(prism_element_k2(geometry));
+    auto load = take(prism_k2_body_load(
+        element, [](const K2Point&) { return K2Point{-2 * kLeftCurvature, 0, 0}; }));
+    for (std::size_t f = 0; f < element.faces.size(); ++f) {
+        if (f == 3) {
+            continue;
+        }
+        add_load(load, take(prism_k2_face_load(element, f, [&](const K2Point& p) {
+                     Gradient g{};
+                     g[0][0] = (1 + 2 * kLeftCurvature * p[0]) / modulus(kLeftYoung, kLeftPoisson);
+                     return traction(stress(g, kLeftYoung, kLeftPoisson), element.faces[f].normal);
+                 })));
+    }
+    PrismK2WireCell prism{geometry, load};
+    const auto hex = manufactured_hex(kRightYoung, kRightPoisson, kRightCurvature);
+    const std::array<SharedQ2K2Face, 1> shared{{{0, 3, 0}}};
+    const auto assembly = take(assemble_prism_k2_patch(std::span(&prism, 1), hex, shared));
+    // Exact independent values use samples() for VEM means (not point
+    // evaluation at representative coordinates) and nodal Q2 values on Hex27.
+    std::vector<double> full(3 * assembly.scalar_trace.rows);
+    for (std::size_t a = 0; a < hex.nodes.size(); ++a) {
+        full[3 * a] = right(hex.nodes[a])[0];
+    }
+    const auto local = samples(element, left);
+    for (std::size_t a = 0; a < element.boundary_dofs; ++a) {
+        for (std::size_t d = 0; d < 3; ++d) {
+            full[3 * assembly.cell_boundary_nodes[0][a] + d] = local[3 * a + d];
+        }
+    }
+    std::vector<char> bottom(assembly.scalar_trace.rows, 0);
+    for (std::size_t a = 0; a < hex.nodes.size(); ++a) {
+        if (std::abs(hex.nodes[a][2]) <= 1e-14) {
+            bottom[a] = 1;
+        }
+    }
+    const auto corners = geometry.vertices.size();
+    for (std::size_t a = 0; a < corners; ++a) {
+        bottom[assembly.cell_boundary_nodes[0][a]] = 1;
+        bottom[assembly.cell_boundary_nodes[0][2 * corners + a]] = 1;
+    }
+    bottom[assembly.cell_boundary_nodes[0][element.faces[0].dofs.back()]] = 1;
+    std::vector<double> exact;
+    std::vector<PrismK2Essential> essentials;
+    for (std::size_t i = 0; i < assembly.independent_nodes.size(); ++i) {
+        const auto node = assembly.independent_nodes[i];
+        exact.insert(exact.end(), full.begin() + 3 * node, full.begin() + 3 * node + 3);
+        if (bottom[node]) {
+            for (std::size_t d = 0; d < 3; ++d) {
+                essentials.push_back({3 * i + d, full[3 * node + d]});
+            }
+        }
+    }
+    const auto solved = take(solve_prism_k2(assembly, essentials));
+    require(solved.reason == 1, "mixed k=2 solve reason");
+    require(solved.true_residual_norm <= kK2TrueResidualDoor * solved.rhs_norm,
+            "mixed k=2 true residual door");
+    for (std::size_t i = 0; i < exact.size(); ++i) {
+        near(solved.reduced[i], exact[i], kPatchTolerance, "solved piecewise-quadratic trace");
+    }
+    std::cout << "solved traction residual=" << solved.true_residual_norm
+              << " rhs=" << solved.rhs_norm << '\n';
+}
+
+void solve_cases() {
+    solved_patch();
+    solved_traction();
+}
+
 void errors() {
     const PrismK2Element missing_element;
     const std::array<double, 3> zero_mean_load{};
@@ -741,6 +895,8 @@ int main(int argc, char** argv) {
             two_sided();
         } else if (mode == "hole_rate") {
             rate();
+        } else if (mode == "solve") {
+            solve_cases();
         } else if (mode == "errors") {
             errors();
         } else {

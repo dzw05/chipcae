@@ -4,7 +4,7 @@ add_library(chipcae_fem
 add_library(chipcae::fem ALIAS chipcae_fem)
 
 # Module-private k=2 assembly is independent of a particular linear solver.
-target_sources(chipcae_fem PRIVATE src/vem_prism_k2.cpp src/vem_k2_wire.cpp)
+target_sources(chipcae_fem PRIVATE src/vem_prism_k2.cpp src/vem_k2_wire.cpp src/vem_k2_solve.cpp)
 target_include_directories(chipcae_fem PRIVATE ${PROJECT_SOURCE_DIR}/schema/include)
 
 if(CHIPCAE_BUILD_TESTS)
@@ -13,7 +13,7 @@ if(CHIPCAE_BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/schema/include)
     target_link_libraries(chipcae_test_vem_k2 PRIVATE chipcae::fem)
     chipcae_set_warnings(chipcae_test_vem_k2)
-    foreach(_mode patch trace traction hole_rate errors)
+    foreach(_mode patch trace traction hole_rate solve errors)
         add_test(NAME solve_vem_k2_${_mode} COMMAND chipcae_test_vem_k2 ${_mode})
         set_tests_properties(solve_vem_k2_${_mode} PROPERTIES
             TIMEOUT 120 LABELS "vem;k2;numerical;tierA")
