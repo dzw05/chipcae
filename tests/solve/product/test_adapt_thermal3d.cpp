@@ -189,6 +189,7 @@ struct CellField {
 struct Solve {
     std::vector<CellField> cells;
     double balance{};
+    double face_jump{}; // production face_jump_max, reported (see contract)
 };
 Solve solve_heat(const Mesh& mesh, const std::vector<double>& q_vol_ijk) {
     auto arrays = boxes({mesh.axis[0], mesh.axis[1], mesh.axis[2]});
@@ -231,6 +232,7 @@ Solve solve_heat(const Mesh& mesh, const std::vector<double>& q_vol_ijk) {
             "production face fluxes are locally conservative");
     Solve out;
     out.balance = thermal.cell_balance_max;
+    out.face_jump = thermal.face_jump_max;
     out.cells.resize(mesh.cells());
     for (std::size_t cv = 0; cv < ijk.size(); ++cv) {
         auto& c = out.cells[ijk[cv]];
@@ -833,6 +835,8 @@ void run(std::uint64_t& peak) {
                   << " I_eq=" << eq.value->eta / error << " I_dwr=" << dwr.value->eta / error
                   << " gci=" << gci_value << " p_obs=" << p_obs << " eta_primal=" << eta_primal
                   << " eta_dual=" << eta_dual << " balance=" << primal.balance
+                  << " face_jump=" << primal.face_jump << " dual_face_jump=" << dual.face_jump
+                  << " alg_term=" << std::sqrt(alg2) / (kPi * std::sqrt(3.0))
                   << " rss_MiB=" << *rss.value << " stop=" << door << " reason=" << reason
                   << std::endl;
         if (door) {
