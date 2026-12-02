@@ -185,7 +185,7 @@ QString CaseTreeModel::freshId() const {
 }
 QString CaseTreeModel::addLoad(Json load) {
     auto copy = document_->toJson();
-    if (!copy.contains("physics") || !copy.contains("loads"))
+    if (!copy.contains("physics") || !copy.contains("loads") || !copy.at("loads").is_array())
         return {};
     if (!load.is_object() || !load.contains("type") || !load.at("type").is_string())
         return {};
@@ -226,12 +226,16 @@ QString CaseTreeModel::addHeatSource(const QString& layerName, double power) {
         }
     if (!found)
         return {};
+    if (!data.contains("loads") || !data.at("loads").is_array())
+        return {};
+    for (const auto& load : data.at("loads").array_range())
+        if (!load.is_object())
+            return {};
     const auto target = "layer:" + name;
-    if (data.contains("loads") && data.at("loads").is_array())
-        for (const auto& load : data.at("loads").array_range())
-            if (load.is_object() && load.contains("type") && load.at("type") == "heat_source" &&
-                load.contains("target") && load.at("target") == target)
-                return {};
+    for (const auto& load : data.at("loads").array_range())
+        if (load.contains("type") && load.at("type") == "heat_source" && load.contains("target") &&
+            load.at("target") == target)
+            return {};
     Json load = Json::object();
     load["type"] = "heat_source";
     load["target"] = target;
