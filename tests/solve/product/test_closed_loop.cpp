@@ -49,6 +49,28 @@ constexpr double traction_integral() {
 struct Trace {
     std::vector<double> x, u;
 };
+double heat_slope(double x) {
+    return 1 - 6 * x * x + 4 * x * x * x;
+}
+double top_slope(double x, double quadratic) {
+    const auto s = x - .5;
+    return 4 * s * s * s + 2 * quadratic * s + kAlpha * heat_slope(x);
+}
+// Independent analytic energy-norm (flux L2) error of the trace's constant
+// discrete flux, for the [1,3] energy-effectivity evidence (Zhiwei
+// 2026-12-02 11:10). Five-point Gauss is exact for these integrands.
+double energy_error(const Trace& t, bool mechanical, double quadratic) {
+    double e2 = 0;
+    for (std::size_t c = 0; c + 1 < t.x.size(); ++c) {
+        const auto h = t.x[c + 1] - t.x[c], slope = (t.u[c + 1] - t.u[c]) / h;
+        for (std::size_t q = 0; q < kX.size(); ++q) {
+            const auto x = t.x[c] + h * kX[q];
+            const auto d = (mechanical ? top_slope(x, quadratic) : heat_slope(x)) - slope;
+            e2 += h * kW[q] * d * d;
+        }
+    }
+    return std::sqrt(e2);
+}
 double at(const Trace& t, double x) {
     auto j = std::upper_bound(t.x.begin(), t.x.end(), x);
     const auto i = j == t.x.begin()
@@ -178,7 +200,8 @@ void run(pf::Kind kind, double quadratic, bool require_convergence) {
     ad::StopInput stop;
     stop.characteristic = {2, 1, 1, 1, 0, kYoung, 1};
     stop.tol_rel = {kHeatDoor, kWarpageDoor, kTractionDoor};
-    stop.effectivity_policy = {kEqLower, kEqUpper, kDwrLower, kDwrUpper, kTrendRoundoff};
+    stop.effectivity_policy = {
+        kEqLower, kEqUpper, kDwrLower, kDwrUpper, kTrendRoundoff, std::nullopt, std::nullopt};
     stop.gci_policy.fill({kEffectiveOrder, kOrderNeighborhood, kRootTolerance, kMaximumOrder});
     for (auto& e : stop.effectivity)
         e.origin = ad::ReferenceOrigin::Manufactured;
@@ -481,6 +504,14 @@ void run(pf::Kind kind, double quadratic, bool require_convergence) {
                                        traction_weights,
                                        traction_remainder);
         const std::array<Estimate, 3> goals{temp, warp, traction};
+        // Temperature and traction (sigma = -E alpha T) are driven by the heat
+        // trace; warpage by the mechanical trace.
+        const auto heat_energy = energy_error(temperature, false, quadratic);
+        const std::array<std::array<double, 2>, 3> energy{
+            std::array<double, 2>{heat_energy, flux.value->energy_bound},
+            std::array<double, 2>{energy_error(mechanical, true, quadratic),
+                                  stress.value->energy_bound},
+            std::array<double, 2>{heat_energy, flux.value->energy_bound}};
         ad::LevelRecord record;
         record.peak_rss_mib = ad::process_peak_rss_mib().value;
         std::cout << "order=" << static_cast<int>(kind) << " level=" << level
@@ -493,11 +524,13 @@ void run(pf::Kind kind, double quadratic, bool require_convergence) {
             record.counts[q] = q == 0 ? grid.cv_volume.size() : u.free_dofs;
             stop.equilibrated_eta[q] = goals[q].eq;
             stop.dwr_eta[q] = goals[q].dwr;
-            stop.effectivity[q].levels.push_back({goals[q].error, goals[q].eq, goals[q].dwr});
+            stop.effectivity[q].levels.push_back(
+                {goals[q].error, goals[q].eq, goals[q].dwr, energy[q][0], energy[q][1]});
             std::cout << " order=" << static_cast<int>(kind) << " level=" << level << " goal=" << q
                       << " error=" << goals[q].error << " eta_eq=" << goals[q].eq
                       << " eta_dwr=" << goals[q].dwr << " Ieq=" << goals[q].eq / goals[q].error
-                      << " Idwr=" << goals[q].dwr / goals[q].error << '\n';
+                      << " Idwr=" << goals[q].dwr / goals[q].error
+                      << " IE=" << energy[q][1] / energy[q][0] << '\n';
         }
         nonunit |= std::abs(traction.eq / traction.error - 1) > kNonunitEffectivityWitness;
         const auto scales = ad::qoi_scales(record.qoi, stop.characteristic);
@@ -540,16 +573,27 @@ void run(pf::Kind kind, double quadratic, bool require_convergence) {
     if (require_convergence)
         require(report.converged, "all dimensionless estimator/effectivity/GCI doors must pass");
     else {
-        // An independent formal GCI sign check. The nonconvex manufactured
-        // stress case is retained: a transient oscillation must never be
-        // hidden by dropping early levels from the product history.
-        bool oscillating = false;
-        for (std::size_t q = 0; q < 3; ++q)
-            for (std::size_t i = 2; i < stop.history.size(); ++i)
-                oscillating |= (stop.history[i].qoi[q] - stop.history[i - 1].qoi[q]) *
-                                   (stop.history[i - 1].qoi[q] - stop.history[i - 2].qoi[q]) <
-                               0;
-        require(!oscillating || !report.converged, "oscillating manufactured QoI must fail closed");
+        // An independent formal GCI sign check on the stop window: the finest
+        // three levels (Zhiwei 2026-12-02 11:10). An oscillation inside the
+        // window may stop only when the Stern, Wilson, Coleman & Paterson
+        // (2001) uncertainty U/|Q| = (max-min)/(2|Q_fine|) is below the QoI
+        // tolerance (Zhiwei 2026-12-02 11:38); otherwise it must fail closed.
+        const std::size_t n = stop.history.size();
+        if (n >= ad::kStopWindowLevels)
+            for (std::size_t q = 0; q < 3; ++q) {
+                const double a = stop.history[n - 3].qoi[q], b = stop.history[n - 2].qoi[q],
+                             c = stop.history[n - 1].qoi[q];
+                if ((c - b) * (b - a) >= 0)
+                    continue;
+                const double u = (std::max({a, b, c}) - std::min({a, b, c})) / 2;
+                const double stern =
+                    std::abs(c) > 0 ? u / std::abs(c) : std::numeric_limits<double>::infinity();
+                std::cout << "oscillatory goal=" << q << " U/|Q|=" << stern << '\n';
+                require(!report.converged || (stop.tol_rel[q] && stern <= *stop.tol_rel[q] &&
+                                              std::abs(report.doors[q].gci_value - stern) <=
+                                                  1e-12 * std::max(1.0, stern)),
+                        "oscillating manufactured QoI stops only with Stern U/|Q| below tol");
+            }
     }
     if (require_convergence) {
         stop.tol_rel[0].reset();

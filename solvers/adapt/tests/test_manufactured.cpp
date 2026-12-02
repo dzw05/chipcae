@@ -28,6 +28,28 @@ double heat(double x) {
 double displacement(double x) {
     return (x - 1.0 / 3.0) * (x - 1.0 / 3.0) * (x - 2.0 / 3.0) * (x - 2.0 / 3.0);
 }
+double heat_slope(double x) {
+    return -2.0 * (x - kExtremum);
+}
+double displacement_slope(double x) {
+    const double a = x - 1.0 / 3.0, b = x - 2.0 / 3.0;
+    return 2.0 * a * b * (a + b);
+}
+// Independent analytic energy-norm (flux L2) error of the discrete constant
+// flux per cell; 4-point Gauss is exact for these polynomial integrands.
+double energy_error(const EquilibrationSystem& s, bool elastic) {
+    const std::size_t width = elastic ? 4 : 2, n = s.discrete.size() / width;
+    const double h = 1.0 / static_cast<double>(n), sign = elastic ? 1.0 : -1.0;
+    double e2 = 0.0;
+    for (std::size_t c = 0; c < n; ++c)
+        for (std::size_t q = 0; q < kGaussX.size(); ++q) {
+            const double x = (static_cast<double>(c) + kGaussX[q]) * h;
+            const double d =
+                sign * (elastic ? displacement_slope(x) : heat_slope(x)) - s.discrete[c * width];
+            e2 += h * kGaussW[q] * d * d;
+        }
+    return std::sqrt(e2);
+}
 double body(bool elastic, double x) {
     return elastic ? -(12.0 * x * x - 12.0 * x + 26.0 / 9.0) : 2.0;
 }
@@ -250,6 +272,10 @@ int main() {
             LevelRecord record;
             record.peak_rss_mib = process_peak_rss_mib().value;
             require(record.peak_rss_mib.has_value(), "must measure peak RSS");
+            const std::array<std::array<double, 2>, 3> energy{
+                std::array<double, 2>{energy_error(thermal, false), flux.value->energy_bound},
+                std::array<double, 2>{energy_error(mechanical, true), stress.value->energy_bound},
+                std::array<double, 2>{energy_error(mechanical, true), stress.value->energy_bound}};
             for (std::size_t i = 0; i < goals.size(); ++i) {
                 record.qoi[i] = goals[i].q;
                 // Heat counts all background volumes. Elasticity counts the
@@ -258,7 +284,8 @@ int main() {
                 require(record.counts[i] < kUnknownBudget, "modest MMS unknown count");
                 input.equilibrated_eta[i] = goals[i].eq;
                 input.dwr_eta[i] = goals[i].dual;
-                input.effectivity[i].levels.push_back({goals[i].error, goals[i].eq, goals[i].dual});
+                input.effectivity[i].levels.push_back(
+                    {goals[i].error, goals[i].eq, goals[i].dual, energy[i][0], energy[i][1]});
             }
             input.history.push_back(record);
             report = check_stop(input);

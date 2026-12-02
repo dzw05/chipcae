@@ -33,7 +33,7 @@ inline chipcae::adapt::GciPolicy gci_policy() {
     return {kTheoreticalOrder, kOrderNeighborhood, kRootTolerance, kMaximumOrder};
 }
 inline chipcae::adapt::EffectivityPolicy effectivity_policy() {
-    return {kEqLower, kEqUpper, kDwrLower, kDwrUpper, kTrendRoundoff};
+    return {kEqLower, kEqUpper, kDwrLower, kDwrUpper, kTrendRoundoff, std::nullopt, std::nullopt};
 }
 inline chipcae::adapt::CharacteristicInput characteristic() {
     return {1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0};
