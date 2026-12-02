@@ -165,13 +165,17 @@ std::string read_text(const fs::path& file) {
     require(bool(stream), "missing PETSc export: " + file.filename().string());
     return {std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
 }
-void load_matrix(const fs::path& path, int count, Matrix& matrix) {
+void load_matrix(
+    const fs::path& path, int count, PetscInt local_n, PetscInt global_n, Matrix& matrix) {
     Viewer viewer;
     check(PetscViewerBinaryOpen(
               PETSC_COMM_WORLD, path.string().c_str(), FILE_MODE_READ, &viewer.value),
           "open matrix export");
     check(MatCreate(PETSC_COMM_WORLD, &matrix.value), "MatCreate");
-    check(MatSetType(matrix.value, MATAIJ), "MatSetType");
+    // Preserve production's row AND column ownership. A balanced reload changes
+    // the diagonal/off-diagonal MatMult summation order near the double floor.
+    check(MatSetSizes(matrix.value, local_n, local_n, global_n, global_n), "reload matrix sizes");
+    check(MatSetType(matrix.value, MATMPIAIJ), "MatSetType");
     for (int i = 0; i < count; ++i)
         check(MatLoad(matrix.value, viewer.value), "MatLoad");
 }
@@ -325,8 +329,16 @@ void package_floor_plateau(bool distributed) {
     MPI_Bcast(counts.data(), 3, MPI_INT, 0, PETSC_COMM_WORLD);
     require(counts[1] == static_cast<int>(history.iterations.size()) && counts[2] == counts[1],
             "each outer solve must export one RHS and solution record");
+    // Every face is an unknown in this all-Robin/Neumann fixture. Public grid
+    // ownership determines the original contiguous PETSc partition independently.
+    require(g.faces.size() <= static_cast<std::size_t>(std::numeric_limits<PetscInt>::max()),
+            "package face count exceeds PetscInt");
+    const auto global_n = static_cast<PetscInt>(g.faces.size());
+    PetscInt local_n = 0;
+    for (const auto& face : g.faces)
+        local_n += g.cv_rank[face.lo] == rank() ? 1 : 0;
     Matrix A;
-    load_matrix(files.directory / "A", counts[0], A);
+    load_matrix(files.directory / "A", counts[0], local_n, global_n, A);
     Viewer rhs_view, solution_view;
     check(PetscViewerBinaryOpen(PETSC_COMM_WORLD,
                                 (files.directory / "b").string().c_str(),
@@ -342,6 +354,7 @@ void package_floor_plateau(bool distributed) {
     for (auto* vector : {&rhs, &solution}) {
         check(VecCreate(PETSC_COMM_WORLD, &vector->value), "create reload vector");
         check(VecSetType(vector->value, VECMPI), "reload vector type");
+        check(VecSetSizes(vector->value, local_n, global_n), "reload vector sizes");
     }
     int K = -1, restarts = 0, corrections = 0;
     bool ordinary_after_stagnation = false;
