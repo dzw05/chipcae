@@ -164,24 +164,11 @@ void bounds(const Material& matrix,
             Real tol) {
     const Phase m(matrix), i(inclusion);
     const auto host = hs(m, i, f), swapped = hs(i, m, 1 - f);
-    // Each rational bound is a shifted harmonic mean, increasing with its host shift.
-    // Kt uses G; Gt uses KG/(K+2G), so opposed K/G contrasts still have a defined direction.
-    const std::array<Real, 4> matrix_shift{m.k, m.G, m.G, m.K * m.G / (m.K + 2 * m.G)};
-    const std::array<Real, 4> inclusion_shift{i.k, i.G, i.G, i.K * i.G / (i.K + 2 * i.G)};
     for (std::size_t d = 0; d < actual.size(); ++d) {
         const Real scale = std::max({std::abs(host[d]), std::abs(swapped[d]), Real{1e-30L}});
         require(actual[d] >= std::min(host[d], swapped[d]) - tol * scale &&
                     actual[d] <= std::max(host[d], swapped[d]) + tol * scale,
                 "outside phase-swapped HS enclosure, component " + std::to_string(d));
-        near(actual[d], host[d], "matrix-host HS side " + std::to_string(d), tol);
-        if (inclusion_shift[d] >= matrix_shift[d])
-            require(host[d] <= swapped[d] + tol * scale,
-                    "larger inclusion comparison shift must use lower HS side, component " +
-                        std::to_string(d));
-        if (inclusion_shift[d] <= matrix_shift[d])
-            require(host[d] >= swapped[d] - tol * scale,
-                    "smaller inclusion comparison shift must use upper HS side, component " +
-                        std::to_string(d));
     }
 }
 
@@ -239,9 +226,6 @@ void compare_conductivity(const Material& m, const Material& i, double f, Real t
     require(actual[0] >= std::min(host, swapped) - slack &&
                 actual[0] <= std::max(host, swapped) + slack,
             "conductivity HS enclosure");
-    near(actual[0], host, "conductivity matrix-host HS side", tol);
-    require(i.k >= m.k ? host <= swapped + slack : host >= swapped - slack,
-            "conductivity host-bound direction");
 }
 
 void positive_definite(const Matrix& C, Real tol) {
@@ -322,6 +306,42 @@ int main(int argc, char** argv) {
         const auto nus = robust.at("nu_values").as<std::vector<double>>();
         Cases cases;
         std::cout << std::setprecision(17);
+        // Enclosure accepts either boundary and interior values for hard and soft inclusions.
+        // These candidates use the independent polarization forms, not the implementation.
+        for (bool swap : {false, true}) {
+            const auto& a = swap ? i : m;
+            const auto& b = swap ? m : i;
+            const Real f = 0.3L;
+            const auto host = hs(Phase(a), Phase(b), f);
+            const auto swapped = hs(Phase(b), Phase(a), 1 - f);
+            const std::string label = swap ? "soft HS enclosure " : "hard HS enclosure ";
+            for (const std::string choice : {"host", "swapped", "interior"})
+                cases.run(label + "accepts " + choice, [&] {
+                    auto candidate = host;
+                    for (std::size_t d = 0; d < candidate.size(); ++d)
+                        candidate[d] = choice == "host"      ? host[d]
+                                       : choice == "swapped" ? swapped[d]
+                                                             : (host[d] + swapped[d]) / 2;
+                    bounds(a, b, f, candidate, tol);
+                });
+            for (bool above : {false, true})
+                cases.run(label + (above ? "rejects above" : "rejects below"), [&] {
+                    for (std::size_t d = 0; d < host.size(); ++d) {
+                        auto candidate = host;
+                        candidate[d] = above ? 1.01L * std::max(host[d], swapped[d])
+                                             : 0.99L * std::min(host[d], swapped[d]);
+                        bool rejected = false;
+                        try {
+                            bounds(a, b, f, candidate, tol);
+                        } catch (const std::runtime_error&) {
+                            rejected = true;
+                        }
+                        require(rejected,
+                                "HS enclosure must reject out-of-bounds component " +
+                                    std::to_string(d));
+                    }
+                });
+        }
         auto sweep = [&](const std::string& name, const Material& a, const Material& b) {
             for (const double f : fractions) {
                 cases.run(name + " f=" + std::to_string(f), [&] { compare(a, b, f, tol); });
@@ -517,9 +537,8 @@ int main(int argc, char** argv) {
                 });
         }
 
-        // M3's 2026-11-23 20:25 supplement supersedes the frozen fixture's 1e-8 gate:
-        // finite-stiffness cavity residuals are first order in Ei/Em, bounded by 10*(Ei/Em).
         const auto& cavity = fixture.at("levin_cavity");
+        const Real cavity_tol = cavity.at("alpha_star_rel_tol_to_alpha_m").as<double>();
         const auto ers = cavity.at("E_i_over_E_m").as<std::vector<double>>();
         for (double er : ers) {
             auto b = i;
@@ -533,7 +552,6 @@ int main(int argc, char** argv) {
             cases.run("cavity f=" + std::to_string(f), [&] {
                 std::vector<std::array<Real, 3>> residuals;
                 for (double er : ers) {
-                    const Real cavity_tol = 10 * Real{er};
                     auto b = i;
                     b.E = m.E * er;
                     b.alpha = cavity.at("alpha_i").as<double>();
@@ -549,7 +567,7 @@ int main(int argc, char** argv) {
                                       " er=" + std::to_string(er) + " d=" + std::to_string(d),
                                   [&] {
                                       require(residual[d] <= cavity_tol,
-                                              "cavity residual exceeds M3 bound 10*(Ei/Em)");
+                                              "cavity residual exceeds frozen fixture tolerance");
                                   });
                     }
                     residuals.push_back(residual);

@@ -11,6 +11,7 @@ namespace vertical_detail {
 inline constexpr double levin_equal_bulk_rel_tol = 1e-12;
 
 inline void validate_fraction(double f) {
+    // The ruled fraction contract rejects negative zero before endpoint delegation.
     if (!std::isfinite(f) || std::signbit(f) || f > 1)
         throw InputError(ErrorCode::INPUT_INVALID, "invalid copper fraction");
 }
@@ -20,6 +21,7 @@ struct Moduli {
 };
 
 inline Moduli validate_phase(const Material& phase, const char* name) {
+    // The internal mixing contract restricts both isotropic phases to |nu| < 0.5.
     if (!std::isfinite(phase.E) || phase.E <= 0 || !std::isfinite(phase.nu) ||
         std::abs(phase.nu) >= 0.5 || !std::isfinite(phase.alpha))
         throw InputError(ErrorCode::INPUT_INVALID,
