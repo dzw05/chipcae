@@ -17,8 +17,8 @@ struct GridOptions {
     Local levels = 0; // 0 selects automatically; otherwise L = levels - 1.
     // Deprecated compatibility field; par's compile-time choice controls partitioning.
     bool use_metis = false;
-    // TDD compile stub: intentionally not wired into validation or selection yet.
-    std::size_t coarse_eq_cap = 50000;
+    std::size_t coarse_eq_cap =
+        50000; // 自动选层时粗层方程数上限，传给 select_levels 的 n_cap；levels != 0 时不起作用
 };
 namespace detail {
 Expected<Real> column_partition_imbalance(const std::vector<std::vector<Local>>& column_ranks,
