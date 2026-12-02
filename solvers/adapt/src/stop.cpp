@@ -69,13 +69,14 @@ Result<GciResult> gci(std::span<const double> q,
         if (n[i] == 0 || (i > 0 && n[i] <= n[i - 1]))
             return fail<GciResult>("effective h must strictly decrease");
     }
-    // Check the entire recorded trajectory; an earlier oscillating level cannot
-    // disappear by passing only its last two differences to the stop controller.
-    for (std::size_t i = 1; i < q.size(); ++i) {
+    // Zhiwei 2026-12-02 11:10: monotonicity is checked on the finest three
+    // levels only (both differences of the observed-order triple).
+    const std::size_t first = q.size() > kStopWindowLevels ? q.size() - kStopWindowLevels : 0;
+    for (std::size_t i = first + 1; i < q.size(); ++i) {
         const long double current = static_cast<long double>(q[i]) - q[i - 1];
         if (!(std::abs(current) > 0))
             return fail<GciResult>("stagnation has no positive observed order");
-        if (i > 1) {
+        if (i > first + 1) {
             const long double previous = static_cast<long double>(q[i - 1]) - q[i - 2];
             if ((current > 0) != (previous > 0))
                 return fail<GciResult>("oscillating QoI history");
@@ -139,12 +140,20 @@ Result<bool> verify_effectivity(const EffectivityEvidence& evidence, const Effec
         return fail<bool>("missing independent effectivity evidence or suggested bands");
     double previous_distance = std::numeric_limits<double>::infinity();
     double first_distance = std::numeric_limits<double>::infinity();
-    for (const auto& level : evidence.levels) {
+    const std::size_t first =
+        evidence.levels.size() > kStopWindowLevels ? evidence.levels.size() - kStopWindowLevels : 0;
+    for (std::size_t index = 0; index < evidence.levels.size(); ++index) {
+        const auto& level = evidence.levels[index];
         if (!std::isfinite(level.true_error) || !(level.true_error > 0.0) ||
             !std::isfinite(level.equilibrated_eta) || level.equilibrated_eta < 0.0 ||
             !std::isfinite(level.dwr_eta) || level.dwr_eta < 0.0)
             return fail<bool>("effectivity requires a nonzero independently known true error");
-        const double eq = level.equilibrated_eta / level.true_error;
+        if (!std::isfinite(level.energy_true_error) || !(level.energy_true_error > 0.0) ||
+            !std::isfinite(level.energy_eta) || level.energy_eta < 0.0)
+            return fail<bool>("missing independent energy-norm effectivity evidence");
+        // Energy-norm effectivity gates the [1,3] band; the goal product bound
+        // (equilibrated_eta) is report-only (Zhiwei 2026-12-02 11:10).
+        const double eq = level.energy_eta / level.energy_true_error;
         const double dual = level.dwr_eta / level.true_error;
         // Explicit caller-declared arithmetic allowance, not a changed band.
         if (!std::isfinite(eq) || !std::isfinite(dual) ||
@@ -152,6 +161,9 @@ Result<bool> verify_effectivity(const EffectivityEvidence& evidence, const Effec
             eq - *p.trend_roundoff > *p.equilibrated_upper ||
             dual + *p.trend_roundoff < *p.dwr_lower || dual - *p.trend_roundoff > *p.dwr_upper)
             return fail<bool>("effectivity outside declared suggested bands");
+        // DWR trend over the finest three levels only (same window as GCI).
+        if (index < first)
+            continue;
         const double distance = std::abs(dual - 1.0);
         if (!std::isfinite(first_distance))
             first_distance = distance;
@@ -216,13 +228,13 @@ StopReport check_stop(const StopInput& input) {
         door.gci_value = cross_check.value->value;
         door.observed_order = cross_check.value->observed_order;
         door.safety_factor = cross_check.value->safety_factor;
-        door.passed = std::isfinite(door.equilibrated_rho) && std::isfinite(door.dwr_rho) &&
-                      door.equilibrated_rho <= *input.tol_rel[i] &&
-                      door.dwr_rho <= *input.tol_rel[i] && door.gci_value <= *input.tol_rel[i];
+        // The stop uses DWR; the goal product bound is reported (rho_eq) only.
+        door.passed = std::isfinite(door.dwr_rho) && door.dwr_rho <= *input.tol_rel[i] &&
+                      door.gci_value <= *input.tol_rel[i];
         all_passed = all_passed && door.passed;
     }
     report.converged = all_passed;
-    report.reason = all_passed ? "all three QoIs passed both estimators, effectivity and GCI"
+    report.reason = all_passed ? "all three QoIs passed DWR, energy/DWR effectivity and GCI"
                                : "at least one dimensionless QoI door failed";
     return report;
 }

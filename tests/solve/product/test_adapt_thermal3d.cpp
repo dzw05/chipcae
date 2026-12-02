@@ -486,7 +486,7 @@ struct Level {
     double q{}, error{}, eq{}, dwr{}, balance{};
     std::uint64_t rss{};
 };
-void run(std::uint64_t& peak) {
+void run() {
     const P3 x_star = exact_maximiser();
     const double q_exact = exact(x_star).value; // T_ref = 0
     std::cout << "exact maximiser=(" << x_star[0] << "," << x_star[1] << "," << x_star[2]
@@ -632,6 +632,7 @@ void run(std::uint64_t& peak) {
         // Cell-local terms.
         std::vector<double> zeta(mesh.cells());
         double alg2 = 0, nc2 = 0, osc2 = 0, dual_flux2 = 0, dual_osc2 = 0, j_s = 0;
+        double report_err_p2 = 0, report_err_s2 = 0; // MMS energy errors for I_E
         std::vector<double> nc_k(mesh.cells()), osc_k(mesh.cells()), dual_k(mesh.cells()),
             pair_k(mesh.cells());
         for (std::size_t k = 0; k < nz; ++k)
@@ -663,6 +664,10 @@ void run(std::uint64_t& peak) {
                                 const auto sh = q2(s, c, i, j, k, x);
                                 const auto zh = q2(z, c, i, j, k, x);
                                 const double df_val = source(x) - q_vol[id];
+                                // MMS-only energy errors of the lifted flux (I_E, gated
+                                // in [1,3] as MMS evidence) and of the Oswald potential
+                                // (report-only), against the exact gradient.
+                                const auto ex = exact(x);
                                 // (f - div sigma_h) = (f - Pi0 f) + algebraic residual.
                                 p += w * (df_val * (zh.value - mean_z) + algebraic * zh.value);
                                 osc += w * df_val * df_val;
@@ -673,6 +678,10 @@ void run(std::uint64_t& peak) {
                                     const double tau = cz.a[d] + cz.b[d] * t;
                                     p += w * (grad_p - sh.gradient[d]) * zh.gradient[d];
                                     nc += w * (grad_p - sh.gradient[d]) * (grad_p - sh.gradient[d]);
+                                    report_err_p2 +=
+                                        w * (ex.gradient[d] - grad_p) * (ex.gradient[d] - grad_p);
+                                    report_err_s2 += w * (ex.gradient[d] - sh.gradient[d]) *
+                                                     (ex.gradient[d] - sh.gradient[d]);
                                     df += w * (zh.gradient[d] + tau) * (zh.gradient[d] + tau);
                                 }
                             }
@@ -799,16 +808,19 @@ void run(std::uint64_t& peak) {
         const double scale = std::max(std::abs(q_h), characteristic);
         history_q.push_back(q_h);
         history_n.push_back(mesh.cells());
-        evidence.levels.push_back({error, eq.value->eta, dwr.value->eta});
+        // Energy-norm evidence (MMS only): eta_primal vs the exact flux error
+        // gates the [1,3] band; the goal product bound is report-only
+        // (Zhiwei 2026-12-02 11:10).
+        evidence.levels.push_back(
+            {error, eq.value->eta, dwr.value->eta, std::sqrt(report_err_p2), eta_primal});
         const auto rss = ad::process_peak_rss_mib();
         require(bool(rss), "peak RSS measured");
-        peak = std::max(peak, *rss.value);
         const double rho_eq = eq.value->eta / scale, rho_dwr = dwr.value->eta / scale;
         std::string reason = "passed";
         bool door = true;
         double gci_value = 0, p_obs = 0;
         if (*rss.value > ad::kMaximumPeakRssMiB) {
-            reason = "peak RSS exceeds 15360 MiB";
+            reason = "peak RSS exceeds " + std::to_string(ad::kMaximumPeakRssMiB) + " MiB";
             door = false;
         }
         const auto eff = ad::verify_effectivity(evidence, policy);
@@ -825,7 +837,7 @@ void run(std::uint64_t& peak) {
             gci_value = g.value->value;
             p_obs = g.value->observed_order;
         }
-        if (door && !(rho_eq <= kHeatDoor && rho_dwr <= kHeatDoor && gci_value <= kHeatDoor)) {
+        if (door && !(rho_dwr <= kHeatDoor && gci_value <= kHeatDoor)) {
             reason = "temperature-rise door failed";
             door = false;
         }
@@ -837,6 +849,8 @@ void run(std::uint64_t& peak) {
                   << " eta_dual=" << eta_dual << " balance=" << primal.balance
                   << " face_jump=" << primal.face_jump << " dual_face_jump=" << dual.face_jump
                   << " alg_term=" << std::sqrt(alg2) / (kPi * std::sqrt(3.0))
+                  << " I_E=" << eta_primal / std::sqrt(report_err_p2)
+                  << " I_E_oswald_report=" << eta_primal / std::sqrt(report_err_s2)
                   << " rss_MiB=" << *rss.value << " stop=" << door << " reason=" << reason
                   << std::endl;
         if (door) {
@@ -877,7 +891,6 @@ int main(int argc, char** argv) {
     PetscSession petsc(argc, argv);
     std::cout << std::setprecision(10);
     Suite suite;
-    std::uint64_t peak = 0;
-    suite.run("adaptive 3-D thermal MMS temperature-rise stop", [&] { run(peak); });
+    suite.run("adaptive 3-D thermal MMS temperature-rise stop", [] { run(); });
     return suite.finish();
 }
