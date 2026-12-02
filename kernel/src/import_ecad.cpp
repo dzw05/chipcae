@@ -378,19 +378,12 @@ int run_ecad(const ImportOptions& options) {
         }
         StagedOutputs outputs;
         const auto polyset = outputs.add(options.polyset);
-        std::filesystem::path opening_polyset;
-        if (!odb && std::any_of(model.layers.begin(), model.layers.end(), [&](const auto& layer) {
-                return ecad::detail::enabled_opening(&openings, layer.name);
-            }))
-            opening_polyset = outputs.add(ecad::detail::opening_polyset_path(options.polyset));
         const auto stack = outputs.add(options.output);
         const auto layers =
             outputs.add(import_report_directory(options.output) / "import_layers.json");
         if (!(odb ? ecad::to_stack(model, stack, polyset, &error)
                   : ecad::detail::to_stack_openings(model, openings, stack, polyset, &error)))
             return reject("IMPORT_REJECTED: " + error);
-        if (!opening_polyset.empty())
-            std::filesystem::rename(ecad::detail::opening_polyset_path(polyset), opening_polyset);
         if (!write_layers(
                 layers, model, rows, skipped, odb ? &records : nullptr, overrides.source, warnings))
             return reject("IMPORT_REJECTED: cannot write layer report");

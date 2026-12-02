@@ -17,6 +17,7 @@
 #include <iomanip>
 #include <iostream>
 #include <jsoncons/json.hpp>
+#include <limits>
 #include <numbers>
 #include <sstream>
 #include <stdexcept>
@@ -221,20 +222,20 @@ void contract(const fs::path& products) {
             "opening copper must have exactly metal, role, polygons and omit orientation");
     require(copper.at("role").as<std::string>() == "opening", "opening role");
     require(copper.at("metal").as<std::string>() == "air_opening_reg", "fill material");
-    require(copper.at("polygons").at("file").as<std::string>() == "board.openings.polyset" &&
+    require(copper.at("polygons").at("file").as<std::string>() == "board.polyset" &&
                 copper.at("polygons").at("layer").as<std::string>() == "F.Mask#opening",
             "opening polygons must use a local sidecar filename and #opening layer");
     const auto ps = polyset(dir);
-    require(std::abs(ps.dbu_m - 1e-6) <= 1e-18, "original polyset DBU changed");
-    const std::vector<std::string> expected{"F.Mask", "F.Cu", "Core", "B.Cu", "B.Mask"};
+    require(std::abs(ps.dbu_m - 1e-7) <= 1e-19, "combined polyset requires the fine DBU");
+    const std::vector<std::string> expected{
+        "F.Mask", "F.Mask#opening", "F.Cu", "Core", "B.Cu", "B.Mask"};
     std::vector<std::string> actual;
     for (const auto& layer : ps.layers)
         actual.push_back(layer.name);
     require(actual == expected, "original polyset layer order changed");
     require(paths(named(ps, "F.Mask")).empty(), "public mask polyset item must remain empty");
     const auto fine = opening_polyset(dir);
-    require(fine.layers.size() == 1 && fine.layers.front().name == "F.Mask#opening",
-            "fine sidecar must contain only opening layers");
+    require(fine.layers.size() == expected.size(), "all geometry must share one polyset");
     require(!paths(named(fine, "F.Mask#opening")).empty(), "opening polyset item must be nonempty");
 
     auto loaded = mesh::load_stack(dir / "stack.json", schema);
@@ -271,7 +272,7 @@ void contract(const fs::path& products) {
                     "roundtrip copper fields or polygons reference changed");
         }
     }
-    require(reference.file == "board.openings.polyset" && reference.layer == "F.Mask#opening",
+    require(reference.file == "board.polyset" && reference.layer == "F.Mask#opening",
             "load_stack polygons reference");
     const auto roundtrip_text = json(dir / "roundtrip.json");
     const auto& roundtrip_copper = named(roundtrip_text.at("layers"), "F.Mask").at("copper");
@@ -517,6 +518,43 @@ void private_contract(const fs::path& products) {
     std::cout << "private context and direct writer: opening contract + exact symmetric difference "
                  "validated\n";
 }
+void private_writer_grid_validation(const fs::path& products) {
+    ecad::detail::SoldermaskOpeningContext context;
+    auto model = private_read(products / "single.xml", context);
+    private_restore(model, products / "single/map.json", context);
+    const auto dir = products / "invalid-grid";
+    fs::create_directories(dir);
+    const auto stack = dir / "stack.json", sidecar = dir / "board.polyset";
+    for (const double invalid : {0.0,
+                                 -1e-7,
+                                 std::numeric_limits<double>::infinity(),
+                                 std::numeric_limits<double>::quiet_NaN(),
+                                 3e-7,
+                                 2e-6,
+                                 1e-30}) {
+        context.dbu_m = invalid;
+        std::string error;
+        require(!ecad::detail::to_stack_openings(model, context, stack, sidecar, &error),
+                "writer accepted a nonpositive, nonfinite, nonintegral or excessive DBU ratio");
+        require(!error.empty(), "invalid grid requires an error explanation");
+        require(!fs::exists(stack) && !fs::exists(sidecar),
+                "invalid grid must fail before writing either output");
+    }
+    context.dbu_m = 1e-7;
+    auto copper = std::find_if(
+        model.layers.begin(), model.layers.end(), [](const auto& layer) { return layer.copper; });
+    require(copper != model.layers.end() && !copper->polygons.empty(), "copper grid fixture");
+    for (const auto extreme :
+         {std::numeric_limits<std::int64_t>::min(), std::numeric_limits<std::int64_t>::max()}) {
+        copper->polygons.front().points.front()[0] = extreme;
+        std::string error;
+        require(!ecad::detail::to_stack_openings(model, context, stack, sidecar, &error),
+                "writer accepted integer coordinate multiplication overflow");
+        require(!fs::exists(stack) && !fs::exists(sidecar),
+                "coordinate overflow must fail before writing either output");
+    }
+    std::cout << "private writer rejects invalid DBU ratios and coordinate overflow\n";
+}
 void private_disabled(const fs::path& products) {
     for (const auto& name :
          {"single-disabled", "no-restore", "outside", "no-pad", "unsupported", "forward"}) {
@@ -667,6 +705,7 @@ int main(int argc, char** argv) {
     test("boolean_results_discard_degenerate_rings", boolean_results_discard_degenerate_rings);
     test("private_profile_fine_coordinates", [&] { private_profile_fine_coordinates(products); });
     test("private_context_contract", [&] { private_contract(products); });
+    test("private_writer_grid_validation", [&] { private_writer_grid_validation(products); });
     test("private_disabled_and_repeated_restore", [&] { private_disabled(products); });
     test("private_context_isolation", [&] { private_isolation(products); });
     test("opening_contract_roundtrip", [&] { contract(products); });

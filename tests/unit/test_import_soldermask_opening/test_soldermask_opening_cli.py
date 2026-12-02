@@ -19,7 +19,7 @@ ROOT = Path(os.environ.get("CHIPCAE_SOURCE_DIR", Path(__file__).resolve().parent
 DATA = ROOT / "tests/integration/ecad/data"
 BASE = {"FR4": "core_eq", "copper": "cu", "SOLDERMASK": "mask_eq"}
 ENABLED = {**BASE, "soldermask_opening": "air_opening_reg"}
-ARTIFACTS = ("stack.json", "board.polyset", "board.openings.polyset", "import_layers.json", "import_report.json",
+ARTIFACTS = ("stack.json", "board.polyset", "import_layers.json", "import_report.json",
              "defects.json", "import_report.csv")
 NOTICE = "solder mask modeled as patterned layer with openings: "
 FULL = "solder mask modeled as full-coverage homogenized layer: "
@@ -257,9 +257,26 @@ class SoldermaskOpeningCLI(unittest.TestCase):
             with self.subTest(name=name):
                 out = self.success(name)
                 disabled = self.success(name + "-disabled")
-                self.assertEqual(document(out, "import_report.json"),
-                                 document(disabled, "import_report.json"))
-                self.assertEqual(document(out, "defects.json"), document(disabled, "defects.json"))
+                old = document(disabled, "import_report.json")
+                new = document(out, "import_report.json")
+                if name == "same-line-masks":
+                    xml = (self.directory / f"{name}.xml").read_text()
+                    line, = [i for i, text in enumerate(xml.splitlines(), 1)
+                             if "<!-- F1 -->" in text and "<!-- B1 -->" in text]
+                    # Both copper SPRs are modeled in the baseline. The two mask
+                    # SPRs occupy the remaining source-order occurrences on this line.
+                    base_id = f"board/StandardPrimitiveRef/{line}"
+                    removed = {base_id, base_id + "/1"}
+                    self.assertEqual(len(removed), 2)
+                    self.assertTrue(removed <= {d["defect_id"] for d in old["defects"]})
+                    self.assertEqual(new, {**old,
+                        "defects": [d for d in old["defects"] if d["defect_id"] not in removed],
+                        "tier_counts": {**old["tier_counts"], "B": old["tier_counts"]["B"] - 2}})
+                    self.assertTrue(removed.isdisjoint(
+                        d["defect_id"] for d in document(out, "defects.json")["defects"]))
+                else:
+                    self.assertEqual(new, old)
+                    self.assertEqual(document(out, "defects.json"), document(disabled, "defects.json"))
                 layers = document(out, "stack.json")["layers"]
                 faces = ("F.Mask", "B.Mask") if name == "same-line-masks" else ("F.Mask",)
                 _, polygons = polyset(opening_file(out))
@@ -272,14 +289,14 @@ class SoldermaskOpeningCLI(unittest.TestCase):
     def test_fine_dbu_and_same_process_compatibility(self):
         for name in ("single", "fine-center", "half", "hole"):
             out = self.success(name)
-            self.assertAlmostEqual(polyset(out / "board.polyset")[0], 1e-6, delta=1e-18)
+            self.assertAlmostEqual(polyset(out / "board.polyset")[0], 1e-7, delta=1e-19)
             self.assertAlmostEqual(polyset(opening_file(out))[0], 1e-7, delta=1e-19)
         for name in ("single", "outside"):
             out, disabled = self.success(name), self.success(name + "-disabled")
-            self.assertEqual((out / "board.polyset").read_bytes(),
-                             (disabled / "board.polyset").read_bytes())
             self.assertAlmostEqual(polyset(disabled / "board.polyset")[0], 1e-6, delta=1e-18)
             if name == "outside":
+                self.assertEqual((out / "board.polyset").read_bytes(),
+                                 (disabled / "board.polyset").read_bytes())
                 self.assertEqual(products(out), products(disabled))
 
     def test_single_patterned_contract_and_exact_notice(self):
@@ -291,7 +308,7 @@ class SoldermaskOpeningCLI(unittest.TestCase):
         self.assertEqual(mask["material"], "mask_eq")
         self.assertAlmostEqual(mask["thickness"], 1e-5, delta=1e-15)
         self.assertEqual(mask["copper"], {"metal": "air_opening_reg", "role": "opening",
-                                       "polygons": {"file": "board.openings.polyset", "layer": "F.Mask#opening"}})
+                                       "polygons": {"file": "board.polyset", "layer": "F.Mask#opening"}})
         self.assertEqual((out / "stderr.txt").read_text(), NOTICE + "F.Mask\n" + FULL + "B.Mask\n")
         metadata = document(out, "import_layers.json")["layers"]
         for row in metadata:
@@ -340,9 +357,12 @@ class SoldermaskOpeningCLI(unittest.TestCase):
                                      "C" if tag == "UserPrimitiveRef" else "B")
 
     def test_copper_bases_and_nonmask_layers_stay_unchanged(self):
-        self.assertEqual((self.success("single") / "board.polyset").read_bytes(),
-                         (self.success("single-disabled") / "board.polyset").read_bytes(),
-                         "enabling openings must preserve the original polyset bytes and DBU")
+        coarse_dbu, coarse = polyset(self.success("single-disabled") / "board.polyset")
+        fine_dbu, fine = polyset(self.success("single") / "board.polyset")
+        self.assertAlmostEqual(coarse_dbu / fine_dbu, 10, delta=1e-12)
+        for name, rings in coarse.items():
+            self.assertEqual(fine[name], [[(10 * x, 10 * y) for x, y in ring] for ring in rings],
+                             "legacy coordinates must convert exactly to the common fine grid")
         old = document(self.directory / "single-disabled", "stack.json")["layers"]
         new = document(self.success("single"), "stack.json")["layers"]
         self.assertEqual(new[1:], old[1:])
@@ -373,16 +393,16 @@ class SoldermaskOpeningCLI(unittest.TestCase):
                 layers = document(out, "stack.json")["layers"]
                 self.assertEqual([l["name"] for l in layers if l["name"].endswith(".Mask")], list(faces))
                 _, polygons = polyset(out / "board.polyset")
-                _, openings = polyset(opening_file(out))
                 for layer in layers:
                     if layer["name"] in faces:
                         self.assertEqual(layer["kind"], "Patterned")
                         self.assertEqual(layer["copper"]["role"], "opening")
-                self.assertEqual(list(polygons), [layer["name"] for layer in layers])
-                self.assertEqual(list(openings), [face + "#opening" for face in faces])
+                self.assertEqual(list(polygons), [name for layer in layers
+                    for name in ([layer["name"], layer["name"] + "#opening"]
+                                 if layer["name"] in faces else [layer["name"]])])
                 for face in faces:
                     self.assertEqual(polygons[face], [])
-                    self.assertTrue(openings[face + "#opening"])
+                    self.assertTrue(polygons[face + "#opening"])
 
     def test_fill_id_validation_no_library_lookup_and_last_reserved_key_wins(self):
         for name, fill in (("unknown-fill", "valid_unregistered_fill"),
@@ -408,17 +428,19 @@ class SoldermaskOpeningCLI(unittest.TestCase):
     def test_sidecar_order_and_real_byte_digest(self):
         out = self.success("single")
         _, layers = polyset(out / "board.polyset")
-        self.assertEqual(list(layers), ["F.Mask", "F.Cu", "Core", "B.Cu", "B.Mask"])
+        self.assertEqual(list(layers), ["F.Mask", "F.Mask#opening", "F.Cu", "Core", "B.Cu", "B.Mask"])
         self.assertEqual(layers["F.Mask"], [])
         _, openings = polyset(opening_file(out))
-        self.assertEqual(list(openings), ["F.Mask#opening"])
+        self.assertEqual(list(openings), list(layers))
         self.assertTrue(openings["F.Mask#opening"])
+        self.assertEqual(opening_file(out), out / "board.polyset")
+        self.assertEqual(sorted(p.name for p in out.glob("*.polyset")), ["board.polyset"])
         self.assertEqual(document(out, "stack.json")["external_refs"],
                          [{"path": name, "sha256": hashlib.sha256((out / name).read_bytes()).hexdigest()}
-                          for name in ("board.polyset", "board.openings.polyset")])
-        blocked = self.directory / "blocked-opening-sidecar"
+                          for name in ("board.polyset",)])
+        blocked = self.directory / "blocked-publication"
         blocked.mkdir()
-        (blocked / "board.openings.polyset").mkdir()
+        (blocked / "import_layers.json").mkdir()
         for name in ("stack.json", "board.polyset"):
             (blocked / name).write_bytes((out / name).read_bytes())
         process = subprocess.run(
@@ -429,7 +451,7 @@ class SoldermaskOpeningCLI(unittest.TestCase):
         for name in ("stack.json", "board.polyset"):
             self.assertEqual((blocked / name).read_bytes(), (out / name).read_bytes(),
                              "failed opening publication must restore previous outputs")
-        self.assertTrue((blocked / "board.openings.polyset").is_dir())
+        self.assertTrue((blocked / "import_layers.json").is_dir())
 
     def test_kicad_same_process_byte_compatibility_with_and_without_ovals(self):
         original = DATA / "odbpp/kicad4l.ipc2581.xml"

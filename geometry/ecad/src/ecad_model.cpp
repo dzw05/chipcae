@@ -3,10 +3,12 @@
 #include "chipcae/schema/stack.hpp"
 #include "soldermask_opening_internal.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <fstream>
 #include <iomanip>
+#include <limits>
 #include <sstream>
 
 namespace chipcae::geometry::ecad {
@@ -46,28 +48,45 @@ bool to_stack_impl(const EcadModel& model,
         return false;
     chipcae::mesh::Polyset ps;
     ps.dbu_m = model.dbu_m;
-    chipcae::mesh::Polyset opening_ps;
-    opening_ps.dbu_m = context ? context->dbu_m : model.dbu_m;
-    const auto opening_file = detail::opening_polyset_path(polyset_file);
+    if (std::any_of(model.layers.begin(), model.layers.end(), [&](const auto& layer) {
+            return detail::enabled_opening(context, layer.name);
+        }))
+        ps.dbu_m = context->dbu_m;
+    if (!(ps.dbu_m > 0) || !std::isfinite(ps.dbu_m))
+        return fail("polyset DBU must be finite and positive");
+    const long double ratio = static_cast<long double>(model.dbu_m) / ps.dbu_m;
+    const long double rounded = std::round(ratio);
+    if (!std::isfinite(ratio) || rounded < 1 || rounded >= 0x1p63L ||
+        std::abs(ratio - rounded) > 1e-12L * std::max(1.0L, std::abs(ratio)))
+        return fail("polyset DBU must divide the model DBU by a positive integer");
+    const auto scale = static_cast<std::int64_t>(rounded);
     auto append = [](chipcae::mesh::Polyset& target,
                      const std::string& name,
-                     const std::vector<Polygon>& polygons) {
+                     const std::vector<Polygon>& polygons,
+                     std::int64_t factor) {
         chipcae::mesh::PolysetLayer pl;
         pl.name = name;
         pl.ring_offsets.push_back(0);
         for (const auto& polygon : polygons) {
             for (const auto& p : polygon.points) {
-                pl.coordinates.push_back(p[0]);
-                pl.coordinates.push_back(p[1]);
+                for (const auto coordinate : p) {
+                    if (coordinate < std::numeric_limits<std::int64_t>::min() / factor ||
+                        coordinate > std::numeric_limits<std::int64_t>::max() / factor)
+                        return false;
+                    pl.coordinates.push_back(coordinate * factor);
+                }
             }
             pl.ring_offsets.push_back(static_cast<std::int64_t>(pl.coordinates.size() / 2));
         }
         target.layers.push_back(std::move(pl));
+        return true;
     };
     for (const auto& layer : model.layers) {
-        append(ps, layer.name, layer.polygons);
+        if (!append(ps, layer.name, layer.polygons, scale))
+            return fail("polyset coordinate conversion exceeds int64 range");
         if (const auto* opening = detail::enabled_opening(context, layer.name))
-            append(opening_ps, layer.name + "#opening", opening->openings);
+            if (!append(ps, layer.name + "#opening", opening->openings, 1))
+                return fail("polyset opening coordinates exceed int64 range");
     }
     auto write_sidecar = [&](const chipcae::mesh::Polyset& data,
                              const std::filesystem::path& file,
@@ -98,10 +117,8 @@ bool to_stack_impl(const EcadModel& model,
         digest = chipcae::mesh::sha256(bytes);
         return true;
     };
-    std::string digest, opening_digest;
+    std::string digest;
     if (!write_sidecar(ps, polyset_file, digest))
-        return false;
-    if (!opening_ps.layers.empty() && !write_sidecar(opening_ps, opening_file, opening_digest))
         return false;
     double xmin = 1e300, ymin = 1e300, xmax = -1e300, ymax = -1e300;
     for (auto p : model.outline.points) {
@@ -137,17 +154,13 @@ bool to_stack_impl(const EcadModel& model,
                 << '"';
             if (opening)
                 out << ",\"role\":\"opening\"";
-            out << ",\"polygons\":{\"file\":\""
-                << (opening ? opening_file : polyset_file).filename().string() << "\",\"layer\":\""
-                << l.name << (opening ? "#opening" : "") << "\"}}";
+            out << ",\"polygons\":{\"file\":\"" << polyset_file.filename().string()
+                << "\",\"layer\":\"" << l.name << (opening ? "#opening" : "") << "\"}}";
         }
         out << '}';
     }
     out << "],\"symmetry\":\"none\",\"package_type\":\"ipc2581\",\"external_refs\":[{\"path\":\""
         << polyset_file.filename().string() << "\",\"sha256\":\"" << digest << "\"}";
-    if (!opening_ps.layers.empty())
-        out << ",{\"path\":\"" << opening_file.filename().string() << "\",\"sha256\":\""
-            << opening_digest << "\"}";
     out << "]}\n";
     if (!out)
         return fail("failed writing stack JSON");

@@ -26,11 +26,8 @@ struct SoldermaskOpeningContext {
     std::map<std::string, SoldermaskOpeningLayer> layers;
     // Element + line cannot distinguish diagnostics for references sharing a line.
     std::set<std::uint64_t> preserved_spr_lines;
+    std::map<std::uint64_t, std::set<std::string>> spr_layers;
 };
-inline std::filesystem::path opening_polyset_path(const std::filesystem::path& polyset) {
-    return polyset.parent_path() /
-           (polyset.stem().string() + ".openings" + polyset.extension().string());
-}
 inline const SoldermaskOpeningLayer* enabled_opening(const SoldermaskOpeningContext* context,
                                                      const std::string& name) {
     if (!context)

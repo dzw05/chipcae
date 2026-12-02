@@ -297,8 +297,13 @@ bool detail::restore_solder_masks_openings(EcadModel& model,
         consumed.insert(opening.opening_lines.begin(), opening.opening_lines.end());
     }
     std::erase_if(model.report.unsupported, [&](const auto& entry) {
-        return entry.element == "StandardPrimitiveRef" && consumed.contains(entry.line) &&
-               !context.preserved_spr_lines.contains(entry.line);
+        if (entry.element != "StandardPrimitiveRef" || !consumed.contains(entry.line) ||
+            context.preserved_spr_lines.contains(entry.line))
+            return false;
+        const auto& layers = context.spr_layers.at(entry.line);
+        return std::all_of(layers.begin(), layers.end(), [&](const auto& name) {
+            return detail::enabled_opening(&context, name);
+        });
     });
     return true;
 }

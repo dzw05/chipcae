@@ -243,25 +243,7 @@ struct Parser {
             return std::isfinite(radius) && radius > 0 && std::isfinite(cx) && std::isfinite(cy) &&
                    std::abs(cx) + radius < limit && std::abs(cy) + radius < limit;
         };
-        std::map<std::uint64_t, std::size_t> source_sprs;
-        std::map<std::uint64_t, std::pair<std::string, std::size_t>> opening_sprs;
-        if (opening_context) {
-            for (const auto& report : reports)
-                if (report.element == "StandardPrimitiveRef")
-                    ++source_sprs[report.line];
-            for (const auto& artwork : deferred_artwork) {
-                const auto& pad = pending[artwork.pad];
-                if (!omitted_masks.count(pad.layer) || artwork.shape != Artwork::Shape::circle ||
-                    !valid_opening(artwork, pad))
-                    continue;
-                auto& [layer, count] = opening_sprs[circle_uses[artwork.use].line];
-                if (count == 0)
-                    layer = pad.layer;
-                else if (layer != pad.layer)
-                    layer.clear();
-                ++count;
-            }
-        }
+        std::map<std::uint64_t, std::size_t> opening_sprs;
         for (const auto& artwork : deferred_artwork) {
             const auto& pad = pending[artwork.pad];
             if (opening_context && omitted_masks.count(pad.layer) &&
@@ -272,11 +254,8 @@ struct Parser {
                 if (!valid_opening(artwork, pad))
                     continue;
                 const auto line = circle_uses[artwork.use].line;
-                const auto& [layer, count] = opening_sprs.at(line);
-                // I3 identifies a reference by element + line. Preserve diagnostics
-                // on ambiguous lines without discarding eligible Circle geometry.
-                if (layer != pad.layer || count != source_sprs.at(line))
-                    opening_context->preserved_spr_lines.insert(line);
+                ++opening_sprs[line];
+                opening_context->spr_layers[line].insert(pad.layer);
                 auto [it, inserted] = opening_templates.try_emplace(radius);
                 if (inserted)
                     it->second = circle_polygon({0, 0}, radius, true);
@@ -383,6 +362,15 @@ struct Parser {
                 Clipper2Lib::Union(to_paths(polygons, true), Clipper2Lib::FillRule::NonZero));
         }
         if (opening_context) {
+            std::map<std::uint64_t, std::size_t> source_sprs;
+            for (const auto& report : reports)
+                if (report.element == "StandardPrimitiveRef")
+                    ++source_sprs[report.line];
+            // Count after copper and metadata resolution: their consumed slots no
+            // longer compete with the mask references for this line's report IDs.
+            for (const auto& [line, count] : opening_sprs)
+                if (count != source_sprs[line])
+                    opening_context->preserved_spr_lines.insert(line);
             const auto profile = to_paths({opening_profile}, false);
             for (auto& [name, opening] : opening_context->layers) {
                 const auto united = Clipper2Lib::Union(to_paths(opening.openings, true),
