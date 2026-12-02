@@ -165,6 +165,7 @@ void strip(unsigned layers, unsigned nx, bool quadratic) {
     double residual = 0;
     if (quadratic) {
         k2::Problem problem;
+        problem.verification_direct = true;
         problem.materials = p.materials;
         problem.delta_temperature = p.delta_temperature;
         problem.dirichlet = [&](const Vec3& x, std::size_t d) { return p.dirichlet(0, x, d); };

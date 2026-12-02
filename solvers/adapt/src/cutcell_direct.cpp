@@ -355,6 +355,8 @@ Result<DirectSolve> sparse_direct(const CsrMatrix& a,
                                   double tolerance,
                                   std::span<const Vec3> points) {
     try {
+        if (a.size() > 20000)
+            return {std::nullopt, "sparse direct is limited to verification cases <=20000 DOF"};
         if ((!points.empty() &&
              (points.size() != a.size() ||
               !std::all_of(points.begin(),

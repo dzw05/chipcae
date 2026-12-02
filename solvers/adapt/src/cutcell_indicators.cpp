@@ -1,3 +1,4 @@
+#include "chipcae/adapt/cutcell/amg.hpp"
 #include "chipcae/adapt/cutcell/indicators.hpp"
 #include "chipcae/adapt/cutcell/vem2.hpp"
 
@@ -107,14 +108,19 @@ balance(const Mesh& mesh,
                 entries.push_back({a, a, w});
         }
         const auto laplacian = compress(nc, std::move(entries));
-        const auto solved = pcg(laplacian, rhs, {}, 1e-14);
+        AmgSpace constant;
+        constant.node.resize(nc);
+        std::iota(constant.node.begin(), constant.node.end(), 0);
+        constant.modes.assign(1, std::vector<double>(nc, 1));
+        const auto solved = amg_cg(laplacian, rhs, constant, {}, 1e-14);
         if (!solved)
             return {std::nullopt, "face balance graph: " + solved.error};
         for (std::size_t f = 0; f < nf; ++f) {
             const auto& owners = mesh.faces[f].owners;
             if (owners.size() == 2 || absorb[f][d]) {
-                const double difference = solved.value->x[owners[0]] -
-                                          (owners.size() == 2 ? solved.value->x[owners[1]] : 0.);
+                const double difference =
+                    static_cast<double>(solved.value->x[owners[0]] -
+                                        (owners.size() == 2 ? solved.value->x[owners[1]] : 0.));
                 out.face_flux[f][d] -= weight[f] * difference;
             }
         }

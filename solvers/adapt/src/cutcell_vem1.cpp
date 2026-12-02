@@ -1,3 +1,4 @@
+#include "chipcae/adapt/cutcell/amg.hpp"
 #include "chipcae/adapt/cutcell/quadratic_state.hpp"
 #include "chipcae/adapt/cutcell/vem1.hpp"
 
@@ -265,13 +266,15 @@ Result<Solution> solve(const Mesh& mesh,
     if (!initial.empty())
         for (std::size_t i = 0; i < warm.size(); ++i)
             warm[i] = initial[solution.free_dofs[i]];
-    const auto solved = pcg(solution.matrix, rhs, warm);
+    const auto solved = amg_cg(
+        solution.matrix, rhs, amg_space(mesh.vertices, solution.free_dofs, components), warm);
     if (!solved)
         return {std::nullopt, solved.error};
+    solution.solver_stats = *solved.value;
     solution.iterations = solved.value->iterations;
     solution.relative_residual = solved.value->relative_residual;
     for (std::size_t i = 0; i < solution.free_dofs.size(); ++i)
-        values[solution.free_dofs[i]] = solved.value->x[i];
+        values[solution.free_dofs[i]] = static_cast<double>(solved.value->x[i]);
     solution.field = project_field(mesh, solution.projection, values, components);
     for (std::size_t e = 0; e < mesh.cells.size(); ++e) {
         const auto& c = mesh.cells[e];
@@ -370,12 +373,13 @@ solve_adjoint(const Mesh& mesh, const Solution& primal, std::span<const double> 
     std::vector<double> b(primal.free_dofs.size());
     for (std::size_t i = 0; i < b.size(); ++i)
         b[i] = load[primal.free_dofs[i]];
-    const auto z = pcg(primal.matrix, b);
+    const auto z = amg_cg(
+        primal.matrix, b, amg_space(mesh.vertices, primal.free_dofs, primal.field.components));
     if (!z)
         return {std::nullopt, z.error};
     std::vector<double> full(load.size());
     for (std::size_t i = 0; i < b.size(); ++i)
-        full[primal.free_dofs[i]] = z.value->x[i];
+        full[primal.free_dofs[i]] = static_cast<double>(z.value->x[i]);
     return {project_field(mesh, primal.projection, full, primal.field.components), {}};
 }
 std::vector<bool> boundary_vertices(const Mesh& mesh) {

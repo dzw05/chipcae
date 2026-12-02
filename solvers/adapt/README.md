@@ -299,28 +299,41 @@ that the correction is an exact inverse. Set CHIPCAE_CUTCELL_PCG_TRACE for
 optional iteration diagnostics; convergence still requires the original true
 residual criterion.
 
-Quadratic VEM verification systems up to 100,000 reduced unknowns use the
-in-tree sparse simplicial LDL^T solver, with graph nested dissection and
-minimum-degree ordering on small leaves. Larger systems retain PCG.
-No new dependency is required by the standalone build. The factor is
-symmetrically diagonally scaled; iterative refinement evaluates the true
-residual of the original CSR matrix, retaining the extended-precision
-iterate in `k2::Solution::extended_values`. `values` is its double sampling.
-This distinction matters for thin layers: rounding displacements to double
-can lose the residual requirement after an accurate refinement. Neither
-the original matrix nor the acceptance threshold (8 * 2e-13) is changed.
-Every direct solve prints factor nonzeros, peak MiB, refinement count,
-true relative residual and elapsed seconds. Factor storage is bounded at
-3 GiB and solves with 10,000+ unknowns check Linux MemAvailable >= 4 GiB.
+The package path uses in-tree smoothed-aggregation AMG with CG for k=1
+heat, k=2 mechanics and their homogeneous adjoints. Fine-level strength uses
+3x3 nodal blocks (partial blocks after essential elimination); coarse blocks
+are the local rigid-mode bases. Deterministic strength aggregation and local
+reorthogonalized QR build the tentative prolongator from three translations
+and three rotations. Vertex and edge DOFs use their vertex and midpoint;
+face and cell mean moments use their area/volume centroids. These are exact
+geometric mean points for every affine rigid field, including on merged cells.
+Scalar heat and balance graphs use the constant near-nullspace.
 
-The real-geometry adapt loop now defaults to k=2 mechanics with k=1 heat.
-The k=2 full state includes vertices, edge midpoints, face means and cell
-means; transfer evaluates the old projected field at points and integrates
-it for moment DOFs over retained pieces. Transfers are steady warm starts.
-The direct path does not need an initial guess; the large-system PCG path
-uses the transferred vector. Matrices and energy projectors are retained
-for homogeneous k=2 adjoints. Dissection uses DOF coordinates when available,
-with graph-distance dissection for generic CSR systems.
+One damped Jacobi interpolation smoothing step and Galerkin coarse matrices
+form the hierarchy. Two forward Gauss-Seidel pre-sweeps are paired with two
+reverse post-sweeps. Restriction is the transpose of prolongation and the
+coarsest operator uses positive Cholesky (normally <=128 DOFs, hard cap 2000).
+This symmetric V-cycle is SPD. Symmetric diagonal scaling is confined to the
+preconditioner. The original CSR operator and true residual threshold remain
+unchanged. CG retains an extended iterate and checks its compensated original
+CSR residual against 8*2e-13; the iteration cap is 2000. Exhausting the cap
+or the resource budget returns failure, with no direct fallback. Each solve
+prints solver, iterations, true residual, setup/solve seconds, operator
+complexity, levels and process peak MiB. Setup checks MemAvailable >=4 GiB.
+
+Sparse direct LDL^T is an explicit `k2::Problem::verification_direct` opt-in
+for small analytic verification (strip/patch/MMS). Its hard limit is 20000
+DOFs. The package state always constructs an iterative problem, and its
+adjoints inherit that policy. All default k=2 solves are iterative. The
+in-tree solvers need no PETSc, hypre or other new dependency.
+
+The real-geometry adapt loop defaults to k=2 mechanics with k=1 heat.
+The k=2 state includes vertices, edge midpoints, face means and cell means;
+transfer evaluates the old projected field at points and integrates moment
+DOFs over retained pieces. The iterative solver uses the transferred warm
+start. Matrices and energy projectors are retained for homogeneous adjoints.
+`extended_values` is the authoritative retained iterate; `values` samples it
+in double precision for output. No stop or tolerance is changed.
 
 Warpage retains the top-vertex PV functional, with a top-face-area-weighted
 plane integrated using the quadratic face traces. Interface traction uses

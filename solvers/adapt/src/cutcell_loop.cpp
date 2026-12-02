@@ -1,3 +1,4 @@
+#include "chipcae/adapt/cutcell/amg.hpp"
 #include "chipcae/adapt/cutcell/loop.hpp"
 #include "chipcae/adapt/cutcell/quadratic_state.hpp"
 
@@ -163,6 +164,9 @@ Result<LoopReport> run_loop(Background background,
         record.peak_rss_mib = *rss.value;
         stop.history.push_back(record);
         LoopLevel row;
+        row.mechanics_solver = mechanics.value->solver_stats;
+        row.mechanics_iterations = mechanics.value->iterations;
+        row.mechanics_relative_residual = mechanics.value->relative_residual;
         row.level = level;
         row.leaves = background.leaves().size();
         row.cells = mesh.cells.size();
@@ -198,12 +202,13 @@ Result<LoopReport> run_loop(Background background,
             std::vector<double> residual(reduced.size());
             for (std::size_t i = 0; i < reduced.size(); ++i)
                 residual[i] = heat.value->rhs[i] - product[i];
-            const auto correction = pcg(heat.value->matrix, residual);
+            const auto correction = amg_cg(
+                heat.value->matrix, residual, amg_space(mesh.vertices, heat.value->free_dofs, 1));
             if (!correction)
                 return {std::nullopt, "thermal algebraic correction: " + correction.error};
-            for (double x : correction.value->x)
+            for (long double x : correction.value->x)
                 row.heat_algebraic_correction =
-                    std::max(row.heat_algebraic_correction, std::abs(x));
+                    std::max(row.heat_algebraic_correction, static_cast<double>(std::abs(x)));
             row.heat_correction_residual = correction.value->relative_residual;
         }
         row.interface_force = qoi.value->interface_force;
@@ -311,7 +316,10 @@ Result<LoopReport> run_loop(Background background,
                           << " max_change=" << row.window_max_change[q]
                           << " noise_floor=" << row.noise_floor[q] << " R=" << row.window_ratio[q]
                           << " class=" << row.window_class[q] << " passed=" << row.door_passed[q];
-            std::cout << " reason=" << row.stop_reason << std::endl;
+            std::cout << " solver=" << row.mechanics_solver.solver
+                      << " mech_iterations=" << row.mechanics_iterations
+                      << " mech_true_residual=" << row.mechanics_relative_residual
+                      << " reason=" << row.stop_reason << std::endl;
         }
         if (options.thermal_diagnostics) {
             std::cout << "temperature_diag level=" << level << " QT=" << row.qoi[0]

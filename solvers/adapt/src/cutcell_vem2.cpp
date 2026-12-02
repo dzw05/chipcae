@@ -1,3 +1,4 @@
+#include "chipcae/adapt/cutcell/amg.hpp"
 #include "chipcae/adapt/cutcell/direct.hpp"
 #include "chipcae/adapt/cutcell/vem2.hpp"
 
@@ -692,19 +693,26 @@ Result<Solution> solve(const Mesh& mesh,
             }
             matrix.offsets.push_back(matrix.values.size());
         }
-        // Release assembly maps before ordering/fill allocation. Verification
-        // sizes use a full sparse factor; retain PCG for larger operators.
         rows.clear();
         rows.shrink_to_fit();
-        out.system->ordering_points.resize(out.free_dofs);
+        auto& system = *out.system;
+        system.verification_direct = p.verification_direct;
+        system.components = components;
+        for (const auto& dof : s.dofs)
+            system.points.push_back(dof.point);
+        system.free_indices.resize(out.free_dofs);
+        system.ordering_points.resize(out.free_dofs);
         for (std::size_t i = 0; i < free.size(); ++i)
-            if (free[i] != absent)
-                out.system->ordering_points[free[i]] = s.dofs[i / components].point;
+            if (free[i] != absent) {
+                system.free_indices[free[i]] = i;
+                system.ordering_points[free[i]] = s.dofs[i / components].point;
+            }
         out.extended_values.assign(out.values.begin(), out.values.end());
-        if (matrix.size() <= 100000) {
-            const auto linear = sparse_direct(matrix, rhs, 2e-13, out.system->ordering_points);
+        if (p.verification_direct) {
+            const auto linear = sparse_direct(matrix, rhs, 2e-13, system.ordering_points);
             if (!linear)
                 return {std::nullopt, linear.error};
+            out.solver_stats.solver = "verification-direct";
             out.iterations = linear.value->iterations;
             out.relative_residual = linear.value->relative_residual;
             for (std::size_t i = 0; i < free.size(); ++i)
@@ -716,9 +724,11 @@ Result<Solution> solve(const Mesh& mesh,
                 for (std::size_t i = 0; i < free.size(); ++i)
                     if (free[i] != absent)
                         warm[free[i]] = initial[i];
-            const auto linear = pcg(matrix, rhs, warm);
+            const auto linear = amg_cg(
+                matrix, rhs, amg_space(system.points, system.free_indices, components), warm);
             if (!linear)
                 return {std::nullopt, linear.error};
+            out.solver_stats = *linear.value;
             out.iterations = linear.value->iterations;
             out.relative_residual = linear.value->relative_residual;
             for (std::size_t i = 0; i < free.size(); ++i)
@@ -836,17 +846,21 @@ Result<Solution> solve_adjoint(const Solution& primal, std::span<const double> l
     Solution out = primal;
     out.values.assign(load.size(), 0);
     out.extended_values.assign(load.size(), 0);
-    if (rhs.size() <= 100000) {
+    if (sys.verification_direct) {
         const auto solved = sparse_direct(sys.matrix, rhs, 2e-13, sys.ordering_points);
         if (!solved)
             return {std::nullopt, solved.error};
+        out.iterations = solved.value->iterations;
         out.relative_residual = solved.value->relative_residual;
         for (std::size_t i = 0; i < rhs.size(); ++i)
             out.extended_values[sys.free_indices[i]] = solved.value->x[i];
     } else {
-        const auto solved = pcg(sys.matrix, rhs);
+        const auto solved =
+            amg_cg(sys.matrix, rhs, amg_space(sys.points, sys.free_indices, sys.components));
         if (!solved)
             return {std::nullopt, solved.error};
+        out.solver_stats = *solved.value;
+        out.iterations = solved.value->iterations;
         out.relative_residual = solved.value->relative_residual;
         for (std::size_t i = 0; i < rhs.size(); ++i)
             out.extended_values[sys.free_indices[i]] = solved.value->x[i];

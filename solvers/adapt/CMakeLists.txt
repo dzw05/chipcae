@@ -19,7 +19,7 @@ endif()
 add_library(chipcae_adapt
     src/estimators.cpp src/stop.cpp src/background.cpp src/m2_recut.cpp
     src/cutcell_geometry.cpp src/cutcell_octree.cpp src/cutcell_polymesh.cpp
-    src/cutcell_vem1.cpp src/cutcell_vem2.cpp src/cutcell_sparse.cpp src/cutcell_direct.cpp src/cutcell_quadratic_state.cpp src/cutcell_quadratic_dwr.cpp src/cutcell_indicators.cpp
+    src/cutcell_vem1.cpp src/cutcell_vem2.cpp src/cutcell_amg.cpp src/cutcell_sparse.cpp src/cutcell_direct.cpp src/cutcell_quadratic_state.cpp src/cutcell_quadratic_dwr.cpp src/cutcell_indicators.cpp
     src/cutcell_dwr.cpp src/cutcell_enriched.cpp src/cutcell_quadrature.cpp src/cutcell_qoi.cpp src/cutcell_traction.cpp src/cutcell_loop.cpp)
 add_library(chipcae::adapt ALIAS chipcae_adapt)
 target_compile_features(chipcae_adapt PUBLIC cxx_std_20)

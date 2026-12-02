@@ -13,6 +13,9 @@ struct LoopOptions {
     std::array<GciPolicy, kQoiCount> gci_policy;
 };
 struct LoopLevel {
+    SolveStats mechanics_solver;
+    std::size_t mechanics_iterations{};
+    double mechanics_relative_residual{};
     std::size_t level{}, leaves{}, cells{}, merged{}, isolated_small{}, heat_cvs{},
         mechanics_free_dofs{};
     std::array<double, kQoiCount> qoi{}, eta{}, rho{}, window_max_change{}, window_ratio{};

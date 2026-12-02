@@ -20,6 +20,12 @@ struct CsrMatrix {
     std::size_t size() const { return offsets.empty() ? 0 : offsets.size() - 1; }
     std::vector<double> multiply(std::span<const double>) const;
 };
+struct SolveStats {
+    std::string solver;
+    double setup_seconds{}, solve_seconds{}, operator_complexity{};
+    std::size_t levels{};
+    std::uint64_t peak_rss_mib{};
+};
 struct LinearSolve {
     std::vector<double> x;
     std::size_t iterations{};
@@ -64,6 +70,7 @@ struct Field {
     double value(std::size_t cell, const Projection&, const Vec3&, std::size_t component = 0) const;
 };
 struct Solution {
+    SolveStats solver_stats;
     Field field;
     std::vector<Projection> projection;
     CsrMatrix matrix;                   // reduced, homogeneous adjoints use the identical matrix

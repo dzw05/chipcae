@@ -18,6 +18,8 @@ struct Polynomial {
     Vec3 gradient(const Vec3&, std::size_t component = 0) const;
 };
 struct Problem {
+    // Explicit opt-in for small analytic verification only; package state ignores it.
+    bool verification_direct{};
     Materials materials;
     // Coordinate-based, also for moments: prescribed face/cell values are
     // integrated averages. Mixed prescribed/free samples of a moment fail.
@@ -38,6 +40,9 @@ struct FaceOperator {
     Matrix projection;
 };
 struct System {
+    bool verification_direct{};
+    std::vector<Vec3> points;
+    std::size_t components{};
     CsrMatrix matrix;
     std::vector<double> rhs;
     std::vector<Vec3> ordering_points;
@@ -46,6 +51,7 @@ struct System {
     std::vector<FaceOperator> faces;
 };
 struct Solution {
+    SolveStats solver_stats;
     std::shared_ptr<System> system;
     std::vector<Dof> dofs;
     // The authoritative refined direct iterate is retained in extended_values.

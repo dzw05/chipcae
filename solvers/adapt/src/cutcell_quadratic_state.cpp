@@ -149,6 +149,7 @@ mechanics_state(const Mesh& mesh, const MechanicsProblem& p, std::span<const dou
     if (!result)
         return {std::nullopt, result.error};
     cutcell::Solution out;
+    out.solver_stats = result.value->solver_stats;
     out.iterations = result.value->iterations;
     out.relative_residual = result.value->relative_residual;
     out.free_dofs = result.value->system->free_indices;

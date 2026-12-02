@@ -233,3 +233,17 @@ foreach(_level IN ITEMS 2 3)
             DEPENDS chipcae_diag_cutcell_rotation USES_TERMINAL VERBATIM)
     endforeach()
 endforeach()
+
+add_executable(chipcae_test_adapt_cutcell_amg test_cutcell_amg.cpp)
+target_link_libraries(chipcae_test_adapt_cutcell_amg PRIVATE chipcae::adapt)
+chipcae_set_warnings(chipcae_test_adapt_cutcell_amg)
+add_test(NAME adapt_cutcell_amg COMMAND chipcae_test_adapt_cutcell_amg)
+set_tests_properties(adapt_cutcell_amg PROPERTIES
+    LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)
+
+add_executable(chipcae_test_adapt_cutcell_package_amg test_cutcell_package_amg.cpp)
+target_link_libraries(chipcae_test_adapt_cutcell_package_amg PRIVATE chipcae::adapt)
+chipcae_set_warnings(chipcae_test_adapt_cutcell_package_amg)
+add_test(NAME adapt_cutcell_package_amg COMMAND chipcae_test_adapt_cutcell_package_amg)
+set_tests_properties(adapt_cutcell_package_amg PROPERTIES
+    LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)
