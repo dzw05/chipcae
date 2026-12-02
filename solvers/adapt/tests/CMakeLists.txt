@@ -300,3 +300,10 @@ foreach(_level RANGE 0 2)
             DEPENDS chipcae_diag_cutcell_k2_uniform USES_TERMINAL VERBATIM)
     endforeach()
 endforeach()
+
+add_executable(chipcae_test_adapt_cutcell_package_p2_qoi test_cutcell_package_p2_qoi.cpp)
+target_link_libraries(chipcae_test_adapt_cutcell_package_p2_qoi PRIVATE chipcae::adapt)
+chipcae_set_warnings(chipcae_test_adapt_cutcell_package_p2_qoi)
+add_test(NAME adapt_cutcell_package_p2_qoi COMMAND chipcae_test_adapt_cutcell_package_p2_qoi)
+set_tests_properties(adapt_cutcell_package_p2_qoi PROPERTIES
+    LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)
