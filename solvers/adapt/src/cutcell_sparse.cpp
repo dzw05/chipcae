@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <iomanip>
+#include <iostream>
 #include <limits>
 #include <numeric>
 #include <sstream>
@@ -155,6 +157,72 @@ struct IncompleteCholesky {
             z[i] /= scaling[i];
     }
 };
+long double scalar_product(std::span<const double> a, std::span<const double> b) {
+    long double sum = 0;
+    for (std::size_t i = 0; i < a.size(); ++i)
+        sum += static_cast<long double>(a[i]) * b[i];
+    return sum;
+}
+// A-orthonormal coarse columns Z implement the balanced SPD preconditioner
+// (I-Z Z^T A) B (I-A Z Z^T) + Z Z^T, B=IC(0)^-1. No operator/tolerance change.
+struct BalancedPreconditioner {
+    IncompleteCholesky local;
+    std::vector<std::vector<double>> basis, image;
+    std::vector<double> work, coefficients, correction;
+    BalancedPreconditioner(const CsrMatrix& a, std::span<const double> diagonal)
+        : local(a, diagonal), work(a.size()) {
+        for (auto column : a.coarse_modes) {
+            const double length = std::sqrt(static_cast<double>(scalar_product(column, column)));
+            if (!(length > 0))
+                continue;
+            for (auto& value : column)
+                value /= length;
+            auto product = a.multiply(column);
+            const long double original = scalar_product(column, product);
+            for (unsigned pass = 0; pass < 2; ++pass)
+                for (std::size_t j = 0; j < basis.size(); ++j) {
+                    const double coefficient =
+                        static_cast<double>(scalar_product(basis[j], product));
+                    for (std::size_t i = 0; i < column.size(); ++i) {
+                        column[i] -= coefficient * basis[j][i];
+                        product[i] -= coefficient * image[j][i];
+                    }
+                }
+            const long double energy = scalar_product(column, product);
+            // Drop only dependent preconditioning columns; every physical DOF remains.
+            if (!(original > 0) ||
+                !(energy > 64 * std::numeric_limits<double>::epsilon() * original))
+                continue;
+            const double scale = std::sqrt(static_cast<double>(energy));
+            for (std::size_t i = 0; i < column.size(); ++i) {
+                column[i] /= scale;
+                product[i] /= scale;
+            }
+            basis.push_back(std::move(column));
+            image.push_back(std::move(product));
+        }
+        coefficients.resize(basis.size());
+        correction.resize(basis.size());
+    }
+    void apply(std::span<const double> rhs, std::vector<double>& z) {
+        if (basis.empty()) {
+            local.apply(rhs, z);
+            return;
+        }
+        std::copy(rhs.begin(), rhs.end(), work.begin());
+        for (std::size_t j = 0; j < basis.size(); ++j) {
+            coefficients[j] = static_cast<double>(scalar_product(basis[j], rhs));
+            for (std::size_t i = 0; i < work.size(); ++i)
+                work[i] -= image[j][i] * coefficients[j];
+        }
+        local.apply(work, z);
+        for (std::size_t j = 0; j < basis.size(); ++j)
+            correction[j] = coefficients[j] - static_cast<double>(scalar_product(image[j], z));
+        for (std::size_t j = 0; j < basis.size(); ++j)
+            for (std::size_t i = 0; i < z.size(); ++i)
+                z[i] += basis[j][i] * correction[j];
+    }
+};
 } // namespace
 Result<LinearSolve> pcg(const CsrMatrix& a,
                         std::span<const double> b,
@@ -178,7 +246,14 @@ Result<LinearSolve> pcg(const CsrMatrix& a,
     for (double d : diagonal)
         if (!(d > 0) || !std::isfinite(d))
             return {std::nullopt, "PCG requires positive finite diagonal"};
-    const IncompleteCholesky preconditioner(a, diagonal);
+    for (const auto& mode : a.coarse_modes)
+        if (mode.size() != n ||
+            !std::all_of(mode.begin(), mode.end(), [](double x) { return std::isfinite(x); }))
+            return {std::nullopt, "invalid PCG coarse mode"};
+    BalancedPreconditioner preconditioner(a, diagonal);
+    const bool trace = std::getenv("CHIPCAE_CUTCELL_PCG_TRACE") != nullptr;
+    if (trace)
+        std::cerr << "pcg start n=" << n << " coarse=" << preconditioner.basis.size() << std::endl;
     const auto inner = [](const auto& x, const auto& y) {
         return std::inner_product(x.begin(), x.end(), y.begin(), 0.);
     };
@@ -196,6 +271,9 @@ Result<LinearSolve> pcg(const CsrMatrix& a,
     const std::size_t maximum = std::max<std::size_t>(500, 10 * n);
     for (std::size_t iteration = 0; iteration <= maximum; ++iteration) {
         out.relative_residual = std::sqrt(inner(r, r)) / scale;
+        if (trace && iteration > 0 && iteration % 500 == 0)
+            std::cerr << "pcg progress n=" << n << " iteration=" << iteration
+                      << " recursive_residual=" << out.relative_residual << std::endl;
         if (out.relative_residual <= tolerance) {
             // Recompute the actual residual; recursive CG residuals can hide loss of orthogonality.
             ax = a.multiply(out.x);
@@ -204,6 +282,9 @@ Result<LinearSolve> pcg(const CsrMatrix& a,
             out.relative_residual = std::sqrt(inner(r, r)) / scale;
             if (out.relative_residual <= 8 * tolerance) {
                 out.iterations = iteration;
+                if (trace)
+                    std::cerr << "pcg done n=" << n << " iterations=" << iteration
+                              << " true_residual=" << out.relative_residual << std::endl;
                 return {std::move(out), {}};
             }
             for (std::size_t i = 0; i < n; ++i)

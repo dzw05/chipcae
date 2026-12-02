@@ -35,6 +35,37 @@ int main() {
             test::close(x, 1, "analytic tridiagonal solution");
         test::require(solution.value->iterations <= 2,
                       "IC(0) must exactly precondition a tridiagonal SPD system");
+        // With a complete coarse basis the balanced correction is the exact
+        // inverse, even when IC(0) drops fill on a 2-D five-point stencil.
+        constexpr std::size_t side = 5, total = side * side;
+        std::vector<Triplet> grid_entries;
+        std::vector<double> grid_rhs(total);
+        for (std::size_t y = 0; y < side; ++y)
+            for (std::size_t x = 0; x < side; ++x) {
+                const auto i = y * side + x;
+                grid_entries.push_back({i, i, 4});
+                std::size_t neighbours = 0;
+                for (auto j : {x > 0 ? i - 1 : total,
+                               x + 1 < side ? i + 1 : total,
+                               y > 0 ? i - side : total,
+                               y + 1 < side ? i + side : total})
+                    if (j < total) {
+                        grid_entries.push_back({i, j, -1});
+                        ++neighbours;
+                    }
+                grid_rhs[i] = 4 - static_cast<double>(neighbours);
+            }
+        auto grid = compress(total, grid_entries);
+        for (std::size_t i = 0; i < total; ++i) {
+            grid.coarse_modes.emplace_back(total, 0);
+            grid.coarse_modes.back()[i] = 1;
+        }
+        const auto coarse_solve = pcg(grid, grid_rhs);
+        test::require(bool(coarse_solve), coarse_solve.error.c_str());
+        for (double x : coarse_solve.value->x)
+            test::close(x, 1, "analytic grid solution");
+        test::require(coarse_solve.value->iterations <= 2,
+                      "complete balanced coarse space must invert the operator exactly");
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         return 1;

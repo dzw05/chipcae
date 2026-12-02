@@ -12,6 +12,7 @@ using Materials = std::map<int, Material>;
 struct CsrMatrix {
     std::vector<std::size_t> offsets, columns;
     std::vector<double> values;
+    std::vector<std::vector<double>> coarse_modes; // optional balanced coarse preconditioner
     std::size_t size() const { return offsets.empty() ? 0 : offsets.size() - 1; }
     std::vector<double> multiply(std::span<const double>) const;
 };

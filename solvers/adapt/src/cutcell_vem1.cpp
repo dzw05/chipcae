@@ -231,6 +231,34 @@ Result<Solution> solve(const Mesh& mesh,
         }
         solution.matrix.offsets.push_back(solution.matrix.values.size());
     }
+    // Geometry-only coarse fields address the low-energy modes of scalar
+    // diffusion and 3-D thin-package elasticity. The balanced correction is
+    // solely a preconditioner; all original free DOFs and residual checks remain.
+    auto& modes = solution.matrix.coarse_modes;
+    modes.assign(components == 1 ? 4 : 9, std::vector<double>(solution.free_dofs.size()));
+    const auto center = (mesh.domain.lower + mesh.domain.upper) * .5;
+    const double length = norm(mesh.domain.upper - mesh.domain.lower);
+    for (std::size_t i = 0; i < solution.free_dofs.size(); ++i) {
+        const auto full = solution.free_dofs[i], vertex = full / components, d = full % components;
+        const auto x = (mesh.vertices[vertex] - center) / length;
+        if (components == 1) {
+            modes[0][i] = 1;
+            for (std::size_t j = 0; j < 3; ++j)
+                modes[j + 1][i] = x[j];
+        } else {
+            modes[d][i] = 1;
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                Vec3 unit{};
+                unit[axis] = 1;
+                modes[3 + axis][i] = cross(unit, x)[d];
+            }
+            // Kirchhoff bending fields: zero transverse shear, small in-plane
+            // strain proportional to thickness; coefficients are not load-fitted.
+            modes[6][i] = d == 0 ? -2 * x[2] * x[0] : d == 2 ? x[0] * x[0] : 0;
+            modes[7][i] = d == 1 ? -2 * x[2] * x[1] : d == 2 ? x[1] * x[1] : 0;
+            modes[8][i] = d == 0 ? -x[2] * x[1] : d == 1 ? -x[2] * x[0] : x[0] * x[1];
+        }
+    }
     solution.rhs = rhs;
     std::vector<double> warm(rows.size());
     if (!initial.empty())

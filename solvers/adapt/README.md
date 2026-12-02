@@ -281,3 +281,13 @@ CSR products recover multiplication error with FMA and summation error with
 compensation; CG accumulates iterates in extended precision. This addresses
 affine-field cancellation without changing the operator, tolerance, or true
 residual check.
+
+IC(0) is balanced with a small geometry-only coarse space: affine scalar
+fields for heat, and rigid plus three Kirchhoff bending fields for mechanics.
+Columns are A-orthonormalised with reorthogonalisation; only dependent
+preconditioning columns are dropped. The SPD correction is
+(I-ZZ^T A) B (I-AZZ^T)+ZZ^T, B=IC(0)^-1. It changes neither A nor the
+physical solution space. A complete-basis five-point-stencil regression checks
+that the correction is an exact inverse. Set CHIPCAE_CUTCELL_PCG_TRACE for
+optional iteration diagnostics; convergence still requires the original true
+residual criterion.
