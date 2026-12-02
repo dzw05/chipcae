@@ -14,6 +14,7 @@ struct ColaggUnsupported : std::runtime_error {
 
 struct ColaggMaps {
     // Length n_nodes. Row 3*i+c of A_q1 is node i, component c in {0,1,2} (byVDIM).
+    // Column IDs are contiguous from zero, ordered on the sorted Cartesian axes.
     std::vector<int> column_id;
     std::vector<int> layer_lo;
     std::vector<int> layer_hi;
@@ -66,6 +67,9 @@ ColaggHierarchy build_colagg_hierarchy(Mat A_q1,
 
 // P_q2q1 is the raw geometric transfer. Setup retains it unchanged and installs
 // a private G6 copy (essential columns inject only at the six vertex anchors).
+// Q2 mode installs private direct RAP operators starting with P_c^T A_q2 P_c
+// at Q1, then using P1 and P2; PCMG retains these matrices. The supplied Q1
+// hierarchy remains unchanged and is used directly in Q1 mode.
 // A_fine is the operator at the finest PCMG level and must be the same Mat
 // pointer as the corresponding input:
 //   - Q2 mode: A_q2 and P_q2q1 are both non-null; A_fine must equal A_q2;

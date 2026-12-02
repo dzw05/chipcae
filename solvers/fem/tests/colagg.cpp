@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -25,6 +26,7 @@
 #include <string>
 #include <sys/resource.h>
 #include <sys/wait.h>
+#include <thread>
 #include <type_traits>
 #include <unistd.h>
 #include <utility>
@@ -799,9 +801,12 @@ std::vector<PetscInt> essential_columns(Mat p, const std::vector<PetscInt>& fine
     return result;
 }
 
-void check_rap(Mat fine, Mat p, Mat coarse) {
+void check_rap(Mat fine, Mat p, Mat coarse, PetscInt expected_block = 1) {
     Matrix expected, difference;
     check(MatPtAP(fine, p, MAT_INITIAL_MATRIX, PETSC_DEFAULT, expected.out()), "independent RAP");
+    PetscBool equal = PETSC_FALSE;
+    check(MatEqual(expected, coarse, &equal), "unmodified RAP values");
+    require(equal == PETSC_TRUE, "stored coarse operator retains the direct MatPtAP result");
     check(MatDuplicate(expected, MAT_COPY_VALUES, difference.out()), "RAP difference");
     check(MatAXPY(difference, -1, coarse, DIFFERENT_NONZERO_PATTERN), "RAP subtraction");
     PetscReal error = 0, norm = 0;
@@ -810,7 +815,7 @@ void check_rap(Mat fine, Mat p, Mat coarse) {
     require(error / norm <= 1e-12, "stored coarse operator equals explicit P^T A P");
     PetscInt block = 0;
     check(MatGetBlockSize(coarse, &block), "modal block size");
-    require(block == 1, "modal operators have block size 1");
+    require(block == expected_block, "Galerkin operator has the prescribed block size");
     PetscBool aij = PETSC_FALSE;
     check(PetscObjectTypeCompare(reinterpret_cast<PetscObject>(coarse), MATSEQAIJ, &aij),
           "modal matrix type");
@@ -820,9 +825,13 @@ void check_rap(Mat fine, Mat p, Mat coarse) {
 struct Spd {
     std::string method;
     double lambda = 0;
+    bool symmetric = false;
 };
 
-Spd check_spd(Mat a, Mat prolongation, const std::vector<PetscInt>& fine_pins) {
+Spd check_spd(Mat a,
+              Mat prolongation,
+              const std::vector<PetscInt>& fine_pins,
+              bool collect_failed_symmetry = false) {
     PetscBool symmetric = PETSC_FALSE;
     check(MatIsSymmetric(a, 1e-12, &symmetric), "coarse symmetry");
     if (symmetric != PETSC_TRUE) {
@@ -837,7 +846,11 @@ Spd check_spd(Mat a, Mat prolongation, const std::vector<PetscInt>& fine_pins) {
         std::cerr << "Coarse symmetry diagnostic: skew Frobenius=" << std::setprecision(17) << skew
                   << ", relative=" << skew / scale << '\n';
     }
-    require(symmetric == PETSC_TRUE, "coarse symmetry flag at 1e-12");
+    // Measurement runs retain the failed flag in `correct` and still collect
+    // timings. The standalone SPD test continues to fail immediately. Spectral
+    // values on a failed row are diagnostics, never evidence of passing SPD.
+    if (!collect_failed_symmetry)
+        require(symmetric == PETSC_TRUE, "coarse symmetry flag at 1e-12");
     const auto retained = essential_columns(prolongation, fine_pins);
     for (const auto i : retained) {
         PetscScalar diagonal = 0;
@@ -847,6 +860,7 @@ Spd check_spd(Mat a, Mat prolongation, const std::vector<PetscInt>& fine_pins) {
     PetscInt n = 0;
     check(MatGetSize(a, &n, nullptr), "coarse order");
     Spd result;
+    result.symmetric = symmetric == PETSC_TRUE;
     if (n <= 4000) {
         result.method = "dense_eig";
         Matrix dense;
@@ -1094,6 +1108,17 @@ void test_build_validation(Fixture& f) {
     auto maps = f.low.maps;
     maps.column_id[0] = *std::max_element(maps.column_id.begin(), maps.column_id.end()) + 2;
     reject([&] { build(f.low.A, maps, f.low.xyz, f.low.constraints); }, "column_id");
+    for (const int offset : {1, 50}) {
+        maps = f.low.maps;
+        for (auto& column : maps.column_id)
+            column += offset;
+        reject([&] { build(f.low.A, maps, f.low.xyz, f.low.constraints); }, "column_id");
+        maps = f.low.maps;
+        for (auto& column : maps.column_id)
+            if (column >= 7)
+                column += offset;
+        reject([&] { build(f.low.A, maps, f.low.xyz, f.low.constraints); }, "column_id");
+    }
     maps = f.low.maps;
     maps.layer_lo[0] = -1;
     reject([&] { build(f.low.A, maps, f.low.xyz, f.low.constraints); }, "layer_lo");
@@ -1470,6 +1495,38 @@ double top_pv(Fixture& f, Vec x) {
     return maximum - minimum;
 }
 
+void check_near_nullspace(Mat geometric, const ColaggCoordinates& xyz) {
+    MatNullSpace near = nullptr;
+    check(MatGetNearNullSpace(geometric, &near), "geometric near-nullspace");
+    require(near != nullptr, "geometric operators retain rigid-body near-nullspace data");
+    PetscBool constant = PETSC_FALSE;
+    PetscInt count = 0;
+    const Vec* vectors = nullptr;
+    check(MatNullSpaceGetVecs(near, &constant, &count, &vectors), "near-nullspace vectors");
+    require(count == 6 && constant == PETSC_FALSE, "six geometric rigid-body vectors");
+    for (PetscInt i = 0; i < count; ++i)
+        for (PetscInt j = 0; j <= i; ++j) {
+            PetscScalar dot = 0;
+            check(VecDot(vectors[i], vectors[j], &dot), "near-nullspace Gram matrix");
+            require(std::abs(dot - (i == j ? 1. : 0.)) <= 1e-12,
+                    "near-nullspace vectors are mutually orthonormal at 1e-12");
+        }
+    for (int mode = 0; mode < 6; ++mode) {
+        auto target = rigid(xyz, mode);
+        mfem::Vector field(target.data(), static_cast<int>(target.size()));
+        auto residual = petsc_vector(field);
+        PetscReal original = 0, error = 0;
+        check(VecNorm(residual, NORM_2, &original), "geometric RBM norm");
+        for (PetscInt j = 0; j < count; ++j) {
+            PetscScalar dot = 0;
+            check(VecDot(residual, vectors[j], &dot), "geometric RBM projection");
+            check(VecAXPY(residual, -dot, vectors[j]), "geometric RBM subtraction");
+        }
+        check(VecNorm(residual, NORM_2, &error), "geometric RBM range error");
+        require(error / original <= 1e-12, "near-nullspace spans actual nodal geometric RBMs");
+    }
+}
+
 void check_setup(
     KSP ksp, Fixture& f, const ColaggHierarchy& h, ColaggOptions options, bool q2 = true) {
     const char* type = nullptr;
@@ -1497,6 +1554,7 @@ void check_setup(
     PCMGGalerkinType galerkin;
     check(PCMGGetGalerkin(pc, &galerkin), "Galerkin mode");
     require(galerkin == PC_MG_GALERKIN_NONE, "PCMG uses explicitly installed RAP operators");
+    std::vector<Mat> operators(static_cast<std::size_t>(levels));
     for (PetscInt level = 1; level < levels; ++level) {
         KSP smoother = nullptr;
         check(PCMGGetSmoother(pc, level, &smoother), "PCMG smoother");
@@ -1511,10 +1569,12 @@ void check_setup(
                 "L1 uses column PCSHELL, higher levels use point-block Jacobi");
         Mat a = nullptr, p = nullptr;
         check(KSPGetOperators(smoother, &a, &p), "explicit level operator");
-        Mat expected = level == levels - 1         ? (q2 ? f.high.A.value : f.low.A.value)
-                       : level == levels - 2 && q2 ? f.low.A.value
-                                                   : h.A1;
-        require(a == expected && p == expected, "PCMG level has the exact explicit operator");
+        operators[static_cast<std::size_t>(level)] = a;
+        require(a == p, "PCMG uses the same level operator and preconditioning matrix");
+        if (!q2 || level == levels - 1) {
+            Mat expected = level == levels - 1 ? (q2 ? f.high.A.value : f.low.A.value) : h.A1;
+            require(a == expected, "PCMG retains the supplied operator where no Q2 RAP is needed");
+        }
         Mat interpolation = nullptr;
         check(PCMGGetInterpolation(pc, level, &interpolation), "explicit level interpolation");
         Mat expected_interpolation = q2 && level == levels - 1              ? f.Pc.value
@@ -1534,6 +1594,20 @@ void check_setup(
     KSP coarse = nullptr;
     PC coarse_pc = nullptr;
     check(PCMGGetCoarseSolve(pc, &coarse), "coarse solver setup");
+    Mat coarse_p = nullptr;
+    check(KSPGetOperators(coarse, &operators[0], &coarse_p), "coarse explicit operator");
+    require(operators[0] == coarse_p, "coarse operator/preconditioner identity");
+    if (!q2)
+        require(operators[0] == (options.three_level ? h.A1 : h.A0),
+                "Q1 mode retains the supplied coarse operator");
+    for (PetscInt level = levels - 1; level > 0; --level) {
+        Mat interpolation = nullptr;
+        check(PCMGGetInterpolation(pc, level, &interpolation), "RAP transfer");
+        check_rap(operators[static_cast<std::size_t>(level)],
+                  interpolation,
+                  operators[static_cast<std::size_t>(level - 1)],
+                  q2 && level == levels - 1 ? 3 : 1);
+    }
     check(KSPGetPC(coarse, &coarse_pc), "coarse solver PC");
     check(PCGetType(coarse_pc, &type), "coarse PC type");
     require(std::string(type) == PCLU, "coarse solve uses LU");
@@ -1543,31 +1617,138 @@ void check_setup(
     MatFactorShiftType shift;
     check(PCFactorGetShiftType(coarse_pc, &shift), "coarse shift type");
     require(shift == MAT_SHIFT_NONE, "coarse LU has no diagonal shift");
-    for (Mat geometric : {f.low.A.value, q2 ? f.high.A.value : f.low.A.value}) {
-        MatNullSpace near = nullptr;
-        check(MatGetNearNullSpace(geometric, &near), "geometric near-nullspace");
-        require(near != nullptr, "geometric operators retain rigid-body near-nullspace data");
-        PetscBool constant = PETSC_FALSE;
-        PetscInt count = 0;
-        check(MatNullSpaceGetVecs(near, &constant, &count, nullptr), "near-nullspace mode count");
-        require(count == 6 && constant == PETSC_FALSE, "six geometric rigid-body vectors");
-        const Vec* vectors = nullptr;
-        check(MatNullSpaceGetVecs(near, nullptr, nullptr, &vectors), "near-nullspace vectors");
-        for (int mode = 0; mode < 6; ++mode) {
-            auto target = rigid(geometric == f.low.A.value ? f.low.xyz : f.high.xyz, mode);
-            mfem::Vector field(target.data(), static_cast<int>(target.size()));
-            auto residual = petsc_vector(field);
-            PetscReal original = 0, error = 0;
-            check(VecNorm(residual, NORM_2, &original), "geometric RBM norm");
-            for (PetscInt j = 0; j < count; ++j) {
-                PetscScalar dot = 0;
-                check(VecDot(residual, vectors[j], &dot), "geometric RBM projection");
-                check(VecAXPY(residual, -dot, vectors[j]), "geometric RBM subtraction");
-            }
-            check(VecNorm(residual, NORM_2, &error), "geometric RBM range error");
-            require(error / original <= 1e-12, "near-nullspace spans actual nodal geometric RBMs");
-        }
+    check_near_nullspace(f.low.A, f.low.xyz);
+    if (q2) {
+        check_near_nullspace(f.high.A, f.high.xyz);
+        check_near_nullspace(operators[static_cast<std::size_t>(levels - 2)], f.low.xyz);
     }
+}
+
+void test_q2_galerkin_setup() {
+    Fixture f(small);
+    // Deliberately make the Q2 operator differ from the supplied rediscretized
+    // Q1 matrix while retaining the six DIAG_ONE constraints.
+    check(MatScale(f.high.A, 2.), "distinct Q2 operator");
+    check(MatZeroRowsColumns(
+              f.high.A, 6, f.high.constraints.essential_dofs.data(), 1., nullptr, nullptr),
+          "retain Q2 unit constraints");
+    Matrix original_q1, original_transfer;
+    check(MatDuplicate(f.low.A, MAT_COPY_VALUES, original_q1.out()), "retain input Q1");
+    check(MatDuplicate(f.P, MAT_COPY_VALUES, original_transfer.out()), "retain input transfer");
+    for (const bool three : {false, true}) {
+        ColaggOptions options;
+        options.three_level = three;
+        auto h = hierarchy(f, options);
+        Solver ksp;
+        check(KSPCreate(PETSC_COMM_SELF, ksp.out()), "distinct-Q2 KSP");
+        for (int repeat = 0; repeat < 2; ++repeat) {
+            setup_colagg_ksp(ksp, f.high.A, h, f.high.A, f.P, options);
+            check_setup(ksp, f, h, options);
+        }
+        PetscBool equal = PETSC_FALSE;
+        check(MatEqual(f.low.A, original_q1, &equal), "input Q1 preservation");
+        require(equal == PETSC_TRUE, "Q2 setup leaves the caller's Q1 matrix unchanged");
+        check(MatEqual(f.P, original_transfer, &equal), "raw transfer preservation");
+        require(equal == PETSC_TRUE, "Q2 setup leaves the caller's geometric transfer unchanged");
+        check_rap(f.low.A, h.P1, h.A1);
+        if (!three)
+            check_rap(h.A1, h.P2, h.A0);
+    }
+}
+
+void test_translated_near_nullspace() {
+    Fixture f(small);
+    for (auto* xyz : {&f.low.xyz, &f.high.xyz}) {
+        for (auto& x : xyz->x)
+            x += 1e4;
+        for (auto& y : xyz->y)
+            y -= 2e4;
+        for (auto& z : xyz->z)
+            z += 3e4;
+    }
+    auto h = hierarchy(f);
+    check_near_nullspace(f.low.A, f.low.xyz);
+    Solver ksp;
+    check(KSPCreate(PETSC_COMM_SELF, ksp.out()), "translated RBM KSP");
+    setup_colagg_ksp(ksp, f.high.A, h, f.high.A, f.P);
+    check_near_nullspace(f.high.A, f.high.xyz);
+}
+
+struct CoarseSolveProbe {
+    using Solve = PetscErrorCode (*)(Mat, Vec, Vec);
+    Solve original = nullptr;
+    int calls = 0;
+    double seconds = 0;
+};
+
+PetscErrorCode timed_factor_solve(Mat factor, Vec b, Vec x) {
+    PetscObject object = nullptr;
+    PetscCall(PetscObjectQuery(reinterpret_cast<PetscObject>(factor), "coarse_probe", &object));
+    void* pointer = nullptr;
+    PetscCall(PetscContainerGetPointer(reinterpret_cast<PetscContainer>(object), &pointer));
+    auto& probe = *static_cast<CoarseSolveProbe*>(pointer);
+    const auto start = std::chrono::steady_clock::now();
+    // A known delay inside each triangular solve distinguishes accumulated
+    // callback time from zero, the final call, and a stale previous solve.
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    PetscCall(probe.original(factor, b, x));
+    probe.seconds +=
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    ++probe.calls;
+    return PETSC_SUCCESS;
+}
+
+void test_coarse_solve_timing() {
+    Fixture f(small);
+    auto h = hierarchy(f);
+    CoarseSolveProbe probe;
+    Solver ksp;
+    check(KSPCreate(PETSC_COMM_SELF, ksp.out()), "coarse clock KSP");
+    setup_colagg_ksp(ksp, f.high.A, h, f.high.A, f.P);
+    PC mg = nullptr, lu = nullptr;
+    KSP coarse = nullptr;
+    Mat factor = nullptr;
+    check(KSPGetPC(ksp, &mg), "coarse clock MG");
+    check(PCMGGetCoarseSolve(mg, &coarse), "coarse clock solver");
+    check(KSPGetPC(coarse, &lu), "coarse clock PC");
+    check(PCFactorGetMatrix(lu, &factor), "coarse clock factor");
+    PetscErrorCodeFn* operation = nullptr;
+    check(MatGetOperation(factor, MATOP_SOLVE, &operation), "original triangular solve");
+    probe.original = reinterpret_cast<CoarseSolveProbe::Solve>(operation);
+    require(probe.original != nullptr, "native factor has a triangular solve");
+    Container context;
+    check(PetscContainerCreate(PETSC_COMM_SELF, context.out()), "coarse probe container");
+    check(PetscContainerSetPointer(context, &probe), "coarse probe context");
+    check(PetscObjectCompose(reinterpret_cast<PetscObject>(factor),
+                             "coarse_probe",
+                             reinterpret_cast<PetscObject>(context.value)),
+          "factor-owned timing probe");
+    check(MatSetOperation(
+              factor, MATOP_SOLVE, reinterpret_cast<PetscErrorCodeFn*>(timed_factor_solve)),
+          "observe native triangular solves");
+    auto x = duplicate(f.high.b);
+    for (int repeat = 0; repeat < 2; ++repeat) {
+        probe.calls = 0;
+        probe.seconds = 0;
+        check(VecSet(x, 0), "coarse clock initial iterate");
+        const auto record = solve_colagg(ksp, f.high.b, x, f.high.A);
+        require(probe.calls > 1 && probe.seconds >= .001 * probe.calls,
+                "KSPSolve invokes multiple observed coarse triangular solves");
+        require(record.coarse_solve_seconds >= probe.seconds &&
+                    record.coarse_solve_seconds <= record.solve_seconds,
+                "record accumulates every coarse callback within this KSPSolve");
+        std::cerr << "Coarse clock measured: calls=" << probe.calls << std::setprecision(17)
+                  << ", factor seconds=" << probe.seconds
+                  << ", callback seconds=" << record.coarse_solve_seconds << '\n';
+    }
+    const int previous_calls = probe.calls;
+    auto zero = duplicate(f.high.b);
+    check(VecSet(zero, 0), "zero coarse clock RHS");
+    check(VecSet(x, 0), "zero coarse clock iterate");
+    const auto record = solve_colagg(ksp, zero, x, f.high.A);
+    require(record.iterations == 0 && probe.calls == previous_calls &&
+                std::abs(record.coarse_solve_seconds) <= 1e-15,
+            "coarse timer resets when a subsequent KSPSolve performs no coarse solve");
 }
 
 void test_three_level_columns() {
@@ -1726,6 +1907,8 @@ struct Measurement {
                     << " exceeds 1e-6";
             return message.str();
         }
+        if (!spd.symmetric)
+            return "coarse symmetry flag at 1e-12 failed";
         if (!correct)
             return "correctness gate failed";
         if (!gate_a1)
@@ -1751,12 +1934,8 @@ Measurement measure(Fixture& f, ColaggOptions options = {}) {
     measured.options = options;
     measured.rank3 = h.n_rank3_aggregates_p1;
     measured.deficient = h.n_rank_deficient_aggregates_p2;
-    if (options.three_level)
-        measured.spd = check_spd(h.A1, h.P1, f.low.constraints.essential_dofs);
-    else {
+    if (!options.three_level) {
         check_rap(h.A1, h.P2, h.A0);
-        auto composed = product(h.P1, h.P2);
-        measured.spd = check_spd(h.A0, composed, f.low.constraints.essential_dofs);
         // The S command separately checks all P1 trials. All measured cases
         // check the three composed RBM ranges required by the brief.
         measured.rbm = check_rbm(f, h, false);
@@ -1766,6 +1945,18 @@ Measurement measure(Fixture& f, ColaggOptions options = {}) {
     check(KSPCreate(PETSC_COMM_SELF, ksp.out()), "colagg KSP");
     setup_colagg_ksp(ksp, f.high.A, h, f.high.A, f.P, options);
     check_setup(ksp, f, h, options);
+    PC mg = nullptr;
+    KSP coarse = nullptr;
+    Mat coarse_a = nullptr;
+    check(KSPGetPC(ksp, &mg), "measured MG");
+    check(PCMGGetCoarseSolve(mg, &coarse), "measured coarse solver");
+    check(KSPGetOperators(coarse, &coarse_a, nullptr), "actual installed coarse operator");
+    if (options.three_level)
+        measured.spd = check_spd(coarse_a, h.P1, f.low.constraints.essential_dofs, true);
+    else {
+        auto composed = product(h.P1, h.P2);
+        measured.spd = check_spd(coarse_a, composed, f.low.constraints.essential_dofs, true);
+    }
     auto x = duplicate(f.high.b);
     check(VecSet(x, 0), "zero initial iterate");
     measured.record = solve_colagg(ksp, f.high.b, x, f.high.A, options);
@@ -1788,8 +1979,8 @@ Measurement measure(Fixture& f, ColaggOptions options = {}) {
     measured.reference_r1 = reference.r1;
     measured.r2 = relative_difference(x, reference.x);
     measured.pv = std::abs(top_pv(f, x) - top_pv(f, reference.x)) / top_pv(f, reference.x);
-    measured.correct = measured.reference_r1 <= 1e-6 && measured.r1 <= 1e-6 &&
-                       measured.r2 <= 1e-6 && measured.pv <= 1e-6;
+    measured.correct = measured.spd.symmetric && measured.reference_r1 <= 1e-6 &&
+                       measured.r1 <= 1e-6 && measured.r2 <= 1e-6 && measured.pv <= 1e-6;
     PetscReal anorm = 0;
     check(MatNorm(f.high.A, NORM_INFINITY, &anorm), "exact matrix infinity norm");
     const double xnorm = norm(x, NORM_INFINITY), bnorm = norm(f.high.b, NORM_INFINITY);
@@ -1814,12 +2005,8 @@ Measurement measure(Fixture& f, ColaggOptions options = {}) {
     MatInfo info{};
     check(MatGetInfo(f.high.A, MAT_LOCAL, &info), "fine nnz");
     measured.fine_nnz = static_cast<PetscInt>(info.nz_used);
-    PC mg = nullptr;
-    KSP coarse = nullptr;
     PC lu = nullptr;
-    Mat factor = nullptr, coarse_a = options.three_level ? h.A1 : h.A0;
-    check(KSPGetPC(ksp, &mg), "factor MG");
-    check(PCMGGetCoarseSolve(mg, &coarse), "factor coarse KSP");
+    Mat factor = nullptr;
     check(KSPGetPC(coarse, &lu), "factor coarse PC");
     check(PCFactorGetMatrix(lu, &factor), "coarse factor matrix");
     PetscObject rss_metadata = nullptr;
@@ -1865,7 +2052,13 @@ Measurement measure(Fixture& f, ColaggOptions options = {}) {
     std::set<Mat> stored{f.high.A.value, f.low.A.value, h.P1, h.A1, h.P2, h.A0};
     PetscInt levels = 0;
     check(PCMGGetLevels(mg, &levels), "hierarchy storage level count");
+    stored.insert(coarse_a);
     for (PetscInt level = 1; level < levels; ++level) {
+        KSP smoother = nullptr;
+        Mat installed = nullptr;
+        check(PCMGGetSmoother(mg, level, &smoother), "hierarchy operator storage");
+        check(KSPGetOperators(smoother, &installed, nullptr), "installed hierarchy storage");
+        stored.insert(installed);
         Mat interpolation = nullptr;
         check(PCMGGetInterpolation(mg, level, &interpolation), "hierarchy interpolation storage");
         stored.insert(interpolation);
@@ -1919,7 +2112,10 @@ void test_failed_measurement_reporting();
 void test_nonapplicable_factor_reporting();
 
 void test_analytic() {
-    run_checks({{"S analytic solve and Q1 setup", check_analytic},
+    run_checks({{"Q2 constrained Galerkin setup", test_q2_galerkin_setup},
+                {"translated RBM orthonormality", test_translated_near_nullspace},
+                {"coarse solve callback timing", test_coarse_solve_timing},
+                {"S analytic solve and Q1 setup", check_analytic},
                 {"three-level Q1 column solves", test_three_level_columns},
                 {"failed reference measurement reporting", test_failed_measurement_reporting},
                 {"nonapplicable factor reporting", test_nonapplicable_factor_reporting},

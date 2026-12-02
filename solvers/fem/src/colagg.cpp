@@ -167,6 +167,11 @@ void validate_inputs(Mat a,
     const auto column_count =
         static_cast<std::size_t>(*std::max_element(maps.column_id.begin(), maps.column_id.end())) +
         1;
+    std::vector<bool> present(column_count, false);
+    for (const auto column : maps.column_id)
+        present[static_cast<std::size_t>(column)] = true;
+    require(std::all_of(present.begin(), present.end(), [](bool value) { return value; }),
+            "column_id must be contiguous starting at zero");
     const int last_layer = *std::max_element(maps.layer_hi.begin(), maps.layer_hi.end());
     require(static_cast<std::size_t>(last_layer) + 1 <= nodes / column_count,
             "layer map contains an empty column-layer aggregate");
@@ -405,14 +410,17 @@ void near_nullspace(Mat a, const std::array<std::vector<double>, 6>& modes) {
         check(VecGetArray(vectors[c], &values), "RBM array");
         std::copy(modes[c].begin(), modes[c].end(), values);
         check(VecRestoreArray(vectors[c], &values), "RBM array restore");
-        for (std::size_t previous = 0; previous < c; ++previous) {
-            PetscScalar dot = 0;
-            check(VecDot(vectors[previous], vectors[c], &dot), "RBM orthogonality");
-            check(VecAXPY(vectors[c], -dot, vectors[previous]), "RBM orthogonalization");
-        }
+        // Modified Gram-Schmidt with a second pass retains orthogonality when
+        // translated coordinates make rotations nearly parallel to translations.
+        for (int pass = 0; pass < 2; ++pass)
+            for (std::size_t previous = 0; previous < c; ++previous) {
+                PetscScalar dot = 0;
+                check(VecDot(vectors[previous], vectors[c], &dot), "RBM orthogonality");
+                check(VecAXPY(vectors[c], -dot, vectors[previous]), "RBM orthogonalization");
+            }
         PetscReal norm = 0;
         check(VecNormalize(vectors[c], &norm), "RBM normalization");
-        require(norm > 0, "QR degenerate geometric RBMs");
+        require(std::isfinite(norm) && norm > 0, "QR degenerate geometric RBMs");
         handles[c] = vectors[c];
     }
     NullSpace near;
@@ -501,15 +509,9 @@ double damping_radius(Mat a) {
     return eigen.back();
 }
 
-// MatPtAP and the assembled input can differ across transposed entries by
-// floating-point summation order. Store the symmetric representative of RAP;
-// the independent Frobenius RAP check still uses the unmodified MatPtAP.
 void galerkin(Mat a, Mat p, Mat* result) {
-    Matrix raw, transpose;
+    Matrix raw;
     check(MatPtAP(a, p, MAT_INITIAL_MATRIX, PETSC_DEFAULT, raw.out()), "Galerkin MatPtAP");
-    check(MatTranspose(raw, MAT_INITIAL_MATRIX, transpose.out()), "Galerkin transpose");
-    check(MatAXPY(raw, 1, transpose, DIFFERENT_NONZERO_PATTERN), "Galerkin symmetric sum");
-    check(MatScale(raw, .5), "Galerkin symmetric average");
     check(MatSetBlockSize(raw, 1), "modal Galerkin block size");
     *result = std::exchange(raw.value, nullptr);
 }
@@ -997,7 +999,7 @@ void setup_colagg_ksp(KSP ksp,
         dimensions(h.P2, h.n_colagg, h.n_coarse, "hierarchy P2 dimensions");
         dimensions(h.A0, h.n_coarse, h.n_coarse, "hierarchy A0 dimensions");
     }
-    Matrix constrained_transfer;
+    Matrix constrained_transfer, constrained_q1, constrained_a1, constrained_a0;
     if (A_q2) {
         PetscInt n = 0;
         check(MatGetSize(A_q2, &n, nullptr), "A_q2 size");
@@ -1051,7 +1053,17 @@ void setup_colagg_ksp(KSP ksp,
             check(VecRestoreArrayRead(fine, &read), "Q2 geometric mode restore");
         }
         near_nullspace(A_q2, q2_modes);
+        // Elimination and interpolation do not commute. Derive every installed
+        // coarse operator from the actual constrained transfer and Q2 operator,
+        // retaining the caller's rediscretized hierarchy unchanged for Q1 use.
+        galerkin(A_q2, constrained_transfer, constrained_q1.out());
+        check(MatSetBlockSize(constrained_q1, 3), "constrained Q1 block size");
+        near_nullspace(constrained_q1, q1_modes);
+        galerkin(constrained_q1, h.P1, constrained_a1.out());
+        if (!options.three_level)
+            galerkin(constrained_a1, h.P2, constrained_a0.out());
     }
+    const Mat q1 = A_q2 ? constrained_q1.value : metadata->q1.value;
     auto state = std::make_shared<SetupData>();
     state->hierarchy = metadata;
     state->fine = A_fine;
@@ -1067,11 +1079,11 @@ void setup_colagg_ksp(KSP ksp,
     check(PCSetType(mg, PCMG), "PCMG type");
     std::vector<Mat> operators, transfers;
     if (!options.three_level) {
-        operators.push_back(h.A0);
+        operators.push_back(A_q2 ? constrained_a0.value : h.A0);
         transfers.push_back(h.P2);
     }
-    operators.push_back(h.A1);
-    operators.push_back(metadata->q1);
+    operators.push_back(A_q2 ? constrained_a1.value : h.A1);
+    operators.push_back(q1);
     transfers.push_back(h.P1);
     if (A_q2) {
         operators.push_back(A_q2);
@@ -1106,7 +1118,7 @@ void setup_colagg_ksp(KSP ksp,
         check(KSPGetPC(smoother, &pc), "smoother PC");
         if (level == 1) {
             check(PCSetType(pc, PCSHELL), "column shell");
-            auto context = operators[static_cast<std::size_t>(level)] == metadata->q1.value
+            auto context = operators[static_cast<std::size_t>(level)] == q1
                                ? std::make_unique<ColumnBlocks>(metadata->maps)
                                : std::make_unique<ColumnBlocks>(metadata->column_offsets);
             check(PCShellSetContext(pc, context.get()), "column context");
