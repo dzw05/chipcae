@@ -1,4 +1,4 @@
-#include "chipcae/adapt/cutcell/quadratic_state.hpp"
+#include "cutcell_coupled_goal.hpp"
 
 #include <algorithm>
 #include <numeric>
@@ -217,100 +217,81 @@ std::vector<double> mechanical_residual(const Mesh& mesh,
     return out;
 }
 } // namespace
-Result<DwrReport> goal_estimates_state(const Mesh& mesh,
-                                       const HeatProblem& hp,
-                                       const MechanicsProblem& p,
-                                       const cutcell::Solution& heat,
-                                       const Solution& s,
-                                       const QoiValues& qoi) {
+} // namespace chipcae::adapt::cutcell::k2
+namespace chipcae::adapt::cutcell::detail {
+Result<std::array<CoupledGoalSplit, kQoiCount>> coupled_goal_split(const Mesh& mesh,
+                                                                   const HeatProblem& hp,
+                                                                   const k2::Problem& problem,
+                                                                   const Solution& heat,
+                                                                   const k2::Solution& s,
+                                                                   const QoiValues& qoi) {
     try {
-        DwrReport out;
+        MechanicsProblem p;
+        p.materials = problem.materials;
+        p.delta_temperature = problem.delta_temperature;
+        p.temperature_gradient = problem.temperature_gradient;
+        p.body_force = problem.source;
+        p.neumann = problem.neumann;
+        p.dirichlet = [&](std::size_t, const Vec3& x, std::size_t d) {
+            return problem.dirichlet(x, d);
+        };
+        std::array<CoupledGoalSplit, kQoiCount> out;
         const auto thermal = enriched_heat_max(mesh, hp, heat);
         if (!thermal)
             return {std::nullopt, thermal.error};
-        out.goal[0] = thermal.value->estimate;
-        for (std::size_t q = 1; q < 3; ++q) {
-            const auto dual = solve_adjoint(s, qoi.derivative[q]);
+        out[0].eta_thermal = thermal.value->estimate.eta;
+        out[0].mechanical.resize(mesh.cells.size());
+        for (double value : thermal.value->estimate.indicators)
+            out[0].thermal.push_back(std::sqrt(value));
+        for (std::size_t q = 1; q < kQoiCount; ++q) {
+            const auto dual = k2::solve_adjoint(s, qoi.derivative[q]);
             if (!dual)
                 return {std::nullopt, dual.error};
-            const auto local = mechanical_residual(mesh, p, s, *dual.value);
-            std::vector<double> cell_load(mesh.cells.size()), load(heat.field.nodal.size());
-            std::vector<Vec3> first_load(mesh.cells.size());
-            for (std::size_t e = 0; e < mesh.cells.size(); ++e) {
-                const auto& m = p.materials.at(mesh.cells[e].material);
-                const double ca = m.young * m.expansion / (1 - 2 * m.poisson);
-                for (const auto ref : mesh.cells[e].faces) {
-                    const auto& face = mesh.faces[ref.face];
-                    const auto id = dual.value->system->faces[ref.face].ids.back();
-                    for (std::size_t d = 0; d < 3; ++d)
-                        cell_load[e] += ca * ref.sign * face.area * face.normal[d] *
-                                        dual.value->values[3 * id + d];
-                    if (!p.temperature_gradient.empty())
-                        for (std::size_t j = 0; j < 3; ++j)
-                            first_load[e][j] +=
-                                ca * ref.sign * integrate_face(mesh, face, [&](const Vec3& x) {
-                                    double zn = 0;
-                                    for (std::size_t d = 0; d < 3; ++d)
-                                        zn += face.normal[d] *
-                                              face_value(dual.value->system->faces[ref.face],
-                                                         dual.value->values,
-                                                         x,
-                                                         3,
-                                                         d);
-                                    return (x[j] - mesh.cells[e].centroid[j]) * zn;
-                                });
-                }
-                if (!p.temperature_gradient.empty()) {
-                    const auto id = dual.value->system->cells[e].ids.back();
-                    for (std::size_t j = 0; j < 3; ++j)
-                        first_load[e][j] -=
-                            ca * mesh.cells[e].volume * dual.value->values[3 * id + j];
-                }
-            }
-            if (q == 2 && qoi.value[2] > 0)
-                for (std::size_t f = 0; f < mesh.faces.size(); ++f) {
-                    const auto& face = mesh.faces[f];
-                    if (face.owners.size() != 2 ||
-                        mesh.cells[face.owners[0]].material == mesh.cells[face.owners[1]].material)
-                        continue;
-                    for (auto e : face.owners) {
-                        const auto variation =
-                            traction(stress(p.materials.at(mesh.cells[e].material), {}, 1),
-                                     face.normal) *
-                            .5;
-                        cell_load[e] +=
-                            dot(qoi.interface_traction_integral[f], variation) / qoi.value[2];
-                        if (!p.temperature_gradient.empty())
-                            for (std::size_t j = 0; j < 3; ++j)
-                                first_load[e][j] += dot(qoi.interface_traction_x_integral[f][j] -
-                                                            qoi.interface_traction_integral[f] *
-                                                                mesh.cells[e].centroid[j],
-                                                        variation) /
-                                                    qoi.value[2];
-                    }
-                }
-
-            for (std::size_t e = 0; e < mesh.cells.size(); ++e)
-                for (std::size_t j = 0; j < mesh.cells[e].vertices.size(); ++j)
-                    load[mesh.cells[e].vertices[j]] +=
-                        cell_load[e] * heat.projection[e].integral[j] / mesh.cells[e].volume +
-                        dot(first_load[e], heat.projection[e].gradients[j]);
-            const auto thermal_goal = heat_goal_estimate(mesh, hp, heat, load);
+            out[q].mechanical = k2::mechanical_residual(mesh, p, s, *dual.value);
+            const auto load = thermal_goal_load(mesh, problem, heat, *dual.value, qoi, q);
+            if (!load)
+                return {std::nullopt, load.error};
+            const auto thermal_goal = heat_goal_estimate(mesh, hp, heat, *load.value);
             if (!thermal_goal)
                 return {std::nullopt, thermal_goal.error};
-            // Sum the two absolute channel estimates; no fitted effectivity or
-            // cancellation between thermal and mechanical residuals enters rho.
-            out.goal[q].eta =
-                std::abs(std::accumulate(local.begin(), local.end(), 0.)) + thermal_goal.value->eta;
-            for (std::size_t e = 0; e < local.size(); ++e) {
-                const double indicator =
-                    std::abs(local[e]) + std::sqrt(thermal_goal.value->indicators[e]);
-                out.goal[q].indicators.push_back(indicator * indicator);
+            for (std::size_t e = 0; e < mesh.cells.size(); ++e) {
+                out[q].thermal.push_back(std::sqrt(thermal_goal.value->indicators[e]));
+                out[q].eta_thermal += out[q].thermal.back();
+                out[q].eta_mechanical += std::abs(out[q].mechanical[e]);
             }
         }
         return {std::move(out), {}};
     } catch (const std::exception& e) {
         return {std::nullopt, e.what()};
     }
+}
+} // namespace chipcae::adapt::cutcell::detail
+namespace chipcae::adapt::cutcell::k2 {
+Result<DwrReport> goal_estimates_state(const Mesh& mesh,
+                                       const HeatProblem& hp,
+                                       const MechanicsProblem& p,
+                                       const cutcell::Solution& heat,
+                                       const Solution& s,
+                                       const QoiValues& qoi) {
+    Problem problem;
+    problem.materials = p.materials;
+    problem.delta_temperature = p.delta_temperature;
+    problem.temperature_gradient = p.temperature_gradient;
+    problem.source = p.body_force;
+    problem.neumann = p.neumann;
+    problem.dirichlet = [&](const Vec3& x, std::size_t d) { return p.dirichlet(0, x, d); };
+    const auto split = cutcell::detail::coupled_goal_split(mesh, hp, problem, heat, s, qoi);
+    if (!split)
+        return {std::nullopt, split.error};
+    DwrReport out;
+    for (std::size_t q = 0; q < kQoiCount; ++q) {
+        const auto& channel = (*split.value)[q];
+        out.goal[q].eta = channel.eta_thermal + channel.eta_mechanical;
+        for (std::size_t e = 0; e < mesh.cells.size(); ++e) {
+            const double local = std::abs(channel.thermal[e]) + std::abs(channel.mechanical[e]);
+            out.goal[q].indicators.push_back(local * local);
+        }
+    }
+    return {std::move(out), {}};
 }
 } // namespace chipcae::adapt::cutcell::k2

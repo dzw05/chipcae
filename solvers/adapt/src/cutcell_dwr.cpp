@@ -3,6 +3,8 @@
 #include "chipcae/adapt/cutcell/quadrature.hpp"
 
 #include <algorithm>
+#include <cstdlib>
+#include <iostream>
 #include <limits>
 #include <numeric>
 
@@ -69,7 +71,7 @@ residual(const Mesh& mesh,
 }
 Result<std::vector<double>>
 heat_residual(const Mesh& mesh, const HeatProblem& p, const Solution& s, const Field& z) {
-    return residual(
+    auto result = residual(
         mesh,
         s,
         z,
@@ -84,12 +86,37 @@ heat_residual(const Mesh& mesh, const HeatProblem& p, const Solution& s, const F
             return Vec3{p.neumann ? p.neumann(x, n, m) : 0, 0, 0};
         },
         p.dirichlet);
+    if (!result)
+        return result;
+    const auto recovered = enrich(mesh, z);
+    if (!recovered)
+        return {std::nullopt, recovered.error};
+    for (std::size_t e = 0; e < mesh.cells.size(); ++e) {
+        const auto& c = mesh.cells[e];
+        const auto& projection = s.projection[e];
+        const auto n = c.vertices.size();
+        double trace = 0;
+        for (const auto& g : projection.gradients)
+            trace += p.materials.at(c.material).conductivity * c.volume * dot(g, g);
+        for (std::size_t i = 0; i < n; ++i) {
+            long double primal = 0, weight = 0;
+            for (std::size_t j = 0; j < n; ++j) {
+                const auto v = c.vertices[j];
+                primal += static_cast<long double>(projection.remainder(i, j)) * s.field.nodal[v];
+                weight += static_cast<long double>(projection.remainder(i, j)) *
+                          ((*recovered.value)[e][0](mesh.vertices[v]) - z.nodal[v]);
+            }
+            (*result.value)[e] -=
+                trace / static_cast<double>(n) * static_cast<double>(primal * weight);
+        }
+    }
+    return result;
 }
 GoalEstimate goal_from_contributions(std::span<const double> residuals) {
     GoalEstimate goal;
     double sum = 0;
     for (double r : residuals) {
-        sum += r;
+        sum += std::abs(r);
         goal.indicators.push_back(r * r);
     }
     goal.eta = std::abs(sum);
@@ -139,6 +166,29 @@ Result<GoalEstimate> heat_goal_estimate(const Mesh& mesh,
     const auto z = solve_adjoint(mesh, s, load);
     if (!z)
         return {std::nullopt, z.error};
+    if (std::getenv("CHIPCAE_CUTCELL_TRACE_MARKS")) {
+        const auto recovered = enrich(mesh, *z.value);
+        if (!recovered)
+            return {std::nullopt, recovered.error};
+        double norm_squared = 0;
+        for (std::size_t e = 0; e < mesh.cells.size(); ++e)
+            norm_squared += integrate_cell(mesh, e, [&](const Vec3& x) {
+                const double weight =
+                    (*recovered.value)[e][0](x) - z.value->value(e, s.projection[e], x);
+                return weight * weight;
+            });
+        std::vector<double> reduced(s.free_dofs.size());
+        for (std::size_t i = 0; i < reduced.size(); ++i)
+            reduced[i] = s.field.nodal[s.free_dofs[i]];
+        const auto product = s.matrix.multiply(reduced);
+        long double coarse_pairing = 0;
+        for (std::size_t i = 0; i < reduced.size(); ++i)
+            coarse_pairing +=
+                static_cast<long double>(s.rhs[i] - product[i]) * z.value->nodal[s.free_dofs[i]];
+        std::cout << "thermal_dual recovered_P2_weight_L2=" << std::sqrt(norm_squared)
+                  << " same_space_residual_pairing=" << static_cast<double>(coarse_pairing)
+                  << std::endl;
+    }
     const auto rho = heat_residual(mesh, p, s, *z.value);
     if (!rho)
         return {std::nullopt, rho.error};
@@ -222,7 +272,8 @@ Result<DwrReport> goal_estimates(const Mesh& mesh,
             return {std::nullopt, thermal_residual.error};
         std::vector<double> combined(mesh.cells.size());
         for (std::size_t e = 0; e < combined.size(); ++e)
-            combined[e] = (*mechanical_residual.value)[e] + (*thermal_residual.value)[e];
+            combined[e] =
+                std::abs((*mechanical_residual.value)[e]) + std::abs((*thermal_residual.value)[e]);
         out.goal[q] = goal_from_contributions(combined);
     }
     return {std::move(out), {}};

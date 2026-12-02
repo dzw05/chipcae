@@ -211,3 +211,17 @@ algebraic tolerance; these failures are reported, never accepted as solutions.
 The k=2 work is an element verification milestone. Quadratic transfer,
 QoI adjoints/DWR, and integration into the package adaptation loop remain
 future work, so the failing k=1 package gate still applies.
+
+The affine thermal load and its transpose use the same enhanced trace moments:
+`ca * (integral_boundary T v.n - integral_cell grad(T).v)`. The private
+`thermal_goal_load` retains both terms and rejects material-mixed retained cells.
+The mechanical dual is recovered from P2 to P3 on vertex patches; the thermal
+dual is recovered from P1 to P2. The thermal residual includes the identical
+VEM stabilization used by the primal assembly. Local absolute thermal and
+mechanical residual contributions are added before squaring for the existing
+Dörfler marker; global channel estimates also sum local absolute contributions.
+The per-level trace reports the two channel estimates and their thermal fraction.
+A nonzero recovered thermal weight, rather than same-space Galerkin residual
+contraction, supplies the enrichment. This estimator construction alone does
+not certify convergence of the registered package QoIs; the unchanged stop
+checks provide that decision.

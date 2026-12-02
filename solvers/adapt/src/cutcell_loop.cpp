@@ -1,13 +1,16 @@
 #include "chipcae/adapt/cutcell/amg.hpp"
 #include "chipcae/adapt/cutcell/loop.hpp"
 #include "chipcae/adapt/cutcell/quadratic_state.hpp"
+#include "cutcell_coupled_goal.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
+#include <iomanip>
 #include <iostream>
 #include <limits>
 #include <numeric>
+#include <string_view>
 
 namespace chipcae::adapt::cutcell {
 Result<std::vector<Request>>
@@ -121,7 +124,10 @@ Result<LoopReport> run_loop(Background background,
             return {std::nullopt, early_rss.error};
         if (*early_rss.value > kMaximumPeakRssMiB)
             return {std::nullopt, "peak RSS exceeds 15360 MiB before solve"};
+        const auto heat_start = std::chrono::steady_clock::now();
         auto heat = solve_heat(mesh, heat_problem, heat_warm);
+        const double heat_seconds =
+            std::chrono::duration<double>(std::chrono::steady_clock::now() - heat_start).count();
         if (!heat)
             return {std::nullopt, "heat solve: " + heat.error};
         const auto temperature =
@@ -149,8 +155,40 @@ Result<LoopReport> run_loop(Background background,
                        options.traction_restriction ? &*options.traction_restriction : nullptr);
         if (!qoi)
             return {std::nullopt, "QoIs: " + qoi.error};
-        const auto dwr = goal_estimates(
-            mesh, heat_problem, mechanics_problem, *heat.value, *mechanics.value, *qoi.value);
+        std::optional<std::array<detail::CoupledGoalSplit, kQoiCount>> channels;
+        const auto dwr = [&]() -> Result<DwrReport> {
+            if (!mechanics.value->field.quadratic)
+                return goal_estimates(mesh,
+                                      heat_problem,
+                                      mechanics_problem,
+                                      *heat.value,
+                                      *mechanics.value,
+                                      *qoi.value);
+            k2::Problem p;
+            p.materials = mechanics_problem.materials;
+            p.delta_temperature = mechanics_problem.delta_temperature;
+            p.temperature_gradient = mechanics_problem.temperature_gradient;
+            p.source = mechanics_problem.body_force;
+            p.neumann = mechanics_problem.neumann;
+            p.dirichlet = [&](const Vec3& x, std::size_t d) {
+                return mechanics_problem.dirichlet(0, x, d);
+            };
+            auto split = detail::coupled_goal_split(
+                mesh, heat_problem, p, *heat.value, *mechanics.value->field.quadratic, *qoi.value);
+            if (!split)
+                return {std::nullopt, split.error};
+            channels = std::move(*split.value);
+            DwrReport result;
+            for (std::size_t q = 0; q < kQoiCount; ++q) {
+                const auto& c = (*channels)[q];
+                result.goal[q].eta = c.eta_thermal + c.eta_mechanical;
+                for (std::size_t e = 0; e < mesh.cells.size(); ++e) {
+                    const double value = std::abs(c.thermal[e]) + std::abs(c.mechanical[e]);
+                    result.goal[q].indicators.push_back(value * value);
+                }
+            }
+            return {std::move(result), {}};
+        }();
         if (!dwr)
             return {std::nullopt, "DWR: " + dwr.error};
         const auto rss = process_peak_rss_mib();
@@ -316,7 +354,31 @@ Result<LoopReport> run_loop(Background background,
         if (progress)
             progress(row);
         if (options.mechanics_order == 2) {
-            std::cout << "k2_gate level=" << level;
+            std::cout << std::setprecision(10) << "k2_gate level=" << level;
+            if (channels) {
+                for (const auto name :
+                     {" thermal_eta=", " mechanical_eta=", " thermal_eta_fraction="}) {
+                    std::cout << name;
+                    for (std::size_t q = 0; q < kQoiCount; ++q) {
+                        if (q)
+                            std::cout << '/';
+                        const auto& c = (*channels)[q];
+                        const double total = c.eta_thermal + c.eta_mechanical;
+                        std::cout << (std::string_view(name) == " thermal_eta=" ? c.eta_thermal
+                                      : std::string_view(name) == " mechanical_eta="
+                                          ? c.eta_mechanical
+                                      : total > 0 ? c.eta_thermal / total
+                                                  : 0.);
+                    }
+                }
+            }
+            std::cout << " peak_rss_mib=" << row.peak_rss_mib << " RSS_bytes_per_DOF="
+                      << static_cast<double>(row.peak_rss_mib) * 1048576 /
+                             static_cast<double>(row.mechanics_free_dofs)
+                      << " wall_seconds=" << row.wall_seconds
+                      << " heat_assembly_solve_seconds=" << heat_seconds
+                      << " heat_setup_seconds=" << heat.value->solver_stats.setup_seconds
+                      << " heat_solve_seconds=" << heat.value->solver_stats.solve_seconds;
             for (std::size_t q = 0; q < kQoiCount; ++q)
                 std::cout << " q=" << q << " rho=" << row.rho[q]
                           << " max_change=" << row.window_max_change[q]
