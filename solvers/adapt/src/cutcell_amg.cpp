@@ -155,6 +155,7 @@ struct Level {
     CsrMatrix a, p, pt;
     Vector diagonal;
     double chebyshev_bound{};
+    Vector chebyshev_diagonal;
 };
 struct Hierarchy {
     std::vector<Level> levels;
@@ -215,16 +216,20 @@ struct Hierarchy {
                     double sum = 0;
                     for (auto k = level.a.offsets[i]; k < level.a.offsets[i + 1]; ++k)
                         sum += std::abs(level.a.values[k]);
-                    level.chebyshev_bound =
-                        std::max(level.chebyshev_bound, sum / level.diagonal[i]);
+                    level.chebyshev_diagonal.push_back(sum);
                 }
+                // M=diag(sum_j |A_ij|): rho(M^-1 A)<=1 by the row norm.
+                // M^-1 A is similar to an SPD matrix, so [0,1] is a safe
+                // spectral enclosure without a global worst-row damping factor.
+                level.chebyshev_bound = 1;
                 symmetrize(a);
                 if (std::getenv("CHIPCAE_CUTCELL_AMG_TRACE"))
                     std::cerr << "amg_p_level n=" << level.a.size()
                               << " nnz=" << level.a.values.size() << " vertex_n=" << a.size()
                               << " vertex_nnz=" << a.values.size()
                               << " P_nnz=" << level.p.values.size()
-                              << " chebyshev_degree=6 bound=" << level.chebyshev_bound << std::endl;
+                              << " smoother=l1-Chebyshev chebyshev_degree=6 bound="
+                              << level.chebyshev_bound << std::endl;
                 auto vertex_space = std::move(*space.vertex_space);
                 space = std::move(vertex_space);
                 levels.push_back(std::move(level));
@@ -444,7 +449,7 @@ struct Hierarchy {
                      (upper - lower) / 2 * std::cos(std::numbers::pi * (2 * j + 1) / (2 * degree)));
                 const auto ax = multiply(level.a, x);
                 for (std::size_t i = 0; i < x.size(); ++i)
-                    x[i] += omega * (b[i] - ax[i]) / level.diagonal[i];
+                    x[i] += omega * (b[i] - ax[i]) / level.chebyshev_diagonal[i];
             }
             return;
         }
