@@ -24,6 +24,9 @@ struct GciResult {
     bool order_observed{};
 };
 // Counts are control volumes (heat) / free DOFs (mechanics), h=N^(-1/3).
+// Monotonicity, observed order and GCI use only the finest three levels
+// (Zhiwei 2026-12-02 11:10).
+inline constexpr std::size_t kStopWindowLevels = 3;
 // Unequal-ratio order solves (hc^p-hm^p)/(hm^p-hf^p)=delta_c/delta_f.
 Result<GciResult> gci(std::span<const double> values,
                       std::span<const std::size_t> counts,
@@ -31,15 +34,20 @@ Result<GciResult> gci(std::span<const double> values,
                       const GciPolicy&);
 
 enum class ReferenceOrigin { Unspecified, Manufactured, Analytic };
+// Zhiwei 2026-12-02 11:10: the [1,3] band gates ENERGY-norm effectivity
+// energy_eta / energy_true_error; the stop uses DWR (dwr_eta / true_error in its
+// band); the goal product bound equilibrated_eta is REPORT-ONLY. Energy evidence
+// needs an independent true error, so it is gated on MMS/analytic tests only.
 struct EffectivitySample {
     double true_error{}, equilibrated_eta{}, dwr_eta{};
+    double energy_true_error{}, energy_eta{};
 };
 struct EffectivityEvidence {
     ReferenceOrigin origin{};
     std::vector<EffectivitySample> levels;
 };
-// Suggested, pending final I_eff confirmation. Callers MUST explicitly set the
-// suggested bands [1,3] / [0.5,2], and a roundoff allowance for trend comparison.
+// Callers MUST explicitly set the bands: energy-norm [1,3] (equilibrated_*) and
+// DWR [0.5,2], and a roundoff allowance for trend comparison.
 struct EffectivityPolicy {
     std::optional<double> equilibrated_lower, equilibrated_upper, dwr_lower, dwr_upper;
     std::optional<double> trend_roundoff;

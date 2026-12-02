@@ -82,9 +82,10 @@ StopInput passing_input() {
     }
     for (auto& evidence : input.effectivity) {
         // Independent formal sequence Q(h)=1+h^2 at h=0.2 and h=0.1;
-        // prescribed estimator ratios 1 / (1.5 then 1.2) exercise the doors.
+        // prescribed estimator ratios 1 / (1.5 then 1.2) exercise the doors;
+        // energy-norm effectivity 1.5 then 1.25 is the [1,3]-gated evidence.
         evidence.origin = ReferenceOrigin::Analytic;
-        evidence.levels = {{0.04, 0.04, 0.06}, {0.01, 0.01, 0.012}};
+        evidence.levels = {{0.04, 0.04, 0.06, 0.2, 0.3}, {0.01, 0.01, 0.012, 0.1, 0.125}};
     }
     return input;
 }
@@ -100,8 +101,23 @@ void stop_contracts() {
     input.dwr_eta[2].reset();
     require(!check_stop(input).converged, "missing estimator fails");
     input = passing_input();
-    input.equilibrated_eta[1] = 1.0;
+    input.dwr_eta[1] = 1.0;
     require(!check_stop(input).converged, "warpage cannot be manually stopped");
+    input = passing_input();
+    input.equilibrated_eta[1] = 1.0;
+    require(check_stop(input).converged, "goal product bound is report-only");
+    input = passing_input();
+    input.effectivity[0].levels = {{0.04, 0.4, 0.06, 0.2, 0.3}, {0.01, 0.5, 0.012, 0.1, 0.125}};
+    require(check_stop(input).converged, "product effectivity outside [1,3] is report-only");
+    input = passing_input();
+    input.effectivity[0].levels = {{0.04, 0.04, 0.06}, {0.01, 0.01, 0.012}};
+    require(!check_stop(input).converged, "missing energy-norm evidence fails closed");
+    input = passing_input();
+    input.effectivity[0].levels = {{0.04, 0.04, 0.06, 0.2, 0.7}, {0.01, 0.01, 0.012, 0.1, 0.125}};
+    require(!check_stop(input).converged, "energy effectivity above 3 fails");
+    input = passing_input();
+    input.effectivity[0].levels = {{0.04, 0.04, 0.06, 0.2, 0.1}, {0.01, 0.01, 0.012, 0.1, 0.125}};
+    require(!check_stop(input).converged, "energy effectivity below 1 fails");
     input = passing_input();
     input.history[1].peak_rss_mib = kRssLimitMiB + 1;
     report = check_stop(input);
@@ -117,11 +133,23 @@ void stop_contracts() {
     input = passing_input();
     input.history[1].qoi[0] = 0.0;
     require(!check_stop(input).converged, "oscillating Q cannot converge");
+    {
+        // Finest-three window (Zhiwei 2026-12-02 11:10): an oscillation before
+        // the window is ignored; one inside it still fails.
+        auto early = passing_input();
+        LevelRecord coarse = early.history.front();
+        coarse.qoi.fill(0.5);
+        coarse.counts.fill(1);
+        early.history.insert(early.history.begin(), coarse);
+        require(check_stop(early).converged, "oscillation before the finest three is ignored");
+        early.history[2].qoi[0] = 0.0;
+        require(!check_stop(early).converged, "oscillation inside the finest three fails");
+    }
     input = passing_input();
     input.effectivity[1].origin = ReferenceOrigin::Unspecified;
     require(!check_stop(input).converged, "unverified effectivity fails");
     input = passing_input();
-    input.effectivity[0].levels = {{0.04, 0.04, 0.06}, {0.01, 0.01, 0.015}};
+    input.effectivity[0].levels = {{0.04, 0.04, 0.06, 0.2, 0.3}, {0.01, 0.01, 0.015, 0.1, 0.125}};
     require(!check_stop(input).converged, "constant DWR effectivity away from one is not a trend");
     input = passing_input();
     input.effectivity_policy.dwr_upper.reset();

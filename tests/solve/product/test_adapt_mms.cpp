@@ -55,6 +55,28 @@ constexpr double traction_integral() {
 struct Trace {
     std::vector<double> x, u;
 };
+double heat_slope(double x) {
+    return 1 - 6 * x * x + 4 * x * x * x;
+}
+double top_slope(double x, double quadratic) {
+    const auto s = x - .5;
+    return 4 * s * s * s + 2 * quadratic * s + kAlpha * heat_slope(x);
+}
+// Independent analytic energy-norm (flux L2) error of the trace's constant
+// discrete flux, for the [1,3] energy-effectivity evidence (Zhiwei
+// 2026-12-02 11:10). Five-point Gauss is exact for these integrands.
+double energy_error(const Trace& t, bool mechanical, double quadratic) {
+    double e2 = 0;
+    for (std::size_t c = 0; c + 1 < t.x.size(); ++c) {
+        const auto h = t.x[c + 1] - t.x[c], slope = (t.u[c + 1] - t.u[c]) / h;
+        for (std::size_t q = 0; q < kX.size(); ++q) {
+            const auto x = t.x[c] + h * kX[q];
+            const auto d = (mechanical ? top_slope(x, quadratic) : heat_slope(x)) - slope;
+            e2 += h * kW[q] * d * d;
+        }
+    }
+    return std::sqrt(e2);
+}
 double at(const Trace& t, double x) {
     auto j = std::upper_bound(t.x.begin(), t.x.end(), x);
     const auto i = j == t.x.begin()
@@ -293,19 +315,58 @@ void run(pf::Kind kind, double quadratic, bool require_convergence) {
                 real_nodes.insert(u.cell_nodes[c][j]);
         }
         std::map<double, std::map<double, double>> columns;
-        ad::Matrix plane_matrix(3, 3);
-        std::vector<double> plane_rhs(3);
         for (auto i : real_nodes)
-            if (u.nodes[i][2] == 1) {
-                const auto x = u.nodes[i][0], y = u.nodes[i][1], value = u.displacement[3 * i + 2];
-                columns[x][y] = value;
-                const std::array<double, 3> row{1, x, y};
-                for (std::size_t a = 0; a < 3; ++a) {
-                    plane_rhs[a] += row[a] * value;
-                    for (std::size_t b = 0; b < 3; ++b)
-                        plane_matrix(a, b) += row[a] * row[b];
+            if (u.nodes[i][2] == 1)
+                columns[u.nodes[i][0]][u.nodes[i][1]] = u.displacement[3 * i + 2];
+        // RULING B (Zhiwei 2026-12-02 11:10, adopted): the plane is the least-squares fit
+        // weighted by top-face quadrature area. Each cell's top face gets its
+        // own nodal rule: in x composite Simpson when the cell has a top
+        // midpoint column (Q2 / k=2), else trapezoid (k=1 prism); in y the
+        // column's own composite trapezoid. Weights sum to the unit top area.
+        std::map<std::size_t, double> node_weight;
+        for (std::size_t c = 0; c < p.cells.size(); ++c) {
+            const auto count = p.cells[c].kind == pf::Kind::Prism2 ? 5 * p.cells[c].footprint.size()
+                                                                   : u.cell_nodes[c].size();
+            std::map<double, std::map<double, std::size_t>> face;
+            for (std::size_t j = 0; j < count; ++j) {
+                const auto i = u.cell_nodes[c][j];
+                if (u.nodes[i][2] == 1)
+                    face[u.nodes[i][0]][u.nodes[i][1]] = i;
+            }
+            if (face.empty())
+                continue;
+            require(face.size() == 2 || face.size() == 3, "top face has 2 or 3 x columns");
+            const auto h = face.rbegin()->first - face.begin()->first;
+            std::size_t k = 0;
+            for (const auto& [x, ys] : face) {
+                const double wx = face.size() == 3 ? (k == 1 ? 4 * h / 6 : h / 6) : h / 2;
+                ++k;
+                require(ys.size() >= 2, "top column spans the cell in y");
+                for (auto it = ys.begin(); it != ys.end(); ++it) {
+                    double wy = 0;
+                    if (it != ys.begin())
+                        wy += .5 * (it->first - std::prev(it)->first);
+                    if (std::next(it) != ys.end())
+                        wy += .5 * (std::next(it)->first - it->first);
+                    node_weight[it->second] += wx * wy;
                 }
             }
+        }
+        ad::Matrix plane_matrix(3, 3);
+        std::vector<double> plane_rhs(3);
+        double total_area = 0;
+        for (auto [i, w] : node_weight) {
+            const auto x = u.nodes[i][0], y = u.nodes[i][1], value = u.displacement[3 * i + 2];
+            total_area += w;
+            const std::array<double, 3> row{1, x, y};
+            for (std::size_t a = 0; a < 3; ++a) {
+                plane_rhs[a] += w * row[a] * value;
+                for (std::size_t b = 0; b < 3; ++b)
+                    plane_matrix(a, b) += w * row[a] * row[b];
+            }
+        }
+        require(std::abs(total_area - 1) <= kArithmeticDoor,
+                "top quadrature area is the unit face");
         const auto plane = adjoint(plane_matrix, plane_rhs);
         auto trace_at_y = [&](double y) {
             Trace trace;
@@ -494,6 +555,12 @@ void run(pf::Kind kind, double quadratic, bool require_convergence) {
                                        traction_weights,
                                        traction_remainder);
         const std::array<Estimate, 3> goals{temp, warp, traction};
+        const auto heat_energy = energy_error(temperature, false, quadratic);
+        const std::array<std::array<double, 2>, 3> energy{
+            std::array<double, 2>{heat_energy, flux.value->energy_bound},
+            std::array<double, 2>{energy_error(mechanical, true, quadratic),
+                                  stress.value->energy_bound},
+            std::array<double, 2>{heat_energy, flux.value->energy_bound}};
         ad::LevelRecord record;
         record.peak_rss_mib = ad::process_peak_rss_mib().value;
         std::cout << "order=" << static_cast<int>(kind) << " level=" << level
@@ -506,7 +573,8 @@ void run(pf::Kind kind, double quadratic, bool require_convergence) {
             record.counts[q] = q == 0 ? grid.cv_volume.size() : u.free_dofs;
             stop.equilibrated_eta[q] = goals[q].eq;
             stop.dwr_eta[q] = goals[q].dwr;
-            stop.effectivity[q].levels.push_back({goals[q].error, goals[q].eq, goals[q].dwr});
+            stop.effectivity[q].levels.push_back(
+                {goals[q].error, goals[q].eq, goals[q].dwr, energy[q][0], energy[q][1]});
             std::cout << " order=" << static_cast<int>(kind) << " level=" << level << " goal=" << q
                       << " error=" << goals[q].error << " eta_eq=" << goals[q].eq
                       << " eta_dwr=" << goals[q].dwr << " Ieq=" << goals[q].eq / goals[q].error
@@ -600,12 +668,14 @@ void run(pf::Kind kind, double quadratic, bool require_convergence) {
     if (require_convergence)
         require(report.converged, "all dimensionless estimator/effectivity/GCI doors must pass");
     else {
-        // An independent formal GCI sign check. The nonconvex manufactured
-        // stress case is retained: a transient oscillation must never be
-        // hidden by dropping early levels from the product history.
+        // Independent formal GCI sign check on the stop window: the finest
+        // three levels (Zhiwei 2026-12-02 11:10).
         bool oscillating = false;
+        const std::size_t first_triple =
+            stop.history.size() >= ad::kStopWindowLevels ? stop.history.size() - 1 : 0;
         for (std::size_t q = 0; q < 3; ++q)
-            for (std::size_t i = 2; i < stop.history.size(); ++i)
+            for (std::size_t i = std::max<std::size_t>(2, first_triple); i < stop.history.size();
+                 ++i)
                 oscillating |= (stop.history[i].qoi[q] - stop.history[i - 1].qoi[q]) *
                                    (stop.history[i - 1].qoi[q] - stop.history[i - 2].qoi[q]) <
                                0;
