@@ -350,10 +350,14 @@ constexpr std::size_t kSeed = 4, kMaxLevels = 12;
 constexpr double kRegularization = 1.0 / 16;
 constexpr double kCgTolerance = 1e-10;
 constexpr int kCgMaxIterations = 200000;
-// Production RSS per mechanics DOF measured on the uniform n=32 run (998 MiB
-// / 107811 DOFs, 10:39); used only to skip a level before it could exceed
-// MemAvailable - 4 GB (memory guard), never as an accuracy threshold.
-constexpr double kRssPerDofKiB = 9.5;
+// Memory-guard model, used only to skip a level before it could exceed
+// MemAvailable - 4 GB, never as an accuracy threshold. Calibrated on measured
+// peak RSS: k=1 n=32 (998 MiB, 823875 enriched Q2 DOFs, 10:51) and k=2 n=8
+// (238 MiB, 13203 VEM DOFs, 10:53): ~1.25 KiB per enriched DOF, ~16 KiB per
+// k=2 production DOF, 64 MiB base; 1.5x safety factor.
+constexpr double kRssPerEnrichedDofKiB = 1.25;
+constexpr double kRssPerK2DofKiB = 16;
+constexpr double kRssBaseMiB = 64;
 
 struct Grid {
     std::array<std::vector<double>, 3> axis;
@@ -1784,9 +1788,12 @@ void run(bool adaptive, int max_uniform, int order) {
     for (std::size_t level = 0; level < kMaxLevels; ++level) {
         if (!adaptive && g.n(0) > static_cast<std::size_t>(max_uniform))
             break;
-        const double est_dofs = 3.0 * ((order + 1) * g.n(0) + 1) * ((order + 1) * g.n(1) + 1) *
-                                ((order + 1) * g.n(2) + 1);
-        const double est_mib = est_dofs * kRssPerDofKiB / 1024 * 1.5;
+        const auto tensor_dofs = [&](int p) {
+            return 3.0 * (p * g.n(0) + 1) * (p * g.n(1) + 1) * (p * g.n(2) + 1);
+        };
+        const double est_mib =
+            1.5 * (kRssBaseMiB + tensor_dofs(order + 1) * kRssPerEnrichedDofKiB / 1024 +
+                   (order == 2 ? tensor_dofs(2) * kRssPerK2DofKiB / 1024 : 0.0));
         const auto avail = mem_available_mib();
         if (est_mib > static_cast<double>(avail) - 4096) {
             std::cout << "SKIP level=" << level << " estimated_MiB=" << est_mib
