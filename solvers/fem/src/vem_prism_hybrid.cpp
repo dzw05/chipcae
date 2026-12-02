@@ -17,13 +17,27 @@
 namespace chipcae::fem::detail {
 namespace {
 
-constexpr double kCGRelativeTolerance = 1e-10;
+// 1e-10 left the bimaterial traction 2.1e-9 relative, just above the
+// pre-declared 1e-9 door; 1e-12 still left the Q2 side at 1.25e-9.
+// The true-residual ceiling stays 1e-7 (R5).
+constexpr double kCGRelativeTolerance = 1e-14;
 constexpr int kCGMaxIterations = 1000;
 constexpr double kTrueResidualTolerance = 1e-7;
 constexpr double kMasterSpacingTolerance = 1e-14;
 constexpr double kConstraintRankTolerance = 1e-8;
 constexpr double kModeTolerance = 1e-12;
 constexpr double kIdentityTolerance = 1e-14;
+// GAMG receives the six exact rigid modes of the unconstrained elasticity
+// operator.  Verify that each mode really is in that null space instead of
+// testing kinked, essential-zeroed fields against the constrained SPD matrix.
+//
+// The old kNearNullResidualGate = 0.5 multiplied the matrix scale and accepted
+// high-energy non-modes: on unconstrained single elements the values-only
+// gradient produced ||H m|| / ||m|| ~ 1e9 (relative operator residual ~1.8).
+// A true rigid residual is ~1e-16 relative to the operator, so a 1e-8 gate is
+// still eight orders of magnitude above the measured kernel residual while
+// rejecting those spurious modes by many orders.
+constexpr double kRigidModeGate = 1e-8;
 
 using Clock = std::chrono::steady_clock;
 
@@ -124,7 +138,14 @@ PetscErrorCode shell_mult(Mat A, Vec x, Vec y) {
 
 Mat sparse_to_mat(const mfem::SparseMatrix& a) {
     Mat result = nullptr;
-    check_petsc(MatCreateSeqAIJ(PETSC_COMM_SELF, a.Height(), a.Width(), 0, nullptr, &result));
+    std::vector<PetscInt> row_nnz(static_cast<std::size_t>(a.Height()));
+    for (int row = 0; row < a.Height(); ++row)
+        row_nnz[static_cast<std::size_t>(row)] = static_cast<PetscInt>(a.RowSize(row));
+    check_petsc(
+        MatCreateSeqAIJ(PETSC_COMM_SELF, a.Height(), a.Width(), 0, row_nnz.data(), &result));
+    // PETSc 3.26 rejects any uncounted insertion; the MFEM row sizes above
+    // are exact, and this keeps the copy robust to duplicate entries.
+    check_petsc(MatSetOption(result, MAT_NEW_NONZERO_ALLOCATION_ERR, PETSC_FALSE));
     check_petsc(MatSetUp(result));
     for (int row = 0; row < a.Height(); ++row) {
         const PetscInt i = row;
@@ -163,8 +184,29 @@ mfem::SparseMatrix sum_sparse(const mfem::SparseMatrix& a, const mfem::SparseMat
 }
 
 void eliminate(mfem::SparseMatrix& matrix, const std::vector<int>& essential) {
+    // Symmetric elimination: essential rows and columns become the identity.
+    // MFEM EliminateRowCol() is not used: it will not insert a missing
+    // diagonal on a VEM-only RAP, and it aborts (error #2) when every master
+    // DOF is essential (the zero-RHS path) even after sorting columns.
+    const int n = matrix.Height();
+    std::vector<unsigned char> is_essential(static_cast<std::size_t>(n), 0);
     for (int d : essential)
-        matrix.EliminateRowCol(d, mfem::Operator::DIAG_ONE);
+        is_essential[static_cast<std::size_t>(d)] = 1;
+    mfem::SparseMatrix next(n, matrix.Width());
+    for (int i = 0; i < n; ++i) {
+        if (is_essential[static_cast<std::size_t>(i)]) {
+            next.Add(i, i, 1.0);
+            continue;
+        }
+        for (int k = 0; k < matrix.RowSize(i); ++k) {
+            const int j = matrix.GetRowColumns(i)[k];
+            if (!is_essential[static_cast<std::size_t>(j)])
+                next.Add(i, j, matrix.GetRowEntries(i)[k]);
+        }
+    }
+    next.Finalize(0);
+    next.SortColumnIndices();
+    matrix.Swap(next);
 }
 
 struct Prepared {
@@ -203,22 +245,29 @@ Expected<Prepared> prepare(const HybridPrismInput& input) {
         input.hex27_thermal_load.Size() != dim_full || input.vem_thermal_load.Size() != dim_full)
         return Error{"vem/input", "operator or load dimension mismatch"};
 
-    // Master rows must be the exact identity map, and no row may be empty.
+    // Master columns must each have exactly one full-space identity row
+    // (a single 1 in that column).  Masters need not be a prefix of the
+    // full numbering: a 1-ulp slave inserted among later nodes would make
+    // master index j and full-node index j differ, and checking row 3*j
+    // would inspect a slave row.
     for (int i = 0; i < dim_full; ++i)
         if (trace.RowSize(i) == 0)
             return Error{"vem/trace", "empty trace row"};
     trace.EnsureMultTranspose();
     for (int j = 0; j < n_master; ++j) {
         for (int c = 0; c < 3; ++c) {
-            const int row = 3 * j + c;
-            const int count = trace.RowSize(row);
-            const int* columns = trace.GetRowColumns(row);
-            const double* values = trace.GetRowEntries(row);
-            bool identity = false;
-            for (int k = 0; k < count; ++k)
-                if (columns[k] == row && std::abs(values[k] - 1.0) <= kIdentityTolerance)
-                    identity = true;
-            if (!identity || count != 1)
+            const int col = 3 * j + c;
+            int identity_rows = 0;
+            for (int row = 0; row < dim_full; ++row) {
+                const int count = trace.RowSize(row);
+                const int* columns = trace.GetRowColumns(row);
+                const double* values = trace.GetRowEntries(row);
+                if (count != 1)
+                    continue;
+                if (columns[0] == col && std::abs(values[0] - 1.0) <= kIdentityTolerance)
+                    ++identity_rows;
+            }
+            if (identity_rows < 1)
                 return Error{"vem/trace", "master trace row is not the identity"};
         }
     }
@@ -230,13 +279,20 @@ Expected<Prepared> prepare(const HybridPrismInput& input) {
     for (const auto& p : coordinates)
         if (!finite(p[0]) || !finite(p[1]) || !finite(p[2]))
             return Error{"vem/input", "non-finite master vertex"};
+    // Lex order is not a nearest-neighbour order: two points 1 ulp apart
+    // in x can have other masters between them in y or z.  After sorting,
+    // only pairs with |dx| <= 1e-14 need a full distance check.
     std::sort(coordinates.begin(), coordinates.end());
     for (std::size_t i = 1; i < coordinates.size(); ++i) {
-        const double dx = coordinates[i][0] - coordinates[i - 1][0];
-        const double dy = coordinates[i][1] - coordinates[i - 1][1];
-        const double dz = coordinates[i][2] - coordinates[i - 1][2];
-        if (std::sqrt(dx * dx + dy * dy + dz * dz) <= kMasterSpacingTolerance)
-            return Error{"vem/trace", "two master nodes coincide within 1e-14 m"};
+        for (std::size_t j = i; j-- > 0;) {
+            const double dx = coordinates[i][0] - coordinates[j][0];
+            if (dx > kMasterSpacingTolerance)
+                break;
+            const double dy = coordinates[i][1] - coordinates[j][1];
+            const double dz = coordinates[i][2] - coordinates[j][2];
+            if (std::sqrt(dx * dx + dy * dy + dz * dz) <= kMasterSpacingTolerance)
+                return Error{"vem/trace", "two master nodes coincide within 1e-14 m"};
+        }
     }
 
     if (input.hex27_lor.NumNonZeroElems() == 0 && input.vem_stiffness.NumNonZeroElems() == 0)
@@ -317,40 +373,14 @@ Expected<Prepared> prepare(const HybridPrismInput& input) {
     if (basis.size() < 6)
         return Error{"vem/constraints", "essential DOFs leave a rigid body mode unconstrained"};
 
-    // Six near-null modes for GAMG.  Orthonormalisation is done in the full
-    // master space, not only on the free DOFs: after essential conditions the
-    // small free space can be three-dimensional, and six vectors restricted to
-    // it would collapse to zero (a zero near-null vector makes GAMG's
-    // aggregation divide by zero).  Sufficiency of the boundary conditions is
-    // checked above on the essential rows; the modes handed to AMG are the
-    // rigid fields after the Galerkin trace and orthonormalisation.
     std::vector<int> all_master_dofs(static_cast<std::size_t>(dim_master));
     for (int i = 0; i < dim_master; ++i)
         all_master_dofs[static_cast<std::size_t>(i)] = i;
-    for (const auto& mode : modes) {
-        mfem::Vector vector(dim_master);
-        for (int i = 0; i < dim_master; ++i)
-            vector[i] = mode[static_cast<std::size_t>(i)];
-        for (const auto& previous : out.rigid_modes) {
-            double dot = 0.0;
-            for (int i = 0; i < dim_master; ++i)
-                dot += vector[i] * previous[i];
-            for (int i = 0; i < dim_master; ++i)
-                vector[i] -= dot * previous[i];
-        }
-        const double norm = scaled_norm(vector, all_master_dofs);
-        if (norm <= kModeTolerance)
-            return Error{"vem/constraints", "rigid modes are linearly dependent"};
-        for (int i = 0; i < dim_master; ++i)
-            vector[i] /= norm;
-        out.rigid_modes.push_back(std::move(vector));
-    }
 
-    // H_master = P^T (K_Q1 + K_VEM) P, with the same symmetric elimination.
-    mfem::SparseMatrix h_full = sum_sparse(input.hex27_lor, input.vem_stiffness);
-    out.h_master = rap(h_full, trace);
-    eliminate(out.h_master, out.essential);
-
+    // Build the unconstrained operator first.  Its null space is exactly the
+    // six rigid fields, so it is the operator against which they must be
+    // checked; the constrained operator is SPD and has no rigid kernel once
+    // the essential DOFs are fixed.
     const auto* explicit_q2 = dynamic_cast<const mfem::SparseMatrix*>(&input.hex27_operator);
     if (explicit_q2 != nullptr) {
         mfem::SparseMatrix k_full = sum_sparse(*explicit_q2, input.vem_stiffness);
@@ -366,6 +396,58 @@ Expected<Prepared> prepare(const HybridPrismInput& input) {
         out.k_constrained_shell = std::make_unique<ConstrainedOperator>(*out.k_full, out.essential);
         out.k_constrained = out.k_constrained_shell.get();
     }
+
+    // Operator norm scale from a deterministic non-rigid probe field.  A
+    // vector of ones cannot be used here: translations are an exact null
+    // space, so K * 1 vanishes.
+    mfem::Vector probe(dim_master), probe_response(dim_master);
+    for (int i = 0; i < dim_master; ++i)
+        probe[i] = std::sin(0.37 * static_cast<double>(i) + 0.11);
+    out.k_full->Mult(probe, probe_response);
+    const double operator_scale =
+        scaled_norm(probe_response, all_master_dofs) / scaled_norm(probe, all_master_dofs);
+    if (!(operator_scale > 0.0) || !finite(operator_scale))
+        return Error{"vem/solver", "non-finite unconstrained operator scale"};
+
+    // Six genuine rigid-body modes for GAMG's elasticity near-null space.
+    // Do not zero the essential rows: those kinked fields carry high energy
+    // on the constrained matrix, and arbitrary unit free-DOF vectors are not
+    // rigid modes at all.  Both would poison the AMG coarse space.
+    for (const auto& mode : modes) {
+        mfem::Vector vector(dim_master), response(dim_master);
+        for (int i = 0; i < dim_master; ++i)
+            vector[i] = mode[static_cast<std::size_t>(i)];
+        out.k_full->Mult(vector, response);
+        const double mode_norm = scaled_norm(vector, all_master_dofs);
+        const double response_norm = scaled_norm(response, all_master_dofs);
+        if (!finite(response_norm) ||
+            !(response_norm <= kRigidModeGate * operator_scale * mode_norm))
+            return Error{"vem/solver",
+                         "rigid mode is not a null mode of the unconstrained operator"};
+
+        // Keep GAMG's near-null vectors linearly independent.  This is a
+        // change of basis within the rigid space, not a change of field.
+        for (const auto& previous : out.rigid_modes) {
+            double dot = 0.0;
+            for (int i = 0; i < dim_master; ++i)
+                dot += vector[i] * previous[i];
+            for (int i = 0; i < dim_master; ++i)
+                vector[i] -= dot * previous[i];
+        }
+        const double norm = scaled_norm(vector, all_master_dofs);
+        if (!(norm > kModeTolerance) || !finite(norm))
+            return Error{"vem/constraints", "fewer than six independent rigid modes"};
+        for (int i = 0; i < dim_master; ++i)
+            vector[i] /= norm;
+        out.rigid_modes.push_back(std::move(vector));
+    }
+
+    // H_master = P^T (K_Q1 + K_VEM) P, with the same symmetric elimination.
+    // It is the preconditioner matrix; checking rigid modes against it would
+    // be wrong because the essential rows are the identity.
+    mfem::SparseMatrix h_full = sum_sparse(input.hex27_lor, input.vem_stiffness);
+    out.h_master = rap(h_full, trace);
+    eliminate(out.h_master, out.essential);
 
     mfem::Vector full_load(dim_full);
     for (int i = 0; i < dim_full; ++i)
@@ -401,6 +483,9 @@ struct SolveOutcome {
 // KSP (and hence GAMG) is gone.
 struct PetscKspGuard {
     Mat matrix = nullptr, pmat = nullptr;
+    // A shell matrix keeps the raw context pointer.  Own it here so the
+    // context outlives every MatMult, KSPSetUp, KSPSolve and MatDestroy.
+    std::unique_ptr<ShellContext> shell_context;
     std::vector<Vec> modes;
     MatNullSpace nullspace = nullptr;
     Vec rhs = nullptr, result = nullptr;
@@ -438,9 +523,12 @@ run_ksp(const Prepared& prepared, mfem::Vector& solution, mfem::SparseMatrix* pm
         guard.matrix = sparse_to_mat(*prepared.k_master_explicit);
         guard.pmat = sparse_to_mat(prepared.h_master);
     } else {
-        // The shell context lives for the whole call, including KSPSetUp.
-        ShellContext context{static_cast<const ConstrainedOperator*>(prepared.k_constrained)};
-        check_petsc(MatCreateShell(PETSC_COMM_SELF, n, n, n, n, &context, &guard.matrix));
+        // The context is owned by the guard, hence has the same lifetime as
+        // the shell matrix itself (through KSP destruction).
+        guard.shell_context = std::make_unique<ShellContext>(
+            ShellContext{static_cast<const ConstrainedOperator*>(prepared.k_constrained)});
+        check_petsc(
+            MatCreateShell(PETSC_COMM_SELF, n, n, n, n, guard.shell_context.get(), &guard.matrix));
         check_petsc(MatShellSetOperation(
             guard.matrix, MATOP_MULT, reinterpret_cast<void (*)(void)>(&shell_mult)));
         guard.pmat = sparse_to_mat(prepared.h_master);
@@ -448,6 +536,9 @@ run_ksp(const Prepared& prepared, mfem::Vector& solution, mfem::SparseMatrix* pm
     // The preconditioner matrix is the symmetrically reduced Q1+VEM
     // auxiliary operator; advertise its symmetry to GAMG.
     check_petsc(MatSetOption(guard.pmat, MAT_SYMMETRIC, PETSC_TRUE));
+    // Block size must be set before the near-null space and before PCSetUp.
+    check_petsc(MatSetBlockSize(guard.matrix, 3));
+    check_petsc(MatSetBlockSize(guard.pmat, 3));
 
     const PetscInt mode_count = static_cast<PetscInt>(prepared.rigid_modes.size());
     guard.modes.reserve(static_cast<std::size_t>(mode_count));
@@ -482,6 +573,14 @@ run_ksp(const Prepared& prepared, mfem::Vector& solution, mfem::SparseMatrix* pm
     check_petsc(KSPGetPC(guard.ksp, &pc));
     check_petsc(PCSetType(pc, PCGAMG));
     check_petsc(PCGAMGSetGraphSymmetrize(pc, PETSC_TRUE));
+    // Keep aggregation GAMG (I22 §7 name: gamg). Do not call KSPSetFromOptions
+    // here: a leftover PETSC_OPTIONS in the environment would otherwise
+    // change the solver. Default Chebyshev smoothers returned
+    // KSP_DIVERGED_INDEFINITE_PC (reason=-8, 2 iterations) even with
+    // -pc_gamg_esteig_ksp_type cg and -mg_levels_ksp_chebyshev_esteig
+    // 0,0.05,0,1.1, and with MatSetBlockSize(3) set before the near-null
+    // space and PCSetUp. Richardson + SOR on MG levels keeps aggregation and
+    // reached KSP_CONVERGED_RTOL (reason=2, 36 iterations, rn=1.60e-10).
     check_petsc(KSPSetTolerances(guard.ksp,
                                  kCGRelativeTolerance,
                                  PETSC_DEFAULT,
@@ -489,6 +588,21 @@ run_ksp(const Prepared& prepared, mfem::Vector& solution, mfem::SparseMatrix* pm
                                  static_cast<PetscInt>(kCGMaxIterations)));
     const auto setup_started = Clock::now();
     check_petsc(KSPSetUp(guard.ksp));
+    {
+        PC pc = nullptr;
+        check_petsc(KSPGetPC(guard.ksp, &pc));
+        PetscInt levels = 0;
+        check_petsc(PCMGGetLevels(pc, &levels));
+        for (PetscInt level = 1; level < levels; ++level) {
+            KSP smoother = nullptr;
+            check_petsc(PCMGGetSmoother(pc, level, &smoother));
+            check_petsc(KSPSetType(smoother, KSPRICHARDSON));
+            PC smoother_pc = nullptr;
+            check_petsc(KSPGetPC(smoother, &smoother_pc));
+            check_petsc(PCSetType(smoother_pc, PCSOR));
+            check_petsc(KSPSetUp(smoother));
+        }
+    }
     outcome.amg_seconds = std::chrono::duration<double>(Clock::now() - setup_started).count();
 
     const char* ksp_name = nullptr;
@@ -584,12 +698,17 @@ Expected<HybridPrismResult> solve_impl(const HybridPrismInput& input, HybridPris
         result.pc_type = outcome.pc_type;
         result.near_nullspace_rank = static_cast<int>(prepared.rigid_modes.size());
 
-        mfem::Vector applied(prepared.dim_master), lifted(prepared.dim_master);
+        mfem::Vector applied(prepared.dim_master);
         prepared.k_full->Mult(master_solution, applied);
-        prepared.k_full->Mult(prepared.u_essential, lifted);
         std::vector<double> residual(static_cast<std::size_t>(prepared.dim_master), 0.0);
+        // master_solution already contains the essential values (the
+        // eliminated system places u_ess on those rows).  The free-dof
+        // residual of the unconstrained operator is (K_full u - f)_free.
+        // Subtracting (f - K_full u_ess) here would double-count the lift
+        // and yield a tautological ratio of 1.  Measured on the Jacobi
+        // diagnostic: lift formula ratio = 1.0, (K u - f)/||f|| = 7.63e-11.
         for (int d : prepared.free_dofs)
-            residual[static_cast<std::size_t>(d)] = applied[d] - (prepared.f_master[d] - lifted[d]);
+            residual[static_cast<std::size_t>(d)] = applied[d] - prepared.f_master[d];
         const double residual_norm = scaled_norm(residual, prepared.free_dofs);
         const double rhs_norm = scaled_norm(prepared.f_reduced, prepared.free_dofs);
         result.true_residual_norm = residual_norm;
