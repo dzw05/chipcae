@@ -1,0 +1,34 @@
+#pragma once
+#include "chipcae/adapt/cutcell/indicators.hpp"
+namespace chipcae::adapt::cutcell {
+struct LoopOptions {
+    std::size_t maximum_levels{};
+    double reference_temperature{};
+    CharacteristicInput characteristic;
+    std::array<std::optional<double>, kQoiCount> tolerances;
+    std::array<GciPolicy, kQoiCount> gci_policy;
+};
+struct LoopLevel {
+    std::size_t level{}, leaves{}, cells{}, merged{}, isolated_small{}, heat_cvs{},
+        mechanics_free_dofs{};
+    std::array<double, kQoiCount> qoi{}, eta{}, rho{};
+    std::array<std::optional<GciResult>, kQoiCount> gci;
+    std::uint64_t peak_rss_mib{};
+    double wall_seconds{}, heat_balance{}, force_balance{}, moment_defect{};
+    std::string stop_reason;
+};
+struct LoopReport {
+    StopReport stop;
+    std::vector<LoopLevel> levels;
+    Mesh mesh;
+    Solution heat, mechanics;
+};
+// Takes a background copy: refinement/budget failure cannot mutate the caller's mesh.
+// Progress is emitted even on a fail-closed level cap, budget or solver failure.
+Result<LoopReport> run_loop(Background,
+                            const Geometry&,
+                            const HeatProblem&,
+                            MechanicsProblem,
+                            const LoopOptions&,
+                            const std::function<void(const LoopLevel&)>& progress = {});
+} // namespace chipcae::adapt::cutcell

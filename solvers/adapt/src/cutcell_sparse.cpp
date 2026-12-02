@@ -2,15 +2,20 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iomanip>
 #include <limits>
 #include <numeric>
+#include <sstream>
 
 namespace chipcae::adapt::cutcell {
 std::vector<double> CsrMatrix::multiply(std::span<const double> x) const {
     std::vector<double> y(size());
-    for (std::size_t i = 0; i < size(); ++i)
+    for (std::size_t i = 0; i < size(); ++i) {
+        long double sum = 0;
         for (auto k = offsets[i]; k < offsets[i + 1]; ++k)
-            y[i] += values[k] * x[columns[k]];
+            sum += static_cast<long double>(values[k]) * x[columns[k]];
+        y[i] = static_cast<double>(sum);
+    }
     return y;
 }
 CsrMatrix compress(std::size_t n, std::vector<Triplet> entries) {
@@ -102,6 +107,13 @@ Result<LinearSolve> pcg(const CsrMatrix& a,
             p[i] = z[i] + beta * p[i];
         rz = next;
     }
-    return {std::nullopt, "PCG iteration budget exhausted"};
+    ax = a.multiply(out.x);
+    for (std::size_t i = 0; i < n; ++i)
+        r[i] = b[i] - ax[i];
+    std::ostringstream reason;
+    reason << std::setprecision(17) << "PCG iteration budget exhausted: n=" << n
+           << " iterations=" << maximum
+           << " true_relative_residual=" << std::sqrt(inner(r, r)) / scale << " rhs_norm=" << bnorm;
+    return {std::nullopt, reason.str()};
 }
 } // namespace chipcae::adapt::cutcell

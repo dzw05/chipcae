@@ -84,6 +84,25 @@ GoalEstimate estimate(const Mesh& m, const HeatProblem& p, const Solution& s) {
 } // namespace
 int main() {
     try {
+        // Unit square with an extra hanging midpoint on its bottom edge.
+        // For nodal x^2: vertex mean=9/20, grad Pi_F=(1,1/8),
+        // vertex centroid=(1/2,2/5), hence int_F z_h=37/80.
+        Mesh face_mesh;
+        face_mesh.vertices = {{0, 0, 0}, {.5, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}};
+        Face hanging;
+        hanging.vertices = {0, 1, 2, 3, 4};
+        hanging.normal = {0, 0, 1};
+        hanging.area = 1;
+        hanging.centroid = {.5, .5, 0};
+        chipcae::adapt::cutcell::Field face_field;
+        face_field.nodal = {0, .25, 1, 1, 0};
+        const double discrete_integral = integrate_face_field(face_mesh, hanging, face_field);
+        test::require(std::abs(discrete_integral - 37. / 80) < 1e-13,
+                      "enhanced hanging-face adjoint integral");
+        const double enriched_integral =
+            integrate_face(face_mesh, hanging, [](const Vec3& x) { return x[0] * x[0]; });
+        test::require(std::abs(enriched_integral - discrete_integral + 31. / 240) < 1e-13,
+                      "quadratic DWR face defect integral");
         // Analytic quadratic integral on a tilted cut, including merged/nonconvex elements.
         Geometry qg;
         qg.domain = {{-1, -1, 0}, {1, 1, 1}};

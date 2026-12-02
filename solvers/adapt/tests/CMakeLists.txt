@@ -48,3 +48,13 @@ add_custom_target(chipcae_cutcell_check
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
     DEPENDS chipcae_test_adapt_cutcell_mesh chipcae_test_adapt_cutcell_patch chipcae_test_adapt_cutcell_mms
     USES_TERMINAL VERBATIM)
+
+add_executable(chipcae_test_product_cutcell_bimetal test_product_cutcell_bimetal.cpp)
+target_link_libraries(chipcae_test_product_cutcell_bimetal PRIVATE chipcae::adapt)
+chipcae_set_warnings(chipcae_test_product_cutcell_bimetal)
+add_test(NAME solve_product_cutcell_bimetal COMMAND chipcae_test_product_cutcell_bimetal)
+set_tests_properties(solve_product_cutcell_bimetal PROPERTIES LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)
+add_dependencies(chipcae_cutcell_check chipcae_test_product_cutcell_bimetal)
+
+add_dependencies(chipcae_adapt_check chipcae_test_adapt_cutcell_mesh
+    chipcae_test_adapt_cutcell_patch chipcae_test_adapt_cutcell_mms)

@@ -30,6 +30,7 @@ struct Cell {
 };
 struct Mesh {
     Box domain;
+    Background background; // retained hierarchy for locating old-field projections
     std::vector<Vec3> vertices;
     std::vector<Face> faces;
     std::vector<Piece> pieces;

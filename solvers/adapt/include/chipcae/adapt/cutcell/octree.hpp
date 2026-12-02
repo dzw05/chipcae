@@ -22,9 +22,18 @@ public:
     Result<bool> refine(std::span<const Request>);
     const std::vector<Leaf>& leaves() const { return leaves_; }
     bool balanced() const;
+    // All closed leaves touching the point, sorted by stable id. Outside: empty;
+    // nonfinite point or negative/nonfinite tolerance: failure.
+    Result<std::vector<std::uint64_t>> locate(const Vec3&, double tolerance = 0) const;
     const Box& domain() const { return domain_; }
 
 private:
+    struct Node {
+        Leaf leaf;
+        std::vector<std::uint64_t> children;
+    };
+    std::vector<Node> nodes_; // id-1 indexes nodes, retained through every refinement
+    std::vector<std::uint64_t> roots_;
     Box domain_;
     std::vector<Leaf> leaves_;
     std::uint64_t next_id_{1};

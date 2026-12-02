@@ -82,6 +82,10 @@ Result<Background> Background::create(Box box,
                                            {seed[0][i], seed[1][j], seed[2][k]}},
                                           0,
                                           0});
+    for (const auto& leaf : result.leaves_) {
+        result.roots_.push_back(leaf.id);
+        result.nodes_.push_back({leaf, {}});
+    }
     return {std::move(result), {}};
 }
 bool Background::balanced() const {
@@ -91,6 +95,7 @@ Result<bool> Background::refine(std::span<const Request> requests) {
     if (requests.empty())
         return {std::nullopt, "empty refinement request"};
     auto cells = leaves_;
+    auto nodes = nodes_;
     auto next = next_id_;
     std::map<std::uint64_t, unsigned> pending;
     for (const auto& r : requests) {
@@ -140,6 +145,8 @@ Result<bool> Background::refine(std::span<const Request> requests) {
                                 child.box.lower[d] = index[d] ? middle[d] : c.box.lower[d];
                                 child.box.upper[d] = index[d] ? c.box.upper[d] : middle[d];
                             }
+                        nodes.push_back({child, {}});
+                        nodes[static_cast<std::size_t>(c.id - 1)].children.push_back(child.id);
                         output.push_back(child);
                     }
         }
@@ -149,7 +156,33 @@ Result<bool> Background::refine(std::span<const Request> requests) {
         pending = balance(cells);
     }
     leaves_ = std::move(cells);
+    nodes_ = std::move(nodes);
     next_id_ = next;
     return {true, {}};
+}
+} // namespace chipcae::adapt::cutcell
+
+namespace chipcae::adapt::cutcell {
+Result<std::vector<std::uint64_t>> Background::locate(const Vec3& point, double tolerance) const {
+    if (!std::isfinite(norm(point)) || !std::isfinite(tolerance) || tolerance < 0)
+        return {std::nullopt, "invalid octree point/tolerance"};
+    std::vector<std::uint64_t> pending = roots_, found;
+    while (!pending.empty()) {
+        const auto id = pending.back();
+        pending.pop_back();
+        const auto& node = nodes_[static_cast<std::size_t>(id - 1)];
+        bool inside = true;
+        for (std::size_t d = 0; d < 3; ++d)
+            inside = inside && point[d] >= node.leaf.box.lower[d] - tolerance &&
+                     point[d] <= node.leaf.box.upper[d] + tolerance;
+        if (!inside)
+            continue;
+        if (node.children.empty())
+            found.push_back(id);
+        else
+            pending.insert(pending.end(), node.children.begin(), node.children.end());
+    }
+    std::sort(found.begin(), found.end());
+    return {std::move(found), {}};
 }
 } // namespace chipcae::adapt::cutcell

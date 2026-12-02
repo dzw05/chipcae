@@ -54,7 +54,13 @@ residual(const Mesh& mesh,
                         neumann ? neumann(face.centroid, n, c.material) : Vec3{};
                     defect = flux(e, n)[d] - prescribed[d];
                 }
-                contributions[e] -= defect * integrate_face(mesh, face, w);
+                // The enhanced face trace and the cell affine projection have different
+                // means on general polygons. Integrate the discrete trace through Pi_F.
+                const double face_defect =
+                    integrate_face(
+                        mesh, face, [&](const Vec3& x) { return (*fit.value)[e][d](x); }) -
+                    integrate_face_field(mesh, face, adjoint, d);
+                contributions[e] -= defect * face_defect;
             }
         }
     }
@@ -161,7 +167,7 @@ Result<DwrReport> goal_estimates(const Mesh& mesh,
     for (std::size_t q = 1; q < kQoiCount; ++q) {
         const auto z = solve_adjoint(mesh, mechanics, quantities.derivative[q]);
         if (!z)
-            return {std::nullopt, z.error};
+            return {std::nullopt, "mechanics adjoint goal " + std::to_string(q) + ": " + z.error};
         const auto mechanical_residual = residual(mesh,
                                                   mechanics,
                                                   *z.value,

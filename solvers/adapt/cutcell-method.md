@@ -50,7 +50,7 @@ CG uses a Jacobi preconditioner and verifies the recomputed residual.
 Vertices internal to an agglomerate remain as integration geometry but do not
 become algebraic DOFs. Free-DOF counts therefore exclude those unused vertices as
 well as constrained DOFs. Warm starts evaluate the old cell's affine projection
-at new vertices, locating the point in retained convex pieces. This is a steady
+at new vertices, traversing the retained old background hierarchy and then testing its convex pieces. This is a steady
 field interpolation; it does not claim conservation of transient energy or mass.
 
 ## Balance reconstruction
@@ -83,7 +83,9 @@ a heat-adjoint load through the thermal-strain coupling, including the explicit
 temperature derivative of interface traction. On each vertex-sharing cell patch,
 a pivoted and reorthogonalised quadratic least-squares fit supplies the enriched
 adjoint. Rank-deficient patches fail explicitly. Residuals include cell sources,
-interior constitutive flux/stress jumps and natural boundary defects. Total stress
+interior constitutive flux/stress jumps and natural boundary defects. The discrete
+adjoint face integral is evaluated using its enhanced face projection, rather
+than the cell projection; these have distinct means on general hanging polygons. Total stress
 contains the thermal-strain contribution, so its jump includes thermal face loads.
 Local signed heat and mechanical residual contributions are added before taking
 the absolute global estimate and squared local marking contributions.
@@ -92,3 +94,26 @@ Degree-two triangle/tetrahedron rules integrate these quadratic weights exactly.
 Tetrahedra are formed inside the retained convex pieces; no centroid-star-shaped
 assumption is made about an agglomerate. Analytic MMS errors are diagnostic and
 never supplied to production estimators.
+
+
+## Production loop
+
+`run_loop` requires explicit tolerances and GCI policies. Each level solves heat,
+evaluates its affine temperature at cell centroids for thermal strain, solves
+mechanics, reconstructs face balances, and solves the goal adjoints. The union
+marking measure sums the three separately normalised squared DWR contributions.
+An agglomerate distributes its contribution over its unique background leaf ids;
+existing Doerfler marking uses theta 0.5. Marked leaves undergo octree refinement,
+corner-inclusive balancing, shared-polygon reconstruction, recutting and merging.
+Both fields transfer through the old octree before the next solve.
+
+The existing stop function receives actual cell counts for heat and free-DOF
+counts for both mechanical goals, case-derived scales, DWR estimates and measured
+process peak RSS. It decides convergence using the unchanged tolerances and its
+GCI/Stern policy. There is no analytic-reference input to this loop. Missing
+policies, mesh/solver/transfer failures, a memory violation or an unconverged level
+cap return failure. Per-level callbacks retain the numerical table even on failure.
+
+The thin-stack adjoints expose cancellation in stiffness row products. Extended
+precision accumulation in CSR multiplication allows the same PCG residual target
+to be met without changing acceptance tolerances or estimator values.

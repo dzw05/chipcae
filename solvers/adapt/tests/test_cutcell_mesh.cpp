@@ -45,6 +45,12 @@ void check(const Mesh& mesh) {
     test::require(std::abs(volumes[2] - .18) < 1e-12 * .18, "rotated prism analytic volume");
     test::require(std::abs(volumes[1] - 3.22) < 1e-12 * 3.22, "cut matrix analytic volume");
     test::require(hanging > 0, "fixture has no hanging polygon nodes");
+    const auto g = geometry();
+    for (const auto& f : mesh.faces)
+        if (f.owners.size() == 1) {
+            const auto outside = f.centroid + f.normal * 1e-8;
+            test::require(g.material_at(outside) == 0, "unpaired face inside material domain");
+        }
     for (const auto& f : mesh.faces) {
         test::require(f.owners.size() == 1 || f.owners.size() == 2, "nonmanifold face");
         if (f.owners.size() == 2) {
@@ -61,15 +67,28 @@ void check(const Mesh& mesh) {
 int main() {
     try {
         auto g = geometry();
+        test::require(g.material_at({-2, 0, .5}) == 0, "outside domain must be void");
         const std::array<std::vector<double>, 3> seed{{{-1, 0, 1}, {-1, 0, 1}, {0, .5, 1}}};
         auto bg = Background::create(g.domain, seed, 4096, {.5});
         test::require(bool(bg), bg.error.c_str());
         const Request first{bg.value->leaves().front().id, Split::InPlane};
         auto refined = bg.value->refine({&first, 1});
         test::require(bool(refined), refined.error.c_str());
-        const Request second{bg.value->leaves().front().id, Split::Octree};
+        const Request second{bg.value->leaves().back().id, Split::Octree};
         refined = bg.value->refine({&second, 1});
         test::require(bool(refined) && bg.value->balanced(), "edge/corner balance");
+        for (const auto& leaf : bg.value->leaves()) {
+            const auto center = (leaf.box.lower + leaf.box.upper) * .5;
+            const auto located = bg.value->locate(center);
+            test::require(bool(located), located.error.c_str());
+            test::require(located.value->size() == 1 && located.value->front() == leaf.id,
+                          "octree point location returned wrong stable leaf");
+        }
+        const auto at_corner = bg.value->locate({0, 0, .5});
+        test::require(bool(at_corner) && at_corner.value->size() > 1,
+                      "closed leaf point location lost corner neighbours");
+        const auto outside = bg.value->locate({2, 0, 0});
+        test::require(bool(outside) && outside.value->empty(), "outside point location");
         const auto mesh = build_mesh(*bg.value, g);
         test::require(bool(mesh), mesh.error.c_str());
         check(*mesh.value);

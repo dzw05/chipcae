@@ -231,6 +231,7 @@ Result<Mesh> build_mesh(const Background& bg, const Geometry& geometry, double t
         return {std::nullopt, "background/geometry domain mismatch"};
     Mesh mesh;
     mesh.domain = geometry.domain;
+    mesh.background = bg;
     const double length = norm(mesh.domain.upper - mesh.domain.lower), snap = 1e-12 * length;
     const double tolerance = 32 * std::numeric_limits<double>::epsilon() * length;
     const auto initial = boxes(bg);

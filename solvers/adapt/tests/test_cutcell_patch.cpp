@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <iostream>
+#include <numbers>
 #include <set>
 
 using namespace chipcae::adapt;
@@ -12,7 +13,21 @@ int main() {
         const Vec3 n = Vec3{1, .3, .2} / norm(Vec3{1, .3, .2});
         Geometry g;
         g.domain = {{-1, -1, 0}, {1, 1, 1}};
-        g.regions = {{1, {{n, .1}}}, {2, {{{1, 0, .2}, .8}}}};
+        const double angle = 17 * std::numbers::pi / 180;
+        const Vec3 axis_u{std::cos(angle), std::sin(angle), 0},
+            axis_v{-std::sin(angle), std::cos(angle), 0};
+        const std::vector<HalfSpace> prism{{axis_u, .3},
+                                           {-axis_u, .3},
+                                           {axis_v, .3},
+                                           {-axis_v, .3},
+                                           {{0, 0, 1}, .7},
+                                           {{0, 0, -1}, -.2}};
+        auto prism_left = prism, prism_right = prism;
+        prism_left.push_back({n, .1});
+        prism_right.push_back({-n, -.1});
+        // Retain the rotated-prism cuts from T1 while assigning materials by the
+        // tilted interface, for which a nonconstant two-material patch is analytic.
+        g.regions = {{1, prism_left}, {2, prism_right}, {1, {{n, .1}}}, {2, {{{1, 0, .2}, .8}}}};
         const std::array<std::vector<double>, 3> seed{
             {{-1, -.5, 0, .5, 1}, {-1, -.5, 0, .5, 1}, {0, .5, 1}}};
         auto bg = Background::create(g.domain, seed, 4096, {.5});
@@ -45,8 +60,18 @@ int main() {
                 std::max(t_error, std::abs(th.value->field.nodal[v] - exact_t(mesh.vertices[v])));
         test::require(t_error / 3 < 1e-9, "two-material heat patch error");
         const std::array<Vec3, 3> a0{{{.01, .003, -.002}, {.001, -.004, .002}, {.002, .001, .007}}};
-        const auto s1 = stress(materials.at(1), a0, 1), s2 = stress(materials.at(2), a0, 1);
-        const auto rhs = traction(s1, n) - traction(s2, n);
+        const auto analytic_traction = [&](const Material& mat) {
+            const double mu0 = mat.young / (2 * (1 + mat.poisson));
+            const double lambda0 =
+                mat.young * mat.poisson / ((1 + mat.poisson) * (1 - 2 * mat.poisson));
+            const double tr = a0[0][0] + a0[1][1] + a0[2][2] - 3 * mat.expansion;
+            Vec3 t = n * (lambda0 * tr - 2 * mu0 * mat.expansion);
+            for (std::size_t i = 0; i < 3; ++i)
+                for (std::size_t j = 0; j < 3; ++j)
+                    t[i] += mu0 * (a0[i][j] + a0[j][i]) * n[j];
+            return t;
+        };
+        const auto rhs = analytic_traction(materials.at(1)) - analytic_traction(materials.at(2));
         const auto m = materials.at(2);
         const double mu = m.young / (2 * (1 + m.poisson));
         const double lambda = m.young * m.poisson / ((1 + m.poisson) * (1 - 2 * m.poisson));
@@ -171,6 +196,9 @@ int main() {
                   << " heat_eta=" << heat_eq.value->energy_estimate
                   << " mech_eta=" << mech_eq.value->energy_estimate
                   << " moment=" << mech_eq.value->maximum_moment_defect
+                  << " dwr_T=" << patch_goals.value->goal[0].eta
+                  << " dwr_warp=" << patch_goals.value->goal[1].eta
+                  << " dwr_traction=" << patch_goals.value->goal[2].eta
                   << " transfer_error=" << transfer_error << '\n';
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

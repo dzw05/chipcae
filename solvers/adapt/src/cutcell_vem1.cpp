@@ -362,9 +362,12 @@ Constraint rigid_constraints(const Mesh& mesh) {
 Result<std::vector<double>> transfer(const Mesh& old, const Solution& field, const Mesh& next) {
     std::vector<double> values(next.vertices.size() * field.field.components);
     const double tolerance = 1e-11 * norm(old.domain.upper - old.domain.lower);
-    // Convex pieces retain the background-leaf key. Locate in piece bounding boxes first,
-    // then test oriented half spaces; this also handles nonconvex agglomerates safely.
+    // Traverse the old background hierarchy, then test retained convex pieces in the
+    // located leaves. Closed leaf queries keep every candidate at hanging boundaries.
     std::vector<std::size_t> owner(old.pieces.size());
+    std::map<std::uint64_t, std::vector<std::size_t>> leaf_pieces;
+    for (std::size_t p = 0; p < old.pieces.size(); ++p)
+        leaf_pieces[old.pieces[p].leaf].push_back(p);
     for (std::size_t c = 0; c < old.cells.size(); ++c)
         for (auto p : old.cells[c].pieces)
             owner[p] = c;
@@ -386,7 +389,20 @@ Result<std::vector<double>> transfer(const Mesh& old, const Solution& field, con
     for (std::size_t v = 0; v < next.vertices.size(); ++v) {
         const auto& x = next.vertices[v];
         std::optional<std::size_t> found;
-        for (std::size_t p = 0; p < old.pieces.size() && !found; ++p) {
+        const auto located = old.background.locate(x, tolerance);
+        if (!located)
+            return {std::nullopt, located.error};
+        std::vector<std::size_t> candidates;
+        for (auto leaf : *located.value) {
+            const auto it = leaf_pieces.find(leaf);
+            if (it != leaf_pieces.end())
+                candidates.insert(candidates.end(), it->second.begin(), it->second.end());
+        }
+        // Retain piece order at an interface so the warm start is deterministic.
+        std::sort(candidates.begin(), candidates.end());
+        for (auto p : candidates) {
+            if (found)
+                break;
             bool inside = true;
             const auto& box = bounds[p].box;
             for (std::size_t d = 0; d < 3; ++d)

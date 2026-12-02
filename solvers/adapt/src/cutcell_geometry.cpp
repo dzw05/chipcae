@@ -25,6 +25,9 @@ Result<bool> Geometry::validate() const {
 }
 int Geometry::material_at(const Vec3& x) const {
     const double scale = norm(domain.upper - domain.lower);
+    for (std::size_t d = 0; d < 3; ++d)
+        if (!std::isfinite(x[d]) || x[d] < domain.lower[d] || x[d] > domain.upper[d])
+            return 0;
     for (const auto& r : regions) {
         bool inside = true;
         for (const auto& p : r.planes)

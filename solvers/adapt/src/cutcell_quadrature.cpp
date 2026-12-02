@@ -156,3 +156,16 @@ Result<std::vector<std::array<Quadratic, 3>>> enrich(const Mesh& mesh, const Fie
     return {std::move(output), {}};
 }
 } // namespace chipcae::adapt::cutcell
+
+namespace chipcae::adapt::cutcell {
+double integrate_face_field(const Mesh& mesh,
+                            const Face& face,
+                            const Field& field,
+                            std::size_t component) {
+    const auto weights = face_weights(mesh, face);
+    double integral = 0;
+    for (std::size_t j = 0; j < face.vertices.size(); ++j)
+        integral += weights[j] * field.nodal[field.components * face.vertices[j] + component];
+    return integral;
+}
+} // namespace chipcae::adapt::cutcell
