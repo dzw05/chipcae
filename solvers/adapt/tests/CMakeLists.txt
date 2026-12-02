@@ -173,3 +173,10 @@ foreach(_layers IN ITEMS 1 2 4 8)
         COMMAND chipcae_diag_cutcell_locking strip2 ${_layers} 16
         DEPENDS chipcae_diag_cutcell_locking USES_TERMINAL VERBATIM)
 endforeach()
+
+add_executable(chipcae_test_adapt_cutcell_vem2_material_patch test_cutcell_vem2_material_patch.cpp)
+target_link_libraries(chipcae_test_adapt_cutcell_vem2_material_patch PRIVATE chipcae::adapt)
+chipcae_set_warnings(chipcae_test_adapt_cutcell_vem2_material_patch)
+add_test(NAME adapt_cutcell_vem2_material_patch COMMAND chipcae_test_adapt_cutcell_vem2_material_patch)
+set_tests_properties(adapt_cutcell_vem2_material_patch PROPERTIES
+    LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)
