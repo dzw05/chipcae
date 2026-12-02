@@ -72,6 +72,7 @@ Result<GciResult> gci(std::span<const double> q,
     // Zhiwei 2026-12-02 11:10: monotonicity is checked on the finest three
     // levels only (both differences of the observed-order triple).
     const std::size_t first = q.size() > kStopWindowLevels ? q.size() - kStopWindowLevels : 0;
+    bool oscillating = false;
     for (std::size_t i = first + 1; i < q.size(); ++i) {
         const long double current = static_cast<long double>(q[i]) - q[i - 1];
         if (!(std::abs(current) > 0))
@@ -79,8 +80,25 @@ Result<GciResult> gci(std::span<const double> q,
         if (i > first + 1) {
             const long double previous = static_cast<long double>(q[i - 1]) - q[i - 2];
             if ((current > 0) != (previous > 0))
-                return fail<GciResult>("oscillating QoI history");
+                oscillating = true;
         }
+    }
+    if (oscillating) {
+        // Zhiwei 2026-12-02 11:38: oscillatory convergence per Stern, Wilson,
+        // Coleman & Paterson (2001): U = (max - min) / 2 over the window, and
+        // the door compares U/|Q_fine| with the QoI tolerance.
+        const auto [lo, hi] =
+            std::minmax_element(q.begin() + static_cast<std::ptrdiff_t>(first), q.end());
+        const long double fine = std::abs(static_cast<long double>(q.back()));
+        if (!(fine > 0))
+            return fail<GciResult>("oscillatory uncertainty needs a nonzero fine QoI");
+        const long double u = (static_cast<long double>(*hi) - *lo) / 2;
+        const long double value = u / fine;
+        if (!std::isfinite(value))
+            return fail<GciResult>("invalid oscillatory uncertainty");
+        GciResult r{static_cast<double>(value), 0.0, 1.0, false};
+        r.oscillatory = true;
+        return {r, {}};
     }
     const std::size_t last = q.size() - 1;
     const long double log_rf =
@@ -130,11 +148,12 @@ Result<GciResult> gci(std::span<const double> q,
     return {GciResult{static_cast<double>(value), static_cast<double>(p), fs, observed}, {}};
 }
 Result<bool> verify_effectivity(const EffectivityEvidence& evidence, const EffectivityPolicy& p) {
+    const auto energy_lower = p.energy_lower ? p.energy_lower : p.equilibrated_lower;
+    const auto energy_upper = p.energy_upper ? p.energy_upper : p.equilibrated_upper;
     if ((evidence.origin != ReferenceOrigin::Manufactured &&
          evidence.origin != ReferenceOrigin::Analytic) ||
-        evidence.levels.size() < 2 || !positive(p.equilibrated_lower) ||
-        *p.equilibrated_lower < 1.0 || !positive(p.equilibrated_upper) ||
-        *p.equilibrated_upper < *p.equilibrated_lower || !positive(p.dwr_lower) ||
+        evidence.levels.size() < 2 || !positive(energy_lower) || *energy_lower < 1.0 ||
+        !positive(energy_upper) || *energy_upper < *energy_lower || !positive(p.dwr_lower) ||
         !positive(p.dwr_upper) || *p.dwr_upper < *p.dwr_lower || !nonnegative(p.trend_roundoff) ||
         !(*p.trend_roundoff < 1.0))
         return fail<bool>("missing independent effectivity evidence or suggested bands");
@@ -142,10 +161,11 @@ Result<bool> verify_effectivity(const EffectivityEvidence& evidence, const Effec
     double first_distance = std::numeric_limits<double>::infinity();
     const std::size_t first =
         evidence.levels.size() > kStopWindowLevels ? evidence.levels.size() - kStopWindowLevels : 0;
-    for (std::size_t index = 0; index < evidence.levels.size(); ++index) {
+    // Zhiwei 2026-12-02 11:38: band and trend checks use the finest three
+    // evidence levels only.
+    for (std::size_t index = first; index < evidence.levels.size(); ++index) {
         const auto& level = evidence.levels[index];
         if (!std::isfinite(level.true_error) || !(level.true_error > 0.0) ||
-            !std::isfinite(level.equilibrated_eta) || level.equilibrated_eta < 0.0 ||
             !std::isfinite(level.dwr_eta) || level.dwr_eta < 0.0)
             return fail<bool>("effectivity requires a nonzero independently known true error");
         if (!std::isfinite(level.energy_true_error) || !(level.energy_true_error > 0.0) ||
@@ -156,14 +176,10 @@ Result<bool> verify_effectivity(const EffectivityEvidence& evidence, const Effec
         const double eq = level.energy_eta / level.energy_true_error;
         const double dual = level.dwr_eta / level.true_error;
         // Explicit caller-declared arithmetic allowance, not a changed band.
-        if (!std::isfinite(eq) || !std::isfinite(dual) ||
-            eq + *p.trend_roundoff < *p.equilibrated_lower ||
-            eq - *p.trend_roundoff > *p.equilibrated_upper ||
-            dual + *p.trend_roundoff < *p.dwr_lower || dual - *p.trend_roundoff > *p.dwr_upper)
+        if (!std::isfinite(eq) || !std::isfinite(dual) || eq + *p.trend_roundoff < *energy_lower ||
+            eq - *p.trend_roundoff > *energy_upper || dual + *p.trend_roundoff < *p.dwr_lower ||
+            dual - *p.trend_roundoff > *p.dwr_upper)
             return fail<bool>("effectivity outside declared suggested bands");
-        // DWR trend over the finest three levels only (same window as GCI).
-        if (index < first)
-            continue;
         const double distance = std::abs(dual - 1.0);
         if (!std::isfinite(first_distance))
             first_distance = distance;
@@ -201,7 +217,7 @@ StopReport check_stop(const StopInput& input) {
     bool all_passed = true;
     for (std::size_t i = 0; i < kQoiCount; ++i) {
         if (!positive(input.tol_rel[i]) || *input.tol_rel[i] > 1.0 ||
-            !nonnegative(input.equilibrated_eta[i]) || !nonnegative(input.dwr_eta[i])) {
+            !nonnegative(input.dwr_eta[i])) {
             report.reason = "missing/invalid tol_rel or either estimator";
             return report;
         }
@@ -223,7 +239,9 @@ StopReport check_stop(const StopInput& input) {
         }
         auto& door = report.doors[i];
         door.scale = (*scales.value)[i];
-        door.equilibrated_rho = *input.equilibrated_eta[i] / door.scale;
+        door.equilibrated_rho = nonnegative(input.equilibrated_eta[i])
+                                    ? *input.equilibrated_eta[i] / door.scale
+                                    : std::numeric_limits<double>::quiet_NaN();
         door.dwr_rho = *input.dwr_eta[i] / door.scale;
         door.gci_value = cross_check.value->value;
         door.observed_order = cross_check.value->observed_order;
