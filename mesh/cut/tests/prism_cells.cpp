@@ -377,6 +377,120 @@ std::vector<PrismFragmentInput> permuted(std::vector<PrismFragmentInput> in, int
     return in;
 }
 
+// Check the cross-cell contract independently, including points in different
+// aggregates and thickness intervals. Use the same extended-precision hypot
+// distance as endpoint reconciliation, without any relative tolerance.
+void vertex_identity(const PrismMergeResult& r) {
+    constexpr Real snap_tol = 1e-14;
+    std::vector<std::array<Real, 3>> vertices;
+    for (const auto& c : r.cells)
+        for (const auto& v : c.vertices) {
+            for (const auto x : v)
+                require(x != 0 || !std::signbit(x), "all coordinate zeros are positive");
+            vertices.push_back(v);
+        }
+    for (std::size_t i = 0; i < vertices.size(); ++i)
+        for (std::size_t j = 0; j < i; ++j) {
+            const auto& a = vertices[i];
+            const auto& b = vertices[j];
+            const auto xy = std::hypot(static_cast<long double>(a[0]) - b[0],
+                                       static_cast<long double>(a[1]) - b[1]);
+            if (std::hypot(xy, static_cast<long double>(a[2]) - b[2]) <= snap_tol)
+                for (std::size_t d = 0; d < 3; ++d)
+                    require(std::bit_cast<std::uint64_t>(a[d]) ==
+                                std::bit_cast<std::uint64_t>(b[d]),
+                            "nearby output vertices have identical bits");
+        }
+}
+void bitwise_vertices(const PrismMergeResult& a, const PrismMergeResult& b) {
+    require(a.cells.size() == b.cells.size(), "bitwise cell counts");
+    for (std::size_t i = 0; i < a.cells.size(); ++i) {
+        require(a.cells[i].vertices.size() == b.cells[i].vertices.size(), "bitwise vertex counts");
+        for (std::size_t j = 0; j < a.cells[i].vertices.size(); ++j)
+            for (std::size_t d = 0; d < 3; ++d)
+                require(std::bit_cast<std::uint64_t>(a.cells[i].vertices[j][d]) ==
+                            std::bit_cast<std::uint64_t>(b.cells[i].vertices[j][d]),
+                        "bitwise vertices independent of input ordering");
+    }
+}
+void export_vertex_identity() {
+    const std::vector<Real> z{-0.0, .2, .4};
+    const std::vector adjacent{fragment(1, rectangle(-0.0, 1, -0.0, 1), z),
+                               fragment(2, rectangle(1 + 4e-15, 2), z)};
+    const auto joined = success(adjacent);
+    require(joined.cells.size() == 4 && joined.merged_fragments == 0,
+            "shared vertices across aggregates and intervals");
+    vertex_identity(joined);
+    for (const auto& c : joined.cells)
+        cell(c, c.aggregate_id == 1 ? rectangle(0, 1) : rectangle(1, 2));
+    require(joined.cells[2].vertices[0][0] == 1, "lexicographic shared representative");
+    bitwise_vertices(joined, success(permuted(adjacent, 3)));
+
+    // Endpoints removed by collinear cleanup still participate in the global
+    // representative selection. The second layer's bottom-left corner snaps to
+    // (0,.5), a raw endpoint on the first layer's straight left edge.
+    auto anchor = fragment(1, {{0, 0}, {1, 0}, {1, 1}, {0, 1}, {0, .5}}, z);
+    auto corner = fragment(2, rectangle(4e-15, 2, .5, 1.5), z);
+    ++corner.layer_id;
+    const std::vector raw{anchor, corner};
+    const auto retained = success(raw);
+    require(std::bit_cast<std::uint64_t>(retained.cells[2].vertices[0][0]) == 0,
+            "raw collinear endpoints define representatives before cleanup");
+    cell(retained.cells[2], {{0, .5}, {2, .5}, {2, 1.5}, {4e-15, 1.5}});
+    vertex_identity(retained);
+    for (int variant = 1; variant <= 3; ++variant)
+        bitwise_vertices(retained, success(permuted(raw, variant)));
+
+    // Five near points form three fixed representatives, never a transitive
+    // cluster. Overlaid layers let each original corner survive extrusion.
+    const std::array<Real, 5> offsets{0, .6e-14, 1.2e-14, 1.8e-14, 2.4e-14};
+    const std::array<Real, 5> expected{0, 0, 1.2e-14, 1.2e-14, 2.4e-14};
+    std::vector<PrismFragmentInput> chain;
+    for (std::size_t i = 0; i < offsets.size(); ++i) {
+        auto f = fragment(static_cast<Index>(i + 1), rectangle(offsets[i], 1), z);
+        f.layer_id = static_cast<Local>(i);
+        chain.push_back(std::move(f));
+    }
+    const auto r = success(chain);
+    for (std::size_t i = 0; i < offsets.size(); ++i) {
+        for (std::size_t k = 0; k < 2; ++k)
+            for (std::size_t v = 0; v < 8; ++v) {
+                const auto& actual = r.cells[2 * i + k].vertices[v];
+                const auto& original = chain[i].polygon[v % 4];
+                const Real want_x = v % 4 == 0 || v % 4 == 3 ? expected[i] : 1;
+                require(std::bit_cast<std::uint64_t>(actual[0]) ==
+                            std::bit_cast<std::uint64_t>(want_x),
+                        "fixed greedy representatives without transitive drift");
+                require(std::hypot(static_cast<long double>(actual[0]) - original[0],
+                                   static_cast<long double>(actual[1]) - original[1]) <=
+                            Real{1e-14},
+                        "each corner moves at most snap tolerance");
+            }
+    }
+    vertex_identity(r);
+    bitwise_vertices(r, success(permuted(chain, 3)));
+    auto separated = fragment(2, rectangle(2e-14, 1), z);
+    ++separated.layer_id;
+    const auto distinct = success({fragment(1, rectangle(0, 1), z), separated});
+    require(std::bit_cast<std::uint64_t>(distinct.cells[2].vertices[0][0]) ==
+                std::bit_cast<std::uint64_t>(2e-14),
+            "points beyond tolerance remain distinct");
+    vertex_identity(distinct);
+
+    error({fragment(1, rectangle(0, 1), {0, 5e-15})}, "prism/input");
+    error({fragment(1, rectangle(0, 1), {0, 1e-14})}, "prism/input");
+    const auto lower = fragment(1, rectangle(0, 1), {-0.0, .001});
+    auto upper = fragment(2, rectangle(1, 2), {0, .001 + 5e-15});
+    error({lower, upper}, "prism/input");
+    error(permuted({lower, upper}, 3), "prism/input");
+    upper.z_breaks[1] = std::nextafter(.001, 1.0);
+    error({lower, upper}, "prism/input");
+    upper.z_breaks[1] = .001 + 2e-14;
+    const auto distinct_z = success({lower, upper});
+    vertex_identity(distinct_z);
+    bitwise_vertices(distinct_z, success(permuted({lower, upper}, 3)));
+    vertex_identity(success({fragment(1, rectangle(0, 1), {0, 2e-14})}));
+}
 void test_export() {
     const auto square = rectangle(0, 1);
     auto in = std::vector{fragment(7, square, {0, .2, .4})};
@@ -404,6 +518,7 @@ void test_export() {
     require(ordered.cells.size() == 4 && ordered.cells[0].aggregate_id == 2 &&
                 ordered.cells[1].aggregate_id == 2 && ordered.cells[2].aggregate_id == 7,
             "layer/aggregate/z ordering");
+    export_vertex_identity();
 }
 void test_threshold() {
     const std::array<Real, 3> widths{.009, .010, .011};
@@ -461,9 +576,13 @@ void test_layer_guard() {
     signed_zero.z_breaks[0] = -0.0;
     const auto r = success({signed_zero, b});
     require(!std::signbit(r.cells[0].z0), "positive canonical z zero");
+    // At 128 one ULP exceeds snap_tol, isolating table identity from the
+    // independent global rejection of distinct z values within snap_tol.
+    auto ulp_reference = a;
+    ulp_reference.z_breaks[1] = 128;
     auto ulp = b;
-    ulp.z_breaks[1] = std::nextafter(1.0, 2.0);
-    error({a, ulp}, "prism/no-neighbor");
+    ulp.z_breaks[1] = std::nextafter(128.0, 256.0);
+    error({ulp_reference, ulp}, "prism/no-neighbor");
 }
 void test_topology() {
     const auto a = fragment(1, rectangle(0, .09, 0, .1));
@@ -499,6 +618,12 @@ void test_invalid() {
           "prism/input");
     for (const auto& p : {rectangle(.5, 1.5), rectangle(.2, .8, .2, .8), rectangle(0, 1)}) {
         auto b = fragment(2, p);
+        error({a, b}, "prism/input");
+        for (int variant = 1; variant <= 3; ++variant)
+            error(permuted({a, b}, variant), "prism/input");
+        // Reverse only one ring too: raw overlap checking cannot assume the
+        // rings have already been normalized to a common winding.
+        std::reverse(b.polygon.begin(), b.polygon.end());
         error({a, b}, "prism/input");
         ++b.body;
         ++b.material_id;
@@ -589,6 +714,8 @@ void test_conservation() {
     const auto near_a = fragment(1, rectangle(0, .009));
     const auto snapped = success({near_a, near_b});
     equivalent(snapped, success(permuted({near_a, near_b}, 3)));
+    // A real overlap must be rejected even when snapping could erase it.
+    error({near_a, fragment(2, rectangle(.009 - 4e-15, 1))}, "prism/input");
     near_b.polygon = rectangle(.009 + 2e-14, 1);
     error({near_a, near_b}, "prism/no-neighbor");
     auto intermediary = fragment(3, rectangle(.009 + .75e-14, 1));

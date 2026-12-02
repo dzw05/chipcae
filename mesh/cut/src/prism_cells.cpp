@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <numeric>
@@ -250,6 +251,10 @@ bool opposite(long double a, long double b) {
     return (a < 0 && b > 0) || (b < 0 && a > 0);
 }
 bool overlap(const Ring2& a, const Ring2& b) {
+    // Raw rings are checked before endpoint reconciliation and may have either
+    // winding. Equal boundary directions imply overlapping interiors only when
+    // the two windings agree.
+    const bool same_winding = (signed_area(a) > 0) == (signed_area(b) > 0);
     for (const auto& p : a)
         if (inside(b, p))
             return true;
@@ -277,9 +282,8 @@ bool overlap(const Ring2& a, const Ring2& b) {
                                        std::min(std::max(p[0], q[0]), std::max(r[0], s[0]))
                                  : std::max(std::min(p[1], q[1]), std::min(r[1], s[1])) <
                                        std::min(std::max(p[1], q[1]), std::max(r[1], s[1]));
-                // Same directed CCW edge means both interiors lie on its left.
-                // This detects coincidence even without an interior vertex.
-                if (d > 0 && positive_length)
+                // Detect coincidence even without an interior vertex.
+                if (d != 0 && (d > 0) == same_winding && positive_length)
                     return true;
             }
             if (on_segment(p, q, r))
@@ -496,8 +500,10 @@ Expected<PrismMergeResult> merge_and_extrude_prisms(std::span<const PrismFragmen
     const auto reference_area = static_cast<long double>(h_f) * h_f;
     if (!std::isfinite(reference_area) || reference_area <= 0)
         return input("unrepresentable nominal area");
+    const auto tol = GridOptions{}.snap_tol;
     std::vector<Aggregate> aggregates;
     std::set<Index> ids;
+    std::set<Real> heights;
     for (const auto& f : fragments) {
         if (!ids.insert(f.fragment_id).second)
             return input("duplicate fragment_id");
@@ -509,13 +515,14 @@ Expected<PrismMergeResult> merge_and_extrude_prisms(std::span<const PrismFragmen
                 return input("z breaks must be finite and strictly increasing");
             if (z[i] == 0)
                 z[i] = 0;
+            heights.insert(z[i]);
         }
-        if (zero_area_nonsimple(f.polygon))
-            return input("self-intersecting zero-area polygon");
-        auto normalized = normalize_ring(f.polygon);
-        if (!normalized || check_simple(normalized.value()))
-            return input("invalid polygon");
-        Aggregate a{std::move(normalized.value()),
+        if (f.polygon.size() < 3 ||
+            !std::all_of(f.polygon.begin(), f.polygon.end(), [](const auto& p) {
+                return std::isfinite(p[0]) && std::isfinite(p[1]);
+            }))
+            return input("polygon requires at least three finite endpoints");
+        Aggregate a{f.polygon,
                     std::move(z),
                     {f.fragment_id},
                     {f.parent_elem_gid},
@@ -527,10 +534,15 @@ Expected<PrismMergeResult> merge_and_extrude_prisms(std::span<const PrismFragmen
                     0,
                     true,
                     {}};
-        if (!metrics(a, reference_area))
-            return input("unrepresentable polygon area, eta or extrusion");
         aggregates.push_back(std::move(a));
     }
+    // Keep z values exactly as supplied (apart from signed zero). Distinct
+    // heights must be separated globally, including across incompatible tables,
+    // so nearby extruded vertices can never differ only in their z bits.
+    for (auto previous = heights.begin(), current = std::next(previous); current != heights.end();
+         previous = current++)
+        if (static_cast<long double>(*current) - *previous <= tol)
+            return input("distinct z breaks must be farther apart than snap_tol");
     std::sort(aggregates.begin(), aggregates.end(), [](const auto& a, const auto& b) {
         return a.sources[0] < b.sources[0];
     });
@@ -538,10 +550,13 @@ Expected<PrismMergeResult> merge_and_extrude_prisms(std::span<const PrismFragmen
     // snapping too: a positive overlap must not disappear in endpoint cleanup.
     if (overlaps(aggregates))
         return input("positive-area overlap in the same layer");
-    const auto tol = GridOptions{}.snap_tol;
     reconcile(aggregates, tol);
     long double total_before = 0;
     for (auto& a : aggregates) {
+        // Every raw endpoint must participate in reconciliation, including
+        // endpoints that normalization will subsequently remove as collinear.
+        if (zero_area_nonsimple(a.ring))
+            return input("self-intersecting zero-area polygon");
         auto normalized = normalize_ring(a.ring);
         if (!normalized || check_simple(normalized.value()))
             return input("endpoint reconciliation invalidated polygon");
