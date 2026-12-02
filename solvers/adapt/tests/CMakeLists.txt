@@ -7,6 +7,21 @@ foreach(_adapt_case IN ITEMS marking contracts background manufactured)
         LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)
 endforeach()
 
+# Fixed meshes isolate k=1 bending, corner and cut-orientation errors.
+add_executable(chipcae_diag_cutcell_locking diag_cutcell_locking.cpp)
+target_link_libraries(chipcae_diag_cutcell_locking PRIVATE chipcae::adapt)
+chipcae_set_warnings(chipcae_diag_cutcell_locking)
+foreach(_study IN ITEMS base z1 z2 xy1 corners rotation0 merge)
+    add_custom_target(chipcae_cutcell_locking_${_study}
+        COMMAND chipcae_diag_cutcell_locking ${_study}
+        DEPENDS chipcae_diag_cutcell_locking USES_TERMINAL VERBATIM)
+endforeach()
+foreach(_layers IN ITEMS 1 2 4 8 16)
+    add_custom_target(chipcae_cutcell_locking_strip${_layers}
+        COMMAND chipcae_diag_cutcell_locking strip ${_layers}
+        DEPENDS chipcae_diag_cutcell_locking USES_TERMINAL VERBATIM)
+endforeach()
+
 # Keep target-only build + verification in one queued build slot. The task shim
 # propagates its held slot to nested commands; CTest remains serial.
 add_custom_target(chipcae_adapt_check
@@ -115,4 +130,12 @@ foreach(_goal_case IN ITEMS warpage goal_marking)
     add_test(NAME adapt_cutcell_${_goal_case} COMMAND chipcae_test_adapt_cutcell_${_goal_case})
     set_tests_properties(adapt_cutcell_${_goal_case} PROPERTIES
         LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)
+endforeach()
+
+foreach(_nx IN ITEMS 16 32)
+    foreach(_layers IN ITEMS 1 2 4 8)
+        add_custom_target(chipcae_cutcell_locking_strip_nx${_nx}_z${_layers}
+            COMMAND chipcae_diag_cutcell_locking strip ${_layers} ${_nx}
+            DEPENDS chipcae_diag_cutcell_locking USES_TERMINAL VERBATIM)
+    endforeach()
 endforeach()

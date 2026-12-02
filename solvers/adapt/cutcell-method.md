@@ -165,3 +165,14 @@ root in the declared range. Reaching the fixed level cap is a failure; it
 is not evidence of mesh independence. Fixed directional-refinement and
 analytic strip studies are required before attributing the observed bending
 drift to adaptivity or selecting a higher-order element.
+
+`chipcae_diag_cutcell_locking` isolates the fixed-mesh effects: thickness
+bisection versus in-plane splits, two radius-0.5-mm corner grades, aligned
+versus rotated die, and merge thresholds at uniform L3. It also freezes
+DeltaT uniformly for a mechanics-only comparison. The analytic bilayer strip
+uses plane strain with nu=0, and derives Timoshenko curvature from axial
+force and moment equilibrium (1925, DOI 10.1364/JOSA.11.000233). Curvature
+and tilt-free mid-length sag are measured away from ends. Coarse in-plane
+meshes remain too stiff as thickness is refined, motivating quadratic VEM.
+Every solve retains the original algebraic tolerance and reports a failure
+when that tolerance cannot be reached.
