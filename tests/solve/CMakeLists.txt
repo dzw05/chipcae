@@ -432,8 +432,8 @@ if(_solve_backend AND Python3_EXECUTABLE)
 endif()
 
 if(_solve_backend AND TARGET chipcae_test_solve_parts)
-    # The generated parts harness includes pipeline.cpp and needs its K1 implementation.
-    target_link_libraries(chipcae_test_solve_parts PRIVATE chipcae_solve_k1_stop)
+    # The generated parts harness includes pipeline.cpp and needs its backend dependencies.
+    target_link_libraries(chipcae_test_solve_parts PRIVATE chipcae_solve_backend)
 endif()
 
 if(_solve_backend AND MFEM_USE_PETSC)

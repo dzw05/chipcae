@@ -8,6 +8,7 @@
 #include "chipcae/solvers/fvm/elastic.hpp"
 #include "chipcae/solvers/fvm/thermal.hpp"
 #include "copper_guard.hpp"
+#include "product_pipeline.hpp"
 #include "sha256.hpp"
 
 #include <algorithm>
@@ -100,7 +101,7 @@ fv::ThermalProblem thermal_problem(const RunInputs& inputs,
     fv::ThermalProblem problem;
     problem.rtol = inputs.linear.rtol;
     problem.max_iter = inputs.linear.max_iter;
-    problem.preconditioner = inputs.linear.preconditioner;
+    problem.preconditioner = inputs.family == "fem_vem" ? "gamg" : inputs.linear.preconditioner;
     problem.T_ref = inputs.T_ref;
     const auto nc = grid.cv_volume.size();
     problem.k.resize(nc);
@@ -980,7 +981,10 @@ int run_fvm(const RunInputs& inputs, const std::filesystem::path& output) {
         for (const auto& [name, id] : arrays.attr_table.materials)
             materials.at(id - 1) = name;
         auto fields = inputs.fields;
-        diagnostic_fields<io::ResultsPartition>(fields);
+        if (inputs.family == "fem_vem")
+            fields = {"T", "U", "layer_id", "material_id", "cell_kind", "elem_gid"};
+        else
+            diagnostic_fields<io::ResultsPartition>(fields);
         if (std::find(fields.begin(), fields.end(), "volume") == fields.end())
             fields.push_back("volume");
         io::ResultsWriter writer(output, inputs.stack_path, layers, materials, fields);
@@ -1035,6 +1039,61 @@ int run_fvm(const RunInputs& inputs, const std::filesystem::path& output) {
         }
         if (stop())
             return 0;
+        if (inputs.family == "fem_vem") {
+            const auto mechanics =
+                product::problem(inputs, arrays, clipped ? &*clipped : nullptr, grid);
+            auto solved = solvers::fem::product::solve(grid, thermal, mechanics);
+            if (stop())
+                return 0;
+            if (!solved)
+                fail(solved.error(), true);
+            const auto& result = solved.value();
+            ++window;
+            emit(io::ResidualBatch{
+                window,
+                0,
+                {{"fem_vem.solid",
+                  "U",
+                  static_cast<std::uint32_t>(result.iterations),
+                  result.rhs_norm > 0 ? result.residual_norm / result.rhs_norm : 0,
+                  64,
+                  static_cast<std::uint32_t>(result.iterations),
+                  0}},
+                0});
+            if (rank == 0) {
+                std::ostringstream line;
+                line << std::setprecision(17) << "VEM_LINEAR {\"order\":" << inputs.vem_order
+                     << ",\"pc_requested\":\"" << result.pc_requested << "\",\"pc_used\":\""
+                     << result.pc_used << "\",\"reason\":" << result.reason
+                     << ",\"residual_norm\":" << result.residual_norm
+                     << ",\"rhs_norm\":" << result.rhs_norm << '}';
+                emit(io::LogLine{1, 0, line.str(), "", 0});
+            }
+            writer.write_step(
+                0, 0, product::results(mechanics, result, arrays, grid, thermal, rank));
+            writer.add_summary("T_max",
+                               *std::max_element(thermal.T_cell.begin(), thermal.T_cell.end()),
+                               "K",
+                               0,
+                               "FVM cell centers");
+            const auto [warpage, umax] = product::mechanical_qois(mechanics, result);
+            writer.add_summary("warpage_pv",
+                               warpage,
+                               "m",
+                               0,
+                               "Hex27 Q2 + prism VEM k=" + std::to_string(inputs.vem_order) +
+                                   " top point DOFs; least-squares plane removal");
+            writer.add_summary("U_mag_max", umax, "m", 0, "Hex27/prism point DOFs");
+            writer.finalize();
+            emit(io::OutputAvailable{
+                window,
+                0,
+                "out/step-0.vtkhdf",
+                rank == 0 ? mesh::sha256(file_bytes(output / "out/step-0.vtkhdf")) : ""});
+            state(io::State::Value::completed);
+            emit(io::KernelExit{0, window, "end_reached"});
+            return 0;
+        }
         const auto elastic_mesh = to_elastic_mesh(grid, inputs, arrays);
         const auto elastic_problem = to_elastic_problem(
             inputs, grid, inputs.thermal ? &thermal : nullptr, arrays, fractions);

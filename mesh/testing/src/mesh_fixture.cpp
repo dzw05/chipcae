@@ -69,6 +69,7 @@ void fields(HexMeshArrays::GridReport& x, F&& f) {
     f("partition_imbalance", x.partition_imbalance);
     f("void_cells", x.void_cells);
     f.optional("copper_area_m2", x.copper_area_m2);
+    f.optional("opening_area_m2", x.opening_area_m2);
 }
 template <class F>
 void fields(AttributeTable& x, F&& f) {
