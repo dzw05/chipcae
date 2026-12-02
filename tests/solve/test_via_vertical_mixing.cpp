@@ -27,6 +27,7 @@ void require(bool condition, const std::string& message) {
 }
 
 void near(Real actual, Real expected, const std::string& field, Real tolerance) {
+    // Frozen relative-only gate; the 1e-30 floor defines the scale at zero.
     const Real scale = std::max({std::abs(actual), std::abs(expected), Real{1e-30L}});
     if (!std::isfinite(actual) || !std::isfinite(expected) ||
         std::abs(actual - expected) > tolerance * scale) {
@@ -163,16 +164,24 @@ void bounds(const Material& matrix,
             Real tol) {
     const Phase m(matrix), i(inclusion);
     const auto host = hs(m, i, f), swapped = hs(i, m, 1 - f);
+    // Each rational bound is a shifted harmonic mean, increasing with its host shift.
+    // Kt uses G; Gt uses KG/(K+2G), so opposed K/G contrasts still have a defined direction.
+    const std::array<Real, 4> matrix_shift{m.k, m.G, m.G, m.K * m.G / (m.K + 2 * m.G)};
+    const std::array<Real, 4> inclusion_shift{i.k, i.G, i.G, i.K * i.G / (i.K + 2 * i.G)};
     for (std::size_t d = 0; d < actual.size(); ++d) {
         const Real scale = std::max({std::abs(host[d]), std::abs(swapped[d]), Real{1e-30L}});
         require(actual[d] >= std::min(host[d], swapped[d]) - tol * scale &&
                     actual[d] <= std::max(host[d], swapped[d]) + tol * scale,
                 "outside phase-swapped HS enclosure, component " + std::to_string(d));
         near(actual[d], host[d], "matrix-host HS side " + std::to_string(d), tol);
-        if ((d == 0 && i.k >= m.k) || (d > 0 && i.K >= m.K && i.G >= m.G))
-            require(host[d] <= swapped[d] + tol * scale, "hard inclusion must use lower HS side");
-        if ((d == 0 && i.k <= m.k) || (d > 0 && i.K <= m.K && i.G <= m.G))
-            require(host[d] >= swapped[d] - tol * scale, "soft inclusion must use upper HS side");
+        if (inclusion_shift[d] >= matrix_shift[d])
+            require(host[d] <= swapped[d] + tol * scale,
+                    "larger inclusion comparison shift must use lower HS side, component " +
+                        std::to_string(d));
+        if (inclusion_shift[d] <= matrix_shift[d])
+            require(host[d] >= swapped[d] - tol * scale,
+                    "smaller inclusion comparison shift must use upper HS side, component " +
+                        std::to_string(d));
     }
 }
 
@@ -324,6 +333,16 @@ int main(int argc, char** argv) {
         sweep("identical",
               material(fixture.at("materials").at("zero_contrast").at("matrix")),
               material(fixture.at("materials").at("zero_contrast").at("copper")));
+        // Both inclusions have lower K and higher G. Their transverse shear shifts lie
+        // on opposite sides of the matrix shift; swapping phases exercises both directions.
+        for (double ratio : {1.1, 1.5}) {
+            auto a = m, b = i;
+            a.nu = 0.3;
+            b.nu = 0;
+            b.E = a.E * ratio;
+            sweep("opposed K/G contrasts ratio=" + std::to_string(ratio), a, b);
+            sweep("swapped opposed K/G contrasts ratio=" + std::to_string(ratio), b, a);
+        }
         // CTE homogeneity: a finite answer must survive an overflowing unscaled Levin slope.
         for (const auto alphas : {std::array<double, 2>{0, 1}, {-1, 1}, {1, 1}})
             for (double f : fractions)
@@ -582,7 +601,9 @@ int main(int argc, char** argv) {
         // 1+1e-16 rounds to the valid endpoint in this double API. Exercise the closest
         // representable illegal fraction instead; the frozen fixture is read-only.
         reject_fraction(std::nextafter(1., inf), "nearest representable f above one");
-        for (double f : {1.001, -1., nan, inf, -inf})
+        reject_fraction(-0.0, "negative-zero fraction before endpoint delegation");
+        reject_fraction(nan, "NaN fraction");
+        for (double f : {1.001, -1., inf, -inf})
             reject_fraction(f, "additional invalid f=" + std::to_string(f));
 
         auto reject_elastic = [&](Material bad, const std::string& label) {

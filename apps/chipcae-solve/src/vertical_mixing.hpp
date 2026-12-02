@@ -11,7 +11,7 @@ namespace vertical_detail {
 inline constexpr double levin_equal_bulk_rel_tol = 1e-12;
 
 inline void validate_fraction(double f) {
-    if (!std::isfinite(f) || f < 0 || f > 1)
+    if (!std::isfinite(f) || std::signbit(f) || f > 1)
         throw InputError(ErrorCode::INPUT_INVALID, "invalid copper fraction");
 }
 
@@ -46,10 +46,10 @@ inline void validate_matrix(const mfem::DenseMatrix& matrix) {
 
 // Column axis is z. K denotes plane-strain bulk, never the 3D bulk used by Levin.
 inline Constitutive mixture_vertical(const Material& matrix, const Material& inclusion, double f) {
+    vertical_detail::validate_fraction(f);
     // Preserve legacy endpoint behavior, including ignoring the absent phase.
     if (f == 0 || f == 1)
         return mixture(matrix, inclusion, f);
-    vertical_detail::validate_fraction(f);
     auto m = vertical_detail::validate_phase(matrix, "matrix");
     auto i = vertical_detail::validate_phase(inclusion, "inclusion");
 
