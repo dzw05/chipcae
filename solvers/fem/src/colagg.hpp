@@ -97,7 +97,7 @@ struct ColaggSolveRecord {
     PetscInt coarse_n = 0;
     PetscInt coarse_nnz = 0;
     PetscInt coarse_factor_nnz = 0;
-    double coarse_factor_bytes = 0;
+    double coarse_factor_bytes = 0; // Analytic native SeqAIJ LU storage; NaN if not applicable.
     double coarse_factor_seconds = 0;
     double coarse_solve_seconds = 0;
 };

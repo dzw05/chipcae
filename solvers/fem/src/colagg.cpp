@@ -45,7 +45,8 @@ void validate_options(const ColaggOptions& options) {
 
 double coordinate_tolerance(const std::vector<double>& coordinates) {
     const auto [low, high] = std::minmax_element(coordinates.begin(), coordinates.end());
-    return 64 * std::numeric_limits<double>::epsilon() * std::max(std::abs(*low), std::abs(*high));
+    return 64 * std::numeric_limits<double>::epsilon() *
+           std::max({1., std::abs(*low), std::abs(*high)});
 }
 
 std::vector<double> sorted_axis(std::vector<double> coordinates, double tolerance) {
@@ -520,8 +521,26 @@ struct Aggregate {
 
 struct ColumnBlocks {
     std::vector<PetscInt> offsets;
+    std::vector<PetscInt> dofs, packed_index;
+    std::vector<double> work;
     detail::BatchedDenseLU blocks;
     explicit ColumnBlocks(std::vector<PetscInt> input) : offsets(std::move(input)) {}
+    explicit ColumnBlocks(const ColaggMaps& maps) : offsets{0} {
+        // Q1 rows retain the caller's nodal order, unlike the contiguous modal columns.
+        std::map<int, std::vector<PetscInt>> columns;
+        for (std::size_t node = 0; node < maps.column_id.size(); ++node)
+            for (PetscInt component = 0; component < 3; ++component)
+                columns[maps.column_id[node]].push_back(static_cast<PetscInt>(3 * node) +
+                                                        component);
+        for (const auto& [column, indices] : columns) {
+            dofs.insert(dofs.end(), indices.begin(), indices.end());
+            offsets.push_back(static_cast<PetscInt>(dofs.size()));
+        }
+        packed_index.resize(dofs.size());
+        work.resize(dofs.size());
+        for (std::size_t i = 0; i < dofs.size(); ++i)
+            packed_index[static_cast<std::size_t>(dofs[i])] = static_cast<PetscInt>(i);
+    }
     void setup(PC pc) {
         if (blocks.blocks() != 0)
             return;
@@ -536,17 +555,26 @@ struct ColumnBlocks {
         blocks.resize(std::move(first), std::move(sizes));
         Mat a = nullptr;
         check(PCGetOperators(pc, &a, nullptr), "column operator");
+        PetscInt rows = 0;
+        check(MatGetSize(a, &rows, nullptr), "column operator size");
+        require(rows == offsets.back(), "column blocks must cover the operator");
         for (std::size_t c = 0; c < blocks.blocks(); ++c) {
             const PetscInt begin = offsets[c], n = offsets[c + 1] - begin;
             for (PetscInt r = 0; r < n; ++r) {
+                const auto row =
+                    dofs.empty() ? begin + r : dofs[static_cast<std::size_t>(begin + r)];
                 PetscInt count = 0;
                 const PetscInt* columns = nullptr;
                 const PetscScalar* values = nullptr;
-                check(MatGetRow(a, begin + r, &count, &columns, &values), "column block row");
-                for (PetscInt j = 0; j < count; ++j)
-                    if (columns[j] >= begin && columns[j] < begin + n)
-                        blocks.block(c)[(columns[j] - begin) * n + r] = values[j];
-                check(MatRestoreRow(a, begin + r, &count, &columns, &values), "column row restore");
+                check(MatGetRow(a, row, &count, &columns, &values), "column block row");
+                for (PetscInt j = 0; j < count; ++j) {
+                    const auto column = packed_index.empty()
+                                            ? columns[j]
+                                            : packed_index[static_cast<std::size_t>(columns[j])];
+                    if (column >= begin && column < begin + n)
+                        blocks.block(c)[(column - begin) * n + r] = values[j];
+                }
+                check(MatRestoreRow(a, row, &count, &columns, &values), "column row restore");
             }
         }
         require(blocks.factor() < 0, "zero pivot in column BatchedDenseLU");
@@ -570,7 +598,16 @@ PetscErrorCode apply_blocks(PC pc, Vec rhs, Vec solution) noexcept {
         PetscCall(VecCopy(rhs, solution));
         PetscScalar* values = nullptr;
         PetscCall(VecGetArray(solution, &values));
-        const bool success = context->blocks.solve(values);
+        bool success = false;
+        if (context->dofs.empty()) {
+            success = context->blocks.solve(values);
+        } else {
+            for (std::size_t i = 0; i < context->dofs.size(); ++i)
+                context->work[i] = values[context->dofs[i]];
+            success = context->blocks.solve(context->work.data());
+            for (std::size_t i = 0; i < context->dofs.size(); ++i)
+                values[context->dofs[i]] = context->work[i];
+        }
         PetscCall(VecRestoreArray(solution, &values));
         return success ? PETSC_SUCCESS : PETSC_ERR_LIB;
     } catch (...) {
@@ -1067,9 +1104,11 @@ void setup_colagg_ksp(KSP ksp,
               "smoother convergence");
         check(KSPChebyshevEstEigSet(smoother, 0, .1, 0, 1.1), "Chebyshev interval");
         check(KSPGetPC(smoother, &pc), "smoother PC");
-        if (!options.three_level && level == 1) {
+        if (level == 1) {
             check(PCSetType(pc, PCSHELL), "column shell");
-            auto context = std::make_unique<ColumnBlocks>(metadata->column_offsets);
+            auto context = operators[static_cast<std::size_t>(level)] == metadata->q1.value
+                               ? std::make_unique<ColumnBlocks>(metadata->maps)
+                               : std::make_unique<ColumnBlocks>(metadata->column_offsets);
             check(PCShellSetContext(pc, context.get()), "column context");
             check(PCShellSetDestroy(pc, destroy_blocks), "column context destructor");
             (void)context.release();
@@ -1196,6 +1235,9 @@ ColaggSolveRecord solve_colagg(KSP ksp, Vec b, Vec x, Mat A_fine, const ColaggOp
     check(PCFactorGetMatSolverType(lu, &package), "coarse factor package");
     check(PetscObjectTypeCompare(reinterpret_cast<PetscObject>(factor), MATSEQAIJ, &sequential),
           "factor type");
+    // Preserve the record layout while distinguishing an unavailable formula
+    // from a measured zero. Report writers must serialize this as null.
+    record.coarse_factor_bytes = std::numeric_limits<double>::quiet_NaN();
     if (sequential && package && std::string(package) == MATSOLVERPETSC) {
         PetscInt n = 0;
         check(MatGetSize(factor, &n, nullptr), "factor order");

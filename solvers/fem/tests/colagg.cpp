@@ -914,6 +914,37 @@ void check_transfer(Fixture& f) {
 void test_build_validation(Fixture& f);
 void check_tentative_blocks(Fixture& f, const ColaggHierarchy& h);
 
+void test_near_zero_axis() {
+    // A width-one Cartesian grid may lie on x=0 or y=0. Roundoff in that
+    // coordinate must not split a column or create extra Cartesian planes.
+    Matrix a;
+    check(MatCreateSeqAIJ(PETSC_COMM_SELF, 36, 36, 1, nullptr, a.out()), "axis test matrix");
+    for (PetscInt row = 0; row < 36; ++row)
+        check(MatSetValue(a, row, row, 1., INSERT_VALUES), "axis test diagonal");
+    check(MatAssemblyBegin(a, MAT_FINAL_ASSEMBLY), "axis test assembly");
+    check(MatAssemblyEnd(a, MAT_FINAL_ASSEMBLY), "axis test assembly");
+    check(MatSetBlockSize(a, 3), "axis test block size");
+    for (const bool zero_x : {true, false}) {
+        ColaggCoordinates xyz;
+        ColaggMaps maps;
+        for (int z = 0; z < 4; ++z)
+            for (int column = 0; column < 3; ++column) {
+                const double jitter = z * std::numeric_limits<double>::epsilon();
+                xyz.x.push_back(zero_x ? jitter : column);
+                xyz.y.push_back(zero_x ? column : jitter);
+                xyz.z.push_back(z);
+                maps.column_id.push_back(column);
+                maps.layer_lo.push_back(0);
+                maps.layer_hi.push_back(0);
+            }
+        const ColaggConstraints constraints = zero_x ? ColaggConstraints{{0, 1, 2, 6, 8, 27}}
+                                                     : ColaggConstraints{{0, 1, 2, 7, 8, 28}};
+        auto h = build_colagg_hierarchy(a, maps, xyz, constraints);
+        require(h.n_q1 == 36 && h.n_colagg == 21 && h.n_coarse == 12,
+                "near-zero axis preserves three rank-five columns and one rank-six block");
+    }
+}
+
 void test_maps(const std::filesystem::path& executable) {
     check_cli(executable);
     const Case spec{"maps", 4, 2, 2, 2, .5, 3.3, 1};
@@ -947,6 +978,7 @@ void test_maps(const std::filesystem::path& executable) {
         require(f.low.maps.layer_hi[n] == hi[index], "handwritten layer_hi array");
     }
     run_checks({{"move ownership", test_ownership},
+                {"near-zero Cartesian axis", test_near_zero_axis},
                 {"builder validation", [&] { test_build_validation(f); }},
                 {"maps hierarchy", [&] {
                      auto h = hierarchy(f);
@@ -1078,7 +1110,8 @@ void test_build_validation(Fixture& f) {
     reject([&] { build(f.low.A, maps, f.low.xyz, f.low.constraints); }, "column_id");
     auto thin = f.low.xyz;
     for (auto& z : thin.z)
-        z *= 1e-20;
+        // Keep planes distinct at the coordinate tolerance while failing QR.
+        z *= 1e-11;
     reject([&] { build(f.low.A, f.low.maps, thin, f.low.constraints); }, "QR");
     const std::vector<std::pair<std::string, std::function<void(ColaggOptions&)>>> invalid_options{
         {"inplane_m", [](auto& o) { o.inplane_m = 0; }},
@@ -1360,7 +1393,12 @@ double relative_difference(Vec x, Vec reference) {
     return norm(delta, NORM_INFINITY) / norm(reference, NORM_INFINITY);
 }
 
-Vector reference_lu(Fixture& f) {
+struct ReferenceSolution {
+    Vector x;
+    double r1;
+};
+
+ReferenceSolution reference_lu(Fixture& f) {
     Solver lu;
     check(KSPCreate(PETSC_COMM_SELF, lu.out()), "reference LU KSP");
     check(KSPSetOperators(lu, f.high.A, f.high.A), "identical reference operator");
@@ -1385,7 +1423,8 @@ Vector reference_lu(Fixture& f) {
     KSPConvergedReason reason = KSP_CONVERGED_ITERATING;
     check(KSPGetConvergedReason(lu, &reason), "reference LU reason");
     require(reason > 0, "reference LU has no zero pivot", 3);
-    require(relative_difference(x, f.high.exact) <= 1e-6, "reference LU R1 <= 1e-6");
+    const double r1 = relative_difference(x, f.high.exact);
+    std::cerr << "Reference LU R1 max relative error = " << std::setprecision(17) << r1 << '\n';
     Mat factor = nullptr;
     check(PCFactorGetMatrix(pc, &factor), "reference LU factor matrix");
     MatInfo info{};
@@ -1395,7 +1434,7 @@ Vector reference_lu(Fixture& f) {
     std::cerr << "Native PETSc reference factor: type = " << factor_type
               << ", nnz = " << std::setprecision(17) << info.nz_used
               << ", MatGetInfo.memory = " << info.memory << '\n';
-    return x;
+    return {std::move(x), r1};
 }
 
 double top_pv(Fixture& f, Vec x) {
@@ -1467,9 +1506,8 @@ void check_setup(
         PC smooth_pc = nullptr;
         check(KSPGetPC(smoother, &smooth_pc), "smoother PC");
         check(PCGetType(smooth_pc, &type), "smoother PC type");
-        const bool modal = !options.three_level && level == 1;
-        require(std::string(type) == (modal ? PCSHELL : PCPBJACOBI),
-                "A1 uses column PCSHELL, nodal levels use point-block Jacobi");
+        require(std::string(type) == (level == 1 ? PCSHELL : PCPBJACOBI),
+                "L1 uses column PCSHELL, higher levels use point-block Jacobi");
         Mat a = nullptr, p = nullptr;
         check(KSPGetOperators(smoother, &a, &p), "explicit level operator");
         Mat expected = level == levels - 1         ? (q2 ? f.high.A.value : f.low.A.value)
@@ -1528,6 +1566,55 @@ void check_setup(
             check(VecNorm(residual, NORM_2, &error), "geometric RBM range error");
             require(error / original <= 1e-12, "near-nullspace spans actual nodal geometric RBMs");
         }
+    }
+}
+
+void test_three_level_columns() {
+    Fixture f(small);
+    ColaggOptions options;
+    options.three_level = true;
+    auto h = hierarchy(f, options);
+    for (const bool q2 : {true, false}) {
+        Solver ksp;
+        check(KSPCreate(PETSC_COMM_SELF, ksp.out()), "three-level column KSP");
+        setup_colagg_ksp(ksp,
+                         q2 ? f.high.A : f.low.A,
+                         h,
+                         q2 ? f.high.A.value : nullptr,
+                         q2 ? f.P.value : nullptr,
+                         options);
+        check_setup(ksp, f, h, options, q2);
+        PC mg = nullptr, column = nullptr;
+        KSP smoother = nullptr;
+        check(KSPGetPC(ksp, &mg), "three-level MG");
+        check(PCMGGetSmoother(mg, 1, &smoother), "three-level L1 smoother");
+        check(KSPGetPC(smoother, &column), "three-level column shell");
+        auto rhs = duplicate(f.low.b), solution = duplicate(f.low.b);
+        PetscScalar* data = nullptr;
+        check(VecGetArray(rhs, &data), "column test RHS");
+        for (PetscInt row = 0; row < h.n_q1; ++row)
+            data[row] = 1. + .125 * static_cast<double>(row % 11);
+        check(VecRestoreArray(rhs, &data), "column test RHS restore");
+        check(PCApply(column, rhs, solution), "three-level column solve");
+        const auto b = values(rhs), x = values(solution);
+        double error_squared = 0, rhs_squared = 0;
+        for (PetscInt row = 0; row < h.n_q1; ++row) {
+            PetscInt count = 0;
+            const PetscInt* columns = nullptr;
+            const PetscScalar* entries = nullptr;
+            check(MatGetRow(f.low.A, row, &count, &columns, &entries), "Q1 column row");
+            double product = 0;
+            for (PetscInt j = 0; j < count; ++j)
+                if (f.low.maps.column_id[static_cast<std::size_t>(row / 3)] ==
+                    f.low.maps.column_id[static_cast<std::size_t>(columns[j] / 3)])
+                    product += entries[j] * x[static_cast<std::size_t>(columns[j])];
+            check(MatRestoreRow(f.low.A, row, &count, &columns, &entries), "Q1 row restore");
+            const auto i = static_cast<std::size_t>(row);
+            error_squared += (product - b[i]) * (product - b[i]);
+            rhs_squared += b[i] * b[i];
+        }
+        require(std::sqrt(error_squared / rhs_squared) <= 1e-10,
+                "L1 solves every full Q1 column block to relative residual <= 1e-10");
     }
 }
 
@@ -1609,6 +1696,8 @@ void available_memory_limit() {
     }
     const int status = pclose(pipe);
     require(status == 0 && found, "cannot read MemAvailable; stop the entire scan", 6);
+    std::cerr << "MemAvailable before fixture = " << available
+              << " bytes; required >= " << (std::uint64_t{4} << 30) << '\n';
     require(
         available >= (std::uint64_t{4} << 30), "MemAvailable below 4 GiB; stop the entire scan", 6);
 #endif
@@ -1619,7 +1708,7 @@ struct Measurement {
     ColaggOptions options;
     ColaggSolveRecord record;
     PetscInt n_dof = 0, fine_nnz = 0, rank3 = 0, deficient = 0;
-    double r1 = 0, r2 = 0, pv = 0, rbm = 0;
+    double r1 = 0, r2 = 0, pv = 0, rbm = 0, reference_r1 = 0;
     double hierarchy_bytes = 0;
     std::optional<double> rss_delta_factor_bytes;
     bool factor_bytes_applicable = false;
@@ -1628,6 +1717,25 @@ struct Measurement {
     double setup_wu() const { return record.setup_seconds / record.wu_seconds; }
     double solve_proxy() const {
         return static_cast<double>(record.coarse_factor_nnz) / static_cast<double>(fine_nnz);
+    }
+    std::string error() const {
+        if (reference_r1 > 1e-6) {
+            std::ostringstream message;
+            message << std::setprecision(17) << "reference LU R1 " << reference_r1
+                    << " exceeds 1e-6";
+            return message.str();
+        }
+        if (!correct)
+            return "correctness gate failed";
+        if (!gate_a1)
+            return "protected convergence gate failed";
+        if (spec.group == "A" || spec.group == "H") {
+            if (!gate_b)
+                return "RSS gate failed";
+            if (!gate_c)
+                return "WU/digit gate failed";
+        }
+        return {};
     }
 };
 
@@ -1676,9 +1784,11 @@ Measurement measure(Fixture& f, ColaggOptions options = {}) {
     measured.gate_a1 = record.converged == PETSC_TRUE && reason > 0 && true_residual <= 1e-12 &&
                        iterations <= 1000;
     measured.r1 = relative_difference(x, f.high.exact);
-    measured.r2 = relative_difference(x, reference);
-    measured.pv = std::abs(top_pv(f, x) - top_pv(f, reference)) / top_pv(f, reference);
-    measured.correct = measured.r1 <= 1e-6 && measured.r2 <= 1e-6 && measured.pv <= 1e-6;
+    measured.reference_r1 = reference.r1;
+    measured.r2 = relative_difference(x, reference.x);
+    measured.pv = std::abs(top_pv(f, x) - top_pv(f, reference.x)) / top_pv(f, reference.x);
+    measured.correct = measured.reference_r1 <= 1e-6 && measured.r1 <= 1e-6 &&
+                       measured.r2 <= 1e-6 && measured.pv <= 1e-6;
     PetscReal anorm = 0;
     check(MatNorm(f.high.A, NORM_INFINITY, &anorm), "exact matrix infinity norm");
     const double xnorm = norm(x, NORM_INFINITY), bnorm = norm(f.high.b, NORM_INFINITY);
@@ -1804,8 +1914,14 @@ void check_analytic() {
     check_setup(ksp, f, h, {}, false);
 }
 
+void test_failed_measurement_reporting();
+void test_nonapplicable_factor_reporting();
+
 void test_analytic() {
     run_checks({{"S analytic solve and Q1 setup", check_analytic},
+                {"three-level Q1 column solves", test_three_level_columns},
+                {"failed reference measurement reporting", test_failed_measurement_reporting},
+                {"nonapplicable factor reporting", test_nonapplicable_factor_reporting},
                 {"nested callback failure", test_callback_failure}});
 }
 
@@ -1881,7 +1997,8 @@ void write_json(std::ostream& output, const Measurement& m) {
         {"coarse_n", number(r.coarse_n)},
         {"coarse_nnz", number(r.coarse_nnz)},
         {"coarse_factor_nnz", number(r.coarse_factor_nnz)},
-        {"coarse_factor_bytes", number(r.coarse_factor_bytes)},
+        {"coarse_factor_bytes",
+         m.factor_bytes_applicable ? number(r.coarse_factor_bytes) : JsonValue{'0', "null"}},
         {"hierarchy_bytes", number(m.hierarchy_bytes)},
         {"rss_delta_factor_bytes",
          m.rss_delta_factor_bytes ? number(*m.rss_delta_factor_bytes) : JsonValue{'0', "null"}},
@@ -1903,7 +2020,7 @@ void write_json(std::ostream& output, const Measurement& m) {
         {"gate_a1", boolean(m.gate_a1)},
         {"gate_b", boolean(m.gate_b)},
         {"gate_c", boolean(m.gate_c)},
-        {"error", m.correct && m.gate_a1 ? JsonValue{'0', "null"} : string("acceptance failure")}};
+        {"error", m.error().empty() ? JsonValue{'0', "null"} : string(m.error())}};
     // Independent literal schema: no cross-case keys are permitted in JSONL.
     const std::map<std::string, char> schema{{"group", 's'},
                                              {"nx", 'n'},
@@ -1931,7 +2048,7 @@ void write_json(std::ostream& output, const Measurement& m) {
                                              {"coarse_n", 'n'},
                                              {"coarse_nnz", 'n'},
                                              {"coarse_factor_nnz", 'n'},
-                                             {"coarse_factor_bytes", 'n'},
+                                             {"coarse_factor_bytes", '?'},
                                              {"hierarchy_bytes", 'n'},
                                              {"rss_delta_factor_bytes", '?'},
                                              {"coarse_factor_seconds", 'n'},
@@ -1978,8 +2095,18 @@ void report_row(std::ostream& report, const Measurement& m) {
            << " | " << m.spec.e_ratio << " | " << m.options.three_level << " | "
            << m.record.iterations << " | " << m.record.true_rel_residual << " | "
            << m.record.peak_rss_mib << " | " << m.record.wu_per_digit << " | "
-           << m.record.coarse_factor_nnz << " | " << m.record.coarse_factor_bytes << " | "
-           << m.solve_proxy() << " | " << (m.correct && m.gate_a1 ? "PASS" : "FAIL") << " |\n";
+           << m.record.coarse_factor_nnz << " | ";
+    if (m.factor_bytes_applicable)
+        report << m.record.coarse_factor_bytes;
+    else
+        report << "not_applicable";
+    report << " | " << m.solve_proxy() << " | " << m.reference_r1 << " | " << m.correct << " | "
+           << m.gate_a1 << " | " << m.gate_b << " | " << m.gate_c << " | "
+           << (m.error().empty() ? "PASS" : "FAIL") << " |\n";
+    if (!m.error().empty())
+        report << "Case failure: " << m.error() << '\n';
+    if (!m.factor_bytes_applicable)
+        report << "Factor-memory formula not_applicable: report to architect.\n";
     if (m.rss_delta_factor_bytes && m.factor_bytes_applicable) {
         const long page_bytes = sysconf(_SC_PAGESIZE);
         // Eight arrays: a, j, i, diag, solve_work, row, col, icol.
@@ -2003,16 +2130,74 @@ void check_report_rows(const std::filesystem::path& path, std::size_t expected) 
     require(input.eof() && rows == expected, "exact persisted JSONL record count");
 }
 
+void test_failed_measurement_reporting() {
+    Fixture f(small);
+    // Perturb only the independent oracle: both real solvers still operate on
+    // the original A and b. A failed reference R1 must yield a complete red row.
+    check(VecScale(f.high.exact, 2.), "deliberately inconsistent reference oracle");
+    const auto measured = measure(f);
+    require(!measured.correct && measured.gate_a1,
+            "reference accuracy failure is retained separately from convergence");
+    std::ostringstream json, report;
+    write_json(json, measured);
+    report_row(report, measured);
+    require(json.str().find("\"correct\":false") != std::string::npos &&
+                json.str().find("\"error\":null") == std::string::npos &&
+                json.str().find("\"coarse_factor_nnz\":") != std::string::npos &&
+                report.str().find("FAIL") != std::string::npos,
+            "failed reference case emits JSON metrics and a failed report row");
+}
+
+void test_nonapplicable_factor_reporting() {
+    Fixture f(small);
+    auto measured = measure(f);
+    auto h = hierarchy(f);
+    Solver ksp;
+    check(KSPCreate(PETSC_COMM_SELF, ksp.out()), "dense-factor test KSP");
+    setup_colagg_ksp(ksp, f.high.A, h, f.high.A, f.P);
+    PC mg = nullptr;
+    KSP coarse = nullptr;
+    check(KSPGetPC(ksp, &mg), "dense-factor MG");
+    check(PCMGGetCoarseSolve(mg, &coarse), "dense-factor coarse solve");
+    Matrix dense;
+    check(MatConvert(h.A0, MATSEQDENSE, MAT_INITIAL_MATRIX, dense.out()), "dense coarse operator");
+    check(KSPReset(coarse), "reset coarse factor");
+    check(KSPSetOperators(coarse, dense, dense), "equivalent dense coarse operator");
+    PC lu = nullptr;
+    check(KSPGetPC(coarse, &lu), "dense-factor PC");
+    check(PCFactorSetMatOrderingType(lu, MATORDERINGNATURAL), "dense-factor natural ordering");
+    check(KSPSetUp(coarse), "native dense coarse factorization");
+    auto x = duplicate(f.high.b);
+    check(VecSet(x, 0), "dense-factor initial iterate");
+    measured.record = solve_colagg(ksp, f.high.b, x, f.high.A);
+    require(measured.record.converged == PETSC_TRUE,
+            "non-SeqAIJ factor still solves the same system");
+    require(!std::isfinite(measured.record.coarse_factor_bytes),
+            "unsupported analytic factor storage is distinguishable from measured zero");
+    measured.factor_bytes_applicable = false;
+    std::ostringstream json, report;
+    write_json(json, measured);
+    report_row(report, measured);
+    require(json.str().find("\"coarse_factor_bytes\":null") != std::string::npos &&
+                report.str().find("not_applicable") != std::string::npos &&
+                report.str().find("architect") != std::string::npos,
+            "nonapplicable factor storage is nullable and reported to the architect");
+}
+
 void test_scan(const Arguments& args) {
     std::filesystem::create_directories(args.out);
     std::ofstream json(args.out / "results.jsonl", std::ios::trunc);
     std::ofstream report(args.out / "report.md", std::ios::trunc);
     require(json.good() && report.good(), "create acceptance reports");
-    report << "实测：只有成功完成测量的运行才写 JSON；未执行的运行不伪造指标。\n\n"
-              "进程 RSS 为保守的组内累计峰值。内存门通过只表明本卡规模，实板门以 K1/E8 为准。\n\n"
-              "| group | mesh | AR | E ratio | three_level | iterations | residual | RSS MiB | "
-              "WU/digit | factor nnz | factor bytes (analytic) | coarse WU proxy | correctness |\n"
-              "|---|---|---|---|---|---|---|---|---|---|---|---|---|\n";
+    report
+        << "实测：已完成的测量均写 JSON，保留失败的门与参考 LU 精度；未执行的运行不伪造指标。\n\n"
+           "进程 RSS 为保守的组内累计峰值。内存门通过只表明本卡规模，实板门以 K1/E8 为准。\n\n"
+           "C 组总 RSS/WU 及三层残差只记录，不作为对照门。因子字节为解析值，null/not_applicable "
+           "表示公式不适用。\n\n"
+           "| group | mesh | AR | E ratio | three_level | iterations | residual | RSS MiB | "
+           "WU/digit | factor nnz | factor bytes (analytic) | coarse WU proxy | reference LU R1 | "
+           "correct | gate_a1 | gate_b | gate_c | status |\n"
+           "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n";
     try {
         // Exercise the actual entry point on S before allocating large cases.
         // With link stubs this fails an assertion, never a missing-symbol error.
@@ -2035,6 +2220,11 @@ void test_scan(const Arguments& args) {
                 runs.push_back(measure(f));
                 write_json(json, runs.back());
                 report_row(report, runs.back());
+                // The AR=3.3 reference is the mandatory implementation stop.
+                // Persist its actual measurements before stopping; other
+                // accuracy failures remain red while the full scan continues.
+                if (runs.size() == 1)
+                    require(runs.back().reference_r1 <= 1e-6, "AR=3.3 reference LU R1 <= 1e-6");
             }
             require(runs.size() == 5, "exactly four A and one additional H records");
             check_report_rows(args.out / "results.jsonl", 5);
