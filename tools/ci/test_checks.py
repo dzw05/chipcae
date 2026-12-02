@@ -363,8 +363,9 @@ class CiYmlClangWerrorJobTests(unittest.TestCase):
         self.assertTrue(cache["key"].startswith("ccache-clang-release-"))
         self.assertEqual(cache["restore-keys"].strip(), "ccache-clang-release-")
         self.assertEqual(cache["path"], gcc_steps["Cache ccache"]["with"]["path"])
-        for name in ("Configure", "Build (clang -Werror)"):
-            self.assertEqual(steps[name]["env"], gcc_steps["Configure"]["env"])
+        for clang_name, gcc_name in (("Configure", "Configure"), ("Build (clang -Werror)", "Build")):
+            with self.subTest(step=clang_name):
+                self.assertEqual(steps[clang_name]["env"], gcc_steps[gcc_name]["env"])
         self.assertIn("ccache --show-stats", steps["Build (clang -Werror)"]["run"])
 
     def test_no_warning_suppression(self):
