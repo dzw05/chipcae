@@ -231,6 +231,7 @@ Result<Solution> solve(const Mesh& mesh,
         }
         solution.matrix.offsets.push_back(solution.matrix.values.size());
     }
+    solution.rhs = rhs;
     std::vector<double> warm(rows.size());
     if (!initial.empty())
         for (std::size_t i = 0; i < warm.size(); ++i)

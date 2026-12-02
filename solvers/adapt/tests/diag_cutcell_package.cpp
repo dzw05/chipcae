@@ -36,7 +36,8 @@ int main() {
         HeatProblem heat;
         heat.materials = materials;
         constexpr double reference = 293.15;
-        heat.dirichlet = [](std::size_t, const Vec3& x, std::size_t) -> std::optional<double> {
+        heat.dirichlet =
+            [reference](std::size_t, const Vec3& x, std::size_t) -> std::optional<double> {
             if (std::abs(x[2]) < 1e-14)
                 return reference;
             return std::nullopt;

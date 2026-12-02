@@ -78,3 +78,16 @@ target_link_libraries(chipcae_test_adapt_cutcell_sparse PRIVATE chipcae::adapt)
 chipcae_set_warnings(chipcae_test_adapt_cutcell_sparse)
 add_test(NAME adapt_cutcell_sparse COMMAND chipcae_test_adapt_cutcell_sparse)
 set_tests_properties(adapt_cutcell_sparse PROPERTIES LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)
+
+add_executable(chipcae_test_adapt_cutcell_enriched test_cutcell_enriched.cpp)
+target_link_libraries(chipcae_test_adapt_cutcell_enriched PRIVATE chipcae::adapt)
+chipcae_set_warnings(chipcae_test_adapt_cutcell_enriched)
+add_test(NAME adapt_cutcell_enriched COMMAND chipcae_test_adapt_cutcell_enriched)
+set_tests_properties(adapt_cutcell_enriched PROPERTIES LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)
+
+add_executable(chipcae_diag_cutcell_dwr diag_cutcell_dwr.cpp)
+target_link_libraries(chipcae_diag_cutcell_dwr PRIVATE chipcae::adapt)
+chipcae_set_warnings(chipcae_diag_cutcell_dwr)
+add_custom_target(chipcae_cutcell_dwr_diagnostic
+    COMMAND chipcae_diag_cutcell_dwr
+    DEPENDS chipcae_diag_cutcell_dwr USES_TERMINAL VERBATIM)

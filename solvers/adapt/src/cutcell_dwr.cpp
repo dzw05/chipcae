@@ -152,10 +152,10 @@ Result<DwrReport> goal_estimates(const Mesh& mesh,
                                  const Solution& mechanics,
                                  const QoiValues& quantities) {
     DwrReport out;
-    const auto thermal = heat_goal_estimate(mesh, heat_problem, heat, quantities.derivative[0]);
+    const auto thermal = enriched_heat_max(mesh, heat_problem, heat);
     if (!thermal)
         return {std::nullopt, thermal.error};
-    out.goal[0] = *thermal.value;
+    out.goal[0] = thermal.value->estimate;
     const auto total_traction = [&](std::size_t e, const Vec3& n) {
         return traction(stress(mechanics_problem.materials.at(mesh.cells[e].material),
                                {mechanics.field.gradient[0][e],

@@ -63,7 +63,10 @@ Result<QoiValues> quantities(const Mesh& mesh,
                 maximum_vertex = v;
             }
     out.value[0] = maximum - reference;
-    out.derivative[0] = regularised_point_load(mesh, maximum_vertex, 1, 0);
+    // The reported output is the nodal maximum. Use its actual subgradient;
+    // a cell-average mollifier estimates a different functional on adaptive meshes.
+    out.derivative[0].resize(mesh.vertices.size());
+    out.derivative[0][maximum_vertex] = 1;
     const double tolerance = 1e-12 * norm(mesh.domain.upper - mesh.domain.lower);
     std::array<Vec3, 3> gram{};
     std::vector<Vec3> plane_load(mesh.vertices.size());
@@ -167,8 +170,10 @@ Result<QoiValues> quantities(const Mesh& mesh,
                 out.interface_area[static_cast<std::size_t>(&f - mesh.faces.data())] * dot(t, t);
             // Orient all interface normals from the die (or lower material id).
             const auto a = f.owners[0], b = f.owners[1];
-            const bool reverse = restriction ? mesh.cells[b].material == restriction->die_material
-                                             : mesh.cells[a].material > mesh.cells[b].material;
+            const int ma = mesh.cells[a].material, mb = mesh.cells[b].material;
+            const bool touches_die =
+                restriction && (ma == restriction->die_material || mb == restriction->die_material);
+            const bool reverse = touches_die ? mb == restriction->die_material : ma > mb;
             const auto force = t * (reverse ? -f.area : f.area);
             const auto center =
                 restriction

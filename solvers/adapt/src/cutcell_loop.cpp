@@ -45,6 +45,11 @@ Result<LoopReport> run_loop(Background background,
             if (!u)
                 return {std::nullopt, "mechanics transfer: " + u.error};
             mechanics_warm = std::move(*u.value);
+            // Transfers are complete. Release the previous primal systems before
+            // assembling this level and its independent enriched heat mesh.
+            report.mesh = Mesh{};
+            report.heat = Solution{};
+            report.mechanics = Solution{};
         }
         const auto early_rss = process_peak_rss_mib();
         if (!early_rss)

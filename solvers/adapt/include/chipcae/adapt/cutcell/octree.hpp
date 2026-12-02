@@ -22,6 +22,8 @@ public:
     Result<bool> refine(std::span<const Request>);
     const std::vector<Leaf>& leaves() const { return leaves_; }
     bool balanced() const;
+    // Independent dual hierarchy with capacity for exactly one uniform octree split.
+    Result<Background> uniformly_refined() const;
     // All closed leaves touching the point, sorted by stable id. Outside: empty;
     // nonfinite point or negative/nonfinite tolerance: failure.
     Result<std::vector<std::uint64_t>> locate(const Vec3&, double tolerance = 0) const;

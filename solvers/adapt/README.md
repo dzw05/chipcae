@@ -163,10 +163,10 @@ polynomial enriched space contains the exact flux/stress, so both goal
 estimators have analytic effectivity one, subject to arithmetic roundoff.
 
 The common marking theta=1 is fixed before all MMS runs; it gives uniform bulk
-refinement for a mesh-phase-independent analytic check, from 64 to 512 to 4096
-background cells. Selective directional refinement and unconditional 2:1
+refinement for a mesh-phase-independent analytic check, through the fixed
+64, 512, 4096, 32768 and 262144 background-cell schedule. Selective directional refinement and unconditional 2:1
 closure are tested separately. Mechanics has n_x-1 free coefficients in this
-constrained anti-plane subspace (maximum 15), not invented full-3D DOF counts;
+constrained anti-plane subspace (maximum 63), not invented full-3D DOF counts;
 the prescribed d=3 GCI still applies and its conservative safety branch can be
 used when the effective order differs from the predeclared order two.
 The tests print scales, true errors, effectivities and measured RSS. Negative
@@ -228,3 +228,56 @@ respectively, and checks conservation, closure, fresh retained cuts and rollback
 affine M2 HexMeshArrays. It rejects duplicate GIDs, overlapping boxes, invalid
 connectivity, mismatched directional sizes and budget overflow, and recuts every
 root. This provides a bounded starting mesh without claiming a new M2 AMR API.
+
+
+## Cut-cell enriched heat maximum
+
+The production temperature goal uses a primal and an adjoint on a separate
+one-level uniform refinement of the current background, freshly recut and
+agglomerated. The primal output remains the maximum on the current mesh.
+The richer adjoint is the derivative at the richer primal's actual nodal
+maximiser; an average over a moving ball is a different functional and must
+not be substituted for this maximum. The legacy `heat_goal_estimate` remains
+available for explicitly supplied linear (including averaged) functionals.
+
+For the nonnested prolongation P (old nodal values at coincident vertices,
+old cell projection elsewhere, prescribed boundary trace on fine essential
+nodes), form
+R = b_f - A_f P u_h. A_f includes VEM stabilisation and essential elimination.
+The estimator sums R(z_f-Pz_h), the nonnested consistency term R(Pz_h), and
+(Pu_h)(x_max,f)-max(u_h). The last term accounts for transfer and movement of
+the maximiser. Omitting R(Pz_h) by assuming Galerkin orthogonality is invalid
+on independently recut and agglomerated meshes. Source and Neumann sampling
+defects are paired with the enriched dual using degree-two fan quadrature
+over the original convex pieces and enhanced face traces. Contributions are
+conservatively mapped back to parent material cells for Doerfler marking.
+
+This is an unscaled two-level error estimate, not a guaranteed upper bound
+on the continuum error. No saturation factor, exact solution or measured
+effectivity enters the estimate or stop. MMS effectivity remains diagnostic,
+including pre-asymptotic cancellation and moving-extremum behaviour.
+`chipcae_cutcell_dwr_diagnostic` prints paired before/after tables at identical
+meshes and a second adaptive sequence driven by the new estimator. The old
+quadratic recovery has no silent fallback: undersampled or deficient patches
+return an error. The diagnostic also prints its nonzero weight defects.
+
+Constraint callbacks may close over arrays indexed by the original vertex IDs.
+The dual never calls such a callback with new IDs: it transfers fixed values at
+coincident nodes, interpolates prescribed edges linearly, and uses the enhanced
+coarse-face projection at new face-interior nodes. This retains affine
+material patches and the package/MMS constant essential data. For general
+nonpolynomial essential data this estimates error with the prescribed discrete
+boundary trace held fixed; boundary-data approximation needs a separate term.
+
+Agglomeration caches incident face IDs and updates only the merged root's
+statistics. Root selection, face summation, piece ordering, same-material
+preference and the physical merge threshold are unchanged. This avoids a
+whole-mesh face scan and aggregation after every small-piece merge.
+
+Full-interface diagnostics orient normals out of the die on die interfaces,
+and from smaller to larger material ID on other interfaces. Reversing a mesh
+face's owner order and stored normal therefore leaves both F and M invariant.
+CSR products recover multiplication error with FMA and summation error with
+compensation; CG accumulates iterates in extended precision. This addresses
+affine-field cancellation without changing the operator, tolerance, or true
+residual check.

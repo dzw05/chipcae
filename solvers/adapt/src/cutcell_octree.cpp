@@ -186,3 +186,19 @@ Result<std::vector<std::uint64_t>> Background::locate(const Vec3& point, double 
     return {std::move(found), {}};
 }
 } // namespace chipcae::adapt::cutcell
+
+namespace chipcae::adapt::cutcell {
+Result<Background> Background::uniformly_refined() const {
+    if (leaves_.empty() || leaves_.size() > std::numeric_limits<std::size_t>::max() / 8)
+        return {std::nullopt, "invalid uniform dual refinement capacity"};
+    auto copy = *this;
+    copy.budget_ = 8 * leaves_.size();
+    std::vector<Request> requests;
+    for (const auto& leaf : leaves_)
+        requests.push_back({leaf.id, Split::Octree});
+    const auto refined = copy.refine(requests);
+    if (!refined)
+        return {std::nullopt, refined.error};
+    return {std::move(copy), {}};
+}
+} // namespace chipcae::adapt::cutcell

@@ -8,13 +8,35 @@
 #include <sstream>
 
 namespace chipcae::adapt::cutcell {
+namespace {
+// Dispatch to hardware FMA when supported, with identical IEEE results and a
+// portable fallback. Avoid one libm call per nonzero on generic x86 builds.
+#if defined(__linux__) && defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+__attribute__((target_clones("default", "fma")))
+#endif
+double accurate_dot(std::span<const double> values,
+                    std::span<const std::size_t> columns,
+                    std::span<const double> x) {
+    double sum = 0;
+    long double correction = 0;
+    for (std::size_t k = 0; k < values.size(); ++k) {
+        const double a = values[k], b = x[columns[k]], product = a * b;
+        const double next = sum + product;
+        const double addition_error =
+            std::abs(sum) >= std::abs(product) ? (sum - next) + product : (product - next) + sum;
+        correction += static_cast<long double>(addition_error) + std::fma(a, b, -product);
+        sum = next;
+    }
+    return static_cast<double>(static_cast<long double>(sum) + correction);
+}
+} // namespace
 std::vector<double> CsrMatrix::multiply(std::span<const double> x) const {
     std::vector<double> y(size());
     for (std::size_t i = 0; i < size(); ++i) {
-        long double sum = 0;
-        for (auto k = offsets[i]; k < offsets[i + 1]; ++k)
-            sum += static_cast<long double>(values[k]) * x[columns[k]];
-        y[i] = static_cast<double>(sum);
+        const auto count = offsets[i + 1] - offsets[i];
+        y[i] = accurate_dot(std::span(values).subspan(offsets[i], count),
+                            std::span(columns).subspan(offsets[i], count),
+                            x);
     }
     return y;
 }
@@ -40,6 +62,21 @@ CsrMatrix compress(std::size_t n, std::vector<Triplet> entries) {
     return m;
 }
 namespace {
+// CG search directions use extended-precision row sums. Cancellation-recovered
+// products are used for the initial and recomputed TRUE residuals; a failed
+// true-residual check restarts CG with that accurately measured residual.
+// This reliable-update scheme keeps the acceptance check unchanged without
+// paying for error-free products on every Krylov direction.
+std::vector<double> direction_product(const CsrMatrix& a, std::span<const double> p) {
+    std::vector<double> result(a.size());
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        long double sum = 0;
+        for (auto k = a.offsets[i]; k < a.offsets[i + 1]; ++k)
+            sum += static_cast<long double>(a.values[k]) * p[a.columns[k]];
+        result[i] = static_cast<double>(sum);
+    }
+    return result;
+}
 // Diagonally scaled IC(0). A deterministic diagonal shift is used only when
 // dropping fill destroys a positive pivot; the original operator is unchanged.
 struct IncompleteCholesky {
@@ -145,6 +182,7 @@ Result<LinearSolve> pcg(const CsrMatrix& a,
     const auto inner = [](const auto& x, const auto& y) {
         return std::inner_product(x.begin(), x.end(), y.begin(), 0.);
     };
+    std::vector<long double> accumulated(out.x.begin(), out.x.end());
     auto ax = a.multiply(out.x);
     std::vector<double> r(n), z(n), p(n);
     for (std::size_t i = 0; i < n; ++i) {
@@ -168,17 +206,20 @@ Result<LinearSolve> pcg(const CsrMatrix& a,
                 out.iterations = iteration;
                 return {std::move(out), {}};
             }
+            for (std::size_t i = 0; i < n; ++i)
+                accumulated[i] = out.x[i];
             preconditioner.apply(r, z);
             p = z;
             rz = inner(r, z);
         }
-        const auto ap = a.multiply(p);
+        const auto ap = direction_product(a, p);
         const double pap = inner(p, ap);
         if (!(pap > 0) || !std::isfinite(pap) || !std::isfinite(rz))
             return {std::nullopt, "PCG breakdown (not SPD or nonfinite)"};
         const double alpha = rz / pap;
         for (std::size_t i = 0; i < n; ++i) {
-            out.x[i] += alpha * p[i];
+            accumulated[i] += static_cast<long double>(alpha) * p[i];
+            out.x[i] = static_cast<double>(accumulated[i]);
             r[i] -= alpha * ap[i];
         }
         preconditioner.apply(r, z);

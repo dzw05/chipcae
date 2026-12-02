@@ -67,7 +67,7 @@ int main() {
         std::vector<double> t(mesh.value->vertices.size(), 2), u(3 * t.size()), direction(u.size());
         for (std::size_t i = 0; i < t.size(); ++i)
             for (std::size_t d = 0; d < 3; ++d) {
-                u[3 * i + d] = .01 * mesh.value->vertices[i][d];
+                u[3 * i + d] = .013 * mesh.value->vertices[i][d];
                 direction[3 * i + d] = .01 * std::sin(double(3 * i + d));
             }
         heat.field = project_field(*mesh.value, heat.projection, t, 1);
@@ -94,6 +94,20 @@ int main() {
         }
         test::require(std::abs((value[0] - value[1]) / 2e-5 - derivative) < 1e-8,
                       "restricted traction adjoint is derivative of the restricted functional");
+        // Reversing an interior face representation cannot change a physical resultant.
+        mech.field = project_field(*mesh.value, mech.projection, u, 3);
+        auto reversed = *mesh.value;
+        for (auto& face : reversed.faces)
+            if (face.owners.size() == 2) {
+                std::swap(face.owners[0], face.owners[1]);
+                face.normal = -face.normal;
+            }
+        const auto reversed_q = quantities(reversed, hp, mp, heat, mech, 0, &restriction);
+        test::require(bool(reversed_q), reversed_q.error.c_str());
+        test::require(norm(q.value->interface_force - reversed_q.value->interface_force) < 1e-12,
+                      "interface force uses a physical material orientation");
+        test::require(norm(q.value->interface_moment - reversed_q.value->interface_moment) < 1e-12,
+                      "interface moment uses a physical material orientation");
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         return 1;

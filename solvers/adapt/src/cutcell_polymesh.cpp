@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <numeric>
@@ -70,6 +71,14 @@ Polygon rectangle(std::size_t axis,
 std::vector<Polyhedron> boxes(const Background& bg) {
     const auto& leaves = bg.leaves();
     std::vector<Polyhedron> result(leaves.size());
+    // Index opposite box faces by their exact dyadic plane. Candidate vectors
+    // retain original leaf order, so polygon identities and ordering are unchanged.
+    std::array<std::array<std::map<double, std::vector<std::size_t>>, 2>, 3> planes;
+    for (std::size_t i = 0; i < leaves.size(); ++i)
+        for (std::size_t d = 0; d < 3; ++d) {
+            planes[d][0][leaves[i].box.lower[d]].push_back(i);
+            planes[d][1][leaves[i].box.upper[d]].push_back(i);
+        }
     for (std::size_t i = 0; i < leaves.size(); ++i) {
         const auto& a = leaves[i].box;
         for (std::size_t d = 0; d < 3; ++d)
@@ -81,7 +90,11 @@ std::vector<Polyhedron> boxes(const Background& bg) {
                         d, coord, u, v, a.lower[u], a.upper[u], a.lower[v], a.upper[v], sign));
                     continue;
                 }
-                for (std::size_t j = 0; j < leaves.size(); ++j) {
+                const auto& opposite = planes[d][sign < 0 ? 1 : 0];
+                const auto candidates = opposite.find(coord);
+                if (candidates == opposite.end())
+                    continue;
+                for (auto j : candidates->second) {
                     if (i == j)
                         continue;
                     const auto& b = leaves[j].box;
@@ -232,6 +245,8 @@ Result<Mesh> build_mesh(const Background& bg, const Geometry& geometry, double t
     Mesh mesh;
     mesh.domain = geometry.domain;
     mesh.background = bg;
+    mesh.geometry = geometry;
+    mesh.merge_fraction = theta;
     const double length = norm(mesh.domain.upper - mesh.domain.lower), snap = 1e-12 * length;
     const double tolerance = 32 * std::numeric_limits<double>::epsilon() * length;
     const auto initial = boxes(bg);
@@ -319,50 +334,90 @@ Result<Mesh> build_mesh(const Background& bg, const Geometry& geometry, double t
         }
         return cells;
     };
-    while (theta > 0) {
-        const auto cells = aggregate();
-        bool merged = false;
-        for (const auto& [r, c] : cells) {
-            if (c.volume >= theta * c.background_volume)
+    // Cache incident face IDs. Revisit only the changed agglomerate after a
+    // merge, preserving the old ascending-root and ascending-face summation order.
+    // Rebuilding every cell and scanning every face for every merge is quadratic.
+    auto active = aggregate();
+    std::vector<std::set<std::size_t>> incident(mesh.pieces.size());
+    std::vector<double> face_area(faces.size());
+    for (std::size_t i = 0; i < faces.size(); ++i) {
+        for (auto owner : faces[i].owners)
+            incident[owner].insert(i);
+        Face f;
+        f.vertices = faces[i].vertices;
+        face_geometry(f, mesh.vertices);
+        face_area[i] = f.area;
+    }
+    std::set<std::size_t> small;
+    for (const auto& [r, c] : active)
+        if (c.volume < theta * c.background_volume)
+            small.insert(r);
+    while (!small.empty()) {
+        const auto r = *small.begin();
+        const auto& c = active.at(r);
+        std::map<std::size_t, double> neighbours;
+        for (auto i : incident[r]) {
+            const auto& f = faces[i];
+            if (f.owners.size() != 2)
                 continue;
-            std::map<std::size_t, double> neighbours;
-            for (const auto& f : faces)
-                if (f.owners.size() == 2) {
-                    auto a = root(f.owners[0]), b = root(f.owners[1]);
-                    if (a == b)
-                        continue;
-                    if (b == r)
-                        std::swap(a, b);
-                    if (a != r || cells.at(b).material != c.material)
-                        continue;
-                    Face face;
-                    face.vertices = f.vertices;
-                    face_geometry(face, mesh.vertices);
-                    neighbours[b] += face.area;
-                }
-            std::optional<std::size_t> best;
-            double best_area = 0;
-            bool best_large = false;
-            for (const auto& [other, area] : neighbours) {
-                const auto& n = cells.at(other);
-                const bool large = n.volume >= theta * n.background_volume;
-                if (!best || (large && !best_large) || (large == best_large && area > best_area)) {
-                    best = other;
-                    best_area = area;
-                    best_large = large;
-                }
-            }
-            if (best) {
-                parent[std::max(r, *best)] = std::min(r, *best);
-                ++mesh.merged_count;
-                merged = true;
-                break;
+            auto a = root(f.owners[0]), b = root(f.owners[1]);
+            if (a == b)
+                continue;
+            if (b == r)
+                std::swap(a, b);
+            if (a == r && active.at(b).material == c.material)
+                neighbours[b] += face_area[i];
+        }
+        std::optional<std::size_t> best;
+        double best_area = 0;
+        bool best_large = false;
+        for (const auto& [other, area] : neighbours) {
+            const auto& n = active.at(other);
+            const bool large = n.volume >= theta * n.background_volume;
+            if (!best || (large && !best_large) || (large == best_large && area > best_area)) {
+                best = other;
+                best_area = area;
+                best_large = large;
             }
         }
-        if (!merged)
-            break;
+        if (!best) {
+            // No same-material neighbour can be created by later same-material merges.
+            small.erase(r);
+            continue;
+        }
+        const auto keep = std::min(r, *best), drop = std::max(r, *best);
+        std::vector<std::size_t> pieces;
+        const auto& first = active.at(keep).pieces;
+        const auto& second = active.at(drop).pieces;
+        std::set_union(
+            first.begin(), first.end(), second.begin(), second.end(), std::back_inserter(pieces));
+        parent[drop] = keep;
+        incident[keep].insert(incident[drop].begin(), incident[drop].end());
+        incident[drop].clear();
+        Cell merged;
+        std::map<std::uint64_t, double> backgrounds;
+        for (auto id : pieces) {
+            const auto& p = mesh.pieces[id];
+            merged.material = p.material;
+            merged.volume += p.volume;
+            merged.centroid = merged.centroid + p.centroid * p.volume;
+            backgrounds.emplace(p.leaf, p.background_volume);
+        }
+        merged.centroid = merged.centroid / merged.volume;
+        merged.pieces = std::move(pieces);
+        for (const auto& [id, v] : backgrounds) {
+            merged.leaves.push_back(id);
+            merged.background_volume += v;
+        }
+        small.erase(keep);
+        small.erase(drop);
+        if (merged.volume < theta * merged.background_volume)
+            small.insert(keep);
+        active.erase(drop);
+        active.at(keep) = std::move(merged);
+        ++mesh.merged_count;
     }
-    auto cells = aggregate();
+    auto cells = std::move(active);
     std::map<std::size_t, std::size_t> cell_index;
     for (auto& [r, c] : cells) {
         if (c.volume < theta * c.background_volume)

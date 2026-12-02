@@ -30,6 +30,8 @@ struct Cell {
 };
 struct Mesh {
     Box domain;
+    Geometry geometry;
+    double merge_fraction{kThetaMerge};
     Background background; // retained hierarchy for locating old-field projections
     std::vector<Vec3> vertices;
     std::vector<Face> faces;

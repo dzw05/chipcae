@@ -62,6 +62,7 @@ struct Solution {
     std::vector<Projection> projection;
     CsrMatrix matrix;                   // reduced, homogeneous adjoints use the identical matrix
     std::vector<std::size_t> free_dofs; // reduced index -> full index
+    std::vector<double> rhs;            // reduced assembled load, including essential elimination
     std::vector<double> stabilization;
     std::size_t iterations{};
     double relative_residual{};

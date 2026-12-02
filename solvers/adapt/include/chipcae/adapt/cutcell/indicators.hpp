@@ -15,7 +15,8 @@ struct QoiValues {
     std::array<double, kQoiCount> value{};
     std::vector<double> interface_area;         // retained measure, shared with both adjoint chains
     Vec3 interface_force{}, interface_moment{}; // full interface diagnostics only
-    std::array<std::vector<double>, kQoiCount> derivative; // full nodal loads, regularised extrema
+    std::array<std::vector<double>, kQoiCount>
+        derivative; // full nodal loads; warpage extrema regularised
 };
 Result<QoiValues> quantities(const Mesh&,
                              const HeatProblem&,
@@ -31,6 +32,15 @@ std::vector<double> regularised_point_load(const Mesh&,
                                            bool top_surface = false);
 Result<GoalEstimate>
 heat_goal_estimate(const Mesh&, const HeatProblem&, const Solution&, std::span<const double> load);
+struct EnrichedHeatGoal {
+    GoalEstimate estimate;
+    std::size_t fine_cells{}, fine_free_dofs{};
+    double weight_norm{}, residual_pairing{}, coarse_consistency{}, transfer_correction{},
+        data_oscillation{};
+};
+// Two-level DWR for the actual nodal maximum, including moving-argmax and
+// nonnested-transfer corrections. No reference field or fitted effectivity factor.
+Result<EnrichedHeatGoal> enriched_heat_max(const Mesh&, const HeatProblem&, const Solution&);
 struct DwrReport {
     std::array<GoalEstimate, kQoiCount> goal;
 };

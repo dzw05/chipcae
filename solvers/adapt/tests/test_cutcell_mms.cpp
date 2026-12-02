@@ -187,7 +187,7 @@ int main() {
             counts.push_back(m.value->cells.size());
             const auto cross = gci(values, counts, 1, test::gci_policy());
             std::cout << level << ' ' << bg.leaves().size() << ' ' << counts.back() << ' ' << q
-                      << ' ' << goal.eta << ' ' << goal.eta << ' ';
+                      << ' ' << goal.eta << ' ' << goal.eta / std::abs(q) << ' ';
             if (cross)
                 std::cout << cross.value->value;
             else
