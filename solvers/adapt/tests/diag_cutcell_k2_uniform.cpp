@@ -7,7 +7,8 @@
 using namespace package_study;
 int main(int argc, char** argv) {
     try {
-        test::require(argc == 3, "usage: k2_uniform level compare_warm(0|1)");
+        test::require(argc == 3 || argc == 4,
+                      "usage: k2_uniform level compare_warm(0|1) [heat|constant|centroid]");
         const auto level = static_cast<unsigned>(std::stoul(argv[1]));
         const bool size_only = std::string(argv[2]) == "size";
         const bool compare_warm = !size_only && std::stoul(argv[2]) != 0;
@@ -26,12 +27,8 @@ int main(int argc, char** argv) {
             const auto heat = solve_heat(previous_mesh, f.heat);
             test::require(bool(heat), heat.error.c_str());
             previous_heat = *heat.value;
-            f.mechanics.delta_temperature.resize(previous_mesh.cells.size());
-            for (std::size_t e = 0; e < previous_mesh.cells.size(); ++e)
-                f.mechanics.delta_temperature[e] =
-                    previous_heat.field.value(
-                        e, previous_heat.projection[e], previous_mesh.cells[e].centroid) -
-                    293.15;
+            test::require(bool(set_temperature(previous_mesh, previous_heat, 293.15, f.mechanics)),
+                          "set affine coarse heat load");
             const auto mechanics = k2::mechanics_state(previous_mesh, f.mechanics);
             test::require(bool(mechanics), mechanics.error.c_str());
             previous_mechanics = *mechanics.value;
@@ -51,14 +48,20 @@ int main(int argc, char** argv) {
                   << std::endl;
         if (size_only)
             return 0;
-        const auto heat = solve_heat(*mesh.value, f.heat);
+        const std::string mode = argc == 4 ? argv[3] : "heat";
+        auto heat =
+            mode == "constant" ? Result<Solution>{Solution{}, {}} : solve_heat(*mesh.value, f.heat);
+        if (mode == "constant") {
+            heat.value->field.nodal.assign(mesh.value->vertices.size(), 293.15);
+            f.mechanics.delta_temperature.assign(mesh.value->cells.size(), -100);
+        }
         test::require(bool(heat), heat.error.c_str());
-        f.mechanics.delta_temperature.resize(mesh.value->cells.size());
-        for (std::size_t e = 0; e < mesh.value->cells.size(); ++e)
-            f.mechanics.delta_temperature[e] =
-                heat.value->field.value(
-                    e, heat.value->projection[e], mesh.value->cells[e].centroid) -
-                293.15;
+        if (mode != "constant") {
+            test::require(bool(set_temperature(*mesh.value, *heat.value, 293.15, f.mechanics)),
+                          "set affine package heat load");
+            if (mode == "centroid")
+                f.mechanics.temperature_gradient.clear();
+        }
         const auto state = k2::mechanics_state(*mesh.value, f.mechanics);
         test::require(bool(state), state.error.c_str());
         const auto q = quantities(*mesh.value,
@@ -95,13 +98,15 @@ int main(int argc, char** argv) {
             }
         const auto rss = process_peak_rss_mib();
         test::require(bool(rss), rss.error.c_str());
-        std::cout << "uniform_k2 L=" << level << " cells=" << mesh.value->cells.size()
+        std::cout << "uniform_k2 mode=" << mode << " L=" << level
+                  << " cells=" << mesh.value->cells.size()
                   << " mech_DOF=" << state.value->free_dofs.size() << " QT=" << q.value->value[0]
                   << " Qwarp=" << q.value->value[1] << " Qtrac=" << q.value->value[2]
                   << " solver=" << s.solver_stats.solver << " iterations=" << s.iterations
                   << " true_residual=" << s.relative_residual
                   << " plane_defect_m=" << norm(orthogonality) / area
                   << " constraint_defect_m=" << constraint_defect << " peakMiB=" << *rss.value
+                  << " RSS_bytes_per_DOF=" << double(*rss.value) * 1048576 / double(s.free_dofs)
                   << " seconds="
                   << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()
                   << std::endl;

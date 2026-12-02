@@ -27,6 +27,7 @@ struct Problem {
     std::function<Vec3(const Vec3&, int)> source;
     std::function<Vec3(const Vec3&, const Vec3&, int)> neumann;
     std::vector<double> delta_temperature;
+    std::vector<Vec3> temperature_gradient; // optional affine field about each cell centroid
 };
 struct CellOperator {
     std::vector<std::size_t> ids;

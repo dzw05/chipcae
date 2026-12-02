@@ -59,6 +59,9 @@ struct MechanicsProblem {
     Materials materials;
     Constraint dirichlet;
     std::vector<double> delta_temperature; // cellwise thermal strain input
+    // Optional affine heat projection: delta_temperature is its value at the
+    // volume centroid. Empty means a prescribed cellwise constant temperature.
+    std::vector<Vec3> temperature_gradient;
     std::function<Vec3(const Vec3&, int)> body_force;
     std::function<Vec3(const Vec3&, const Vec3&, int)> neumann;
 };
@@ -80,6 +83,9 @@ struct Solution {
     std::size_t iterations{};
     double relative_residual{};
 };
+double temperature_value(const Mesh&, const MechanicsProblem&, std::size_t, const Vec3&);
+Result<bool>
+set_temperature(const Mesh&, const Solution& heat, double reference, MechanicsProblem&);
 Result<Solution> solve_heat(const Mesh&, const HeatProblem&, std::span<const double> initial = {});
 Result<Solution>
 solve_mechanics(const Mesh&, const MechanicsProblem&, std::span<const double> initial = {});

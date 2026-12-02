@@ -276,3 +276,27 @@ chipcae_set_warnings(chipcae_test_adapt_cutcell_amg_rbm)
 add_test(NAME adapt_cutcell_amg_rbm COMMAND chipcae_test_adapt_cutcell_amg_rbm)
 set_tests_properties(adapt_cutcell_amg_rbm PROPERTIES
     LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)
+
+add_executable(chipcae_test_adapt_cutcell_thermal test_cutcell_thermal.cpp)
+target_link_libraries(chipcae_test_adapt_cutcell_thermal PRIVATE chipcae::adapt)
+chipcae_set_warnings(chipcae_test_adapt_cutcell_thermal)
+foreach(_case IN ITEMS patch purity)
+    add_test(NAME adapt_cutcell_thermal_${_case} COMMAND chipcae_test_adapt_cutcell_thermal ${_case})
+    set_tests_properties(adapt_cutcell_thermal_${_case} PROPERTIES
+        LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)
+endforeach()
+
+add_executable(chipcae_test_adapt_cutcell_thermal_mms test_cutcell_thermal_mms.cpp)
+target_link_libraries(chipcae_test_adapt_cutcell_thermal_mms PRIVATE chipcae::adapt)
+chipcae_set_warnings(chipcae_test_adapt_cutcell_thermal_mms)
+add_test(NAME adapt_cutcell_thermal_mms COMMAND chipcae_test_adapt_cutcell_thermal_mms)
+set_tests_properties(adapt_cutcell_thermal_mms PROPERTIES
+    LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)
+
+foreach(_level RANGE 0 2)
+    foreach(_mode IN ITEMS heat constant centroid)
+        add_custom_target(chipcae_cutcell_r6d_${_mode}_L${_level}
+            COMMAND chipcae_diag_cutcell_k2_uniform ${_level} 0 ${_mode}
+            DEPENDS chipcae_diag_cutcell_k2_uniform USES_TERMINAL VERBATIM)
+    endforeach()
+endforeach()

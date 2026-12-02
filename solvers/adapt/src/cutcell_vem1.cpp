@@ -142,6 +142,9 @@ Result<Solution> solve(const Mesh& mesh,
                        std::size_t components,
                        std::span<const double> initial) {
     const auto np = mesh.vertices.size(), nd = np * components;
+    const auto pure = validate_material_cells(mesh);
+    if (!pure)
+        return {std::nullopt, pure.error};
     if (!constraint || (!initial.empty() && initial.size() != nd) ||
         (components == 3 && dt.size() != mesh.cells.size()))
         return {std::nullopt, "missing constraints or invalid thermal/initial field dimensions"};
@@ -330,8 +333,38 @@ solve_heat(const Mesh& mesh, const HeatProblem& p, std::span<const double> initi
 }
 Result<Solution>
 solve_mechanics(const Mesh& mesh, const MechanicsProblem& p, std::span<const double> initial) {
+    if (!p.temperature_gradient.empty() && p.temperature_gradient.size() != mesh.cells.size())
+        return {std::nullopt, "temperature gradient dimension mismatch"};
+    for (const auto& g : p.temperature_gradient)
+        if (!std::isfinite(norm(g)))
+            return {std::nullopt, "nonfinite temperature gradient"};
+    // The k1 strain projection is constant: integrating the actual affine heat
+    // projection is exactly its volume-centroid value times the cell volume.
     return solve(
         mesh, p.materials, p.dirichlet, p.body_force, p.neumann, p.delta_temperature, 3, initial);
+}
+double
+temperature_value(const Mesh& mesh, const MechanicsProblem& p, std::size_t e, const Vec3& x) {
+    return p.delta_temperature.at(e) +
+           (p.temperature_gradient.empty()
+                ? 0.
+                : dot(p.temperature_gradient.at(e), x - mesh.cells.at(e).centroid));
+}
+Result<bool>
+set_temperature(const Mesh& mesh, const Solution& heat, double reference, MechanicsProblem& p) {
+    if (heat.field.components != 1 || heat.projection.size() != mesh.cells.size() ||
+        heat.field.gradient[0].size() != mesh.cells.size() || !std::isfinite(reference))
+        return {std::nullopt, "invalid affine heat field for thermal load"};
+    p.delta_temperature.resize(mesh.cells.size());
+    p.temperature_gradient = heat.field.gradient[0];
+    for (std::size_t e = 0; e < mesh.cells.size(); ++e) {
+        p.delta_temperature[e] =
+            heat.field.value(e, heat.projection[e], mesh.cells[e].centroid) - reference;
+        if (!std::isfinite(p.delta_temperature[e]) ||
+            !std::isfinite(norm(p.temperature_gradient[e])))
+            return {std::nullopt, "nonfinite affine heat field for thermal load"};
+    }
+    return {true, {}};
 }
 Field project_field(const Mesh& mesh,
                     const std::vector<Projection>& projection,

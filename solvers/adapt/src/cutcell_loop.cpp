@@ -123,11 +123,10 @@ Result<LoopReport> run_loop(Background background,
         auto heat = solve_heat(mesh, heat_problem, heat_warm);
         if (!heat)
             return {std::nullopt, "heat solve: " + heat.error};
-        mechanics_problem.delta_temperature.resize(mesh.cells.size());
-        for (std::size_t e = 0; e < mesh.cells.size(); ++e)
-            mechanics_problem.delta_temperature[e] =
-                heat.value->field.value(e, heat.value->projection[e], mesh.cells[e].centroid) -
-                options.reference_temperature;
+        const auto temperature =
+            set_temperature(mesh, *heat.value, options.reference_temperature, mechanics_problem);
+        if (!temperature)
+            return {std::nullopt, temperature.error};
         auto mechanics = options.mechanics_order == 2
                              ? k2::mechanics_state(mesh, mechanics_problem, mechanics_warm)
                              : solve_mechanics(mesh, mechanics_problem, mechanics_warm);

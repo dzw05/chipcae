@@ -558,6 +558,11 @@ Result<Solution> solve(const Mesh& mesh,
                        std::size_t components,
                        std::span<const double> initial = {}) {
     try {
+        const auto pure = validate_material_cells(mesh);
+        if (!pure)
+            return {std::nullopt, pure.error};
+        if (!p.temperature_gradient.empty() && p.temperature_gradient.size() != mesh.cells.size())
+            return {std::nullopt, "quadratic temperature gradient dimension mismatch"};
         if (!p.dirichlet || mesh.cells.empty() ||
             (components == 3 && p.delta_temperature.size() != mesh.cells.size()))
             return {std::nullopt, "missing quadratic constraints, cells or thermal data"};
@@ -639,6 +644,38 @@ Result<Solution> solve(const Mesh& mesh,
                         traction(negative_thermal, face.normal) * (-ref.sign * face.area);
                     for (std::size_t d = 0; d < 3; ++d)
                         load[3 * index + d] += force[d];
+                }
+                if (!p.temperature_gradient.empty()) {
+                    const auto gradient = p.temperature_gradient[e];
+                    if (!std::isfinite(norm(gradient)))
+                        throw std::runtime_error("nonfinite quadratic temperature gradient");
+                    const double ca =
+                        material.young * material.expansion / (1 - 2 * material.poisson);
+                    // Exact enhanced-VEM pairing for the actual affine heat field:
+                    // int_E ca*T div(v) = int_dE ca*T v.n - int_E ca*grad(T).v.
+                    // P1 face moments are given by Pi^0_2; the volume term uses
+                    // the actual cell-mean DOF. This also retains the kernel load.
+                    for (const auto& ref : mesh.cells[e].faces) {
+                        const auto& face = mesh.faces[ref.face];
+                        const auto& fp = s.faces[ref.face];
+                        std::array<double, 6> moments{};
+                        for (const auto& q : face_rule(mesh, face)) {
+                            const double t = dot(gradient, q.x - mesh.cells[e].centroid);
+                            const auto b = basis(fp.frame, q.x);
+                            for (std::size_t j = 0; j < 6; ++j)
+                                moments[j] += q.weight * t * b.value[j];
+                        }
+                        for (std::size_t i = 0; i < fp.ids.size(); ++i) {
+                            double weight = 0;
+                            for (std::size_t j = 0; j < 6; ++j)
+                                weight += moments[j] * fp.pi(j, i);
+                            for (std::size_t d = 0; d < 3; ++d)
+                                load[3 * local_index(local, fp.ids[i]) + d] +=
+                                    ca * ref.sign * face.normal[d] * weight;
+                        }
+                    }
+                    for (std::size_t d = 0; d < 3; ++d)
+                        load[3 * (nd - 1) + d] -= ca * mesh.cells[e].volume * gradient[d];
                 }
             }
             for (std::size_t i = 0; i < nd * components; ++i) {

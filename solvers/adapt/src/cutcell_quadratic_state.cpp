@@ -55,7 +55,7 @@ Vec3 cell_traction(const Mesh& m,
     const auto& poly = s.cells[e];
     return traction(stress(p.materials.at(m.cells[e].material),
                            {poly.gradient(x, 0), poly.gradient(x, 1), poly.gradient(x, 2)},
-                           p.delta_temperature[e]),
+                           temperature_value(m, p, e, x)),
                     normal);
 }
 class Evaluator {
@@ -143,6 +143,7 @@ mechanics_state(const Mesh& mesh, const MechanicsProblem& p, std::span<const dou
     problem.verification_direct = false;
     problem.materials = p.materials;
     problem.delta_temperature = p.delta_temperature;
+    problem.temperature_gradient = p.temperature_gradient;
     problem.source = p.body_force;
     problem.neumann = p.neumann;
     // Package constraints are coordinate based and apply to all P2 entities.
@@ -276,6 +277,7 @@ Result<QoiValues> quantities_state(const Mesh& mesh,
             out.derivative[1][3 * i + 2] -= dot(plane_load[i], correction);
         out.interface_area.resize(mesh.faces.size());
         out.interface_traction_integral.resize(mesh.faces.size());
+        out.interface_traction_x_integral.resize(mesh.faces.size());
         out.derivative[2].resize(s.values.size());
         double norm_squared = 0;
         for (std::size_t f = 0; f < mesh.faces.size(); ++f) {
@@ -300,6 +302,10 @@ Result<QoiValues> quantities_state(const Mesh& mesh,
             for (std::size_t d = 0; d < 3; ++d)
                 out.interface_traction_integral[f][d] =
                     integrate([&](const Vec3& x) { return total(x)[d]; });
+            for (std::size_t j = 0; j < 3; ++j)
+                for (std::size_t d = 0; d < 3; ++d)
+                    out.interface_traction_x_integral[f][j][d] =
+                        integrate([&](const Vec3& x) { return x[j] * total(x)[d]; });
             norm_squared += integrate([&](const Vec3& x) {
                 const auto t = total(x);
                 return dot(t, t);

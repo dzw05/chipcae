@@ -65,12 +65,8 @@ int main(int argc, char** argv) {
             return 0; // Explicit geometry diagnostic; no mechanical convergence claim.
         const auto heat = solve_heat(*mesh.value, f.heat);
         test::require(bool(heat), heat.error.c_str());
-        f.mechanics.delta_temperature.resize(mesh.value->cells.size());
-        for (std::size_t e = 0; e < mesh.value->cells.size(); ++e)
-            f.mechanics.delta_temperature[e] =
-                heat.value->field.value(
-                    e, heat.value->projection[e], mesh.value->cells[e].centroid) -
-                293.15;
+        test::require(bool(set_temperature(*mesh.value, *heat.value, 293.15, f.mechanics)),
+                      "set affine package heat load");
         const auto state = k2::mechanics_state(*mesh.value, f.mechanics);
         test::require(bool(state), state.error.c_str());
         const auto q = quantities(*mesh.value,
@@ -130,7 +126,7 @@ int main(int argc, char** argv) {
                         traction(
                             stress(f.mechanics.materials.at(mesh.value->cells[e].material),
                                    {poly.gradient(x, 0), poly.gradient(x, 1), poly.gradient(x, 2)},
-                                   f.mechanics.delta_temperature[e]),
+                                   temperature_value(*mesh.value, f.mechanics, e, x)),
                             face.normal) *
                             .5;
                 }

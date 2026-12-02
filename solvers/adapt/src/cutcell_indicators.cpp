@@ -191,13 +191,13 @@ mechanics_balance(const Mesh& mesh, const MechanicsProblem& p, const Solution& s
             const auto& poly = s.field.quadratic->cells[e];
             return traction(stress(p.materials.at(mesh.cells[e].material),
                                    {poly.gradient(x, 0), poly.gradient(x, 1), poly.gradient(x, 2)},
-                                   p.delta_temperature[e]),
+                                   temperature_value(mesh, p, e, x)),
                             n);
         }
         return traction(
             stress(p.materials.at(mesh.cells[e].material),
                    {s.field.gradient[0][e], s.field.gradient[1][e], s.field.gradient[2][e]},
-                   p.delta_temperature[e]),
+                   temperature_value(mesh, p, e, x)),
             n);
     };
     auto report = balance(mesh, s, p.dirichlet, flux, p.body_force, p.neumann);
@@ -214,7 +214,8 @@ mechanics_balance(const Mesh& mesh, const MechanicsProblem& p, const Solution& s
             if (f.owners.size() == 2) {
                 const auto other = f.owners[0] == e ? f.owners[1] : f.owners[0];
                 // A cellwise temperature jump represents the unresolved thermal body load.
-                const double jump = p.delta_temperature[other] - p.delta_temperature[e];
+                const double jump = temperature_value(mesh, p, other, f.centroid) -
+                                    temperature_value(mesh, p, e, f.centroid);
                 const auto thermal = traction(stress(m, {}, jump), f.normal);
                 report.value->cell_squared[e] +=
                     std::sqrt(f.area) * f.area * compliance(m, f.normal, thermal);

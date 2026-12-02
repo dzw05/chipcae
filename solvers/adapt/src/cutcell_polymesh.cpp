@@ -453,7 +453,27 @@ Result<Mesh> build_mesh(const Background& bg, const Geometry& geometry, double t
                 vertices.insert(id);
         c.vertices.assign(vertices.begin(), vertices.end());
     }
+    const auto pure = validate_material_cells(mesh);
+    if (!pure)
+        return {std::nullopt, pure.error};
     return {std::move(mesh), {}};
+}
+Result<bool> validate_material_cells(const Mesh& mesh) {
+    std::vector<bool> seen(mesh.pieces.size());
+    for (const auto& cell : mesh.cells) {
+        if (cell.pieces.empty())
+            return {std::nullopt, "cell has no retained material pieces"};
+        for (auto id : cell.pieces) {
+            if (id >= mesh.pieces.size() || seen[id])
+                return {std::nullopt, "invalid or multiply owned retained material piece"};
+            if (mesh.pieces[id].material != cell.material)
+                return {std::nullopt, "mixed-material cut or merged cell"};
+            seen[id] = true;
+        }
+    }
+    if (std::find(seen.begin(), seen.end(), false) != seen.end())
+        return {std::nullopt, "unowned retained material piece"};
+    return {true, {}};
 }
 std::uint64_t fingerprint(const Mesh& mesh) {
     std::uint64_t h = 14695981039346656037ULL;

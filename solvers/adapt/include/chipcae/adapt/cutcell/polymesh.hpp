@@ -40,6 +40,7 @@ struct Mesh {
     std::size_t merged_count{}, isolated_small_count{};
 };
 Result<Mesh> build_mesh(const Background&, const Geometry&, double theta_merge = kThetaMerge);
+Result<bool> validate_material_cells(const Mesh&);
 std::uint64_t fingerprint(const Mesh&);
 struct PolyhedralRefiner {
     Result<Mesh> refine(const Mesh&, std::span<const std::size_t>) const;
