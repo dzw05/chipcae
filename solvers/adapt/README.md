@@ -342,3 +342,10 @@ The temperature maximum continues to use its existing independent enriched
 k=1 heat estimator. The strict stop, section 8.6 classification, noise floor
 and all registered product thresholds are unchanged. A wall-time checkpoint
 returns failure before launching a level predicted to exceed the run budget.
+
+The direct-solved quadratic Timoshenko strip study covers nx=16/32/64
+and 1/2/4 elements through each material (all nine combinations).
+The paired curvature/analytic ratios are 0.999999534613, 0.999999999802,
+and 0.999999999836. At nx64 with four elements/material, the sag is
+-5.22905027847e-8 m versus analytic -5.22905027933e-8 m; true residual
+6.55814e-15, factor 2,442,706 nonzeros, peak 139 MiB, total 8.34 s.
