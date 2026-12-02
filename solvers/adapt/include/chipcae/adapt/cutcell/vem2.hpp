@@ -28,6 +28,9 @@ struct Problem {
 };
 struct Solution {
     std::vector<Dof> dofs;
+    // The authoritative refined direct iterate is retained in extended_values.
+    // values is its double sampling for existing output/verification clients.
+    std::vector<long double> extended_values;
     std::vector<double> values;    // DOF * component count + component
     std::vector<Polynomial> cells; // stable mesh cell index
     std::size_t free_dofs{}, iterations{};

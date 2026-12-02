@@ -180,3 +180,14 @@ chipcae_set_warnings(chipcae_test_adapt_cutcell_vem2_material_patch)
 add_test(NAME adapt_cutcell_vem2_material_patch COMMAND chipcae_test_adapt_cutcell_vem2_material_patch)
 set_tests_properties(adapt_cutcell_vem2_material_patch PROPERTIES
     LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)
+
+add_executable(chipcae_test_adapt_cutcell_direct test_cutcell_direct.cpp)
+target_link_libraries(chipcae_test_adapt_cutcell_direct PRIVATE chipcae::adapt)
+chipcae_set_warnings(chipcae_test_adapt_cutcell_direct)
+add_test(NAME adapt_cutcell_direct COMMAND chipcae_test_adapt_cutcell_direct)
+set_tests_properties(adapt_cutcell_direct PROPERTIES
+    LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)
+
+add_custom_target(chipcae_cutcell_direct_strip_check
+    COMMAND chipcae_diag_cutcell_locking strip2 2 16
+    DEPENDS chipcae_diag_cutcell_locking USES_TERMINAL VERBATIM)

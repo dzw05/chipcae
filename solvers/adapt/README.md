@@ -298,3 +298,17 @@ physical solution space. A complete-basis five-point-stencil regression checks
 that the correction is an exact inverse. Set CHIPCAE_CUTCELL_PCG_TRACE for
 optional iteration diagnostics; convergence still requires the original true
 residual criterion.
+
+Quadratic VEM verification systems up to 100,000 reduced unknowns use the
+in-tree sparse simplicial LDL^T solver, with graph nested dissection and
+minimum-degree ordering on small leaves. Larger systems retain PCG.
+No new dependency is required by the standalone build. The factor is
+symmetrically diagonally scaled; iterative refinement evaluates the true
+residual of the original CSR matrix, retaining the extended-precision
+iterate in `k2::Solution::extended_values`. `values` is its double sampling.
+This distinction matters for thin layers: rounding displacements to double
+can lose the residual requirement after an accurate refinement. Neither
+the original matrix nor the acceptance threshold (8 * 2e-13) is changed.
+Every direct solve prints factor nonzeros, peak MiB, refinement count,
+true relative residual and elapsed seconds. Factor storage is bounded at
+3 GiB and solves with 10,000+ unknowns check Linux MemAvailable >= 4 GiB.

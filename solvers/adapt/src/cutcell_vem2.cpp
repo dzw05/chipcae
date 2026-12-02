@@ -1,3 +1,4 @@
+#include "chipcae/adapt/cutcell/direct.hpp"
 #include "chipcae/adapt/cutcell/vem2.hpp"
 
 #include <algorithm>
@@ -679,25 +680,46 @@ Result<Solution> solve(const Mesh& mesh, const Problem& p, std::size_t component
             }
             matrix.offsets.push_back(matrix.values.size());
         }
-        const auto linear = pcg(matrix, rhs);
-        if (!linear)
-            return {std::nullopt, linear.error};
-        out.iterations = linear.value->iterations;
-        out.relative_residual = linear.value->relative_residual;
+        // Release assembly maps before ordering/fill allocation. Verification
+        // sizes use a full sparse factor; retain PCG for larger operators.
+        rows.clear();
+        rows.shrink_to_fit();
+        out.extended_values.assign(out.values.begin(), out.values.end());
+        if (matrix.size() <= 100000) {
+            const auto linear = sparse_direct(matrix, rhs);
+            if (!linear)
+                return {std::nullopt, linear.error};
+            out.iterations = linear.value->iterations;
+            out.relative_residual = linear.value->relative_residual;
+            for (std::size_t i = 0; i < free.size(); ++i)
+                if (free[i] != absent)
+                    out.extended_values[i] = linear.value->x[free[i]];
+        } else {
+            const auto linear = pcg(matrix, rhs);
+            if (!linear)
+                return {std::nullopt, linear.error};
+            out.iterations = linear.value->iterations;
+            out.relative_residual = linear.value->relative_residual;
+            for (std::size_t i = 0; i < free.size(); ++i)
+                if (free[i] != absent)
+                    out.extended_values[i] = linear.value->x[free[i]];
+        }
         for (std::size_t i = 0; i < free.size(); ++i)
-            if (free[i] != absent)
-                out.values[i] = linear.value->x[free[i]];
+            out.values[i] = static_cast<double>(out.extended_values[i]);
         for (const auto& local : cells) {
             Polynomial poly;
             poly.origin = local.frame.origin;
             for (std::size_t d = 0; d < 3; ++d)
                 poly.inverse_size[d] = local.frame.axes[d][d];
             poly.coefficients.resize(components);
-            for (std::size_t i = 0; i < 10 * components; ++i)
+            for (std::size_t i = 0; i < 10 * components; ++i) {
+                long double coefficient = 0;
                 for (std::size_t j = 0; j < components * local.ids.size(); ++j)
-                    poly.coefficients[i / 10][i % 10] +=
-                        local.pi(i, j) *
-                        out.values[components * local.ids[j / components] + j % components];
+                    coefficient += static_cast<long double>(local.pi(i, j)) *
+                                   out.extended_values[components * local.ids[j / components] +
+                                                       j % components];
+                poly.coefficients[i / 10][i % 10] = static_cast<double>(coefficient);
+            }
             out.cells.push_back(std::move(poly));
         }
         return {std::move(out), {}};
