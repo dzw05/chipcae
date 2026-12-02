@@ -4,11 +4,13 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <limits>
 #include <numeric>
+#include <queue>
 #include <sstream>
 #include <stdexcept>
 
@@ -210,6 +212,8 @@ struct Hierarchy {
                     }
                 std::sort(strong[i].begin(), strong[i].end());
             }
+            graph.clear();
+            graph.shrink_to_fit();
             const auto absent = blocks;
             std::vector<std::size_t> aggregate(blocks, absent), order(blocks);
             std::iota(order.begin(), order.end(), 0);
@@ -222,15 +226,30 @@ struct Hierarchy {
                     continue;
                 aggregate[seed] = aggregates;
                 std::size_t count = 1;
-                for (const auto& [strength, j] : strong[seed]) {
+                // Grow through strong neighbours, rather than leaving many
+                // singleton aggregates around a high-degree seed's first ring.
+                std::priority_queue<std::pair<double, std::size_t>,
+                                    std::vector<std::pair<double, std::size_t>>,
+                                    std::greater<>>
+                    frontier;
+                for (const auto& edge : strong[seed])
+                    frontier.push(edge);
+                while (!frontier.empty() && count < 32) {
+                    const auto [strength, j] = frontier.top();
                     (void)strength;
-                    if (aggregate[j] == absent && count < 16) {
-                        aggregate[j] = aggregates;
-                        ++count;
-                    }
+                    frontier.pop();
+                    if (aggregate[j] != absent)
+                        continue;
+                    aggregate[j] = aggregates;
+                    ++count;
+                    for (const auto& edge : strong[j])
+                        if (aggregate[edge.second] == absent)
+                            frontier.push(edge);
                 }
                 ++aggregates;
             }
+            strong.clear();
+            strong.shrink_to_fit();
             std::vector<std::vector<std::size_t>> rows(aggregates);
             for (std::size_t i = 0; i < space.node.size(); ++i)
                 rows[aggregate[space.node[i]]].push_back(i);
@@ -287,6 +306,10 @@ struct Hierarchy {
                 }
                 t.offsets.push_back(t.values.size());
             }
+            tentative.clear();
+            tentative.shrink_to_fit();
+            rows.clear();
+            rows.shrink_to_fit();
             // Jacobi smoothing of interpolation. A row-sum spectral bound is
             // deterministic; no operator entries or physical modes are altered.
             double bound = 0;
@@ -302,15 +325,31 @@ struct Hierarchy {
                     jacobi.values[k] = (jacobi.columns[k] == i ? 1. : 0.) -
                                        (4. / (3 * bound)) * jacobi.values[k] / level.diagonal[i];
             level.p = product(jacobi, t, coarse.node.size());
+            jacobi = CsrMatrix{};
+            t = CsrMatrix{};
             level.pt = transpose(level.p, coarse.node.size());
             a = product(
                 level.pt, product(level.a, level.p, coarse.node.size()), coarse.node.size());
             symmetrize(a);
+            if (std::getenv("CHIPCAE_CUTCELL_AMG_TRACE"))
+                std::cerr << "amg_level depth=" << depth << " n=" << level.a.size()
+                          << " nnz=" << level.a.values.size() << " next_n=" << a.size()
+                          << " next_nnz=" << a.values.size() << " P_nnz=" << level.p.values.size()
+                          << " elapsed_s="
+                          << std::chrono::duration<double>(Clock::now() - started).count()
+                          << std::endl;
             space = std::move(coarse);
             levels.push_back(std::move(level));
             if (total_nnz > 40000000 ||
-                std::chrono::duration<double>(Clock::now() - started).count() > 90)
-                throw std::runtime_error("AMG setup resource budget exceeded");
+                std::chrono::duration<double>(Clock::now() - started).count() > 90) {
+                const auto rss = process_peak_rss_mib();
+                std::ostringstream reason;
+                reason << "AMG setup resource budget exceeded: n=" << original.size()
+                       << " depth=" << depth << " total_operator_nnz=" << total_nnz << " elapsed_s="
+                       << std::chrono::duration<double>(Clock::now() - started).count()
+                       << " peakMiB=" << (rss ? *rss.value : 0);
+                throw std::runtime_error(reason.str());
+            }
         }
         complexity = static_cast<double>(total_nnz) / static_cast<double>(original_nnz);
         const auto& last = levels.back().a;
