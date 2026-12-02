@@ -1,6 +1,7 @@
 #include "chipcae/adapt/cutcell/amg.hpp"
 #include "chipcae/adapt/cutcell/direct.hpp"
 #include "chipcae/adapt/cutcell/vem2.hpp"
+#include "cutcell_fine_operator.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -485,34 +486,10 @@ Local cell_projection(const Mesh& mesh, const Space& s, std::size_t e, const Rul
 }
 Matrix
 stiffness(const Matrix& pi, const Matrix& dof_polynomial, const Matrix& energy, double& scale) {
-    const auto nd = pi.cols;
-    const auto gp = multiply(energy, pi);
-    const auto projected = multiply(dof_polynomial, pi);
-    Matrix k(nd, nd), remainder(nd, nd);
-    double trace = 0;
-    for (std::size_t i = 0; i < nd; ++i)
-        for (std::size_t j = 0; j < nd; ++j) {
-            long double sum = 0;
-            for (std::size_t p = 0; p < pi.rows; ++p)
-                sum += static_cast<long double>(pi(p, i)) * gp(p, j);
-            k(i, j) = static_cast<double>(sum);
-            remainder(i, j) = (i == j ? 1. : 0.) - projected(i, j);
-            if (i == j)
-                trace += k(i, j);
-        }
-    scale = trace / static_cast<double>(nd);
-    if (!(scale > 0 && std::isfinite(scale)))
-        throw std::runtime_error("invalid quadratic stabilization scale");
-    for (std::size_t i = 0; i < nd; ++i)
-        for (std::size_t j = i; j < nd; ++j) {
-            long double sum = 0;
-            for (std::size_t p = 0; p < nd; ++p)
-                sum += static_cast<long double>(remainder(p, i)) * remainder(p, j);
-            // Explicit symmetric assembly also removes local solve roundoff asymmetry.
-            const double value = .5 * (k(i, j) + k(j, i)) + scale * static_cast<double>(sum);
-            k(i, j) = k(j, i) = value;
-        }
-    return k;
+    CellOperator op;
+    op.projection = pi;
+    op.polynomial_dofs = dof_polynomial;
+    return detail::cell_stiffness(op, energy, scale);
 }
 struct ElasticProjection {
     Matrix pi, dof_polynomial, energy;
@@ -748,7 +725,9 @@ prescribed(const Mesh& mesh, const Dof& dof, const Problem& p, std::size_t compo
 Result<Solution> solve(const Mesh& mesh,
                        const Problem& p,
                        std::size_t components,
-                       std::span<const double> initial = {}) {
+                       std::span<const double> initial = {},
+                       detail::FineOperator mode = detail::FineOperator::Assembled,
+                       bool recompute = false) {
     try {
         const auto pure = validate_material_cells(mesh);
         if (!pure)
@@ -786,37 +765,44 @@ Result<Solution> solve(const Mesh& mesh,
             }
         if (out.values.size() - out.free_dofs < (components == 1 ? 1U : 6U))
             return {std::nullopt, "insufficient quadratic essential constraints"};
-        // Symbolic assembly on scalar entities needs ~1/9 of a component
-        // graph. Allocate CSR exactly once; avoid one tree allocation per entry.
-        std::vector<std::vector<std::size_t>> graph(s.dofs.size());
-        for (const auto& ids : s.cells)
-            for (auto i : ids)
-                graph[i].insert(graph[i].end(), ids.begin(), ids.end());
-        for (auto& row : graph) {
-            std::sort(row.begin(), row.end());
-            row.erase(std::unique(row.begin(), row.end()), row.end());
-        }
+        const bool packed = mode == detail::FineOperator::CellPacked;
+        if (packed && (components != 3 || p.verification_direct))
+            return {std::nullopt, "CellPacked requires iterative mechanics"};
+        auto packed_storage = std::make_shared<detail::PackedData>();
+        packed_storage->recompute = recompute;
         CsrMatrix matrix;
-        matrix.offsets.push_back(0);
-        for (std::size_t full = 0; full < free.size(); ++full)
-            if (free[full] != absent) {
-                std::size_t count = 0;
-                for (auto node : graph[full / components])
-                    for (std::size_t d = 0; d < components; ++d)
-                        if (free[components * node + d] != absent)
-                            ++count;
-                matrix.offsets.push_back(matrix.offsets.back() + count);
+        if (!packed) {
+            // Symbolic assembly on scalar entities needs ~1/9 of a component
+            // graph. Allocate CSR exactly once; avoid one tree allocation per entry.
+            std::vector<std::vector<std::size_t>> graph(s.dofs.size());
+            for (const auto& ids : s.cells)
+                for (auto i : ids)
+                    graph[i].insert(graph[i].end(), ids.begin(), ids.end());
+            for (auto& row : graph) {
+                std::sort(row.begin(), row.end());
+                row.erase(std::unique(row.begin(), row.end()), row.end());
             }
-        matrix.columns.reserve(matrix.offsets.back());
-        matrix.values.resize(matrix.offsets.back());
-        for (std::size_t full = 0; full < free.size(); ++full)
-            if (free[full] != absent)
-                for (auto node : graph[full / components])
-                    for (std::size_t d = 0; d < components; ++d)
-                        if (free[components * node + d] != absent)
-                            matrix.columns.push_back(free[components * node + d]);
-        graph.clear();
-        graph.shrink_to_fit();
+            matrix.offsets.push_back(0);
+            for (std::size_t full = 0; full < free.size(); ++full)
+                if (free[full] != absent) {
+                    std::size_t count = 0;
+                    for (auto node : graph[full / components])
+                        for (std::size_t d = 0; d < components; ++d)
+                            if (free[components * node + d] != absent)
+                                ++count;
+                    matrix.offsets.push_back(matrix.offsets.back() + count);
+                }
+            matrix.columns.reserve(matrix.offsets.back());
+            matrix.values.resize(matrix.offsets.back());
+            for (std::size_t full = 0; full < free.size(); ++full)
+                if (free[full] != absent)
+                    for (auto node : graph[full / components])
+                        for (std::size_t d = 0; d < components; ++d)
+                            if (free[components * node + d] != absent)
+                                matrix.columns.push_back(free[components * node + d]);
+            graph.clear();
+            graph.shrink_to_fit();
+        }
         std::vector<double> rhs(out.free_dofs);
         for (std::size_t e = 0; e < mesh.cells.size(); ++e) {
             const auto rule = cell_rule(mesh, e);
@@ -843,6 +829,21 @@ Result<Solution> solve(const Mesh& mesh,
             polynomial.coefficients.resize(components);
             out.cells.push_back(std::move(polynomial));
             const auto nd = local.ids.size();
+            if (packed) {
+                detail::PackedCell cell;
+                for (std::size_t i = 0; i < nd * components; ++i)
+                    cell.indices.push_back(
+                        free[components * local.ids[i / components] + i % components]);
+                if (recompute)
+                    cell.energy = energy;
+                else {
+                    cell.upper.reserve(k.rows * (k.rows + 1) / 2);
+                    for (std::size_t i = 0; i < k.rows; ++i)
+                        for (std::size_t j = i; j < k.cols; ++j)
+                            cell.upper.push_back(k(i, j));
+                }
+                packed_storage->cells.push_back(std::move(cell));
+            }
             std::vector<double> polynomial_load(10 * components), load(nd * components);
             if (p.source)
                 for (const auto& q : rule) {
@@ -915,7 +916,7 @@ Result<Solution> solve(const Mesh& mesh,
                     const auto global_j = components * local.ids[j / components] + j % components;
                     if (free[global_j] == absent)
                         rhs[row] -= k(i, j) * out.values[global_j];
-                    else {
+                    else if (!packed) {
                         const auto first = matrix.columns.begin() +
                                            static_cast<std::ptrdiff_t>(matrix.offsets[row]);
                         const auto last = matrix.columns.begin() +
@@ -972,6 +973,8 @@ Result<Solution> solve(const Mesh& mesh,
         system.solver_space = components == 3
                                   ? vertex_auxiliary_space(mesh, out.dofs, system.free_indices)
                                   : amg_space(system.points, system.free_indices, components);
+        if (packed)
+            detail::attach_packed(system, std::move(packed_storage));
         if (std::getenv("CHIPCAE_CUTCELL_AMG_TRACE")) {
             std::size_t cell_bytes = 0, face_bytes = 0;
             for (const auto& op : system.cells)
@@ -1013,7 +1016,8 @@ Result<Solution> solve(const Mesh& mesh,
                 for (std::size_t i = 0; i < free.size(); ++i)
                     if (free[i] != absent)
                         warm[free[i]] = initial[i];
-            const auto linear = amg_cg(matrix, rhs, system.solver_space, warm);
+            const auto linear = packed ? detail::amg_cg_cell(system, rhs, warm)
+                                       : amg_cg(matrix, rhs, system.solver_space, warm);
             if (!linear)
                 return {std::nullopt, linear.error};
             out.solver_stats = *linear.value;
@@ -1085,9 +1089,25 @@ Result<Solution> solve_heat(const Mesh& mesh, const Problem& p) {
 }
 Result<Solution>
 solve_mechanics(const Mesh& mesh, const Problem& p, std::span<const double> initial) {
-    return solve(mesh, p, 3, initial);
+    constexpr auto default_operator = detail::FineOperator::Assembled;
+    return solve(mesh,
+                 p,
+                 3,
+                 initial,
+                 p.verification_direct ? detail::FineOperator::Assembled : default_operator);
 }
 
+Result<Solution> detail::solve_mechanics_with(const Mesh& mesh,
+                                              const Problem& p,
+                                              FineOperator mode,
+                                              std::span<const double> initial) {
+    return solve(mesh, p, 3, initial, mode);
+}
+Result<Solution> detail::solve_mechanics_recomputed(const Mesh& mesh,
+                                                    const Problem& p,
+                                                    std::span<const double> initial) {
+    return solve(mesh, p, 3, initial, FineOperator::CellPacked, true);
+}
 Polynomial basis_function(const Solution& s, std::size_t cell, std::size_t column) {
     auto poly = s.cells.at(cell);
     const auto& op = s.system->cells.at(cell);
@@ -1139,7 +1159,8 @@ Result<Solution> solve_adjoint(const Solution& primal, std::span<const double> l
         for (std::size_t i = 0; i < rhs.size(); ++i)
             out.extended_values[sys.free_indices[i]] = solved.value->x[i];
     } else {
-        const auto solved = amg_cg(sys.matrix, rhs, sys.solver_space);
+        const auto solved = detail::packed_data(sys) ? detail::amg_cg_cell(sys, rhs)
+                                                     : amg_cg(sys.matrix, rhs, sys.solver_space);
         if (!solved)
             return {std::nullopt, solved.error};
         out.solver_stats = *solved.value;

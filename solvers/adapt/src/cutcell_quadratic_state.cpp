@@ -1,4 +1,5 @@
 #include "chipcae/adapt/cutcell/quadratic_state.hpp"
+#include "cutcell_fine_operator.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -136,8 +137,11 @@ cutcell::Field vertex_field(const Mesh& mesh, std::shared_ptr<Solution> quadrati
     field.quadratic = std::move(quadratic);
     return field;
 }
-Result<cutcell::Solution>
-mechanics_state(const Mesh& mesh, const MechanicsProblem& p, std::span<const double> initial) {
+static Result<cutcell::Solution> mechanics_state_impl(const Mesh& mesh,
+                                                      const MechanicsProblem& p,
+                                                      std::span<const double> initial,
+                                                      std::optional<detail::FineOperator> mode,
+                                                      bool recompute) {
     Problem problem;
     // Product state has no direct-solver opt-in, including at small levels.
     problem.verification_direct = false;
@@ -148,7 +152,9 @@ mechanics_state(const Mesh& mesh, const MechanicsProblem& p, std::span<const dou
     problem.neumann = p.neumann;
     // Package constraints are coordinate based and apply to all P2 entities.
     problem.dirichlet = [&](const Vec3& x, std::size_t d) { return p.dirichlet(0, x, d); };
-    auto result = solve_mechanics(mesh, problem, initial);
+    auto result = mode ? (recompute ? detail::solve_mechanics_recomputed(mesh, problem, initial)
+                                    : detail::solve_mechanics_with(mesh, problem, *mode, initial))
+                       : solve_mechanics(mesh, problem, initial);
     if (!result)
         return {std::nullopt, result.error};
     cutcell::Solution out;
@@ -173,6 +179,17 @@ mechanics_state(const Mesh& mesh, const MechanicsProblem& p, std::span<const dou
     }
     out.field = vertex_field(mesh, std::make_shared<Solution>(std::move(*result.value)));
     return {std::move(out), {}};
+}
+Result<cutcell::Solution>
+mechanics_state(const Mesh& mesh, const MechanicsProblem& p, std::span<const double> initial) {
+    return mechanics_state_impl(mesh, p, initial, std::nullopt, false);
+}
+Result<cutcell::Solution> detail::mechanics_state_with(const Mesh& mesh,
+                                                       const MechanicsProblem& p,
+                                                       FineOperator mode,
+                                                       std::span<const double> initial,
+                                                       bool recompute) {
+    return mechanics_state_impl(mesh, p, initial, mode, recompute);
 }
 Result<std::vector<double>>
 transfer_state(const Mesh& old, const Solution& field, const Mesh& next) {

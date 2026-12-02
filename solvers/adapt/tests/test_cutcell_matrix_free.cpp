@@ -62,6 +62,15 @@ int main() {
         }
         const auto ia = assembled.value->iterations, ip = packed.value->iterations;
         test::require(std::max(ia, ip) - std::min(ia, ip) <= 2, "packed iteration agreement");
+        std::vector<double> adjoint_load(packed.value->values.size());
+        for (std::size_t i = 0; i < x.size(); ++i)
+            adjoint_load[packed.value->system->free_indices[i]] = x[i];
+        const auto dual = k2::solve_adjoint(*packed.value, adjoint_load);
+        test::require(bool(dual), dual.error.c_str());
+        test::require(dual.value->system == packed.value->system &&
+                          dual.value->system->matrix.values.empty(),
+                      "adjoint shares packed storage");
+        test::require(dual.value->relative_residual <= 1.6e-12, "packed adjoint true residual");
         auto invalid = *packed.value->system;
         invalid.cells.pop_back();
         test::require(!k2::detail::apply_cell_packed(invalid, x),
@@ -72,6 +81,38 @@ int main() {
                       "malformed cell operator fails closed");
         test::require(!k2::detail::apply_cell_packed(*packed.value->system, {}),
                       "wrong x size fails closed");
+        // Fully prescribed boundary traces leave only three cell-mean DOFs.
+        // The auxiliary vertex space is empty, but the fine operator is SPD.
+        Geometry cube;
+        cube.regions = {{1, {}}};
+        const std::array<std::vector<double>, 3> one_seed{{{0, 1}, {0, 1}, {0, 1}}};
+        const auto one_bg = Background::create({}, one_seed, 100);
+        test::require(bool(one_bg), one_bg.error.c_str());
+        const auto one = build_mesh(*one_bg.value, cube);
+        test::require(bool(one), one.error.c_str());
+        p.delta_temperature.assign(1, 1);
+        p.temperature_gradient.assign(1, {.1, .2, .3});
+        p.dirichlet = [](const Vec3& point, std::size_t) -> std::optional<double> {
+            for (double v : point)
+                if (v == 0 || v == 1)
+                    return 0.;
+            return std::nullopt;
+        };
+        const auto one_a = k2::detail::solve_mechanics_with(*one.value, p, FineOperator::Assembled);
+        const auto one_p =
+            k2::detail::solve_mechanics_with(*one.value, p, FineOperator::CellPacked);
+        test::require(bool(one_a), one_a.error.c_str());
+        test::require(bool(one_p), one_p.error.c_str());
+        test::require(one_p.value->free_dofs == 3, "cell-only free space");
+        const auto one_r = k2::detail::solve_mechanics_recomputed(*one.value, p);
+        test::require(bool(one_r), one_r.error.c_str());
+        test::require(one_r.value->system->matrix.values.empty(), "on-demand has no fine CSR");
+        for (std::size_t i = 0; i < one_a.value->values.size(); ++i)
+            test::require(std::abs(one_a.value->values[i] - one_r.value->values[i]) < 1e-12,
+                          "on-demand local stiffness equivalence");
+        for (std::size_t i = 0; i < one_a.value->values.size(); ++i)
+            test::require(std::abs(one_a.value->values[i] - one_p.value->values[i]) < 1e-12,
+                          "cell-only operator equivalence");
         std::cout << "matvec_relative=" << error / scale << " iterations=" << ia << '/' << ip
                   << '\n';
     } catch (const std::exception& e) {

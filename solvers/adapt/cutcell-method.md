@@ -243,3 +243,37 @@ accepted by normalization. Matrix products accumulate in extended precision.
 The strip diagnostic independently checks closed-form rectangular face/cell
 moments against quadrature, and reports the analytic-DOF CSR residual both
 raw and normalized by eps*||K||_F*||u||_2/||f||_2.
+
+The private fine-operator option retains local symmetric upper triangles and
+eliminated local indices instead of assembling a global P2 CSR. Multiplication
+scatters each local symmetric action in extended precision. The true residual
+subtracts the original load before conversion to double. Coarse k1 injection,
+Galerkin assembly and the existing six-mode SA-AMG remain assembled; fine
+Chebyshev uses diagonal and l1 norms accumulated from cell contributions.
+A temporary accumulator forms one assembled row at a time for its l1 norm,
+including inter-cell cancellation, then discards that row. The mechanical
+adjoint shares the primal System and its private storage owner. Missing or
+malformed cell operators fail closed. Public headers and installed types are
+unchanged. Private ownership uses a typed shared_ptr deleter retaining both
+the original auxiliary vertex space and cell storage, without a global map.
+
+A diagnostic on-demand variant retains polynomial energy matrices and rebuilds
+local stiffness with the same arithmetic as the assembled path. Its setup
+briefly caches cell upper triangles to compute exact l1 norms, releasing them
+before iteration. The uniform diagnostic selects explicit private options via
+CHIPCAE_CUTCELL_FINE_OPERATOR=CELLPACKED or RECOMPUTED; this does not override
+the product default. Option values are compared without ASCII case sensitivity;
+the environment variable name remains uppercase. Peak RSS includes setup transients and allocator overhead;
+printed container-capacity byte counts describe payload components, not an
+additive operating-system RSS decomposition. The default source constant is
+changed only after the specified uniform L2 wall-time criterion passes.
+
+The measured r6e uniform L2 CellPacked wall time is 241.8144377 s versus the
+220.2 s switching limit, so the product default remains Assembled and packed
+storage is an explicit private option. Peak RSS is 358 MiB (4767.041386
+bytes/DOF); the approximate 3 KB/DOF target is not met. The prescribed wall
+rule stops further performance trials, including L3. The current acceptance
+fixture has equal iteration counts; uniform packed L2 uses 110 iterations
+versus the r6d assembled baseline's 102, without a same-source assembled L2
+rerun after the mandatory stop. Detailed qualifications and all measured
+acceptance failures are recorded in the external r6e results.

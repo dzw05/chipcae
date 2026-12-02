@@ -1,3 +1,4 @@
+#include "../src/cutcell_fine_operator.hpp"
 #include "chipcae/adapt/cutcell/quadratic_state.hpp"
 #include "package_fixture.hpp"
 
@@ -11,6 +12,26 @@
 #include <sstream>
 using namespace package_study;
 namespace {
+Result<Solution> selected_mechanics(const Mesh& mesh,
+                                    const MechanicsProblem& p,
+                                    std::span<const double> initial = {}) {
+    const char* value = std::getenv("CHIPCAE_CUTCELL_FINE_OPERATOR");
+    if (!value)
+        return k2::mechanics_state(mesh, p, initial);
+    std::string mode(value);
+    for (auto& c : mode)
+        if (c >= 'a' && c <= 'z')
+            c = static_cast<char>(c - 'a' + 'A');
+    if (mode != "ASSEMBLED" && mode != "CELLPACKED" && mode != "RECOMPUTED")
+        return {std::nullopt, "unknown diagnostic fine operator"};
+    return k2::detail::mechanics_state_with(mesh,
+                                            p,
+                                            mode == "ASSEMBLED"
+                                                ? k2::detail::FineOperator::Assembled
+                                                : k2::detail::FineOperator::CellPacked,
+                                            initial,
+                                            mode == "RECOMPUTED");
+}
 // Nested uniform re-cut partitions: integrate EACH fine retained convex piece
 // into its unique coarse owner. Agglomerates may straddle coarse boundaries,
 // so never assign an entire fine agglomerate by its centroid.
@@ -153,7 +174,7 @@ int main(int argc, char** argv) {
             previous_heat = *heat.value;
             test::require(bool(set_temperature(previous_mesh, previous_heat, 293.15, f.mechanics)),
                           "set affine coarse heat load");
-            const auto mechanics = k2::mechanics_state(previous_mesh, f.mechanics);
+            const auto mechanics = selected_mechanics(previous_mesh, f.mechanics);
             test::require(bool(mechanics), mechanics.error.c_str());
             previous_mechanics = *mechanics.value;
         }
@@ -194,7 +215,7 @@ int main(int argc, char** argv) {
         const auto mesh = build_mesh(f.background, f.geometry);
         test::require(bool(mesh), mesh.error.c_str());
         const auto dofs = k2::layout(*mesh.value);
-        std::cout << std::setprecision(12) << "uniform_k2_size L=" << level
+        std::cout << std::setprecision(10) << "uniform_k2_size L=" << level
                   << " cells=" << mesh.value->cells.size() << " full_DOF=" << 3 * dofs.size()
                   << std::endl;
         if (size_only)
@@ -262,7 +283,9 @@ int main(int argc, char** argv) {
                       << " mean_DT=" << m[1] / m[0] << " centroid_bending_work=" << 2 * m[2]
                       << " actual_bending_work=" << 2 * m[3]
                       << " lost_gradient_work=" << 2 * (m[3] - m[2]) << std::endl;
-        const auto state = k2::mechanics_state(*mesh.value, f.mechanics);
+        const char* fine_env = std::getenv("CHIPCAE_CUTCELL_FINE_OPERATOR");
+        const std::string fine_mode = fine_env ? fine_env : "DEFAULT";
+        const auto state = selected_mechanics(*mesh.value, f.mechanics);
         test::require(bool(state), state.error.c_str());
         const auto q = quantities(*mesh.value,
                                   f.heat,
@@ -281,6 +304,15 @@ int main(int argc, char** argv) {
                 energy += s.extended_values[s.system->free_indices[i]] *
                           s.system->matrix.values[k] *
                           s.extended_values[s.system->free_indices[s.system->matrix.columns[k]]];
+        if (k2::detail::packed_data(*s.system)) {
+            std::vector<double> reduced;
+            for (auto i : s.system->free_indices)
+                reduced.push_back(s.values[i]);
+            const auto action = k2::detail::apply_cell_packed(*s.system, reduced);
+            test::require(bool(action), action.error.c_str());
+            for (std::size_t i = 0; i < reduced.size(); ++i)
+                energy += static_cast<long double>(reduced[i]) * action.value->at(i);
+        }
         const double stabilization = std::accumulate(
             state.value->stabilization.begin(), state.value->stabilization.end(), 0.);
         std::cout << "vem_energy mode=" << mode << " L=" << level << " uKu=" << double(energy)
@@ -329,8 +361,19 @@ int main(int argc, char** argv) {
             }
         const auto rss = process_peak_rss_mib();
         test::require(bool(rss), rss.error.c_str());
-        std::cout << "uniform_k2 path=" << (replay ? "adaptive-replay" : "uniform")
-                  << " mode=" << mode << " L=" << level << " cells=" << mesh.value->cells.size()
+        const auto csr_bytes = [](const CsrMatrix& a) {
+            return (a.offsets.capacity() + a.columns.capacity()) * sizeof(std::size_t) +
+                   a.values.capacity() * sizeof(double);
+        };
+        const std::size_t heat_bytes =
+            csr_bytes(heat.value->matrix) +
+            sizeof(double) * (heat.value->rhs.capacity() + heat.value->field.nodal.capacity());
+        std::cout << "thermal_storage bytes=" << heat_bytes
+                  << " heat_setup_s=" << heat.value->solver_stats.setup_seconds
+                  << " heat_solve_s=" << heat.value->solver_stats.solve_seconds << '\n';
+        std::cout << "uniform_k2 fine_operator=" << fine_mode
+                  << " path=" << (replay ? "adaptive-replay" : "uniform") << " mode=" << mode
+                  << " L=" << level << " cells=" << mesh.value->cells.size()
                   << " mech_DOF=" << state.value->free_dofs.size() << " QT=" << q.value->value[0]
                   << " Qwarp=" << q.value->value[1] << " Qtrac=" << q.value->value[2]
                   << " PV_sampled_Pi2=" << trace_hi - trace_lo
@@ -346,7 +389,7 @@ int main(int argc, char** argv) {
             const auto warm = transfer(previous_mesh, previous_mechanics, *mesh.value);
             test::require(bool(warm), warm.error.c_str());
             // Same converged thermal load: isolate the mechanics transfer.
-            const auto warm_state = k2::mechanics_state(*mesh.value, f.mechanics, *warm.value);
+            const auto warm_state = selected_mechanics(*mesh.value, f.mechanics, *warm.value);
             test::require(bool(warm_state), warm_state.error.c_str());
             const auto warm_q = quantities(*mesh.value,
                                            f.heat,

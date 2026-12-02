@@ -1,5 +1,6 @@
 #include "chipcae/adapt/cutcell/amg.hpp"
 #include "chipcae/adapt/stop.hpp"
+#include "cutcell_fine_operator.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -156,6 +157,7 @@ struct Level {
     Vector diagonal;
     double chebyshev_bound{};
     Vector chebyshev_diagonal;
+    std::function<Vector(std::span<const double>)> action;
 };
 struct Hierarchy {
     std::vector<Level> levels;
@@ -163,9 +165,11 @@ struct Hierarchy {
     std::vector<long double> coarse_factor;
     double complexity{};
 
-    Hierarchy(const CsrMatrix& original, AmgSpace space) {
+    Hierarchy(const CsrMatrix& original,
+              AmgSpace space,
+              const k2::detail::FineAction* fine = nullptr) {
         const auto started = Clock::now();
-        scaling = diagonal(original);
+        scaling = fine ? fine->diagonal : diagonal(original);
         CsrMatrix a = original;
         a.coarse_modes.clear();
         for (auto& v : scaling)
@@ -177,17 +181,36 @@ struct Hierarchy {
         for (auto& b : space.modes)
             for (std::size_t i = 0; i < b.size(); ++i)
                 b[i] *= scaling[i];
-        const auto original_nnz = original.values.size();
+        const auto original_nnz = fine ? fine->local_entries : original.values.size();
         std::size_t total_nnz = 0;
         for (std::size_t depth = 0;; ++depth) {
             Level level;
             level.a = std::move(a);
-            level.diagonal = diagonal(level.a);
-            total_nnz += level.a.values.size();
+            level.diagonal = fine && depth == 0 ? Vector(scaling.size(), 1) : diagonal(level.a);
+            if (fine && depth == 0) {
+                level.action = [this, fine](std::span<const double> x) {
+                    Vector scaled(x.size());
+                    for (std::size_t i = 0; i < x.size(); ++i)
+                        scaled[i] = x[i] / scaling[i];
+                    auto y = fine->multiply(scaled);
+                    for (std::size_t i = 0; i < x.size(); ++i)
+                        y[i] /= scaling[i];
+                    return y;
+                };
+            }
+            total_nnz += fine && depth == 0 ? fine->local_entries : level.a.values.size();
+            if (fine && depth == 0 && space.vertex_space->node.empty()) {
+                // Prescribed boundary traces can leave only cell moments.
+                // With no vertex correction use a positive diagonal action;
+                // never manufacture a fine CSR or factor an empty matrix.
+                level.chebyshev_diagonal = fine->scaled_l1;
+                levels.push_back(std::move(level));
+                break;
+            }
             if (depth == 0 && space.vertex_space &&
                 space.vertex_prolongation.size() == level.a.size() &&
                 !space.vertex_space->node.empty() &&
-                space.vertex_space->node.size() < level.a.size()) {
+                (fine || space.vertex_space->node.size() < level.a.size())) {
                 space.vertex_space = std::make_shared<AmgSpace>(*space.vertex_space);
                 // Physical k1 -> k2 injection, normalized on both levels. The
                 // Galerkin vertex operator is SPD with the same eliminated gauge.
@@ -196,9 +219,10 @@ struct Hierarchy {
                     for (auto k = level.p.offsets[i]; k < level.p.offsets[i + 1]; ++k)
                         level.p.values[k] *= scaling[i];
                 level.pt = transpose(level.p, space.vertex_space->node.size());
-                a = product(level.pt,
-                            product(level.a, level.p, space.vertex_space->node.size()),
-                            space.vertex_space->node.size());
+                a = fine ? fine->vertex_matrix
+                         : product(level.pt,
+                                   product(level.a, level.p, space.vertex_space->node.size()),
+                                   space.vertex_space->node.size());
                 auto coarse_scale = diagonal(a);
                 for (auto& v : coarse_scale)
                     v = std::sqrt(v);
@@ -212,12 +236,15 @@ struct Hierarchy {
                     for (auto k = level.p.offsets[i]; k < level.p.offsets[i + 1]; ++k)
                         level.p.values[k] /= coarse_scale[level.p.columns[k]];
                 level.pt = transpose(level.p, a.size());
-                for (std::size_t i = 0; i < level.a.size(); ++i) {
-                    double sum = 0;
-                    for (auto k = level.a.offsets[i]; k < level.a.offsets[i + 1]; ++k)
-                        sum += std::abs(level.a.values[k]);
-                    level.chebyshev_diagonal.push_back(sum);
-                }
+                if (fine)
+                    level.chebyshev_diagonal = fine->scaled_l1;
+                else
+                    for (std::size_t i = 0; i < level.a.size(); ++i) {
+                        double sum = 0;
+                        for (auto k = level.a.offsets[i]; k < level.a.offsets[i + 1]; ++k)
+                            sum += std::abs(level.a.values[k]);
+                        level.chebyshev_diagonal.push_back(sum);
+                    }
                 // M=diag(sum_j |A_ij|): rho(M^-1 A)<=1 by the row norm.
                 // M^-1 A is similar to an SPD matrix, so [0,1] is a safe
                 // spectral enclosure without a global worst-row damping factor.
@@ -416,6 +443,8 @@ struct Hierarchy {
             }
         }
         complexity = static_cast<double>(total_nnz) / static_cast<double>(original_nnz);
+        if (levels.back().action)
+            return;
         const auto& last = levels.back().a;
         const auto n = last.size();
         coarse_factor.resize(n * n);
@@ -447,7 +476,7 @@ struct Hierarchy {
                     1 /
                     ((upper + lower) / 2 -
                      (upper - lower) / 2 * std::cos(std::numbers::pi * (2 * j + 1) / (2 * degree)));
-                const auto ax = multiply(level.a, x);
+                const auto ax = level.action ? level.action(x) : multiply(level.a, x);
                 for (std::size_t i = 0; i < x.size(); ++i)
                     x[i] += omega * (b[i] - ax[i]) / level.chebyshev_diagonal[i];
             }
@@ -465,6 +494,11 @@ struct Hierarchy {
         const auto& level = levels[depth];
         Vector x(b.size());
         if (depth + 1 == levels.size()) {
+            if (level.action) {
+                for (std::size_t i = 0; i < b.size(); ++i)
+                    x[i] = b[i] / level.chebyshev_diagonal[i];
+                return x;
+            }
             std::vector<long double> work(b.begin(), b.end());
             const auto n = b.size();
             for (std::size_t i = 0; i < n; ++i) {
@@ -484,7 +518,7 @@ struct Hierarchy {
         // restriction and positive coarsest Cholesky this V-cycle is SPD.
         for (unsigned i = 0; i < 2; ++i)
             sweep(level, b, x, true);
-        auto r = multiply(level.a, x);
+        auto r = level.action ? level.action(x) : multiply(level.a, x);
         for (std::size_t i = 0; i < b.size(); ++i)
             r[i] = b[i] - r[i];
         const auto coarse = cycle(depth + 1, multiply(level.pt, r));
@@ -522,11 +556,12 @@ true_residual(const CsrMatrix& a, std::span<const double> b, std::span<const lon
     return r;
 }
 } // namespace
-Result<AmgSolve> amg_cg(const CsrMatrix& a,
-                        std::span<const double> b,
-                        const AmgSpace& space,
-                        std::span<const double> initial,
-                        double tolerance) {
+static Result<AmgSolve> cg_impl(const CsrMatrix& a,
+                                std::span<const double> b,
+                                const AmgSpace& space,
+                                std::span<const double> initial,
+                                double tolerance,
+                                const k2::detail::FineAction* fine = nullptr) {
     AmgSolve out;
     out.solver = "amg-cg";
     const auto started = Clock::now();
@@ -545,6 +580,7 @@ Result<AmgSolve> amg_cg(const CsrMatrix& a,
             std::copy(initial.begin(), initial.end(), out.x.begin());
         if (!n)
             return {std::move(out), {}};
+#if defined(__linux__)
         std::ifstream memory("/proc/meminfo");
         std::string line;
         while (std::getline(memory, line)) {
@@ -554,12 +590,37 @@ Result<AmgSolve> amg_cg(const CsrMatrix& a,
             if (input >> key >> kb && key == "MemAvailable:" && kb < 4 * 1024 * 1024)
                 throw std::runtime_error("AMG MemAvailable below 4 GiB");
         }
-        const Hierarchy hierarchy(a, space);
+#endif
+        const Hierarchy hierarchy(a, space, fine);
+        const auto residual = [&](std::span<const long double> x) {
+            if (!fine)
+                return true_residual(a, b, x);
+            const auto ax = fine->multiply_extended(x);
+            Vector r(ax.size());
+            for (std::size_t i = 0; i < ax.size(); ++i)
+                r[i] = static_cast<double>(static_cast<long double>(b[i]) - ax[i]);
+            return r;
+        };
+        if (std::getenv("CHIPCAE_CUTCELL_AMG_TRACE")) {
+            std::size_t csr = 0, vectors = hierarchy.scaling.capacity() * sizeof(double) +
+                                           hierarchy.coarse_factor.capacity() * sizeof(long double);
+            for (const auto& l : hierarchy.levels) {
+                for (const auto* m : {&l.a, &l.p, &l.pt})
+                    csr += (m->offsets.capacity() + m->columns.capacity()) * sizeof(std::size_t) +
+                           m->values.capacity() * sizeof(double);
+                vectors +=
+                    (l.diagonal.capacity() + l.chebyshev_diagonal.capacity()) * sizeof(double);
+            }
+            vectors += n * (8 * sizeof(double) + sizeof(long double));
+            std::cerr << "amg_storage hierarchy_CSR_bytes=" << csr
+                      << " vectors_and_factor_bytes=" << vectors << " matrix_free=" << bool(fine)
+                      << '\n';
+        }
         const auto solve_started = Clock::now();
         out.setup_seconds = std::chrono::duration<double>(solve_started - started).count();
         out.levels = hierarchy.levels.size();
         out.operator_complexity = hierarchy.complexity;
-        auto r = true_residual(a, b, out.x);
+        auto r = residual(out.x);
         const auto bnorm = std::sqrt(inner(b, b));
         const auto scale = bnorm > 0 ? bnorm : 1;
         auto z = hierarchy.apply(r), p = z;
@@ -569,7 +630,7 @@ Result<AmgSolve> amg_cg(const CsrMatrix& a,
         for (std::size_t iteration = 0; iteration <= maximum; ++iteration) {
             out.iterations = iteration;
             if (std::sqrt(inner(r, r)) / scale <= tolerance || iteration == maximum) {
-                r = true_residual(a, b, out.x);
+                r = residual(out.x);
                 out.relative_residual = static_cast<double>(std::sqrt(inner(r, r)) / scale);
                 if (out.relative_residual <= 8 * tolerance) {
                     accepted = true;
@@ -586,7 +647,7 @@ Result<AmgSolve> amg_cg(const CsrMatrix& a,
             if (iteration == maximum ||
                 std::chrono::duration<double>(Clock::now() - started).count() > 480)
                 break;
-            const auto ap = multiply(a, p);
+            const auto ap = fine ? fine->multiply(p) : multiply(a, p);
             const auto pap = inner(p, ap);
             if (!(pap > 0) || !(rz > 0) || !std::isfinite(pap) || !std::isfinite(rz))
                 throw std::runtime_error("AMG-CG SPD breakdown");
@@ -601,7 +662,7 @@ Result<AmgSolve> amg_cg(const CsrMatrix& a,
                 p[i] = z[i] + static_cast<double>(beta * p[i]);
             rz = next;
         }
-        r = true_residual(a, b, out.x);
+        r = residual(out.x);
         out.relative_residual = static_cast<double>(std::sqrt(inner(r, r)) / scale);
         out.solve_seconds = std::chrono::duration<double>(Clock::now() - solve_started).count();
         const auto rss = process_peak_rss_mib();
@@ -619,6 +680,33 @@ Result<AmgSolve> amg_cg(const CsrMatrix& a,
         if (!accepted)
             return {std::nullopt, "AMG-CG budget exhausted: " + record.str()};
         return {std::move(out), {}};
+    } catch (const std::exception& e) {
+        return {std::nullopt, e.what()};
+    }
+}
+Result<AmgSolve> amg_cg(const CsrMatrix& a,
+                        std::span<const double> b,
+                        const AmgSpace& space,
+                        std::span<const double> initial,
+                        double tolerance) {
+    return cg_impl(a, b, space, initial, tolerance);
+}
+Result<AmgSolve> k2::detail::amg_cg_cell(const System& system,
+                                         std::span<const double> b,
+                                         std::span<const double> initial,
+                                         double tolerance) {
+    try {
+        const auto started = Clock::now();
+        auto action = fine_action(system);
+        CsrMatrix shape;
+        shape.offsets.resize(b.size() + 1);
+        const auto setup_seconds = std::chrono::duration<double>(Clock::now() - started).count();
+        if (std::getenv("CHIPCAE_CUTCELL_AMG_TRACE"))
+            std::cerr << "cell_packed_setup seconds=" << setup_seconds << '\n';
+        auto result = cg_impl(shape, b, system.solver_space, initial, tolerance, &action);
+        if (result)
+            result.value->setup_seconds += setup_seconds;
+        return result;
     } catch (const std::exception& e) {
         return {std::nullopt, e.what()};
     }
