@@ -1,22 +1,32 @@
-// Step 2 of adapt-3d-estimators 1.0 (draft), FIRST SLICE: 3-D manufactured
-// elasticity with a material interface (E 1 | 3 at z = 1/2, nu = 0.3, traction-free top), solved
-// by the production coupled path (fem::product::solve, k=1 prisms on boxes)
-// on tensor meshes. This slice measures the true energy and QoI errors only.
-// The weakly symmetric equilibrated stress and the DWR traction / warpage
-// estimators are NOT implemented yet, so the stop door is fail-closed.
+// Step 2 of adapt-3d-estimators 1.0 (draft): 3-D manufactured elasticity with
+// a material interface (E 1 | 3 at z = 1/2, nu = 0.3, traction-free top),
+// solved by the production coupled path (fem::product::solve) on tensor
+// meshes with x/y/z directional refinement. Estimators: vertex-patch RT0-row
+// equilibrated stress (energy, symmetric part; ||as|| and the VEM defect are
+// reported separately), DWR for the interface traction |t|_{L2(Gamma)} and the
+// frozen nodal warpage PV with Q2-enriched duals and regularized functionals.
+// stop.cpp is unchanged; the door is replicated per QoI as in the thermal step.
 #include "chipcae/adapt/stop.hpp"
 #include "chipcae/solvers/fem/product_thermoelastic.hpp"
 #include "chipcae/solvers/fvm/grid.hpp"
 #include "chipcae/solvers/fvm/thermal.hpp"
 #include "fvm_test_util.hpp"
+#include "product_k2_stress.hpp"
 
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
+#include <fstream>
+#include <functional>
 #include <iomanip>
 #include <iostream>
 #include <map>
+#include <memory>
+#include <set>
+#include <sstream>
+#include <string>
 #include <vector>
 
 using namespace fvm_test;
@@ -32,6 +42,11 @@ constexpr double kResidualDoor = 1e-7; // R5 true relative residual
 constexpr std::size_t kDofBudget = 300000;
 constexpr std::array<double, 3> kG{.112701665379258, .5, .887298334620742};
 constexpr std::array<double, 3> kGW{5.0 / 18, 8.0 / 18, 5.0 / 18};
+// 4-point Gauss on [0,1] for element matrices (exact for Q3 stiffness).
+constexpr std::array<double, 4> kG4{
+    .0694318442029737, .330009478207572, .669990521792428, .930568155797026};
+constexpr std::array<double, 4> kGW4{
+    .173927422568727, .326072577431273, .326072577431273, .173927422568727};
 struct Field {
     std::array<double, 3> u, f;
     std::array<std::array<double, 3>, 3> g;
@@ -316,67 +331,357 @@ double exact_warpage(int n) {
                 {double(i) / n, double(j) / n, exact({double(i) / n, double(j) / n, 1}).u[2]});
     return warpage(samples);
 }
+using Vec3 = std::array<double, 3>;
+using Mat3 = std::array<std::array<double, 3>, 3>;
 std::vector<double> uniform(std::size_t n) {
     std::vector<double> a(n + 1);
     for (std::size_t i = 0; i <= n; ++i)
         a[i] = double(i) / double(n);
     return a;
 }
-// ---------------------------------------------------------------------------
-// Patchwise weakly symmetric equilibrated stress (k=1 on tensor boxes).
-// Vertex patch a, each stress row in RT0 (Braess-Schoberl row equilibration),
-// with a patchwise weak-symmetry constraint (constant skew multiplier per
-// patch, after Riedlbeck et al. CAMWA 73 (2017) and Bertrand-Kober-
-// Moldenhauer-Starke SINUM 57 (2019); their AFW multipliers are cellwise
-// P_k, here they are patchwise constant, see the contract). sigma_h is the
-// VEM-consistent cell stress C*mean(eps(u_h)). The patch compatibility defect
-// d_a (VEM stabilization and load quadrature) is removed uniformly over the
-// patch and carried explicitly as delta = sum_a d_a 1_{omega_a}/|omega_a|.
-constexpr bool kImposePatchSymmetry = false;
-// Only local dense solves of size <= 27 (Schur complement); no global solve.
-struct Rt0Stress {
-    // A[cell][r][d][0/1]: normal value of row r, component d on the lo/hi face.
-    std::vector<std::array<std::array<std::array<double, 2>, 3>, 3>> A;
-    std::vector<std::array<double, 3>> delta; // explicit defect per cell, per row
-    double max_constraint_residual = 0;       // relative, over all patch solves
-    double max_symmetry_residual = 0;
-};
-struct BoxGrid {
+constexpr double kTractionTol = .05, kWarpageTol = .02; // Zhiwei 02:32
+// Existing closed_loop constants only (no new I_eff constants).
+constexpr double kEqLower = 1, kEqUpper = 3, kDwrLower = .5, kDwrUpper = 2, kTrendRoundoff = 2e-7;
+constexpr double kRootTolerance = 1e-10, kMaximumOrder = 20, kOrderNeighborhood = .5;
+constexpr double kEffectiveOrder = 2, kMarkingTheta = .5;
+constexpr std::size_t kSeed = 4, kMaxLevels = 12;
+// Regularization width of the traction slab and the warpage boxes (fixed
+// before the run; the remainder [L-K] is evaluated on the enriched primal).
+constexpr double kRegularization = 1.0 / 16;
+constexpr double kCgTolerance = 1e-10;
+constexpr int kCgMaxIterations = 200000;
+// Production RSS per mechanics DOF measured on the uniform n=32 run (998 MiB
+// / 107811 DOFs, 10:39); used only to skip a level before it could exceed
+// MemAvailable - 4 GB (memory guard), never as an accuracy threshold.
+constexpr double kRssPerDofKiB = 9.5;
+
+struct Grid {
     std::array<std::vector<double>, 3> axis;
     std::size_t n(std::size_t d) const { return axis[d].size() - 1; }
+    std::size_t cells() const { return n(0) * n(1) * n(2); }
     std::size_t cell(std::size_t i, std::size_t j, std::size_t k) const {
         return i + n(0) * (j + n(1) * k);
     }
-    std::size_t node(std::size_t i, std::size_t j, std::size_t k) const {
-        return i + (n(0) + 1) * (j + (n(1) + 1) * k);
+    std::array<std::size_t, 3> ijk(std::size_t id) const {
+        return {id % n(0), (id / n(0)) % n(1), id / (n(0) * n(1))};
+    }
+    Vec3 lo(std::size_t id) const {
+        const auto c = ijk(id);
+        return {axis[0][c[0]], axis[1][c[1]], axis[2][c[2]]};
+    }
+    Vec3 h(std::size_t id) const {
+        const auto c = ijk(id);
+        Vec3 out{};
+        for (std::size_t d = 0; d < 3; ++d)
+            out[d] = axis[d][c[d] + 1] - axis[d][c[d]];
+        return out;
+    }
+    double young(std::size_t id) const {
+        const auto c = ijk(id);
+        return .5 * (axis[2][c[2]] + axis[2][c[2] + 1]) < kInterface ? kYoungLo : kYoungHi;
+    }
+    // Index of the interval containing v (clamped), along direction d.
+    std::size_t locate(std::size_t d, double v) const {
+        const auto& a = axis[d];
+        auto it = std::upper_bound(a.begin(), a.end(), v);
+        std::size_t i = it == a.begin() ? 0 : static_cast<std::size_t>(it - a.begin() - 1);
+        return std::min(i, n(d) - 1);
     }
 };
-// Gradient of the Q1 field of cell (i,j,k) at local coordinates t in [0,1]^3.
-std::array<std::array<double, 3>, 3> q1_gradient(const BoxGrid& g,
-                                                 const std::vector<std::array<double, 3>>& U,
-                                                 std::array<std::size_t, 3> c,
-                                                 const std::array<double, 3>& t) {
-    std::array<std::array<double, 3>, 3> out{};
-    std::array<double, 3> h{};
-    for (std::size_t d = 0; d < 3; ++d)
-        h[d] = g.axis[d][c[d] + 1] - g.axis[d][c[d]];
-    for (int corner = 0; corner < 8; ++corner) {
-        const auto& v =
-            U[g.node(c[0] + (corner & 1), c[1] + (corner >> 1 & 1), c[2] + (corner >> 2 & 1))];
-        for (int d = 0; d < 3; ++d) {
-            double dphi = 1;
-            for (int e = 0; e < 3; ++e) {
-                const bool up = corner >> e & 1;
-                dphi *= e == d ? (up ? 1 : -1) / h[e] : (up ? t[e] : 1 - t[e]);
-            }
-            for (int r = 0; r < 3; ++r)
-                out[r][d] += v[r] * dphi;
+// Equispaced 1-D Lagrange basis of order p (1..3) on [0,1], derivatives / h.
+void lagrange(int p, double t, double h, double* v, double* dv) {
+    for (int i = 0; i <= p; ++i) {
+        const double xi = double(i) / p;
+        double value = 1, deriv = 0;
+        for (int k = 0; k <= p; ++k) {
+            if (k == i)
+                continue;
+            const double xk = double(k) / p;
+            double term = 1 / (xi - xk);
+            for (int m = 0; m <= p; ++m)
+                if (m != i && m != k)
+                    term *= (t - double(m) / p) / (xi - double(m) / p);
+            deriv += term;
+            value *= (t - xk) / (xi - xk);
+        }
+        v[i] = value;
+        dv[i] = deriv / h;
+    }
+}
+// Continuous tensor Lagrange space of order p (1: Q1, 2: Q2), vector valued.
+struct Space {
+    const Grid* g;
+    int p;
+    std::array<std::size_t, 3> m{};
+    Space(const Grid& grid, int order) : g(&grid), p(order) {
+        for (std::size_t d = 0; d < 3; ++d)
+            m[d] = static_cast<std::size_t>(p) * g->n(d) + 1;
+    }
+    std::size_t nodes() const { return m[0] * m[1] * m[2]; }
+    int nl() const { return (p + 1) * (p + 1) * (p + 1); }
+    std::size_t node(std::size_t I, std::size_t J, std::size_t K) const {
+        return I + m[0] * (J + m[1] * K);
+    }
+    std::size_t global(std::size_t cell, int a) const {
+        const auto c = g->ijk(cell);
+        const int q = p + 1;
+        return node(p * c[0] + static_cast<std::size_t>(a % q),
+                    p * c[1] + static_cast<std::size_t>((a / q) % q),
+                    p * c[2] + static_cast<std::size_t>(a / (q * q)));
+    }
+    double coordinate(std::size_t d, std::size_t I) const {
+        const std::size_t c = I / static_cast<std::size_t>(p), r = I % static_cast<std::size_t>(p);
+        if (c == g->n(d))
+            return g->axis[d].back();
+        return g->axis[d][c] + double(r) / p * (g->axis[d][c + 1] - g->axis[d][c]);
+    }
+    Vec3 point(std::size_t nd) const {
+        return {coordinate(0, nd % m[0]),
+                coordinate(1, (nd / m[0]) % m[1]),
+                coordinate(2, nd / (m[0] * m[1]))};
+    }
+    // Shape values and gradients of all local nodes at local t.
+    void
+    shapes(std::size_t cell, const Vec3& t, std::vector<double>& v, std::vector<Vec3>& dv) const {
+        const auto h = g->h(cell);
+        double l[3][4], dl[3][4];
+        for (int d = 0; d < 3; ++d)
+            lagrange(p, t[d], h[d], l[d], dl[d]);
+        const int q = p + 1;
+        v.resize(nl());
+        dv.resize(nl());
+        for (int a = 0; a < nl(); ++a) {
+            const int a0 = a % q, a1 = (a / q) % q, a2 = a / (q * q);
+            v[a] = l[0][a0] * l[1][a1] * l[2][a2];
+            dv[a] = {dl[0][a0] * l[1][a1] * l[2][a2],
+                     l[0][a0] * dl[1][a1] * l[2][a2],
+                     l[0][a0] * l[1][a1] * dl[2][a2]};
         }
     }
-    return out;
+};
+bool clamped(const Vec3& x) {
+    return x[0] == 0 || x[0] == 1 || x[1] == 0 || x[1] == 1 || x[2] == 0;
 }
-// Solve the small SPD-semidefinite system S x = b (compatible right side) by
-// Cholesky with a relative diagonal shift 1e-13 for the redundant constraint.
+struct Eval {
+    Vec3 u;
+    Mat3 g;
+};
+Eval evaluate(const Space& s, const std::vector<double>& X, std::size_t cell, const Vec3& t) {
+    std::vector<double> v;
+    std::vector<Vec3> dv;
+    s.shapes(cell, t, v, dv);
+    Eval e{};
+    for (int a = 0; a < s.nl(); ++a) {
+        const auto nd = s.global(cell, a);
+        for (int r = 0; r < 3; ++r) {
+            e.u[r] += X[3 * nd + r] * v[a];
+            for (int d = 0; d < 3; ++d)
+                e.g[r][d] += X[3 * nd + r] * dv[a][d];
+        }
+    }
+    return e;
+}
+// Matrix-free elasticity operator, homogeneous rows on clamped DOFs.
+struct Elastic {
+    const Space* s;
+    std::vector<char> fixed;
+    std::map<std::array<double, 4>, std::vector<double>> cache;
+    std::vector<const std::vector<double>*> ke;
+    std::vector<double> diag;
+    explicit Elastic(const Space& sp) : s(&sp) {
+        fixed.assign(3 * sp.nodes(), 0);
+        for (std::size_t nd = 0; nd < sp.nodes(); ++nd)
+            if (clamped(sp.point(nd)))
+                fixed[3 * nd] = fixed[3 * nd + 1] = fixed[3 * nd + 2] = 1;
+        const int n3 = 3 * sp.nl();
+        ke.resize(sp.g->cells());
+        diag.assign(fixed.size(), 0);
+        std::vector<double> v;
+        std::vector<Vec3> dv;
+        for (std::size_t c = 0; c < sp.g->cells(); ++c) {
+            const auto h = sp.g->h(c);
+            const double E = sp.g->young(c);
+            const std::array<double, 4> key{h[0], h[1], h[2], E};
+            auto it = cache.find(key);
+            if (it == cache.end()) {
+                std::vector<double> K(static_cast<std::size_t>(n3 * n3), 0);
+                const double lam = E * kPoisson / ((1 + kPoisson) * (1 - 2 * kPoisson));
+                const double mu = E / (2 * (1 + kPoisson));
+                for (int a = 0; a < 4; ++a)
+                    for (int b = 0; b < 4; ++b)
+                        for (int e = 0; e < 4; ++e) {
+                            sp.shapes(c, {kG4[a], kG4[b], kG4[e]}, v, dv);
+                            const double w = kGW4[a] * kGW4[b] * kGW4[e] * h[0] * h[1] * h[2];
+                            for (int A = 0; A < sp.nl(); ++A)
+                                for (int B = 0; B < sp.nl(); ++B) {
+                                    const auto& ga = dv[A];
+                                    const auto& gb = dv[B];
+                                    const double dot =
+                                        ga[0] * gb[0] + ga[1] * gb[1] + ga[2] * gb[2];
+                                    for (int i = 0; i < 3; ++i)
+                                        for (int j = 0; j < 3; ++j)
+                                            K[static_cast<std::size_t>((3 * A + i) * n3 + 3 * B +
+                                                                       j)] +=
+                                                w * (lam * ga[i] * gb[j] +
+                                                     mu * (ga[j] * gb[i] + (i == j ? dot : 0)));
+                                }
+                        }
+                it = cache.emplace(key, std::move(K)).first;
+            }
+            ke[c] = &it->second;
+            for (int A = 0; A < sp.nl(); ++A)
+                for (int i = 0; i < 3; ++i)
+                    diag[3 * sp.global(c, A) + static_cast<std::size_t>(i)] +=
+                        (*ke[c])[static_cast<std::size_t>((3 * A + i) * n3 + 3 * A + i)];
+        }
+        for (std::size_t i = 0; i < fixed.size(); ++i)
+            if (fixed[i])
+                diag[i] = 1;
+    }
+    // y = K x with optional masking of clamped input DOFs and identity rows.
+    void apply(const std::vector<double>& x, std::vector<double>& y, bool masked) const {
+        const int n3 = 3 * s->nl();
+        y.assign(x.size(), 0);
+        std::vector<double> xe(static_cast<std::size_t>(n3));
+        std::vector<std::size_t> dof(static_cast<std::size_t>(n3));
+        for (std::size_t c = 0; c < s->g->cells(); ++c) {
+            for (int A = 0; A < s->nl(); ++A)
+                for (int i = 0; i < 3; ++i) {
+                    const auto d = 3 * s->global(c, A) + static_cast<std::size_t>(i);
+                    dof[static_cast<std::size_t>(3 * A + i)] = d;
+                    xe[static_cast<std::size_t>(3 * A + i)] = masked && fixed[d] ? 0 : x[d];
+                }
+            const auto& K = *ke[c];
+            for (int r = 0; r < n3; ++r) {
+                const auto d = dof[static_cast<std::size_t>(r)];
+                if (fixed[d])
+                    continue;
+                double sum = 0;
+                const double* row = &K[static_cast<std::size_t>(r * n3)];
+                for (int q = 0; q < n3; ++q)
+                    sum += row[q] * xe[static_cast<std::size_t>(q)];
+                y[d] += sum;
+            }
+        }
+        if (masked)
+            for (std::size_t i = 0; i < x.size(); ++i)
+                if (fixed[i])
+                    y[i] = x[i];
+    }
+};
+struct CgOut {
+    int iterations;
+    double relative_residual;
+};
+// Jacobi-PCG on the masked operator; b holds prescribed values on clamped DOFs.
+CgOut cg(const Elastic& A, const std::vector<double>& b, std::vector<double>& x) {
+    x.assign(b.size(), 0);
+    for (std::size_t i = 0; i < b.size(); ++i)
+        if (A.fixed[i])
+            x[i] = b[i];
+    std::vector<double> r, z(b.size()), p, q;
+    A.apply(x, q, true);
+    r.resize(b.size());
+    for (std::size_t i = 0; i < b.size(); ++i)
+        r[i] = b[i] - q[i];
+    double bn = 0;
+    for (double v : b)
+        bn += v * v;
+    bn = std::sqrt(bn);
+    require(bn > 0, "nonzero right-hand side");
+    for (std::size_t i = 0; i < b.size(); ++i)
+        z[i] = r[i] / A.diag[i];
+    p = z;
+    double rz = 0;
+    for (std::size_t i = 0; i < b.size(); ++i)
+        rz += r[i] * z[i];
+    int it = 0;
+    for (; it < kCgMaxIterations; ++it) {
+        double rn = 0;
+        for (double v : r)
+            rn += v * v;
+        if (std::sqrt(rn) <= kCgTolerance * bn)
+            break;
+        A.apply(p, q, true);
+        double pq = 0;
+        for (std::size_t i = 0; i < b.size(); ++i)
+            pq += p[i] * q[i];
+        const double alpha = rz / pq;
+        for (std::size_t i = 0; i < b.size(); ++i) {
+            x[i] += alpha * p[i];
+            r[i] -= alpha * q[i];
+            z[i] = r[i] / A.diag[i];
+        }
+        double rz_new = 0;
+        for (std::size_t i = 0; i < b.size(); ++i)
+            rz_new += r[i] * z[i];
+        for (std::size_t i = 0; i < b.size(); ++i)
+            p[i] = z[i] + rz_new / rz * p[i];
+        rz = rz_new;
+    }
+    A.apply(x, q, true);
+    double rn = 0;
+    for (std::size_t i = 0; i < b.size(); ++i)
+        rn += (b[i] - q[i]) * (b[i] - q[i]);
+    const double rel = std::sqrt(rn) / bn;
+    require(rel <= kResidualDoor, "enriched solve true relative residual (R5)");
+    return {it, rel};
+}
+// Adds w * (f . phi_a e_r + G : grad(phi_a e_r)) for every local basis function.
+void add_load(const Space& s,
+              std::vector<double>& b,
+              std::size_t cell,
+              const Vec3& t,
+              double w,
+              const Vec3& f,
+              const Mat3& G) {
+    std::vector<double> v;
+    std::vector<Vec3> dv;
+    s.shapes(cell, t, v, dv);
+    for (int a = 0; a < s.nl(); ++a) {
+        const auto nd = s.global(cell, a);
+        for (int r = 0; r < 3; ++r) {
+            double val = f[r] * v[a];
+            for (int d = 0; d < 3; ++d)
+                val += G[r][d] * dv[a][d];
+            b[3 * nd + r] += w * val;
+        }
+    }
+}
+// Calls fn(cell, t, w) for 3-point Gauss on each cell, splitting z at breaks.
+template <class Fn>
+void integrate(const Grid& g, const std::vector<double>& zbreaks, Fn fn) {
+    for (std::size_t c = 0; c < g.cells(); ++c) {
+        const auto lo = g.lo(c), h = g.h(c);
+        std::vector<double> zs{0, 1};
+        for (double zb : zbreaks) {
+            const double t = (zb - lo[2]) / h[2];
+            if (t > 1e-14 && t < 1 - 1e-14)
+                zs.push_back(t);
+        }
+        std::sort(zs.begin(), zs.end());
+        for (std::size_t s = 0; s + 1 < zs.size(); ++s)
+            for (int a = 0; a < 3; ++a)
+                for (int b = 0; b < 3; ++b)
+                    for (int e = 0; e < 3; ++e) {
+                        const Vec3 t{kG[a], kG[b], zs[s] + kG[e] * (zs[s + 1] - zs[s])};
+                        fn(c,
+                           t,
+                           kGW[a] * kGW[b] * kGW[e] * (zs[s + 1] - zs[s]) * h[0] * h[1] * h[2]);
+                    }
+    }
+}
+Vec3 at(const Grid& g, std::size_t c, const Vec3& t) {
+    const auto lo = g.lo(c), h = g.h(c);
+    return {lo[0] + t[0] * h[0], lo[1] + t[1] * h[1], lo[2] + t[2] * h[2]};
+}
+// ---------------------------------------------------------------------------
+// Vertex-patch RT0-row equilibration (accepted 10:41 as (a)); see contract.
+struct Rt0Stress {
+    std::vector<std::array<std::array<std::array<double, 2>, 3>, 3>> A;
+    std::vector<Vec3> delta;
+    double max_constraint_residual = 0;
+};
 std::vector<double> small_solve(std::vector<double> S, std::vector<double> b, std::size_t m) {
     double trace = 0;
     for (std::size_t i = 0; i < m; ++i)
@@ -409,103 +714,63 @@ std::vector<double> small_solve(std::vector<double> S, std::vector<double> b, st
     }
     return b;
 }
-template <class Young, class Force>
-Rt0Stress equilibrate(const BoxGrid& g,
-                      const std::vector<std::array<double, 3>>& U,
-                      Young young,
-                      Force force) {
-    const std::size_t nx = g.n(0), ny = g.n(1), nz = g.n(2), cells = nx * ny * nz;
+// sh: cell-constant discrete stress; fm[cell][corner][r] = int psi_corner f_r.
+Rt0Stress equilibrate(const Grid& g,
+                      const std::vector<Mat3>& sh,
+                      const std::vector<std::array<Vec3, 8>>& fm) {
+    const std::size_t nx = g.n(0), ny = g.n(1), nz = g.n(2);
     Rt0Stress out;
-    out.A.assign(cells, {});
-    out.delta.assign(cells, {0, 0, 0});
-    // Per cell: VEM-consistent stress and corner load moments int psi_corner f_r.
-    std::vector<std::array<std::array<double, 3>, 3>> sh(cells);
-    std::vector<std::array<std::array<double, 3>, 8>> fm(cells);
-    for (std::size_t k = 0; k < nz; ++k)
-        for (std::size_t j = 0; j < ny; ++j)
-            for (std::size_t i = 0; i < nx; ++i) {
-                const auto id = g.cell(i, j, k);
-                sh[id] = stress(q1_gradient(g, U, {i, j, k}, {.5, .5, .5}), young(id));
-                const std::array<std::size_t, 3> c{i, j, k};
-                std::array<double, 3> lo{}, h{};
-                for (std::size_t d = 0; d < 3; ++d) {
-                    lo[d] = g.axis[d][c[d]];
-                    h[d] = g.axis[d][c[d] + 1] - lo[d];
-                }
-                for (int a = 0; a < 3; ++a)
-                    for (int b = 0; b < 3; ++b)
-                        for (int e = 0; e < 3; ++e) {
-                            const std::array<double, 3> t{kG[a], kG[b], kG[e]};
-                            const auto f = force(pf::Point{lo[0] + t[0] * h[0],
-                                                           lo[1] + t[1] * h[1],
-                                                           lo[2] + t[2] * h[2]},
-                                                 id);
-                            const double w = kGW[a] * kGW[b] * kGW[e] * h[0] * h[1] * h[2];
-                            for (int corner = 0; corner < 8; ++corner) {
-                                double psi = 1;
-                                for (int d = 0; d < 3; ++d)
-                                    psi *= corner >> d & 1 ? t[d] : 1 - t[d];
-                                for (int r = 0; r < 3; ++r)
-                                    fm[id][corner][r] += w * psi * f[r];
-                            }
-                        }
-            }
+    out.A.assign(g.cells(), {});
+    out.delta.assign(g.cells(), {0, 0, 0});
+    struct PatchCell {
+        std::size_t id;
+        int corner;
+        Vec3 h;
+        std::array<int, 3> face;
+        Vec3 sign;
+    };
     for (std::size_t K = 0; K <= nz; ++K)
         for (std::size_t J = 0; J <= ny; ++J)
             for (std::size_t I = 0; I <= nx; ++I) {
                 const std::array<std::size_t, 3> a{I, J, K};
                 const bool dirichlet = I == 0 || I == nx || J == 0 || J == ny || K == 0;
-                // Patch cells.
-                struct PatchCell {
-                    std::size_t id;
-                    std::array<std::size_t, 3> c;
-                    int corner; // which corner of the cell is the vertex a
-                    std::array<double, 3> h;
-                    std::array<int, 3> face; // unknown face index per direction, -1 = zero
-                    std::array<double, 3> sign;
-                };
                 std::vector<PatchCell> pc;
-                std::map<std::array<std::size_t, 4>, int> faces; // (d, cell index pair) -> unknown
+                std::map<std::array<std::size_t, 4>, int> faces;
                 for (int s = 0; s < 8; ++s) {
                     std::array<std::size_t, 3> c{};
                     bool ok = true;
                     int corner = 0;
                     for (int d = 0; d < 3; ++d) {
-                        const bool below = s >> d & 1; // cell below a in direction d
+                        const bool below = s >> d & 1;
                         if (below ? a[d] == 0 : a[d] == g.n(d)) {
                             ok = false;
                             break;
                         }
                         c[d] = below ? a[d] - 1 : a[d];
-                        corner |= (below ? 1 : 0) << d; // a is the hi corner if the cell is below
+                        corner |= (below ? 1 : 0) << d;
                     }
                     if (!ok)
                         continue;
-                    PatchCell p{g.cell(c[0], c[1], c[2]), c, corner, {}, {-1, -1, -1}, {}};
+                    PatchCell p{g.cell(c[0], c[1], c[2]), corner, {}, {-1, -1, -1}, {}};
                     for (int d = 0; d < 3; ++d) {
                         p.h[d] = g.axis[d][c[d] + 1] - g.axis[d][c[d]];
                         p.sign[d] = (corner >> d & 1 ? 1.0 : -1.0) / p.h[d];
-                        // The face of this cell through a, normal to d.
-                        const bool top_neumann = d == 2 && a[2] == nz;
-                        if (top_neumann)
-                            continue; // traction-free top: zero normal stress row
-                        std::array<std::size_t, 4> key{static_cast<std::size_t>(d), 0, 0, 0};
+                        if (d == 2 && a[2] == nz)
+                            continue; // traction-free top
+                        std::array<std::size_t, 4> key{static_cast<std::size_t>(d), 0, 0, a[d]};
                         int q = 1;
                         for (int e = 0; e < 3; ++e)
                             if (e != d)
                                 key[static_cast<std::size_t>(q++)] = c[e];
-                        key[3] = a[d];
-                        auto [it, added] = faces.emplace(key, static_cast<int>(faces.size()));
-                        (void)added;
-                        p.face[d] = it->second;
+                        p.face[d] =
+                            faces.emplace(key, static_cast<int>(faces.size())).first->second;
                     }
                     pc.push_back(p);
                 }
                 const std::size_t nf = faces.size(), nu = 3 * nf;
                 if (nf == 0)
                     continue;
-                // Defect (compatibility) for patches without a Dirichlet face.
-                std::array<double, 3> defect{0, 0, 0};
+                Vec3 defect{0, 0, 0};
                 double patch_volume = 0;
                 for (const auto& p : pc) {
                     const double vol = p.h[0] * p.h[1] * p.h[2];
@@ -519,19 +784,12 @@ Rt0Stress equilibrate(const BoxGrid& g,
                 }
                 if (dirichlet)
                     defect = {0, 0, 0};
-                // M (diagonal), b, constraints B x = c.
                 std::vector<double> M(nu, 0), b(nu, 0);
-                // Weak symmetry is NOT imposed: for RT0 rows with zero normal trace on the
-                // patch boundary, int_patch sigma_rd = -int_patch x_d (div sigma)_r is fixed
-                // by the divergence constraints, so a patch-constant skew multiplier is
-                // either redundant or infeasible (measured 10:38: residual 0.04-0.16).
-                // Cellwise AFW multipliers need RT_[1]-class rows (contract, planned);
-                // until then ||as s^|| is reported separately and is not in I_E.
-                const std::size_t m_div = 3 * pc.size(), m = m_div + 3;
+                const std::size_t m = 3 * pc.size();
                 std::vector<double> B(m * nu, 0), cvec(m, 0);
                 for (std::size_t q = 0; q < pc.size(); ++q) {
                     const auto& p = pc[q];
-                    const double vol = p.h[0] * p.h[1] * p.h[2], E = young(p.id);
+                    const double vol = p.h[0] * p.h[1] * p.h[2], E = g.young(p.id);
                     for (int r = 0; r < 3; ++r) {
                         double target = -fm[p.id][p.corner][r] / vol - defect[r] / patch_volume;
                         for (int d = 0; d < 3; ++d)
@@ -548,19 +806,7 @@ Rt0Stress equilibrate(const BoxGrid& g,
                             B[(3 * q + static_cast<std::size_t>(r)) * nu + x] += p.sign[d];
                         }
                     }
-                    // Weak symmetry: int_patch (sigma_rd - sigma_dr) = 0.
-                    const int pairs[3][2] = {{0, 1}, {0, 2}, {1, 2}};
-                    for (int s = 0; s < 3 && kImposePatchSymmetry; ++s) {
-                        const int r = pairs[s][0], d = pairs[s][1];
-                        if (p.face[d] >= 0)
-                            B[(m_div + s) * nu + 3 * static_cast<std::size_t>(p.face[d]) + r] +=
-                                vol / 2;
-                        if (p.face[r] >= 0)
-                            B[(m_div + s) * nu + 3 * static_cast<std::size_t>(p.face[r]) + d] -=
-                                vol / 2;
-                    }
                 }
-                // Schur complement S = B M^-1 B^T, rhs = c - B M^-1 b.
                 std::vector<double> S(m * m, 0), rhs(cvec);
                 for (std::size_t i = 0; i < m; ++i) {
                     for (std::size_t x = 0; x < nu; ++x)
@@ -569,7 +815,6 @@ Rt0Stress equilibrate(const BoxGrid& g,
                         for (std::size_t x = 0; x < nu; ++x)
                             S[i * m + j] += B[i * nu + x] * B[j * nu + x] / M[x];
                 }
-                // Drop all-zero constraint rows (e.g. symmetry rows with no unknowns).
                 std::vector<std::size_t> keep;
                 for (std::size_t i = 0; i < m; ++i)
                     if (S[i * m + i] > 0)
@@ -588,24 +833,16 @@ Rt0Stress equilibrate(const BoxGrid& g,
                         s += B[keep[i] * nu + v] * lam[i];
                     x[v] = s / M[v];
                 }
-                // Constraint residuals (fail-closed diagnostics, reported).
-                double cn = 0, rn = 0, sn = 0, sref = 0;
+                double rn = 0, cn = 0;
                 for (std::size_t i = 0; i < m; ++i) {
                     double s = -cvec[i];
                     for (std::size_t v = 0; v < nu; ++v)
                         s += B[i * nu + v] * x[v];
-                    if (i < m_div) {
-                        rn = std::max(rn, std::abs(s));
-                        cn = std::max(cn, std::abs(cvec[i]));
-                    } else
-                        sn = std::max(sn, std::abs(s));
+                    rn = std::max(rn, std::abs(s));
+                    cn = std::max(cn, std::abs(cvec[i]));
                 }
-                for (std::size_t v = 0; v < nu; ++v)
-                    sref = std::max(sref, std::abs(x[v]) * patch_volume);
-                out.max_constraint_residual =
-                    std::max(out.max_constraint_residual, rn / std::max(cn, 1e-300));
-                out.max_symmetry_residual =
-                    std::max(out.max_symmetry_residual, sn / std::max(sref, 1e-300));
+                if (cn > 0)
+                    out.max_constraint_residual = std::max(out.max_constraint_residual, rn / cn);
                 for (const auto& p : pc)
                     for (int r = 0; r < 3; ++r)
                         for (int d = 0; d < 3; ++d)
@@ -616,276 +853,1005 @@ Rt0Stress equilibrate(const BoxGrid& g,
             }
     return out;
 }
-void run(std::uint64_t& peak) {
-    const double q_trac = exact_traction_norm();
-    std::cout << "exact traction_L2=" << q_trac << " exact warpage_pv(top nodes of each level)"
-              << std::endl;
-    for (std::size_t n : {2u, 4u, 8u, 16u, 32u}) {
-        std::array<std::vector<double>, 3> axis{uniform(n), uniform(n), uniform(n)};
-        auto arrays = boxes({axis[0], axis[1], axis[2]});
-        auto grid = take(fv::build_grid(arrays), "production grid");
-        fv::ThermalProblem hp;
-        hp.k.assign(grid.cv_volume.size(), {1, 1, 1});
-        hp.q_vol.assign(grid.cv_volume.size(), 0);
-        hp.T_ref = 0;
-        hp.preconditioner = "gamg";
-        hp.rtol = kThermalRtol;
-        hp.max_iter = kThermalMaxIterations;
-        for (std::size_t f = 0; f < grid.faces.size(); ++f)
-            if (grid.faces[f].hi < 0) {
-                fv::ThermalBc bc{};
-                bc.kind = fv::ThermalBc::Kind::Dirichlet;
-                bc.target = "layer:solid";
-                bc.face = f;
-                bc.T = 0;
-                hp.bcs.push_back(bc);
-            }
-        auto thermal = take(fv::solve_thermal(grid, arrays, hp, chipcae::Communicator::world()),
-                            "zero heat solve");
-        pf::Problem p;
-        p.preconditioner = "gamg";
-        p.heat_capacity.assign(grid.cv_volume.size(), 1);
-        p.reference_temperature = 0;
-        std::vector<std::array<pf::Point, 2>> box(grid.cv_volume.size());
-        for (std::size_t cv = 0; cv < grid.cv_volume.size(); ++cv) {
-            pf::Point lo{}, hi{};
-            for (std::size_t d = 0; d < 3; ++d) {
-                const auto& ax = axis[d];
-                const auto it = std::upper_bound(ax.begin(), ax.end(), grid.cv_centroid[cv][d]);
-                require(it != ax.begin() && it != ax.end(), "centroid inside axes");
-                lo[d] = *(it - 1);
-                hi[d] = *it;
-            }
-            box[cv] = {lo, hi};
-            pf::Cell c;
-            c.kind = pf::Kind::Prism1;
-            c.source_cv = cv;
-            const double young = .5 * (lo[2] + hi[2]) < kInterface ? kYoungLo : kYoungHi;
-            c.material = {young, kPoisson, 0};
-            c.footprint = {{lo[0], lo[1]}, {hi[0], lo[1]}, {hi[0], hi[1]}, {lo[0], hi[1]}};
-            c.z0 = lo[2];
-            c.z1 = hi[2];
-            c.eta = 1;
-            p.cells.push_back(c);
+Mat3 rt0_value(const Rt0Stress& s, std::size_t c, const Vec3& t) {
+    Mat3 out{};
+    for (int r = 0; r < 3; ++r)
+        for (int d = 0; d < 3; ++d)
+            out[r][d] = s.A[c][r][d][0] * (1 - t[d]) + s.A[c][r][d][1] * t[d];
+    return out;
+}
+double compliance_norm2(const Mat3& tau, double E) {
+    const double lam = E * kPoisson / ((1 + kPoisson) * (1 - 2 * kPoisson));
+    const double mu = E / (2 * (1 + kPoisson));
+    const double tr = tau[0][0] + tau[1][1] + tau[2][2];
+    double dd = 0;
+    for (int r = 0; r < 3; ++r)
+        for (int d = 0; d < 3; ++d)
+            dd += tau[r][d] * tau[r][d];
+    return (dd - lam / (2 * mu + 3 * lam) * tr * tr) / (2 * mu);
+}
+struct EnergyPieces {
+    double sym = 0, asym = 0, osc = 0, delta = 0, div_res = 0;
+    double eta() const { return sym + osc; }
+};
+// || C^-1/2 (sym s^ - (sigma_h - G)) ||, ||as s^||, osc(f), ||delta||, div residual.
+template <class SigmaH, class Extra, class Force>
+EnergyPieces energy_pieces(const Grid& g,
+                           const Rt0Stress& eq,
+                           const std::vector<std::array<Vec3, 8>>& fm,
+                           const std::vector<double>& zbreaks,
+                           SigmaH sigma_h,
+                           Extra extra,
+                           Force force) {
+    EnergyPieces e;
+    std::vector<double> sym2(1, 0), asym2(1, 0);
+    std::vector<Vec3> fmean(g.cells());
+    std::vector<double> fsq(g.cells(), 0);
+    for (std::size_t c = 0; c < g.cells(); ++c) {
+        const auto h = g.h(c);
+        const double vol = h[0] * h[1] * h[2];
+        for (int r = 0; r < 3; ++r) {
+            double s = 0;
+            for (int k = 0; k < 8; ++k)
+                s += fm[c][k][r];
+            fmean[c][r] = s / vol;
         }
-        p.essential = [](const pf::Point& x, std::size_t d) -> std::optional<double> {
-            // Clamped on x = 0, 1, y = 0, 1 and z = 0; the top z = 1 is free
-            // (the MMS has zero traction there), so warpage is a computed QoI.
-            if (x[0] == 0 || x[0] == 1 || x[1] == 0 || x[1] == 1 || x[2] == 0)
-                return exact(x).u[d];
-            return std::nullopt;
-        };
-        // The body force is evaluated on the side of the cell that owns the
-        // quadrature point; points never lie on z = 1/2 (interior Gauss rules).
-        p.body = [](const pf::Point& x) -> pf::Point { return exact(x).f; };
-        auto u = take(pf::solve(grid, thermal, p), "production mechanics");
-        require(u.displacement.size() < kDofBudget, "mechanics DOF budget");
-        const double residual = u.residual_norm / std::max(u.rhs_norm, 1e-300);
-        require(residual <= kResidualDoor, "R5 true relative residual");
-        // Q1 field on each box from its 8 vertex DOFs (the k=1 VEM space on a
-        // box contains Q1 and has the same 8 DOFs).
-        // Nodal Q1 field on the tensor grid.
-        BoxGrid bg{axis};
-        std::vector<std::array<double, 3>> U((n + 1) * (n + 1) * (n + 1));
-        std::vector<int> filled(U.size(), 0);
-        auto locate = [&](std::size_t d, double v) {
-            const auto it = std::lower_bound(axis[d].begin(), axis[d].end(), v);
-            require(it != axis[d].end() && *it == v, "k=1 node on the tensor axes");
-            return static_cast<std::size_t>(it - axis[d].begin());
-        };
-        for (std::size_t id = 0; id < u.nodes.size(); ++id) {
-            const auto& x = u.nodes[id];
-            const auto node = bg.node(locate(0, x[0]), locate(1, x[1]), locate(2, x[2]));
-            for (std::size_t d = 0; d < 3; ++d)
-                U[node][d] = u.displacement[3 * id + d];
-            filled[node] = 1;
+    }
+    double s2 = 0, a2 = 0;
+    integrate(g, zbreaks, [&](std::size_t c, const Vec3& t, double w) {
+        const auto sh = rt0_value(eq, c, t);
+        const auto x = at(g, c, t);
+        const auto ref = sigma_h(c, t);
+        const auto G = extra(c, x);
+        Mat3 d{};
+        for (int r = 0; r < 3; ++r)
+            for (int q = 0; q < 3; ++q)
+                d[r][q] = .5 * (sh[r][q] + sh[q][r]) + G[r][q] - ref[r][q];
+        const double E = g.young(c), mu = E / (2 * (1 + kPoisson));
+        s2 += w * compliance_norm2(d, E);
+        for (int r = 0; r < 3; ++r)
+            for (int q = r + 1; q < 3; ++q)
+                a2 += w * .5 * (sh[r][q] - sh[q][r]) * (sh[r][q] - sh[q][r]) / (2 * mu);
+        const auto f = force(c, x);
+        for (int r = 0; r < 3; ++r)
+            fsq[c] += w * (f[r] - fmean[c][r]) * (f[r] - fmean[c][r]);
+    });
+    double osc2 = 0, delta2 = 0, div_ref = 0;
+    for (std::size_t c = 0; c < g.cells(); ++c) {
+        const auto h = g.h(c);
+        const double vol = h[0] * h[1] * h[2], mu = g.young(c) / (2 * (1 + kPoisson));
+        const double diam2 = h[0] * h[0] + h[1] * h[1] + h[2] * h[2];
+        osc2 += diam2 / (kPi * kPi) * fsq[c] / (2 * mu);
+        for (int r = 0; r < 3; ++r) {
+            double div = 0;
+            for (int d = 0; d < 3; ++d)
+                div += (eq.A[c][r][d][1] - eq.A[c][r][d][0]) / h[d];
+            e.div_res = std::max(e.div_res, std::abs(div + fmean[c][r] + eq.delta[c][r]));
+            div_ref = std::max(div_ref, std::abs(fmean[c][r]) + std::abs(eq.delta[c][r]));
+            delta2 += eq.delta[c][r] * eq.delta[c][r] * vol;
         }
-        require(std::all_of(filled.begin(), filled.end(), [](int v) { return v == 1; }),
-                "every tensor vertex carries a k=1 DOF");
-        std::vector<double> cell_young(bg.n(0) * bg.n(1) * bg.n(2));
-        for (std::size_t k = 0; k < n; ++k)
-            for (std::size_t j = 0; j < n; ++j)
-                for (std::size_t i = 0; i < n; ++i)
-                    cell_young[bg.cell(i, j, k)] =
-                        .5 * (axis[2][k] + axis[2][k + 1]) < kInterface ? kYoungLo : kYoungHi;
-        const auto t_eq0 = std::chrono::steady_clock::now();
-        const auto eqs = equilibrate(
-            bg,
-            U,
-            [&](std::size_t id) { return cell_young[id]; },
-            [](const pf::Point& x, std::size_t) { return exact(x).f; });
-        const double eq_seconds =
-            std::chrono::duration<double>(std::chrono::steady_clock::now() - t_eq0).count();
-        // Estimator pieces: ||C^-1/2 (sym s^ - C eps_h)||, osc, ||as s^||, defect.
-        double eta_sym2 = 0, osc2 = 0, asym2 = 0, delta2 = 0, div_res = 0, div_ref = 0;
-        for (std::size_t k = 0; k < n; ++k)
-            for (std::size_t j = 0; j < n; ++j)
-                for (std::size_t i = 0; i < n; ++i) {
-                    const auto id = bg.cell(i, j, k);
-                    const std::array<std::size_t, 3> c{i, j, k};
-                    std::array<double, 3> lo{}, h{};
-                    for (std::size_t d = 0; d < 3; ++d) {
-                        lo[d] = axis[d][c[d]];
-                        h[d] = axis[d][c[d] + 1] - lo[d];
+    }
+    e.sym = std::sqrt(s2);
+    e.asym = std::sqrt(a2);
+    e.osc = std::sqrt(osc2);
+    e.delta = std::sqrt(delta2);
+    if (div_ref > 0)
+        e.div_res /= div_ref;
+    return e;
+}
+// Corner load moments int_K psi_corner f (Gauss 3, z split at breaks).
+template <class Force>
+std::vector<std::array<Vec3, 8>>
+corner_moments(const Grid& g, const std::vector<double>& zb, Force force) {
+    std::vector<std::array<Vec3, 8>> fm(g.cells());
+    integrate(g, zb, [&](std::size_t c, const Vec3& t, double w) {
+        const auto f = force(c, at(g, c, t));
+        for (int corner = 0; corner < 8; ++corner) {
+            double psi = 1;
+            for (int d = 0; d < 3; ++d)
+                psi *= corner >> d & 1 ? t[d] : 1 - t[d];
+            for (int r = 0; r < 3; ++r)
+                fm[c][corner][r] += w * psi * f[r];
+        }
+    });
+    return fm;
+}
+// ---------------------------------------------------------------------------
+// Discrete primal as seen by the estimators (k=1: Q1 field; k=2: accessor).
+struct Primal {
+    std::function<Mat3(std::size_t, const Vec3&)> stress; // sigma_h, pointwise
+    std::function<Vec3(std::size_t, const Vec3&)> value;  // u_h, pointwise
+    std::vector<Mat3> cell_stress;                        // VEM-consistent cell mean
+    std::vector<std::array<double, 3>> top;               // (x, y, u_z) warpage nodes
+    std::size_t dofs = 0, free_dofs = 0;
+    double residual = 0, energy_error = 0, energy_abs = 0;
+};
+std::size_t interface_layer(const Grid& g) {
+    const auto& z = g.axis[2];
+    const auto it = std::find(z.begin(), z.end(), kInterface);
+    require(it != z.end(), "material interface is a mesh plane");
+    return static_cast<std::size_t>(it - z.begin());
+}
+// Traction functionals on Gamma = {z = 1/2}, traction from the cell below.
+struct Traction {
+    const Grid* g;
+    std::size_t kg;
+    double J_h;
+    std::vector<std::array<Vec3, 9>> ghat; // per column, 3x3 Gauss in (x,y): t_h / J_h
+    template <class S>
+    double point(S stress) const { // L(v) = int_Gamma ghat . sigma(v) e_z
+        double s = 0;
+        for (std::size_t j = 0; j < g->n(1); ++j)
+            for (std::size_t i = 0; i < g->n(0); ++i) {
+                const auto c = g->cell(i, j, kg - 1);
+                const auto h = g->h(c);
+                for (int a = 0; a < 3; ++a)
+                    for (int b = 0; b < 3; ++b) {
+                        const auto sg = stress(c, Vec3{kG[a], kG[b], 1});
+                        const auto& gh = ghat[i + g->n(0) * j][3 * a + b];
+                        for (int r = 0; r < 3; ++r)
+                            s += kGW[a] * kGW[b] * h[0] * h[1] * gh[r] * sg[r][2];
                     }
-                    const double E = cell_young[id], vol = h[0] * h[1] * h[2];
-                    const double lam = E * kPoisson / ((1 + kPoisson) * (1 - 2 * kPoisson));
-                    const double mu = E / (2 * (1 + kPoisson));
-                    std::array<double, 3> fmean{0, 0, 0}, fsq{0, 0, 0};
+            }
+        return s;
+    }
+    // Calls fn(cell, t, w, ghat) on the slab (1/2 - eps, 1/2), weight includes 1/eps.
+    template <class Fn>
+    void slab(Fn fn) const {
+        const double z0 = kInterface - kRegularization;
+        for (std::size_t k = 0; k < kg; ++k) {
+            const double a0 = std::max(z0, g->axis[2][k]),
+                         a1 = std::min(kInterface, g->axis[2][k + 1]);
+            if (!(a1 > a0))
+                continue;
+            for (std::size_t j = 0; j < g->n(1); ++j)
+                for (std::size_t i = 0; i < g->n(0); ++i) {
+                    const auto c = g->cell(i, j, k);
+                    const auto h = g->h(c);
+                    const double t0 = (a0 - g->axis[2][k]) / h[2], t1 = (a1 - g->axis[2][k]) / h[2];
                     for (int a = 0; a < 3; ++a)
                         for (int b = 0; b < 3; ++b)
                             for (int e = 0; e < 3; ++e) {
-                                const std::array<double, 3> t{kG[a], kG[b], kG[e]};
-                                const pf::Point x{
-                                    lo[0] + t[0] * h[0], lo[1] + t[1] * h[1], lo[2] + t[2] * h[2]};
-                                const double w = kGW[a] * kGW[b] * kGW[e] * vol;
-                                std::array<std::array<double, 3>, 3> s{};
-                                for (int r = 0; r < 3; ++r)
-                                    for (int d = 0; d < 3; ++d) {
-                                        const auto& A = eqs.A[id][r][d];
-                                        s[r][d] = A[0] * (1 - t[d]) + A[1] * t[d];
-                                    }
-                                const auto sh = stress(q1_gradient(bg, U, c, t), E);
-                                std::array<std::array<double, 3>, 3> ds{};
-                                for (int r = 0; r < 3; ++r)
-                                    for (int d = 0; d < 3; ++d)
-                                        ds[r][d] = .5 * (s[r][d] + s[d][r]) - sh[r][d];
-                                // C^-1 tau : tau for isotropic C.
-                                const double tr = ds[0][0] + ds[1][1] + ds[2][2];
-                                double dd = 0;
-                                for (int r = 0; r < 3; ++r)
-                                    for (int d = 0; d < 3; ++d)
-                                        dd += ds[r][d] * ds[r][d];
-                                eta_sym2 +=
-                                    w * (dd - lam / (2 * mu + 3 * lam) * tr * tr) / (2 * mu);
-                                for (int r = 0; r < 3; ++r)
-                                    for (int d = r + 1; d < 3; ++d)
-                                        asym2 += w * .5 * (s[r][d] - s[d][r]) *
-                                                 (s[r][d] - s[d][r]) / (2 * mu);
-                                const auto f = exact(x).f;
-                                for (int r = 0; r < 3; ++r) {
-                                    fmean[r] += w * f[r] / vol;
-                                    fsq[r] += w * f[r] * f[r];
-                                }
+                                const Vec3 t{kG[a], kG[b], t0 + kG[e] * (t1 - t0)};
+                                fn(c,
+                                   t,
+                                   kGW[a] * kGW[b] * kGW[e] * h[0] * h[1] * (a1 - a0) /
+                                       kRegularization,
+                                   ghat[i + g->n(0) * j][3 * a + b]);
                             }
-                    double osc = 0;
-                    for (int r = 0; r < 3; ++r) {
-                        osc += std::max(0.0, fsq[r] - vol * fmean[r] * fmean[r]);
-                        double div = 0;
-                        for (int d = 0; d < 3; ++d)
-                            div += (eqs.A[id][r][d][1] - eqs.A[id][r][d][0]) / h[d];
-                        // div s^ + Pi0 f + delta = 0 up to the local solves.
-                        div_res = std::max(div_res, std::abs(div + fmean[r] + eqs.delta[id][r]));
-                        div_ref = std::max(div_ref, std::abs(fmean[r]));
-                        delta2 += eqs.delta[id][r] * eqs.delta[id][r] * vol;
-                    }
-                    const double diam = std::sqrt(h[0] * h[0] + h[1] * h[1] + h[2] * h[2]);
-                    osc2 += diam * diam / (kPi * kPi) * osc / (2 * mu);
                 }
-        double energy2 = 0, energy_exact2 = 0, trac2 = 0;
-        std::vector<std::array<double, 3>> top;
-        for (std::size_t c = 0; c < p.cells.size(); ++c) {
-            const auto [lo, hi] = box[c];
-            std::array<std::array<double, 3>, 8> nodal{};
-            int seen = 0;
-            for (auto id : u.cell_nodes[c]) {
-                const auto& x = u.nodes[id];
-                int corner = 0;
-                for (std::size_t d = 0; d < 3; ++d) {
-                    if (x[d] == hi[d])
-                        corner |= 1 << d;
-                    else
-                        require(x[d] == lo[d], "k=1 box node is a vertex");
-                }
-                for (std::size_t d = 0; d < 3; ++d)
-                    nodal[corner][d] = u.displacement[3 * id + d];
-                seen |= 1 << corner;
-                if (x[2] == 1)
-                    top.push_back({x[0], x[1], u.displacement[3 * id + 2]});
-            }
-            require(seen == 255, "k=1 box has its 8 vertices");
-            const double young = p.cells[c].material.young;
-            pf::Point h{};
-            for (std::size_t d = 0; d < 3; ++d)
-                h[d] = hi[d] - lo[d];
-            auto gradient = [&](const std::array<double, 3>& t) {
-                std::array<std::array<double, 3>, 3> g{};
-                for (int corner = 0; corner < 8; ++corner)
-                    for (int d = 0; d < 3; ++d) {
-                        double dphi = 1;
-                        for (int e = 0; e < 3; ++e) {
-                            const bool up = corner >> e & 1;
-                            dphi *= e == d ? (up ? 1 : -1) / h[e] : (up ? t[e] : 1 - t[e]);
-                        }
-                        for (int r = 0; r < 3; ++r)
-                            g[r][d] += nodal[corner][r] * dphi;
-                    }
-                return g;
-            };
+        }
+    }
+    template <class S>
+    double regularized(S stress) const {
+        double s = 0;
+        slab([&](std::size_t c, const Vec3& t, double w, const Vec3& gh) {
+            const auto sg = stress(c, t);
+            for (int r = 0; r < 3; ++r)
+                s += w * gh[r] * sg[r][2];
+        });
+        return s;
+    }
+    Mat3 load(std::size_t c, const Vec3& gh) const { // G = C sym(ghat (x) e_z)
+        Mat3 gm{};
+        for (int r = 0; r < 3; ++r)
+            gm[r][2] = gh[r];
+        return stress(gm, g->young(c));
+    }
+};
+Traction make_traction(const Grid& g, const Primal& u) {
+    Traction t{&g, interface_layer(g), 0, {}};
+    t.ghat.assign(g.n(0) * g.n(1), {});
+    double sum = 0;
+    for (std::size_t j = 0; j < g.n(1); ++j)
+        for (std::size_t i = 0; i < g.n(0); ++i) {
+            const auto c = g.cell(i, j, t.kg - 1);
+            const auto h = g.h(c);
             for (int a = 0; a < 3; ++a)
-                for (int b = 0; b < 3; ++b)
-                    for (int e = 0; e < 3; ++e) {
-                        const std::array<double, 3> t{kG[a], kG[b], kG[e]};
-                        const pf::Point x{
-                            lo[0] + t[0] * h[0], lo[1] + t[1] * h[1], lo[2] + t[2] * h[2]};
-                        const auto gh = gradient(t);
-                        const auto ex = exact(x);
-                        std::array<std::array<double, 3>, 3> de{};
-                        for (int r = 0; r < 3; ++r)
-                            for (int s = 0; s < 3; ++s)
-                                de[r][s] = ex.g[r][s] - gh[r][s];
-                        const auto sd = stress(de, young), se = stress(ex.g, young);
-                        const double w = kGW[a] * kGW[b] * kGW[e] * h[0] * h[1] * h[2];
-                        for (int r = 0; r < 3; ++r)
-                            for (int s = 0; s < 3; ++s) {
-                                energy2 += w * sd[r][s] * .5 * (de[r][s] + de[s][r]);
-                                energy_exact2 += w * se[r][s] * .5 * (ex.g[r][s] + ex.g[s][r]);
-                            }
+                for (int b = 0; b < 3; ++b) {
+                    const auto s = u.stress(c, Vec3{kG[a], kG[b], 1});
+                    for (int r = 0; r < 3; ++r) {
+                        t.ghat[i + g.n(0) * j][3 * a + b][r] = s[r][2];
+                        sum += kGW[a] * kGW[b] * h[0] * h[1] * s[r][2] * s[r][2];
                     }
-            // Interface traction from the cell below Gamma (one-sided, t = sigma e_z).
-            if (hi[2] == kInterface)
-                for (int a = 0; a < 3; ++a)
-                    for (int b = 0; b < 3; ++b) {
-                        const auto s = stress(gradient({kG[a], kG[b], 1}), young);
-                        const double w = kGW[a] * kGW[b] * h[0] * h[1];
-                        for (int r = 0; r < 3; ++r)
-                            trac2 += w * s[r][2] * s[r][2];
+                }
+        }
+    t.J_h = std::sqrt(sum);
+    require(t.J_h > 0, "nonzero discrete interface traction");
+    for (auto& col : t.ghat)
+        for (auto& v : col)
+            for (auto& x : v)
+                x /= t.J_h;
+    return t;
+}
+// Frozen warpage operator linearized at u_h: L(v) = sum_k c_k v_z(x_k, y_k, 1).
+struct Warpage {
+    const Grid* g;
+    std::vector<std::array<double, 3>> nodes; // (x, y, c_k)
+    double w_h;
+    struct Box {
+        Vec3 lo, hi;
+        double c;
+    };
+    std::vector<Box> boxes;
+    template <class V>
+    double point(V value) const {
+        double s = 0;
+        for (const auto& n : nodes) {
+            const Vec3 x{n[0], n[1], 1};
+            const std::size_t c = g->cell(g->locate(0, x[0]), g->locate(1, x[1]), g->n(2) - 1);
+            const auto lo = g->lo(c), h = g->h(c);
+            s += n[2] * value(c, Vec3{(x[0] - lo[0]) / h[0], (x[1] - lo[1]) / h[1], 1})[2];
+        }
+        return s;
+    }
+    // fn(cell, t, w * c_k / |B_k|) over all boxes and their cell overlaps.
+    template <class Fn>
+    void each(Fn fn) const {
+        for (const auto& b : boxes) {
+            const double vol = (b.hi[0] - b.lo[0]) * (b.hi[1] - b.lo[1]) * (b.hi[2] - b.lo[2]);
+            std::array<std::size_t, 3> c0{}, c1{};
+            for (std::size_t d = 0; d < 3; ++d) {
+                c0[d] = g->locate(d, b.lo[d]);
+                c1[d] = g->locate(d, b.hi[d] - 1e-15);
+            }
+            for (std::size_t k = c0[2]; k <= c1[2]; ++k)
+                for (std::size_t j = c0[1]; j <= c1[1]; ++j)
+                    for (std::size_t i = c0[0]; i <= c1[0]; ++i) {
+                        const auto c = g->cell(i, j, k);
+                        const auto lo = g->lo(c), h = g->h(c);
+                        Vec3 t0{}, t1{};
+                        double ov = 1;
+                        for (std::size_t d = 0; d < 3; ++d) {
+                            const double a0 = std::max(b.lo[d], lo[d]),
+                                         a1 = std::min(b.hi[d], lo[d] + h[d]);
+                            t0[d] = (a0 - lo[d]) / h[d];
+                            t1[d] = (a1 - lo[d]) / h[d];
+                            ov *= std::max(0.0, a1 - a0);
+                        }
+                        if (!(ov > 0))
+                            continue;
+                        for (int a = 0; a < 3; ++a)
+                            for (int bb = 0; bb < 3; ++bb)
+                                for (int e = 0; e < 3; ++e) {
+                                    const Vec3 t{t0[0] + kG[a] * (t1[0] - t0[0]),
+                                                 t0[1] + kG[bb] * (t1[1] - t0[1]),
+                                                 t0[2] + kG[e] * (t1[2] - t0[2])};
+                                    fn(c, t, kGW[a] * kGW[bb] * kGW[e] * ov * b.c / vol);
+                                }
                     }
         }
-        std::sort(top.begin(), top.end());
-        top.erase(std::unique(top.begin(), top.end()), top.end());
-        const double w_h = warpage(top);
-        const double w_ex = exact_warpage(static_cast<int>(n));
-        const double w_ref = exact_warpage(512);
+    }
+    template <class V>
+    double regularized(V value) const {
+        double s = 0;
+        each([&](std::size_t c, const Vec3& t, double w) { s += w * value(c, t)[2]; });
+        return s;
+    }
+    // Pointwise density of the regularized dual load (z component).
+    double density(const Vec3& x) const {
+        double s = 0;
+        for (const auto& b : boxes)
+            if (x[0] >= b.lo[0] && x[0] <= b.hi[0] && x[1] >= b.lo[1] && x[1] <= b.hi[1] &&
+                x[2] >= b.lo[2])
+                s += b.c / ((b.hi[0] - b.lo[0]) * (b.hi[1] - b.lo[1]) * (b.hi[2] - b.lo[2]));
+        return s;
+    }
+};
+Warpage make_warpage(const Grid& g, const Primal& u) {
+    Warpage w{&g, {}, 0, {}};
+    const auto& top = u.top;
+    double a[3][3]{}, r[3]{};
+    for (const auto& s : top) {
+        const double v[3]{1, s[0], s[1]};
+        for (int i = 0; i < 3; ++i) {
+            r[i] += v[i] * s[2];
+            for (int j = 0; j < 3; ++j)
+                a[i][j] += v[i] * v[j];
+        }
+    }
+    // Inverse of the 3x3 normal matrix.
+    const double det = a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1]) -
+                       a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0]) +
+                       a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]);
+    require(std::abs(det) > 0, "warpage plane is determined");
+    double inv[3][3];
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) {
+            const int i1 = (j + 1) % 3, i2 = (j + 2) % 3, j1 = (i + 1) % 3, j2 = (i + 2) % 3;
+            inv[i][j] = (a[i1][j1] * a[i2][j2] - a[i1][j2] * a[i2][j1]) / det;
+        }
+    double c[3]{};
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j)
+            c[i] += inv[i][j] * r[j];
+    std::size_t imax = 0, imin = 0;
+    std::vector<double> res(top.size());
+    for (std::size_t k = 0; k < top.size(); ++k) {
+        res[k] = top[k][2] - (c[0] + c[1] * top[k][0] + c[2] * top[k][1]);
+        if (res[k] > res[imax])
+            imax = k;
+        if (res[k] < res[imin])
+            imin = k;
+    }
+    w.w_h = res[imax] - res[imin];
+    const double dphi[3]{0, top[imax][0] - top[imin][0], top[imax][1] - top[imin][1]};
+    double y[3]{};
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j)
+            y[i] += inv[i][j] * dphi[j];
+    for (std::size_t k = 0; k < top.size(); ++k) {
+        double ck = (k == imax) - (k == imin);
+        ck -= y[0] + y[1] * top[k][0] + y[2] * top[k][1];
+        w.nodes.push_back({top[k][0], top[k][1], ck});
+        Warpage::Box b{{std::max(0.0, top[k][0] - kRegularization),
+                        std::max(0.0, top[k][1] - kRegularization),
+                        1 - kRegularization},
+                       {std::min(1.0, top[k][0] + kRegularization),
+                        std::min(1.0, top[k][1] + kRegularization),
+                        1},
+                       ck};
+        w.boxes.push_back(b);
+    }
+    return w;
+}
+// ---------------------------------------------------------------------------
+struct QoiReport {
+    double J_h, J_true, error, dwr, eq, I_dwr, I_eq, eta_dual, R, pair_gap, rem_enriched,
+        rem_discrete;
+    EnergyPieces dual;
+    int cg_dual_q2, cg_dual_q1;
+};
+struct LevelReport {
+    EnergyPieces primal;
+    QoiReport traction, warpage;
+    std::vector<double> zeta; // relative cell indicators for marking
+    int cg_primal_q2;
+    double seconds;
+};
+LevelReport estimate(const Grid& g,
+                     const Primal& u,
+                     double J_traction_exact,
+                     double warpage_exact_nodes,
+                     int enriched) {
+    const auto t0 = std::chrono::steady_clock::now();
+    LevelReport L{};
+    auto force = [&](std::size_t, const Vec3& x) { return exact(x).f; };
+    const std::vector<double> zb{kInterface - kRegularization, kInterface, 1 - kRegularization};
+    // (a) primal equilibration.
+    const auto fm = corner_moments(g, zb, force);
+    const auto eqp = equilibrate(g, u.cell_stress, fm);
+    L.primal = energy_pieces(
+        g, eqp, fm, zb, u.stress, [](std::size_t, const Vec3&) { return Mat3{}; }, force);
+    // Enriched Q2 primal (Dirichlet data interpolated at Q2 nodes).
+    // Enriched duals and primal: one degree above the primal (k=1: Q2, k=2: Q3).
+    const Space q2(g, enriched), q1(g, 1);
+    const Elastic A2(q2), A1(q1);
+    std::vector<double> b(3 * q2.nodes(), 0), lift(3 * q2.nodes(), 0), Kl;
+    integrate(g, {}, [&](std::size_t c, const Vec3& t, double w) {
+        add_load(q2, b, c, t, w, exact(at(g, c, t)).f, Mat3{});
+    });
+    for (std::size_t nd = 0; nd < q2.nodes(); ++nd)
+        if (A2.fixed[3 * nd]) {
+            const auto ex = exact(q2.point(nd)).u;
+            for (int r = 0; r < 3; ++r)
+                lift[3 * nd + r] = ex[r];
+        }
+    A2.apply(lift, Kl, false);
+    for (std::size_t i = 0; i < b.size(); ++i)
+        b[i] = A2.fixed[i] ? lift[i] : b[i] - Kl[i];
+    std::vector<double> U2;
+    L.cg_primal_q2 = cg(A2, b, U2).iterations;
+    auto u2_stress = [&](std::size_t c, const Vec3& t) {
+        return stress(evaluate(q2, U2, c, t).g, g.young(c));
+    };
+    auto u2_value = [&](std::size_t c, const Vec3& t) { return evaluate(q2, U2, c, t).u; };
+    const auto tr = make_traction(g, u);
+    const auto wp = make_warpage(g, u);
+    std::vector<double> zeta_t(g.cells(), 0), zeta_w(g.cells(), 0);
+    // Generic per-QoI DWR + equilibrated-dual product.
+    auto run_qoi = [&](QoiReport& Q,
+                       std::vector<double>& zeta,
+                       auto add_dual_load,
+                       auto extra_G,
+                       auto dual_force,
+                       double rem_enriched,
+                       double rem_discrete) {
+        std::vector<double> bz(3 * q2.nodes(), 0), b1(3 * q1.nodes(), 0), Z2, Z1;
+        add_dual_load(q2, bz);
+        add_dual_load(q1, b1);
+        for (std::size_t i = 0; i < bz.size(); ++i)
+            if (A2.fixed[i])
+                bz[i] = 0;
+        for (std::size_t i = 0; i < b1.size(); ++i)
+            if (A1.fixed[i])
+                b1[i] = 0;
+        Q.cg_dual_q2 = cg(A2, bz, Z2).iterations;
+        Q.cg_dual_q1 = cg(A1, b1, Z1).iterations;
+        // R(u_h)(z~) with cell contributions.
+        double R = 0;
+        integrate(g, {}, [&](std::size_t c, const Vec3& t, double w) {
+            const auto x = at(g, c, t);
+            const auto ez = evaluate(q2, Z2, c, t);
+            const auto f = exact(x).f;
+            const auto sh = u.stress(c, t);
+            double v = 0;
+            for (int r = 0; r < 3; ++r) {
+                v += f[r] * ez.u[r];
+                for (int d = 0; d < 3; ++d)
+                    v -= sh[r][d] * ez.g[r][d];
+            }
+            R += w * v;
+            zeta[c] += w * v;
+        });
+        for (auto& v : zeta)
+            v = std::abs(v);
+        Q.R = R;
+        Q.rem_enriched = rem_enriched;
+        Q.rem_discrete = rem_discrete;
+        Q.dwr = std::abs(R + rem_enriched - rem_discrete);
+        // Pairing identity check: int (s^ - sigma_h):grad z~ + (f + div s^) . z~ = R.
+        double P = 0;
+        integrate(g, {}, [&](std::size_t c, const Vec3& t, double w) {
+            const auto x = at(g, c, t);
+            const auto ez = evaluate(q2, Z2, c, t);
+            const auto s = rt0_value(eqp, c, t);
+            const auto sh = u.stress(c, t);
+            const auto f = exact(x).f;
+            const auto h = g.h(c);
+            for (int r = 0; r < 3; ++r) {
+                double div = 0;
+                for (int d = 0; d < 3; ++d) {
+                    div += (eqp.A[c][r][d][1] - eqp.A[c][r][d][0]) / h[d];
+                    P += w * (s[r][d] - sh[r][d]) * ez.g[r][d];
+                }
+                P += w * (f[r] + div) * ez.u[r];
+            }
+        });
+        Q.pair_gap = std::abs(P - R) / std::max(std::abs(R), 1e-300);
+        // Dual energy estimator: equilibrate the Q1 dual, pair with Q2 z~.
+        std::vector<Mat3> shz(g.cells());
+        integrate(g, zb, [&](std::size_t c, const Vec3& t, double w) {
+            const auto h = g.h(c);
+            const double vol = h[0] * h[1] * h[2];
+            const auto G = extra_G(c, at(g, c, t));
+            for (int r = 0; r < 3; ++r)
+                for (int d = 0; d < 3; ++d)
+                    shz[c][r][d] -= w * G[r][d] / vol;
+        });
+        for (std::size_t c = 0; c < g.cells(); ++c) {
+            const auto s1 = stress(evaluate(q1, Z1, c, {.5, .5, .5}).g, g.young(c));
+            for (int r = 0; r < 3; ++r)
+                for (int d = 0; d < 3; ++d)
+                    shz[c][r][d] += s1[r][d];
+        }
+        const auto fmz = corner_moments(g, zb, dual_force);
+        const auto eqz = equilibrate(g, shz, fmz);
+        Q.dual = energy_pieces(
+            g,
+            eqz,
+            fmz,
+            zb,
+            [&](std::size_t c, const Vec3& t) {
+                return stress(evaluate(q2, Z2, c, t).g, g.young(c));
+            },
+            extra_G,
+            dual_force);
+        Q.eta_dual = Q.dual.eta();
+        Q.eq = Q.dwr + L.primal.eta() * Q.eta_dual;
+    };
+    // Traction: J ~ ||t||, linearized L(v) = int ghat . sigma(v) e_z, regularized K.
+    QoiReport& T = L.traction;
+    T.J_h = tr.J_h;
+    T.J_true = J_traction_exact;
+    T.error = std::abs(J_traction_exact - tr.J_h);
+    run_qoi(
+        T,
+        zeta_t,
+        [&](const Space& s, std::vector<double>& bb) {
+            tr.slab([&](std::size_t c, const Vec3& t, double w, const Vec3& gh) {
+                add_load(s, bb, c, t, w, Vec3{}, tr.load(c, gh));
+            });
+        },
+        [&](std::size_t c, const Vec3& x) {
+            if (x[2] < kInterface - kRegularization || x[2] > kInterface)
+                return Mat3{};
+            const auto lo = g.lo(c), h = g.h(c);
+            // ghat at (x, y): nearest 3x3 Gauss sample of the column (piecewise).
+            int a = 0, bq = 0;
+            double best = 1e300, best2 = 1e300;
+            for (int q = 0; q < 3; ++q) {
+                const double dx = std::abs((x[0] - lo[0]) / h[0] - kG[q]);
+                const double dy = std::abs((x[1] - lo[1]) / h[1] - kG[q]);
+                if (dx < best) {
+                    best = dx;
+                    a = q;
+                }
+                if (dy < best2) {
+                    best2 = dy;
+                    bq = q;
+                }
+            }
+            const auto cc = g.ijk(c);
+            auto G = tr.load(c, tr.ghat[cc[0] + g.n(0) * cc[1]][3 * a + bq]);
+            for (auto& row : G)
+                for (auto& v : row)
+                    v /= kRegularization;
+            return G;
+        },
+        [](std::size_t, const Vec3&) { return Vec3{}; },
+        tr.point(u2_stress) - tr.regularized(u2_stress),
+        tr.point(u.stress) - tr.regularized(u.stress));
+    T.I_dwr = T.dwr / T.error;
+    T.I_eq = T.eq / T.error;
+    // Warpage: frozen nodal operator, regularized by one-sided boxes.
+    QoiReport& W = L.warpage;
+    W.J_h = wp.w_h;
+    W.J_true = warpage_exact_nodes;
+    W.error = std::abs(warpage_exact_nodes - wp.w_h);
+    run_qoi(
+        W,
+        zeta_w,
+        [&](const Space& s, std::vector<double>& bb) {
+            wp.each([&](std::size_t c, const Vec3& t, double w) {
+                add_load(s, bb, c, t, w, Vec3{0, 0, 1}, Mat3{});
+            });
+        },
+        [](std::size_t, const Vec3&) { return Mat3{}; },
+        [&](std::size_t, const Vec3& x) { return Vec3{0, 0, wp.density(x)}; },
+        wp.point(u2_value) - wp.regularized(u2_value),
+        wp.point(u.value) - wp.regularized(u.value));
+    W.I_dwr = W.dwr / W.error;
+    W.I_eq = W.eq / W.error;
+    L.zeta.resize(g.cells());
+    const double st = std::max(T.J_h, 1e-300), sw = std::max(std::abs(W.J_h), 1e-300);
+    for (std::size_t c = 0; c < g.cells(); ++c)
+        L.zeta[c] = zeta_t[c] / st + zeta_w[c] / sw;
+    L.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    return L;
+}
+// ---------------------------------------------------------------------------
+std::size_t mem_available_mib() {
+    std::ifstream in("/proc/meminfo");
+    std::string key;
+    std::size_t value = 0;
+    std::string unit;
+    while (in >> key >> value >> unit)
+        if (key == "MemAvailable:")
+            return value / 1024;
+    return 0;
+}
+pf::Result
+production(const Grid& g, pf::Kind kind, std::vector<std::array<Vec3, 2>>& box, pf::Problem& p) {
+    auto arrays = boxes({g.axis[0], g.axis[1], g.axis[2]});
+    auto grid = take(fv::build_grid(arrays), "production grid");
+    fv::ThermalProblem hp;
+    hp.k.assign(grid.cv_volume.size(), {1, 1, 1});
+    hp.q_vol.assign(grid.cv_volume.size(), 0);
+    hp.T_ref = 0;
+    hp.preconditioner = "gamg";
+    hp.rtol = kThermalRtol;
+    hp.max_iter = kThermalMaxIterations;
+    for (std::size_t f = 0; f < grid.faces.size(); ++f)
+        if (grid.faces[f].hi < 0) {
+            fv::ThermalBc bc{};
+            bc.kind = fv::ThermalBc::Kind::Dirichlet;
+            bc.target = "layer:solid";
+            bc.face = f;
+            bc.T = 0;
+            hp.bcs.push_back(bc);
+        }
+    auto thermal = take(fv::solve_thermal(grid, arrays, hp, chipcae::Communicator::world()),
+                        "zero heat solve");
+    p = pf::Problem{};
+    p.preconditioner = "gamg";
+    p.heat_capacity.assign(grid.cv_volume.size(), 1);
+    p.reference_temperature = 0;
+    box.assign(grid.cv_volume.size(), {});
+    for (std::size_t cv = 0; cv < grid.cv_volume.size(); ++cv) {
+        Vec3 lo{}, hi{};
+        for (std::size_t d = 0; d < 3; ++d) {
+            const auto& ax = g.axis[d];
+            const auto it = std::upper_bound(ax.begin(), ax.end(), grid.cv_centroid[cv][d]);
+            require(it != ax.begin() && it != ax.end(), "centroid inside axes");
+            lo[d] = *(it - 1);
+            hi[d] = *it;
+        }
+        box[cv] = {lo, hi};
+        pf::Cell c;
+        c.kind = kind;
+        c.source_cv = cv;
+        c.material = {.5 * (lo[2] + hi[2]) < kInterface ? kYoungLo : kYoungHi, kPoisson, 0};
+        c.footprint = {{lo[0], lo[1]}, {hi[0], lo[1]}, {hi[0], hi[1]}, {lo[0], hi[1]}};
+        c.z0 = lo[2];
+        c.z1 = hi[2];
+        c.eta = 1;
+        p.cells.push_back(c);
+    }
+    p.essential = [](const pf::Point& x, std::size_t d) -> std::optional<double> {
+        if (clamped(x))
+            return exact(x).u[d];
+        return std::nullopt;
+    };
+    p.body = [](const pf::Point& x) -> pf::Point { return exact(x).f; };
+    auto u = take(pf::solve(grid, thermal, p), "production mechanics");
+    require(u.displacement.size() < kDofBudget, "mechanics DOF budget");
+    require(u.residual_norm / std::max(u.rhs_norm, 1e-300) <= kResidualDoor,
+            "R5 true relative residual");
+    return u;
+}
+// k=1: the VEM space on a box contains Q1 with the same 8 vertex DOFs.
+Primal primal_k1(const Grid& g, const pf::Result& u) {
+    auto field = std::make_shared<std::vector<double>>();
+    auto space = std::make_shared<Space>(g, 1);
+    field->assign(3 * space->nodes(), 0);
+    std::vector<char> seen(space->nodes(), 0);
+    for (std::size_t id = 0; id < u.nodes.size(); ++id) {
+        const auto& x = u.nodes[id];
+        std::array<std::size_t, 3> I{};
+        for (std::size_t d = 0; d < 3; ++d) {
+            const auto it = std::lower_bound(g.axis[d].begin(), g.axis[d].end(), x[d]);
+            require(it != g.axis[d].end() && *it == x[d], "k=1 node on the tensor axes");
+            I[d] = static_cast<std::size_t>(it - g.axis[d].begin());
+        }
+        const auto nd = space->node(I[0], I[1], I[2]);
+        for (std::size_t d = 0; d < 3; ++d)
+            (*field)[3 * nd + d] = u.displacement[3 * id + d];
+        seen[nd] = 1;
+    }
+    require(std::all_of(seen.begin(), seen.end(), [](char v) { return v == 1; }),
+            "every tensor vertex carries a k=1 DOF");
+    Primal p;
+    p.stress = [&g, field, space](std::size_t c, const Vec3& t) {
+        return stress(evaluate(*space, *field, c, t).g, g.young(c));
+    };
+    p.value = [field, space](std::size_t c, const Vec3& t) {
+        return evaluate(*space, *field, c, t).u;
+    };
+    p.cell_stress.resize(g.cells());
+    for (std::size_t c = 0; c < g.cells(); ++c)
+        p.cell_stress[c] = p.stress(c, {.5, .5, .5});
+    for (std::size_t nd = 0; nd < space->nodes(); ++nd) {
+        const auto x = space->point(nd);
+        if (x[2] == 1)
+            p.top.push_back({x[0], x[1], (*field)[3 * nd + 2]});
+    }
+    p.dofs = u.displacement.size();
+    p.free_dofs = u.free_dofs;
+    p.residual = u.residual_norm / std::max(u.rhs_norm, 1e-300);
+    double e2 = 0, x2 = 0;
+    integrate(g, {}, [&](std::size_t c, const Vec3& t, double w) {
+        const auto ex = exact(at(g, c, t));
+        const auto gh = evaluate(*space, *field, c, t).g;
+        Mat3 de{};
+        for (int r = 0; r < 3; ++r)
+            for (int s = 0; s < 3; ++s)
+                de[r][s] = ex.g[r][s] - gh[r][s];
+        const auto sd = stress(de, g.young(c)), se = stress(ex.g, g.young(c));
+        for (int r = 0; r < 3; ++r)
+            for (int s = 0; s < 3; ++s) {
+                e2 += w * sd[r][s] * .5 * (de[r][s] + de[s][r]);
+                x2 += w * se[r][s] * .5 * (ex.g[r][s] + ex.g[s][r]);
+            }
+    });
+    p.energy_error = std::sqrt(e2 / x2);
+    p.energy_abs = std::sqrt(e2);
+    return p;
+}
+// k=2: stresses from the M3-internal Pi^nabla accessor (projected P1
+// gradient per cell); pointwise displacement from the Q2 field with the same
+// DOFs (20 point values, 6 face means, 1 recovered cell mean; Simpson
+// moment identities), used only inside the regularized warpage functional.
+Primal primal_k2(const Grid& g,
+                 const pf::Problem& prob,
+                 const pf::Result& u,
+                 const std::vector<std::array<Vec3, 2>>& box) {
+    auto proj = std::make_shared<std::vector<pf::internal::K2ProjectedGradient>>(
+        take(pf::internal::k2_projected_gradients(prob, u), "k=2 projected gradients"));
+    auto field = std::make_shared<std::vector<double>>();
+    auto space = std::make_shared<Space>(g, 2);
+    field->assign(3 * space->nodes(), 0);
+    // Production cell index -> tensor cell index.
+    auto cmap = std::make_shared<std::vector<std::size_t>>(g.cells());
+    std::vector<char> seen(g.cells(), 0);
+    for (std::size_t cv = 0; cv < prob.cells.size(); ++cv) {
+        const auto& lo = box[cv][0];
+        const auto id = g.cell(
+            g.locate(0, lo[0] + 1e-14), g.locate(1, lo[1] + 1e-14), g.locate(2, lo[2] + 1e-14));
+        (*cmap)[id] = cv;
+        seen[id] = 1;
+        const auto h = g.h(id);
+        const auto glo = g.lo(id);
+        std::array<std::array<std::array<Vec3, 3>, 3>, 3> q{};
+        std::array<std::array<std::array<char, 3>, 3>, 3> have{};
+        std::vector<std::pair<std::array<int, 3>, Vec3>> means;
+        const auto& nodes = u.cell_nodes[cv];
+        for (std::size_t j = 0; j < nodes.size(); ++j) {
+            const auto& x = u.nodes[nodes[j]];
+            std::array<int, 3> l{};
+            for (std::size_t d = 0; d < 3; ++d) {
+                const double s = (x[d] - glo[d]) / h[d];
+                l[d] = s < .25 ? 0 : (s > .75 ? 2 : 1);
+                require(std::abs(s - .5 * l[d]) < 1e-9, "k=2 node at a Q2 lattice position");
+            }
+            Vec3 v{u.displacement[3 * nodes[j]],
+                   u.displacement[3 * nodes[j] + 1],
+                   u.displacement[3 * nodes[j] + 2]};
+            if (j < 20) {
+                q[l[0]][l[1]][l[2]] = v;
+                have[l[0]][l[1]][l[2]] = 1;
+            } else
+                means.push_back({l, v});
+        }
+        require(means.size() == 6, "k=2 box has six face-mean DOFs");
+        for (const auto& [l, v] : means) { // face centre from the Simpson face rule
+            int fd = -1;
+            for (int d = 0; d < 3; ++d)
+                if (l[d] != 1)
+                    fd = d;
+            require(fd >= 0, "face-mean location on a face");
+            Vec3 s{};
+            for (int a = 0; a < 3; ++a)
+                for (int b = 0; b < 3; ++b) {
+                    if (a == 1 && b == 1)
+                        continue;
+                    std::array<int, 3> m{};
+                    int k = 0;
+                    for (int d = 0; d < 3; ++d)
+                        m[d] = d == fd ? l[d] : (k++ == 0 ? a : b);
+                    const double w = (a == 1 || b == 1) ? 4 : 1;
+                    require(have[m[0]][m[1]][m[2]], "face ring point DOFs present");
+                    for (int r = 0; r < 3; ++r)
+                        s[r] += w * q[m[0]][m[1]][m[2]][r];
+                }
+            for (int r = 0; r < 3; ++r)
+                q[l[0]][l[1]][l[2]][r] = (36 * v[r] - s[r]) / 16;
+            have[l[0]][l[1]][l[2]] = 1;
+        }
+        const auto mean = (*proj)[cv].mean; // Simpson cell rule for the centre
+        Vec3 s{};
+        for (int a = 0; a < 3; ++a)
+            for (int b = 0; b < 3; ++b)
+                for (int e = 0; e < 3; ++e) {
+                    if (a == 1 && b == 1 && e == 1)
+                        continue;
+                    const double w = (a == 1 ? 4 : 1) * (b == 1 ? 4 : 1) * (e == 1 ? 4 : 1);
+                    for (int r = 0; r < 3; ++r)
+                        s[r] += w * q[a][b][e][r];
+                }
+        for (int r = 0; r < 3; ++r)
+            q[1][1][1][r] = (216 * mean[r] - s[r]) / 64;
+        const auto c = g.ijk(id);
+        for (int a = 0; a < 3; ++a)
+            for (int b = 0; b < 3; ++b)
+                for (int e = 0; e < 3; ++e) {
+                    const auto nd = space->node(2 * c[0] + a, 2 * c[1] + b, 2 * c[2] + e);
+                    for (int r = 0; r < 3; ++r)
+                        (*field)[3 * nd + r] = q[a][b][e][r];
+                }
+    }
+    require(std::all_of(seen.begin(), seen.end(), [](char v) { return v == 1; }),
+            "every tensor cell is a production k=2 cell");
+    Primal p;
+    auto grad = [&g, proj, cmap](std::size_t c, const Vec3& t) {
+        const auto& pg = (*proj)[(*cmap)[c]];
+        const auto x = at(g, c, t);
+        const std::array<double, 4> mono{1,
+                                         (x[0] - pg.center[0]) / pg.scale,
+                                         (x[1] - pg.center[1]) / pg.scale,
+                                         (x[2] - pg.center[2]) / pg.scale};
+        Mat3 gr{};
+        for (int r = 0; r < 3; ++r)
+            for (int a = 0; a < 3; ++a)
+                for (int m = 0; m < 4; ++m)
+                    gr[r][a] += pg.grad[r][a][m] * mono[m];
+        return gr;
+    };
+    p.stress = [&g, grad](std::size_t c, const Vec3& t) { return stress(grad(c, t), g.young(c)); };
+    p.value = [field, space](std::size_t c, const Vec3& t) {
+        return evaluate(*space, *field, c, t).u;
+    };
+    p.cell_stress.resize(g.cells());
+    for (std::size_t c = 0; c < g.cells(); ++c)
+        p.cell_stress[c] = p.stress(c, {.5, .5, .5}); // P1: centre value = cell mean
+    std::set<std::pair<double, double>> topset;
+    for (std::size_t cv = 0; cv < prob.cells.size(); ++cv)
+        for (std::size_t j = 0; j < 20; ++j) {
+            const auto id = u.cell_nodes[cv][j];
+            if (u.nodes[id][2] == 1 && topset.insert({u.nodes[id][0], u.nodes[id][1]}).second)
+                p.top.push_back({u.nodes[id][0], u.nodes[id][1], u.displacement[3 * id + 2]});
+        }
+    p.dofs = u.displacement.size();
+    p.free_dofs = u.free_dofs;
+    p.residual = u.residual_norm / std::max(u.rhs_norm, 1e-300);
+    double e2 = 0, x2 = 0;
+    integrate(g, {}, [&](std::size_t c, const Vec3& t, double w) {
+        const auto ex = exact(at(g, c, t));
+        const auto gh = grad(c, t);
+        Mat3 de{};
+        for (int r = 0; r < 3; ++r)
+            for (int s2 = 0; s2 < 3; ++s2)
+                de[r][s2] = ex.g[r][s2] - gh[r][s2];
+        const auto sd = stress(de, g.young(c)), se = stress(ex.g, g.young(c));
+        for (int r = 0; r < 3; ++r)
+            for (int s2 = 0; s2 < 3; ++s2) {
+                e2 += w * sd[r][s2] * .5 * (de[r][s2] + de[s2][r]);
+                x2 += w * se[r][s2] * .5 * (ex.g[r][s2] + ex.g[s2][r]);
+            }
+    });
+    p.energy_error = std::sqrt(e2 / x2);
+    p.energy_abs = std::sqrt(e2);
+    return p;
+}
+double warpage_exact_at(const std::vector<std::array<double, 3>>& top) {
+    std::vector<std::array<double, 3>> s;
+    for (const auto& t : top)
+        s.push_back({t[0], t[1], exact({t[0], t[1], 1}).u[2]});
+    return warpage(s);
+}
+struct Door {
+    std::vector<double> history;
+    std::vector<std::size_t> counts;
+    ad::EffectivityEvidence evidence{ad::ReferenceOrigin::Manufactured, {}};
+    double tol;
+    std::string name;
+    bool step(const QoiReport& q,
+              std::size_t count,
+              double scale,
+              std::string& reason,
+              double& gci_value,
+              double& rho_eq,
+              double& rho_dwr) {
+        history.push_back(q.J_h);
+        counts.push_back(count);
+        evidence.levels.push_back({q.error, q.eq, q.dwr});
+        const ad::EffectivityPolicy policy{
+            kEqLower, kEqUpper, kDwrLower, kDwrUpper, kTrendRoundoff};
+        const ad::GciPolicy gp{kEffectiveOrder, kOrderNeighborhood, kRootTolerance, kMaximumOrder};
+        rho_eq = q.eq / scale;
+        rho_dwr = q.dwr / scale;
+        gci_value = 0;
+        const auto eff = ad::verify_effectivity(evidence, policy);
+        if (!eff) {
+            reason = name + ": " + eff.error;
+            return false;
+        }
+        const auto gg = ad::gci(history, counts, scale, gp);
+        if (!gg) {
+            reason = name + ": " + gg.error;
+            return false;
+        }
+        gci_value = gg.value->value;
+        if (!(rho_eq <= tol && rho_dwr <= tol && gci_value <= tol)) {
+            reason = name + ": door failed";
+            return false;
+        }
+        reason = name + ": passed";
+        return true;
+    }
+};
+
+std::string qoi_text(const char* n, const QoiReport& r, double scale) {
+    std::ostringstream o;
+    o << std::setprecision(4) << " " << n << "{J_h=" << r.J_h << " J_true=" << r.J_true
+      << " rel_err=" << r.error / scale << " rho_eq=" << r.eq / scale
+      << " rho_dwr=" << r.dwr / scale << " I_dwr=" << r.I_dwr << " I_eq=" << r.I_eq << " R=" << r.R
+      << " rem_enr=" << r.rem_enriched << " rem_disc=" << r.rem_discrete
+      << " pair_gap=" << r.pair_gap << " eta_dual=" << r.eta_dual << " dual_asym=" << r.dual.asym
+      << " dual_delta=" << r.dual.delta << " dual_div_res=" << r.dual.div_res
+      << " cg2=" << r.cg_dual_q2 << " cg1=" << r.cg_dual_q1 << "}";
+    return o.str();
+}
+// Bisect the marked slabs of a tensor grid (conforming; no hanging faces).
+Grid refine(const Grid& g, const std::vector<double>& zeta) {
+    std::array<std::vector<double>, 3> slab;
+    std::vector<std::pair<double, std::pair<std::size_t, std::size_t>>> all;
+    for (std::size_t d = 0; d < 3; ++d) {
+        slab[d].assign(g.n(d), 0);
+        for (std::size_t c = 0; c < g.cells(); ++c)
+            slab[d][g.ijk(c)[d]] += zeta[c] * zeta[c];
+        for (std::size_t i = 0; i < g.n(d); ++i)
+            all.push_back({slab[d][i], {d, i}});
+    }
+    std::vector<double> sq;
+    for (const auto& a : all)
+        sq.push_back(a.first);
+    const auto marked = ad::doerfler(sq, kMarkingTheta);
+    require(bool(marked) && !marked.value->empty(), "Doerfler marking over the x/y/z union");
+    Grid out = g;
+    std::array<std::vector<double>, 3> add;
+    for (auto m : *marked.value) {
+        const auto [d, i] = all[m].second;
+        add[d].push_back(.5 * (g.axis[d][i] + g.axis[d][i + 1]));
+    }
+    for (std::size_t d = 0; d < 3; ++d) {
+        out.axis[d].insert(out.axis[d].end(), add[d].begin(), add[d].end());
+        std::sort(out.axis[d].begin(), out.axis[d].end());
+    }
+    return out;
+}
+void run(bool adaptive, int max_uniform, int order) {
+    const double J_traction = exact_traction_norm();
+    std::cout << std::setprecision(8) << "exact traction_L2=" << J_traction
+              << " sigma_char=0 (alpha=0) w_char=0; Q_scale = max(|Q_h|, 0)" << std::endl;
+    Grid g{{uniform(adaptive ? kSeed : 2),
+            uniform(adaptive ? kSeed : 2),
+            uniform(adaptive ? kSeed : 2)}};
+    Door dt{{}, {}, {ad::ReferenceOrigin::Manufactured, {}}, kTractionTol, "traction"};
+    Door dw{{}, {}, {ad::ReferenceOrigin::Manufactured, {}}, kWarpageTol, "warpage"};
+    bool stopped = false;
+    std::uint64_t peak = 0;
+    for (std::size_t level = 0; level < kMaxLevels; ++level) {
+        if (!adaptive && g.n(0) > static_cast<std::size_t>(max_uniform))
+            break;
+        const double est_dofs = 3.0 * ((order + 1) * g.n(0) + 1) * ((order + 1) * g.n(1) + 1) *
+                                ((order + 1) * g.n(2) + 1);
+        const double est_mib = est_dofs * kRssPerDofKiB / 1024 * 1.5;
+        const auto avail = mem_available_mib();
+        if (est_mib > static_cast<double>(avail) - 4096) {
+            std::cout << "SKIP level=" << level << " estimated_MiB=" << est_mib
+                      << " MemAvailable_MiB=" << avail << " (memory guard)" << std::endl;
+            break;
+        }
+        const auto t0 = std::chrono::steady_clock::now();
+        std::vector<std::array<Vec3, 2>> box;
+        pf::Problem prob;
+        const auto res = production(g, order == 2 ? pf::Kind::Prism2 : pf::Kind::Prism1, box, prob);
+        const auto u = order == 2 ? primal_k2(g, prob, res, box) : primal_k1(g, res);
+        const auto L = estimate(g, u, J_traction, warpage_exact_at(u.top), order + 1);
         const auto rss = ad::process_peak_rss_mib();
         require(bool(rss), "peak RSS measured");
         peak = std::max(peak, *rss.value);
-        std::cout << std::setprecision(6) << "LEVEL n=" << n << " dofs=" << u.displacement.size()
-                  << " free=" << u.free_dofs << " residual=" << residual
-                  << " rel_energy_error=" << std::sqrt(energy2 / energy_exact2)
-                  << " traction_h=" << std::sqrt(trac2)
-                  << " rel_traction_error=" << std::abs(std::sqrt(trac2) - q_trac) / q_trac
-                  << " warpage_h=" << w_h << " warpage_exact_same_nodes=" << w_ex
-                  << " warpage_exact_continuous=" << w_ref
-                  << " rel_warp_err_nodes=" << std::abs(w_h - w_ex) / std::abs(w_ref)
-                  << " rel_warp_err_cont=" << std::abs(w_h - w_ref) / std::abs(w_ref)
-                  << " eta_sym=" << std::sqrt(eta_sym2) << " osc=" << std::sqrt(osc2)
-                  << " asym=" << std::sqrt(asym2) << " delta_L2=" << std::sqrt(delta2)
-                  << " I_E=" << (std::sqrt(eta_sym2) + std::sqrt(osc2)) / std::sqrt(energy2)
-                  << " div_res_rel=" << div_res / div_ref
-                  << " patch_constraint_res=" << eqs.max_constraint_residual
-                  << " patch_sym_res=" << eqs.max_symmetry_residual << " eq_s=" << eq_seconds
-                  << " eta_eq=NOT_IMPLEMENTED eta_dwr=NOT_IMPLEMENTED stop=0 rss_MiB=" << *rss.value
-                  << std::endl;
+        const double st = std::max(L.traction.J_h, 0.0), sw = std::abs(L.warpage.J_h);
+        std::string rt, rw;
+        double gt = 0, gw = 0, et = 0, ed = 0, ew = 0, edw = 0;
+        const bool pt = dt.step(L.traction, u.free_dofs, st, rt, gt, et, ed);
+        const bool pw = dw.step(L.warpage, u.free_dofs, sw, rw, gw, ew, edw);
+        const double seconds =
+            std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        std::cout << std::setprecision(5) << (adaptive ? "ADAPT" : "UNIFORM") << " k=" << order
+                  << " level=" << level << " nx=" << g.n(0) << " ny=" << g.n(1) << " nz=" << g.n(2)
+                  << " cells=" << g.cells() << " dofs=" << u.dofs << " free=" << u.free_dofs
+                  << " residual=" << u.residual << " rel_energy_err=" << u.energy_error
+                  << " I_E=" << L.primal.eta() / u.energy_abs << " eta_sym=" << L.primal.sym
+                  << " osc=" << L.primal.osc << " asym=" << L.primal.asym
+                  << " delta=" << L.primal.delta << " div_res=" << L.primal.div_res
+                  << qoi_text("traction", L.traction, st) << " gci_t=" << gt
+                  << qoi_text("warpage", L.warpage, sw) << " gci_w=" << gw
+                  << " warp_err_vs_continuous=" << std::abs(L.warpage.J_h - exact_warpage(512)) / sw
+                  << " cg_primal_q2=" << L.cg_primal_q2 << " est_s=" << L.seconds
+                  << " level_s=" << seconds << " rss_MiB=" << *rss.value << " stop=" << (pt && pw)
+                  << " reason=[" << rt << "; " << rw << "]" << std::endl;
+        if (pt && pw) {
+            require(L.traction.error / st <= kTractionTol && L.warpage.error / sw <= kWarpageTol,
+                    "stopped QoIs meet tol_rel truly");
+            stopped = true;
+            break;
+        }
+        g = adaptive ? refine(g, L.zeta)
+                     : Grid{{uniform(2 * g.n(0)), uniform(2 * g.n(1)), uniform(2 * g.n(2))}};
     }
-    // Fail closed: no equilibrated-stress or DWR evidence exists in this slice.
-    require(false, "mechanics stop door: equilibrated stress and DWR estimators not implemented");
+    std::cout << "peak_rss_MiB=" << peak << std::endl;
+    require(stopped, "mechanics stop door must pass within the level cap");
 }
 } // namespace
 int main(int argc, char** argv) {
     PetscSession petsc(argc, argv);
     Suite suite;
-    std::uint64_t peak = 0;
-    suite.run("3-D mechanics MMS k=1 with material interface (first slice)", [&] { run(peak); });
+    const char* mode = std::getenv("CHIPCAE_MECH3D_MODE");
+    const char* ord = std::getenv("CHIPCAE_MECH3D_ORDER");
+    const int only = ord ? std::atoi(ord) : 0;
+    for (int order : {1, 2}) {
+        if (only && only != order)
+            continue;
+        const std::string k = " k=" + std::to_string(order);
+        if (mode && std::string(mode) == "uniform") {
+            const char* nmax = std::getenv("CHIPCAE_MECH3D_NMAX");
+            suite.run("3-D mechanics MMS uniform diagnostic sequence" + k,
+                      [&] { run(false, nmax ? std::atoi(nmax) : 16, order); });
+        } else
+            suite.run("3-D mechanics MMS adaptive x/y/z traction+warpage stop" + k,
+                      [&] { run(true, 0, order); });
+    }
     return suite.finish();
 }
