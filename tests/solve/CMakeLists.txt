@@ -456,6 +456,8 @@ if(_solve_backend)
         --baseline-output ${CMAKE_CURRENT_BINARY_DIR}/region-union-fvm-baselines/baselines.json)
     set_tests_properties(solve_region_piece_union_fvm_baselines PROPERTIES
         TIMEOUT 900 LABELS "cut;numerical;parts" SKIP_RETURN_CODE 77)
+    set_tests_properties(solve_region_piece_union_fvm_baselines PROPERTIES RESOURCE_LOCK chipcae_highmem)
+    set_property(TEST solve_region_piece_union_fvm_baselines APPEND PROPERTY LABELS highmem)
 endif()
 
 # Persist the independent main reference in both CTest environments.

@@ -133,6 +133,11 @@ fv::ThermalProblem thermal_problem(const RunInputs& inputs,
                         name = region->material;
                 }
             }
+            if (name.empty()) {
+                name = record.layer;
+                if (!record.region.empty())
+                    name += "/" + record.region;
+            }
             throw InputError(ErrorCode::MATERIAL_MAPPING_MISSING,
                              "material mapping missing: " + name);
         }

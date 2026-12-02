@@ -47,6 +47,25 @@ int main() {
             }
         }
     }
+    // Missing IDs with unnamed stack materials must identify the referenced record.
+    inputs.stack.layers[0].material.clear();
+    inputs.stack.layers[0].regions[0].material.clear();
+    arrays.attr_table.materials.clear();
+    for (const bool region_record : {false, true}) {
+        arrays.attr_table.entries[0].region = region_record ? "island" : "";
+        const std::string context = region_record ? "lid/island" : "lid";
+        try {
+            thermal_problem(inputs, arrays, grid, {0});
+            std::cerr << "missing unnamed material was accepted\n";
+            return 1;
+        } catch (const InputError& error) {
+            if (error.code != ErrorCode::MATERIAL_MAPPING_MISSING ||
+                std::string(error.what()) != "material mapping missing: " + context) {
+                std::cerr << error.code << ": " << error.what() << '\n';
+                return 1;
+            }
+        }
+    }
     // An unused void/unknown material must never be queried.
     inputs.materials["region_material"].k = 2;
     arrays.attr_table.materials = {{"", 8}, {"region_material", 7}, {"unused", 9}};
