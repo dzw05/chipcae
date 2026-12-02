@@ -411,7 +411,7 @@ bool detail::validate_mapped_targets_openings(const EcadModel& model,
         const auto* opening = enabled_opening(&context, layer.name);
         if (opening && !valid_material_id(opening->fill_material)) {
             if (error)
-                *error = "layer '" + layer.name + "' metal '" + opening->fill_material +
+                *error = "layer '" + layer.name + "' fill material '" + opening->fill_material +
                          "': " + std::string(id_rule);
             return false;
         }

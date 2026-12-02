@@ -38,8 +38,9 @@ bool to_stack_impl(const EcadModel& model,
     for (const auto& layer : model.layers)
         if (const auto* opening = detail::enabled_opening(context, layer.name);
             opening && (layer.material.empty() || opening->fill_material.empty()))
-            return fail("MATERIAL_MAPPING_MISSING: copper layer requires base and metal: " +
-                        layer.name);
+            return fail(
+                "MATERIAL_MAPPING_MISSING: solder mask layer requires base and fill material: " +
+                layer.name);
     if (!(context ? detail::validate_mapped_targets_openings(model, *context, error)
                   : validate_mapped_targets(model, error)))
         return false;
