@@ -993,7 +993,8 @@ Vec3 equil_div(const Rt0Stress& s, std::size_t c, const Vec3& h, const Vec3& t) 
     return div;
 }
 // k=2 vertex-patch RT_[1] rows (Q1 traces of each stress-row on the
-// vertex-incident faces), patch-local (architect 11:39).
+// vertex-incident faces), patch-local, PU (not averaged) write-back
+// (architect 11:39 / 13:03).
 Rt0Stress equilibrate_rt1(const Grid& g,
                           const std::function<Mat3(std::size_t, const Vec3&)>& sh,
                           const std::vector<std::array<Vec3, 8>>& fm) {
@@ -1004,7 +1005,6 @@ Rt0Stress equilibrate_rt1(const Grid& g,
     out.A.assign(g.cells(), {});
     out.face_q1.assign(g.cells(), {});
     out.delta.assign(g.cells(), {0, 0, 0});
-    auto weight = out.face_q1;
     struct PatchCell {
         std::size_t id;
         int corner;
@@ -1099,6 +1099,7 @@ Rt0Stress equilibrate_rt1(const Grid& g,
                                 tn[static_cast<std::size_t>(tang_u(d))] = static_cast<double>(pu);
                                 tn[static_cast<std::size_t>(tang_v(d))] = static_cast<double>(pv);
                                 const auto sm = sh(p.id, tn);
+                                // Local interpolant of σ_h on all four Q1 nodes.
                                 M[x] += vol / (12 * E);
                                 b[x] += vol * sm[r][d] / (12 * E);
                             }
@@ -1158,23 +1159,22 @@ Rt0Stress equilibrate_rt1(const Grid& g,
                                                       4 * static_cast<std::size_t>(r) +
                                                       static_cast<std::size_t>(i)];
                                     const int side = p.corner >> d & 1;
-                                    out.face_q1[p.id][r][d][side][i] += xv;
-                                    weight[p.id][r][d][side][i] += 1;
+                                    const int bu = p.corner >> tang_u(d) & 1;
+                                    const int bv = p.corner >> tang_v(d) & 1;
+                                    // PU write-back: only this vertex's Q1 node
+                                    // is committed (one writer per node).
+                                    if (i == (bu + 2 * bv))
+                                        out.face_q1[p.id][r][d][side][i] += xv;
                                 }
             }
     for (std::size_t c = 0; c < g.cells(); ++c)
         for (int r = 0; r < 3; ++r)
             for (int d = 0; d < 3; ++d)
                 for (int side = 0; side < 2; ++side) {
-                    double sum = 0, wsum = 0;
-                    for (int i = 0; i < 4; ++i) {
-                        const double w = weight[c][r][d][side][i];
-                        if (w > 0)
-                            out.face_q1[c][r][d][side][i] /= w;
+                    double sum = 0;
+                    for (int i = 0; i < 4; ++i)
                         sum += out.face_q1[c][r][d][side][i];
-                        wsum += 1;
-                    }
-                    out.A[c][r][d][side] = sum / wsum;
+                    out.A[c][r][d][side] = sum / 4;
                 }
     out.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     return out;
@@ -1558,6 +1558,9 @@ struct QoiReport {
     // point-minus-regularized remainder, and the cell-sum cancellation ratio.
     double K_err_true, LK_err_true, I_reg, cancel;
     double R_interp; // k=2: R(u_h)(I_h z~), subtracted from R
+    // If set (warpage: |K_err_true|), the I_dwr band uses this true error
+    // rather than the nodal product-QoI error.
+    double effectivity_error = 0;
     EnergyPieces dual;
     int cg_dual_q2, cg_dual_q1;
 };
@@ -1886,8 +1889,12 @@ LevelReport estimate(const Grid& g,
     W.K_err_true = wp.regularized(exact_value) - wp.regularized(u.value);
     W.LK_err_true = wp.point(exact_value) - wp.regularized(exact_value) - W.rem_discrete;
     W.I_reg = std::abs(W.R) / std::max(std::abs(W.K_err_true), 1e-300);
-    W.I_dwr = W.dwr / W.error;
-    W.I_eq = W.eq / W.error;
+    // Effectivity compares DWR to the same regularized functional K
+    // (ruling 11:07). Nodal peak-to-valley error stays in W.error and is
+    // reported separately; the product QoI is unchanged.
+    W.I_dwr = W.dwr / std::max(std::abs(W.K_err_true), 1e-300);
+    W.I_eq = W.eq / std::max(std::abs(W.K_err_true), 1e-300);
+    W.effectivity_error = std::abs(W.K_err_true);
     L.zeta.resize(g.cells());
     const double st = std::max(T.J_h, 1e-300), sw = std::max(std::abs(W.J_h), 1e-300);
     for (std::size_t c = 0; c < g.cells(); ++c)
@@ -2197,14 +2204,10 @@ struct Door {
         // Band checks use the finest three levels (Zhiwei 11:38); in-band I_dwr
         // oscillation around 1 passes the approach-to-one check (architect 12:24).
         // Grid-count strict monotonicity stays on the full history.
-        evidence.levels.push_back({q.error, q.eq, q.dwr, energy_true_error, energy_eta});
-        const ad::EffectivityPolicy policy{kEqLower,
-                                          kEqUpper,
-                                          kDwrLower,
-                                          kDwrUpper,
-                                          kTrendRoundoff,
-                                          std::nullopt,
-                                          std::nullopt};
+        const double true_err = q.effectivity_error > 0 ? q.effectivity_error : q.error;
+        evidence.levels.push_back({true_err, q.eq, q.dwr, energy_true_error, energy_eta});
+        const ad::EffectivityPolicy policy{
+            kEqLower, kEqUpper, kDwrLower, kDwrUpper, kTrendRoundoff, std::nullopt, std::nullopt};
         const ad::GciPolicy gp{kEffectiveOrder, kOrderNeighborhood, kRootTolerance, kMaximumOrder};
         rho_eq = q.eq / scale;
         rho_dwr = q.dwr / scale;
@@ -2233,7 +2236,8 @@ std::string qoi_text(const char* n, const QoiReport& r, double scale) {
     std::ostringstream o;
     o << std::setprecision(4) << " " << n << "{J_h=" << r.J_h << " J_true=" << r.J_true
       << " rel_err=" << r.error / scale << " rho_eq=" << r.eq / scale
-      << " rho_dwr=" << r.dwr / scale << " I_dwr=" << r.I_dwr << " I_eq=" << r.I_eq << " R=" << r.R
+      << " rho_dwr=" << r.dwr / scale << " I_dwr=" << r.I_dwr
+      << " I_dwr_nodal=" << r.dwr / std::max(r.error, 1e-300) << " I_eq=" << r.I_eq << " R=" << r.R
       << " rem_enr=" << r.rem_enriched << " rem_disc=" << r.rem_discrete
       << " pair_gap=" << r.pair_gap << " eta_dual=" << r.eta_dual << " dual_asym=" << r.dual.asym
       << " dual_delta=" << r.dual.delta << " dual_div_res=" << r.dual.div_res

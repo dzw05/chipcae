@@ -29,8 +29,9 @@ struct GciResult {
 // Counts are control volumes (heat) / free DOFs (mechanics), h=N^(-1/3).
 // Counts must strictly increase over the FULL history. QoI monotonicity,
 // observed order and GCI use only the finest three levels (Zhiwei 2026-12-02
-// 11:10); an oscillating window returns the Stern et al. (2001) uncertainty
-// U/|Q| instead (Zhiwei 2026-12-02 11:38).
+// 11:10); an oscillating, plateaued, or irregular (non-positive / undefined
+// p_obs) window returns the Stern et al. (2001) uncertainty U/|Q| instead
+// (Zhiwei 2026-12-02 11:38; architect 13:03, not a new gate).
 inline constexpr std::size_t kStopWindowLevels = 3;
 // Unequal-ratio order solves (hc^p-hm^p)/(hm^p-hf^p)=delta_c/delta_f.
 Result<GciResult> gci(std::span<const double> values,
