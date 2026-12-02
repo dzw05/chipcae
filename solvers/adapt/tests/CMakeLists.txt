@@ -30,3 +30,9 @@ chipcae_set_warnings(chipcae_test_adapt_cutcell_mesh)
 add_test(NAME adapt_cutcell_mesh COMMAND chipcae_test_adapt_cutcell_mesh)
 set_tests_properties(adapt_cutcell_mesh PROPERTIES
     LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)
+
+add_executable(chipcae_test_adapt_cutcell_patch test_cutcell_patch.cpp)
+target_link_libraries(chipcae_test_adapt_cutcell_patch PRIVATE chipcae::adapt)
+chipcae_set_warnings(chipcae_test_adapt_cutcell_patch)
+add_test(NAME adapt_cutcell_patch COMMAND chipcae_test_adapt_cutcell_patch)
+set_tests_properties(adapt_cutcell_patch PROPERTIES LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)
