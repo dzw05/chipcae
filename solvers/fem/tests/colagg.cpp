@@ -10,6 +10,7 @@
 #include <functional>
 #include <iomanip>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <memory>
@@ -2115,6 +2116,8 @@ void report_row(std::ostream& report, const Measurement& m) {
             report << "metric_anomaly: RSS factor delta below analytic storage minus page slack "
                       "(informational).\n";
     }
+    report.flush();
+    require(report.good(), "write report.md");
 }
 
 void check_report_rows(const std::filesystem::path& path, std::size_t expected) {
@@ -2146,6 +2149,23 @@ void test_failed_measurement_reporting() {
                 json.str().find("\"coarse_factor_nnz\":") != std::string::npos &&
                 report.str().find("FAIL") != std::string::npos,
             "failed reference case emits JSON metrics and a failed report row");
+
+    // A later fixture may be killed before stream destruction. The completed
+    // row must already be readable from disk when report_row returns.
+    const auto path = std::filesystem::temp_directory_path() /
+                      ("colagg-report-" + std::to_string(getpid()) + ".md");
+    std::string persisted;
+    {
+        std::ofstream output(path);
+        require(output.good(), "create isolated report persistence file");
+        report_row(output, measured);
+        std::ifstream input(path);
+        persisted.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+    }
+    require(std::filesystem::remove(path), "remove isolated report persistence file");
+    require(persisted.find("FAIL") != std::string::npos &&
+                persisted.find("Case failure:") != std::string::npos,
+            "completed failed report row is persisted before the output stream closes");
 }
 
 void test_nonapplicable_factor_reporting() {
