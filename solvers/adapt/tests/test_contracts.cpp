@@ -134,8 +134,9 @@ void stop_contracts() {
     input.history[1].qoi[0] = 0.0;
     require(!check_stop(input).converged, "oscillating Q cannot converge");
     {
-        // Finest-three window (Zhiwei 2026-12-02 11:10): an oscillation before
-        // the window is ignored; one inside it still fails.
+        // Finest-three window (Zhiwei 2026-12-02 11:10 / 11:38): an oscillation
+        // before the window is ignored; one inside it is judged by Stern
+        // U/|Q|. Grid-count strict monotonicity stays on the full history.
         auto early = passing_input();
         LevelRecord coarse = early.history.front();
         coarse.qoi.fill(0.5);
@@ -179,9 +180,19 @@ void stop_contracts() {
     input = passing_input();
     input.effectivity[1].origin = ReferenceOrigin::Unspecified;
     require(!check_stop(input).converged, "unverified effectivity fails");
-    input = passing_input();
-    input.effectivity[0].levels = {{0.04, 0.04, 0.06, 0.2, 0.3}, {0.01, 0.01, 0.015, 0.1, 0.125}};
-    require(!check_stop(input).converged, "constant DWR effectivity away from one is not a trend");
+    {
+        // Architect 2026-12-02 12:24 (implementation of Zhiwei 11:38): if every
+        // I_dwr in the finest-three window is inside the declared DWR band,
+        // in-band oscillation around 1 passes the trend check. Leaving the
+        // band still fails.
+        auto osc = passing_input();
+        osc.effectivity[0].levels = {{0.04, 0.04, 0.03868, 0.2, 0.3},
+                                     {0.01, 0.01, 0.009978, 0.1, 0.125},
+                                     {0.008, 0.008, 0.008096, 0.05, 0.064}};
+        require(check_stop(osc).converged, "in-band I_dwr oscillation around 1 passes");
+        osc.effectivity[0].levels.back().dwr_eta = 0.0168; // I_dwr = 2.1
+        require(!check_stop(osc).converged, "I_dwr leaving the declared band fails");
+    }
     input = passing_input();
     input.effectivity_policy.dwr_upper.reset();
     require(!check_stop(input).converged, "missing effectivity band fails");

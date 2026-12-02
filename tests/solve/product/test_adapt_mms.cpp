@@ -206,7 +206,7 @@ void run(pf::Kind kind, double quadratic, bool require_convergence) {
     ad::StopInput stop;
     stop.characteristic = {2, 1, 1, 1, 0, kYoung, 1};
     stop.tol_rel = {kHeatDoor, kWarpageDoor, kTractionDoor};
-    stop.effectivity_policy = {kEqLower, kEqUpper, kDwrLower, kDwrUpper, kTrendRoundoff};
+    stop.effectivity_policy = {kEqLower, kEqUpper, kDwrLower, kDwrUpper, kTrendRoundoff, std::nullopt, std::nullopt};
     stop.gci_policy.fill({kEffectiveOrder, kOrderNeighborhood, kRootTolerance, kMaximumOrder});
     for (auto& e : stop.effectivity)
         e.origin = ad::ReferenceOrigin::Manufactured;
