@@ -346,3 +346,10 @@ target_include_directories(chipcae_test_adapt_cutcell_vem2_conditioning PRIVATE 
 chipcae_set_warnings(chipcae_test_adapt_cutcell_vem2_conditioning)
 add_test(NAME adapt_cutcell_vem2_conditioning COMMAND chipcae_test_adapt_cutcell_vem2_conditioning)
 set_tests_properties(adapt_cutcell_vem2_conditioning PROPERTIES LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)
+
+add_executable(chipcae_test_adapt_cutcell_matrix_free test_cutcell_matrix_free.cpp)
+target_link_libraries(chipcae_test_adapt_cutcell_matrix_free PRIVATE chipcae::adapt)
+target_include_directories(chipcae_test_adapt_cutcell_matrix_free PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+chipcae_set_warnings(chipcae_test_adapt_cutcell_matrix_free)
+add_test(NAME adapt_cutcell_matrix_free COMMAND chipcae_test_adapt_cutcell_matrix_free)
+set_tests_properties(adapt_cutcell_matrix_free PROPERTIES LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)
