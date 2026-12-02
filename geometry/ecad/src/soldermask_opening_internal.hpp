@@ -5,7 +5,15 @@
 #include <map>
 #include <set>
 
+namespace Clipper2Lib {
+template <typename T>
+struct Point;
+}
+
 namespace chipcae::geometry::ecad::detail {
+std::vector<Polygon>
+polygons_from_paths(const std::vector<std::vector<Clipper2Lib::Point<std::int64_t>>>& paths);
+
 // Import-local geometry uses the fine sidecar grid. The public model retains its DBU.
 struct SoldermaskOpeningLayer {
     std::vector<Polygon> openings;
@@ -16,7 +24,13 @@ struct SoldermaskOpeningLayer {
 struct SoldermaskOpeningContext {
     double dbu_m = 1e-7;
     std::map<std::string, SoldermaskOpeningLayer> layers;
+    // Element + line cannot distinguish diagnostics for references sharing a line.
+    std::set<std::uint64_t> preserved_spr_lines;
 };
+inline std::filesystem::path opening_polyset_path(const std::filesystem::path& polyset) {
+    return polyset.parent_path() /
+           (polyset.stem().string() + ".openings" + polyset.extension().string());
+}
 inline const SoldermaskOpeningLayer* enabled_opening(const SoldermaskOpeningContext* context,
                                                      const std::string& name) {
     if (!context)

@@ -106,11 +106,16 @@ clip::Paths64 profile(double dbu) {
     require(std::abs(edge * dbu - .010) <= 1e-12, "profile edge must lie on dbu grid");
     return {{{zero, zero}, {edge, zero}, {edge, edge}, {zero, edge}}};
 }
-mesh::Polyset polyset(const fs::path& dir) {
-    auto ps = mesh::read_polyset(dir / "board.polyset");
+mesh::Polyset polyset(const fs::path& dir, const fs::path& filename = "board.polyset") {
+    auto ps = mesh::read_polyset(dir / filename);
     require(bool(ps), ps ? "" : "read_polyset: " + ps.error().reason);
     require(std::isfinite(ps.value().dbu_m) && ps.value().dbu_m > 0, "invalid polyset dbu");
     return std::move(ps.value());
+}
+mesh::Polyset opening_polyset(const fs::path& dir) {
+    const auto document = json(dir / "stack.json");
+    const auto& polygons = named(document.at("layers"), "F.Mask").at("copper").at("polygons");
+    return polyset(dir, polygons.at("file").as<std::string>());
 }
 void successful(const fs::path& dir) {
     const auto exit = bytes(dir / "exit.txt");
@@ -161,7 +166,7 @@ void geometry(const fs::path& products, const J& test, double& maximum_error) {
     const auto name = test.at("name").as<std::string>();
     const auto dir = products / name;
     successful(dir);
-    const auto ps = polyset(dir);
+    const auto ps = opening_polyset(dir);
     require(std::abs(ps.dbu_m - 1e-7) <= 1e-19, "modeled openings require the fine sidecar DBU");
     const auto opening = paths(named(ps, "F.Mask#opening"));
     require(!opening.empty(), "empty opening polygons");
@@ -216,18 +221,21 @@ void contract(const fs::path& products) {
             "opening copper must have exactly metal, role, polygons and omit orientation");
     require(copper.at("role").as<std::string>() == "opening", "opening role");
     require(copper.at("metal").as<std::string>() == "air_opening_reg", "fill material");
-    require(copper.at("polygons").at("file").as<std::string>() == "board.polyset" &&
+    require(copper.at("polygons").at("file").as<std::string>() == "board.openings.polyset" &&
                 copper.at("polygons").at("layer").as<std::string>() == "F.Mask#opening",
             "opening polygons must use a local sidecar filename and #opening layer");
     const auto ps = polyset(dir);
-    const std::vector<std::string> expected{
-        "F.Mask", "F.Mask#opening", "F.Cu", "Core", "B.Cu", "B.Mask"};
+    require(std::abs(ps.dbu_m - 1e-6) <= 1e-18, "original polyset DBU changed");
+    const std::vector<std::string> expected{"F.Mask", "F.Cu", "Core", "B.Cu", "B.Mask"};
     std::vector<std::string> actual;
     for (const auto& layer : ps.layers)
         actual.push_back(layer.name);
-    require(actual == expected, "opening polyset item must immediately follow original empty mask");
+    require(actual == expected, "original polyset layer order changed");
     require(paths(named(ps, "F.Mask")).empty(), "public mask polyset item must remain empty");
-    require(!paths(named(ps, "F.Mask#opening")).empty(), "opening polyset item must be nonempty");
+    const auto fine = opening_polyset(dir);
+    require(fine.layers.size() == 1 && fine.layers.front().name == "F.Mask#opening",
+            "fine sidecar must contain only opening layers");
+    require(!paths(named(fine, "F.Mask#opening")).empty(), "opening polyset item must be nonempty");
 
     auto loaded = mesh::load_stack(dir / "stack.json", schema);
     require(bool(loaded), loaded ? "" : "load_stack: " + loaded.error().reason);
@@ -263,7 +271,7 @@ void contract(const fs::path& products) {
                     "roundtrip copper fields or polygons reference changed");
         }
     }
-    require(reference.file == "board.polyset" && reference.layer == "F.Mask#opening",
+    require(reference.file == "board.openings.polyset" && reference.layer == "F.Mask#opening",
             "load_stack polygons reference");
     const auto roundtrip_text = json(dir / "roundtrip.json");
     const auto& roundtrip_copper = named(roundtrip_text.at("layers"), "F.Mask").at("copper");
@@ -413,6 +421,46 @@ void private_restore(ecad::EcadModel& model,
     require(ecad::apply_material_map(model, map, &error), error);
     require(ecad::detail::validate_mapped_targets_openings(model, context, &error), error);
 }
+void boolean_results_discard_degenerate_rings() {
+    const clip::Path64 outer{{0, 0}, {10, 0}, {10, 10}, {0, 10}};
+    const clip::Path64 hole{{2, 2}, {2, 8}, {8, 8}, {8, 2}};
+    const clip::Paths64 results{{},
+                                {{0, 0}},
+                                {{0, 0}, {1, 1}},
+                                {{0, 0}, {1, 1}, {2, 2}},
+                                {{0, 0}, {1, 0}, {0, 1}},
+                                outer,
+                                hole};
+    const auto polygons = ecad::detail::polygons_from_paths(results);
+    require(polygons.size() == 2, "boolean results retained a short or sub-DBU-area ring");
+    const auto converted = paths(polygons);
+    require(converted == clip::Paths64{outer, hole},
+            "boolean conversion changed valid rings, their winding or stable order");
+    require(signed_area2(converted) == 128, "boolean conversion lost the hole winding");
+}
+void private_profile_fine_coordinates(const fs::path& products) {
+    ecad::detail::SoldermaskOpeningContext reference;
+    auto centered = private_read(products / "single.xml", reference);
+    const clip::Paths64 outline{{{4, 0}, {100004, 0}, {100004, 100000}, {4, 100000}}};
+    for (const auto& [side, center] :
+         std::vector<std::pair<std::string, std::int64_t>>{{"left", 4}, {"right", 100004}}) {
+        ecad::detail::SoldermaskOpeningContext context;
+        const auto file = products / ("fine-profile-" + side + ".xml");
+        auto model = private_read(file, context);
+        same_model(model, read(file));
+        auto circle = paths(reference.layers.at("F.Mask").openings);
+        for (auto& ring : circle)
+            for (auto& point : ring)
+                point.x += center - 50000;
+        const auto expected = clip::Intersect(circle, outline, clip::FillRule::NonZero);
+        const auto actual = paths(context.layers.at("F.Mask").openings);
+        require(!actual.empty(), "fine Profile clipping removed the entire opening");
+        require(area2(clip::Xor(expected, actual, clip::FillRule::NonZero)) == 0,
+                side + ": Profile was rounded on the coarse model grid before clipping");
+        require(area2(clip::Difference(actual, outline, clip::FillRule::NonZero)) == 0,
+                side + ": opening extends beyond source Profile");
+    }
+}
 void private_contract(const fs::path& products) {
     ecad::detail::SoldermaskOpeningContext context;
     auto model = private_read(products / "single.xml", context);
@@ -445,7 +493,7 @@ void private_contract(const fs::path& products) {
     std::ofstream(dir / "exit.txt") << '0';
     std::ofstream(dir / "stderr.txt");
     contract(root);
-    const auto ps = polyset(dir);
+    const auto ps = opening_polyset(dir);
     require(area2(clip::Xor(paths(named(ps, "F.Mask#opening")),
                             paths(opening.openings),
                             clip::FillRule::NonZero)) == 0,
@@ -580,14 +628,15 @@ int main(int argc, char** argv) {
                     return 1;
                 ++openings;
             }
-        const auto ps = polyset(fs::path(argv[2]).parent_path());
-        clip::Path64 outline;
         const auto document = json(argv[2]);
-        for (const auto& p : document.at("outline").at("polygon").array_range())
-            outline.emplace_back(std::llround(p.at(0).as<double>() / ps.dbu_m),
-                                 std::llround(p.at(1).as<double>() / ps.dbu_m));
         for (const auto& layer : loaded.value().layers)
             if (layer.copper && layer.copper->role == "opening") {
+                const auto ps =
+                    polyset(fs::path(argv[2]).parent_path(), layer.copper->polygons->file);
+                clip::Path64 outline;
+                for (const auto& p : document.at("outline").at("polygon").array_range())
+                    outline.emplace_back(std::llround(p.at(0).as<double>() / ps.dbu_m),
+                                         std::llround(p.at(1).as<double>() / ps.dbu_m));
                 const auto opening = paths(named(ps, layer.copper->polygons->layer));
                 const auto mask = clip::Difference({outline}, opening, clip::FillRule::NonZero);
                 if (area2(mask) + area2(opening) != area2({outline}) ||
@@ -615,6 +664,8 @@ int main(int argc, char** argv) {
     };
     test("public_entrypoints_remain_compatible", [&] { public_compatibility(products); });
     test("load_stack_all_CLI_outputs", [&] { all_cli_stacks_load(products); });
+    test("boolean_results_discard_degenerate_rings", boolean_results_discard_degenerate_rings);
+    test("private_profile_fine_coordinates", [&] { private_profile_fine_coordinates(products); });
     test("private_context_contract", [&] { private_contract(products); });
     test("private_disabled_and_repeated_restore", [&] { private_disabled(products); });
     test("private_context_isolation", [&] { private_isolation(products); });
@@ -629,15 +680,20 @@ int main(int argc, char** argv) {
                                       "scan-");
                               }) == 15,
                 "the 3 radii x 5 distances scan must contain all 15 cases");
-        for (const auto& entry : manifest.array_range())
-            if (!entry.at("circles").empty() && entry.at("name").as<std::string>() != "two-faces" &&
-                entry.at("name").as<std::string>() != "back-only" &&
-                entry.at("name").as<std::string>() != "one-face" &&
-                entry.at("name").as<std::string>() != "unknown-fill" &&
-                entry.at("name").as<std::string>() != "duplicate-key") {
-                const auto name = entry.at("name").as<std::string>();
+        std::size_t checked_scans = 0;
+        for (const auto& entry : manifest.array_range()) {
+            const auto name = entry.at("name").as<std::string>();
+            if (name.starts_with("scan-")) {
+                test("geometry_" + name, [&] {
+                    geometry(products, entry, maximum);
+                    ++checked_scans;
+                });
+            } else if (!entry.at("circles").empty() && name != "two-faces" && name != "back-only" &&
+                       name != "one-face" && name != "unknown-fill" && name != "duplicate-key") {
                 test("geometry_" + name, [&] { geometry(products, entry, maximum); });
             }
+        }
+        require(checked_scans == 15, "all 15 scan cases must pass measured area checks");
     });
     if (maximum >= 0)
         std::cout << "maximum measured area relative error=" << std::setprecision(17) << maximum

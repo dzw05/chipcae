@@ -15,6 +15,18 @@
 #include <string_view>
 
 namespace chipcae::geometry::ecad {
+std::vector<Polygon> detail::polygons_from_paths(const Clipper2Lib::Paths64& paths) {
+    std::vector<Polygon> polygons;
+    for (const auto& path : paths) {
+        if (path.size() < 3 || std::abs(Clipper2Lib::Area(path)) < 1)
+            continue;
+        Polygon polygon;
+        for (const auto& p : path)
+            polygon.points.push_back({p.x, p.y});
+        polygons.push_back(std::move(polygon));
+    }
+    return polygons;
+}
 namespace {
 // Context is internal evidence, never part of a report ID or serialized output.
 constexpr const char *kNetlist = "netlist", *kContent = "content", *kBom = "bom",
@@ -25,6 +37,7 @@ constexpr const char *kNetlist = "netlist", *kContent = "content", *kBom = "bom"
 struct Parser {
     EcadModel model;
     detail::SoldermaskOpeningContext* opening_context = nullptr;
+    Polygon opening_profile;
     struct HoleDef {
         double diameter = 0;
         bool plated = false;
@@ -170,16 +183,6 @@ struct Parser {
         }
         return paths;
     }
-    static std::vector<Polygon> from_paths(const Clipper2Lib::Paths64& paths) {
-        std::vector<Polygon> polygons;
-        for (const auto& path : paths) {
-            Polygon polygon;
-            for (const auto& p : path)
-                polygon.points.push_back({p.x, p.y});
-            polygons.push_back(std::move(polygon));
-        }
-        return polygons;
-    }
     // Resolve deferred definitions and compact layers before computing any via indices.
     void resolve() {
         for (auto& t : deferred_traces)
@@ -270,10 +273,10 @@ struct Parser {
                     continue;
                 const auto line = circle_uses[artwork.use].line;
                 const auto& [layer, count] = opening_sprs.at(line);
-                // I3 identifies a reference by element + line. Preserve the entire
-                // ambiguous line when it also contains unsupported or other-layer SPRs.
+                // I3 identifies a reference by element + line. Preserve diagnostics
+                // on ambiguous lines without discarding eligible Circle geometry.
                 if (layer != pad.layer || count != source_sprs.at(line))
-                    continue;
+                    opening_context->preserved_spr_lines.insert(line);
                 auto [it, inserted] = opening_templates.try_emplace(radius);
                 if (inserted)
                     it->second = circle_polygon({0, 0}, radius, true);
@@ -376,21 +379,15 @@ struct Parser {
             auto& polygons = layer.polygons;
             if (polygons.size() < 2)
                 continue;
-            polygons = from_paths(
+            polygons = detail::polygons_from_paths(
                 Clipper2Lib::Union(to_paths(polygons, true), Clipper2Lib::FillRule::NonZero));
         }
         if (opening_context) {
-            auto outline = model.outline;
-            const auto ratio = std::llround(model.dbu_m / opening_context->dbu_m);
-            for (auto& v : outline.points) {
-                v[0] *= ratio;
-                v[1] *= ratio;
-            }
-            const auto profile = to_paths({outline}, false);
+            const auto profile = to_paths({opening_profile}, false);
             for (auto& [name, opening] : opening_context->layers) {
                 const auto united = Clipper2Lib::Union(to_paths(opening.openings, true),
                                                        Clipper2Lib::FillRule::NonZero);
-                opening.openings = from_paths(
+                opening.openings = detail::polygons_from_paths(
                     Clipper2Lib::Intersect(united, profile, Clipper2Lib::FillRule::NonZero));
             }
         }
@@ -1415,6 +1412,12 @@ struct Parser {
                 const double scale = units_to_m / 1e-6;
                 if (active && !package.empty())
                     package_points[package].push_back(source_point(a));
+                // Clip openings against the source Profile directly on their grid;
+                // rescaling the public outline would retain its coarse quantization.
+                if (opening_context && active == &model.outline)
+                    opening_profile.points.push_back(
+                        {std::llround(px * units_to_m / opening_context->dbu_m),
+                         std::llround(py * units_to_m / opening_context->dbu_m)});
                 if (active)
                     active->points.push_back({static_cast<std::int64_t>(std::llround(px * scale)),
                                               static_cast<std::int64_t>(std::llround(py * scale))});

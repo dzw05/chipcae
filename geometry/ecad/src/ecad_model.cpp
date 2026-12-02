@@ -19,14 +19,6 @@ void put(std::ostream& out, U x) {
 void put_i64(std::ostream& out, std::int64_t x) {
     put(out, std::bit_cast<std::uint64_t>(x));
 }
-// The via-ring importer can extend this single switch when its implementation lands.
-bool needs_fine_dbu(const EcadModel& model, const detail::SoldermaskOpeningContext* context) {
-    for (const auto& layer : model.layers)
-        if (const auto* opening = detail::enabled_opening(context, layer.name);
-            opening && !opening->openings.empty())
-            return true;
-    return false;
-}
 bool to_stack_impl(const EcadModel& model,
                    const detail::SoldermaskOpeningContext* context,
                    const std::filesystem::path& json_file,
@@ -52,51 +44,64 @@ bool to_stack_impl(const EcadModel& model,
                   : validate_mapped_targets(model, error)))
         return false;
     chipcae::mesh::Polyset ps;
-    ps.dbu_m = needs_fine_dbu(model, context) ? context->dbu_m : model.dbu_m;
-    const auto scale = std::llround(model.dbu_m / ps.dbu_m);
-    auto append =
-        [&](const std::string& name, const std::vector<Polygon>& polygons, std::int64_t factor) {
-            chipcae::mesh::PolysetLayer pl;
-            pl.name = name;
-            pl.ring_offsets.push_back(0);
-            for (const auto& polygon : polygons) {
-                for (const auto& p : polygon.points) {
-                    pl.coordinates.push_back(p[0] * factor);
-                    pl.coordinates.push_back(p[1] * factor);
-                }
-                pl.ring_offsets.push_back(static_cast<std::int64_t>(pl.coordinates.size() / 2));
+    ps.dbu_m = model.dbu_m;
+    chipcae::mesh::Polyset opening_ps;
+    opening_ps.dbu_m = context ? context->dbu_m : model.dbu_m;
+    const auto opening_file = detail::opening_polyset_path(polyset_file);
+    auto append = [](chipcae::mesh::Polyset& target,
+                     const std::string& name,
+                     const std::vector<Polygon>& polygons) {
+        chipcae::mesh::PolysetLayer pl;
+        pl.name = name;
+        pl.ring_offsets.push_back(0);
+        for (const auto& polygon : polygons) {
+            for (const auto& p : polygon.points) {
+                pl.coordinates.push_back(p[0]);
+                pl.coordinates.push_back(p[1]);
             }
-            ps.layers.push_back(std::move(pl));
-        };
+            pl.ring_offsets.push_back(static_cast<std::int64_t>(pl.coordinates.size() / 2));
+        }
+        target.layers.push_back(std::move(pl));
+    };
     for (const auto& layer : model.layers) {
-        append(layer.name, layer.polygons, scale);
+        append(ps, layer.name, layer.polygons);
         if (const auto* opening = detail::enabled_opening(context, layer.name))
-            append(layer.name + "#opening", opening->openings, 1);
+            append(opening_ps, layer.name + "#opening", opening->openings);
     }
-    std::ofstream po(polyset_file, std::ios::binary);
-    if (!po)
-        return fail("cannot create polyset sidecar");
-    po.write("CCPOLY01", 8);
-    put(po, std::bit_cast<std::uint64_t>(ps.dbu_m));
-    put(po, static_cast<std::uint32_t>(ps.layers.size()));
-    for (const auto& l : ps.layers) {
-        if (l.name.size() > UINT32_MAX || l.ring_offsets.size() > UINT32_MAX ||
-            l.coordinates.size() / 2 > UINT32_MAX)
-            return fail("polyset too large");
-        put(po, static_cast<std::uint32_t>(l.name.size()));
-        po.write(l.name.data(), static_cast<std::streamsize>(l.name.size()));
-        put(po, static_cast<std::uint32_t>(l.ring_offsets.size() - 1));
-        for (auto x : l.ring_offsets)
-            put_i64(po, x);
-        for (auto x : l.coordinates)
-            put_i64(po, x);
-    }
-    po.close();
-    if (!po)
-        return fail("failed writing polyset sidecar");
-    std::ifstream pin(polyset_file, std::ios::binary);
-    std::string bytes((std::istreambuf_iterator<char>(pin)), {});
-    const auto digest = chipcae::mesh::sha256(bytes);
+    auto write_sidecar = [&](const chipcae::mesh::Polyset& data,
+                             const std::filesystem::path& file,
+                             std::string& digest) {
+        std::ofstream po(file, std::ios::binary);
+        if (!po)
+            return fail("cannot create polyset sidecar");
+        po.write("CCPOLY01", 8);
+        put(po, std::bit_cast<std::uint64_t>(data.dbu_m));
+        put(po, static_cast<std::uint32_t>(data.layers.size()));
+        for (const auto& l : data.layers) {
+            if (l.name.size() > UINT32_MAX || l.ring_offsets.size() > UINT32_MAX ||
+                l.coordinates.size() / 2 > UINT32_MAX)
+                return fail("polyset too large");
+            put(po, static_cast<std::uint32_t>(l.name.size()));
+            po.write(l.name.data(), static_cast<std::streamsize>(l.name.size()));
+            put(po, static_cast<std::uint32_t>(l.ring_offsets.size() - 1));
+            for (auto x : l.ring_offsets)
+                put_i64(po, x);
+            for (auto x : l.coordinates)
+                put_i64(po, x);
+        }
+        po.close();
+        if (!po)
+            return fail("failed writing polyset sidecar");
+        std::ifstream pin(file, std::ios::binary);
+        std::string bytes((std::istreambuf_iterator<char>(pin)), {});
+        digest = chipcae::mesh::sha256(bytes);
+        return true;
+    };
+    std::string digest, opening_digest;
+    if (!write_sidecar(ps, polyset_file, digest))
+        return false;
+    if (!opening_ps.layers.empty() && !write_sidecar(opening_ps, opening_file, opening_digest))
+        return false;
     double xmin = 1e300, ymin = 1e300, xmax = -1e300, ymax = -1e300;
     for (auto p : model.outline.points) {
         xmin = std::min(xmin, p[0] * model.dbu_m);
@@ -131,13 +136,18 @@ bool to_stack_impl(const EcadModel& model,
                 << '"';
             if (opening)
                 out << ",\"role\":\"opening\"";
-            out << ",\"polygons\":{\"file\":\"" << polyset_file.filename().string()
-                << "\",\"layer\":\"" << l.name << (opening ? "#opening" : "") << "\"}}";
+            out << ",\"polygons\":{\"file\":\""
+                << (opening ? opening_file : polyset_file).filename().string() << "\",\"layer\":\""
+                << l.name << (opening ? "#opening" : "") << "\"}}";
         }
         out << '}';
     }
     out << "],\"symmetry\":\"none\",\"package_type\":\"ipc2581\",\"external_refs\":[{\"path\":\""
-        << polyset_file.filename().string() << "\",\"sha256\":\"" << digest << "\"}]}\n";
+        << polyset_file.filename().string() << "\",\"sha256\":\"" << digest << "\"}";
+    if (!opening_ps.layers.empty())
+        out << ",{\"path\":\"" << opening_file.filename().string() << "\",\"sha256\":\""
+            << opening_digest << "\"}";
+    out << "]}\n";
     if (!out)
         return fail("failed writing stack JSON");
     return true;

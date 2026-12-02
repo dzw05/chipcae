@@ -1,6 +1,6 @@
 if(CHIPCAE_ENABLE_ECAD AND TARGET chipcae-import)
-    if(NOT CHIPCAE_ENABLE_JSONCONS OR NOT TARGET chipcae_stack)
-        message(FATAL_ERROR "Soldermask opening acceptance requires JSONCONS and chipcae_stack; report the missing dependency to the module owner")
+    if(NOT TARGET chipcae_stack)
+        message(FATAL_ERROR "Soldermask opening acceptance requires chipcae_stack; report the missing dependency to the module owner")
     endif()
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
     chipcae_auto_tests(LIBS chipcae::geometry_ecad LABELS tierA TIMEOUT 120 PREFIX import_)
