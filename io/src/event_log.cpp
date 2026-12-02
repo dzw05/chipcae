@@ -429,10 +429,14 @@ void EventLogWriter::close() {
 EventLogReader::EventLogReader(std::filesystem::path p) : path_(std::move(p)) {}
 std::vector<Event> EventLogReader::read_from(std::uint64_t seq, std::uint64_t* next_offset) const {
     std::vector<Event> result;
-    for_each(seq, next_offset, [&](const Event& event) {
+    // Preserve the caller's cursor if traversal or event collection throws.
+    auto offset = next_offset ? *next_offset : 0;
+    for_each(seq, &offset, [&](const Event& event) {
         result.push_back(event);
         return true;
     });
+    if (next_offset)
+        *next_offset = offset;
     return result;
 }
 void EventLogReader::for_each(std::uint64_t seq,

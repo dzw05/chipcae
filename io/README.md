@@ -18,11 +18,15 @@ When supplied, `next_offset` is both an input cursor and an output cursor. Zero
 starts at the beginning; a valid record boundary resumes at the following
 record. Unknown boundaries are validated from the beginning; invalid offsets
 (including offsets beyond EOF) fall back to zero. File shrinkage invalidates
-cached boundaries. Every validated record advances the cursor before callback
-delivery, including records filtered out by `seq`. Returning false stops
+cached boundaries. In `for_each`, every validated record advances the cursor
+before callback delivery, including records filtered out by `seq`. Returning false stops
 immediately at that delivered record's end without decoding another record.
 Polling at EOF delivers no duplicates, and subsequent appends can be read from
 that same cursor. Use increasing `seq` values when polling.
+
+`read_from` publishes its output cursor only on successful return; an exception
+leaves the caller's input cursor unchanged. Direct `for_each` calls retain their
+progressive cursor updates if a later record or callback throws.
 
 `last_kernel_exit()` scans once from zero and returns the last `KernelExit` in
 physical order, or `std::nullopt` if there is none. It matches reverse-searching
