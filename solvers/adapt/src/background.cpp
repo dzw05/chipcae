@@ -52,6 +52,20 @@ unsigned mask(Split split) {
 // and BOTH directional refinement levels must differ by at most one.
 std::map<std::uint64_t, unsigned> balance_requests(const std::vector<Cell>& cells) {
     std::map<std::uint64_t, unsigned> requests;
+    // A global directional spread <=1 certifies every possible contact,
+    // including edges and corners, without the quadratic contact scan.
+    if (!cells.empty()) {
+        unsigned xy_min = cells.front().xy_level, xy_max = xy_min;
+        unsigned z_min = cells.front().z_level, z_max = z_min;
+        for (const auto& c : cells) {
+            xy_min = std::min(xy_min, c.xy_level);
+            xy_max = std::max(xy_max, c.xy_level);
+            z_min = std::min(z_min, c.z_level);
+            z_max = std::max(z_max, c.z_level);
+        }
+        if (xy_max - xy_min <= 1 && z_max - z_min <= 1)
+            return requests;
+    }
     for (std::size_t i = 0; i < cells.size(); ++i) {
         for (std::size_t j = i + 1; j < cells.size(); ++j) {
             const auto& a = cells[i];

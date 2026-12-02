@@ -805,8 +805,9 @@ void run() {
         for (std::size_t id = 0; id < mesh.cells(); ++id)
             zeta[id] = std::abs(pair_k[id]) + (nc_k[id] + osc_k[id]) * dual_k[id];
         const double error = std::abs(q_exact - q_h);
-        const double characteristic = source_power / (1.0 * 1.0); // k_ref=1, L_ref=1
-        const double scale = std::max(std::abs(q_h), characteristic);
+        // Zhiwei 2026-12-02 15:26: exactly |Q_fine|, no characteristic floor.
+        const double scale = std::abs(q_h);
+        require(std::isfinite(scale) && scale > 0, "nonzero finite |Q| denominator");
         history_q.push_back(q_h);
         history_n.push_back(mesh.cells());
         // Energy-norm evidence (MMS only): eta_primal vs the exact flux error is
@@ -842,12 +843,13 @@ void run() {
             door = false;
         }
         std::cout << "STEP level=" << level << " nx=" << nx << " ny=" << ny << " nz=" << nz
-                  << " cvs=" << mesh.cells() << " Q=" << q_h << " rel_true_error=" << error / scale
-                  << " rho_eq=" << rho_eq << " rho_dwr=" << rho_dwr
-                  << " I_eq=" << eq.value->eta / error << " I_dwr=" << dwr.value->eta / error
-                  << " gci=" << gci_value << " p_obs=" << p_obs << " eta_primal=" << eta_primal
-                  << " eta_dual=" << eta_dual << " balance=" << primal.balance
-                  << " face_jump=" << primal.face_jump << " dual_face_jump=" << dual.face_jump
+                  << " cvs=" << mesh.cells() << " source_power=" << source_power << " Q=" << q_h
+                  << " rel_true_error=" << error / scale << " rho_eq=" << rho_eq
+                  << " rho_dwr=" << rho_dwr << " I_eq=" << eq.value->eta / error
+                  << " I_dwr=" << dwr.value->eta / error << " gci=" << gci_value
+                  << " p_obs=" << p_obs << " eta_primal=" << eta_primal << " eta_dual=" << eta_dual
+                  << " balance=" << primal.balance << " face_jump=" << primal.face_jump
+                  << " dual_face_jump=" << dual.face_jump
                   << " alg_term=" << std::sqrt(alg2) / (kPi * std::sqrt(3.0))
                   << " I_E=" << eta_primal / std::sqrt(report_err_p2)
                   << " I_E_oswald_report=" << eta_primal / std::sqrt(report_err_s2)

@@ -17,7 +17,10 @@ using namespace test;
 constexpr double kExtremum = 1.0 / 3.0, kInterface = 1.0 / 4.0;
 constexpr double kHeatSourcePower = 2.0; // integral |f| over the unit cube
 constexpr double kYoungModulus = 2.0;    // mu=1, nu=0 => E=2*mu*(1+nu)
-constexpr std::size_t kFirstCells = 4, kLevels = 3;
+constexpr std::size_t kFirstCells = 4, kLevels = 5;
+// Fixed level-associated capacity; physical tolerances and RSS door are unchanged.
+constexpr std::size_t kFinestCells = kFirstCells << (kLevels - 1);
+constexpr std::size_t kScheduleCells = kFinestCells * kFinestCells * kFinestCells;
 constexpr std::array<double, 4> kGaussX{
     0.06943184420297371, 0.33000947820757187, 0.6699905217924281, 0.9305681557970262};
 constexpr std::array<double, 4> kGaussW{
@@ -208,7 +211,7 @@ Estimates estimate(const EquilibrationSystem& s,
 }
 int main() {
     try {
-        auto created = Background::create({}, axis_plane_cut(0, kInterface), kCellBudget);
+        auto created = Background::create({}, axis_plane_cut(0, kInterface), kScheduleCells);
         require(static_cast<bool>(created), "MMS background");
         auto mesh = *created.value;
         // Start from four cells per axis (64 background volumes).
@@ -281,7 +284,9 @@ int main() {
                 // Heat counts all background volumes. Elasticity counts the
                 // n-1 free coefficients of this invariant anti-plane subspace.
                 record.counts[i] = i == 0 ? mesh.leaves().size() : n - 1;
-                require(record.counts[i] < kUnknownBudget, "modest MMS unknown count");
+                // The extruded heat solve also has n-1 free algebraic coefficients.
+                // CV counts drive h; the unchanged unknown budget bounds the actual solve.
+                require(n - 1 < kUnknownBudget, "modest MMS unknown count");
                 input.equilibrated_eta[i] = goals[i].eq;
                 input.dwr_eta[i] = goals[i].dual;
                 input.effectivity[i].levels.push_back(
