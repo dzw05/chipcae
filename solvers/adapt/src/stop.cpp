@@ -32,6 +32,9 @@ Result<std::array<double, kQoiCount>> qoi_scales(const std::array<double, kQoiCo
     // Zhiwei 2026-12-02 15:26: every denominator is exactly |Q_fine|.
     // Retain the legacy argument for source compatibility; it cannot floor |Q|.
     (void)c;
+    // Removing the characteristic floor does not relax physical norm checks.
+    if (q[1] < 0 || q[2] < 0)
+        return fail<std::array<double, kQoiCount>>("negative warpage or traction QoI");
     std::array<double, kQoiCount> scales;
     std::transform(q.begin(), q.end(), scales.begin(), [](double v) { return std::abs(v); });
     if (!finite(scales) ||

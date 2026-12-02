@@ -250,6 +250,8 @@ void stop_contracts() {
     require(!qoi_scales({1, std::numeric_limits<double>::infinity(), 1}, phys),
             "nonfinite |Q| denominator fails closed");
     require(bool(qoi_scales(tiny, {})), "legacy characteristics are unnecessary");
+    require(!qoi_scales({1, -1, 1}, phys), "negative warpage remains nonphysical");
+    require(!qoi_scales({1, 1, -1}, phys), "negative traction norm remains nonphysical");
 
     // Unequal effective ratios: h={1/2,1/3,1/5}, Q=1+h^2/8.
     const std::array<std::size_t, 3> n{8, 27, 125};
