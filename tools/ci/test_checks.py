@@ -286,7 +286,7 @@ class BuildParallelTest(unittest.TestCase):
             ("huge decimal", "99999999999999999999999999999999999999999999999999", 0, "4"),
         )
         for filename, names in (
-            ("ci.yml", ("Build", "Build Kokkos")),
+            ("ci.yml", ("Build", "Build Kokkos", "Build (clang -Werror)")),
             ("mesh.yml", ("Build mesh test targets",)),
         ):
             workflow = yaml.safe_load((ROOT / ".github" / "workflows" / filename).read_text(encoding="utf-8"))
@@ -321,6 +321,119 @@ class BuildParallelTest(unittest.TestCase):
                             self.assertTrue(marker, result.stdout)
                             self.assertEqual(value.strip(), expected, result.stdout)
                             self.assertRegex(printed, rf"\b{expected}\b", "cap block must print the selected jobs")
+
+
+class CiYmlClangWerrorJobTests(unittest.TestCase):
+    def setUp(self):
+        self.path = ROOT / ".github" / "workflows" / "ci.yml"
+        self.source = self.path.read_text(encoding="utf-8")
+        self.jobs = yaml.safe_load(self.source)["jobs"]
+
+    def _clang_job(self):
+        self.assertIn("build-clang-werror", self.jobs.keys(),
+                      "missing required clang -Werror PR build job")
+        return self.jobs["build-clang-werror"]
+
+    @staticmethod
+    def _steps(job):
+        return {step.get("name"): step for step in job["steps"]}
+
+    def test_job_exists_with_clang_and_werror(self):
+        job = self._clang_job()
+        self.assertEqual(job["name"], "Build clang -Werror")
+        steps = self._steps(job)
+        configure = steps["Configure"]["run"]
+        for option in (
+            "CMAKE_CXX_COMPILER=clang++", "CMAKE_C_COMPILER=clang",
+            "CHIPCAE_WARNINGS_AS_ERRORS=ON", "CMAKE_BUILD_TYPE=Release",
+            "CMAKE_CXX_COMPILER_LAUNCHER=ccache", "CHIPCAE_ENABLE_HDF5=ON",
+            "CHIPCAE_ENABLE_JSONCONS=ON", "CHIPCAE_MATERIAL_ENABLE_PYTHON=OFF",
+            'jsoncons_ROOT="$HOME/deps/jsoncons"',
+        ):
+            with self.subTest(option=option):
+                self.assertIn(option, configure)
+        self.assertIn("-G Ninja", configure)
+        self.assertIn("clang++ --version", steps["Install toolchain"]["run"])
+        scripts = "\n".join(step.get("run", "") for step in job["steps"])
+        self.assertIn("rg '^CMAKE_CXX_COMPILER:' build/CMakeCache.txt", scripts)
+        gcc_steps = self._steps(self.jobs["build-test"])
+        jsoncons = "Install jsoncons for preview golden hashes"
+        self.assertEqual(steps[jsoncons], gcc_steps[jsoncons])
+        cache = steps["Cache ccache"]["with"]
+        self.assertTrue(cache["key"].startswith("ccache-clang-release-"))
+        self.assertEqual(cache["restore-keys"].strip(), "ccache-clang-release-")
+        self.assertEqual(cache["path"], gcc_steps["Cache ccache"]["with"]["path"])
+        for name in ("Configure", "Build (clang -Werror)"):
+            self.assertEqual(steps[name]["env"], gcc_steps["Configure"]["env"])
+        self.assertIn("ccache --show-stats", steps["Build (clang -Werror)"]["run"])
+
+    def test_no_warning_suppression(self):
+        job = self._clang_job()
+        self.assertNotIn("continue-on-error", job)
+        for step in job["steps"]:
+            with self.subTest(step=step.get("name")):
+                self.assertNotIn("continue-on-error", step)
+                script = step.get("run", "")
+                for forbidden in (
+                    "-Wno-", "continue-on-error", "|| true", "-k 0",
+                    "-DCHIPCAE_ENABLE_KOKKOS=ON", "-DCHIPCAE_REQUIRE_KOKKOS=ON",
+                ):
+                    self.assertNotIn(forbidden, script)
+                self.assertNotRegex(script, r"\bctest\b")
+        self.assertFalse(any("kokkos" in str(step).lower() for step in job["steps"]),
+                         "clang job must not install or reuse GCC Kokkos")
+
+    def test_condition_and_runner_match_build_test(self):
+        job = self._clang_job()
+        for field in ("if", "runs-on"):
+            self.assertIsInstance(job[field], str)
+            self.assertEqual(job[field], self.jobs["build-test"][field])
+        self.assertEqual(job["needs"], "lint")
+        self.assertEqual(job["timeout-minutes"], 20)
+        self.assertEqual(job["permissions"], {"contents": "read"})
+
+    def test_ci_ok_needs_and_check(self):
+        gate = self.jobs["ci-ok"]
+        self.assertEqual(set(gate["needs"]),
+                         {"lint", "build-test", "build-clang-werror", "mesh", "desktop"})
+        check = self._steps(gate)["Check results"]
+        self.assertEqual(check["env"]["CLANG"], "${{ needs.build-clang-werror.result }}")
+        self.assertIn('"$CLANG" = success', check["run"])
+        self.assertIn('"$CLANG" = skipped', check["run"])
+
+    def test_ci_ok_clang_result_status_matrix(self):
+        script = self._steps(self.jobs["ci-ok"])["Check results"]["run"]
+        for status, accepted in (("success", True), ("skipped", True),
+                                 ("failure", False), ("cancelled", False)):
+            with self.subTest(CLANG=status):
+                env = os.environ.copy()
+                env.pop("BASH_ENV", None)
+                env.update(LINT="success", BUILD="success", MESH="success",
+                           DESKTOP="success", CLANG=status)
+                result = subprocess.run(
+                    ["bash", "--noprofile", "--norc", "-euo", "pipefail", "-c", script],
+                    env=env, capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(result.returncode == 0, accepted,
+                                 f"CLANG={status}: exit={result.returncode}; "
+                                 + result.stdout + result.stderr)
+
+    def test_build_step_is_bounded_and_builds_default_targets(self):
+        steps = self._steps(self._clang_job())
+        self.assertIn("Build (clang -Werror)", steps)
+        script = steps["Build (clang -Werror)"]["run"]
+        command = 'cmake --build build --parallel "$jobs"'
+        commands = re.findall(r"(?m)^\s*cmake\s+--build[^\n]*", script)
+        self.assertEqual([line.strip() for line in commands], [command])
+        self.assertNotIn("--target", script)
+        gcc_script = self._steps(self.jobs["build-test"])["Build"]["run"]
+        guard_start = 'if ! jobs="$(nproc)"; then'
+        self.assertIn(guard_start, script)
+        self.assertIn(guard_start, gcc_script)
+        gcc_guard = gcc_script[gcc_script.index(guard_start):gcc_script.index(command)]
+        guard = script[script.index(guard_start):script.index(command)]
+        self.assertEqual(guard, gcc_guard)
+        self.assertEqual(check_build_parallel(self.source, str(self.path)), [])
 
 
 class BaselineLabelTest(unittest.TestCase):
