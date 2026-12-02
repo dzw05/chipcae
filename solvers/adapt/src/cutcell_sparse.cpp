@@ -39,6 +39,86 @@ CsrMatrix compress(std::size_t n, std::vector<Triplet> entries) {
         m.offsets[i] += m.offsets[i - 1];
     return m;
 }
+namespace {
+// Diagonally scaled IC(0). A deterministic diagonal shift is used only when
+// dropping fill destroys a positive pivot; the original operator is unchanged.
+struct IncompleteCholesky {
+    std::vector<std::size_t> offsets, columns;
+    std::vector<double> factor, diagonal, scaling;
+    bool ready{};
+    explicit IncompleteCholesky(const CsrMatrix& a, std::span<const double> diag) {
+        const auto n = a.size();
+        scaling.resize(n);
+        for (std::size_t i = 0; i < n; ++i)
+            scaling[i] = std::sqrt(diag[i]);
+        offsets.push_back(0);
+        std::vector<double> original;
+        for (std::size_t i = 0; i < n; ++i) {
+            for (auto k = a.offsets[i]; k < a.offsets[i + 1]; ++k)
+                if (a.columns[k] < i) {
+                    columns.push_back(a.columns[k]);
+                    original.push_back(a.values[k] / (scaling[i] * scaling[a.columns[k]]));
+                }
+            offsets.push_back(columns.size());
+        }
+        diagonal.resize(n);
+        for (double shift : {0., .001, .01, .1, 1., 10.}) {
+            factor = original;
+            bool positive = true;
+            for (std::size_t i = 0; i < n && positive; ++i) {
+                double pivot = 1 + shift;
+                for (auto k = offsets[i]; k < offsets[i + 1]; ++k) {
+                    const auto j = columns[k];
+                    long double value = original[k];
+                    auto l = offsets[i], r = offsets[j];
+                    while (l < k && r < offsets[j + 1]) {
+                        if (columns[l] < columns[r])
+                            ++l;
+                        else if (columns[r] < columns[l])
+                            ++r;
+                        else {
+                            value -= static_cast<long double>(factor[l]) * factor[r];
+                            ++l;
+                            ++r;
+                        }
+                    }
+                    factor[k] = static_cast<double>(value) / diagonal[j];
+                    pivot -= factor[k] * factor[k];
+                }
+                positive = std::isfinite(pivot) && pivot > 1e-12;
+                if (positive)
+                    diagonal[i] = std::sqrt(pivot);
+            }
+            if (positive) {
+                ready = true;
+                break;
+            }
+        }
+    }
+    void apply(std::span<const double> rhs, std::vector<double>& z) const {
+        const auto n = rhs.size();
+        if (!ready) {
+            for (std::size_t i = 0; i < n; ++i)
+                z[i] = rhs[i] / (scaling[i] * scaling[i]);
+            return;
+        }
+        for (std::size_t i = 0; i < n; ++i) {
+            long double value = rhs[i] / scaling[i];
+            for (auto k = offsets[i]; k < offsets[i + 1]; ++k)
+                value -= static_cast<long double>(factor[k]) * z[columns[k]];
+            z[i] = static_cast<double>(value) / diagonal[i];
+        }
+        for (std::size_t ii = n; ii > 0; --ii) {
+            const auto i = ii - 1;
+            z[i] /= diagonal[i];
+            for (auto k = offsets[i]; k < offsets[i + 1]; ++k)
+                z[columns[k]] -= factor[k] * z[i];
+        }
+        for (std::size_t i = 0; i < n; ++i)
+            z[i] /= scaling[i];
+    }
+};
+} // namespace
 Result<LinearSolve> pcg(const CsrMatrix& a,
                         std::span<const double> b,
                         std::span<const double> initial,
@@ -61,6 +141,7 @@ Result<LinearSolve> pcg(const CsrMatrix& a,
     for (double d : diagonal)
         if (!(d > 0) || !std::isfinite(d))
             return {std::nullopt, "PCG requires positive finite diagonal"};
+    const IncompleteCholesky preconditioner(a, diagonal);
     const auto inner = [](const auto& x, const auto& y) {
         return std::inner_product(x.begin(), x.end(), y.begin(), 0.);
     };
@@ -68,8 +149,8 @@ Result<LinearSolve> pcg(const CsrMatrix& a,
     std::vector<double> r(n), z(n), p(n);
     for (std::size_t i = 0; i < n; ++i) {
         r[i] = b[i] - ax[i];
-        z[i] = r[i] / diagonal[i];
     }
+    preconditioner.apply(r, z);
     p = z;
     const double bnorm = std::sqrt(inner(b, b));
     const double scale = bnorm > 0 ? bnorm : 1;
@@ -87,8 +168,7 @@ Result<LinearSolve> pcg(const CsrMatrix& a,
                 out.iterations = iteration;
                 return {std::move(out), {}};
             }
-            for (std::size_t i = 0; i < n; ++i)
-                z[i] = r[i] / diagonal[i];
+            preconditioner.apply(r, z);
             p = z;
             rz = inner(r, z);
         }
@@ -100,8 +180,8 @@ Result<LinearSolve> pcg(const CsrMatrix& a,
         for (std::size_t i = 0; i < n; ++i) {
             out.x[i] += alpha * p[i];
             r[i] -= alpha * ap[i];
-            z[i] = r[i] / diagonal[i];
         }
+        preconditioner.apply(r, z);
         const double next = inner(r, z), beta = next / rz;
         for (std::size_t i = 0; i < n; ++i)
             p[i] = z[i] + beta * p[i];

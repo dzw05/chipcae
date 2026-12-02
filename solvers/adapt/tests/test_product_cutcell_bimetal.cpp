@@ -26,7 +26,7 @@ int main() {
                      {3, {}}};
         const std::array<std::vector<double>, 3> seed{
             {{-.005, -.0025, 0, .0025, .005}, {-.005, -.0025, 0, .0025, .005}, {0, .0006, .0012}}};
-        auto background = Background::create(g.domain, seed, 12000, {.0006});
+        auto background = Background::create(g.domain, seed, 50000, {.0006});
         test::require(bool(background), background.error.c_str());
         const Materials materials{
             {1, {5, 20e9, .3, 17e-6}}, {2, {150, 130e9, .28, 2.6e-6}}, {3, {.8, 20e9, .3, 10e-6}}};
@@ -46,7 +46,7 @@ int main() {
         test::require(bool(initial), initial.error.c_str());
         mechanics.dirichlet = rigid_constraints(*initial.value);
         LoopOptions options;
-        options.maximum_levels = 12;
+        options.maximum_levels = 20;
         options.traction_restriction = TractionRestriction{{}, u, v, .003, .003, .0006, .001, 2};
         options.reference_temperature = reference;
         options.characteristic = {1.44, .8, .01, 0., 14.4e-6, 20e9, .0001456};

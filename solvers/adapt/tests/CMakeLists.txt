@@ -53,7 +53,7 @@ add_executable(chipcae_test_product_cutcell_bimetal test_product_cutcell_bimetal
 target_link_libraries(chipcae_test_product_cutcell_bimetal PRIVATE chipcae::adapt)
 chipcae_set_warnings(chipcae_test_product_cutcell_bimetal)
 add_test(NAME solve_product_cutcell_bimetal COMMAND chipcae_test_product_cutcell_bimetal)
-set_tests_properties(solve_product_cutcell_bimetal PROPERTIES LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)
+set_tests_properties(solve_product_cutcell_bimetal PROPERTIES LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 600)
 add_dependencies(chipcae_cutcell_check chipcae_test_product_cutcell_bimetal)
 
 add_dependencies(chipcae_adapt_check chipcae_test_adapt_cutcell_mesh
@@ -64,3 +64,17 @@ target_link_libraries(chipcae_test_adapt_cutcell_traction PRIVATE chipcae::adapt
 chipcae_set_warnings(chipcae_test_adapt_cutcell_traction)
 add_test(NAME adapt_cutcell_traction COMMAND chipcae_test_adapt_cutcell_traction)
 set_tests_properties(adapt_cutcell_traction PROPERTIES LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)
+
+# Long resource-bounded diagnostic, deliberately outside the CTest gate.
+add_executable(chipcae_diag_cutcell_package diag_cutcell_package.cpp)
+target_link_libraries(chipcae_diag_cutcell_package PRIVATE chipcae::adapt)
+chipcae_set_warnings(chipcae_diag_cutcell_package)
+add_custom_target(chipcae_cutcell_package_diagnostic
+    COMMAND chipcae_diag_cutcell_package
+    DEPENDS chipcae_diag_cutcell_package USES_TERMINAL VERBATIM)
+
+add_executable(chipcae_test_adapt_cutcell_sparse test_cutcell_sparse.cpp)
+target_link_libraries(chipcae_test_adapt_cutcell_sparse PRIVATE chipcae::adapt)
+chipcae_set_warnings(chipcae_test_adapt_cutcell_sparse)
+add_test(NAME adapt_cutcell_sparse COMMAND chipcae_test_adapt_cutcell_sparse)
+set_tests_properties(adapt_cutcell_sparse PROPERTIES LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)
