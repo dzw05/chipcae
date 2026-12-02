@@ -191,3 +191,45 @@ set_tests_properties(adapt_cutcell_direct PROPERTIES
 add_custom_target(chipcae_cutcell_direct_strip_check
     COMMAND chipcae_diag_cutcell_locking strip2 2 16
     DEPENDS chipcae_diag_cutcell_locking USES_TERMINAL VERBATIM)
+
+add_executable(chipcae_test_adapt_cutcell_quadratic_state test_cutcell_quadratic_state.cpp)
+target_link_libraries(chipcae_test_adapt_cutcell_quadratic_state PRIVATE chipcae::adapt)
+chipcae_set_warnings(chipcae_test_adapt_cutcell_quadratic_state)
+add_test(NAME adapt_cutcell_quadratic_state COMMAND chipcae_test_adapt_cutcell_quadratic_state)
+set_tests_properties(adapt_cutcell_quadratic_state PROPERTIES
+    LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)
+
+add_executable(chipcae_test_adapt_cutcell_celik test_cutcell_celik.cpp)
+target_link_libraries(chipcae_test_adapt_cutcell_celik PRIVATE chipcae::adapt)
+chipcae_set_warnings(chipcae_test_adapt_cutcell_celik)
+add_test(NAME adapt_cutcell_celik COMMAND chipcae_test_adapt_cutcell_celik)
+set_tests_properties(adapt_cutcell_celik PROPERTIES
+    LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)
+
+foreach(_nx IN ITEMS 16 32 64)
+    foreach(_layers IN ITEMS 1 2 4)
+        add_custom_target(chipcae_cutcell_k2_strip_nx${_nx}_z${_layers}
+            COMMAND chipcae_diag_cutcell_locking strip2 ${_layers} ${_nx}
+            DEPENDS chipcae_diag_cutcell_locking USES_TERMINAL VERBATIM)
+    endforeach()
+endforeach()
+
+add_executable(chipcae_diag_cutcell_temperature diag_cutcell_temperature.cpp)
+target_link_libraries(chipcae_diag_cutcell_temperature PRIVATE chipcae::adapt)
+chipcae_set_warnings(chipcae_diag_cutcell_temperature)
+foreach(_mode IN ITEMS uniform adaptive)
+    add_custom_target(chipcae_cutcell_temperature_${_mode}
+        COMMAND chipcae_diag_cutcell_temperature ${_mode}
+        DEPENDS chipcae_diag_cutcell_temperature USES_TERMINAL VERBATIM)
+endforeach()
+
+add_executable(chipcae_diag_cutcell_rotation diag_cutcell_rotation.cpp)
+target_link_libraries(chipcae_diag_cutcell_rotation PRIVATE chipcae::adapt)
+chipcae_set_warnings(chipcae_diag_cutcell_rotation)
+foreach(_level IN ITEMS 2 3)
+    foreach(_angle IN ITEMS 0 17)
+        add_custom_target(chipcae_cutcell_k2_rotation_L${_level}_a${_angle}
+            COMMAND chipcae_diag_cutcell_rotation ${_level} ${_angle}
+            DEPENDS chipcae_diag_cutcell_rotation USES_TERMINAL VERBATIM)
+    endforeach()
+endforeach()

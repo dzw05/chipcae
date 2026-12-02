@@ -3,8 +3,12 @@
 
 #include <functional>
 #include <map>
+#include <memory>
 
 namespace chipcae::adapt::cutcell {
+namespace k2 {
+struct Solution;
+}
 struct Material {
     double conductivity{1}, young{1}, poisson{.3}, expansion{};
 };
@@ -53,6 +57,7 @@ struct MechanicsProblem {
     std::function<Vec3(const Vec3&, const Vec3&, int)> neumann;
 };
 struct Field {
+    std::shared_ptr<k2::Solution> quadratic; // full k=2 state, when present
     std::size_t components{1};
     std::vector<double> nodal;           // mesh vertex id * components + component
     std::vector<Vec3> mean, gradient[3]; // cellwise component means and gradients

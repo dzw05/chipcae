@@ -1,7 +1,10 @@
 #include "chipcae/adapt/cutcell/loop.hpp"
+#include "chipcae/adapt/cutcell/quadratic_state.hpp"
 
 #include <algorithm>
 #include <chrono>
+#include <iostream>
+#include <limits>
 #include <numeric>
 
 namespace chipcae::adapt::cutcell {
@@ -67,6 +70,9 @@ Result<LoopReport> run_loop(Background background,
                             const LoopOptions& options,
                             const std::function<void(const LoopLevel&)>& progress,
                             const LoopObserver& observer) {
+    if ((options.mechanics_order != 1 && options.mechanics_order != 2) ||
+        !(options.maximum_wall_seconds > 0))
+        return {std::nullopt, "invalid mechanics order or wall-time budget"};
     if (options.maximum_levels < 2 || !std::isfinite(options.reference_temperature))
         return {std::nullopt,
                 "adapt loop requires at least two levels and a finite reference temperature"};
@@ -85,6 +91,7 @@ Result<LoopReport> run_loop(Background background,
             return {std::nullopt, "missing/invalid GCI policy: " + policy.error};
     }
     LoopReport report;
+    const auto loop_start = std::chrono::steady_clock::now();
     for (std::size_t level = 0; level < options.maximum_levels; ++level) {
         const auto start = std::chrono::steady_clock::now();
         auto rebuilt = build_mesh(background, geometry);
@@ -120,7 +127,9 @@ Result<LoopReport> run_loop(Background background,
             mechanics_problem.delta_temperature[e] =
                 heat.value->field.value(e, heat.value->projection[e], mesh.cells[e].centroid) -
                 options.reference_temperature;
-        auto mechanics = solve_mechanics(mesh, mechanics_problem, mechanics_warm);
+        auto mechanics = options.mechanics_order == 2
+                             ? k2::mechanics_state(mesh, mechanics_problem, mechanics_warm)
+                             : solve_mechanics(mesh, mechanics_problem, mechanics_warm);
         if (!mechanics)
             return {std::nullopt, "mechanics solve: " + mechanics.error};
         const auto heat_eq = heat_balance(mesh, heat_problem, *heat.value);
@@ -162,6 +171,41 @@ Result<LoopReport> run_loop(Background background,
         row.heat_cvs = record.counts[0];
         row.mechanics_free_dofs = record.counts[1];
         row.qoi = record.qoi;
+        const auto hottest = static_cast<std::size_t>(
+            std::max_element(heat.value->field.nodal.begin(), heat.value->field.nodal.end()) -
+            heat.value->field.nodal.begin());
+        row.temperature_hotspot = mesh.vertices[hottest];
+        row.hotspot_h = std::numeric_limits<double>::infinity();
+        const auto hot_leaves = background.locate(
+            row.temperature_hotspot, 1e-12 * norm(mesh.domain.upper - mesh.domain.lower));
+        if (!hot_leaves)
+            return {std::nullopt, hot_leaves.error};
+        for (const auto& leaf : background.leaves())
+            if (std::find(hot_leaves.value->begin(), hot_leaves.value->end(), leaf.id) !=
+                hot_leaves.value->end())
+                row.hotspot_h = std::min(row.hotspot_h, std::cbrt(volume(leaf.box)));
+        row.heat_relative_residual = heat.value->relative_residual;
+        row.temperature_relative_change =
+            stop.history.size() > 1
+                ? std::abs(record.qoi[0] - stop.history[stop.history.size() - 2].qoi[0]) /
+                      std::abs(record.qoi[0])
+                : std::numeric_limits<double>::quiet_NaN();
+        if (options.thermal_diagnostics) {
+            std::vector<double> reduced(heat.value->free_dofs.size());
+            for (std::size_t i = 0; i < reduced.size(); ++i)
+                reduced[i] = heat.value->field.nodal[heat.value->free_dofs[i]];
+            const auto product = heat.value->matrix.multiply(reduced);
+            std::vector<double> residual(reduced.size());
+            for (std::size_t i = 0; i < reduced.size(); ++i)
+                residual[i] = heat.value->rhs[i] - product[i];
+            const auto correction = pcg(heat.value->matrix, residual);
+            if (!correction)
+                return {std::nullopt, "thermal algebraic correction: " + correction.error};
+            for (double x : correction.value->x)
+                row.heat_algebraic_correction =
+                    std::max(row.heat_algebraic_correction, std::abs(x));
+            row.heat_correction_residual = correction.value->relative_residual;
+        }
         row.interface_force = qoi.value->interface_force;
         row.interface_moment = qoi.value->interface_moment;
         row.peak_rss_mib = *rss.value;
@@ -187,6 +231,37 @@ Result<LoopReport> run_loop(Background background,
         }
         report.stop = check_stop(stop);
         row.stop_reason = report.stop.reason;
+        for (std::size_t q = 0; q < kQoiCount; ++q) {
+            // check_stop may return after an earlier failing door. Obtain
+            // each diagnostic door through that same unchanged implementation.
+            auto one_goal = stop;
+            for (auto& history : one_goal.history) {
+                history.qoi.fill(history.qoi[q]);
+                history.counts.fill(history.counts[q]);
+            }
+            one_goal.dwr_eta.fill(stop.dwr_eta[q]);
+            one_goal.tol_rel.fill(options.tolerances[q]);
+            one_goal.gci_policy.fill(options.gci_policy[q]);
+            const auto diagnostic = check_stop(one_goal);
+            row.window_max_change[q] = stop.history.size() < 3
+                                           ? std::numeric_limits<double>::quiet_NaN()
+                                           : diagnostic.doors[0].window_max_change;
+            row.noise_floor[q] = diagnostic.doors[0].noise_floor;
+            row.door_passed[q] = diagnostic.doors[0].passed;
+            row.window_ratio[q] = std::numeric_limits<double>::quiet_NaN();
+            row.window_class[q] =
+                row.gci[q] ? (row.gci[q]->oscillatory ? "Stern" : "GCI") : "pending";
+            if (stop.history.size() >= 3) {
+                const auto n = stop.history.size();
+                const double coarse = stop.history[n - 2].qoi[q] - stop.history[n - 3].qoi[q];
+                const double fine = stop.history[n - 1].qoi[q] - stop.history[n - 2].qoi[q];
+                row.window_ratio[q] =
+                    coarse != 0 ? fine / coarse : std::numeric_limits<double>::infinity();
+                if (!row.gci[q])
+                    row.window_class[q] =
+                        std::abs(fine) >= std::abs(coarse) ? "divergent" : "order_outside_range";
+            }
+        }
         row.wall_seconds =
             std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
         std::vector<Request> requests;
@@ -204,11 +279,51 @@ Result<LoopReport> run_loop(Background background,
                 return {std::nullopt, marking.error};
             requests = std::move(*marking.value);
         }
+        if (options.thermal_diagnostics || !requests.empty()) {
+            const auto thermal_marking = goal_marking(mesh, *dwr.value, {1, 0, 0});
+            if (!thermal_marking)
+                return {std::nullopt, thermal_marking.error};
+            std::size_t intersect = 0;
+            for (const auto& request : requests)
+                if (std::any_of(thermal_marking.value->begin(),
+                                thermal_marking.value->end(),
+                                [&](const Request& t) { return t.id == request.id; }))
+                    ++intersect;
+            row.temperature_mark_fraction =
+                requests.empty()
+                    ? std::numeric_limits<double>::quiet_NaN()
+                    : static_cast<double>(intersect) / static_cast<double>(requests.size());
+            for (const auto& request : *thermal_marking.value)
+                row.temperature_marks_hotspot =
+                    row.temperature_marks_hotspot ||
+                    std::find(hot_leaves.value->begin(), hot_leaves.value->end(), request.id) !=
+                        hot_leaves.value->end();
+        }
         if (observer)
             observer(row, mesh, *mechanics.value, *qoi.value, requests);
         report.levels.push_back(row);
         if (progress)
             progress(row);
+        if (options.mechanics_order == 2) {
+            std::cout << "k2_gate level=" << level;
+            for (std::size_t q = 0; q < kQoiCount; ++q)
+                std::cout << " q=" << q << " rho=" << row.rho[q]
+                          << " max_change=" << row.window_max_change[q]
+                          << " noise_floor=" << row.noise_floor[q] << " R=" << row.window_ratio[q]
+                          << " class=" << row.window_class[q] << " passed=" << row.door_passed[q];
+            std::cout << " reason=" << row.stop_reason << std::endl;
+        }
+        if (options.thermal_diagnostics) {
+            std::cout << "temperature_diag level=" << level << " QT=" << row.qoi[0]
+                      << " x=" << row.temperature_hotspot[0] << " y=" << row.temperature_hotspot[1]
+                      << " z=" << row.temperature_hotspot[2] << " h=" << row.hotspot_h
+                      << " QT_mark_fraction=" << row.temperature_mark_fraction
+                      << " hotspot_covered=" << row.temperature_marks_hotspot
+                      << " true_residual=" << row.heat_relative_residual
+                      << " relative_change=" << row.temperature_relative_change
+                      << " max_algebraic_correction_K=" << row.heat_algebraic_correction
+                      << " correction_residual=" << row.heat_correction_residual << std::endl;
+        }
         report.mesh = std::move(mesh);
         report.heat = std::move(*heat.value);
         report.mechanics = std::move(*mechanics.value);
@@ -216,6 +331,12 @@ Result<LoopReport> run_loop(Background background,
             return {std::nullopt, report.stop.reason};
         if (report.stop.converged)
             return {std::move(report), {}};
+        const double elapsed =
+            std::chrono::duration<double>(std::chrono::steady_clock::now() - loop_start).count();
+        if (elapsed + 2 * row.wall_seconds > options.maximum_wall_seconds)
+            return {std::nullopt,
+                    "wall-time checkpoint after level " + std::to_string(level) + ": " +
+                        report.stop.reason};
         if (level + 1 == options.maximum_levels)
             break;
         const auto refined = background.refine(requests);

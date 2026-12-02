@@ -1,4 +1,5 @@
 #include "chipcae/adapt/cutcell/indicators.hpp"
+#include "chipcae/adapt/cutcell/quadratic_state.hpp"
 #include "chipcae/adapt/cutcell/quadrature.hpp"
 
 #include <algorithm>
@@ -50,6 +51,9 @@ Result<QoiValues> quantities(const Mesh& mesh,
                              const Solution& mechanics,
                              double reference,
                              const TractionRestriction* restriction) {
+    if (mechanics.field.quadratic)
+        return k2::quantities_state(
+            mesh, p, heat, *mechanics.field.quadratic, reference, restriction);
     if (heat.field.components != 1 || mechanics.field.components != 3 ||
         p.delta_temperature.size() != mesh.cells.size() || !std::isfinite(reference))
         return {std::nullopt, "invalid QoI solution dimensions/reference"};

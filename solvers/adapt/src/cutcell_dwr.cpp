@@ -1,4 +1,5 @@
 #include "chipcae/adapt/cutcell/indicators.hpp"
+#include "chipcae/adapt/cutcell/quadratic_state.hpp"
 #include "chipcae/adapt/cutcell/quadrature.hpp"
 
 #include <algorithm>
@@ -151,6 +152,9 @@ Result<DwrReport> goal_estimates(const Mesh& mesh,
                                  const Solution& heat,
                                  const Solution& mechanics,
                                  const QoiValues& quantities) {
+    if (mechanics.field.quadratic)
+        return k2::goal_estimates_state(
+            mesh, heat_problem, mechanics_problem, heat, *mechanics.field.quadratic, quantities);
     DwrReport out;
     const auto thermal = enriched_heat_max(mesh, heat_problem, heat);
     if (!thermal)

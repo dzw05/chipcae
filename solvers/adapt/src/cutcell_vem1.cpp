@@ -1,3 +1,4 @@
+#include "chipcae/adapt/cutcell/quadratic_state.hpp"
 #include "chipcae/adapt/cutcell/vem1.hpp"
 
 #include <algorithm>
@@ -352,10 +353,18 @@ Field project_field(const Mesh& mesh,
 }
 double
 Field::value(std::size_t cell, const Projection& p, const Vec3& x, std::size_t component) const {
+    if (quadratic)
+        return quadratic->cells[cell].value(x, component);
     return mean[cell][component] + dot(gradient[component][cell], x - p.origin);
 }
 Result<Field>
 solve_adjoint(const Mesh& mesh, const Solution& primal, std::span<const double> load) {
+    if (primal.field.quadratic) {
+        auto z = k2::solve_adjoint(*primal.field.quadratic, load);
+        if (!z)
+            return {std::nullopt, z.error};
+        return {k2::vertex_field(mesh, std::make_shared<k2::Solution>(std::move(*z.value))), {}};
+    }
     if (load.size() != primal.field.nodal.size())
         return {std::nullopt, "adjoint load dimension mismatch"};
     std::vector<double> b(primal.free_dofs.size());
@@ -389,6 +398,8 @@ Constraint rigid_constraints(const Mesh& mesh) {
     };
 }
 Result<std::vector<double>> transfer(const Mesh& old, const Solution& field, const Mesh& next) {
+    if (field.field.quadratic)
+        return k2::transfer_state(old, *field.field.quadratic, next);
     std::vector<double> values(next.vertices.size() * field.field.components);
     const double tolerance = 1e-11 * norm(old.domain.upper - old.domain.lower);
     // Traverse the old background hierarchy, then test retained convex pieces in the

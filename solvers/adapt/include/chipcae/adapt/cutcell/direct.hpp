@@ -11,6 +11,8 @@ struct DirectSolve {
     std::size_t iterations{};
     double relative_residual{};
 };
-Result<DirectSolve>
-sparse_direct(const CsrMatrix&, std::span<const double> rhs, double tolerance = 2e-13);
+Result<DirectSolve> sparse_direct(const CsrMatrix&,
+                                  std::span<const double> rhs,
+                                  double tolerance = 2e-13,
+                                  std::span<const Vec3> ordering_points = {});
 } // namespace chipcae::adapt::cutcell

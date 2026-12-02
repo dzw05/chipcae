@@ -312,3 +312,33 @@ the original matrix nor the acceptance threshold (8 * 2e-13) is changed.
 Every direct solve prints factor nonzeros, peak MiB, refinement count,
 true relative residual and elapsed seconds. Factor storage is bounded at
 3 GiB and solves with 10,000+ unknowns check Linux MemAvailable >= 4 GiB.
+
+The real-geometry adapt loop now defaults to k=2 mechanics with k=1 heat.
+The k=2 full state includes vertices, edge midpoints, face means and cell
+means; transfer evaluates the old projected field at points and integrates
+it for moment DOFs over retained pieces. Transfers are steady warm starts.
+The direct path does not need an initial guess; the large-system PCG path
+uses the transferred vector. Matrices and energy projectors are retained
+for homogeneous k=2 adjoints. Dissection uses DOF coordinates when available,
+with graph-distance dissection for generic CSR systems.
+
+Warpage retains the top-vertex PV functional, with a top-face-area-weighted
+plane integrated using the quadratic face traces. Interface traction uses
+the affine projected stress, integrating its squared norm and its variation
+through degree two over the same physical exclusion region. Polygon/circle
+moments preserve the rotated die frame and the radius 0.25 * die thickness.
+The thermal derivative uses the retained traction first moment.
+
+Mechanical DWR uses the k=2 energy adjoint and a cubic least-squares recovery
+on actual vertex and edge point DOFs in each vertex patch. Deficient patches
+expand up to two more rings and then fail explicitly. The residual includes
+body force plus divergence of the quadratic stress, face traction jumps,
+true enhanced face traces and the VEM stabilization pairing. The thermal
+chain uses exact face-mean dual divergence and the existing k=1 heat dual.
+Mechanical and thermal absolute channel estimates are summed conservatively;
+there is no reference solution or calibrated effectivity factor. This
+recovery estimator is not a guaranteed continuum-error upper bound.
+The temperature maximum continues to use its existing independent enriched
+k=1 heat estimator. The strict stop, section 8.6 classification, noise floor
+and all registered product thresholds are unchanged. A wall-time checkpoint
+returns failure before launching a level predicted to exceed the run budget.

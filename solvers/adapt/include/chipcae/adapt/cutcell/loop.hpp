@@ -3,6 +3,9 @@
 namespace chipcae::adapt::cutcell {
 struct LoopOptions {
     std::size_t maximum_levels{};
+    std::size_t mechanics_order{2}; // package default: P2 mechanics, P1 heat
+    double maximum_wall_seconds{540};
+    bool thermal_diagnostics{};
     double reference_temperature{};
     CharacteristicInput characteristic;
     std::optional<TractionRestriction> traction_restriction;
@@ -12,11 +15,16 @@ struct LoopOptions {
 struct LoopLevel {
     std::size_t level{}, leaves{}, cells{}, merged{}, isolated_small{}, heat_cvs{},
         mechanics_free_dofs{};
-    std::array<double, kQoiCount> qoi{}, eta{}, rho{};
+    std::array<double, kQoiCount> qoi{}, eta{}, rho{}, window_max_change{}, window_ratio{};
+    std::array<bool, kQoiCount> noise_floor{}, door_passed{};
+    std::array<std::string, kQoiCount> window_class;
     std::array<std::optional<GciResult>, kQoiCount> gci;
     std::uint64_t peak_rss_mib{};
     double wall_seconds{}, heat_balance{}, force_balance{}, moment_defect{};
-    Vec3 interface_force{}, interface_moment{};
+    Vec3 interface_force{}, interface_moment{}, temperature_hotspot{};
+    double hotspot_h{}, heat_relative_residual{}, temperature_relative_change{},
+        temperature_mark_fraction{}, heat_algebraic_correction{}, heat_correction_residual{};
+    bool temperature_marks_hotspot{};
     std::string stop_reason;
 };
 struct LoopReport {

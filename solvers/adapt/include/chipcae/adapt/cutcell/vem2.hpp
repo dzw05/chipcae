@@ -26,7 +26,27 @@ struct Problem {
     std::function<Vec3(const Vec3&, const Vec3&, int)> neumann;
     std::vector<double> delta_temperature;
 };
+struct CellOperator {
+    std::vector<std::size_t> ids;
+    Matrix projection, polynomial_dofs;
+    double stabilization_scale{};
+};
+struct FaceOperator {
+    std::vector<std::size_t> ids;
+    Vec3 origin{};
+    std::array<Vec3, 3> axes{};
+    Matrix projection;
+};
+struct System {
+    CsrMatrix matrix;
+    std::vector<double> rhs;
+    std::vector<Vec3> ordering_points;
+    std::vector<std::size_t> free_indices;
+    std::vector<CellOperator> cells;
+    std::vector<FaceOperator> faces;
+};
 struct Solution {
+    std::shared_ptr<System> system;
     std::vector<Dof> dofs;
     // The authoritative refined direct iterate is retained in extended_values.
     // values is its double sampling for existing output/verification clients.
@@ -37,9 +57,18 @@ struct Solution {
     double relative_residual{};
 };
 // Enhanced conforming P2 VEM, including face and cell mean moments.
-// This independent verification path does not change k=1 or its stop gate.
+// The same operators are retained for homogeneous adjoints and package QoIs.
+std::vector<Dof> layout(const Mesh&);
 Result<Solution> solve_heat(const Mesh&, const Problem&);
-Result<Solution> solve_mechanics(const Mesh&, const Problem&);
+Result<Solution> solve_mechanics(const Mesh&, const Problem&, std::span<const double> initial = {});
+Result<Solution> solve_adjoint(const Solution&, std::span<const double> full_load);
+double face_value(const FaceOperator&,
+                  std::span<const double> values,
+                  const Vec3&,
+                  std::size_t components,
+                  std::size_t component);
+Polynomial basis_function(const Solution&, std::size_t cell, std::size_t local_column);
+std::array<Vec3, 3> hessian(const Polynomial&, std::size_t component);
 // Signed retained-piece fans; Duffy/Gauss integration exact through degree 6.
 double integrate_cell(const Mesh&, std::size_t, const std::function<double(const Vec3&)>&);
 double integrate_face(const Mesh&, const Face&, const std::function<double(const Vec3&)>&);

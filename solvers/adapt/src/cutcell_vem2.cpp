@@ -370,7 +370,8 @@ Local cell_projection(const Mesh& mesh, const Space& s, std::size_t e, const Rul
                 throw std::runtime_error("quadratic polynomial projector is inconsistent");
     return out;
 }
-Matrix stiffness(const Matrix& pi, const Matrix& dof_polynomial, const Matrix& energy) {
+Matrix
+stiffness(const Matrix& pi, const Matrix& dof_polynomial, const Matrix& energy, double& scale) {
     const auto nd = pi.cols;
     const auto gp = multiply(energy, pi);
     const auto projected = multiply(dof_polynomial, pi);
@@ -386,7 +387,7 @@ Matrix stiffness(const Matrix& pi, const Matrix& dof_polynomial, const Matrix& e
             if (i == j)
                 trace += k(i, j);
         }
-    const double scale = trace / static_cast<double>(nd);
+    scale = trace / static_cast<double>(nd);
     if (!(scale > 0 && std::isfinite(scale)))
         throw std::runtime_error("invalid quadratic stabilization scale");
     for (std::size_t i = 0; i < nd; ++i)
@@ -551,7 +552,10 @@ prescribed(const Mesh& mesh, const Dof& dof, const Problem& p, std::size_t compo
                      }) /
            measure;
 }
-Result<Solution> solve(const Mesh& mesh, const Problem& p, std::size_t components) {
+Result<Solution> solve(const Mesh& mesh,
+                       const Problem& p,
+                       std::size_t components,
+                       std::span<const double> initial = {}) {
     try {
         if (!p.dirichlet || mesh.cells.empty() ||
             (components == 3 && p.delta_temperature.size() != mesh.cells.size()))
@@ -564,7 +568,12 @@ Result<Solution> solve(const Mesh& mesh, const Problem& p, std::size_t component
         const auto s = space(mesh);
         Solution out;
         out.dofs = s.dofs;
+        out.system = std::make_shared<System>();
+        for (const auto& face : s.faces)
+            out.system->faces.push_back({face.ids, face.frame.origin, face.frame.axes, face.pi});
         out.values.resize(components * s.dofs.size());
+        if (!initial.empty() && initial.size() != out.values.size())
+            return {std::nullopt, "quadratic initial field dimension mismatch"};
         std::vector<std::size_t> free(out.values.size(), absent);
         for (std::size_t i = 0; i < s.dofs.size(); ++i)
             for (std::size_t d = 0; d < components; ++d) {
@@ -596,7 +605,10 @@ Result<Solution> solve(const Mesh& mesh, const Problem& p, std::size_t component
                 energy = std::move(elastic.energy);
                 polynomial_dofs = std::move(elastic.dof_polynomial);
             }
-            const auto k = stiffness(field_pi, polynomial_dofs, energy);
+            double stabilization_scale = 0;
+            const auto k = stiffness(field_pi, polynomial_dofs, energy, stabilization_scale);
+            out.system->cells.push_back(
+                {local.ids, field_pi, polynomial_dofs, stabilization_scale});
             const auto nd = local.ids.size();
             std::vector<double> polynomial_load(10 * components), load(nd * components);
             if (p.source)
@@ -684,9 +696,13 @@ Result<Solution> solve(const Mesh& mesh, const Problem& p, std::size_t component
         // sizes use a full sparse factor; retain PCG for larger operators.
         rows.clear();
         rows.shrink_to_fit();
+        out.system->ordering_points.resize(out.free_dofs);
+        for (std::size_t i = 0; i < free.size(); ++i)
+            if (free[i] != absent)
+                out.system->ordering_points[free[i]] = s.dofs[i / components].point;
         out.extended_values.assign(out.values.begin(), out.values.end());
         if (matrix.size() <= 100000) {
-            const auto linear = sparse_direct(matrix, rhs);
+            const auto linear = sparse_direct(matrix, rhs, 2e-13, out.system->ordering_points);
             if (!linear)
                 return {std::nullopt, linear.error};
             out.iterations = linear.value->iterations;
@@ -695,7 +711,12 @@ Result<Solution> solve(const Mesh& mesh, const Problem& p, std::size_t component
                 if (free[i] != absent)
                     out.extended_values[i] = linear.value->x[free[i]];
         } else {
-            const auto linear = pcg(matrix, rhs);
+            std::vector<double> warm(out.free_dofs);
+            if (!initial.empty())
+                for (std::size_t i = 0; i < free.size(); ++i)
+                    if (free[i] != absent)
+                        warm[free[i]] = initial[i];
+            const auto linear = pcg(matrix, rhs, warm);
             if (!linear)
                 return {std::nullopt, linear.error};
             out.iterations = linear.value->iterations;
@@ -722,6 +743,12 @@ Result<Solution> solve(const Mesh& mesh, const Problem& p, std::size_t component
             }
             out.cells.push_back(std::move(poly));
         }
+        out.system->matrix = std::move(matrix);
+        out.system->rhs = std::move(rhs);
+        out.system->free_indices.resize(out.free_dofs);
+        for (std::size_t i = 0; i < free.size(); ++i)
+            if (free[i] != absent)
+                out.system->free_indices[free[i]] = i;
         return {std::move(out), {}};
     } catch (const std::exception& e) {
         return {std::nullopt, e.what()};
@@ -756,10 +783,87 @@ Vec3 Polynomial::gradient(const Vec3& x, std::size_t component) const {
     return g;
 }
 
+std::vector<Dof> layout(const Mesh& mesh) {
+    return space(mesh).dofs;
+}
 Result<Solution> solve_heat(const Mesh& mesh, const Problem& p) {
     return solve(mesh, p, 1);
 }
-Result<Solution> solve_mechanics(const Mesh& mesh, const Problem& p) {
-    return solve(mesh, p, 3);
+Result<Solution>
+solve_mechanics(const Mesh& mesh, const Problem& p, std::span<const double> initial) {
+    return solve(mesh, p, 3, initial);
+}
+
+Polynomial basis_function(const Solution& s, std::size_t cell, std::size_t column) {
+    auto poly = s.cells.at(cell);
+    const auto& op = s.system->cells.at(cell);
+    for (std::size_t d = 0; d < poly.coefficients.size(); ++d)
+        for (std::size_t i = 0; i < 10; ++i)
+            poly.coefficients[d][i] = op.projection(10 * d + i, column);
+    return poly;
+}
+std::array<Vec3, 3> hessian(const Polynomial& p, std::size_t component) {
+    const auto& c = p.coefficients.at(component);
+    const auto& s = p.inverse_size;
+    return {Vec3{2 * c[4] * s[0] * s[0], c[7] * s[0] * s[1], c[9] * s[0] * s[2]},
+            Vec3{c[7] * s[0] * s[1], 2 * c[5] * s[1] * s[1], c[8] * s[1] * s[2]},
+            Vec3{c[9] * s[0] * s[2], c[8] * s[1] * s[2], 2 * c[6] * s[2] * s[2]}};
+}
+double face_value(const FaceOperator& face,
+                  std::span<const double> values,
+                  const Vec3& x,
+                  std::size_t components,
+                  std::size_t component) {
+    const Frame frame{face.origin, face.axes, {0, 1, 2, 4, 5, 7}};
+    const auto v = basis(frame, x);
+    long double sum = 0;
+    for (std::size_t i = 0; i < 6; ++i) {
+        long double coefficient = 0;
+        for (std::size_t j = 0; j < face.ids.size(); ++j)
+            coefficient += static_cast<long double>(face.projection(i, j)) *
+                           values[components * face.ids[j] + component];
+        sum += coefficient * v.value[i];
+    }
+    return static_cast<double>(sum);
+}
+Result<Solution> solve_adjoint(const Solution& primal, std::span<const double> load) {
+    if (!primal.system || load.size() != primal.values.size())
+        return {std::nullopt, "quadratic adjoint load dimension mismatch"};
+    const auto& sys = *primal.system;
+    std::vector<double> rhs(sys.free_indices.size());
+    for (std::size_t i = 0; i < rhs.size(); ++i)
+        rhs[i] = load[sys.free_indices[i]];
+    Solution out = primal;
+    out.values.assign(load.size(), 0);
+    out.extended_values.assign(load.size(), 0);
+    if (rhs.size() <= 100000) {
+        const auto solved = sparse_direct(sys.matrix, rhs, 2e-13, sys.ordering_points);
+        if (!solved)
+            return {std::nullopt, solved.error};
+        out.relative_residual = solved.value->relative_residual;
+        for (std::size_t i = 0; i < rhs.size(); ++i)
+            out.extended_values[sys.free_indices[i]] = solved.value->x[i];
+    } else {
+        const auto solved = pcg(sys.matrix, rhs);
+        if (!solved)
+            return {std::nullopt, solved.error};
+        out.relative_residual = solved.value->relative_residual;
+        for (std::size_t i = 0; i < rhs.size(); ++i)
+            out.extended_values[sys.free_indices[i]] = solved.value->x[i];
+    }
+    for (std::size_t i = 0; i < load.size(); ++i)
+        out.values[i] = static_cast<double>(out.extended_values[i]);
+    const auto components = out.cells.front().coefficients.size();
+    for (std::size_t e = 0; e < out.cells.size(); ++e) {
+        const auto& op = sys.cells[e];
+        for (std::size_t i = 0; i < 10 * components; ++i) {
+            long double sum = 0;
+            for (std::size_t j = 0; j < components * op.ids.size(); ++j)
+                sum += static_cast<long double>(op.projection(i, j)) *
+                       out.extended_values[components * op.ids[j / components] + j % components];
+            out.cells[e].coefficients[i / 10][i % 10] = static_cast<double>(sum);
+        }
+    }
+    return {std::move(out), {}};
 }
 } // namespace chipcae::adapt::cutcell::k2

@@ -19,6 +19,8 @@ using Graph = std::vector<std::vector<std::size_t>>;
 // external ordering library are needed. Small leaves use exact minimum degree.
 class Dissection {
     const Graph& graph;
+    std::span<const Vec3> points;
+    std::vector<unsigned> side;
     std::vector<std::size_t> membership, distance;
     std::size_t generation{};
     std::vector<std::size_t> order;
@@ -73,6 +75,59 @@ class Dissection {
         const auto tag = generation += 2;
         for (auto i : nodes)
             membership[i] = tag;
+        if (!points.empty()) {
+            std::size_t best_axis = 3, best_width = nodes.size() + 1;
+            double best_cut = 0;
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                std::vector<double> coordinates;
+                for (auto i : nodes)
+                    coordinates.push_back(points[i][axis]);
+                auto middle =
+                    coordinates.begin() + static_cast<std::ptrdiff_t>(coordinates.size() / 2);
+                std::nth_element(coordinates.begin(), middle, coordinates.end());
+                const double cut = *middle;
+                std::size_t left = 0, width = 0;
+                for (auto i : nodes) {
+                    side[i] = points[i][axis] < cut ? 1U : 2U;
+                    left += side[i] == 1;
+                }
+                for (auto i : nodes)
+                    if (side[i] == 1) {
+                        bool boundary = false;
+                        for (auto j : graph[i])
+                            boundary = boundary || (membership[j] == tag && side[j] == 2);
+                        width += boundary;
+                    }
+                if (left >= width + nodes.size() / 5 && nodes.size() - left >= nodes.size() / 5 &&
+                    width < best_width) {
+                    best_axis = axis;
+                    best_cut = cut;
+                    best_width = width;
+                }
+            }
+            if (best_axis < 3) {
+                std::vector<std::size_t> left, right, separator;
+                for (auto i : nodes)
+                    side[i] = points[i][best_axis] < best_cut ? 1U : 2U;
+                for (auto i : nodes) {
+                    if (side[i] == 2) {
+                        right.push_back(i);
+                        continue;
+                    }
+                    bool boundary = false;
+                    for (auto j : graph[i])
+                        boundary = boundary || (membership[j] == tag && side[j] == 2);
+                    if (boundary)
+                        separator.push_back(i);
+                    else
+                        left.push_back(i);
+                }
+                split(left);
+                split(right);
+                split(separator);
+                return;
+            }
+        }
         auto queue = bfs(nodes.front(), tag);
         if (queue.size() != nodes.size()) {
             std::vector<std::size_t> rest;
@@ -128,7 +183,8 @@ class Dissection {
     }
 
 public:
-    explicit Dissection(const Graph& g) : graph(g), membership(g.size()), distance(g.size()) {}
+    explicit Dissection(const Graph& g, std::span<const Vec3> p)
+        : graph(g), points(p), side(g.size()), membership(g.size()), distance(g.size()) {}
     std::vector<std::size_t> run() {
         std::vector<std::size_t> nodes(graph.size());
         std::iota(nodes.begin(), nodes.end(), 0);
@@ -166,7 +222,8 @@ struct Factor {
         return x;
     }
 };
-Factor factorize(const CsrMatrix& a) {
+Factor factorize(const CsrMatrix& a, std::span<const Vec3> points) {
+    const auto factor_start = std::chrono::steady_clock::now();
     const auto n = a.size();
     if (a.offsets.size() != n + 1 || a.offsets.front() != 0 ||
         a.offsets.back() != a.values.size() || a.values.size() != a.columns.size())
@@ -203,7 +260,7 @@ Factor factorize(const CsrMatrix& a) {
                     1e-12 * f.scale[i] * f.scale[j])
                 throw std::runtime_error("direct requires symmetric matrix");
         }
-    f.permutation = Dissection(graph).run();
+    f.permutation = Dissection(graph, points).run();
     graph.clear();
     std::vector<std::size_t> inverse(n);
     for (std::size_t i = 0; i < n; ++i)
@@ -262,6 +319,14 @@ Factor factorize(const CsrMatrix& a) {
     std::fill(mark.begin(), mark.end(), n);
     std::vector<long double> work(n);
     for (std::size_t k = 0; k < n; ++k) {
+        if (std::chrono::duration<double>(std::chrono::steady_clock::now() - factor_start).count() >
+            300) {
+            const auto rss = process_peak_rss_mib();
+            std::cerr << "direct factor time ceiling n=" << n << " factor_nnz=" << f.nnz
+                      << " peakMiB=" << (rss ? *rss.value : 0) << " completed_columns=" << k
+                      << std::endl;
+            throw std::runtime_error("direct factorization exceeds 300-second verification budget");
+        }
         pattern(k);
         for (const auto& [row, value] : upper[k])
             work[row] = value;
@@ -285,9 +350,17 @@ Factor factorize(const CsrMatrix& a) {
     return f;
 }
 } // namespace
-Result<DirectSolve> sparse_direct(const CsrMatrix& a, std::span<const double> b, double tolerance) {
+Result<DirectSolve> sparse_direct(const CsrMatrix& a,
+                                  std::span<const double> b,
+                                  double tolerance,
+                                  std::span<const Vec3> points) {
     try {
-        if (b.size() != a.size() || !(tolerance > 0) || !std::isfinite(tolerance) ||
+        if ((!points.empty() &&
+             (points.size() != a.size() ||
+              !std::all_of(points.begin(),
+                           points.end(),
+                           [](const Vec3& x) { return std::isfinite(norm(x)); }))) ||
+            b.size() != a.size() || !(tolerance > 0) || !std::isfinite(tolerance) ||
             !std::all_of(b.begin(), b.end(), [](double x) { return std::isfinite(x); }))
             return {std::nullopt, "invalid direct dimensions/rhs/tolerance"};
         if (a.size() == 0)
@@ -303,7 +376,7 @@ Result<DirectSolve> sparse_direct(const CsrMatrix& a, std::span<const double> b,
             }
         }
         const auto start = std::chrono::steady_clock::now();
-        const auto factor = factorize(a);
+        const auto factor = factorize(a, points);
         DirectSolve out;
         out.x = factor.solve(b);
         long double norm_b = 0;

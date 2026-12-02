@@ -1,4 +1,5 @@
 #include "chipcae/adapt/cutcell/indicators.hpp"
+#include "chipcae/adapt/cutcell/vem2.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -7,12 +8,13 @@
 
 namespace chipcae::adapt::cutcell {
 namespace {
-Result<BalanceReport> balance(const Mesh& mesh,
-                              const Solution& solution,
-                              const Constraint& essential,
-                              const std::function<Vec3(std::size_t, const Vec3&)>& constitutive,
-                              const std::function<Vec3(const Vec3&, int)>& source,
-                              const std::function<Vec3(const Vec3&, const Vec3&, int)>& neumann) {
+Result<BalanceReport>
+balance(const Mesh& mesh,
+        const Solution& solution,
+        const Constraint& essential,
+        const std::function<Vec3(std::size_t, const Vec3&, const Vec3&)>& constitutive,
+        const std::function<Vec3(const Vec3&, int)>& source,
+        const std::function<Vec3(const Vec3&, const Vec3&, int)>& neumann) {
     const auto nc = mesh.cells.size(), nf = mesh.faces.size(),
                components = solution.field.components;
     BalanceReport out;
@@ -30,9 +32,9 @@ Result<BalanceReport> balance(const Mesh& mesh,
     double scale = 0;
     for (std::size_t f = 0; f < nf; ++f) {
         const auto& face = mesh.faces[f];
-        auto flux = constitutive(face.owners[0], face.normal);
+        auto flux = constitutive(face.owners[0], face.normal, face.centroid);
         if (face.owners.size() == 2) {
-            flux = (flux + constitutive(face.owners[1], face.normal)) * .5;
+            flux = (flux + constitutive(face.owners[1], face.normal, face.centroid)) * .5;
             graph[face.owners[0]].push_back(face.owners[1]);
             graph[face.owners[1]].push_back(face.owners[0]);
         } else {
@@ -146,7 +148,7 @@ double compliance(const Material& m, const Vec3& n, const Vec3& t) {
 }
 } // namespace
 Result<BalanceReport> heat_balance(const Mesh& mesh, const HeatProblem& p, const Solution& s) {
-    const auto flux = [&](std::size_t e, const Vec3& n) {
+    const auto flux = [&](std::size_t e, const Vec3& n, const Vec3&) {
         return Vec3{p.materials.at(mesh.cells[e].material).conductivity *
                         dot(s.field.gradient[0][e], n),
                     0,
@@ -168,7 +170,7 @@ Result<BalanceReport> heat_balance(const Mesh& mesh, const HeatProblem& p, const
         for (const auto ref : mesh.cells[e].faces) {
             const auto& f = mesh.faces[ref.face];
             const double defect =
-                report.value->face_flux[ref.face][0] / f.area - flux(e, f.normal)[0];
+                report.value->face_flux[ref.face][0] / f.area - flux(e, f.normal, f.centroid)[0];
             report.value->cell_squared[e] += std::sqrt(f.area) / f.area * defect * defect / k;
         }
     }
@@ -178,7 +180,14 @@ Result<BalanceReport> heat_balance(const Mesh& mesh, const HeatProblem& p, const
 }
 Result<BalanceReport>
 mechanics_balance(const Mesh& mesh, const MechanicsProblem& p, const Solution& s) {
-    const auto flux = [&](std::size_t e, const Vec3& n) {
+    const auto flux = [&](std::size_t e, const Vec3& n, const Vec3& x) {
+        if (s.field.quadratic) {
+            const auto& poly = s.field.quadratic->cells[e];
+            return traction(stress(p.materials.at(mesh.cells[e].material),
+                                   {poly.gradient(x, 0), poly.gradient(x, 1), poly.gradient(x, 2)},
+                                   p.delta_temperature[e]),
+                            n);
+        }
         return traction(
             stress(p.materials.at(mesh.cells[e].material),
                    {s.field.gradient[0][e], s.field.gradient[1][e], s.field.gradient[2][e]},
@@ -192,7 +201,8 @@ mechanics_balance(const Mesh& mesh, const MechanicsProblem& p, const Solution& s
         const auto& m = p.materials.at(mesh.cells[e].material);
         for (const auto ref : mesh.cells[e].faces) {
             const auto& f = mesh.faces[ref.face];
-            const auto defect = report.value->face_flux[ref.face] / f.area - flux(e, f.normal);
+            const auto defect =
+                report.value->face_flux[ref.face] / f.area - flux(e, f.normal, f.centroid);
             report.value->cell_squared[e] +=
                 std::sqrt(f.area) * f.area * compliance(m, f.normal, defect);
             if (f.owners.size() == 2) {
