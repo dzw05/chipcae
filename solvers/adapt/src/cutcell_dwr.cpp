@@ -200,7 +200,10 @@ Result<DwrReport> goal_estimates(const Mesh& mesh,
                                             1),
                                      f.normal) *
                             .5;
-                        cell_load[e] += f.area / quantities.value[2] * dot(t, variation);
+                        cell_load[e] +=
+                            quantities
+                                .interface_area[static_cast<std::size_t>(&f - mesh.faces.data())] /
+                            quantities.value[2] * dot(t, variation);
                     }
                 }
         for (std::size_t e = 0; e < mesh.cells.size(); ++e)

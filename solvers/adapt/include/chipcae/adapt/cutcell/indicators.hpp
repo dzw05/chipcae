@@ -1,4 +1,5 @@
 #pragma once
+#include "chipcae/adapt/cutcell/traction.hpp"
 #include "chipcae/adapt/cutcell/vem1.hpp"
 #include "chipcae/adapt/stop.hpp"
 namespace chipcae::adapt::cutcell {
@@ -12,6 +13,8 @@ Result<BalanceReport> heat_balance(const Mesh&, const HeatProblem&, const Soluti
 Result<BalanceReport> mechanics_balance(const Mesh&, const MechanicsProblem&, const Solution&);
 struct QoiValues {
     std::array<double, kQoiCount> value{};
+    std::vector<double> interface_area;         // retained measure, shared with both adjoint chains
+    Vec3 interface_force{}, interface_moment{}; // full interface diagnostics only
     std::array<std::vector<double>, kQoiCount> derivative; // full nodal loads, regularised extrema
 };
 Result<QoiValues> quantities(const Mesh&,
@@ -19,7 +22,8 @@ Result<QoiValues> quantities(const Mesh&,
                              const MechanicsProblem&,
                              const Solution& heat,
                              const Solution& mechanics,
-                             double reference_temperature);
+                             double reference_temperature,
+                             const TractionRestriction* = nullptr);
 std::vector<double> regularised_point_load(const Mesh&,
                                            std::size_t vertex,
                                            std::size_t components,

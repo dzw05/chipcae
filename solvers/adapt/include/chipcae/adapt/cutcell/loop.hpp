@@ -5,6 +5,7 @@ struct LoopOptions {
     std::size_t maximum_levels{};
     double reference_temperature{};
     CharacteristicInput characteristic;
+    std::optional<TractionRestriction> traction_restriction;
     std::array<std::optional<double>, kQoiCount> tolerances;
     std::array<GciPolicy, kQoiCount> gci_policy;
 };
@@ -15,6 +16,7 @@ struct LoopLevel {
     std::array<std::optional<GciResult>, kQoiCount> gci;
     std::uint64_t peak_rss_mib{};
     double wall_seconds{}, heat_balance{}, force_balance{}, moment_defect{};
+    Vec3 interface_force{}, interface_moment{};
     std::string stop_reason;
 };
 struct LoopReport {

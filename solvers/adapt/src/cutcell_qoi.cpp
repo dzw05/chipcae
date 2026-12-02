@@ -48,7 +48,8 @@ Result<QoiValues> quantities(const Mesh& mesh,
                              const MechanicsProblem& p,
                              const Solution& heat,
                              const Solution& mechanics,
-                             double reference) {
+                             double reference,
+                             const TractionRestriction* restriction) {
     if (heat.field.components != 1 || mechanics.field.components != 3 ||
         p.delta_temperature.size() != mesh.cells.size() || !std::isfinite(reference))
         return {std::nullopt, "invalid QoI solution dimensions/reference"};
@@ -138,6 +139,18 @@ Result<QoiValues> quantities(const Mesh& mesh,
     out.derivative[1] = std::move(load);
     out.derivative[2].resize(mechanics.field.nodal.size());
     double norm_squared = 0;
+    out.interface_area.resize(mesh.faces.size());
+    for (std::size_t i = 0; i < mesh.faces.size(); ++i) {
+        const auto& f = mesh.faces[i];
+        if (f.owners.size() != 2 ||
+            mesh.cells[f.owners[0]].material == mesh.cells[f.owners[1]].material)
+            continue;
+        const auto retained = restriction ? restricted_interface_area(mesh, f, *restriction)
+                                          : Result<double>{f.area, {}};
+        if (!retained)
+            return {std::nullopt, retained.error};
+        out.interface_area[i] = *retained.value;
+    }
     for (const auto& f : mesh.faces)
         if (f.owners.size() == 2 &&
             mesh.cells[f.owners[0]].material != mesh.cells[f.owners[1]].material) {
@@ -150,7 +163,19 @@ Result<QoiValues> quantities(const Mesh& mesh,
                                         p.delta_temperature[e]),
                                  f.normal) *
                             .5;
-            norm_squared += f.area * dot(t, t);
+            norm_squared +=
+                out.interface_area[static_cast<std::size_t>(&f - mesh.faces.data())] * dot(t, t);
+            // Orient all interface normals from the die (or lower material id).
+            const auto a = f.owners[0], b = f.owners[1];
+            const bool reverse = restriction ? mesh.cells[b].material == restriction->die_material
+                                             : mesh.cells[a].material > mesh.cells[b].material;
+            const auto force = t * (reverse ? -f.area : f.area);
+            const auto center =
+                restriction
+                    ? Vec3{restriction->center[0], restriction->center[1], restriction->bottom}
+                    : (mesh.domain.lower + mesh.domain.upper) * .5;
+            out.interface_force = out.interface_force + force;
+            out.interface_moment = out.interface_moment + cross(f.centroid - center, force);
         }
     out.value[2] = std::sqrt(norm_squared);
     if (out.value[2] > 0)
@@ -176,7 +201,9 @@ Result<QoiValues> quantities(const Mesh& mesh,
                                          f.normal) *
                                 .5;
                             out.derivative[2][3 * mesh.cells[e].vertices[j] + d] +=
-                                f.area / out.value[2] * dot(t, variation);
+                                out.interface_area[static_cast<std::size_t>(&f -
+                                                                            mesh.faces.data())] /
+                                out.value[2] * dot(t, variation);
                         }
             }
     for (double q : out.value)

@@ -68,12 +68,14 @@ Result<LoopReport> run_loop(Background background,
         const auto mech_eq = mechanics_balance(mesh, mechanics_problem, *mechanics.value);
         if (!mech_eq)
             return {std::nullopt, "mechanics indicators: " + mech_eq.error};
-        const auto qoi = quantities(mesh,
-                                    heat_problem,
-                                    mechanics_problem,
-                                    *heat.value,
-                                    *mechanics.value,
-                                    options.reference_temperature);
+        const auto qoi =
+            quantities(mesh,
+                       heat_problem,
+                       mechanics_problem,
+                       *heat.value,
+                       *mechanics.value,
+                       options.reference_temperature,
+                       options.traction_restriction ? &*options.traction_restriction : nullptr);
         if (!qoi)
             return {std::nullopt, "QoIs: " + qoi.error};
         const auto dwr = goal_estimates(
@@ -99,6 +101,8 @@ Result<LoopReport> run_loop(Background background,
         row.heat_cvs = record.counts[0];
         row.mechanics_free_dofs = record.counts[1];
         row.qoi = record.qoi;
+        row.interface_force = qoi.value->interface_force;
+        row.interface_moment = qoi.value->interface_moment;
         row.peak_rss_mib = *rss.value;
         row.heat_balance = heat_eq.value->maximum_relative_residual;
         row.force_balance = mech_eq.value->maximum_relative_residual;

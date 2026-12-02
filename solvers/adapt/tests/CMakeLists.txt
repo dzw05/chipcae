@@ -58,3 +58,9 @@ add_dependencies(chipcae_cutcell_check chipcae_test_product_cutcell_bimetal)
 
 add_dependencies(chipcae_adapt_check chipcae_test_adapt_cutcell_mesh
     chipcae_test_adapt_cutcell_patch chipcae_test_adapt_cutcell_mms)
+
+add_executable(chipcae_test_adapt_cutcell_traction test_cutcell_traction.cpp)
+target_link_libraries(chipcae_test_adapt_cutcell_traction PRIVATE chipcae::adapt)
+chipcae_set_warnings(chipcae_test_adapt_cutcell_traction)
+add_test(NAME adapt_cutcell_traction COMMAND chipcae_test_adapt_cutcell_traction)
+set_tests_properties(adapt_cutcell_traction PROPERTIES LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)

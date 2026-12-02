@@ -47,6 +47,7 @@ int main() {
         mechanics.dirichlet = rigid_constraints(*initial.value);
         LoopOptions options;
         options.maximum_levels = 12;
+        options.traction_restriction = TractionRestriction{{}, u, v, .003, .003, .0006, .001, 2};
         options.reference_temperature = reference;
         options.characteristic = {1.44, .8, .01, 0., 14.4e-6, 20e9, .0001456};
         options.tolerances = {.01, .02, .05};
@@ -60,7 +61,7 @@ int main() {
             << std::setprecision(9)
             << "level leaves cells merged heat_CVs mech_free_DOFs Q_T Q_warp Q_trac eta_T eta_warp "
                "eta_trac rho_T rho_warp rho_trac GCI_T GCI_warp GCI_trac Stern_T Stern_warp "
-               "Stern_trac peak_RSS_MiB seconds heat_balance force_balance moment\n";
+               "Stern_trac peak_RSS_MiB seconds heat_balance force_balance moment |F| |M|\n";
         const auto progress = [](const LoopLevel& l) {
             std::cout << l.level << ' ' << l.leaves << ' ' << l.cells << ' ' << l.merged << ' '
                       << l.heat_cvs << ' ' << l.mechanics_free_dofs;
@@ -80,7 +81,8 @@ int main() {
             for (const auto& cross : l.gci)
                 std::cout << ' ' << (cross && cross->oscillatory ? 1 : 0);
             std::cout << ' ' << l.peak_rss_mib << ' ' << l.wall_seconds << ' ' << l.heat_balance
-                      << ' ' << l.force_balance << ' ' << l.moment_defect
+                      << ' ' << l.force_balance << ' ' << l.moment_defect << ' '
+                      << norm(l.interface_force) << ' ' << norm(l.interface_moment)
                       << " reason=" << l.stop_reason << std::endl;
             test::require(l.peak_rss_mib < 2048, "product test exceeds 2 GiB");
             test::require(l.heat_balance < 1e-12 && l.force_balance < 1e-10,
