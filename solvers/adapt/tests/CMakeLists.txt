@@ -36,3 +36,15 @@ target_link_libraries(chipcae_test_adapt_cutcell_patch PRIVATE chipcae::adapt)
 chipcae_set_warnings(chipcae_test_adapt_cutcell_patch)
 add_test(NAME adapt_cutcell_patch COMMAND chipcae_test_adapt_cutcell_patch)
 set_tests_properties(adapt_cutcell_patch PROPERTIES LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)
+
+add_executable(chipcae_test_adapt_cutcell_mms test_cutcell_mms.cpp)
+target_link_libraries(chipcae_test_adapt_cutcell_mms PRIVATE chipcae::adapt)
+chipcae_set_warnings(chipcae_test_adapt_cutcell_mms)
+add_test(NAME adapt_cutcell_mms COMMAND chipcae_test_adapt_cutcell_mms)
+set_tests_properties(adapt_cutcell_mms PROPERTIES LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)
+
+add_custom_target(chipcae_cutcell_check
+    COMMAND ctest -R "^(adapt_cutcell_|solve_product_cutcell_)" -j1 --output-on-failure -V
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+    DEPENDS chipcae_test_adapt_cutcell_mesh chipcae_test_adapt_cutcell_patch chipcae_test_adapt_cutcell_mms
+    USES_TERMINAL VERBATIM)

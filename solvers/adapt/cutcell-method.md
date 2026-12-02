@@ -1,0 +1,94 @@
+# Cut-cell adaptivity in M3
+
+The `chipcae::adapt::cutcell` path has no optional solver dependency. Geometry is
+an ordered collection of convex regions: the first region containing a point
+supplies its positive material id; uncovered points are void. Cutting uses the
+union of region planes, independently of region priority. Repeated plane splits
+therefore preserve convex integration pieces even when adjacent pieces ultimately
+have the same material.
+
+## Background and topology
+
+The seed tensor grid must contain each explicitly declared stack interface.
+Embedded inclusion surfaces can remain cutting planes (for example, a die top
+inside a mold layer). In-plane, thickness and octree refinements allocate fresh
+monotone ids. Refinement and all induced face/edge/corner 2:1 balancing operate
+on a candidate copy; a budget or precision failure leaves the original intact.
+
+Leaf faces are tiled by face-neighbour intersections. Every axis edge receives
+all vertices on its supporting line before clipping, including vertices introduced
+by edge and corner neighbours. Plane intersections use lexicographically ordered
+endpoints. Coordinate hashes use `1e-12 * domain_diagonal`; the stored coordinates
+are the original computed points rather than quantised coordinates. Sorted vertex
+sets identify shared polygons. Polygon orientation is outward from the first
+owner; cell references carry its sign.
+
+Small pieces merge only across same-material faces. A non-small neighbour takes
+precedence, then maximum total shared area, then stable piece order. For a union,
+the denominator of its volume fraction is the sum of the volumes of its unique
+background leaves. Interior union faces disappear; original convex pieces remain
+available for geometry queries and integration. Isolated small material components
+are retained and counted.
+
+## Lowest-order VEM
+
+Each polygon has an affine gradient projection derived from oriented boundary
+edge integrals. Its constant is fixed by the polygon vertex mean. Integrating that
+affine polynomial supplies the enhanced-space face integral, including polygons
+with collinear hanging nodes. The divergence theorem then yields each nodal
+basis function's cell gradient. The affine cell projection uses the cell vertex
+mean and reproduces all linear functions.
+
+The scalar consistency matrix is `k V D^T D`. Elasticity uses engineering shear
+strains `[xx, yy, zz, 2xy, 2yz, 2xz]` and the isotropic constitutive matrix. Its
+consistency matrix is `V B^T C B`. Both add `scale * (I-P)^T(I-P)`, with scale equal
+to consistency trace divided by the local number of DOFs. The elastic projection
+retains the full affine field, including rigid modes. Cellwise thermal loads are
+`V B^T C [alpha DeltaT I]`. Essential conditions are eliminated before CSR assembly;
+CG uses a Jacobi preconditioner and verifies the recomputed residual.
+
+Vertices internal to an agglomerate remain as integration geometry but do not
+become algebraic DOFs. Free-DOF counts therefore exclude those unused vertices as
+well as constrained DOFs. Warm starts evaluate the old cell's affine projection
+at new vertices, locating the point in retained convex pieces. This is a steady
+field interpolation; it does not claim conservation of transient energy or mass.
+
+## Balance reconstruction
+
+Face fluxes start from the average constitutive normal flux. Graph edge weights
+are face area divided by its square-root length. Three scalar cell-graph solves
+reconstruct elastic force components; one reconstructs heat flux. Essential faces
+absorb corrections. Pure-Neumann connected components have one fixed graph gauge;
+the remaining compatibility equation is checked explicitly. Reconstructed forces
+are shared with opposite signs by adjacent cells. Cell power/force residuals and
+elastic moment defects are reported separately. Moment equilibrium is diagnostic,
+not imposed by a scalar graph solve.
+
+No independent true solution enters these reconstructions. Analytic references
+are restricted to verification tests. Direct polyhedral refinement remains an
+explicit failure-returning interface; refinement acts on background leaves.
+
+## Goals and DWR
+
+Temperature rise uses the maximum active nodal temperature. Its adjoint load is
+a volume-normalised average of the projected nodal basis over cells within twice
+the local background size of the maximum. Top warpage removes a least-squares
+plane using exact surface integrals, rather than equal vertex weights; the
+regularised extrema load includes the derivative of that plane fit. Interface
+traction is the surface L2 norm of the average total stress traction, with its
+exact nodal linearisation at fixed cell temperature.
+
+Homogeneous adjoints use the primal reduced matrix. Mechanical goals also supply
+a heat-adjoint load through the thermal-strain coupling, including the explicit
+temperature derivative of interface traction. On each vertex-sharing cell patch,
+a pivoted and reorthogonalised quadratic least-squares fit supplies the enriched
+adjoint. Rank-deficient patches fail explicitly. Residuals include cell sources,
+interior constitutive flux/stress jumps and natural boundary defects. Total stress
+contains the thermal-strain contribution, so its jump includes thermal face loads.
+Local signed heat and mechanical residual contributions are added before taking
+the absolute global estimate and squared local marking contributions.
+
+Degree-two triangle/tetrahedron rules integrate these quadratic weights exactly.
+Tetrahedra are formed inside the retained convex pieces; no centroid-star-shaped
+assumption is made about an agglomerate. Analytic MMS errors are diagnostic and
+never supplied to production estimators.

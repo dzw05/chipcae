@@ -20,6 +20,13 @@ Result<QoiValues> quantities(const Mesh&,
                              const Solution& heat,
                              const Solution& mechanics,
                              double reference_temperature);
+std::vector<double> regularised_point_load(const Mesh&,
+                                           std::size_t vertex,
+                                           std::size_t components,
+                                           std::size_t component,
+                                           bool top_surface = false);
+Result<GoalEstimate>
+heat_goal_estimate(const Mesh&, const HeatProblem&, const Solution&, std::span<const double> load);
 struct DwrReport {
     std::array<GoalEstimate, kQoiCount> goal;
 };

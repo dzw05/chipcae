@@ -93,6 +93,54 @@ int main() {
         test::require(bool(nonpatch_meq), nonpatch_meq.error.c_str());
         test::require(mech_eq.value->energy_estimate < 1e-8 * nonpatch_meq.value->energy_estimate,
                       "patch mechanics indicator relative to nonpatch");
+        const auto qoi = quantities(mesh, heat, mechanics, *th.value, *elastic.value, 2);
+        test::require(bool(qoi), qoi.error.c_str());
+        double load_sum = 0;
+        for (double load : qoi.value->derivative[0])
+            load_sum += load;
+        test::require(std::abs(load_sum - 1) < 1e-12,
+                      "regularised temperature functional normalisation");
+        std::array<double, 3> plane_derivative{};
+        auto tilted = *elastic.value;
+        std::vector<double> direction(tilted.field.nodal.size());
+        for (std::size_t v = 0; v < mesh.vertices.size(); ++v) {
+            const auto& x = mesh.vertices[v];
+            const double load = qoi.value->derivative[1][3 * v + 2];
+            plane_derivative[0] += load;
+            plane_derivative[1] += load * x[0];
+            plane_derivative[2] += load * x[1];
+            tilted.field.nodal[3 * v + 2] += .11 + .2 * x[0] - .3 * x[1];
+            for (std::size_t d = 0; d < 3; ++d)
+                direction[3 * v + d] =
+                    .01 * static_cast<double>(d + 1) * std::sin(1.2 * x[0] + .4 * x[1] + .8 * x[2]);
+        }
+        test::require(norm(plane_derivative) < 1e-12, "warpage adjoint must annihilate planes");
+        tilted.field = project_field(mesh, tilted.projection, tilted.field.nodal, 3);
+        const auto tilted_q = quantities(mesh, heat, mechanics, *th.value, tilted, 2);
+        test::require(bool(tilted_q), tilted_q.error.c_str());
+        test::require(std::abs(tilted_q.value->value[1] - qoi.value->value[1]) < 1e-12,
+                      "area weighted plane removal invariance");
+        auto plus = *elastic.value, minus = *elastic.value;
+        constexpr double step = 1e-5;
+        double analytic_derivative = 0;
+        for (std::size_t v = 0; v < direction.size(); ++v) {
+            plus.field.nodal[v] += step * direction[v];
+            minus.field.nodal[v] -= step * direction[v];
+            analytic_derivative += qoi.value->derivative[2][v] * direction[v];
+        }
+        plus.field = project_field(mesh, plus.projection, plus.field.nodal, 3);
+        minus.field = project_field(mesh, minus.projection, minus.field.nodal, 3);
+        const auto qp = quantities(mesh, heat, mechanics, *th.value, plus, 2);
+        const auto qn = quantities(mesh, heat, mechanics, *th.value, minus, 2);
+        test::require(bool(qp) && bool(qn), "traction derivative evaluation");
+        const double fd = (qp.value->value[2] - qn.value->value[2]) / (2 * step);
+        test::require(std::abs(fd - analytic_derivative) < 1e-7 * (1 + std::abs(fd)),
+                      "traction QoI derivative finite difference");
+        const auto patch_goals =
+            goal_estimates(mesh, heat, mechanics, *th.value, *elastic.value, *qoi.value);
+        test::require(bool(patch_goals), patch_goals.error.c_str());
+        for (const auto& goal : patch_goals.value->goal)
+            test::require(goal.eta < 1e-8, "patch DWR should be roundoff");
         double stabilization = 0;
         for (double e : th.value->stabilization)
             stabilization += e;
