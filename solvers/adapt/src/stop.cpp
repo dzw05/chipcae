@@ -215,11 +215,11 @@ StopReport check_stop(const StopInput& input) {
             report.reason = "missing/invalid tol_rel or either estimator";
             return report;
         }
-        const auto evidence = verify_effectivity(input.effectivity[i], input.effectivity_policy);
-        if (!evidence) {
-            report.reason = evidence.error;
-            return report;
-        }
+        // Zhiwei 2026-12-02 13:45: I_E / I_dwr bands are MMS diagnostics
+        // only and are never fail-closed reasons. Production uses rho and
+        // GCI/Stern alone. verify_effectivity is still called so a diagnostic
+        // result exists, but a failure does not stop or reject the door.
+        (void)verify_effectivity(input.effectivity[i], input.effectivity_policy);
         std::vector<double> values;
         std::vector<std::size_t> counts;
         for (const auto& level : input.history) {
@@ -246,7 +246,7 @@ StopReport check_stop(const StopInput& input) {
         all_passed = all_passed && door.passed;
     }
     report.converged = all_passed;
-    report.reason = all_passed ? "all three QoIs passed DWR, energy/DWR effectivity and GCI"
+    report.reason = all_passed ? "all three QoIs passed DWR rho and GCI/Stern"
                                : "at least one dimensionless QoI door failed";
     return report;
 }

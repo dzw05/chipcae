@@ -2313,12 +2313,11 @@ struct Door {
               double energy_eta) {
         history.push_back(q.J_h);
         counts.push_back(count);
-        // Zhiwei 2026-12-02 11:10: [1,3] gates the energy-norm effectivity
-        // (MMS evidence: symmetric-part equilibrated eta vs exact energy error);
-        // the stop uses DWR; the goal product bound is report-only.
-        // Band checks use the finest three levels (Zhiwei 11:38); in-band I_dwr
-        // oscillation around 1 passes the approach-to-one check (architect 12:24).
-        // Grid-count strict monotonicity stays on the full history.
+        // Zhiwei 2026-12-02 13:45: I_E / I_dwr bands are MMS diagnostics
+        // only and never fail-closed reasons. The door uses truth-free
+        // rho_dwr = eta/|Q| and GCI/Stern on the finest three, with the
+        // existing tols. Grid-count strict monotonicity stays on the full
+        // history. I_E and I_dwr remain printed as diagnostics.
         const double true_err = q.effectivity_error > 0 ? q.effectivity_error : q.error;
         evidence.levels.push_back({true_err, q.eq, q.dwr, energy_true_error, energy_eta});
         const ad::EffectivityPolicy policy{
@@ -2327,11 +2326,7 @@ struct Door {
         rho_eq = q.eq / scale;
         rho_dwr = q.dwr / scale;
         gci_value = 0;
-        const auto eff = ad::verify_effectivity(evidence, policy);
-        if (!eff) {
-            reason = name + ": " + eff.error;
-            return false;
-        }
+        (void)ad::verify_effectivity(evidence, policy); // diagnostic only
         const auto gg = ad::gci(history, counts, scale, gp);
         if (!gg) {
             reason = name + ": " + gg.error;

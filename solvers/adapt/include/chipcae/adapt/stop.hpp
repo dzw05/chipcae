@@ -40,11 +40,13 @@ Result<GciResult> gci(std::span<const double> values,
                       const GciPolicy&);
 
 enum class ReferenceOrigin { Unspecified, Manufactured, Analytic };
-// Zhiwei 2026-12-02 11:10: the [1,3] band gates ENERGY-norm effectivity
-// energy_eta / energy_true_error; the stop uses DWR (dwr_eta / true_error in its
-// band); the goal product bound equilibrated_eta is REPORT-ONLY. Energy evidence
-// needs an independent true error, so it is gated on MMS/analytic tests only.
-// equilibrated_eta is report-only and not validated.
+// Zhiwei 2026-12-02 13:45: I_E and I_dwr bands are optional MMS diagnostics
+// only (energy_eta / energy_true_error and dwr_eta / true_error). They are
+// never fail-closed reasons for the production stop. The stop uses only
+// truth-free quantities: dwr_eta (and optionally the report-only product
+// bound), rho = eta/|Q| against the existing tols 0.01/0.02/0.05, and
+// GCI/Stern on the finest three levels. Do not change those tols.
+// equilibrated_eta remains report-only and not validated.
 struct EffectivitySample {
     double true_error{}, equilibrated_eta{}, dwr_eta{};
     double energy_true_error{}, energy_eta{};
@@ -53,14 +55,11 @@ struct EffectivityEvidence {
     ReferenceOrigin origin{};
     std::vector<EffectivitySample> levels;
 };
-// Callers MUST explicitly set the bands: energy-norm [1,3] and DWR [0.5,2], and
-// a roundoff allowance for trend comparison. Band checks use the finest three
-// evidence levels (Zhiwei 2026-12-02 11:38). If every I_dwr in that window
-// already lies inside the declared DWR band, the approach-to-one trend check
-// passes (architect 2026-12-02 12:24, implementing 11:38; oscillation around
-// 1 is not a deteriorating estimator). equilibrated_lower/upper are the
-// pre-11:10 names of the energy band, kept for compatibility; energy_lower/
-// upper take precedence when set.
+// verify_effectivity remains available as an MMS diagnostic. It is not a
+// production-stop gate (Zhiwei 2026-12-02 13:45). Callers may still set the
+// historical [1,3] and [0.5,2] bands for reporting. equilibrated_lower/upper
+// are the pre-11:10 names of the energy band; energy_lower/upper take
+// precedence when set.
 struct EffectivityPolicy {
     std::optional<double> equilibrated_lower, equilibrated_upper, dwr_lower, dwr_upper;
     std::optional<double> trend_roundoff;
