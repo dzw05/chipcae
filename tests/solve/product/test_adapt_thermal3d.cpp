@@ -497,7 +497,7 @@ void run() {
     std::vector<double> history_q;
     std::vector<std::size_t> history_n;
     ad::EffectivityEvidence evidence{ad::ReferenceOrigin::Manufactured, {}};
-    const ad::EffectivityPolicy policy{kEqLower, kEqUpper, kDwrLower, kDwrUpper, kTrendRoundoff};
+    const ad::EffectivityPolicy policy{kEqLower, kEqUpper, kDwrLower, kDwrUpper, kTrendRoundoff, std::nullopt, std::nullopt};
     const ad::GciPolicy gci_policy{
         kEffectiveOrder, kOrderNeighborhood, kRootTolerance, kMaximumOrder};
     bool converged = false;

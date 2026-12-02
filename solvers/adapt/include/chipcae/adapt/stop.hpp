@@ -53,10 +53,13 @@ struct EffectivityEvidence {
     std::vector<EffectivitySample> levels;
 };
 // Callers MUST explicitly set the bands: energy-norm [1,3] and DWR [0.5,2], and
-// a roundoff allowance for trend comparison. Band and trend checks use the
-// finest three evidence levels (Zhiwei 2026-12-02 11:38). equilibrated_lower/
-// upper are the pre-11:10 names of the energy band, kept for compatibility;
-// energy_lower/upper take precedence when set.
+// a roundoff allowance for trend comparison. Band checks use the finest three
+// evidence levels (Zhiwei 2026-12-02 11:38). If every I_dwr in that window
+// already lies inside the declared DWR band, the approach-to-one trend check
+// passes (architect 2026-12-02 12:24, implementing 11:38; oscillation around
+// 1 is not a deteriorating estimator). equilibrated_lower/upper are the
+// pre-11:10 names of the energy band, kept for compatibility; energy_lower/
+// upper take precedence when set.
 struct EffectivityPolicy {
     std::optional<double> equilibrated_lower, equilibrated_upper, dwr_lower, dwr_upper;
     std::optional<double> trend_roundoff;
