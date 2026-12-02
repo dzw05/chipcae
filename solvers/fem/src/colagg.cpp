@@ -315,6 +315,7 @@ Matrix sparse_matrix(SparseRows rows, PetscInt columns) {
     for (auto& row : rows) {
         std::sort(row.begin(), row.end());
         for (const auto& [column, value] : row) {
+            // Drop exact zeros only; retain NaNs so numerical failures stay visible.
             if (std::abs(value) <= 0.)
                 continue;
             indices.push_back(column);
@@ -1114,6 +1115,9 @@ void setup_colagg_ksp(KSP ksp,
         check(KSPSetNormType(smoother, KSP_NORM_NONE), "smoother norm");
         check(KSPSetConvergenceTest(smoother, KSPConvergedSkip, nullptr, nullptr),
               "smoother convergence");
+        // The brief fixes PETSc's default smoothing band [0.1, 1.1] * estimated
+        // lambda_max of each preconditioned operator, targeting its upper spectrum.
+        // These are estimator-based smoothing bounds, not a certified full spectrum.
         check(KSPChebyshevEstEigSet(smoother, 0, .1, 0, 1.1), "Chebyshev interval");
         check(KSPGetPC(smoother, &pc), "smoother PC");
         if (level == 1) {
