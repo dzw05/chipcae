@@ -41,6 +41,8 @@ chipcae_set_warnings(k1_coarse_eq_cap)
 add_test(NAME k1_coarse_eq_cap COMMAND k1_coarse_eq_cap)
 set_tests_properties(k1_coarse_eq_cap PROPERTIES LABELS "mesh;tierA" TIMEOUT 60)
 add_executable(k1_background background.cpp)
+# Mesh CI builds k1_background explicitly before running all mesh-labeled tests.
+add_dependencies(k1_background k1_coarse_eq_cap)
 target_link_libraries(k1_background PRIVATE chipcae_mesh_background)
 target_compile_definitions(k1_background PRIVATE K1_ROOT="${PROJECT_SOURCE_DIR}")
 chipcae_set_warnings(k1_background)
