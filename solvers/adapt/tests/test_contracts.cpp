@@ -89,6 +89,59 @@ StopInput passing_input() {
     }
     return input;
 }
+void stern_branch_contracts() {
+    const std::array<std::size_t, 3> n{8, 64, 512};
+    struct Case {
+        std::array<double, 3> q;
+        bool valid, oscillatory, stop;
+        double value;
+    };
+    const std::array<Case, 10> cases{{
+        {{{1.000, 1.010, 1.030}}, false, false, false, 0}, // R=2
+        {{{1.000, 1.001, 1.002}}, false, false, false, 0}, // R=1
+        {{{1.030, 1.020, 1.000}}, false, false, false, 0}, // descending R=2
+        {{{1.000, 1.004, 1.001}}, true, true, true, .002 / 1.001},
+        {{{1.0, 1.0, 1.0}}, true, true, true, 0},
+        {{{1.0, 1.004, 1.004}}, true, true, true, .002 / 1.004},
+        {{{1.0, 1.0, 1.001}}, false, false, false, 0},
+        {{{1.0, 1.0 + 2e-15, 1.0 + 4e-15}}, true, true, true, 0},
+        {{{1.0, 1.004, 1.004 + 2e-15}}, true, true, true, .002 / 1.004},
+        {{{1.0, 1.0 + 2e-15, 1.001}}, false, false, false, 0},
+    }};
+    for (const auto& c : cases) {
+        const auto cross = gci(c.q, n, 1, gci_policy());
+        require(bool(cross) == c.valid, "§8.6 window classification");
+        if (cross) {
+            require(cross.value->oscillatory == c.oscillatory, "Stern branch flag");
+            close(cross.value->value, c.value, "independent half-range or plateau uncertainty");
+        } else {
+            require(cross.error == "divergent window (R>=1)", "divergence reason");
+        }
+        auto input = passing_input();
+        input.dwr_eta.fill(1e-20); // tiny rho must never hide divergence
+        for (std::size_t i = 0; i < 3; ++i)
+            input.history[i].qoi[0] = c.q[i];
+        require(check_stop(input).converged == c.stop, "§8.6 production stop");
+    }
+    const std::array<double, 3> converging{1.004, 1.001, 1.00025};
+    const auto richardson = gci(converging, n, 1, gci_policy());
+    require(bool(richardson) && !richardson.value->oscillatory && richardson.value->order_observed,
+            "monotone convergence must retain Richardson GCI");
+    close(richardson.value->observed_order, 2., "monotone second order");
+    close(richardson.value->value, 1.25 * .00025 / 1.00025, "monotone fine GCI");
+    const std::array<double, 3> excessive_order{1.004, 1.001, 1.000999999};
+    require(!gci(excessive_order, n, 1, gci_policy()),
+            "monotone root above declared maximum must fail rather than use Stern");
+    auto input = passing_input();
+    input.dwr_eta.fill(1e-20);
+    for (std::size_t i = 0; i < 3; ++i)
+        input.history[i].qoi[0] = excessive_order[i];
+    require(!check_stop(input).converged, "out-of-range root must not stop");
+    const std::array<std::size_t, 3> unequal_n{8, 512, 4096};
+    const std::array<double, 3> no_positive_root{1.0, 1.003, 1.005};
+    require(!gci(no_positive_root, unequal_n, 1, gci_policy()),
+            "unequal-ratio monotone window without positive root must fail");
+}
 void stop_contracts() {
     auto input = passing_input();
     auto report = check_stop(input);
@@ -163,28 +216,25 @@ void stop_contracts() {
         require(!check_stop(large).converged, "oscillatory U/|Q| above tol fails");
     }
     {
-        // Architect 2026-12-02 13:03 (implementation of Zhiwei 11:38): a
-        // plateau or irregular (non-positive / undefined p_obs) window falls
-        // through to Stern U/|Q|.
+        // solver-architect ruling §8.6 2026-12-02 17:58 (Stern et al. 2001).
+        // A zero coarse change followed by a nonzero change is divergent.
         auto plateau = passing_input();
         plateau.history[0].qoi[0] = 1.0000;
         plateau.history[1].qoi[0] = 1.0000;
         plateau.history[2].qoi[0] = 1.0010;
         report = check_stop(plateau);
-        require(report.converged, "plateau U/|Q| below tol passes");
-        close(report.doors[0].gci_value, 0.0005 / 1.0010, "plateau Stern U/|Q|");
+        require(!report.converged, "zero coarse and nonzero fine change must fail");
         auto growing = passing_input();
         growing.history[0].qoi[0] = 1.0000;
         growing.history[1].qoi[0] = 1.0001;
         growing.history[2].qoi[0] = 1.0020;
         report = check_stop(growing);
-        require(report.converged, "irregular p_obs<=0 with U/|Q| below tol passes");
-        close(report.doors[0].gci_value, 0.0010 / 1.0020, "irregular Stern U/|Q|");
+        require(!report.converged, "growing changes cannot use Stern even with small range");
         auto wide = passing_input();
         wide.history[0].qoi[0] = 1.00;
         wide.history[1].qoi[0] = 1.00;
         wide.history[2].qoi[0] = 1.05;
-        require(!check_stop(wide).converged, "plateau U/|Q| above tol fails");
+        require(!check_stop(wide).converged, "zero coarse change followed by wide change fails");
         auto zero = passing_input();
         zero.history[0].qoi[0] = 0.02;
         zero.history[1].qoi[0] = 0.01;
@@ -273,6 +323,7 @@ void stop_contracts() {
 int main() {
     try {
         marking_and_reconstruction();
+        stern_branch_contracts();
         stop_contracts();
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

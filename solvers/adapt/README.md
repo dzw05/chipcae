@@ -126,8 +126,15 @@ for mechanics. Unequal-ratio p solves
 The positive root is bracketed inside the explicitly declared order range.
 At least three monotone levels and an order in the declared theoretical
 neighborhood give Fs=1.25; two levels or an out-of-neighborhood positive order
-give Fs=3.0. An oscillatory, plateaued or irregular finest-three window
-uses Stern U/|Q_fine|, U=(max(Q)-min(Q))/2. Nondecreasing grid counts fail.
+give Fs=3.0. Per solver-architect ruling §8.6 2026-12-02 17:58 (Stern et al.
+2001), define eps_c=Q2-Q1, eps_f=Q3-Q2, R=eps_f/eps_c in the finest-last
+three-level window. Monotone convergence (0<R<1) uses Richardson GCI; failure
+to find a positive order in the declared range fails the door. Oscillation
+(R<0) uses Stern U/|Q_fine|, U=(max(Q)-min(Q))/2. Divergence (R>=1) fails
+with `divergent window (R>=1)` and returns no uncertainty estimate.
+Differences with magnitude <=1e-14*|Q_fine| count as zero: both zero give
+plateau value 0; fine-only zero uses the half range; coarse-only zero fails.
+Nondecreasing grid counts fail.
 Fine GCI is Fs |delta_fine|/[|Q_fine| (r_fine^p-1)].
 Any recorded peak RSS above 15360 MiB returns a terminal failure; the caller
 must stop refinement. Linux/macOS process peak RSS measurement is provided;

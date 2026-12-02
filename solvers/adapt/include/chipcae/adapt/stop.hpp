@@ -30,9 +30,11 @@ struct GciResult {
 // Counts are control volumes (heat) / free DOFs (mechanics), h=N^(-1/3).
 // Counts must strictly increase over the FULL history. QoI monotonicity,
 // observed order and GCI use only the finest three levels (Zhiwei 2026-12-02
-// 11:10); an oscillating, plateaued, or irregular (non-positive / undefined
-// p_obs) window returns the Stern et al. (2001) uncertainty U/|Q| instead
-// (Zhiwei 2026-12-02 11:38; architect 13:03, not a new gate).
+// 11:10). Solver-architect ruling §8.6 2026-12-02 17:58 (Stern et al. 2001):
+// 0<R<1 uses Richardson; R<0 uses Stern half range; R>=1 fails. With zero
+// tolerance 1e-14*|Q_fine|, both changes zero return 0, fine-only zero uses
+// half range, coarse-only zero fails. A monotone root outside the declared
+// range fails, without a Stern fallback.
 inline constexpr std::size_t kStopWindowLevels = 3;
 // The legacy scale argument is not used in the denominator; |values.back()|
 // must be finite and nonzero (Zhiwei 2026-12-02 15:26).

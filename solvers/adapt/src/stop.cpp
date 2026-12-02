@@ -65,10 +65,8 @@ Result<GciResult> gci(std::span<const double> q,
     // levels only (both differences of the observed-order triple).
     const std::size_t first = q.size() > kStopWindowLevels ? q.size() - kStopWindowLevels : 0;
     auto stern = [&]() -> Result<GciResult> {
-        // Zhiwei 2026-12-02 11:38 and architect 13:03 (implementation of 11:38,
-        // not a new gate): oscillatory, plateaued or irregular convergence per
-        // Stern, Wilson, Coleman & Paterson (2001): U = (max-min)/2 over the
-        // window; the door compares U/|Q_fine| with the existing QoI tol.
+        // solver-architect ruling §8.6 2026-12-02 17:58 (Stern et al. 2001):
+        // only oscillatory or zero-fine-change windows use the half range.
         const auto [lo, hi] =
             std::minmax_element(q.begin() + static_cast<std::ptrdiff_t>(first), q.end());
         const long double fine = std::abs(static_cast<long double>(q.back()));
@@ -82,20 +80,26 @@ Result<GciResult> gci(std::span<const double> q,
         r.oscillatory = true;
         return {r, {}};
     };
-    bool use_stern = false;
-    for (std::size_t i = first + 1; i < q.size(); ++i) {
-        const long double current = static_cast<long double>(q[i]) - q[i - 1];
-        if (!(std::abs(current) > 0))
-            use_stern = true;
-        else if (i > first + 1) {
-            const long double previous = static_cast<long double>(q[i - 1]) - q[i - 2];
-            if (std::abs(previous) > 0 && (current > 0) != (previous > 0))
-                use_stern = true;
-        }
-    }
-    if (use_stern)
-        return stern();
     const std::size_t last = q.size() - 1;
+    const long double eps_f = static_cast<long double>(q[last]) - q[last - 1];
+    const long double zero_tolerance = 1e-14L * fine_scale;
+    const bool fine_zero = std::abs(eps_f) <= zero_tolerance;
+    // solver-architect ruling §8.6 2026-12-02 17:58 (Stern et al. 2001).
+    // Test zero changes before ratios; avoid division overflow for tiny eps_c.
+    if (q.size() >= kStopWindowLevels) {
+        const long double eps_c = static_cast<long double>(q[last - 1]) - q[last - 2];
+        const bool coarse_zero = std::abs(eps_c) <= zero_tolerance;
+        if (coarse_zero && fine_zero)
+            return {GciResult{0., 0., 1., false, true}, {}};
+        if (coarse_zero)
+            return fail<GciResult>("divergent window (R>=1)");
+        if (fine_zero || (eps_f > 0) != (eps_c > 0))
+            return stern();
+        if (std::abs(eps_f) >= std::abs(eps_c))
+            return fail<GciResult>("divergent window (R>=1)");
+    } else if (fine_zero) {
+        return {GciResult{0., 0., 1., false, true}, {}};
+    }
     const long double log_rf =
         std::log(static_cast<long double>(n[last]) / n[last - 1]) / kEffectiveDimension;
     long double p = *policy.theoretical_order;
@@ -110,14 +114,14 @@ Result<GciResult> gci(std::span<const double> q,
         // Limit p->0 is log(rc)/log(rf). A ratio at/below this limit implies
         // p_obs<=0, even when the refinement ratios differ.
         if (!(target > std::log(log_rc / log_rf)))
-            return stern();
+            return fail<GciResult>("monotone Richardson order outside declared range");
         const auto log_ratio = [&](long double order) {
             return order * log_rf + std::log(std::expm1(order * log_rc)) -
                    std::log(std::expm1(order * log_rf));
         };
         long double lower = 0, upper = *policy.maximum_observed_order;
         if (!std::isfinite(log_ratio(upper)) || log_ratio(upper) < target)
-            return stern();
+            return fail<GciResult>("monotone Richardson order outside declared range");
         bool solved = false;
         for (unsigned iteration = 0; iteration < kMaximumRootIterations; ++iteration) {
             p = (lower + upper) / 2;
@@ -131,7 +135,7 @@ Result<GciResult> gci(std::span<const double> q,
             }
         }
         if (!solved || !(p > 0) || !std::isfinite(p))
-            return stern();
+            return fail<GciResult>("monotone Richardson order root not found");
         if (std::abs(p - *policy.theoretical_order) <= *policy.order_neighborhood)
             fs = kObservedSafetyFactor;
     }
