@@ -4,11 +4,13 @@
 #include <algorithm>
 #include <chrono>
 #include <iomanip>
+#include <limits>
 using namespace package_study;
 int main(int argc, char** argv) {
     try {
         test::require(argc == 3 || argc == 4,
-                      "usage: k2_uniform level compare_warm(0|1) [heat|constant|centroid]");
+                      "usage: k2_uniform level compare_warm(0|1) "
+                      "[heat|constant|centroid|fineheat|linear|linear-centroid]");
         const auto level = static_cast<unsigned>(std::stoul(argv[1]));
         const bool size_only = std::string(argv[2]) == "size";
         const bool compare_warm = !size_only && std::stoul(argv[2]) != 0;
@@ -49,19 +51,67 @@ int main(int argc, char** argv) {
         if (size_only)
             return 0;
         const std::string mode = argc == 4 ? argv[3] : "heat";
-        auto heat =
-            mode == "constant" ? Result<Solution>{Solution{}, {}} : solve_heat(*mesh.value, f.heat);
+        const bool prescribed = mode == "constant" || mode == "linear" || mode == "linear-centroid";
+        auto heat = prescribed ? Result<Solution>{Solution{}, {}} : solve_heat(*mesh.value, f.heat);
         if (mode == "constant") {
             heat.value->field.nodal.assign(mesh.value->vertices.size(), 293.15);
             f.mechanics.delta_temperature.assign(mesh.value->cells.size(), -100);
         }
         test::require(bool(heat), heat.error.c_str());
+        if (mode == "linear" || mode == "linear-centroid") {
+            std::vector<double> nodal;
+            for (const auto& x : mesh.value->vertices)
+                nodal.push_back(293.15 - 100 + 20 * x[2] / .0012 + 10 * x[0] / .01 +
+                                6 * x[1] / .01);
+            const auto pi = projections(*mesh.value);
+            test::require(bool(pi), pi.error.c_str());
+            heat.value->projection = *pi.value;
+            heat.value->field = project_field(*mesh.value, *pi.value, nodal, 1);
+        }
+        if (mode == "fineheat") {
+            Fixture fine;
+            for (unsigned l = 0; l < 2; ++l) {
+                const auto refined = fine.background.uniformly_refined();
+                test::require(bool(refined), refined.error.c_str());
+                fine.background = *refined.value;
+            }
+            const auto fine_mesh = build_mesh(fine.background, fine.geometry);
+            test::require(bool(fine_mesh), fine_mesh.error.c_str());
+            const auto fine_heat = solve_heat(*fine_mesh.value, fine.heat);
+            test::require(bool(fine_heat), fine_heat.error.c_str());
+            const auto values = transfer(*fine_mesh.value, *fine_heat.value, *mesh.value);
+            test::require(bool(values), values.error.c_str());
+            const auto pi = projections(*mesh.value);
+            test::require(bool(pi), pi.error.c_str());
+            heat.value->projection = *pi.value;
+            heat.value->field = project_field(*mesh.value, *pi.value, *values.value, 1);
+        }
         if (mode != "constant") {
             test::require(bool(set_temperature(*mesh.value, *heat.value, 293.15, f.mechanics)),
                           "set affine package heat load");
-            if (mode == "centroid")
+            if (mode == "centroid" || mode == "linear-centroid")
                 f.mechanics.temperature_gradient.clear();
         }
+        std::map<int, std::array<double, 4>> thermal_moments;
+        for (std::size_t e = 0; e < mesh.value->cells.size(); ++e) {
+            const auto& c = mesh.value->cells[e];
+            const auto& mat = f.mechanics.materials.at(c.material);
+            const double ca = mat.young * mat.expansion / (1 - 2 * mat.poisson);
+            auto& values = thermal_moments[c.material];
+            values[0] += c.volume;
+            values[1] += c.volume * f.mechanics.delta_temperature[e];
+            values[2] += ca * c.volume * f.mechanics.delta_temperature[e] * (c.centroid[2] - .0006);
+            values[3] +=
+                ca * k2::integrate_cell(*mesh.value, e, [&](const Vec3& x) {
+                    return temperature_value(*mesh.value, f.mechanics, e, x) * (x[2] - .0006);
+                });
+        }
+        for (const auto& [material, m] : thermal_moments)
+            std::cout << "thermal_moments mode=" << mode << " L=" << level
+                      << " material=" << material << " volume=" << m[0]
+                      << " mean_DT=" << m[1] / m[0] << " centroid_bending_work=" << 2 * m[2]
+                      << " actual_bending_work=" << 2 * m[3]
+                      << " lost_gradient_work=" << 2 * (m[3] - m[2]) << std::endl;
         const auto state = k2::mechanics_state(*mesh.value, f.mechanics);
         test::require(bool(state), state.error.c_str());
         const auto q = quantities(*mesh.value,
@@ -88,6 +138,26 @@ int main(int argc, char** argv) {
                     return (value - dot(q.value->top_plane, basis)) * basis[d];
                 });
         }
+        double trace_hi = -std::numeric_limits<double>::infinity(), trace_lo = -trace_hi;
+        for (std::size_t fi = 0; fi < mesh.value->faces.size(); ++fi) {
+            const auto& face = mesh.value->faces[fi];
+            if (face.owners.size() != 1 || std::abs(face.centroid[2] - .0012) > 1e-14)
+                continue;
+            for (std::size_t j = 1; j + 1 < face.vertices.size(); ++j)
+                for (unsigned a = 0; a <= 20; ++a)
+                    for (unsigned b = 0; b + a <= 20; ++b) {
+                        const auto x =
+                            mesh.value->vertices[face.vertices[0]] * (1 - double(a + b) / 20) +
+                            mesh.value->vertices[face.vertices[j]] * (double(a) / 20) +
+                            mesh.value->vertices[face.vertices[j + 1]] * (double(b) / 20);
+                        const Vec3 basis{1, (x[0] + .005) / .01, (x[1] + .005) / .01};
+                        const double residual =
+                            k2::face_value(s.system->faces[fi], s.values, x, 3, 2) -
+                            dot(q.value->top_plane, basis);
+                        trace_hi = std::max(trace_hi, residual);
+                        trace_lo = std::min(trace_lo, residual);
+                    }
+        }
         double constraint_defect = 0;
         for (std::size_t i = 0; i < s.dofs.size(); ++i)
             for (std::size_t d = 0; d < 3; ++d) {
@@ -102,6 +172,7 @@ int main(int argc, char** argv) {
                   << " cells=" << mesh.value->cells.size()
                   << " mech_DOF=" << state.value->free_dofs.size() << " QT=" << q.value->value[0]
                   << " Qwarp=" << q.value->value[1] << " Qtrac=" << q.value->value[2]
+                  << " PV_sampled_Pi2=" << trace_hi - trace_lo
                   << " solver=" << s.solver_stats.solver << " iterations=" << s.iterations
                   << " true_residual=" << s.relative_residual
                   << " plane_defect_m=" << norm(orthogonality) / area

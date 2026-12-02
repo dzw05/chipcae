@@ -294,7 +294,7 @@ set_tests_properties(adapt_cutcell_thermal_mms PROPERTIES
     LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)
 
 foreach(_level RANGE 0 2)
-    foreach(_mode IN ITEMS heat constant centroid)
+    foreach(_mode IN ITEMS heat constant centroid fineheat linear linear-centroid)
         add_custom_target(chipcae_cutcell_r6d_${_mode}_L${_level}
             COMMAND chipcae_diag_cutcell_k2_uniform ${_level} 0 ${_mode}
             DEPENDS chipcae_diag_cutcell_k2_uniform USES_TERMINAL VERBATIM)
@@ -306,4 +306,11 @@ target_link_libraries(chipcae_test_adapt_cutcell_package_p2_qoi PRIVATE chipcae:
 chipcae_set_warnings(chipcae_test_adapt_cutcell_package_p2_qoi)
 add_test(NAME adapt_cutcell_package_p2_qoi COMMAND chipcae_test_adapt_cutcell_package_p2_qoi)
 set_tests_properties(adapt_cutcell_package_p2_qoi PROPERTIES
+    LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)
+
+add_executable(chipcae_test_adapt_cutcell_pmultigrid test_cutcell_pmultigrid.cpp)
+target_link_libraries(chipcae_test_adapt_cutcell_pmultigrid PRIVATE chipcae::adapt)
+chipcae_set_warnings(chipcae_test_adapt_cutcell_pmultigrid)
+add_test(NAME adapt_cutcell_pmultigrid COMMAND chipcae_test_adapt_cutcell_pmultigrid)
+set_tests_properties(adapt_cutcell_pmultigrid PROPERTIES
     LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)

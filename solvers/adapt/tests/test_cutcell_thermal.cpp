@@ -40,6 +40,17 @@ void patch() {
     p.temperature_gradient.assign(mesh.cells.size(), tg);
     for (const auto& c : mesh.cells)
         p.delta_temperature.push_back(temperature(c.centroid));
+    HeatProblem hp;
+    hp.materials = p.materials;
+    hp.dirichlet = [](std::size_t, const Vec3& x, std::size_t) -> std::optional<double> {
+        for (double a : x)
+            if (std::abs(a) < 1e-12 || std::abs(a - 1) < 1e-12)
+                return 293.15 + temperature(x);
+        return std::nullopt;
+    };
+    const auto heat = solve_heat(mesh, hp);
+    test::require(bool(heat), heat.error.c_str());
+    test::require(bool(set_temperature(mesh, *heat.value, 293.15, p)), "actual k1 heat projection");
     auto s = k2::mechanics_state(mesh, p);
     test::require(bool(s), s.error.c_str());
     const auto& u = *s.value->field.quadratic;
@@ -62,6 +73,26 @@ void patch() {
               << std::endl;
     test::require(error < 1e-9,
                   "affine thermal load must reproduce P2 on cut/merged/hanging cells");
+    // E*alpha/(1-2nu)=.4 for BOTH different materials. With u=0,
+    // sigma=-.4*T*I has continuous interface traction and f=.4*grad(T).
+    // Using a global CTE would violate this analytic interface equilibrium.
+    p.materials.at(2).young = 5;
+    p.materials.at(2).expansion = .04;
+    // mechanics_state applies coordinate constraints to edge/face/cell DOFs.
+    p.dirichlet = [](std::size_t, const Vec3& x, std::size_t) -> std::optional<double> {
+        for (double a : x)
+            if (std::abs(a) < 1e-12 || std::abs(a - 1) < 1e-12)
+                return 0.;
+        return std::nullopt;
+    };
+    p.body_force = [](const Vec3&, int) { return Vec3{.12, -.08, .28}; };
+    const auto heterogeneous = k2::mechanics_state(mesh, p);
+    test::require(bool(heterogeneous), heterogeneous.error.c_str());
+    double zero_error = 0;
+    for (double value : heterogeneous.value->field.quadratic->values)
+        zero_error = std::max(zero_error, std::abs(value));
+    std::cout << "different material CTE thermal equilibrium max_error=" << zero_error << std::endl;
+    test::require(zero_error < 1e-11, "per-material CTE in affine thermal load");
 }
 void purity() {
     auto mesh = fixture(true);

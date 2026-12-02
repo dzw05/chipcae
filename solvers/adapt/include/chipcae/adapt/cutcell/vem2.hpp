@@ -1,4 +1,5 @@
 #pragma once
+#include "chipcae/adapt/cutcell/amg.hpp"
 #include "chipcae/adapt/cutcell/vem1.hpp"
 
 namespace chipcae::adapt::cutcell::k2 {
@@ -45,6 +46,7 @@ struct System {
     std::vector<Vec3> points;
     std::size_t components{};
     CsrMatrix matrix;
+    AmgSpace solver_space;
     std::vector<double> rhs;
     std::vector<Vec3> ordering_points;
     std::vector<std::size_t> free_indices;
@@ -66,6 +68,8 @@ struct Solution {
 // Enhanced conforming P2 VEM, including face and cell mean moments.
 // The same operators are retained for homogeneous adjoints and package QoIs.
 std::vector<Dof> layout(const Mesh&);
+AmgSpace
+vertex_auxiliary_space(const Mesh&, std::span<const Dof>, std::span<const std::size_t> free);
 Result<Solution> solve_heat(const Mesh&, const Problem&);
 Result<Solution> solve_mechanics(const Mesh&, const Problem&, std::span<const double> initial = {});
 Result<Solution> solve_adjoint(const Solution&, std::span<const double> full_load);

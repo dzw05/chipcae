@@ -9,6 +9,7 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <numbers>
 #include <numeric>
 #include <queue>
 #include <sstream>
@@ -153,6 +154,7 @@ void symmetrize(CsrMatrix& a) {
 struct Level {
     CsrMatrix a, p, pt;
     Vector diagonal;
+    double chebyshev_bound{};
 };
 struct Hierarchy {
     std::vector<Level> levels;
@@ -181,6 +183,53 @@ struct Hierarchy {
             level.a = std::move(a);
             level.diagonal = diagonal(level.a);
             total_nnz += level.a.values.size();
+            if (depth == 0 && space.vertex_space &&
+                space.vertex_prolongation.size() == level.a.size() &&
+                !space.vertex_space->node.empty() &&
+                space.vertex_space->node.size() < level.a.size()) {
+                space.vertex_space = std::make_shared<AmgSpace>(*space.vertex_space);
+                // Physical k1 -> k2 injection, normalized on both levels. The
+                // Galerkin vertex operator is SPD with the same eliminated gauge.
+                level.p = std::move(space.vertex_prolongation);
+                for (std::size_t i = 0; i < level.p.size(); ++i)
+                    for (auto k = level.p.offsets[i]; k < level.p.offsets[i + 1]; ++k)
+                        level.p.values[k] *= scaling[i];
+                level.pt = transpose(level.p, space.vertex_space->node.size());
+                a = product(level.pt,
+                            product(level.a, level.p, space.vertex_space->node.size()),
+                            space.vertex_space->node.size());
+                auto coarse_scale = diagonal(a);
+                for (auto& v : coarse_scale)
+                    v = std::sqrt(v);
+                for (std::size_t i = 0; i < a.size(); ++i)
+                    for (auto k = a.offsets[i]; k < a.offsets[i + 1]; ++k)
+                        a.values[k] /= coarse_scale[i] * coarse_scale[a.columns[k]];
+                for (auto& mode : space.vertex_space->modes)
+                    for (std::size_t i = 0; i < mode.size(); ++i)
+                        mode[i] *= coarse_scale[i];
+                for (std::size_t i = 0; i < level.p.size(); ++i)
+                    for (auto k = level.p.offsets[i]; k < level.p.offsets[i + 1]; ++k)
+                        level.p.values[k] /= coarse_scale[level.p.columns[k]];
+                level.pt = transpose(level.p, a.size());
+                for (std::size_t i = 0; i < level.a.size(); ++i) {
+                    double sum = 0;
+                    for (auto k = level.a.offsets[i]; k < level.a.offsets[i + 1]; ++k)
+                        sum += std::abs(level.a.values[k]);
+                    level.chebyshev_bound =
+                        std::max(level.chebyshev_bound, sum / level.diagonal[i]);
+                }
+                symmetrize(a);
+                if (std::getenv("CHIPCAE_CUTCELL_AMG_TRACE"))
+                    std::cerr << "amg_p_level n=" << level.a.size()
+                              << " nnz=" << level.a.values.size() << " vertex_n=" << a.size()
+                              << " vertex_nnz=" << a.values.size()
+                              << " P_nnz=" << level.p.values.size()
+                              << " chebyshev_degree=6 bound=" << level.chebyshev_bound << std::endl;
+                auto vertex_space = std::move(*space.vertex_space);
+                space = std::move(vertex_space);
+                levels.push_back(std::move(level));
+                continue;
+            }
             if (level.a.size() <= 128 || depth == 9) {
                 if (level.a.size() > 2000)
                     throw std::runtime_error("AMG failed to coarsen below dense solve limit");
@@ -247,6 +296,16 @@ struct Hierarchy {
                             frontier.push(edge);
                 }
                 ++aggregates;
+            }
+            if (std::getenv("CHIPCAE_CUTCELL_AMG_TRACE")) {
+                std::vector<std::size_t> sizes(aggregates);
+                for (auto id : aggregate)
+                    ++sizes[id];
+                const auto [smallest, largest] = std::minmax_element(sizes.begin(), sizes.end());
+                std::cerr << "amg_aggregates depth=" << depth << " blocks=" << blocks
+                          << " count=" << aggregates << " min=" << *smallest
+                          << " mean=" << double(blocks) / double(aggregates) << " max=" << *largest
+                          << " strength=0.08 smoother=symmetric-GS" << std::endl;
             }
             strong.clear();
             strong.shrink_to_fit();
@@ -372,6 +431,23 @@ struct Hierarchy {
             }
     }
     void sweep(const Level& level, std::span<const double> b, Vector& x, bool forward) const {
+        if (level.chebyshev_bound > 0) {
+            // A Chebyshev error polynomial on [lambda_max/30,lambda_max].
+            // Reverse the roots for the adjoint post-sweep; no matrix changes.
+            constexpr unsigned degree = 6;
+            const double upper = level.chebyshev_bound, lower = upper / 30;
+            for (unsigned k = 0; k < degree; ++k) {
+                const auto j = forward ? k : degree - 1 - k;
+                const double omega =
+                    1 /
+                    ((upper + lower) / 2 -
+                     (upper - lower) / 2 * std::cos(std::numbers::pi * (2 * j + 1) / (2 * degree)));
+                const auto ax = multiply(level.a, x);
+                for (std::size_t i = 0; i < x.size(); ++i)
+                    x[i] += omega * (b[i] - ax[i]) / level.diagonal[i];
+            }
+            return;
+        }
         for (std::size_t step = 0; step < b.size(); ++step) {
             const auto i = forward ? step : b.size() - 1 - step;
             long double residual = b[i];

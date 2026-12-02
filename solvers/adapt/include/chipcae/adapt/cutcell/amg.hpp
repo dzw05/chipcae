@@ -7,6 +7,8 @@ namespace chipcae::adapt::cutcell {
 struct AmgSpace {
     std::vector<std::size_t> node;
     std::vector<std::vector<double>> modes;
+    CsrMatrix vertex_prolongation;
+    std::shared_ptr<AmgSpace> vertex_space;
 };
 AmgSpace amg_space(std::span<const Vec3> points,
                    std::span<const std::size_t> free_indices,

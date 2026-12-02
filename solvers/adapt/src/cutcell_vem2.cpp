@@ -3,6 +3,9 @@
 #include "chipcae/adapt/cutcell/vem2.hpp"
 
 #include <algorithm>
+#include <cstdlib>
+#include <fstream>
+#include <iostream>
 #include <limits>
 #include <numeric>
 #include <set>
@@ -571,7 +574,7 @@ Result<Solution> solve(const Mesh& mesh,
             if (material == p.materials.end() || !valid(material->second))
                 return {std::nullopt, "missing or nonphysical quadratic material"};
         }
-        const auto s = space(mesh);
+        auto s = space(mesh);
         Solution out;
         out.dofs = s.dofs;
         out.system = std::make_shared<System>();
@@ -594,9 +597,38 @@ Result<Solution> solve(const Mesh& mesh,
             }
         if (out.values.size() - out.free_dofs < (components == 1 ? 1U : 6U))
             return {std::nullopt, "insufficient quadratic essential constraints"};
-        std::vector<std::map<std::size_t, double>> rows(out.free_dofs);
+        // Symbolic assembly on scalar entities needs ~1/9 of a component
+        // graph. Allocate CSR exactly once; avoid one tree allocation per entry.
+        std::vector<std::vector<std::size_t>> graph(s.dofs.size());
+        for (const auto& ids : s.cells)
+            for (auto i : ids)
+                graph[i].insert(graph[i].end(), ids.begin(), ids.end());
+        for (auto& row : graph) {
+            std::sort(row.begin(), row.end());
+            row.erase(std::unique(row.begin(), row.end()), row.end());
+        }
+        CsrMatrix matrix;
+        matrix.offsets.push_back(0);
+        for (std::size_t full = 0; full < free.size(); ++full)
+            if (free[full] != absent) {
+                std::size_t count = 0;
+                for (auto node : graph[full / components])
+                    for (std::size_t d = 0; d < components; ++d)
+                        if (free[components * node + d] != absent)
+                            ++count;
+                matrix.offsets.push_back(matrix.offsets.back() + count);
+            }
+        matrix.columns.reserve(matrix.offsets.back());
+        matrix.values.resize(matrix.offsets.back());
+        for (std::size_t full = 0; full < free.size(); ++full)
+            if (free[full] != absent)
+                for (auto node : graph[full / components])
+                    for (std::size_t d = 0; d < components; ++d)
+                        if (free[components * node + d] != absent)
+                            matrix.columns.push_back(free[components * node + d]);
+        graph.clear();
+        graph.shrink_to_fit();
         std::vector<double> rhs(out.free_dofs);
-        std::vector<Local> cells;
         for (std::size_t e = 0; e < mesh.cells.size(); ++e) {
             const auto rule = cell_rule(mesh, e);
             auto local = cell_projection(mesh, s, e, rule);
@@ -614,7 +646,13 @@ Result<Solution> solve(const Mesh& mesh,
             double stabilization_scale = 0;
             const auto k = stiffness(field_pi, polynomial_dofs, energy, stabilization_scale);
             out.system->cells.push_back(
-                {local.ids, field_pi, polynomial_dofs, stabilization_scale});
+                {local.ids, std::move(field_pi), std::move(polynomial_dofs), stabilization_scale});
+            Polynomial polynomial;
+            polynomial.origin = local.frame.origin;
+            for (std::size_t d = 0; d < 3; ++d)
+                polynomial.inverse_size[d] = local.frame.axes[d][d];
+            polynomial.coefficients.resize(components);
+            out.cells.push_back(std::move(polynomial));
             const auto nd = local.ids.size();
             std::vector<double> polynomial_load(10 * components), load(nd * components);
             if (p.source)
@@ -688,12 +726,19 @@ Result<Solution> solve(const Mesh& mesh,
                     const auto global_j = components * local.ids[j / components] + j % components;
                     if (free[global_j] == absent)
                         rhs[row] -= k(i, j) * out.values[global_j];
-                    else
-                        rows[row][free[global_j]] += k(i, j);
+                    else {
+                        const auto first = matrix.columns.begin() +
+                                           static_cast<std::ptrdiff_t>(matrix.offsets[row]);
+                        const auto last = matrix.columns.begin() +
+                                          static_cast<std::ptrdiff_t>(matrix.offsets[row + 1]);
+                        const auto pos = std::lower_bound(first, last, free[global_j]);
+                        if (pos == last || *pos != free[global_j])
+                            throw std::runtime_error("quadratic symbolic assembly mismatch");
+                        matrix.values[static_cast<std::size_t>(pos - matrix.columns.begin())] +=
+                            k(i, j);
+                    }
                 }
             }
-            local.pi = std::move(field_pi);
-            cells.push_back(std::move(local));
         }
         if (p.neumann)
             for (std::size_t f = 0; f < mesh.faces.size(); ++f) {
@@ -721,29 +766,45 @@ Result<Solution> solve(const Mesh& mesh,
                             rhs[row] += polynomial_load[6 * d + j] * local.pi(j, i);
                     }
             }
-        CsrMatrix matrix;
-        matrix.offsets.push_back(0);
-        for (const auto& row : rows) {
-            for (const auto& [j, value] : row) {
-                matrix.columns.push_back(j);
-                matrix.values.push_back(value);
-            }
-            matrix.offsets.push_back(matrix.values.size());
-        }
-        rows.clear();
-        rows.shrink_to_fit();
+        // Geometry/projection work buffers are dead before preconditioner setup.
+        s = Space{};
         auto& system = *out.system;
         system.verification_direct = p.verification_direct;
         system.components = components;
-        for (const auto& dof : s.dofs)
+        for (const auto& dof : out.dofs)
             system.points.push_back(dof.point);
         system.free_indices.resize(out.free_dofs);
         system.ordering_points.resize(out.free_dofs);
         for (std::size_t i = 0; i < free.size(); ++i)
             if (free[i] != absent) {
                 system.free_indices[free[i]] = i;
-                system.ordering_points[free[i]] = s.dofs[i / components].point;
+                system.ordering_points[free[i]] = out.dofs[i / components].point;
             }
+        system.solver_space = components == 3
+                                  ? vertex_auxiliary_space(mesh, out.dofs, system.free_indices)
+                                  : amg_space(system.points, system.free_indices, components);
+        if (std::getenv("CHIPCAE_CUTCELL_AMG_TRACE")) {
+            std::size_t cell_bytes = 0, face_bytes = 0;
+            for (const auto& op : system.cells)
+                cell_bytes += sizeof(std::size_t) * op.ids.capacity() +
+                              sizeof(double) * (op.projection.entries.capacity() +
+                                                op.polynomial_dofs.entries.capacity());
+            for (const auto& op : system.faces)
+                face_bytes += sizeof(std::size_t) * op.ids.capacity() +
+                              sizeof(double) * op.projection.entries.capacity();
+            std::ifstream status("/proc/self/status");
+            std::string line;
+            while (std::getline(status, line))
+                if (line.starts_with("VmRSS:"))
+                    std::cerr << "k2_after_assembly " << line << std::endl;
+            std::cerr << "k2_storage n=" << out.free_dofs << " nnz=" << matrix.values.size()
+                      << " csr_bytes="
+                      << sizeof(std::size_t) *
+                                 (matrix.offsets.capacity() + matrix.columns.capacity()) +
+                             sizeof(double) * matrix.values.capacity()
+                      << " cell_operator_bytes=" << cell_bytes
+                      << " face_operator_bytes=" << face_bytes << std::endl;
+        }
         out.extended_values.assign(out.values.begin(), out.values.end());
         if (p.verification_direct) {
             const auto linear = sparse_direct(matrix, rhs, 2e-13, system.ordering_points);
@@ -761,8 +822,7 @@ Result<Solution> solve(const Mesh& mesh,
                 for (std::size_t i = 0; i < free.size(); ++i)
                     if (free[i] != absent)
                         warm[free[i]] = initial[i];
-            const auto linear = amg_cg(
-                matrix, rhs, amg_space(system.points, system.free_indices, components), warm);
+            const auto linear = amg_cg(matrix, rhs, system.solver_space, warm);
             if (!linear)
                 return {std::nullopt, linear.error};
             out.solver_stats = *linear.value;
@@ -774,21 +834,17 @@ Result<Solution> solve(const Mesh& mesh,
         }
         for (std::size_t i = 0; i < free.size(); ++i)
             out.values[i] = static_cast<double>(out.extended_values[i]);
-        for (const auto& local : cells) {
-            Polynomial poly;
-            poly.origin = local.frame.origin;
-            for (std::size_t d = 0; d < 3; ++d)
-                poly.inverse_size[d] = local.frame.axes[d][d];
-            poly.coefficients.resize(components);
+        for (std::size_t e = 0; e < out.cells.size(); ++e) {
+            const auto& op = system.cells[e];
+            auto& poly = out.cells[e];
             for (std::size_t i = 0; i < 10 * components; ++i) {
                 long double coefficient = 0;
-                for (std::size_t j = 0; j < components * local.ids.size(); ++j)
-                    coefficient += static_cast<long double>(local.pi(i, j)) *
-                                   out.extended_values[components * local.ids[j / components] +
-                                                       j % components];
+                for (std::size_t j = 0; j < components * op.ids.size(); ++j)
+                    coefficient +=
+                        static_cast<long double>(op.projection(i, j)) *
+                        out.extended_values[components * op.ids[j / components] + j % components];
                 poly.coefficients[i / 10][i % 10] = static_cast<double>(coefficient);
             }
-            out.cells.push_back(std::move(poly));
         }
         out.system->matrix = std::move(matrix);
         out.system->rhs = std::move(rhs);
@@ -892,8 +948,7 @@ Result<Solution> solve_adjoint(const Solution& primal, std::span<const double> l
         for (std::size_t i = 0; i < rhs.size(); ++i)
             out.extended_values[sys.free_indices[i]] = solved.value->x[i];
     } else {
-        const auto solved =
-            amg_cg(sys.matrix, rhs, amg_space(sys.points, sys.free_indices, sys.components));
+        const auto solved = amg_cg(sys.matrix, rhs, sys.solver_space);
         if (!solved)
             return {std::nullopt, solved.error};
         out.solver_stats = *solved.value;
