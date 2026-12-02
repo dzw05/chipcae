@@ -456,6 +456,26 @@ if(_solve_backend AND MFEM_USE_PETSC)
     endif()
 endif()
 
+if(_solve_backend AND MFEM_USE_PETSC)
+    add_executable(chipcae_test_fvm_thermal_floor test_fvm_thermal_floor.cpp)
+    target_link_libraries(chipcae_test_fvm_thermal_floor PRIVATE chipcae::fvm chipcae::mesh)
+    target_include_directories(chipcae_test_fvm_thermal_floor PRIVATE
+        ${PROJECT_SOURCE_DIR}/solvers/fvm/tests ${PROJECT_SOURCE_DIR}/solvers/fvm/src)
+    chipcae_set_warnings(chipcae_test_fvm_thermal_floor)
+    add_test(NAME solve_fvm_thermal_floor COMMAND chipcae_test_fvm_thermal_floor)
+    set_tests_properties(solve_fvm_thermal_floor PROPERTIES
+        LABELS "solve;numerical;fvm" TIMEOUT 900
+        ENVIRONMENT "OMP_NUM_THREADS=2;OPENBLAS_NUM_THREADS=1")
+    if(CHIPCAE_ENABLE_MPI)
+        add_test(NAME solve_fvm_thermal_floor_np2
+            COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS}
+                $<TARGET_FILE:chipcae_test_fvm_thermal_floor> --mpi-only ${MPIEXEC_POSTFLAGS})
+        set_tests_properties(solve_fvm_thermal_floor_np2 PROPERTIES
+            LABELS "solve;numerical;fvm" TIMEOUT 900 PROCESSORS 2
+            ENVIRONMENT "OMP_NUM_THREADS=2;OPENBLAS_NUM_THREADS=1;OMPI_ALLOW_RUN_AS_ROOT=1;OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1")
+    endif()
+endif()
+
 if(_solve_backend)
     # Compile the real private Direct implementation in a separate PETSc regression harness.
     add_executable(chipcae_test_k1_stop_petsc test_k1_stop.cpp)
