@@ -111,13 +111,13 @@ void stop_contracts() {
     require(check_stop(input).converged, "product effectivity outside [1,3] is report-only");
     input = passing_input();
     input.effectivity[0].levels = {{0.04, 0.04, 0.06}, {0.01, 0.01, 0.012}};
-    require(!check_stop(input).converged, "missing energy-norm evidence fails closed");
+    require(check_stop(input).converged, "missing energy-norm evidence is diagnostic only");
     input = passing_input();
     input.effectivity[0].levels = {{0.04, 0.04, 0.06, 0.2, 0.7}, {0.01, 0.01, 0.012, 0.1, 0.125}};
-    require(!check_stop(input).converged, "energy effectivity above 3 fails");
+    require(check_stop(input).converged, "energy effectivity above 3 is diagnostic only");
     input = passing_input();
     input.effectivity[0].levels = {{0.04, 0.04, 0.06, 0.2, 0.1}, {0.01, 0.01, 0.012, 0.1, 0.125}};
-    require(!check_stop(input).converged, "energy effectivity below 1 fails");
+    require(check_stop(input).converged, "energy effectivity below 1 is diagnostic only");
     input = passing_input();
     input.history[1].peak_rss_mib = kRssLimitMiB + 1;
     report = check_stop(input);
@@ -163,6 +163,35 @@ void stop_contracts() {
         require(!check_stop(large).converged, "oscillatory U/|Q| above tol fails");
     }
     {
+        // Architect 2026-12-02 13:03 (implementation of Zhiwei 11:38): a
+        // plateau or irregular (non-positive / undefined p_obs) window falls
+        // through to Stern U/|Q|.
+        auto plateau = passing_input();
+        plateau.history[0].qoi[0] = 1.0000;
+        plateau.history[1].qoi[0] = 1.0000;
+        plateau.history[2].qoi[0] = 1.0010;
+        report = check_stop(plateau);
+        require(report.converged, "plateau U/|Q| below tol passes");
+        close(report.doors[0].gci_value, 0.0005 / 1.0010, "plateau Stern U/|Q|");
+        auto growing = passing_input();
+        growing.history[0].qoi[0] = 1.0000;
+        growing.history[1].qoi[0] = 1.0001;
+        growing.history[2].qoi[0] = 1.0020;
+        report = check_stop(growing);
+        require(report.converged, "irregular p_obs<=0 with U/|Q| below tol passes");
+        close(report.doors[0].gci_value, 0.0010 / 1.0020, "irregular Stern U/|Q|");
+        auto wide = passing_input();
+        wide.history[0].qoi[0] = 1.00;
+        wide.history[1].qoi[0] = 1.00;
+        wide.history[2].qoi[0] = 1.05;
+        require(!check_stop(wide).converged, "plateau U/|Q| above tol fails");
+        auto zero = passing_input();
+        zero.history[0].qoi[0] = 0.02;
+        zero.history[1].qoi[0] = 0.01;
+        zero.history[2].qoi[0] = 0.0;
+        require(!check_stop(zero).converged, "Stern with |Q_fine|=0 fails closed");
+    }
+    {
         // Band checks use the finest three evidence levels (Zhiwei 11:38):
         // an out-of-band coarse level before the window is ignored.
         auto banded = passing_input();
@@ -172,30 +201,30 @@ void stop_contracts() {
         }
         require(check_stop(banded).converged, "out-of-band levels before the window ignored");
         banded.effectivity[0].levels.back().energy_eta = 0.5;
-        require(!check_stop(banded).converged, "out-of-band level inside the window fails");
+        require(check_stop(banded).converged,
+                "out-of-band I_E inside the window is diagnostic only");
         auto no_product = passing_input();
         no_product.equilibrated_eta.fill(std::nullopt);
         require(check_stop(no_product).converged, "report-only product bound may be absent");
     }
     input = passing_input();
     input.effectivity[1].origin = ReferenceOrigin::Unspecified;
-    require(!check_stop(input).converged, "unverified effectivity fails");
+    require(check_stop(input).converged,
+            "unspecified effectivity origin is allowed for production");
     {
-        // Architect 2026-12-02 12:24 (implementation of Zhiwei 11:38): if every
-        // I_dwr in the finest-three window is inside the declared DWR band,
-        // in-band oscillation around 1 passes the trend check. Leaving the
-        // band still fails.
+        // Zhiwei 2026-12-02 13:45: I_dwr bands are diagnostic only; leaving
+        // the historical [0.5,2] band does not fail the production door.
         auto osc = passing_input();
         osc.effectivity[0].levels = {{0.04, 0.04, 0.03868, 0.2, 0.3},
                                      {0.01, 0.01, 0.009978, 0.1, 0.125},
                                      {0.008, 0.008, 0.008096, 0.05, 0.064}};
         require(check_stop(osc).converged, "in-band I_dwr oscillation around 1 passes");
         osc.effectivity[0].levels.back().dwr_eta = 0.0168; // I_dwr = 2.1
-        require(!check_stop(osc).converged, "I_dwr leaving the declared band fails");
+        require(check_stop(osc).converged, "I_dwr leaving the declared band is diagnostic only");
     }
     input = passing_input();
     input.effectivity_policy.dwr_upper.reset();
-    require(!check_stop(input).converged, "missing effectivity band fails");
+    require(check_stop(input).converged, "missing effectivity band does not fail the door");
     input = passing_input();
     input.history[0].peak_rss_mib = kRssLimitMiB;
     require(check_stop(input).converged, "RSS boundary is inclusive");

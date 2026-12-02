@@ -72,21 +72,11 @@ Result<GciResult> gci(std::span<const double> q,
     // Zhiwei 2026-12-02 11:10: monotonicity is checked on the finest three
     // levels only (both differences of the observed-order triple).
     const std::size_t first = q.size() > kStopWindowLevels ? q.size() - kStopWindowLevels : 0;
-    bool oscillating = false;
-    for (std::size_t i = first + 1; i < q.size(); ++i) {
-        const long double current = static_cast<long double>(q[i]) - q[i - 1];
-        if (!(std::abs(current) > 0))
-            return fail<GciResult>("stagnation has no positive observed order");
-        if (i > first + 1) {
-            const long double previous = static_cast<long double>(q[i - 1]) - q[i - 2];
-            if ((current > 0) != (previous > 0))
-                oscillating = true;
-        }
-    }
-    if (oscillating) {
-        // Zhiwei 2026-12-02 11:38: oscillatory convergence per Stern, Wilson,
-        // Coleman & Paterson (2001): U = (max - min) / 2 over the window, and
-        // the door compares U/|Q_fine| with the QoI tolerance.
+    auto stern = [&]() -> Result<GciResult> {
+        // Zhiwei 2026-12-02 11:38 and architect 13:03 (implementation of 11:38,
+        // not a new gate): oscillatory, plateaued or irregular convergence per
+        // Stern, Wilson, Coleman & Paterson (2001): U = (max-min)/2 over the
+        // window; the door compares U/|Q_fine| with the existing QoI tol.
         const auto [lo, hi] =
             std::minmax_element(q.begin() + static_cast<std::ptrdiff_t>(first), q.end());
         const long double fine = std::abs(static_cast<long double>(q.back()));
@@ -99,7 +89,20 @@ Result<GciResult> gci(std::span<const double> q,
         GciResult r{static_cast<double>(value), 0.0, 1.0, false};
         r.oscillatory = true;
         return {r, {}};
+    };
+    bool use_stern = false;
+    for (std::size_t i = first + 1; i < q.size(); ++i) {
+        const long double current = static_cast<long double>(q[i]) - q[i - 1];
+        if (!(std::abs(current) > 0))
+            use_stern = true;
+        else if (i > first + 1) {
+            const long double previous = static_cast<long double>(q[i - 1]) - q[i - 2];
+            if (std::abs(previous) > 0 && (current > 0) != (previous > 0))
+                use_stern = true;
+        }
     }
+    if (use_stern)
+        return stern();
     const std::size_t last = q.size() - 1;
     const long double log_rf =
         std::log(static_cast<long double>(n[last]) / n[last - 1]) / kEffectiveDimension;
@@ -115,14 +118,14 @@ Result<GciResult> gci(std::span<const double> q,
         // Limit p->0 is log(rc)/log(rf). A ratio at/below this limit implies
         // p_obs<=0, even when the refinement ratios differ.
         if (!(target > std::log(log_rc / log_rf)))
-            return fail<GciResult>("non-positive observed order");
+            return stern();
         const auto log_ratio = [&](long double order) {
             return order * log_rf + std::log(std::expm1(order * log_rc)) -
                    std::log(std::expm1(order * log_rf));
         };
         long double lower = 0, upper = *policy.maximum_observed_order;
         if (!std::isfinite(log_ratio(upper)) || log_ratio(upper) < target)
-            return fail<GciResult>("observed order outside declared root range");
+            return stern();
         bool solved = false;
         for (unsigned iteration = 0; iteration < kMaximumRootIterations; ++iteration) {
             p = (lower + upper) / 2;
@@ -136,7 +139,7 @@ Result<GciResult> gci(std::span<const double> q,
             }
         }
         if (!solved || !(p > 0) || !std::isfinite(p))
-            return fail<GciResult>("observed order root did not converge");
+            return stern();
         if (std::abs(p - *policy.theoretical_order) <= *policy.order_neighborhood)
             fs = kObservedSafetyFactor;
     }
@@ -212,11 +215,11 @@ StopReport check_stop(const StopInput& input) {
             report.reason = "missing/invalid tol_rel or either estimator";
             return report;
         }
-        const auto evidence = verify_effectivity(input.effectivity[i], input.effectivity_policy);
-        if (!evidence) {
-            report.reason = evidence.error;
-            return report;
-        }
+        // Zhiwei 2026-12-02 13:45: I_E / I_dwr bands are MMS diagnostics
+        // only and are never fail-closed reasons. Production uses rho and
+        // GCI/Stern alone. verify_effectivity is still called so a diagnostic
+        // result exists, but a failure does not stop or reject the door.
+        (void)verify_effectivity(input.effectivity[i], input.effectivity_policy);
         std::vector<double> values;
         std::vector<std::size_t> counts;
         for (const auto& level : input.history) {
@@ -243,7 +246,7 @@ StopReport check_stop(const StopInput& input) {
         all_passed = all_passed && door.passed;
     }
     report.converged = all_passed;
-    report.reason = all_passed ? "all three QoIs passed DWR, energy/DWR effectivity and GCI"
+    report.reason = all_passed ? "all three QoIs passed DWR rho and GCI/Stern"
                                : "at least one dimensionless QoI door failed";
     return report;
 }

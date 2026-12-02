@@ -665,8 +665,8 @@ void run() {
                                 const auto sh = q2(s, c, i, j, k, x);
                                 const auto zh = q2(z, c, i, j, k, x);
                                 const double df_val = source(x) - q_vol[id];
-                                // MMS-only energy errors of the lifted flux (I_E, gated
-                                // in [1,3] as MMS evidence) and of the Oswald potential
+                                // MMS-only energy errors of the lifted flux (I_E, a
+                                // diagnostic since 13:45) and of the Oswald potential
                                 // (report-only), against the exact gradient.
                                 const auto ex = exact(x);
                                 // (f - div sigma_h) = (f - Pi0 f) + algebraic residual.
@@ -809,9 +809,9 @@ void run() {
         const double scale = std::max(std::abs(q_h), characteristic);
         history_q.push_back(q_h);
         history_n.push_back(mesh.cells());
-        // Energy-norm evidence (MMS only): eta_primal vs the exact flux error
-        // gates the [1,3] band; the goal product bound is report-only
-        // (Zhiwei 2026-12-02 11:10).
+        // Energy-norm evidence (MMS only): eta_primal vs the exact flux error is
+        // reported as a diagnostic (Zhiwei 2026-12-02 13:45); the goal product
+        // bound is report-only.
         evidence.levels.push_back(
             {error, eq.value->eta, dwr.value->eta, std::sqrt(report_err_p2), eta_primal});
         const auto rss = ad::process_peak_rss_mib();
@@ -824,11 +824,10 @@ void run() {
             reason = "peak RSS exceeds " + std::to_string(ad::kMaximumPeakRssMiB) + " MiB";
             door = false;
         }
-        const auto eff = ad::verify_effectivity(evidence, policy);
-        if (door && !eff) {
-            reason = eff.error;
-            door = false;
-        }
+        // Zhiwei 2026-12-02 13:45: I_E / I_dwr bands are MMS diagnostics only,
+        // never a fail-closed reason; the door uses truth-free rho_dwr and
+        // GCI/Stern on the finest three levels with the existing tol.
+        (void)ad::verify_effectivity(evidence, policy);
         const auto g = ad::gci(history_q, history_n, scale, gci_policy);
         if (door && !g) {
             reason = g.error;
