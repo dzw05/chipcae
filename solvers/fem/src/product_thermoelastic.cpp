@@ -1,6 +1,7 @@
 #include "chipcae/solvers/fem/product_thermoelastic.hpp"
 
 #include "chipcae/solvers/fvm/temperature_map.hpp"
+#include "product_k2_stress.hpp"
 #include "vem_prism.hpp"
 #include "vem_prism_k2.hpp"
 
@@ -935,4 +936,78 @@ solve(const fvm::FvGrid& grid, const fvm::ThermalResult& thermal, const Problem&
         return Error{"vem/solver", e.what()};
     }
 }
+namespace internal {
+mesh::Expected<std::vector<K2ProjectedGradient>> k2_projected_gradients(const Problem& p,
+                                                                        const Result& r) {
+    try {
+        if (r.cell_nodes.size() != p.cells.size())
+            return Error{"vem/k2/accessor", "result does not match the problem cells"};
+        std::vector<K2ProjectedGradient> out;
+        std::size_t offset = 0;
+        for (std::size_t c = 0; c < p.cells.size(); ++c) {
+            const auto& cell = p.cells[c];
+            if (cell.kind != Kind::Prism2)
+                return Error{"vem/k2/accessor", "projected gradients exist for Prism2 cells only"};
+            auto l = geometry(cell);
+            const auto& e = *l.k2;
+            const auto nq = l.quadrature.size();
+            if (offset + nq > r.temperature.size() || r.cell_nodes[c].size() != e.boundary_dofs)
+                return Error{"vem/k2/accessor", "temperature or DOF map size mismatch"};
+            // Full element load (body + thermal), exactly as in assemble().
+            const auto full_dim = 3 * (e.boundary_dofs + 1);
+            std::vector<double> f(full_dim, 0);
+            const double beta =
+                cell.material.young * cell.material.alpha / (1 - 2 * cell.material.poisson);
+            for (std::size_t q = 0; q < nq; ++q) {
+                const auto& qp = l.quadrature[q];
+                std::array<double, 4> monomial{1, 0, 0, 0};
+                for (std::size_t a = 0; a < 3; ++a)
+                    monomial[a + 1] = (qp.point[a] - e.center[a]) / e.scale;
+                for (std::size_t i = 0; i < full_dim; ++i) {
+                    Point grad{};
+                    for (std::size_t a = 0; a < 3; ++a)
+                        for (std::size_t m = 0; m < 4; ++m)
+                            grad[a] += e.gradient_projection[a](m, i / 3) * monomial[m];
+                    const auto B = strain(grad, i % 3);
+                    f[i] += qp.weight * beta *
+                            (r.temperature[offset + q] - p.reference_temperature) *
+                            (B[0] + B[1] + B[2]);
+                }
+            }
+            offset += nq;
+            if (p.body) {
+                auto body = vk::prism_k2_body_load(e, p.body);
+                if (!body)
+                    return body.error();
+                for (std::size_t i = 0; i < full_dim; ++i)
+                    f[i] += body.value()[i];
+            }
+            std::vector<double> boundary(3 * e.boundary_dofs);
+            for (std::size_t j = 0; j < e.boundary_dofs; ++j)
+                for (std::size_t d = 0; d < 3; ++d)
+                    boundary[3 * j + d] = r.displacement[3 * r.cell_nodes[c][j] + d];
+            auto mean = vk::prism_k2_recover_mean(e, boundary, f);
+            if (!mean)
+                return mean.error();
+            K2ProjectedGradient g;
+            g.center = e.center;
+            g.scale = e.scale;
+            g.mean = mean.value();
+            for (std::size_t j = 0; j <= e.boundary_dofs; ++j)
+                for (std::size_t comp = 0; comp < 3; ++comp) {
+                    const double u = j < e.boundary_dofs ? boundary[3 * j + comp] : g.mean[comp];
+                    for (std::size_t a = 0; a < 3; ++a)
+                        for (std::size_t m = 0; m < 4; ++m)
+                            g.grad[comp][a][m] += e.gradient_projection[a](m, j) * u;
+                }
+            out.push_back(g);
+        }
+        if (offset != r.temperature.size())
+            return Error{"vem/k2/accessor", "temperature quadrature count mismatch"};
+        return out;
+    } catch (const std::exception& error) {
+        return Error{"vem/k2/accessor", error.what()};
+    }
+}
+} // namespace internal
 } // namespace chipcae::solvers::fem::product
