@@ -1,3 +1,4 @@
+#include "vem_k2_solve.hpp"
 #include "vem_k2_wire.hpp"
 #include "vem_prism_k2.hpp"
 
@@ -5,6 +6,7 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <stdexcept>
 #include <string>
 
@@ -24,6 +26,9 @@ constexpr double kMinimumStressOrder = 2.0 - kPreAsymptoticSlack;
 constexpr double kMinimumRateError = 1e-14;
 constexpr double kMaximumFineDisplacementError = 2e-3;
 constexpr double kMaximumFineStressError = 2e-2;
+// Algebraic stopping target of the test-owned PCG; far below the R5 ceiling 1e-7
+// so the measured discretization rates are not polluted by solver error.
+constexpr double kHoleSolveTolerance = 1e-12;
 using Gradient = std::array<K2Point, 3>;
 
 void require(bool condition, const std::string& message) {
@@ -674,6 +679,419 @@ void rate() {
     require(previous_u <= kMaximumFineDisplacementError && previous_s <= kMaximumFineStressError,
             "fine hole-edge absolute error gate");
 }
+
+// Dense eliminated solve of the condensed k=2 operator. Bottom-vertex
+// essentials kill rigid modes; free dofs must recover the exact quadratic
+// interpolant, and the true residual must pass the R5-shaped door. The
+// two-sided mixed patch is solved the same way against the manufactured
+// piecewise-quadratic field, not against a computed oracle.
+void solved_patch() {
+    for (auto cell :
+         {cube(),
+          PrismK2Input{{{0, 0}, {1, 0}, {0.2, 0.8}}, -0.1, 0.7, 9, 0.2},
+          PrismK2Input{{{0, 0}, {1, 0}, {1.3, 0.6}, {0.7, 1.1}, {0, 0.8}}, 0, 0.6, 3, 0.28},
+          PrismK2Input{{{2, 3}, {3, 3}, {3.2, 3.8}, {2.1, 4}}, 1, 1.4, 6, -0.1},
+          PrismK2Input{{{0, 0}, {2, 0}, {2, 1}, {1, 1}, {1, 2}, {0, 2}}, 0, 0.5, 5, 0.2},
+          PrismK2Input{{{0, 0}, {1, 0}, {0.2, 0.2}, {0, 1}}, 0, 0.5, 5, 0.2}}) {
+        auto element = take(prism_element_k2(cell));
+        auto load = take(prism_k2_body_load(element, [=](const K2Point&) {
+            const double mu = cell.young / (2 * (1 + cell.poisson));
+            const double lambda =
+                cell.young * cell.poisson / ((1 + cell.poisson) * (1 - 2 * cell.poisson));
+            const double force = -(2 * lambda + 4 * mu);
+            return K2Point{force, force, force};
+        }));
+        for (std::size_t f = 0; f < element.faces.size(); ++f) {
+            add_load(load, take(prism_k2_face_load(element, f, [&](const K2Point& p) {
+                         return traction(stress(quadratic_gradient(p), cell.young, cell.poisson),
+                                         element.faces[f].normal);
+                     })));
+        }
+        const auto exact = samples(element, quadratic);
+        const auto condensed = take(prism_k2_condense_load(element, load));
+        const auto boundary = std::span<const double>(exact).first(condensed.size());
+        std::vector<PrismK2Essential> essentials;
+        const std::size_t corners = cell.vertices.size();
+        for (std::size_t a = 0; a < corners; ++a) {
+            for (std::size_t d = 0; d < 3; ++d) {
+                essentials.push_back({3 * a + d, boundary[3 * a + d]});
+            }
+        }
+        const auto solved =
+            take(solve_prism_k2(element.condensed_stiffness, condensed, essentials));
+        require(solved.reason == 1, "k=2 solve reason");
+        require(solved.true_residual_norm <= kK2TrueResidualDoor * solved.rhs_norm,
+                "k=2 true residual door");
+        for (std::size_t i = 0; i < boundary.size(); ++i) {
+            near(solved.reduced[i], boundary[i], kPatchTolerance, "solved quadratic boundary");
+        }
+        const auto mean = take(prism_k2_recover_mean(element, solved.reduced, load));
+        for (std::size_t d = 0; d < 3; ++d) {
+            near(mean[d], exact[exact.size() - 3 + d], kPatchTolerance, "solved quadratic mean");
+        }
+        std::cout << "solved patch residual=" << solved.true_residual_norm
+                  << " rhs=" << solved.rhs_norm << '\n';
+    }
+    rejected(solve_prism_k2(K2Matrix{}, {}, {}));
+    const auto element = take(prism_element_k2(cube()));
+    const auto load = take(prism_k2_condense_load(element, samples(element, quadratic)));
+    rejected(solve_prism_k2(element.condensed_stiffness, load, {}));
+    std::vector<PrismK2Essential> all;
+    for (std::size_t i = 0; i < load.size(); ++i) {
+        all.push_back({i, 0});
+    }
+    rejected(solve_prism_k2(element.condensed_stiffness, load, all));
+    const std::array<PrismK2Essential, 2> duplicate{{{0, 0}, {0, 1}}};
+    rejected(solve_prism_k2(element.condensed_stiffness, load, duplicate));
+    auto nan_load = load;
+    nan_load[0] = std::numeric_limits<double>::quiet_NaN();
+    const std::array<PrismK2Essential, 3> bottom{{{0, 0}, {1, 0}, {2, 0}}};
+    rejected(solve_prism_k2(element.condensed_stiffness, nan_load, bottom));
+    // Zero RHS: explicit zero-solution branch, even for a singular free block.
+    const auto zero = take(solve_prism_k2(
+        K2Matrix(load.size(), load.size()), std::vector<double>(load.size(), 0.0), bottom));
+    require(zero.reason == 1 && zero.true_residual_norm == 0 && zero.rhs_norm == 0,
+            "zero-RHS branch reason and direct true residual");
+    for (auto v : zero.reduced) {
+        require(v == 0, "zero-RHS branch returns the zero solution");
+    }
+}
+
+void solved_traction() {
+    constexpr double kLeftYoung = 7, kLeftPoisson = 0.23, kLeftCurvature = 2;
+    constexpr double kRightYoung = 19, kRightPoisson = 0.31, kRightCurvature = -1;
+    PrismK2Input geometry{{{-1, 0}, {0, 0}, {0, 1}}, 0, 1, kLeftYoung, kLeftPoisson};
+    const auto modulus = [](double e, double nu) {
+        return e * (1 - nu) / ((1 + nu) * (1 - 2 * nu));
+    };
+    const K2Field left = [&](const K2Point& p) {
+        return K2Point{
+            (p[0] + kLeftCurvature * p[0] * p[0]) / modulus(kLeftYoung, kLeftPoisson), 0, 0};
+    };
+    const K2Field right = [&](const K2Point& p) {
+        return K2Point{
+            (p[0] + kRightCurvature * p[0] * p[0]) / modulus(kRightYoung, kRightPoisson), 0, 0};
+    };
+    auto element = take(prism_element_k2(geometry));
+    auto load = take(prism_k2_body_load(
+        element, [](const K2Point&) { return K2Point{-2 * kLeftCurvature, 0, 0}; }));
+    for (std::size_t f = 0; f < element.faces.size(); ++f) {
+        if (f == 3) {
+            continue;
+        }
+        add_load(load, take(prism_k2_face_load(element, f, [&](const K2Point& p) {
+                     Gradient g{};
+                     g[0][0] = (1 + 2 * kLeftCurvature * p[0]) / modulus(kLeftYoung, kLeftPoisson);
+                     return traction(stress(g, kLeftYoung, kLeftPoisson), element.faces[f].normal);
+                 })));
+    }
+    PrismK2WireCell prism{geometry, load};
+    const auto hex = manufactured_hex(kRightYoung, kRightPoisson, kRightCurvature);
+    const std::array<SharedQ2K2Face, 1> shared{{{0, 3, 0}}};
+    const auto assembly = take(assemble_prism_k2_patch(std::span(&prism, 1), hex, shared));
+    // Exact independent values use samples() for VEM means (not point
+    // evaluation at representative coordinates) and nodal Q2 values on Hex27.
+    std::vector<double> full(3 * assembly.scalar_trace.rows);
+    for (std::size_t a = 0; a < hex.nodes.size(); ++a) {
+        full[3 * a] = right(hex.nodes[a])[0];
+    }
+    const auto local = samples(element, left);
+    for (std::size_t a = 0; a < element.boundary_dofs; ++a) {
+        for (std::size_t d = 0; d < 3; ++d) {
+            full[3 * assembly.cell_boundary_nodes[0][a] + d] = local[3 * a + d];
+        }
+    }
+    std::vector<char> bottom(assembly.scalar_trace.rows, 0);
+    for (std::size_t a = 0; a < hex.nodes.size(); ++a) {
+        if (std::abs(hex.nodes[a][2]) <= 1e-14) {
+            bottom[a] = 1;
+        }
+    }
+    const auto corners = geometry.vertices.size();
+    for (std::size_t a = 0; a < corners; ++a) {
+        bottom[assembly.cell_boundary_nodes[0][a]] = 1;
+        bottom[assembly.cell_boundary_nodes[0][2 * corners + a]] = 1;
+    }
+    bottom[assembly.cell_boundary_nodes[0][element.faces[0].dofs.back()]] = 1;
+    std::vector<double> exact;
+    std::vector<PrismK2Essential> essentials;
+    for (std::size_t i = 0; i < assembly.independent_nodes.size(); ++i) {
+        const auto node = assembly.independent_nodes[i];
+        exact.insert(exact.end(), full.begin() + 3 * node, full.begin() + 3 * node + 3);
+        if (bottom[node]) {
+            for (std::size_t d = 0; d < 3; ++d) {
+                essentials.push_back({3 * i + d, full[3 * node + d]});
+            }
+        }
+    }
+    const auto solved = take(solve_prism_k2(assembly, essentials));
+    require(solved.reason == 1, "mixed k=2 solve reason");
+    require(solved.true_residual_norm <= kK2TrueResidualDoor * solved.rhs_norm,
+            "mixed k=2 true residual door");
+    for (std::size_t i = 0; i < exact.size(); ++i) {
+        near(solved.reduced[i], exact[i], kPatchTolerance, "solved piecewise-quadratic trace");
+    }
+    std::cout << "solved traction residual=" << solved.true_residual_norm
+              << " rhs=" << solved.rhs_norm << '\n';
+}
+
+void solve_cases() {
+    solved_patch();
+    solved_traction();
+}
+
+// Galerkin solve (not interpolation) on the draft's fixed hole domain:
+// square annulus [-2,2]^2 \ [-1,1]^2, z in [0,1], cubes h=1,1/2,1/4 in all
+// directions. Exact u=(log r,0,0); its elasticity body force is analytic:
+// -div sigma = -(lambda+mu)((y^2-x^2)/r^4, -2xy/r^4, 0). Every exterior
+// boundary dof (vertices, edge midpoints, normalized face means) carries the
+// exact value; all interior dofs are solved by a test-owned sparse Jacobi-PCG
+// on the assembled condensed operator. The R5 true residual door is checked
+// on the assembled free system. Errors use the solved boundary dofs and the
+// recovered cell means. The k=2 floors p_u>=2.5, p_stress>=1.5 and the fine
+// RMS ceilings are the draft's predeclared constants; the k=1 0.8 is not used.
+void hole_solve() {
+    const K2Field exact = [](const K2Point& p) {
+        return K2Point{0.5 * std::log(p[0] * p[0] + p[1] * p[1]), 0, 0};
+    };
+    double previous_u = 0, previous_s = 0;
+    for (int refinement : {1, 2, 4}) {
+        const double h = 1.0 / refinement;
+        std::vector<PrismK2Element> elements;
+        std::vector<PrismK2Input> cells;
+        std::vector<std::vector<double>> loads;
+        std::map<std::array<long long, 3>, std::size_t> ids;
+        std::vector<std::vector<std::size_t>> maps;
+        std::vector<K2Point> node_point;
+        std::vector<double> node_value; // exact boundary value, x component per node*3
+        std::vector<int> node_count;
+        for (int ix = -2 * refinement; ix < 2 * refinement; ++ix) {
+            for (int iy = -2 * refinement; iy < 2 * refinement; ++iy) {
+                if (ix >= -refinement && ix < refinement && iy >= -refinement && iy < refinement) {
+                    continue;
+                }
+                for (int iz = 0; iz < refinement; ++iz) {
+                    PrismK2Input cell{{{ix * h, iy * h},
+                                       {(ix + 1) * h, iy * h},
+                                       {(ix + 1) * h, (iy + 1) * h},
+                                       {ix * h, (iy + 1) * h}},
+                                      iz * h,
+                                      (iz + 1) * h,
+                                      1,
+                                      0.25};
+                    auto e = take(prism_element_k2(cell));
+                    const double mu = cell.young / (2 * (1 + cell.poisson));
+                    const double lambda =
+                        cell.young * cell.poisson / ((1 + cell.poisson) * (1 - 2 * cell.poisson));
+                    auto load = take(prism_k2_body_load(e, [=](const K2Point& p) {
+                        const double r2 = p[0] * p[0] + p[1] * p[1], r4 = r2 * r2;
+                        return K2Point{-(lambda + mu) * (p[1] * p[1] - p[0] * p[0]) / r4,
+                                       (lambda + mu) * 2 * p[0] * p[1] / r4,
+                                       0};
+                    }));
+                    const auto values = samples(e, exact);
+                    std::vector<std::size_t> map(e.boundary_dofs);
+                    for (std::size_t a = 0; a < e.boundary_dofs; ++a) {
+                        // Every dof representative (vertex, edge midpoint, face
+                        // centroid) lies on the h/2 lattice and is unique per entity.
+                        std::array<long long, 3> key{};
+                        for (std::size_t d = 0; d < 3; ++d) {
+                            const double s = 2 * e.dof_points[a][d] / h;
+                            key[d] = std::llround(s);
+                            require(std::abs(s - static_cast<double>(key[d])) <= 1e-9,
+                                    "hole dof off the h/2 lattice");
+                        }
+                        auto [it, inserted] = ids.emplace(key, ids.size());
+                        if (inserted) {
+                            node_point.push_back(e.dof_points[a]);
+                            node_value.insert(node_value.end(),
+                                              values.begin() + 3 * a,
+                                              values.begin() + 3 * a + 3);
+                            node_count.push_back(0);
+                        } else {
+                            // Shared entity: identical representative point. Boundary
+                            // values keep the first cell's quadrature of the exact mean.
+                            for (std::size_t d = 0; d < 3; ++d) {
+                                require(std::abs(node_point[it->second][d] - e.dof_points[a][d]) <=
+                                            1e-12,
+                                        "conforming shared k=2 dof point");
+                            }
+                        }
+                        ++node_count[it->second];
+                        map[a] = it->second;
+                    }
+                    elements.push_back(std::move(e));
+                    cells.push_back(cell);
+                    loads.push_back(std::move(load));
+                    maps.push_back(std::move(map));
+                }
+            }
+        }
+        // Exterior boundary: outer square, hole square, z=0, z=1.
+        const std::size_t nodes = node_point.size();
+        std::vector<char> fixed(nodes, 0);
+        for (std::size_t a = 0; a < nodes; ++a) {
+            const auto& p = node_point[a];
+            const double ax = std::abs(p[0]), ay = std::abs(p[1]);
+            const bool outer = std::abs(std::max(ax, ay) - 2) <= 1e-12;
+            const bool hole = std::abs(std::max(ax, ay) - 1) <= 1e-12;
+            const bool lid = std::abs(p[2]) <= 1e-12 || std::abs(p[2] - 1) <= 1e-12;
+            fixed[a] = outer || hole || lid;
+        }
+        std::vector<long long> free_id(3 * nodes, -1);
+        std::size_t free_count = 0;
+        for (std::size_t a = 0; a < nodes; ++a) {
+            if (!fixed[a]) {
+                for (std::size_t d = 0; d < 3; ++d) {
+                    free_id[3 * a + d] = static_cast<long long>(free_count++);
+                }
+            }
+        }
+        require(free_count > 0, "hole solve has free dofs");
+        std::vector<std::map<std::size_t, double>> rows(free_count);
+        std::vector<double> rhs(free_count, 0.0);
+        for (std::size_t c = 0; c < elements.size(); ++c) {
+            const auto& e = elements[c];
+            const auto condensed = take(prism_k2_condense_load(e, loads[c]));
+            const std::size_t local = 3 * e.boundary_dofs;
+            for (std::size_t i = 0; i < local; ++i) {
+                const auto gi = free_id[3 * maps[c][i / 3] + i % 3];
+                if (gi < 0) {
+                    continue;
+                }
+                rhs[static_cast<std::size_t>(gi)] += condensed[i];
+                for (std::size_t j = 0; j < local; ++j) {
+                    const auto global = 3 * maps[c][j / 3] + j % 3;
+                    const auto gj = free_id[global];
+                    const double k = e.condensed_stiffness(i, j);
+                    if (gj < 0) {
+                        rhs[static_cast<std::size_t>(gi)] -= k * node_value[global];
+                    } else {
+                        rows[static_cast<std::size_t>(gi)][static_cast<std::size_t>(gj)] += k;
+                    }
+                }
+            }
+        }
+        std::vector<std::size_t> offset{0}, column;
+        std::vector<double> entry, diagonal(free_count, 0.0);
+        for (std::size_t i = 0; i < free_count; ++i) {
+            for (auto [j, v] : rows[i]) {
+                column.push_back(j);
+                entry.push_back(v);
+                if (j == i) {
+                    diagonal[i] = v;
+                }
+            }
+            offset.push_back(column.size());
+            require(diagonal[i] > 0 && std::isfinite(diagonal[i]), "positive k=2 diagonal");
+        }
+        rows.clear();
+        const auto apply = [&](const std::vector<double>& x) {
+            std::vector<double> y(free_count, 0.0);
+            for (std::size_t i = 0; i < free_count; ++i) {
+                for (std::size_t k = offset[i]; k < offset[i + 1]; ++k) {
+                    y[i] += entry[k] * x[column[k]];
+                }
+            }
+            return y;
+        };
+        std::vector<double> x(free_count, 0.0), r = rhs, z(free_count), q(free_count);
+        for (std::size_t i = 0; i < free_count; ++i) {
+            z[i] = r[i] / diagonal[i];
+        }
+        q = z;
+        double rz = inner(r, z);
+        const double rhs_norm = std::sqrt(inner(rhs, rhs));
+        require(rhs_norm > 0 && std::isfinite(rhs_norm), "nonzero hole load");
+        int iterations = 0;
+        for (; iterations < 200000; ++iterations) {
+            if (std::sqrt(inner(r, r)) <= kHoleSolveTolerance * rhs_norm) {
+                break;
+            }
+            const auto aq = apply(q);
+            const double alpha = rz / inner(q, aq);
+            require(std::isfinite(alpha) && alpha > 0, "PCG breakdown (indefinite operator)");
+            for (std::size_t i = 0; i < free_count; ++i) {
+                x[i] += alpha * q[i];
+                r[i] -= alpha * aq[i];
+                z[i] = r[i] / diagonal[i];
+            }
+            const double next = inner(r, z);
+            const double beta = next / rz;
+            rz = next;
+            for (std::size_t i = 0; i < free_count; ++i) {
+                q[i] = z[i] + beta * q[i];
+            }
+        }
+        auto residual = apply(x);
+        for (std::size_t i = 0; i < free_count; ++i) {
+            residual[i] -= rhs[i];
+        }
+        const double true_residual = std::sqrt(inner(residual, residual));
+        require(std::isfinite(true_residual) && true_residual <= kK2TrueResidualDoor * rhs_norm,
+                "hole solve true residual failed R5 door");
+        std::vector<double> solution = node_value;
+        for (std::size_t a = 0; a < 3 * nodes; ++a) {
+            if (free_id[a] >= 0) {
+                solution[a] = x[static_cast<std::size_t>(free_id[a])];
+            }
+        }
+        double u_error = 0, s_error = 0, volume = 0;
+        for (std::size_t c = 0; c < elements.size(); ++c) {
+            const auto& e = elements[c];
+            std::vector<double> u(3 * (e.boundary_dofs + 1));
+            for (std::size_t a = 0; a < e.boundary_dofs; ++a) {
+                for (std::size_t d = 0; d < 3; ++d) {
+                    u[3 * a + d] = solution[3 * maps[c][a] + d];
+                }
+            }
+            const auto mean = take(prism_k2_recover_mean(
+                e, std::span<const double>(u).first(3 * e.boundary_dofs), loads[c]));
+            for (std::size_t d = 0; d < 3; ++d) {
+                u[3 * e.boundary_dofs + d] = mean[d];
+            }
+            integrate_cell(e, [&](const K2Point& p, double w) {
+                const double r2 = p[0] * p[0] + p[1] * p[1];
+                Gradient g{};
+                g[0] = {p[0] / r2, p[1] / r2, 0};
+                const auto sigma = stress(g, cells[c].young, cells[c].poisson);
+                const auto recovered =
+                    stress(projected_gradient(e, u, p), cells[c].young, cells[c].poisson);
+                const auto du = plus(projected_value(e, u, p), exact(p), -1);
+                u_error += w * dot(du, du);
+                for (std::size_t i = 0; i < 3; ++i) {
+                    for (std::size_t j = 0; j < 3; ++j) {
+                        const double error = recovered[i][j] - sigma[i][j];
+                        s_error += w * error * error;
+                    }
+                }
+                volume += w;
+            });
+        }
+        const double eu = std::sqrt(u_error / volume), es = std::sqrt(s_error / volume);
+        require(std::isfinite(eu) && std::isfinite(es) && eu > kMinimumRateError &&
+                    es > kMinimumRateError,
+                "missing, nonfinite, or roundoff-only solved hole error");
+        std::cout << "solved hole h=" << h << " cells=" << elements.size()
+                  << " free_dofs=" << free_count << " pcg_iterations=" << iterations
+                  << " true_relative_residual=" << true_residual / rhs_norm
+                  << " displacement_RMS=" << eu << " stress_RMS=" << es;
+        if (refinement > 1) {
+            const double pu = std::log(previous_u / eu) / std::log(2.0);
+            const double ps = std::log(previous_s / es) / std::log(2.0);
+            std::cout << " p_u=" << pu << " p_stress=" << ps;
+            require(std::isfinite(pu) && pu >= kMinimumDisplacementOrder,
+                    "solved k=2 displacement rate");
+            require(std::isfinite(ps) && ps >= kMinimumStressOrder, "solved k=2 stress rate");
+        }
+        std::cout << std::endl;
+        previous_u = eu;
+        previous_s = es;
+    }
+    require(previous_u <= kMaximumFineDisplacementError && previous_s <= kMaximumFineStressError,
+            "solved fine hole-edge absolute error gate");
+}
+
 void errors() {
     const PrismK2Element missing_element;
     const std::array<double, 3> zero_mean_load{};
@@ -741,6 +1159,10 @@ int main(int argc, char** argv) {
             two_sided();
         } else if (mode == "hole_rate") {
             rate();
+        } else if (mode == "hole_solve") {
+            hole_solve();
+        } else if (mode == "solve") {
+            solve_cases();
         } else if (mode == "errors") {
             errors();
         } else {
