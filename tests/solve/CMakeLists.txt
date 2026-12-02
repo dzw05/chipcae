@@ -455,3 +455,17 @@ if(_solve_backend AND MFEM_USE_PETSC)
             ENVIRONMENT "OMP_NUM_THREADS=2;OPENBLAS_NUM_THREADS=1;OMPI_ALLOW_RUN_AS_ROOT=1;OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1")
     endif()
 endif()
+
+if(_solve_backend)
+    # Compile the real private Direct implementation in a separate PETSc regression harness.
+    add_executable(chipcae_test_k1_stop_petsc test_k1_stop.cpp)
+    target_compile_definitions(chipcae_test_k1_stop_petsc PRIVATE CHIPCAE_K1_PETSC_TEST=1)
+    target_include_directories(chipcae_test_k1_stop_petsc PRIVATE
+        ${PROJECT_SOURCE_DIR}/apps/chipcae-solve/src ${PROJECT_SOURCE_DIR}/schema/src
+        ${PROJECT_SOURCE_DIR}/material/include)
+    target_link_libraries(chipcae_test_k1_stop_petsc PRIVATE chipcae_solve_backend)
+    chipcae_set_warnings(chipcae_test_k1_stop_petsc)
+    add_test(NAME solve_k1_stop_petsc COMMAND chipcae_test_k1_stop_petsc)
+    set_tests_properties(solve_k1_stop_petsc PROPERTIES TIMEOUT 120 LABELS "solve;numerical"
+        ENVIRONMENT "CHIPCAE_K1_STOP=ir;OMP_NUM_THREADS=2;OPENBLAS_NUM_THREADS=1")
+endif()

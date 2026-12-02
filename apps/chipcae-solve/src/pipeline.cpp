@@ -73,9 +73,9 @@ struct Direct {
                " rel_e=" + scientific(k1_stats.rel_e) + " est_inf=" + scientific(k1_stats.est_inf) +
                " est_abs=" + scientific(k1_stats.est_abs) +
                " ir_corrections=" + std::to_string(k1_stats.corrections) +
-               " gate=1.000e-12 atol=0 gate_precision=binary64 gate_order=csr_row"
-               " residual_precision=double-double k1_ir_seconds=" +
-               scientific(refine_seconds);
+               " gate=1.000e-12 atol=0 gate_precision=" + k1::kGatePrecision +
+               " gate_order=csr_row residual_precision=" + k1::kResidualPrecision +
+               " k1_ir_seconds=" + scientific(refine_seconds);
     }
     static std::string scientific(double value) {
         char buffer[64];
@@ -154,8 +154,11 @@ struct Direct {
                                         b.GetData(),
                                         x.GetData(),
                                         [&](const double* residual, double* correction) {
+                                            PetscScalar* rhs_data = nullptr;
+                                            check(VecGetArray(rhs, &rhs_data));
                                             for (int j = 0; j < n; ++j)
-                                                scaled_rhs[j] = residual[j] / diagonal[j];
+                                                rhs_data[j] = residual[j] / diagonal[j];
+                                            check(VecRestoreArray(rhs, &rhs_data));
                                             check(KSPSolve(ksp, rhs, solution));
                                             check(KSPGetConvergedReason(ksp, &reason));
                                             if (reason < 0)
@@ -204,7 +207,7 @@ struct Direct {
                 " (gate=1.000e-12, atol=0) rel_e=" + scientific(k1_stats.rel_e) + " omega=" +
                 scientific(k1_stats.omega_inf) + " est_abs=" + scientific(k1_stats.est_abs) +
                 " ir_corrections=" + std::to_string(k1_stats.corrections) +
-                " residual_precision=double-double field=U");
+                " residual_precision=" + k1::kResidualPrecision + " field=U");
         throw std::runtime_error(
             "LU refinement failed residual tolerance: omega=" + scientific(refinement.omega) +
             " (rtol=" + scientific(options.rtol) + ", eta=" + scientific(refinement.eta) +

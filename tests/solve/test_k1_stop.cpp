@@ -12,6 +12,75 @@
 #include <string>
 #include <vector>
 
+#ifdef CHIPCAE_K1_PETSC_TEST
+#include <petscksp.h>
+
+namespace {
+PetscErrorCode observe_rhs_and_solve(KSP ksp, Vec rhs, Vec solution) {
+    PetscFunctionBeginUser;
+    PetscInt size;
+    PetscCall(VecGetSize(rhs, &size));
+    PetscCheck(size == 1, PETSC_COMM_SELF, PETSC_ERR_ARG_SIZ, "Expected scalar test system");
+    PetscInt previous_iterations;
+    PetscCall(KSPGetTotalIterations(ksp, &previous_iterations));
+    PetscReal norm;
+    // Prime PETSc's norm cache before the first solve, then observe it after every update.
+    PetscCall(VecNorm(rhs, NORM_2, &norm));
+    const PetscScalar* data = nullptr;
+    PetscCall(VecGetArrayRead(rhs, &data));
+    const double expected_norm = std::abs(PetscRealPart(data[0]));
+    PetscCall(VecRestoreArrayRead(rhs, &data));
+    if (!std::isfinite(norm) ||
+        std::abs(norm - expected_norm) > 8 * std::numeric_limits<double>::epsilon() * expected_norm)
+        throw std::runtime_error("PETSc RHS norm cache is stale at solve " +
+                                 std::to_string(previous_iterations));
+    if (previous_iterations > 0 && expected_norm >= 1e-12)
+        throw std::runtime_error("IR solve reused the initial RHS");
+    PetscCall(KSPSolve(ksp, rhs, solution));
+    PetscFunctionReturn(PETSC_SUCCESS);
+}
+} // namespace
+
+// Exercise Direct's actual callback and real PETSc solves without production test hooks.
+#define KSPSolve observe_rhs_and_solve
+#include "pipeline.cpp"
+#undef KSPSolve
+
+int main() {
+    try {
+        chipcae::solve::PetscSession session;
+        mfem::SparseMatrix a(1);
+        // A=3, b=1 has no exact binary64 solution, so Dot2 corrections cannot stop at zero.
+        a.Add(0, 0, 3.0);
+        a.Finalize();
+        mfem::Vector b(1), x;
+        b[0] = 1.0;
+        chipcae::solve::LinearOptions options;
+        options.preconditioner = "direct";
+        chipcae::solve::Direct direct;
+        direct.k1_eligible = true;
+        (void)direct.solve(a, b, x, options, "U");
+        // PREONLY performs one iteration per solve, counted across the initial LU and corrections.
+        PetscInt total_iterations;
+        chipcae::solve::check(KSPGetTotalIterations(direct.ksp, &total_iterations));
+        if (!direct.k1_ir || !direct.k1_stats.accepted || direct.k1_stats.corrections < 2 ||
+            total_iterations != direct.k1_stats.corrections + 1)
+            throw std::runtime_error("Expected initial LU solve and repeated IR corrections");
+        const PetscScalar* data = nullptr;
+        chipcae::solve::check(VecGetArrayRead(direct.rhs, &data));
+        const bool aliases = data == direct.scaled_rhs.GetData();
+        chipcae::solve::check(VecRestoreArrayRead(direct.rhs, &data));
+        if (!aliases || std::abs(x[0] - 1.0 / 3) > std::numeric_limits<double>::epsilon() ||
+            std::abs(b[0] - 1) > std::numeric_limits<double>::epsilon())
+            throw std::runtime_error("RHS alias or manufactured scalar solution is incorrect");
+        std::cout << "PASS PETSc RHS alias, repeated corrections and norm synchronization\n";
+        return 0;
+    } catch (const std::exception& e) {
+        std::cerr << "FAIL PETSc RHS synchronization: " << e.what() << '\n';
+        return 1;
+    }
+}
+#else
 namespace {
 namespace k1 = chipcae::solve::k1;
 constexpr double u = 0x1p-53;
@@ -327,3 +396,4 @@ int main() {
     run("callback exception", callback_exception);
     return failures == 0 ? 0 : 1;
 }
+#endif
