@@ -105,5 +105,14 @@ add_custom_target(chipcae_cutcell_warp_merge
     COMMAND chipcae_diag_cutcell_warpage merge 2
     DEPENDS chipcae_diag_cutcell_warpage USES_TERMINAL VERBATIM)
 add_custom_target(chipcae_cutcell_warp_adaptive
-    COMMAND chipcae_diag_cutcell_warpage adaptive 17
+    COMMAND chipcae_diag_cutcell_warpage adaptive 20
     DEPENDS chipcae_diag_cutcell_warpage USES_TERMINAL VERBATIM)
+
+foreach(_goal_case IN ITEMS warpage goal_marking)
+    add_executable(chipcae_test_adapt_cutcell_${_goal_case} test_cutcell_${_goal_case}.cpp)
+    target_link_libraries(chipcae_test_adapt_cutcell_${_goal_case} PRIVATE chipcae::adapt)
+    chipcae_set_warnings(chipcae_test_adapt_cutcell_${_goal_case})
+    add_test(NAME adapt_cutcell_${_goal_case} COMMAND chipcae_test_adapt_cutcell_${_goal_case})
+    set_tests_properties(adapt_cutcell_${_goal_case} PROPERTIES
+        LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)
+endforeach()

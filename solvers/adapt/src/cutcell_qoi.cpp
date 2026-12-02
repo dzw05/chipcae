@@ -130,11 +130,14 @@ Result<QoiValues> quantities(const Mesh& mesh,
     out.top_plane = *plane.value;
     out.warp_vertices = {imax, imin};
     out.warp_extrema = {hi, lo};
-    auto load = regularised_point_load(mesh, imax, 3, 2, true);
-    const auto negative = regularised_point_load(mesh, imin, 3, 2, true);
+    // Exact subgradient of the reported nodal PV at the CURRENT extrema.
+    // A 2h area average changes both the functional and its support as the
+    // mesh changes. Point evaluation here needs no mesh-dependent mollifier.
+    std::vector<double> load(mechanics.field.nodal.size());
+    load[3 * imax + 2] += 1;
+    load[3 * imin + 2] -= 1;
     Vec3 moments{};
     for (std::size_t v = 0; v < mesh.vertices.size(); ++v) {
-        load[3 * v + 2] -= negative[3 * v + 2];
         moments = moments + plane_basis(mesh, mesh.vertices[v]) * load[3 * v + 2];
     }
     const auto correction = solve3(gram, moments);

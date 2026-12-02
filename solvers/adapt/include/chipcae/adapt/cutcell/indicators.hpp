@@ -19,7 +19,7 @@ struct QoiValues {
     std::array<std::size_t, 2> warp_vertices{}; // current top maximum, minimum
     std::array<double, 2> warp_extrema{};       // plane-removed displacements
     std::array<std::vector<double>, kQoiCount>
-        derivative; // full nodal loads; warpage extrema regularised
+        derivative; // full nodal loads; exact current-extrema PV subgradient
 };
 Result<QoiValues> quantities(const Mesh&,
                              const HeatProblem&,

@@ -70,11 +70,17 @@ explicit failure-returning interface; refinement acts on background leaves.
 
 ## Goals and DWR
 
-Temperature rise uses the maximum active nodal temperature. Its adjoint load is
-a volume-normalised average of the projected nodal basis over cells within twice
-the local background size of the maximum. Top warpage removes a least-squares
-plane using exact surface integrals, rather than equal vertex weights; the
-regularised extrema load includes the derivative of that plane fit. Interface
+Temperature rise uses the maximum active nodal temperature and its actual nodal
+subgradient. Its enriched heat estimator solves on an independent one-level recut
+hierarchy, retains the nonnested consistency, transfer/moving-maximum and data
+quadrature corrections, and uses the enriched residual without an effectivity
+factor. Top warpage removes a least-squares plane using exact surface integrals,
+rather than equal vertex weights. Its load is the exact difference of point
+evaluations at the current nodal extrema, composed with that same plane-removal
+operator. This differentiates the reported PV and annihilates every affine plane;
+there is no mesh-dependent averaging radius that changes the dual functional.
+Tied extrema use the deterministic first extremum, a valid discrete subgradient.
+Interface
 traction is the surface L2 norm of the average total stress traction, with its
 exact nodal linearisation at fixed cell temperature.
 
@@ -101,14 +107,20 @@ never supplied to production estimators.
 `run_loop` requires explicit tolerances and GCI policies. Each level solves heat,
 evaluates its affine temperature at cell centroids for thermal strain, solves
 mechanics, reconstructs face balances, and solves the goal adjoints. The union
-marking measure sums the three separately normalised squared DWR contributions.
-An agglomerate distributes its contribution over its unique background leaf ids;
+marking measure first normalises each goal's squared DWR contributions, then
+weights that distribution by the square of its relative demand
+`max(rho_Q, GCI_Q or Stern_Q) / tol_Q`. Before a cross-check is available its
+contribution is zero, leaving `rho_Q / tol_Q`. The independent cross-check keeps
+a failing goal active even if its DWR estimate is small. A common rescaling of
+all demands prevents overflow without changing the marked set. The strict-|Q|
+stop and its tolerances are untouched. An agglomerate distributes its contribution
+over its unique background leaf ids;
 existing Doerfler marking uses theta 0.5. Marked leaves undergo octree refinement,
 corner-inclusive balancing, shared-polygon reconstruction, recutting and merging.
 Both fields transfer through the old octree before the next solve.
 
 The existing stop function receives actual cell counts for heat and free-DOF
-counts for both mechanical goals, case-derived scales, DWR estimates and measured
+counts for both mechanical goals, exact absolute QoI scales, DWR estimates and measured
 process peak RSS. It decides convergence using the unchanged tolerances and its
 GCI/Stern policy. There is no analytic-reference input to this loop. Missing
 policies, mesh/solver/transfer failures, a memory violation or an unconverged level
@@ -128,7 +140,7 @@ these diagnostic tables are millimetres translated to the box `[0,10]^2`;
 displacements remain metres. Local `h` is the smallest touching background leaf's
 volume-equivalent size; the three directional lengths are also reported. Marking
 fractions count closed-leaf contact with the top, any lateral side, and any of the
-eight die corners. The last level's proposed marking is diagnostic only.
+eight die corners. Terminal levels are observed with no refinement requests.
 
 Uniform studies solve only the coupled primal fields, without a DWR mesh. The
 merge study holds the background fixed and compares both thresholds, and tests
@@ -139,3 +151,9 @@ area-weighted plane removal as the gated functional. Each study checks available
 memory before starting; the adaptive diagnostic also checks between levels and
 has a short-run ceiling. A fourth uniform split should only be attempted if its
 predicted peak fits the study's 4 GiB bound.
+
+Warpage regressions independently check `J'(u)u = J(u)` and a centred nodal
+finite difference on a cut/merged/hanging mesh. Goal marking is also tested with
+disjoint goal supports: a goal above tolerance drives refinement while goals far
+below tolerance do not consume the marking budget. These are method checks; no
+package reference value or acceptance tolerance is fitted.

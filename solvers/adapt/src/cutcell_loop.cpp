@@ -5,6 +5,61 @@
 #include <numeric>
 
 namespace chipcae::adapt::cutcell {
+Result<std::vector<Request>>
+goal_marking(const Mesh& mesh, const DwrReport& dwr, const std::array<double, kQoiCount>& demand) {
+    double largest = 0;
+    for (double value : demand) {
+        if (!std::isfinite(value) || value < 0)
+            return {std::nullopt, "invalid relative goal demand"};
+        largest = std::max(largest, value);
+    }
+    if (!(largest > 0))
+        return {std::nullopt, "all relative goal demands vanish"};
+    std::map<std::uint64_t, double> leaf_indicator;
+    for (const auto& leaf : mesh.background.leaves())
+        leaf_indicator.emplace(leaf.id, 0);
+    for (const auto& cell : mesh.cells) {
+        if (cell.leaves.empty() || !std::is_sorted(cell.leaves.begin(), cell.leaves.end()) ||
+            std::adjacent_find(cell.leaves.begin(), cell.leaves.end()) != cell.leaves.end())
+            return {std::nullopt, "invalid agglomerate background leaf keys"};
+        for (auto id : cell.leaves)
+            if (!leaf_indicator.contains(id))
+                return {std::nullopt, "agglomerate references a missing background leaf"};
+    }
+    for (std::size_t q = 0; q < kQoiCount; ++q) {
+        const auto& local = dwr.goal[q].indicators;
+        if (local.size() != mesh.cells.size())
+            return {std::nullopt, "goal marking indicator dimension mismatch"};
+        for (double value : local)
+            if (!std::isfinite(value) || value < 0)
+                return {std::nullopt, "invalid squared DWR marking indicator"};
+        const double total = std::accumulate(local.begin(), local.end(), 0.);
+        if (!std::isfinite(total))
+            return {std::nullopt, "nonfinite DWR marking indicator sum"};
+        if (!(total > 0))
+            continue;
+        // Common rescaling prevents overflow and does not change Doerfler's set.
+        const double priority = demand[q] / largest;
+        for (std::size_t e = 0; e < mesh.cells.size(); ++e) {
+            const auto& leaves = mesh.cells[e].leaves;
+            const double value =
+                (local[e] / total) * priority * priority / static_cast<double>(leaves.size());
+            for (auto id : leaves)
+                leaf_indicator.at(id) += value;
+        }
+    }
+    std::vector<double> local;
+    for (const auto& leaf : mesh.background.leaves())
+        local.push_back(leaf_indicator.at(leaf.id));
+    const auto marked = doerfler(local, .5);
+    if (!marked)
+        return {std::nullopt, "Doerfler marking: " + marked.error};
+    std::vector<Request> requests;
+    for (auto i : *marked.value)
+        requests.push_back({mesh.background.leaves()[i].id, Split::Octree});
+    return {std::move(requests), {}};
+}
+
 Result<LoopReport> run_loop(Background background,
                             const Geometry& geometry,
                             const HeatProblem& heat_problem,
@@ -134,31 +189,21 @@ Result<LoopReport> run_loop(Background background,
         row.stop_reason = report.stop.reason;
         row.wall_seconds =
             std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-        // Sum three individually normalised squared goal indicators, then mark at theta=0.5.
-        // An agglomerate contributes equally to each of its unique background leaf keys.
-        std::map<std::uint64_t, double> leaf_indicator;
-        for (std::size_t q = 0; q < kQoiCount; ++q) {
-            const auto& local = dwr.value->goal[q].indicators;
-            const double total = std::accumulate(local.begin(), local.end(), 0.);
-            if (!std::isfinite(total))
-                return {std::nullopt, "nonfinite DWR marking indicator"};
-            if (!(total > 0))
-                continue;
-            for (std::size_t e = 0; e < mesh.cells.size(); ++e) {
-                const auto& leaves = mesh.cells[e].leaves;
-                for (auto id : leaves)
-                    leaf_indicator[id] += local[e] / (total * static_cast<double>(leaves.size()));
-            }
-        }
-        std::vector<double> local;
-        for (const auto& l : background.leaves())
-            local.push_back(leaf_indicator[l.id]);
-        const auto marked = doerfler(local, .5);
-        if (!marked)
-            return {std::nullopt, "Doerfler marking: " + marked.error};
         std::vector<Request> requests;
-        for (auto i : *marked.value)
-            requests.push_back({background.leaves()[i].id, Split::Octree});
+        if (!report.stop.terminal_failure && !report.stop.converged &&
+            level + 1 < options.maximum_levels) {
+            // Mark by each goal's measured distance from its own tolerance. Include
+            // the independent cross-check so an underestimated DWR cannot silence
+            // a goal whose GCI/Stern door is still failing. Neither gate is changed.
+            std::array<double, kQoiCount> demand{};
+            for (std::size_t q = 0; q < kQoiCount; ++q)
+                demand[q] = std::max(row.rho[q], row.gci[q] ? row.gci[q]->value : 0.) /
+                            *options.tolerances[q];
+            auto marking = goal_marking(mesh, *dwr.value, demand);
+            if (!marking)
+                return {std::nullopt, marking.error};
+            requests = std::move(*marking.value);
+        }
         if (observer)
             observer(row, mesh, *mechanics.value, *qoi.value, requests);
         report.levels.push_back(row);

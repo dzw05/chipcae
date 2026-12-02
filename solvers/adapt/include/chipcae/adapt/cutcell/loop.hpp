@@ -25,8 +25,12 @@ struct LoopReport {
     Mesh mesh;
     Solution heat, mechanics;
 };
+// Squared cell indicators are weighted by squared relative goal demand.
+// Returns unique stable leaf IDs in Doerfler order; invalid data fails closed.
+Result<std::vector<Request>>
+goal_marking(const Mesh&, const DwrReport&, const std::array<double, kQoiCount>& demand);
 // Read-only instrumentation. Marked requests are the proposed next refinement;
-// terminal/converged levels are still observed but never refined.
+// terminal/converged levels are observed with no refinement requests.
 using LoopObserver = std::function<void(const LoopLevel&,
                                         const Mesh&,
                                         const Solution& mechanics,
