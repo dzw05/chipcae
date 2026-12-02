@@ -747,6 +747,14 @@ void solved_patch() {
     nan_load[0] = std::numeric_limits<double>::quiet_NaN();
     const std::array<PrismK2Essential, 3> bottom{{{0, 0}, {1, 0}, {2, 0}}};
     rejected(solve_prism_k2(element.condensed_stiffness, nan_load, bottom));
+    // Zero RHS: explicit zero-solution branch, even for a singular free block.
+    const auto zero = take(solve_prism_k2(
+        K2Matrix(load.size(), load.size()), std::vector<double>(load.size(), 0.0), bottom));
+    require(zero.reason == 1 && zero.true_residual_norm == 0 && zero.rhs_norm == 0,
+            "zero-RHS branch reason and direct true residual");
+    for (auto v : zero.reduced) {
+        require(v == 0, "zero-RHS branch returns the zero solution");
+    }
 }
 
 void solved_traction() {

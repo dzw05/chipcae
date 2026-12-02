@@ -56,6 +56,31 @@ Expected<PrismK2SolveResult> solve_prism_k2(const K2Matrix& stiffness,
     if (!k2::finite(k_free.values) || !k2::finite(f_free.values)) {
         return fail("vem/k2/solve/input", "nonfinite free block or reduced load");
     }
+    double reduced_squares = 0.0;
+    for (std::size_t i = 0; i < m; ++i) {
+        reduced_squares += f_free(i, 0) * f_free(i, 0);
+    }
+    if (reduced_squares == 0.0) {
+        // Contract: zero RHS takes an explicit zero-solution branch, never the
+        // factorization, and its true residual is checked directly.
+        PrismK2SolveResult result;
+        result.reduced = std::move(displacement);
+        double residual_squares = 0.0;
+        for (std::size_t i = 0; i < m; ++i) {
+            double residual = -f_free(i, 0);
+            for (std::size_t j = 0; j < m; ++j) {
+                residual += k_free(i, j) * result.reduced[free_dofs[j]];
+            }
+            residual_squares += residual * residual;
+        }
+        result.true_residual_norm = std::sqrt(residual_squares);
+        result.rhs_norm = 0.0;
+        if (!(result.true_residual_norm == 0.0)) {
+            return fail("vem/k2/solve/residual", "zero-RHS branch has a nonzero true residual");
+        }
+        result.reason = 1;
+        return result;
+    }
     auto solved = k2::solve(k_free, f_free);
     if (!solved) {
         return fail("vem/k2/solve/factor", "singular or nonfinite free block");
