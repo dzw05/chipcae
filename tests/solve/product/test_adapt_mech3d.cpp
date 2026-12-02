@@ -288,16 +288,66 @@ double exact_traction_norm() {
                 }
     return std::sqrt(sum);
 }
-// Frozen warpage operator: unweighted least-squares plane through the top
-// samples, then peak-to-valley of the residual of u_z.
-double warpage(const std::vector<std::array<double, 3>>& samples) {
+// Top-face quadrature area per warpage sample (Zhiwei 2026-12-02 11:10,
+// candidate B): on each top cell face, x uses Simpson when the face has a
+// midpoint column (k=2) and the trapezoid otherwise (k=1); each column uses its
+// own composite trapezoid in y. Weights sum to the unit top area.
+std::vector<double> top_area_weights(const std::vector<double>& xa,
+                                     const std::vector<double>& ya,
+                                     const std::vector<std::array<double, 3>>& samples) {
+    constexpr double kTol = 1e-12;
+    std::map<double, std::map<double, std::size_t>> columns;
+    for (std::size_t k = 0; k < samples.size(); ++k)
+        columns[samples[k][0]][samples[k][1]] = k;
+    std::vector<double> w(samples.size(), 0);
+    double total = 0;
+    for (std::size_t i = 0; i + 1 < xa.size(); ++i)
+        for (std::size_t j = 0; j + 1 < ya.size(); ++j) {
+            const double x0 = xa[i], x1 = xa[i + 1], y0 = ya[j], y1 = ya[j + 1], h = x1 - x0;
+            std::vector<std::vector<std::size_t>> face;
+            for (auto it = columns.lower_bound(x0 - kTol);
+                 it != columns.end() && it->first <= x1 + kTol;
+                 ++it) {
+                std::vector<std::size_t> ys;
+                for (auto jt = it->second.lower_bound(y0 - kTol);
+                     jt != it->second.end() && jt->first <= y1 + kTol;
+                     ++jt)
+                    ys.push_back(jt->second);
+                require(ys.size() >= 2, "top column spans the cell in y");
+                face.push_back(ys);
+            }
+            require(face.size() == 2 || face.size() == 3, "top face has 2 or 3 x columns");
+            for (std::size_t c = 0; c < face.size(); ++c) {
+                const double wx = face.size() == 3 ? (c == 1 ? 4 * h / 6 : h / 6) : h / 2;
+                const auto& ys = face[c];
+                for (std::size_t m = 0; m < ys.size(); ++m) {
+                    double wy = 0;
+                    if (m > 0)
+                        wy += .5 * (samples[ys[m]][1] - samples[ys[m - 1]][1]);
+                    if (m + 1 < ys.size())
+                        wy += .5 * (samples[ys[m + 1]][1] - samples[ys[m]][1]);
+                    w[ys[m]] += wx * wy;
+                    total += wx * wy;
+                }
+            }
+        }
+    require(std::abs(total - 1) <= 1e-12, "top quadrature area is the unit face");
+    return w;
+}
+// Frozen warpage operator: top-face-area weighted least-squares plane through
+// the top samples, then peak-to-valley of the residual of u_z.
+double warpage(const std::vector<std::array<double, 3>>& samples,
+               const std::vector<double>& xa,
+               const std::vector<double>& ya) {
+    const auto wt = top_area_weights(xa, ya, samples);
     double a[3][3]{}, r[3]{};
-    for (const auto& s : samples) {
+    for (std::size_t k = 0; k < samples.size(); ++k) {
+        const auto& s = samples[k];
         const double v[3]{1, s[0], s[1]};
         for (int i = 0; i < 3; ++i) {
-            r[i] += v[i] * s[2];
+            r[i] += wt[k] * v[i] * s[2];
             for (int j = 0; j < 3; ++j)
-                a[i][j] += v[i] * v[j];
+                a[i][j] += wt[k] * v[i] * v[j];
         }
     }
     auto det3 = [](double m[3][3]) {
@@ -325,11 +375,14 @@ double warpage(const std::vector<std::array<double, 3>>& samples) {
 }
 double exact_warpage(int n) {
     std::vector<std::array<double, 3>> samples;
+    std::vector<double> axis;
+    for (int i = 0; i <= n; ++i)
+        axis.push_back(double(i) / n);
     for (int i = 0; i <= n; ++i)
         for (int j = 0; j <= n; ++j)
             samples.push_back(
                 {double(i) / n, double(j) / n, exact({double(i) / n, double(j) / n, 1}).u[2]});
-    return warpage(samples);
+    return warpage(samples, axis, axis);
 }
 using Vec3 = std::array<double, 3>;
 using Mat3 = std::array<std::array<double, 3>, 3>;
@@ -348,7 +401,12 @@ constexpr std::size_t kSeed = 4, kMaxLevels = 12;
 // Regularization width of the traction slab and the warpage boxes (fixed
 // before the run; the remainder [L-K] is evaluated on the enriched primal).
 constexpr double kRegularization = 1.0 / 16;
-constexpr double kCgTolerance = 1e-10;
+constexpr double kCgToleranceDefault = 1e-10;
+// Diagnostic override (CHIPCAE_MECH3D_CGTOL) for the solve-tolerance study only.
+const double kCgTolerance = [] {
+    const char* v = std::getenv("CHIPCAE_MECH3D_CGTOL");
+    return v ? std::stod(v) : kCgToleranceDefault;
+}();
 constexpr int kCgMaxIterations = 200000;
 // Memory-guard model, used only to skip a level before it could exceed
 // MemAvailable - 4 GB, never as an accuracy threshold. Calibrated on measured
@@ -1073,9 +1131,24 @@ struct Warpage {
     const Grid* g;
     std::vector<std::array<double, 3>> nodes; // (x, y, c_k)
     double w_h;
+    // Regularization kernel: C^1 biquartic bump psi(x) = B(dx/eps) B(dy/eps)
+    // B((1-z)/eps), B(s) = (1-s^2)^2, normalized by its integral over the
+    // clipped box. (A box indicator makes the dual load discontinuous, so the
+    // one-degree-enriched dual cannot resolve z and R(u_h)(z~) overestimates
+    // the regularized error; see the contract, step 2 diagnosis 11:1x CST.)
     struct Box {
         Vec3 lo, hi;
         double c;
+        Vec3 center;
+        double norm;
+        double psi(const Vec3& x) const {
+            double v = 1;
+            for (int d = 0; d < 3; ++d) {
+                const double s = (x[d] - center[d]) / kRegularization;
+                v *= std::abs(s) < 1 ? (1 - s * s) * (1 - s * s) : 0.0;
+            }
+            return v;
+        }
     };
     std::vector<Box> boxes;
     template <class V>
@@ -1093,7 +1166,6 @@ struct Warpage {
     template <class Fn>
     void each(Fn fn) const {
         for (const auto& b : boxes) {
-            const double vol = (b.hi[0] - b.lo[0]) * (b.hi[1] - b.lo[1]) * (b.hi[2] - b.lo[2]);
             std::array<std::size_t, 3> c0{}, c1{};
             for (std::size_t d = 0; d < 3; ++d) {
                 c0[d] = g->locate(d, b.lo[d]);
@@ -1115,13 +1187,16 @@ struct Warpage {
                         }
                         if (!(ov > 0))
                             continue;
-                        for (int a = 0; a < 3; ++a)
-                            for (int bb = 0; bb < 3; ++bb)
-                                for (int e = 0; e < 3; ++e) {
-                                    const Vec3 t{t0[0] + kG[a] * (t1[0] - t0[0]),
-                                                 t0[1] + kG[bb] * (t1[1] - t0[1]),
-                                                 t0[2] + kG[e] * (t1[2] - t0[2])};
-                                    fn(c, t, kGW[a] * kGW[bb] * kGW[e] * ov * b.c / vol);
+                        for (int a = 0; a < 4; ++a)
+                            for (int bb = 0; bb < 4; ++bb)
+                                for (int e = 0; e < 4; ++e) {
+                                    const Vec3 t{t0[0] + kG4[a] * (t1[0] - t0[0]),
+                                                 t0[1] + kG4[bb] * (t1[1] - t0[1]),
+                                                 t0[2] + kG4[e] * (t1[2] - t0[2])};
+                                    fn(c,
+                                       t,
+                                       kGW4[a] * kGW4[bb] * kGW4[e] * ov * b.c *
+                                           b.psi(at(*g, c, t)) / b.norm);
                                 }
                     }
         }
@@ -1138,20 +1213,22 @@ struct Warpage {
         for (const auto& b : boxes)
             if (x[0] >= b.lo[0] && x[0] <= b.hi[0] && x[1] >= b.lo[1] && x[1] <= b.hi[1] &&
                 x[2] >= b.lo[2])
-                s += b.c / ((b.hi[0] - b.lo[0]) * (b.hi[1] - b.lo[1]) * (b.hi[2] - b.lo[2]));
+                s += b.c * b.psi(x) / b.norm;
         return s;
     }
 };
 Warpage make_warpage(const Grid& g, const Primal& u) {
     Warpage w{&g, {}, 0, {}};
     const auto& top = u.top;
+    const auto wt = top_area_weights(g.axis[0], g.axis[1], top);
     double a[3][3]{}, r[3]{};
-    for (const auto& s : top) {
+    for (std::size_t k = 0; k < top.size(); ++k) {
+        const auto& s = top[k];
         const double v[3]{1, s[0], s[1]};
         for (int i = 0; i < 3; ++i) {
-            r[i] += v[i] * s[2];
+            r[i] += wt[k] * v[i] * s[2];
             for (int j = 0; j < 3; ++j)
-                a[i][j] += v[i] * v[j];
+                a[i][j] += wt[k] * v[i] * v[j];
         }
     }
     // Inverse of the 3x3 normal matrix.
@@ -1186,7 +1263,7 @@ Warpage make_warpage(const Grid& g, const Primal& u) {
             y[i] += inv[i][j] * dphi[j];
     for (std::size_t k = 0; k < top.size(); ++k) {
         double ck = (k == imax) - (k == imin);
-        ck -= y[0] + y[1] * top[k][0] + y[2] * top[k][1];
+        ck -= wt[k] * (y[0] + y[1] * top[k][0] + y[2] * top[k][1]);
         w.nodes.push_back({top[k][0], top[k][1], ck});
         Warpage::Box b{{std::max(0.0, top[k][0] - kRegularization),
                         std::max(0.0, top[k][1] - kRegularization),
@@ -1194,7 +1271,19 @@ Warpage make_warpage(const Grid& g, const Primal& u) {
                        {std::min(1.0, top[k][0] + kRegularization),
                         std::min(1.0, top[k][1] + kRegularization),
                         1},
-                       ck};
+                       ck,
+                       {top[k][0], top[k][1], 1},
+                       1};
+        b.norm = 1;
+        for (int d = 0; d < 3; ++d) { // exact: B is quartic, 4-point Gauss
+            double s = 0;
+            for (int q = 0; q < 4; ++q) {
+                const double x = b.lo[d] + kG4[q] * (b.hi[d] - b.lo[d]);
+                const double r = (x - b.center[d]) / kRegularization;
+                s += kGW4[q] * (b.hi[d] - b.lo[d]) * (1 - r * r) * (1 - r * r);
+            }
+            b.norm *= s;
+        }
         w.boxes.push_back(b);
     }
     return w;
@@ -1203,6 +1292,10 @@ Warpage make_warpage(const Grid& g, const Primal& u) {
 struct QoiReport {
     double J_h, J_true, error, dwr, eq, I_dwr, I_eq, eta_dual, R, pair_gap, rem_enriched,
         rem_discrete;
+    // REPORT ONLY (MMS exact solution; never used by the stop): true error of
+    // the same regularized functional K that R(u_h)(z~) estimates, the true
+    // point-minus-regularized remainder, and the cell-sum cancellation ratio.
+    double K_err_true, LK_err_true, I_reg, cancel;
     EnergyPieces dual;
     int cg_dual_q2, cg_dual_q1;
 };
@@ -1291,6 +1384,10 @@ LevelReport estimate(const Grid& g,
         for (auto& v : zeta)
             v = std::abs(v);
         Q.R = R;
+        double abs_sum = 0;
+        for (double v : zeta)
+            abs_sum += v;
+        Q.cancel = abs_sum / std::max(std::abs(R), 1e-300);
         Q.rem_enriched = rem_enriched;
         Q.rem_discrete = rem_discrete;
         Q.dwr = std::abs(R + rem_enriched - rem_discrete);
@@ -1386,6 +1483,13 @@ LevelReport estimate(const Grid& g,
         [](std::size_t, const Vec3&) { return Vec3{}; },
         tr.point(u2_stress) - tr.regularized(u2_stress),
         tr.point(u.stress) - tr.regularized(u.stress));
+    auto exact_stress = [&](std::size_t c, const Vec3& t) {
+        return stress(exact(at(g, c, t)).g, g.young(c));
+    };
+    auto exact_value = [&](std::size_t c, const Vec3& t) { return exact(at(g, c, t)).u; };
+    T.K_err_true = tr.regularized(exact_stress) - tr.regularized(u.stress);
+    T.LK_err_true = tr.point(exact_stress) - tr.regularized(exact_stress) - T.rem_discrete;
+    T.I_reg = std::abs(T.R) / std::max(std::abs(T.K_err_true), 1e-300);
     T.I_dwr = T.dwr / T.error;
     T.I_eq = T.eq / T.error;
     // Warpage: frozen nodal operator, regularized by one-sided boxes.
@@ -1405,6 +1509,9 @@ LevelReport estimate(const Grid& g,
         [&](std::size_t, const Vec3& x) { return Vec3{0, 0, wp.density(x)}; },
         wp.point(u2_value) - wp.regularized(u2_value),
         wp.point(u.value) - wp.regularized(u.value));
+    W.K_err_true = wp.regularized(exact_value) - wp.regularized(u.value);
+    W.LK_err_true = wp.point(exact_value) - wp.regularized(exact_value) - W.rem_discrete;
+    W.I_reg = std::abs(W.R) / std::max(std::abs(W.K_err_true), 1e-300);
     W.I_dwr = W.dwr / W.error;
     W.I_eq = W.eq / W.error;
     L.zeta.resize(g.cells());
@@ -1687,11 +1794,11 @@ Primal primal_k2(const Grid& g,
     p.energy_abs = std::sqrt(e2);
     return p;
 }
-double warpage_exact_at(const std::vector<std::array<double, 3>>& top) {
+double warpage_exact_at(const Grid& g, const std::vector<std::array<double, 3>>& top) {
     std::vector<std::array<double, 3>> s;
     for (const auto& t : top)
         s.push_back({t[0], t[1], exact({t[0], t[1], 1}).u[2]});
-    return warpage(s);
+    return warpage(s, g.axis[0], g.axis[1]);
 }
 struct Door {
     std::vector<double> history;
@@ -1705,10 +1812,15 @@ struct Door {
               std::string& reason,
               double& gci_value,
               double& rho_eq,
-              double& rho_dwr) {
+              double& rho_dwr,
+              double energy_true_error,
+              double energy_eta) {
         history.push_back(q.J_h);
         counts.push_back(count);
-        evidence.levels.push_back({q.error, q.eq, q.dwr});
+        // Zhiwei 2026-12-02 11:10: [1,3] gates the energy-norm effectivity
+        // (MMS evidence: symmetric-part equilibrated eta vs exact energy error);
+        // the stop uses DWR; the goal product bound is report-only.
+        evidence.levels.push_back({q.error, q.eq, q.dwr, energy_true_error, energy_eta});
         const ad::EffectivityPolicy policy{
             kEqLower, kEqUpper, kDwrLower, kDwrUpper, kTrendRoundoff};
         const ad::GciPolicy gp{kEffectiveOrder, kOrderNeighborhood, kRootTolerance, kMaximumOrder};
@@ -1726,7 +1838,7 @@ struct Door {
             return false;
         }
         gci_value = gg.value->value;
-        if (!(rho_eq <= tol && rho_dwr <= tol && gci_value <= tol)) {
+        if (!(rho_dwr <= tol && gci_value <= tol)) {
             reason = name + ": door failed";
             return false;
         }
@@ -1743,7 +1855,8 @@ std::string qoi_text(const char* n, const QoiReport& r, double scale) {
       << " rem_enr=" << r.rem_enriched << " rem_disc=" << r.rem_discrete
       << " pair_gap=" << r.pair_gap << " eta_dual=" << r.eta_dual << " dual_asym=" << r.dual.asym
       << " dual_delta=" << r.dual.delta << " dual_div_res=" << r.dual.div_res
-      << " cg2=" << r.cg_dual_q2 << " cg1=" << r.cg_dual_q1 << "}";
+      << " cg2=" << r.cg_dual_q2 << " cg1=" << r.cg_dual_q1 << " K_err_true=" << r.K_err_true
+      << " I_reg=" << r.I_reg << " LK_err_true=" << r.LK_err_true << " cancel=" << r.cancel << "}";
     return o.str();
 }
 // Bisect the marked slabs of a tensor grid (conforming; no hanging faces).
@@ -1805,15 +1918,17 @@ void run(bool adaptive, int max_uniform, int order) {
         pf::Problem prob;
         const auto res = production(g, order == 2 ? pf::Kind::Prism2 : pf::Kind::Prism1, box, prob);
         const auto u = order == 2 ? primal_k2(g, prob, res, box) : primal_k1(g, res);
-        const auto L = estimate(g, u, J_traction, warpage_exact_at(u.top), order + 1);
+        const auto L = estimate(g, u, J_traction, warpage_exact_at(g, u.top), order + 1);
         const auto rss = ad::process_peak_rss_mib();
         require(bool(rss), "peak RSS measured");
         peak = std::max(peak, *rss.value);
         const double st = std::max(L.traction.J_h, 0.0), sw = std::abs(L.warpage.J_h);
         std::string rt, rw;
         double gt = 0, gw = 0, et = 0, ed = 0, ew = 0, edw = 0;
-        const bool pt = dt.step(L.traction, u.free_dofs, st, rt, gt, et, ed);
-        const bool pw = dw.step(L.warpage, u.free_dofs, sw, rw, gw, ew, edw);
+        const bool pt =
+            dt.step(L.traction, u.free_dofs, st, rt, gt, et, ed, u.energy_abs, L.primal.eta());
+        const bool pw =
+            dw.step(L.warpage, u.free_dofs, sw, rw, gw, ew, edw, u.energy_abs, L.primal.eta());
         const double seconds =
             std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         std::cout << std::setprecision(5) << (adaptive ? "ADAPT" : "UNIFORM") << " k=" << order
