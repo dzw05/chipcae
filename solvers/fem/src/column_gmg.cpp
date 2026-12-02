@@ -636,12 +636,7 @@ ColumnGmgStats solve_column_gmg(const mesh::HexMeshArrays& m,
     check(KSPSetOperators(owned.ksp, owned.a, owned.a));
     check(KSPSetType(owned.ksp, KSPCG));
     check(KSPSetNormType(owned.ksp, KSP_NORM_UNPRECONDITIONED));
-    // Sparse constraints can amplify residual error into rigid displacement error.
-    // Reserve two residual guard digits for three-component displacement solves.
-    const double ksp_rtol =
-        h.ncomp == 3 ? std::max(0.01 * options.rtol, std::numeric_limits<double>::denorm_min())
-                     : options.rtol;
-    check(KSPSetTolerances(owned.ksp, ksp_rtol, 0., PETSC_DEFAULT, options.max_iter));
+    check(KSPSetTolerances(owned.ksp, options.rtol, 0., PETSC_DEFAULT, options.max_iter));
     PC mg;
     check(KSPGetPC(owned.ksp, &mg));
     check(PCSetType(mg, PCMG));
@@ -682,7 +677,12 @@ ColumnGmgStats solve_column_gmg(const mesh::HexMeshArrays& m,
     check(PCFactorSetMatOrderingType(coarse_pc, MATORDERINGND));
     // PCMG initializes its coarse LU with MAT_SHIFT_INBLOCKS; explicitly disable it.
     check(PCFactorSetShiftType(coarse_pc, MAT_SHIFT_NONE));
-    owned.checked(KSPSetUp(owned.ksp));
+    const auto setup_error = KSPSetUp(owned.ksp);
+    if (setup_error == PETSC_ERR_MAT_LU_ZRPVT)
+        throw std::runtime_error(
+            "column_gmg: coarse LU factorization level 0 failed: numeric zero pivot (PETSc error " +
+            std::to_string(setup_error) + ")");
+    owned.checked(setup_error);
     // PETSc can return success from setup while recording a failed numeric factorization.
     PCFailedReason coarse_failure;
     Mat coarse_factor;

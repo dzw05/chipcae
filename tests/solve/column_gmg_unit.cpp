@@ -422,6 +422,48 @@ void check_divergence() {
     throw std::runtime_error("max_iter=1 must throw an ordinary solver runtime_error");
 }
 
+void check_vector_requested_tolerance() {
+    Fixture f(2, 3);
+    mfem::FunctionCoefficient conductivity(
+        [](const mfem::Vector& p) { return 1 + 20 * p[0] * p[0] + 7 * p[1] * p[2]; });
+    mfem::ConstantCoefficient mass(1.);
+    mfem::BilinearForm form(&f.space);
+    form.SetDiagonalPolicy(mfem::Operator::DIAG_ONE);
+    form.AddDomainIntegrator(new mfem::VectorDiffusionIntegrator(conductivity));
+    form.AddDomainIntegrator(new mfem::VectorMassIntegrator(mass));
+    form.Assemble();
+    form.Finalize();
+    mfem::GridFunction initial(&f.space);
+    initial = 0.;
+    mfem::Vector load(f.space.GetVSize()), x, b;
+    load = 0.;
+    mfem::SparseMatrix a;
+    form.FormLinearSystem(f.essential, initial, load, a, x, b);
+    mfem::Vector exact(a.Width());
+    for (int i = 0; i < exact.Size(); ++i)
+        exact[i] = std::sin(.37 * (i + 1)) + .4 * std::cos(.13 * (i + 1));
+    for (int tdof : f.essential)
+        exact[tdof] = 0.;
+    a.Mult(exact, b);
+
+    fem::ColumnGmgOptions options;
+    // One step meets this tolerance; a silently tightened tolerance exhausts the iteration budget.
+    options.rtol = .5;
+    options.max_iter = 1;
+    options.chebyshev_degree = 1;
+    const auto stats =
+        fem::solve_column_gmg(f.arrays, false, 1, f.space, a, f.essential, b, x, options);
+    mfem::Vector residual(b.Size());
+    a.Mult(x, residual);
+    residual -= b;
+    const double relative_residual = residual.Norml2() / b.Norml2();
+    std::cout << "vector requested tolerance=" << options.rtol
+              << " actual relative residual=" << relative_residual << '\n';
+    require(stats.iterations == 1 && std::isfinite(relative_residual) &&
+                relative_residual <= options.rtol,
+            "vector CG must accept the requested tolerance within max_iter");
+}
+
 void check_setup_error(bool singular_block) {
     Fixture f(2, 1);
     mfem::Vector diagonal(f.space.GetTrueVSize());
@@ -621,19 +663,21 @@ void set_321(Fixture& f) {
             "3-2-1 must constrain exactly six distinct DOFs");
 }
 
-mfem::Vector
-level_rigid_field(const Fixture& f, const fem::ColumnGmgHierarchy& h, int k, int mode) {
+mfem::Vector level_rigid_field(Fixture& f, const fem::ColumnGmgHierarchy& h, int k, int mode) {
     const auto& level = h.levels[k];
     mfem::Vector r(size_as_int(level.col_dof.size()));
     if (k == h.L) {
-        mfem::Vector nodal(f.space.GetTrueVSize());
+        mfem::GridFunction nodal(&f.space);
         for (int s = 0; s < f.space.GetNDofs(); ++s) {
             const auto value = rigid_field(mode, f.point(s));
             for (int c = 0; c < 3; ++c)
                 nodal[f.space.DofToVDof(s, c)] = value[c];
         }
+        // DofToVDof indexes the local field, while col_dof indexes true DOFs.
+        mfem::Vector true_dofs;
+        nodal.GetTrueDofs(true_dofs);
         for (int row = 0; row < r.Size(); ++row)
-            r[row] = nodal[static_cast<int>(level.col_dof[row])];
+            r[row] = true_dofs[static_cast<int>(level.col_dof[row])];
     } else {
         const auto xy = columns(size_as_int(level.x.size()), size_as_int(level.y.size()));
         const auto z = q2_axis(f.arrays.axes[2]);
@@ -871,7 +915,8 @@ void check_expansion(bool linear, bool duplicates = false) {
     require(std::isfinite(analytic_relative_residual) && analytic_relative_residual <= 1e-12,
             "independent thermal load must agree with the closed-form Q2 displacement");
     fem::ColumnGmgOptions options;
-    options.rtol = 1e-10;
+    // Resolve residual amplification before checking the tighter rigid-projection error bound.
+    options.rtol = 1e-12;
     const auto stats =
         fem::solve_column_gmg(f.arrays, false, 1, f.space, a, f.essential, b, x, options);
     check_finite_solution_and_residual(a, b, x, options.rtol);
@@ -1069,6 +1114,40 @@ void check_scalar_dirichlet() {
             "one Dirichlet value and homogeneous Neumann data give constant 1");
 }
 
+PetscErrorCode create_factor_with_immediate_errors(Mat a, MatFactorType type, Mat* factor) {
+    PetscFunctionBeginUser;
+    PetscCall(MatSetErrorIfFailure(a, PETSC_TRUE));
+    PetscCall(MatGetFactor(a, "chipcae_test_petsc", type, factor));
+    PetscFunctionReturn(PETSC_SUCCESS);
+}
+
+struct ImmediateFactorErrors {
+    PetscErrorCode (*original)(Mat, MatFactorType, Mat*) = nullptr;
+
+    ImmediateFactorErrors() {
+        require(MatSolverTypeGet(
+                    MATSOLVERPETSC, MATSEQAIJ, MAT_FACTOR_LU, nullptr, nullptr, &original) ==
+                        PETSC_SUCCESS &&
+                    original,
+                "PETSc LU factory must be registered");
+        require(MatSolverTypeRegister("chipcae_test_petsc", MATSEQAIJ, MAT_FACTOR_LU, original) ==
+                    PETSC_SUCCESS,
+                "save the real PETSc LU factory");
+        require(PetscPushErrorHandler(PetscReturnErrorHandler, nullptr) == PETSC_SUCCESS,
+                "install returning PETSc error handler");
+        require(MatSolverTypeRegister(MATSOLVERPETSC,
+                                      MATSEQAIJ,
+                                      MAT_FACTOR_LU,
+                                      create_factor_with_immediate_errors) == PETSC_SUCCESS,
+                "enable immediate errors from the real PETSc LU factorization");
+    }
+
+    ~ImmediateFactorErrors() {
+        MatSolverTypeRegister(MATSOLVERPETSC, MATSEQAIJ, MAT_FACTOR_LU, original);
+        PetscPopErrorHandler();
+    }
+};
+
 void check_coarse_zero_pivot() {
     Fixture f(2, 1);
     f.essential.SetSize(0);
@@ -1177,6 +1256,10 @@ int main(int argc, char** argv) {
         run("valid-3-2-1-zero-RHS", check_321_zero_rhs);
         run("scalar-dirichlet-spd", check_scalar_dirichlet);
         run("coarse-numeric-zero-pivot", check_coarse_zero_pivot);
+        run("coarse-immediate-numeric-zero-pivot", [] {
+            ImmediateFactorErrors errors;
+            check_coarse_zero_pivot();
+        });
     } else if (mode == "unsupported") {
         run("diagonal-only positive operator", [] { check_diagonal_only_operator(2.); });
         for (double diagonal : {0.,
@@ -1240,6 +1323,7 @@ int main(int argc, char** argv) {
         run("zero RHS", check_zero_rhs);
         run("SPD solve and duplicate essential indices", check_solve_and_duplicates);
         run("max_iter divergence is not unsupported", check_divergence);
+        run("vector requested tolerance", check_vector_requested_tolerance);
         run("coarse nonpositive diagonal", [] { check_setup_error(false); });
         run("singular column callback diagnostic", [] { check_setup_error(true); });
     } else {
