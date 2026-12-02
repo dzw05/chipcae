@@ -117,3 +117,25 @@ cap return failure. Per-level callbacks retain the numerical table even on failu
 The thin-stack adjoints expose cancellation in stiffness row products. Extended
 precision accumulation in CSR multiplication allows the same PCG residual target
 to be met without changing acceptance tolerances or estimator values.
+
+### Warpage diagnosis
+
+The optional loop observer exposes the current extrema, area-fit plane and proposed
+marked leaves without changing the reported QoIs or stop policy. The
+`chipcae_cutcell_warp_uniform0` through `uniform3`, `chipcae_cutcell_warp_merge` and
+`chipcae_cutcell_warp_adaptive` build targets run separate studies. Coordinates in
+these diagnostic tables are millimetres translated to the box `[0,10]^2`;
+displacements remain metres. Local `h` is the smallest touching background leaf's
+volume-equivalent size; the three directional lengths are also reported. Marking
+fractions count closed-leaf contact with the top, any lateral side, and any of the
+eight die corners. The last level's proposed marking is diagnostic only.
+
+Uniform studies solve only the coupled primal fields, without a DWR mesh. The
+merge study holds the background fixed and compares both thresholds, and tests
+actual coarse-to-fine field transfer as a warm start with the mechanical thermal
+load frozen. Both true algebraic residuals and the maximum nodal difference are
+printed. Boundary profiles report every active top-side vertex after the same
+area-weighted plane removal as the gated functional. Each study checks available
+memory before starting; the adaptive diagnostic also checks between levels and
+has a short-run ceiling. A fourth uniform split should only be attempted if its
+predicted peak fits the study's 4 GiB bound.

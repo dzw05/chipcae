@@ -15,6 +15,9 @@ struct QoiValues {
     std::array<double, kQoiCount> value{};
     std::vector<double> interface_area;         // retained measure, shared with both adjoint chains
     Vec3 interface_force{}, interface_moment{}; // full interface diagnostics only
+    Vec3 top_plane{};                           // coefficients in (1, normalised x, normalised y)
+    std::array<std::size_t, 2> warp_vertices{}; // current top maximum, minimum
+    std::array<double, 2> warp_extrema{};       // plane-removed displacements
     std::array<std::vector<double>, kQoiCount>
         derivative; // full nodal loads; warpage extrema regularised
 };

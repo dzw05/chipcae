@@ -91,3 +91,19 @@ chipcae_set_warnings(chipcae_diag_cutcell_dwr)
 add_custom_target(chipcae_cutcell_dwr_diagnostic
     COMMAND chipcae_diag_cutcell_dwr
     DEPENDS chipcae_diag_cutcell_dwr USES_TERMINAL VERBATIM)
+
+# Independent, short r4 studies; diagnostics never replace the registered product gate.
+add_executable(chipcae_diag_cutcell_warpage diag_cutcell_warpage.cpp)
+target_link_libraries(chipcae_diag_cutcell_warpage PRIVATE chipcae::adapt)
+chipcae_set_warnings(chipcae_diag_cutcell_warpage)
+foreach(_level RANGE 0 3)
+    add_custom_target(chipcae_cutcell_warp_uniform${_level}
+        COMMAND chipcae_diag_cutcell_warpage uniform ${_level}
+        DEPENDS chipcae_diag_cutcell_warpage USES_TERMINAL VERBATIM)
+endforeach()
+add_custom_target(chipcae_cutcell_warp_merge
+    COMMAND chipcae_diag_cutcell_warpage merge 2
+    DEPENDS chipcae_diag_cutcell_warpage USES_TERMINAL VERBATIM)
+add_custom_target(chipcae_cutcell_warp_adaptive
+    COMMAND chipcae_diag_cutcell_warpage adaptive 17
+    DEPENDS chipcae_diag_cutcell_warpage USES_TERMINAL VERBATIM)

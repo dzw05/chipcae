@@ -10,7 +10,8 @@ Result<LoopReport> run_loop(Background background,
                             const HeatProblem& heat_problem,
                             MechanicsProblem mechanics_problem,
                             const LoopOptions& options,
-                            const std::function<void(const LoopLevel&)>& progress) {
+                            const std::function<void(const LoopLevel&)>& progress,
+                            const LoopObserver& observer) {
     if (options.maximum_levels < 2 || !std::isfinite(options.reference_temperature))
         return {std::nullopt,
                 "adapt loop requires at least two levels and a finite reference temperature"};
@@ -133,18 +134,6 @@ Result<LoopReport> run_loop(Background background,
         row.stop_reason = report.stop.reason;
         row.wall_seconds =
             std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-        report.levels.push_back(row);
-        if (progress)
-            progress(row);
-        report.mesh = std::move(mesh);
-        report.heat = std::move(*heat.value);
-        report.mechanics = std::move(*mechanics.value);
-        if (report.stop.terminal_failure)
-            return {std::nullopt, report.stop.reason};
-        if (report.stop.converged)
-            return {std::move(report), {}};
-        if (level + 1 == options.maximum_levels)
-            break;
         // Sum three individually normalised squared goal indicators, then mark at theta=0.5.
         // An agglomerate contributes equally to each of its unique background leaf keys.
         std::map<std::uint64_t, double> leaf_indicator;
@@ -155,8 +144,8 @@ Result<LoopReport> run_loop(Background background,
                 return {std::nullopt, "nonfinite DWR marking indicator"};
             if (!(total > 0))
                 continue;
-            for (std::size_t e = 0; e < report.mesh.cells.size(); ++e) {
-                const auto& leaves = report.mesh.cells[e].leaves;
+            for (std::size_t e = 0; e < mesh.cells.size(); ++e) {
+                const auto& leaves = mesh.cells[e].leaves;
                 for (auto id : leaves)
                     leaf_indicator[id] += local[e] / (total * static_cast<double>(leaves.size()));
             }
@@ -170,6 +159,20 @@ Result<LoopReport> run_loop(Background background,
         std::vector<Request> requests;
         for (auto i : *marked.value)
             requests.push_back({background.leaves()[i].id, Split::Octree});
+        if (observer)
+            observer(row, mesh, *mechanics.value, *qoi.value, requests);
+        report.levels.push_back(row);
+        if (progress)
+            progress(row);
+        report.mesh = std::move(mesh);
+        report.heat = std::move(*heat.value);
+        report.mechanics = std::move(*mechanics.value);
+        if (report.stop.terminal_failure)
+            return {std::nullopt, report.stop.reason};
+        if (report.stop.converged)
+            return {std::move(report), {}};
+        if (level + 1 == options.maximum_levels)
+            break;
         const auto refined = background.refine(requests);
         if (!refined)
             return {std::nullopt, "background refinement: " + refined.error};

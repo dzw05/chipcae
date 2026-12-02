@@ -127,6 +127,9 @@ Result<QoiValues> quantities(const Mesh& mesh,
             }
         }
     out.value[1] = hi - lo;
+    out.top_plane = *plane.value;
+    out.warp_vertices = {imax, imin};
+    out.warp_extrema = {hi, lo};
     auto load = regularised_point_load(mesh, imax, 3, 2, true);
     const auto negative = regularised_point_load(mesh, imin, 3, 2, true);
     Vec3 moments{};

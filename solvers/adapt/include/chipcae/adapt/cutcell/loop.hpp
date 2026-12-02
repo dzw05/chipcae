@@ -25,6 +25,13 @@ struct LoopReport {
     Mesh mesh;
     Solution heat, mechanics;
 };
+// Read-only instrumentation. Marked requests are the proposed next refinement;
+// terminal/converged levels are still observed but never refined.
+using LoopObserver = std::function<void(const LoopLevel&,
+                                        const Mesh&,
+                                        const Solution& mechanics,
+                                        const QoiValues&,
+                                        std::span<const Request> marked)>;
 // Takes a background copy: refinement/budget failure cannot mutate the caller's mesh.
 // Progress is emitted even on a fail-closed level cap, budget or solver failure.
 Result<LoopReport> run_loop(Background,
@@ -32,5 +39,6 @@ Result<LoopReport> run_loop(Background,
                             const HeatProblem&,
                             MechanicsProblem,
                             const LoopOptions&,
-                            const std::function<void(const LoopLevel&)>& progress = {});
+                            const std::function<void(const LoopLevel&)>& progress = {},
+                            const LoopObserver& observer = {});
 } // namespace chipcae::adapt::cutcell
