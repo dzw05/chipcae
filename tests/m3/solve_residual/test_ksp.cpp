@@ -233,6 +233,18 @@ int main(int argc, char** argv) {
     run("diverged_its_is_error_not_pass", diverged_its_is_error_not_pass);
     run("corrects_preconditioned_norm", corrects_preconditioned_norm);
     run("recording_preserves_inputs_and_solver_state", recording_preserves_inputs_and_solver_state);
+    run("nonzero_initial_guess_is_not_reported_as_rhs_norm", [] {
+        System s;
+        check(VecSet(s.x.value, .25));
+        check(KSPSetInitialGuessNonzero(s.ksp.value, PETSC_TRUE));
+        s.run();
+        const auto status = s.record();
+        require(!status.error.empty(),
+                "post-solve recorder cannot recover a nonzero initial guess");
+        require(!status.record.converged, "unsupported initial residual cannot report success");
+        require(status.record.ksp_type == "cg" && status.record.pc_type == "jacobi",
+                "unsupported initial guess must retain metadata");
+    });
     run("invalid_field_is_case_sensitive", [] {
         System s;
         require(s.record("Thermal").error == "invalid_field", "Thermal must be invalid_field");

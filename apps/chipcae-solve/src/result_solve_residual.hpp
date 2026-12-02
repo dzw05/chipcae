@@ -36,6 +36,11 @@ struct ResidualStatus {
     KspSolveResidual record{};
 };
 
+// Call immediately after a solve whose initial guess was zero, retaining its KSP
+// configuration. This post-solve interface has no copy of an arbitrary x0:
+// nonzero/Knoll starts return an unsupported_initial_guess error, with metadata
+// and the independently computed final residual retained. Norm correction here
+// does not establish which norm governed the preceding solve's convergence.
 ResidualStatus record_ksp_true_residual(KSP ksp, Mat A, Vec x, Vec b, std::string_view field);
 
 ResidualStatus fill_net_force_from_residual(Mat A, Vec x, Vec b, double net_force[3]);
