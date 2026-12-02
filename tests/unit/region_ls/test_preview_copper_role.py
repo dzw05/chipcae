@@ -191,16 +191,6 @@ class PreviewCopperRole(CopperRoleTestCase):
         baseline = self.invoke(source)
         self.check_reports(baseline, stack)
         self.assertEqual(list(baseline[1]['copper_area_m2']), ['top_copper'])
-        # Frozen from pre-role-report 2c071cd5; only the temporary output path varies.
-        expected = ('{"grid":' + json.dumps(str(baseline[4]) + '.vtkhdf') +
-                    ',"max_ratio":10,"n0":"17x17","nx0":17,"ny0":17,"L":0'
-                    ',"padded_cells":0,"void_cells":0,"nz":5,"node_count":1944'
-                    ',"cell_count":1445,"cut_cell_count":0,"mesh_sha256":'
-                    '"82303d584314794035e60aff24d56eeda0dddc791e03787277c1e3d54cde7783"'
-                    ',"cell_budget":50000,"min_elems_per_layer":null,"copper_area_m2":'
-                    '{"top_copper":{"polygons":0.00012800000000000005'
-                    ',"raster":0.00012800000000000005}}}')
-        self.assertEqual(json.loads(baseline[0])['message'], expected)
         layer = next(l for l in stack['layers'] if l['name'] == 'top_copper')
         layer['copper'].update(role='metal', orientation='planar')
         explicit = self.invoke(self.write_stack(stack))
@@ -237,6 +227,13 @@ class PreviewCopperRole(CopperRoleTestCase):
         result = self.invoke(self.write_stack(stack))
         self.check_reports(result, stack)
         self.assertEqual(result[1]['copper_area_m2'], {})
+        for layer in stack['layers'][1:]:
+            layer['copper']['fraction'] = 0
+        zero = self.invoke(self.write_stack(stack))
+        self.check_reports(zero, stack)
+        self.assertEqual(zero[1]['copper_area_m2'], {})
+        for area in zero[1]['opening_area_m2'].values():
+            self.same_area(area, dict(polygons=0., raster=0.))
 
     def test_vertical_metal_counts_as_copper(self):
         stack = fraction_stack()

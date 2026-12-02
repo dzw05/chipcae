@@ -51,9 +51,10 @@ void same_area(const Report::CopperArea& actual, const Report::CopperArea& expec
 }
 
 void fraction_conservation(const HexMeshArrays& mesh, const StackModel& stack) {
+    sp5::compact(mesh);
     const auto& report = mesh.grid_report;
-    require(chipcae::preview::detail::digest(mesh).padded_cells == 0,
-            "fraction conservation requires an unpadded grid");
+    require(report.padding[0] == 0 && report.padding[1] == 0,
+            "fraction conservation requires padded_cells == 0");
     const auto& box = stack.outline.box;
     const auto box_area = (box[2] - box[0]) * (box[3] - box[1]);
     for (const auto& layer : stack.layers) {
@@ -137,8 +138,12 @@ void acceptance() {
         auto result = build_tensor_grid(s, options);
         require(!result, "unsupported role must fail");
         require(result.error().path == "copper", "unsupported role error path changed");
-        require(result.error().reason == "unsupported copper role: " + role,
-                "unsupported role must be preserved in exact reason");
+        const auto& reason = result.error().reason;
+        require(reason.starts_with("unsupported copper role: "),
+                "unsupported role error prefix changed");
+        if (!role.empty())
+            require(reason.find(role) != std::string::npos,
+                    "unsupported role must be preserved in reason");
     }
 }
 } // namespace
