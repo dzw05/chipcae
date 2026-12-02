@@ -1237,6 +1237,33 @@ int main(int argc, char** argv) {
                     [=] { check_prolongation(levels, 3, ordering); });
         }
     } else if (mode == "coarse_321") {
+        // Red baseline record, measured on Linux Release with PETSc 3.26.1, 2026-12-02.
+        // Tests: cc831b33629dccb61d617766f6e65c4f0562a1ad, unchanged during the replay.
+        // In an isolated checkout of that commit, replace only the production source:
+        // baseline=fda5947de1359b0d5f4d30bf921691af5c86eaca
+        // baseline_source=solvers/fem/src/column_gmg.cpp
+        // git show "$baseline:$baseline_source" > "$baseline_source"
+        // cmake --build "$build" --target chipcae_test_column_gmg -j2
+        // ctest --test-dir "$build" -R '^solve_column_gmg_coarse_321$' --output-on-failure -V -j1
+        // Result: CTest exit 8; 7 passing / 12 failing subtests (12.85 s total).
+        // The unchanged baseline still has MAT_SHIFT_NONZERO and no essential-count guard.
+        // Failed checks, each for zero_rhs=0 and zero_rhs=1:
+        //   reject-underconstrained unique=0
+        //   reject-underconstrained unique=1
+        //   reject-underconstrained-duplicates unique=1
+        //   reject-underconstrained unique=5
+        //   reject-underconstrained-duplicates unique=5
+        // All ten reported "missing essential/3-2-1 rejection" with their unique count
+        // and raw count (0, 1, 8, 5, 40 respectively). For example:
+        // FAIL reject-underconstrained unique=0 zero_rhs=0:
+        // missing essential/3-2-1 rejection for 0 unique constraints (raw=0, zero_rhs=0)
+        // The other two failures were coarse-numeric-zero-pivot and
+        // coarse-immediate-numeric-zero-pivot: both expected a coarse level-0 zero-pivot
+        // diagnostic but got "column_gmg diverged: reason=DIVERGED_INDEFINITE_MAT
+        // iterations=6 relative_residual=0.018999887919299137" after shifted setup.
+        // Already passing: rbm-kernel-before-pin (both orderings), uniform-T-free-expansion,
+        // linear-T-free-expansion, six-essential-duplicates, valid-3-2-1-zero-RHS,
+        // scalar-dirichlet-spd. No expectation or tolerance was changed for this replay.
         for (auto ordering : {mfem::Ordering::byVDIM, mfem::Ordering::byNODES})
             run("rbm-kernel-before-pin ordering=" + std::to_string(ordering),
                 [=] { check_rbm_kernel(ordering); });
