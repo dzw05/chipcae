@@ -247,3 +247,32 @@ chipcae_set_warnings(chipcae_test_adapt_cutcell_package_amg)
 add_test(NAME adapt_cutcell_package_amg COMMAND chipcae_test_adapt_cutcell_package_amg)
 set_tests_properties(adapt_cutcell_package_amg PROPERTIES
     LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)
+
+add_executable(chipcae_diag_cutcell_k2_uniform diag_cutcell_k2_uniform.cpp)
+target_link_libraries(chipcae_diag_cutcell_k2_uniform PRIVATE chipcae::adapt)
+chipcae_set_warnings(chipcae_diag_cutcell_k2_uniform)
+foreach(_level RANGE 0 3)
+    add_custom_target(chipcae_cutcell_k2_uniform_L${_level}
+        COMMAND chipcae_diag_cutcell_k2_uniform ${_level} 0
+        DEPENDS chipcae_diag_cutcell_k2_uniform USES_TERMINAL VERBATIM)
+endforeach()
+add_custom_target(chipcae_cutcell_k2_uniform_warm_L1
+    COMMAND chipcae_diag_cutcell_k2_uniform 1 1
+    DEPENDS chipcae_diag_cutcell_k2_uniform USES_TERMINAL VERBATIM)
+
+add_custom_target(chipcae_cutcell_k2_uniform_size_L3
+    COMMAND chipcae_diag_cutcell_k2_uniform 3 size
+    DEPENDS chipcae_diag_cutcell_k2_uniform USES_TERMINAL VERBATIM)
+
+foreach(_angle IN ITEMS 0 17)
+    add_custom_target(chipcae_cutcell_k2_rotation_geometry_L3_a${_angle}
+        COMMAND chipcae_diag_cutcell_rotation 3 ${_angle} geometry
+        DEPENDS chipcae_diag_cutcell_rotation USES_TERMINAL VERBATIM)
+endforeach()
+
+add_executable(chipcae_test_adapt_cutcell_amg_rbm test_cutcell_amg_rbm.cpp)
+target_link_libraries(chipcae_test_adapt_cutcell_amg_rbm PRIVATE chipcae::adapt)
+chipcae_set_warnings(chipcae_test_adapt_cutcell_amg_rbm)
+add_test(NAME adapt_cutcell_amg_rbm COMMAND chipcae_test_adapt_cutcell_amg_rbm)
+set_tests_properties(adapt_cutcell_amg_rbm PROPERTIES
+    LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)

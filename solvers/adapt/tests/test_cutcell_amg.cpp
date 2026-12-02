@@ -96,13 +96,18 @@ int main() {
             test::require(result.value->solver == "amg-cg", "iterative solver identity");
             test::require(result.value->relative_residual <= 1.6e-12, "unchanged true residual");
             double error = 0;
+            long double residual_squared = 0, rhs_squared = 0;
             for (std::size_t i = 0; i < exact.size(); ++i) {
                 error = std::max(error, std::abs(double(result.value->x[i]) - exact[i]));
                 long double residual = rhs[i];
                 for (auto p = e.fixed.offsets[i]; p < e.fixed.offsets[i + 1]; ++p)
                     residual -= e.fixed.values[p] * result.value->x[e.fixed.columns[p]];
+                residual_squared += residual * residual;
+                rhs_squared += static_cast<long double>(rhs[i]) * rhs[i];
                 test::require(std::abs(residual) < 2e-11, "independent original CSR residual");
             }
+            test::require(std::sqrt(residual_squared / rhs_squared) <= 1.6e-12,
+                          "independently normalized original CSR residual");
             test::require(error < 1e-9, "manufactured displacement error");
             std::cout << "elasticity n=" << n << " DOF=" << exact.size()
                       << " iterations=" << result.value->iterations

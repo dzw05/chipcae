@@ -139,6 +139,8 @@ cutcell::Field vertex_field(const Mesh& mesh, std::shared_ptr<Solution> quadrati
 Result<cutcell::Solution>
 mechanics_state(const Mesh& mesh, const MechanicsProblem& p, std::span<const double> initial) {
     Problem problem;
+    // Product state has no direct-solver opt-in, including at small levels.
+    problem.verification_direct = false;
     problem.materials = p.materials;
     problem.delta_temperature = p.delta_temperature;
     problem.source = p.body_force;

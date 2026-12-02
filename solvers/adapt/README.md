@@ -291,6 +291,8 @@ residual check.
 
 IC(0) is balanced with a small geometry-only coarse space: affine scalar
 fields for heat, and rigid plus three Kirchhoff bending fields for mechanics.
+This legacy low-level solver remains available for its verification clients;
+the package uses the AMG path below.
 Columns are A-orthonormalised with reorthogonalisation; only dependent
 preconditioning columns are dropped. The SPD correction is
 (I-ZZ^T A) B (I-AZZ^T)+ZZ^T, B=IC(0)^-1. It changes neither A nor the
@@ -302,8 +304,8 @@ residual criterion.
 The package path uses in-tree smoothed-aggregation AMG with CG for k=1
 heat, k=2 mechanics and their homogeneous adjoints. Fine-level strength uses
 3x3 nodal blocks (partial blocks after essential elimination); coarse blocks
-are the local rigid-mode bases. Deterministic strength aggregation and local
-reorthogonalized QR build the tentative prolongator from three translations
+are the local rigid-mode bases. Aggregates grow through strong neighbours
+to 32 blocks, with a stable ordering. Local reorthogonalized QR build the tentative prolongator from three translations
 and three rotations. Vertex and edge DOFs use their vertex and midpoint;
 face and cell mean moments use their area/volume centroids. These are exact
 geometric mean points for every affine rigid field, including on merged cells.
@@ -362,3 +364,13 @@ The paired curvature/analytic ratios are 0.999999534613, 0.999999999802,
 and 0.999999999836. At nx64 with four elements/material, the sag is
 -5.22905027847e-8 m versus analytic -5.22905027933e-8 m; true residual
 6.55814e-15, factor 2,442,706 nonzeros, peak 139 MiB, total 8.34 s.
+
+Target-only package diagnostics use the same production operators and QoIs:
+`chipcae_cutcell_k2_uniform_L0` through `L3` report the uniform mechanics
+sequence; `chipcae_cutcell_k2_uniform_warm_L1` freezes the thermal load to
+compare cold and transferred starts. They also report top-plane normal-equation
+and essential-constraint defects. `chipcae_cutcell_k2_uniform_size_L3` reports
+mesh/DOF sizing only. Rotation diagnostics print excluded/remaining areas before
+solving, so a solver failure cannot hide the geometric exclusion measurement.
+The explicitly named `chipcae_cutcell_k2_rotation_geometry_L3_a0` and `a17`
+targets measure geometry only; they make no mechanical convergence claim.

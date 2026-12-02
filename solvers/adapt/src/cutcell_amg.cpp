@@ -498,8 +498,12 @@ Result<AmgSolve> amg_cg(const CsrMatrix& a,
                 p = z;
                 rz = inner(r, z);
             }
+            if (iteration > 0 && iteration % 100 == 0 && std::getenv("CHIPCAE_CUTCELL_AMG_TRACE"))
+                std::cerr << "amg_progress n=" << n << " iterations=" << iteration
+                          << " recursive_relative_residual="
+                          << static_cast<double>(std::sqrt(inner(r, r)) / scale) << std::endl;
             if (iteration == maximum ||
-                std::chrono::duration<double>(Clock::now() - started).count() > 240)
+                std::chrono::duration<double>(Clock::now() - started).count() > 480)
                 break;
             const auto ap = multiply(a, p);
             const auto pap = inner(p, ap);

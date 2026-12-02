@@ -8,7 +8,8 @@
 using namespace package_study;
 int main(int argc, char** argv) {
     try {
-        test::require(argc == 3, "usage: rotation level angle_degrees");
+        test::require(argc == 3 || (argc == 4 && std::string(argv[3]) == "geometry"),
+                      "usage: rotation level angle_degrees [geometry]");
         const auto level = static_cast<unsigned>(std::stoul(argv[1]));
         const double angle = std::stod(argv[2]) * std::numbers::pi / 180;
         Fixture f;
@@ -43,9 +44,25 @@ int main(int argc, char** argv) {
         std::cout << std::setprecision(12) << "rotation_size level=" << level
                   << " degrees=" << argv[2] << " cells=" << mesh.value->cells.size()
                   << " full_mech_DOF=" << 3 * layout.size() << std::endl;
-        test::require(3 * layout.size() <= 100006,
-                      "rotation exceeds verification-size 100000 free DOF limit; large-system "
-                      "follow-up required");
+        double full_area = 0, remaining = 0;
+        for (std::size_t i = 0; i < mesh.value->faces.size(); ++i) {
+            const auto& face = mesh.value->faces[i];
+            if (face.owners.size() == 2 && mesh.value->cells[face.owners[0]].material !=
+                                               mesh.value->cells[face.owners[1]].material) {
+                full_area += face.area;
+                const auto measure = restricted_interface_integral(*mesh.value,
+                                                                   face,
+                                                                   *f.options.traction_restriction,
+                                                                   [](const Vec3&) { return 1.; });
+                test::require(bool(measure), measure.error.c_str());
+                remaining += *measure.value;
+            }
+        }
+        std::cout << "rotation_area level=" << level << " degrees=" << argv[2]
+                  << " full_area=" << full_area << " excluded_area=" << full_area - remaining
+                  << " remaining_area=" << remaining << std::endl;
+        if (argc == 4)
+            return 0; // Explicit geometry diagnostic; no mechanical convergence claim.
         const auto heat = solve_heat(*mesh.value, f.heat);
         test::require(bool(heat), heat.error.c_str());
         f.mechanics.delta_temperature.resize(mesh.value->cells.size());
@@ -64,15 +81,6 @@ int main(int argc, char** argv) {
                                   293.15,
                                   &*f.options.traction_restriction);
         test::require(bool(q), q.error.c_str());
-        double full_area = 0, remaining = 0;
-        for (std::size_t i = 0; i < mesh.value->faces.size(); ++i) {
-            const auto& face = mesh.value->faces[i];
-            if (face.owners.size() == 2 && mesh.value->cells[face.owners[0]].material !=
-                                               mesh.value->cells[face.owners[1]].material) {
-                full_area += face.area;
-                remaining += q.value->interface_area[i];
-            }
-        }
         const auto& zone = *f.options.traction_restriction;
         const double r = .25 * (zone.top - zone.bottom);
         const Vec3 lower{-zone.half_u, -zone.half_v, zone.bottom},
