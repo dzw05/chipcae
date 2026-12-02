@@ -163,6 +163,35 @@ void stop_contracts() {
         require(!check_stop(large).converged, "oscillatory U/|Q| above tol fails");
     }
     {
+        // Architect 2026-12-02 13:03 (implementation of Zhiwei 11:38): a
+        // plateau or irregular (non-positive / undefined p_obs) window falls
+        // through to Stern U/|Q|.
+        auto plateau = passing_input();
+        plateau.history[0].qoi[0] = 1.0000;
+        plateau.history[1].qoi[0] = 1.0000;
+        plateau.history[2].qoi[0] = 1.0010;
+        report = check_stop(plateau);
+        require(report.converged, "plateau U/|Q| below tol passes");
+        close(report.doors[0].gci_value, 0.0005 / 1.0010, "plateau Stern U/|Q|");
+        auto growing = passing_input();
+        growing.history[0].qoi[0] = 1.0000;
+        growing.history[1].qoi[0] = 1.0001;
+        growing.history[2].qoi[0] = 1.0020;
+        report = check_stop(growing);
+        require(report.converged, "irregular p_obs<=0 with U/|Q| below tol passes");
+        close(report.doors[0].gci_value, 0.0010 / 1.0020, "irregular Stern U/|Q|");
+        auto wide = passing_input();
+        wide.history[0].qoi[0] = 1.00;
+        wide.history[1].qoi[0] = 1.00;
+        wide.history[2].qoi[0] = 1.05;
+        require(!check_stop(wide).converged, "plateau U/|Q| above tol fails");
+        auto zero = passing_input();
+        zero.history[0].qoi[0] = 0.02;
+        zero.history[1].qoi[0] = 0.01;
+        zero.history[2].qoi[0] = 0.0;
+        require(!check_stop(zero).converged, "Stern with |Q_fine|=0 fails closed");
+    }
+    {
         // Band checks use the finest three evidence levels (Zhiwei 11:38):
         // an out-of-band coarse level before the window is ignored.
         auto banded = passing_input();
