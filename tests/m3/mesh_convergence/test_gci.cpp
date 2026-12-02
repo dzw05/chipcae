@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cmath>
+#include <iomanip>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -16,6 +17,9 @@ void require(bool ok, const std::string& message) {
         throw std::runtime_error(message);
 }
 void near(double actual, double expected, double tolerance, const std::string& message) {
+    if (!std::isfinite(actual) || std::abs(actual - expected) > tolerance)
+        std::cerr << std::setprecision(17) << message << ": actual=" << actual
+                  << " expected=" << expected << " tolerance=" << tolerance << '\n';
     require(std::isfinite(actual) && std::abs(actual - expected) <= tolerance, message);
 }
 StopInput quadratic(double eta = 131.0 / 6400.0) {
@@ -55,6 +59,18 @@ void invalid_without_frozen_reason(const StopInput& input) {
 void analytic_quadratic_order_and_richardson() {
     const auto input = quadratic();
     const auto r = report(input);
+    // Diagnose the frozen upstream boundary without substituting its output for truth.
+    const std::array q{11.0 / 4.0, 35.0 / 16.0, 131.0 / 64.0};
+    const std::array<std::size_t, 3> counts{8, 64, 512};
+    const auto upstream = gci(q, counts, 131.0 / 64.0, input.gci_policy[0]);
+    require(static_cast<bool>(upstream), "direct upstream GCI must be available");
+    if (std::abs(upstream.value->value - 15.0 / 524.0) > 1e-12 * (15.0 / 524.0))
+        std::cerr << std::setprecision(17)
+                  << "UPSTREAM adapt::gci: p=" << upstream.value->observed_order
+                  << " safety_factor=" << upstream.value->safety_factor
+                  << " gci=" << upstream.value->value
+                  << " relative_error=" << std::abs(upstream.value->value / (15.0 / 524.0) - 1.0)
+                  << '\n';
     for (std::size_t i = 0; i < kQoiCount; ++i) {
         const auto& door = r.doors[i];
         for (std::size_t j = 0; j < kStopWindowLevels; ++j) {
@@ -279,6 +295,18 @@ void numerical_validation() {
     input.dwr_eta.fill(std::numeric_limits<double>::max());
     invalid_without_frozen_reason(input); // binary64 eta/abs(Q) overflows
 }
+void terminal_report_has_no_partial_success() {
+    auto input = quadratic();
+    input.tol_rel.fill(0.05);
+    input.history.back().qoi[2] = 0.0;
+    const auto r = report(input);
+    closed(r, "zero_q_fine");
+    for (const auto& door : r.doors)
+        require(!door.passed && !door.oscillatory && !door.observed_order && !door.gci_fine &&
+                    !door.eta && !door.rho,
+                "terminal report must not retain partial derived results");
+    near(r.doors[0].q[2], 131.0 / 64.0, 0.0, "unaffected raw Q retained");
+}
 } // namespace
 
 int main() {
@@ -301,5 +329,6 @@ int main() {
     run("non_monotonic_counts_fail_closed", non_monotonic_counts_fail_closed);
     run("invalid_q_eta_and_reason_priority", invalid_q_eta_and_reason_priority);
     run("numerical_validation", numerical_validation);
+    run("terminal_report_has_no_partial_success", terminal_report_has_no_partial_success);
     return failures == 0 ? 0 : 1;
 }

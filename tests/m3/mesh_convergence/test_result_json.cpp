@@ -7,6 +7,7 @@
 #include <iostream>
 #include <iterator>
 #include <jsoncons/json.hpp>
+#include <limits>
 #include <random>
 #include <regex>
 #include <stdexcept>
@@ -410,6 +411,21 @@ void parse_and_filesystem_failures_return_result() {
     require(!io_error && !io_error.error.empty(), "invalid parent returns filesystem error");
     require(bytes(path) == before, "filesystem rejection cannot alter the parent file");
 }
+void nonfinite_raw_q_serializes_as_null() {
+    TempDir temp;
+    const auto path = temp.path / "result.json";
+    auto input = quadratic();
+    input.history[0].qoi[0] = std::numeric_limits<double>::quiet_NaN();
+    input.history[1].qoi[1] = std::numeric_limits<double>::infinity();
+    const auto r = calculated(input);
+    upsert(path, r);
+    const auto output = read_json(path);
+    const auto& doors = output.at("mesh_convergence").at("doors");
+    require(doors.at(0).at("q").at(0).is_null(), "NaN Q must be explicit JSON null");
+    require(doors.at(1).at("q").at(1).is_null(), "infinite Q must be explicit JSON null");
+    near(doors.at(2).at("q").at(2).as<double>(), 131.0 / 64.0, 0.0, "finite Q preserved");
+    require(output.at("verdict").as<std::string>() == "fail", "nonfinite Q fails closed");
+}
 } // namespace
 
 int main() {
@@ -432,5 +448,6 @@ int main() {
     run("zero_q_serializes_explicit_nulls", zero_q_serializes_explicit_nulls);
     run("absent_and_empty_files_create_synthetic_i6", absent_and_empty_files_create_synthetic_i6);
     run("parse_and_filesystem_failures_return_result", parse_and_filesystem_failures_return_result);
+    run("nonfinite_raw_q_serializes_as_null", nonfinite_raw_q_serializes_as_null);
     return failures == 0 ? 0 : 1;
 }

@@ -5,7 +5,7 @@
 #include <filesystem>
 
 namespace chipcae::adapt {
-// Internal compile scaffold: the existing Result<T> cannot instantiate optional<void>.
+// Internal status-only specialization: Result<T> otherwise stores optional<T>.
 template <>
 struct Result<void> {
     bool succeeded{};
@@ -16,6 +16,8 @@ struct Result<void> {
 
 namespace chipcae::solve {
 struct MeshConvergenceQoiBlock {
+    // Coarse to fine; short histories are left aligned with zero padding.
+    // Raw nonfinite Q is retained in memory and serialized as JSON null.
     double q[chipcae::adapt::kStopWindowLevels]{};
     std::uint64_t counts[chipcae::adapt::kStopWindowLevels]{};
     std::optional<double> observed_order;
@@ -36,6 +38,10 @@ struct MeshConvergenceReport {
 chipcae::adapt::Result<MeshConvergenceReport>
 mesh_convergence_from_history(const chipcae::adapt::StopInput& input);
 
+// Terminal reports retain raw window data but clear all derived fields/flags.
+// New documents use explicitly synthetic metadata: placeholder case ID,
+// unknown date/commit sentinels (00000000/0000000), planned label, empty qoi.
+// Existing metadata is preserved; synthetic defaults are never applied to it.
 chipcae::adapt::Result<void>
 upsert_mesh_convergence_result_json(const std::filesystem::path& result_json,
                                     const MeshConvergenceReport& report);
