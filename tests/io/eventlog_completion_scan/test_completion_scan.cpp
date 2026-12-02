@@ -342,10 +342,15 @@ std::vector<Event> mixed_events() {
         {32, 109, KernelExit{17, 131, "final exit"}},
         {35, 110, LogLine{3, 5, "after exit", "ok", 137}}};
 }
-void check_file(const fs::path& path, const std::vector<Event>& expected) {
+void check_file(const fs::path& path,
+                const std::vector<Event>& expected,
+                std::optional<std::uint64_t> prefix_end = std::nullopt) {
     const Snapshot snapshot(path);
-    const auto read = EventLogReader(path).read_from(0);
+    const auto expected_cursor = prefix_end.value_or(snapshot.exists ? snapshot.bytes.size() : 0);
+    std::uint64_t read_cursor = 0;
+    const auto read = EventLogReader(path).read_from(0, &read_cursor);
     require(read.size() == expected.size(), "valid prefix length differs");
+    require(read_cursor == expected_cursor, "read_from cursor must end at valid prefix");
     for (std::size_t i = 0; i < expected.size(); ++i)
         same_event(read[i], expected[i]);
     const auto got = last(EventLogReader(path));
@@ -360,6 +365,7 @@ void check_file(const fs::path& path, const std::vector<Event>& expected) {
     require(visited.size() == expected.size(), "visit valid prefix length differs");
     for (std::size_t i = 0; i < expected.size(); ++i)
         same_event(visited[i], expected[i]);
+    require(cursor == expected_cursor, "for_each cursor must end at valid prefix");
     snapshot.unchanged();
 }
 void functional_cases() {
@@ -414,27 +420,28 @@ void tail_cases() {
         const auto path = tmp.path / ("partial-" + std::to_string(length));
         save(path,
              Data(bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(start + length)));
-        check_file(path, prefix);
+        check_file(path, prefix, ends[9]);
     }
     auto bad = bytes;
     bad[start + 12] ^= 0x80; // corrupt CRC before a later, valid LogLine
     save(tmp.path / "crc-before-later", bad);
-    check_file(tmp.path / "crc-before-later", prefix);
+    check_file(tmp.path / "crc-before-later", prefix, ends[9]);
     bad.resize(static_cast<std::size_t>(ends[10]));
     save(tmp.path / "crc-final-exit", bad);
-    check_file(tmp.path / "crc-final-exit", prefix);
+    check_file(tmp.path / "crc-final-exit", prefix, ends[9]);
     bad = bytes;
     bad[static_cast<std::size_t>(ends[7]) + 16] ^= 1; // first exit CRC mismatch; later exit exists
     save(tmp.path / "crc-before-exits", bad);
     check_file(tmp.path / "crc-before-exits",
-               std::vector<Event>(events.begin(), events.begin() + 8));
+               std::vector<Event>(events.begin(), events.begin() + 8),
+               ends[7]);
     // No 64 MiB fixture: the production constant must remain unchanged and an
     // oversized header is enough to test the bound before body allocation.
     require(chipcae::io::kMaxRecordBytes == 64u * 1024u * 1024u, "record limit changed");
     bad.assign(bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(start + 16));
     set32(bad, start + 8, 64u * 1024u * 1024u + 1u);
     save(tmp.path / "oversized", bad);
-    check_file(tmp.path / "oversized", prefix);
+    check_file(tmp.path / "oversized", prefix, ends[9]);
     for (auto kind : {0, 1, 2}) {
         bad = bytes;
         if (kind == 0) {
@@ -461,6 +468,45 @@ void tail_cases() {
                error);
         snapshot.unchanged();
     }
+}
+// Catch eager publication of read_from's output cursor: baseline publishes it
+// only after normal termination, even when some records decoded successfully.
+void hard_error_cursor(bool nonzero_boundary) {
+    TempDir tmp;
+    const auto path = tmp.path / "events.bin";
+    const auto events = mixed_events();
+    const auto ends = write_events(path, events);
+    auto bytes = load(path);
+    bytes[static_cast<std::size_t>(ends[9])] = 'X';
+    save(path, bytes);
+    const Snapshot snapshot(path);
+    const std::uint64_t initial = nonzero_boundary ? ends[2] : 0;
+    const std::size_t first = nonzero_boundary ? 3 : 0;
+
+    // Direct callbacks keep the progressive cursor, including on a hard error.
+    std::uint64_t visit_cursor = initial;
+    std::size_t callbacks = 0;
+    throws(
+        [&] {
+            visit(EventLogReader(path), 0, &visit_cursor, [&](const Event& e) {
+                require(first + callbacks < 10, "callback delivered past valid prefix");
+                same_event(e, events[first + callbacks++]);
+                return true;
+            });
+        },
+        "invalid event log magic");
+    require(callbacks == 10 - first && visit_cursor == ends[9],
+            "for_each must retain progress through the valid prefix on hard error");
+
+    // A fresh reader must validate the nonzero boundary before encountering the
+    // hard tail; that validation must not publish a new caller cursor either.
+    std::uint64_t read_cursor = initial;
+    throws([&] { (void)EventLogReader(path).read_from(0, &read_cursor); },
+           "invalid event log magic");
+    snapshot.unchanged();
+    require(read_cursor == initial,
+            "read_from changed caller cursor on hard error: initial=" + std::to_string(initial) +
+                ", actual=" + std::to_string(read_cursor));
 }
 void physical_order() {
     TempDir tmp;
@@ -888,6 +934,8 @@ int main(int argc, char** argv) {
         };
         run("functional equivalence and immutable files", functional_cases);
         run("valid prefixes, record limit and hard errors", tail_cases);
+        run("read_from preserves zero cursor on hard error", [&] { hard_error_cursor(false); });
+        run("read_from preserves nonzero cursor on hard error", [&] { hard_error_cursor(true); });
         run("physical record order and duplicate sequences", physical_order);
         run("inclusive filtering, polling, append and shrink", cursor_cases);
         run("early-stop cursor and resumption", stop_cases);
