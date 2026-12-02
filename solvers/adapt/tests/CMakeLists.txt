@@ -23,3 +23,10 @@ if(TARGET chipcae_mesh_cut)
     add_test(NAME solve_product_m2_recut COMMAND chipcae_test_product_recut)
     set_tests_properties(solve_product_m2_recut PROPERTIES TIMEOUT 120 LABELS "solve;numerical;adapt;tierA;module;owner:M3")
 endif()
+
+add_executable(chipcae_test_adapt_cutcell_mesh test_cutcell_mesh.cpp)
+target_link_libraries(chipcae_test_adapt_cutcell_mesh PRIVATE chipcae::adapt)
+chipcae_set_warnings(chipcae_test_adapt_cutcell_mesh)
+add_test(NAME adapt_cutcell_mesh COMMAND chipcae_test_adapt_cutcell_mesh)
+set_tests_properties(adapt_cutcell_mesh PROPERTIES
+    LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)
