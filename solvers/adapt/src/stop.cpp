@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <utility>
 #if defined(__unix__) || defined(__APPLE__)
 #include <sys/resource.h>
 #endif
@@ -182,6 +183,33 @@ Result<bool> verify_effectivity(const EffectivityEvidence& evidence, const Effec
     }
     return {true, {}};
 }
+// Zhiwei 2026-12-02 18:53 (owner gate ruling): returns
+// {max|eps|/|Q_fine| over the finest three levels, below tol/10}. Fewer than
+// three levels never meet the floor. Invalid histories and |Q_fine|=0 fail.
+Result<std::pair<double, bool>> window_noise_floor(std::span<const double> q,
+                                                   std::span<const std::size_t> n,
+                                                   double tol) {
+    if (q.empty() || q.size() != n.size() || !finite(q) || !std::isfinite(tol) || !(tol > 0))
+        return fail<std::pair<double, bool>>("missing/invalid noise-floor history");
+    for (std::size_t i = 0; i < n.size(); ++i) {
+        if (n[i] == 0 || (i > 0 && n[i] <= n[i - 1]))
+            return fail<std::pair<double, bool>>("effective h must strictly decrease");
+    }
+    const long double fine = std::abs(static_cast<long double>(q.back()));
+    if (!(fine > 0))
+        return fail<std::pair<double, bool>>("zero or nonfinite |Q_fine| denominator");
+    if (q.size() < kStopWindowLevels)
+        return {std::pair<double, bool>{std::numeric_limits<double>::quiet_NaN(), false}, {}};
+    const std::size_t last = q.size() - 1;
+    const long double eps_f = std::abs(static_cast<long double>(q[last]) - q[last - 1]);
+    const long double eps_c = std::abs(static_cast<long double>(q[last - 1]) - q[last - 2]);
+    const long double ratio = std::max(eps_f, eps_c) / fine;
+    if (!std::isfinite(ratio))
+        return fail<std::pair<double, bool>>("invalid noise-floor window change");
+    return {std::pair<double, bool>{static_cast<double>(ratio),
+                                    ratio < static_cast<long double>(tol) / kNoiseFloorDivisor},
+            {}};
+}
 StopReport check_stop(const StopInput& input) {
     StopReport report;
     if (input.history.empty()) {
@@ -222,27 +250,44 @@ StopReport check_stop(const StopInput& input) {
             values.push_back(level.qoi[i]);
             counts.push_back(level.counts[i]);
         }
-        const auto cross_check = gci(values, counts, (*scales.value)[i], input.gci_policy[i]);
-        if (!cross_check) {
-            report.reason = cross_check.error;
-            return report;
-        }
         auto& door = report.doors[i];
         door.scale = (*scales.value)[i];
         door.equilibrated_rho = nonnegative(input.equilibrated_eta[i])
                                     ? *input.equilibrated_eta[i] / door.scale
                                     : std::numeric_limits<double>::quiet_NaN();
         door.dwr_rho = *input.dwr_eta[i] / door.scale;
-        door.gci_value = cross_check.value->value;
-        door.observed_order = cross_check.value->observed_order;
-        door.safety_factor = cross_check.value->safety_factor;
+        // Zhiwei 2026-12-02 18:53: noise floor over the finest three levels.
+        const auto floor = window_noise_floor(values, counts, *input.tol_rel[i]);
+        if (!floor) {
+            report.reason = floor.error;
+            return report;
+        }
+        door.window_max_change = floor.value->first;
+        door.noise_floor = floor.value->second;
+        // The floor is an additional sufficient condition for the GCI/Stern
+        // part of the door: a GCI/Stern classification failure (e.g. R>=1 or
+        // an out-of-range root) is overridden only when the floor is met.
+        const auto cross_check = gci(values, counts, (*scales.value)[i], input.gci_policy[i]);
+        bool window_ok = door.noise_floor;
+        if (cross_check) {
+            door.gci_value = cross_check.value->value;
+            door.observed_order = cross_check.value->observed_order;
+            door.safety_factor = cross_check.value->safety_factor;
+            window_ok = window_ok || door.gci_value <= *input.tol_rel[i];
+        } else if (door.noise_floor) {
+            door.gci_value = floor.value->first;
+            door.observed_order = std::numeric_limits<double>::quiet_NaN();
+            door.safety_factor = std::numeric_limits<double>::quiet_NaN();
+        } else {
+            report.reason = cross_check.error;
+            return report;
+        }
         // The stop uses DWR; the goal product bound is reported (rho_eq) only.
-        door.passed = std::isfinite(door.dwr_rho) && door.dwr_rho <= *input.tol_rel[i] &&
-                      door.gci_value <= *input.tol_rel[i];
+        door.passed = std::isfinite(door.dwr_rho) && door.dwr_rho <= *input.tol_rel[i] && window_ok;
         all_passed = all_passed && door.passed;
     }
     report.converged = all_passed;
-    report.reason = all_passed ? "all three QoIs passed DWR rho and GCI/Stern"
+    report.reason = all_passed ? "all three QoIs passed DWR rho and GCI/Stern/noise floor"
                                : "at least one dimensionless QoI door failed";
     return report;
 }

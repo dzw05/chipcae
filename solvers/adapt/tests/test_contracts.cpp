@@ -121,7 +121,13 @@ void stern_branch_contracts() {
         input.dwr_eta.fill(1e-20); // tiny rho must never hide divergence
         for (std::size_t i = 0; i < 3; ++i)
             input.history[i].qoi[0] = c.q[i];
-        require(check_stop(input).converged == c.stop, "§8.6 production stop");
+        // Zhiwei 2026-12-02 18:53: a window whose max|eps|/|Q_fine| is below
+        // tol/10 (heat tol 0.01 -> 1e-3) stops regardless of R. Expectation is
+        // computed independently from the window values.
+        const double max_change =
+            std::max(std::abs(c.q[1] - c.q[0]), std::abs(c.q[2] - c.q[1])) / std::abs(c.q[2]);
+        const bool under_floor = max_change < kHeatTolerance / 10.0;
+        require(check_stop(input).converged == (c.stop || under_floor), "§8.6 production stop");
     }
     const std::array<double, 3> converging{1.004, 1.001, 1.00025};
     const auto richardson = gci(converging, n, 1, gci_policy());
@@ -141,6 +147,100 @@ void stern_branch_contracts() {
     const std::array<double, 3> no_positive_root{1.0, 1.003, 1.005};
     require(!gci(no_positive_root, unequal_n, 1, gci_policy()),
             "unequal-ratio monotone window without positive root must fail");
+}
+void noise_floor_contracts() {
+    // Zhiwei 2026-12-02 18:53 (owner gate ruling): over the finest three
+    // levels, max|eps|/|Q_fine| < tol/10 converges regardless of R; |Q|=0
+    // stays fail-closed; rho = eta/|Q| <= tol is still required.
+    // Plateau wobble with R > 1 below the heat floor (1e-3): values mirror
+    // the measured L17-L19 temperature window shape (eps 6.7e-4, 9.1e-4).
+    {
+        auto wobble = passing_input();
+        wobble.dwr_eta.fill(1e-20);
+        wobble.history[0].qoi[0] = 4.14419066;
+        wobble.history[1].qoi[0] = 4.14486449;
+        wobble.history[2].qoi[0] = 4.14577113;
+        const std::array<double, 3> q{4.14419066, 4.14486449, 4.14577113};
+        require(!gci(q, std::array<std::size_t, 3>{8, 64, 512}, 1, gci_policy()),
+                "R>1 wobble is still classified divergent by gci()");
+        const auto report = check_stop(wobble);
+        require(report.converged, "plateau wobble with R>1 under the noise floor stops");
+        require(report.doors[0].noise_floor, "door decided by the noise floor");
+        close(report.doors[0].gci_value, (4.14577113 - 4.14486449) / 4.14577113,
+              "floor value = max|eps|/|Q_fine|");
+    }
+    // Divergent window above the floor still fails: eps 2e-3, 4e-3 on Q~1.
+    {
+        auto divergent = passing_input();
+        divergent.dwr_eta.fill(1e-20);
+        divergent.history[0].qoi[0] = 1.000;
+        divergent.history[1].qoi[0] = 1.002;
+        divergent.history[2].qoi[0] = 1.006;
+        const auto report = check_stop(divergent);
+        require(!report.converged, "divergent window above the noise floor fails");
+        require(report.reason == "divergent window (R>=1)", "divergence reason above floor");
+    }
+    // Just above the floor (max change 1.0001e-3 > 1e-3, R<1 but no root in
+    // range for this near-R=1 window) fails.
+    {
+        auto edge = passing_input();
+        edge.dwr_eta.fill(1e-20);
+        edge.history[0].qoi[0] = 0.9979999;
+        edge.history[1].qoi[0] = 0.999;
+        edge.history[2].qoi[0] = 1.0;
+        require(!check_stop(edge).converged, "window just above tol/10 is not below the floor");
+    }
+    // Per-QoI tolerance: warpage tol 0.02 -> floor 2e-3. A divergent warpage
+    // window with max change 1.5e-3 stops; the same window on heat fails.
+    {
+        auto warp = passing_input();
+        warp.dwr_eta.fill(1e-20);
+        warp.history[0].qoi[1] = 1.0000;
+        warp.history[1].qoi[1] = 1.0005;
+        warp.history[2].qoi[1] = 1.0020;
+        auto report = check_stop(warp);
+        require(report.converged && report.doors[1].noise_floor,
+                "warpage floor uses its own tol 0.02");
+        auto heat = passing_input();
+        heat.dwr_eta.fill(1e-20);
+        heat.history[0].qoi[0] = 1.0000;
+        heat.history[1].qoi[0] = 1.0005;
+        heat.history[2].qoi[0] = 1.0020;
+        require(!check_stop(heat).converged, "same window above the heat floor fails");
+    }
+    // rho is still required under the floor.
+    {
+        auto rho = passing_input();
+        for (auto& level : rho.history)
+            level.qoi[0] = 2.0;
+        rho.history[2].qoi[0] = 2.0 + 1e-6;
+        rho.dwr_eta[0] = 0.03; // rho = 0.015 > 0.01
+        require(!check_stop(rho).converged, "noise floor never bypasses rho <= tol");
+    }
+    // |Q_fine| = 0 stays fail-closed even with zero changes.
+    {
+        auto zero = passing_input();
+        for (auto& level : zero.history)
+            level.qoi[2] = 0.0;
+        require(!check_stop(zero).converged, "|Q|=0 fails closed under the noise floor");
+    }
+    // Two levels never meet the floor (window needs three).
+    {
+        auto two = passing_input();
+        two.history.pop_back();
+        for (auto& level : two.history)
+            level.qoi.fill(1.0);
+        const auto report = check_stop(two);
+        require(!report.doors[0].noise_floor, "fewer than three levels never use the floor");
+    }
+    // Grid counts must still strictly increase under the floor.
+    {
+        auto counts = passing_input();
+        for (auto& level : counts.history)
+            level.qoi.fill(1.0);
+        counts.history[2].counts[0] = counts.history[1].counts[0];
+        require(!check_stop(counts).converged, "noise floor keeps grid-count monotonicity");
+    }
 }
 void stop_contracts() {
     auto input = passing_input();
@@ -223,7 +323,15 @@ void stop_contracts() {
         plateau.history[1].qoi[0] = 1.0000;
         plateau.history[2].qoi[0] = 1.0010;
         report = check_stop(plateau);
-        require(!report.converged, "zero coarse and nonzero fine change must fail");
+        // Zhiwei 2026-12-02 18:53: max|eps|/|Q| = 0.001/1.001 < 0.01/10, so
+        // the noise floor now stops this window although gci() calls it R>=1.
+        require(!gci(std::array<double, 3>{1.0, 1.0, 1.001},
+                     std::array<std::size_t, 3>{8, 64, 512}, 1, gci_policy()),
+                "zero coarse and nonzero fine change stays divergent in gci()");
+        require(report.converged && report.doors[0].noise_floor,
+                "zero coarse change under the noise floor stops (18:53)");
+        plateau.history[2].qoi[0] = 1.0011; // 0.0011/1.0011 > 1e-3: above floor
+        require(!check_stop(plateau).converged, "zero coarse change above the floor must fail");
         auto growing = passing_input();
         growing.history[0].qoi[0] = 1.0000;
         growing.history[1].qoi[0] = 1.0001;
@@ -325,6 +433,7 @@ int main() {
         marking_and_reconstruction();
         stern_branch_contracts();
         stop_contracts();
+        noise_floor_contracts();
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         return 1;

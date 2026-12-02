@@ -86,9 +86,20 @@ struct StopInput {
     std::array<EffectivityEvidence, kQoiCount> effectivity;
     EffectivityPolicy effectivity_policy;
 };
+// Zhiwei 2026-12-02 18:53 (owner gate ruling): noise floor. Over the finest
+// three levels, if max(|Q_m-Q_c|, |Q_f-Q_m|)/|Q_fine| < tol/kNoiseFloorDivisor
+// the window counts as converged regardless of R (a GCI/Stern classification
+// failure is overridden for that QoI; gci_value then holds max|eps|/|Q|). |Q_fine|=0 stays fail-closed, rho=eta/|Q|<=tol is
+// still required, and grid counts must still strictly increase.
+inline constexpr double kNoiseFloorDivisor = 10.0;
 struct Door {
     double scale{}, equilibrated_rho{}, dwr_rho{}, gci_value{}, observed_order{}, safety_factor{};
     bool passed{};
+    // window_max_change = max|eps|/|Q_fine| over the finest three levels
+    // (NaN with fewer than three levels); noise_floor is true when the
+    // 18:53 floor is met (sufficient for the window part of the door).
+    double window_max_change{};
+    bool noise_floor{};
 };
 struct StopReport {
     bool converged{}, terminal_failure{};
