@@ -218,28 +218,16 @@ constexpr bool has_for_each =
     };
 template <class Reader>
 std::optional<KernelExit> last(const Reader& reader) {
-    // Test-first adapter: baseline compiles and actually exercises its O(N)
-    // reverse-search behavior. The feature commit must remove this fallback.
-    if constexpr (has_last<Reader>)
-        return reader.last_kernel_exit();
-    else
-        return reverse_exit(reader.read_from(0));
+    static_assert(has_last<Reader>, "completion scan must use the public API");
+    return reader.last_kernel_exit();
 }
 template <class Reader>
 void visit(const Reader& reader,
            std::uint64_t seq,
            std::uint64_t* cursor,
            const std::function<bool(const Event&)>& fn) {
-    if constexpr (has_for_each<Reader>) {
-        reader.for_each(seq, cursor, fn);
-    } else {
-        // Compatibility only: this deliberately cannot satisfy early-stop
-        // cursor/decode assertions, because read_from consumes the whole log.
-        const auto events = reader.read_from(seq, cursor);
-        for (const auto& event : events)
-            if (!fn(event))
-                break;
-    }
+    static_assert(has_for_each<Reader>, "callback traversal must use the public API");
+    reader.for_each(seq, cursor, fn);
 }
 void same_exit(const std::optional<KernelExit>& got, const std::optional<KernelExit>& want) {
     require(got.has_value() == want.has_value(), "exit optional presence differs");

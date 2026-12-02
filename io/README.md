@@ -6,6 +6,51 @@
 
 新结果接口和兼容旧接口的区别见下文。
 
+## Event log scans
+
+`EventLogReader::for_each(seq, next_offset, fn)` visits complete, validated
+records in physical file order, including duplicate or decreasing sequence
+numbers. Only records with `event.seq >= seq` reach the callback. The callback
+borrows its `const Event&` until it returns; copy any data needed afterward.
+`read_from` uses this traversal and copies the delivered events into its vector.
+
+When supplied, `next_offset` is both an input cursor and an output cursor. Zero
+starts at the beginning; a valid record boundary resumes at the following
+record. Unknown boundaries are validated from the beginning; invalid offsets
+(including offsets beyond EOF) fall back to zero. File shrinkage invalidates
+cached boundaries. Every validated record advances the cursor before callback
+delivery, including records filtered out by `seq`. Returning false stops
+immediately at that delivered record's end without decoding another record.
+Polling at EOF delivers no duplicates, and subsequent appends can be read from
+that same cursor. Use increasing `seq` values when polling.
+
+`last_kernel_exit()` scans once from zero and returns the last `KernelExit` in
+physical order, or `std::nullopt` if there is none. It matches reverse-searching
+`read_from(0)`, including when non-exit records follow the final exit. A missing
+file or an empty file yields no events and no exit; a missing file resets an
+output cursor to zero. Failure to open an existing file is an error.
+
+All reader methods stop at the valid prefix before an incomplete, oversized,
+or CRC-invalid record. Invalid magic and malformed decoded payloads remain hard
+errors. Readers leave file bytes and directory entries unchanged, with no
+truncation or salvage files. These APIs preserve the frozen CAELOG1 disk format,
+CRC, and 64 MiB maximum record body.
+
+The completion scan retains one reusable traversal event plus the last exit
+payload, without an event vector or per-record cursor-cache growth. Its
+additional storage is bounded by one record's decoding storage and the retained
+exit payload, independent of the number of records. Decode/assignment may
+create temporary objects; this is not a claim of one simultaneous C++ object.
+The stream uses its standard implementation's buffering; no fixed 1 MiB buffer
+is configured. `for_each` and `read_from` retain the existing boundary cache
+(O(number of validated records)); `read_from` additionally retains its result
+vector. Existing cache entries on a reused reader are not part of the
+completion scan's additional storage.
+
+The job-manager completion caller is migrated separately. That migration must
+preserve its full-file-validity check: a returned exit alone does not certify
+that the log has no invalid tail.
+
 ## O1 results contract
 
 `chipcae::io::ResultsWriter` (`vtkhdf_results.hpp`) accepts rank-local arrays without

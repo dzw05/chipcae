@@ -2,7 +2,9 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <variant>
@@ -151,8 +153,20 @@ public:
     // A cursor is an offset in this log, advanced only past validated records.
     // Invalid boundaries fall back to zero. Use with increasing seq when polling.
     std::vector<Event> read_from(std::uint64_t seq, std::uint64_t* next_offset = nullptr) const;
+    // The event is borrowed only for the callback. Returning false stops after
+    // this record, with next_offset already advanced to its validated end.
+    void for_each(std::uint64_t seq,
+                  std::uint64_t* next_offset,
+                  const std::function<bool(const Event&)>& fn) const;
+    // Scan the valid prefix from zero without accumulating events or cursors.
+    std::optional<KernelExit> last_kernel_exit() const;
 
 private:
+    enum class CursorCache { retain, bypass };
+    void traverse(std::uint64_t seq,
+                  std::uint64_t* next_offset,
+                  const std::function<bool(const Event&)>& fn,
+                  CursorCache cache) const;
     std::filesystem::path path_;
     mutable std::set<std::uint64_t> boundaries_{0};
 };
