@@ -140,7 +140,7 @@ fv::ThermalProblem thermal_problem(const RunInputs& inputs,
     }
     for (const auto& [id, name] : used_materials) {
         const auto material = inputs.materials.find(name);
-        if (material == inputs.materials.end())
+        if (name.empty() || material == inputs.materials.end())
             throw InputError(ErrorCode::MATERIAL_MAPPING_MISSING,
                              "material mapping missing: " + name);
         materials.emplace(id, &material->second);

@@ -53,7 +53,24 @@ int main() {
     const auto problem = thermal_problem(inputs, arrays, grid, {0});
     if (problem.k.size() != 1 || std::abs(problem.k[0][0] - 2) > 1e-12)
         return 1;
-    std::cout << "PASS named layer/region missing-ID/library and unused-material lookup\n";
+    // A referenced void name is invalid even if an empty-name library entry exists.
+    arrays.attr_table.materials = {{"", 7}};
+    for (const bool empty_library_entry : {false, true}) {
+        if (empty_library_entry)
+            inputs.materials[""].k = 2;
+        try {
+            thermal_problem(inputs, arrays, grid, {0});
+            std::cerr << "referenced empty material name was accepted\n";
+            return 1;
+        } catch (const InputError& error) {
+            if (error.code != ErrorCode::MATERIAL_MAPPING_MISSING ||
+                std::string(error.what()) != "material mapping missing: ") {
+                std::cerr << error.code << ": " << error.what() << '\n';
+                return 1;
+            }
+        }
+    }
+    std::cout << "PASS named layer/region missing-ID/library, unused and empty-material lookup\n";
 }
 #else
 // Region consumer acceptance: catches dropped unions, incorrect body dispatch,

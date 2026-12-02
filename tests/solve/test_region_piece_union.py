@@ -8,7 +8,7 @@ Baselines retain exact inputs and summary bits for convex, no-region and
 outline-only cases. Use --convex-reference and --comparison-base to compare
 against a saved run on the same main base (convex requires main plus R1).
 The convex FVM reference also needs R2's referenced-material lookup fix.
-No-region and outline-only FVM comparisons against main are mandatory: supply
+No-region and outline-only FEM/FVM comparisons against main are mandatory: supply
 --main-executable (or CHIPCAE_REGION_UNION_MAIN_EXECUTABLE) or a saved reference.
 """
 import argparse
@@ -291,11 +291,14 @@ def main():
     parser.add_argument('--baseline-output', type=Path,
                         default=Path.cwd() / 'region-piece-union-baselines.json')
     parser.add_argument('--convex-reference', type=Path,
+                        default=os.environ.get('CHIPCAE_REGION_UNION_CONVEX_REFERENCE') or None,
                         help='saved FEM/FVM baselines; never regenerated as expectations')
     parser.add_argument('--main-executable',
-                        default=os.environ.get('CHIPCAE_REGION_UNION_MAIN_EXECUTABLE'),
+                        default=os.environ.get('CHIPCAE_REGION_UNION_MAIN_EXECUTABLE') or None,
                         help='main executable built at --comparison-base, with the same toolchain')
-    parser.add_argument('--comparison-base', help='common main SHA for pre/post-change comparison')
+    parser.add_argument('--comparison-base',
+                        default=os.environ.get('CHIPCAE_REGION_UNION_COMPARISON_BASE') or None,
+                        help='common main SHA for pre/post-change comparison')
     args = parser.parse_args()
     if args.comparison_base is None:
         try:
@@ -352,7 +355,7 @@ def main():
             walls = sorted(run[3]['wall_seconds'] for run in (actual, repeat, third))
             baselines['cases'][key]['wall_seconds_median'] = walls[1]
             args.baseline_output.write_text(json.dumps(baselines, sort_keys=True, indent=2) + '\n')
-            if family == 'fvm' and name in ('no-region', 'outline-only'):
+            if name in ('no-region', 'outline-only'):
                 if args.main_executable:
                     main_t = Acceptance(Path(tmp), args.main_executable, args.mpiexec)
                     main_t.evidence = t.evidence
@@ -361,7 +364,7 @@ def main():
                     exact_convex(actual[3], main_run[3])
                 else:
                     assert reference is not None, (
-                        'mandatory main FVM comparison requires --main-executable or '
+                        'mandatory main comparison requires --main-executable or '
                         '--convex-reference', name)
                     exact_convex(actual[3], reference['cases'][key])
             elif reference is not None:

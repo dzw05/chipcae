@@ -457,3 +457,35 @@ if(_solve_backend)
     set_tests_properties(solve_region_piece_union_fvm_baselines PROPERTIES
         TIMEOUT 900 LABELS "cut;numerical;parts" SKIP_RETURN_CODE 77)
 endif()
+
+# Persist the independent main reference in both CTest environments.
+if(_solve_backend)
+    set(CHIPCAE_REGION_UNION_MAIN_EXECUTABLE "$ENV{CHIPCAE_REGION_UNION_MAIN_EXECUTABLE}"
+        CACHE FILEPATH "Main solver built at the PieceUnion comparison base")
+    set(CHIPCAE_REGION_UNION_CONVEX_REFERENCE "$ENV{CHIPCAE_REGION_UNION_CONVEX_REFERENCE}"
+        CACHE FILEPATH "Saved main FEM/FVM PieceUnion comparison baselines")
+    set(CHIPCAE_REGION_UNION_COMPARISON_BASE "$ENV{CHIPCAE_REGION_UNION_COMPARISON_BASE}"
+        CACHE STRING "Common main SHA for PieceUnion reference comparisons")
+    # Configure-only fixtures use an imported solver and never execute these tests.
+    get_target_property(_region_union_solver_imported chipcae-solve IMPORTED)
+    if(NOT _region_union_solver_imported)
+        if((NOT CHIPCAE_REGION_UNION_MAIN_EXECUTABLE AND NOT CHIPCAE_REGION_UNION_CONVEX_REFERENCE)
+                OR NOT CHIPCAE_REGION_UNION_COMPARISON_BASE)
+            message(FATAL_ERROR "PieceUnion main bitwise gates require "
+                "-DCHIPCAE_REGION_UNION_MAIN_EXECUTABLE=<main-solver> or "
+                "-DCHIPCAE_REGION_UNION_CONVEX_REFERENCE=<saved-baselines>, and "
+                "-DCHIPCAE_REGION_UNION_COMPARISON_BASE=<main-sha>")
+        endif()
+        foreach(_region_union_reference IN ITEMS CHIPCAE_REGION_UNION_MAIN_EXECUTABLE CHIPCAE_REGION_UNION_CONVEX_REFERENCE)
+            if(${_region_union_reference} AND NOT EXISTS "${${_region_union_reference}}")
+                message(FATAL_ERROR "${_region_union_reference} does not exist: ${${_region_union_reference}}")
+            endif()
+        endforeach()
+    endif()
+    foreach(_region_union_test IN ITEMS solve_region_piece_union solve_region_piece_union_fvm_baselines)
+        set_property(TEST ${_region_union_test} APPEND PROPERTY ENVIRONMENT
+            "CHIPCAE_REGION_UNION_MAIN_EXECUTABLE=${CHIPCAE_REGION_UNION_MAIN_EXECUTABLE}"
+            "CHIPCAE_REGION_UNION_CONVEX_REFERENCE=${CHIPCAE_REGION_UNION_CONVEX_REFERENCE}"
+            "CHIPCAE_REGION_UNION_COMPARISON_BASE=${CHIPCAE_REGION_UNION_COMPARISON_BASE}")
+    endforeach()
+endif()
