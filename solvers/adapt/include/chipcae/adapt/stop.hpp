@@ -22,10 +22,15 @@ struct GciPolicy {
 struct GciResult {
     double value{}, observed_order{}, safety_factor{};
     bool order_observed{};
+    // Oscillatory convergence in the window (Zhiwei 2026-12-02 11:38, Stern,
+    // Wilson, Coleman & Paterson 2001): value = U/|Q_fine|, U = (max-min)/2.
+    bool oscillatory{};
 };
 // Counts are control volumes (heat) / free DOFs (mechanics), h=N^(-1/3).
-// Monotonicity, observed order and GCI use only the finest three levels
-// (Zhiwei 2026-12-02 11:10).
+// Counts must strictly increase over the FULL history. QoI monotonicity,
+// observed order and GCI use only the finest three levels (Zhiwei 2026-12-02
+// 11:10); an oscillating window returns the Stern et al. (2001) uncertainty
+// U/|Q| instead (Zhiwei 2026-12-02 11:38).
 inline constexpr std::size_t kStopWindowLevels = 3;
 // Unequal-ratio order solves (hc^p-hm^p)/(hm^p-hf^p)=delta_c/delta_f.
 Result<GciResult> gci(std::span<const double> values,
@@ -38,6 +43,7 @@ enum class ReferenceOrigin { Unspecified, Manufactured, Analytic };
 // energy_eta / energy_true_error; the stop uses DWR (dwr_eta / true_error in its
 // band); the goal product bound equilibrated_eta is REPORT-ONLY. Energy evidence
 // needs an independent true error, so it is gated on MMS/analytic tests only.
+// equilibrated_eta is report-only and not validated.
 struct EffectivitySample {
     double true_error{}, equilibrated_eta{}, dwr_eta{};
     double energy_true_error{}, energy_eta{};
@@ -46,11 +52,15 @@ struct EffectivityEvidence {
     ReferenceOrigin origin{};
     std::vector<EffectivitySample> levels;
 };
-// Callers MUST explicitly set the bands: energy-norm [1,3] (equilibrated_*) and
-// DWR [0.5,2], and a roundoff allowance for trend comparison.
+// Callers MUST explicitly set the bands: energy-norm [1,3] and DWR [0.5,2], and
+// a roundoff allowance for trend comparison. Band and trend checks use the
+// finest three evidence levels (Zhiwei 2026-12-02 11:38). equilibrated_lower/
+// upper are the pre-11:10 names of the energy band, kept for compatibility;
+// energy_lower/upper take precedence when set.
 struct EffectivityPolicy {
     std::optional<double> equilibrated_lower, equilibrated_upper, dwr_lower, dwr_upper;
     std::optional<double> trend_roundoff;
+    std::optional<double> energy_lower, energy_upper;
 };
 Result<bool> verify_effectivity(const EffectivityEvidence&, const EffectivityPolicy&);
 struct LevelRecord {
@@ -62,6 +72,7 @@ struct StopInput {
     std::vector<LevelRecord> history;
     CharacteristicInput characteristic;
     std::array<std::optional<double>, kQoiCount> tol_rel;
+    // equilibrated_eta: goal product bound, report-only and optional.
     std::array<std::optional<double>, kQoiCount> equilibrated_eta, dwr_eta;
     std::array<GciPolicy, kQoiCount> gci_policy;
     std::array<EffectivityEvidence, kQoiCount> effectivity;

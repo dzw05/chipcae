@@ -356,7 +356,13 @@ double warpage(const std::vector<std::array<double, 3>>& samples,
                m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
     };
     const double d = det3(a);
-    require(std::abs(d) > 0, "warpage plane is determined");
+    // Tolerance-scaled singularity check: |det| relative to the product of
+    // row norms (Hadamard bound), not an exact-zero test.
+    auto row_norm = [&](int i) {
+        return std::sqrt(a[i][0] * a[i][0] + a[i][1] * a[i][1] + a[i][2] * a[i][2]);
+    };
+    require(std::abs(d) > 1e-12 * row_norm(0) * row_norm(1) * row_norm(2),
+            "warpage plane is determined");
     double c[3]{};
     for (int k = 0; k < 3; ++k) {
         double m[3][3];
@@ -1235,7 +1241,13 @@ Warpage make_warpage(const Grid& g, const Primal& u) {
     const double det = a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1]) -
                        a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0]) +
                        a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]);
-    require(std::abs(det) > 0, "warpage plane is determined");
+    {
+        // Tolerance-scaled singularity check (Hadamard bound), not exact zero.
+        double bound = 1.0;
+        for (int i = 0; i < 3; ++i)
+            bound *= std::sqrt(a[i][0] * a[i][0] + a[i][1] * a[i][1] + a[i][2] * a[i][2]);
+        require(std::abs(det) > 1e-12 * bound, "warpage plane is determined");
+    }
     double inv[3][3];
     for (int i = 0; i < 3; ++i)
         for (int j = 0; j < 3; ++j) {
@@ -1296,6 +1308,7 @@ struct QoiReport {
     // the same regularized functional K that R(u_h)(z~) estimates, the true
     // point-minus-regularized remainder, and the cell-sum cancellation ratio.
     double K_err_true, LK_err_true, I_reg, cancel;
+    double R_interp; // k=2: R(u_h)(I_h z~), subtracted from R
     EnergyPieces dual;
     int cg_dual_q2, cg_dual_q1;
 };
@@ -1306,6 +1319,84 @@ struct LevelReport {
     int cg_primal_q2;
     double seconds;
 };
+// k=2 VEM-DOF interpolant I_h of a field Z on space s, as a tensor Q2 field:
+// the 20 point values (vertices, edge midpoints) are sampled, the 6 face means
+// and the cell mean are integrated (3-point Gauss, exact for Q3), and the Q2
+// face/cell centre values follow from the Simpson moment identities (same
+// reconstruction as primal_k2).
+std::vector<double> k2_dof_interpolant(const Grid& g, const Space& s, const std::vector<double>& Z) {
+    const Space q2(g, 2);
+    std::vector<double> out(3 * q2.nodes(), 0);
+    for (std::size_t c = 0; c < g.cells(); ++c) {
+        std::array<std::array<std::array<Vec3, 3>, 3>, 3> q{};
+        auto val = [&](const Vec3& t) { return evaluate(s, Z, c, t).u; };
+        for (int a = 0; a < 3; ++a)
+            for (int b = 0; b < 3; ++b)
+                for (int e = 0; e < 3; ++e)
+                    if ((a == 1) + (b == 1) + (e == 1) <= 1)
+                        q[a][b][e] = val({.5 * a, .5 * b, .5 * e});
+        for (int fd = 0; fd < 3; ++fd)
+            for (int side = 0; side < 3; side += 2) {
+                Vec3 mean{};
+                for (int u = 0; u < 3; ++u)
+                    for (int v = 0; v < 3; ++v) {
+                        Vec3 t{};
+                        int k = 0;
+                        for (int d = 0; d < 3; ++d)
+                            t[d] = d == fd ? .5 * side : (k++ == 0 ? kG[u] : kG[v]);
+                        const auto z = val(t);
+                        for (int r = 0; r < 3; ++r)
+                            mean[r] += kGW[u] * kGW[v] * z[r];
+                    }
+                std::array<int, 3> l{1, 1, 1};
+                l[fd] = side;
+                Vec3 ring{};
+                for (int a = 0; a < 3; ++a)
+                    for (int b = 0; b < 3; ++b) {
+                        if (a == 1 && b == 1)
+                            continue;
+                        std::array<int, 3> m{};
+                        int k = 0;
+                        for (int d = 0; d < 3; ++d)
+                            m[d] = d == fd ? side : (k++ == 0 ? a : b);
+                        const double w = (a == 1 || b == 1) ? 4 : 1;
+                        for (int r = 0; r < 3; ++r)
+                            ring[r] += w * q[m[0]][m[1]][m[2]][r];
+                    }
+                for (int r = 0; r < 3; ++r)
+                    q[l[0]][l[1]][l[2]][r] = (36 * mean[r] - ring[r]) / 16;
+            }
+        Vec3 mean{};
+        for (int a = 0; a < 3; ++a)
+            for (int b = 0; b < 3; ++b)
+                for (int e = 0; e < 3; ++e) {
+                    const auto z = val({kG[a], kG[b], kG[e]});
+                    for (int r = 0; r < 3; ++r)
+                        mean[r] += kGW[a] * kGW[b] * kGW[e] * z[r];
+                }
+        Vec3 sum{};
+        for (int a = 0; a < 3; ++a)
+            for (int b = 0; b < 3; ++b)
+                for (int e = 0; e < 3; ++e) {
+                    if (a == 1 && b == 1 && e == 1)
+                        continue;
+                    const double w = (a == 1 ? 4 : 1) * (b == 1 ? 4 : 1) * (e == 1 ? 4 : 1);
+                    for (int r = 0; r < 3; ++r)
+                        sum[r] += w * q[a][b][e][r];
+                }
+        for (int r = 0; r < 3; ++r)
+            q[1][1][1][r] = (216 * mean[r] - sum[r]) / 64;
+        const auto ijk = g.ijk(c);
+        for (int a = 0; a < 3; ++a)
+            for (int b = 0; b < 3; ++b)
+                for (int e = 0; e < 3; ++e) {
+                    const auto nd = q2.node(2 * ijk[0] + a, 2 * ijk[1] + b, 2 * ijk[2] + e);
+                    for (int r = 0; r < 3; ++r)
+                        out[3 * nd + r] = q[a][b][e][r];
+                }
+    }
+    return out;
+}
 LevelReport estimate(const Grid& g,
                      const Primal& u,
                      double J_traction_exact,
@@ -1381,6 +1472,30 @@ LevelReport estimate(const Grid& g,
             R += w * v;
             zeta[c] += w * v;
         });
+        // k=2 consistency fix: the VEM primal is not Galerkin-orthogonal on the
+        // tensor space, so subtract R(u_h)(I_h z~) with I_h the VEM-DOF
+        // interpolant (Galerkin for k=1: no correction).
+        Q.R_interp = 0;
+        if (enriched == 3) {
+            const Space q2i(g, 2);
+            const auto Zi = k2_dof_interpolant(g, q2, Z2);
+            double Ri = 0;
+            integrate(g, {}, [&](std::size_t c, const Vec3& t, double w) {
+                const auto ez = evaluate(q2i, Zi, c, t);
+                const auto f = exact(at(g, c, t)).f;
+                const auto sh = u.stress(c, t);
+                double v = 0;
+                for (int r = 0; r < 3; ++r) {
+                    v += f[r] * ez.u[r];
+                    for (int d = 0; d < 3; ++d)
+                        v -= sh[r][d] * ez.g[r][d];
+                }
+                Ri += w * v;
+                zeta[c] -= w * v;
+            });
+            Q.R_interp = Ri;
+            R -= Ri;
+        }
         for (auto& v : zeta)
             v = std::abs(v);
         Q.R = R;
@@ -1856,7 +1971,7 @@ std::string qoi_text(const char* n, const QoiReport& r, double scale) {
       << " pair_gap=" << r.pair_gap << " eta_dual=" << r.eta_dual << " dual_asym=" << r.dual.asym
       << " dual_delta=" << r.dual.delta << " dual_div_res=" << r.dual.div_res
       << " cg2=" << r.cg_dual_q2 << " cg1=" << r.cg_dual_q1 << " K_err_true=" << r.K_err_true
-      << " I_reg=" << r.I_reg << " LK_err_true=" << r.LK_err_true << " cancel=" << r.cancel << "}";
+      << " I_reg=" << r.I_reg << " R_interp=" << r.R_interp << " LK_err_true=" << r.LK_err_true << " cancel=" << r.cancel << "}";
     return o.str();
 }
 // Bisect the marked slabs of a tensor grid (conforming; no hanging faces).

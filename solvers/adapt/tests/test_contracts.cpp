@@ -145,6 +145,37 @@ void stop_contracts() {
         early.history[2].qoi[0] = 0.0;
         require(!check_stop(early).converged, "oscillation inside the finest three fails");
     }
+    {
+        // Zhiwei 2026-12-02 11:38 (Stern et al. 2001): an oscillating window
+        // stops only when U/|Q| = (max-min)/(2|Q_fine|) is below tol.
+        auto small = passing_input();
+        small.history[0].qoi[0] = 1.0020;
+        small.history[1].qoi[0] = 1.0010;
+        small.history[2].qoi[0] = 1.0015;
+        report = check_stop(small);
+        require(report.converged, "oscillatory U/|Q| below tol passes");
+        close(report.doors[0].gci_value, 0.0005 / 1.0015, "Stern U/|Q| value");
+        auto large = passing_input();
+        large.history[0].qoi[0] = 1.10;
+        large.history[1].qoi[0] = 1.00;
+        large.history[2].qoi[0] = 1.05;
+        require(!check_stop(large).converged, "oscillatory U/|Q| above tol fails");
+    }
+    {
+        // Band checks use the finest three evidence levels (Zhiwei 11:38):
+        // an out-of-band coarse level before the window is ignored.
+        auto banded = passing_input();
+        for (auto& e : banded.effectivity) {
+            e.levels.insert(e.levels.begin(), {0.08, 0.08, 0.12, 0.2, 0.3});
+            e.levels.insert(e.levels.begin(), {0.2, 0.2, 0.9, 1.0, 9.0});
+        }
+        require(check_stop(banded).converged, "out-of-band levels before the window ignored");
+        banded.effectivity[0].levels.back().energy_eta = 0.5;
+        require(!check_stop(banded).converged, "out-of-band level inside the window fails");
+        auto no_product = passing_input();
+        no_product.equilibrated_eta.fill(std::nullopt);
+        require(check_stop(no_product).converged, "report-only product bound may be absent");
+    }
     input = passing_input();
     input.effectivity[1].origin = ReferenceOrigin::Unspecified;
     require(!check_stop(input).converged, "unverified effectivity fails");
