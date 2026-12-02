@@ -3,9 +3,131 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
+#include <fstream>
 #include <iomanip>
 #include <limits>
+#include <numeric>
+#include <sstream>
 using namespace package_study;
+namespace {
+// Nested uniform re-cut partitions: integrate EACH fine retained convex piece
+// into its unique coarse owner. Agglomerates may straddle coarse boundaries,
+// so never assign an entire fine agglomerate by its centroid.
+void project_finest_heat(const Mesh& coarse,
+                         const Mesh& fine,
+                         const Solution& heat,
+                         MechanicsProblem& mechanics) {
+    std::vector<std::size_t> coarse_owner(coarse.pieces.size()), fine_owner(fine.pieces.size());
+    std::map<std::uint64_t, std::vector<std::size_t>> by_leaf;
+    for (std::size_t e = 0; e < coarse.cells.size(); ++e)
+        for (auto p : coarse.cells[e].pieces) {
+            coarse_owner[p] = e;
+            by_leaf[coarse.pieces[p].leaf].push_back(p);
+        }
+    for (std::size_t e = 0; e < fine.cells.size(); ++e)
+        for (auto p : fine.cells[e].pieces)
+            fine_owner[p] = e;
+    const auto length = coarse.domain.upper - coarse.domain.lower;
+    const double tolerance = 1e-11 * norm(length);
+    std::vector<std::array<double, 4>> moments(coarse.cells.size());
+    std::vector<double> volume_sum(coarse.cells.size());
+    Mesh integration;
+    integration.vertices = fine.vertices;
+    integration.pieces = fine.pieces;
+    integration.cells.resize(1);
+    double fine_integral = 0;
+    for (std::size_t p = 0; p < fine.pieces.size(); ++p) {
+        const auto& piece = fine.pieces[p];
+        const auto leaves = coarse.background.locate(piece.centroid, tolerance);
+        test::require(bool(leaves), leaves.error.c_str());
+        std::optional<std::size_t> owner;
+        for (auto leaf : *leaves.value)
+            for (auto cp : by_leaf.at(leaf)) {
+                if (coarse.pieces[cp].material != piece.material)
+                    continue;
+                bool inside = true;
+                for (const auto& polygon : coarse.pieces[cp].polygons) {
+                    const auto a = coarse.vertices[polygon.front()];
+                    Vec3 normal{};
+                    for (std::size_t j = 1; j + 1 < polygon.size(); ++j)
+                        normal = normal + cross(coarse.vertices[polygon[j]] - a,
+                                                coarse.vertices[polygon[j + 1]] - a);
+                    if (dot(normal, piece.centroid - a) > 1e-14 * norm(length) * norm(normal))
+                        inside = false;
+                }
+                if (inside) {
+                    test::require(!owner || *owner == coarse_owner[cp],
+                                  "fine piece has multiple coarse owners");
+                    owner = coarse_owner[cp];
+                }
+            }
+        test::require(bool(owner), "fine retained piece has no coarse owner");
+        const auto e = *owner, fe = fine_owner[p];
+        volume_sum[e] += piece.volume;
+        integration.cells[0].pieces = {p};
+        const auto temperature = [&](const Vec3& x) {
+            return heat.field.value(fe, heat.projection[fe], x) - 293.15;
+        };
+        fine_integral += piece.volume * temperature(piece.centroid);
+        moments[e][0] += k2::integrate_cell(integration, 0, temperature);
+        for (std::size_t j = 0; j < 3; ++j)
+            moments[e][j + 1] += k2::integrate_cell(integration, 0, [&](const Vec3& x) {
+                return temperature(x) * (x[j] - coarse.cells[e].centroid[j]) / length[j];
+            });
+    }
+    mechanics.delta_temperature.resize(coarse.cells.size());
+    mechanics.temperature_gradient.resize(coarse.cells.size());
+    double projected_integral = 0, volume_defect = 0;
+    for (std::size_t e = 0; e < coarse.cells.size(); ++e) {
+        const auto& c = coarse.cells[e];
+        volume_defect = std::max(volume_defect, std::abs(volume_sum[e] / c.volume - 1));
+        test::require(std::abs(volume_sum[e] / c.volume - 1) < 1e-10,
+                      "nested retained-piece volume mismatch");
+        mechanics.delta_temperature[e] = moments[e][0] / c.volume;
+        projected_integral += moments[e][0];
+        std::array<Vec3, 3> matrix{};
+        Vec3 rhs{moments[e][1], moments[e][2], moments[e][3]};
+        for (std::size_t i = 0; i < 3; ++i)
+            for (std::size_t j = 0; j < 3; ++j)
+                matrix[i][j] = k2::integrate_cell(coarse, e, [&](const Vec3& x) {
+                    return (x[i] - c.centroid[i]) * (x[j] - c.centroid[j]) /
+                           (length[i] * length[j]);
+                });
+        for (std::size_t k = 0; k < 3; ++k) {
+            std::size_t pivot = k;
+            for (std::size_t i = k + 1; i < 3; ++i)
+                if (std::abs(matrix[i][k]) > std::abs(matrix[pivot][k]))
+                    pivot = i;
+            test::require(std::abs(matrix[pivot][k]) > 1e-28, "singular temperature L2 projection");
+            std::swap(matrix[k], matrix[pivot]);
+            std::swap(rhs[k], rhs[pivot]);
+            for (std::size_t i = k + 1; i < 3; ++i) {
+                const double ratio = matrix[i][k] / matrix[k][k];
+                for (std::size_t j = k; j < 3; ++j)
+                    matrix[i][j] -= ratio * matrix[k][j];
+                rhs[i] -= ratio * rhs[k];
+            }
+        }
+        Vec3 gradient{};
+        for (std::size_t i = 3; i-- > 0;) {
+            double value = rhs[i];
+            for (std::size_t j = i + 1; j < 3; ++j)
+                value -= matrix[i][j] * gradient[j];
+            gradient[i] = value / matrix[i][i];
+        }
+        for (std::size_t j = 0; j < 3; ++j)
+            mechanics.temperature_gradient[e][j] = gradient[j] / length[j];
+    }
+    const double conservation = std::abs(projected_integral / fine_integral - 1);
+    test::require(conservation < 1e-10, "finest heat projection integral conservation");
+    std::cout << "finest_heat_L2_projection fine_cells=" << fine.cells.size()
+              << " coarse_cells=" << coarse.cells.size()
+              << " relative_integral_defect=" << conservation
+              << " relative_volume_defect=" << volume_defect << std::endl;
+}
+} // namespace
+
 int main(int argc, char** argv) {
     try {
         test::require(argc == 3 || argc == 4,
@@ -35,11 +157,38 @@ int main(int argc, char** argv) {
             test::require(bool(mechanics), mechanics.error.c_str());
             previous_mechanics = *mechanics.value;
         }
+        const auto replay = std::getenv("CHIPCAE_CUTCELL_REPLAY_MARKS");
+        test::require(!std::getenv("CHIPCAE_CUTCELL_REQUIRE_REPLAY") || replay,
+                      "adaptive replay requires CHIPCAE_CUTCELL_REPLAY_MARKS");
         const unsigned refinements = compare_warm && level ? 1 : level;
-        for (unsigned l = 0; l < refinements; ++l) {
-            const auto refined = f.background.uniformly_refined();
-            test::require(bool(refined), refined.error.c_str());
-            f.background = *refined.value;
+        if (replay) {
+            test::require(!compare_warm, "replay uses cold solves");
+            std::ifstream history(replay);
+            test::require(bool(history), "cannot open adaptive marking history");
+            unsigned applied = 0;
+            std::string line;
+            while (applied < level && std::getline(history, line)) {
+                const std::string prefix = "adaptive_marks L=" + std::to_string(applied) + " ids=";
+                const auto at = line.find(prefix);
+                if (at == std::string::npos)
+                    continue;
+                std::istringstream ids(line.substr(at + prefix.size()));
+                std::vector<Request> marks;
+                std::uint64_t id{};
+                while (ids >> id)
+                    marks.push_back({id, Split::Octree});
+                test::require(!marks.empty(), "empty adaptive replay refinement");
+                const auto refined = f.background.refine(marks);
+                test::require(bool(refined), refined.error.c_str());
+                ++applied;
+            }
+            test::require(applied == level, "incomplete adaptive marking history");
+        } else {
+            for (unsigned l = 0; l < refinements; ++l) {
+                const auto refined = f.background.uniformly_refined();
+                test::require(bool(refined), refined.error.c_str());
+                f.background = *refined.value;
+            }
         }
         const auto start = std::chrono::steady_clock::now();
         const auto mesh = build_mesh(f.background, f.geometry);
@@ -85,8 +234,9 @@ int main(int argc, char** argv) {
             test::require(bool(pi), pi.error.c_str());
             heat.value->projection = *pi.value;
             heat.value->field = project_field(*mesh.value, *pi.value, *values.value, 1);
+            project_finest_heat(*mesh.value, *fine_mesh.value, *fine_heat.value, f.mechanics);
         }
-        if (mode != "constant") {
+        if (mode != "constant" && mode != "fineheat") {
             test::require(bool(set_temperature(*mesh.value, *heat.value, 293.15, f.mechanics)),
                           "set affine package heat load");
             if (mode == "centroid" || mode == "linear-centroid")
@@ -125,6 +275,17 @@ int main(int argc, char** argv) {
         Vec3 orthogonality{};
         double area = 0;
         const auto& s = *state.value->field.quadratic;
+        long double energy = 0;
+        for (std::size_t i = 0; i < s.system->matrix.size(); ++i)
+            for (auto k = s.system->matrix.offsets[i]; k < s.system->matrix.offsets[i + 1]; ++k)
+                energy += s.extended_values[s.system->free_indices[i]] *
+                          s.system->matrix.values[k] *
+                          s.extended_values[s.system->free_indices[s.system->matrix.columns[k]]];
+        const double stabilization = std::accumulate(
+            state.value->stabilization.begin(), state.value->stabilization.end(), 0.);
+        std::cout << "vem_energy mode=" << mode << " L=" << level << " uKu=" << double(energy)
+                  << " stabilization=" << stabilization
+                  << " stabilization_fraction=" << stabilization / double(energy) << std::endl;
         for (std::size_t i = 0; i < mesh.value->faces.size(); ++i) {
             const auto& face = mesh.value->faces[i];
             if (face.owners.size() != 1 ||
@@ -168,8 +329,8 @@ int main(int argc, char** argv) {
             }
         const auto rss = process_peak_rss_mib();
         test::require(bool(rss), rss.error.c_str());
-        std::cout << "uniform_k2 mode=" << mode << " L=" << level
-                  << " cells=" << mesh.value->cells.size()
+        std::cout << "uniform_k2 path=" << (replay ? "adaptive-replay" : "uniform")
+                  << " mode=" << mode << " L=" << level << " cells=" << mesh.value->cells.size()
                   << " mech_DOF=" << state.value->free_dofs.size() << " QT=" << q.value->value[0]
                   << " Qwarp=" << q.value->value[1] << " Qtrac=" << q.value->value[2]
                   << " PV_sampled_Pi2=" << trace_hi - trace_lo

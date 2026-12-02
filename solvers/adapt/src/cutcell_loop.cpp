@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <iostream>
 #include <limits>
 #include <numeric>
@@ -305,6 +306,12 @@ Result<LoopReport> run_loop(Background background,
         }
         if (observer)
             observer(row, mesh, *mechanics.value, *qoi.value, requests);
+        if (std::getenv("CHIPCAE_CUTCELL_TRACE_MARKS")) {
+            std::cout << "adaptive_marks L=" << level << " ids=";
+            for (const auto& request : requests)
+                std::cout << ' ' << request.id;
+            std::cout << std::endl;
+        }
         report.levels.push_back(row);
         if (progress)
             progress(row);

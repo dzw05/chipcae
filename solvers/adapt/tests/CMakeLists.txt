@@ -314,3 +314,10 @@ chipcae_set_warnings(chipcae_test_adapt_cutcell_pmultigrid)
 add_test(NAME adapt_cutcell_pmultigrid COMMAND chipcae_test_adapt_cutcell_pmultigrid)
 set_tests_properties(adapt_cutcell_pmultigrid PROPERTIES
     LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)
+
+foreach(_level RANGE 0 4)
+    add_custom_target(chipcae_cutcell_r6d_replay_constant_L${_level}
+        COMMAND cmake -E env CHIPCAE_CUTCELL_REQUIRE_REPLAY=1
+            $<TARGET_FILE:chipcae_diag_cutcell_k2_uniform> ${_level} 0 constant
+        DEPENDS chipcae_diag_cutcell_k2_uniform USES_TERMINAL VERBATIM)
+endforeach()

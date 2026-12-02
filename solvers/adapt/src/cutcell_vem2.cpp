@@ -692,7 +692,7 @@ Result<Solution> solve(const Mesh& mesh,
                     // Exact enhanced-VEM pairing for the actual affine heat field:
                     // int_E ca*T div(v) = int_dE ca*T v.n - int_E ca*grad(T).v.
                     // P1 face moments are given by Pi^0_2; the volume term uses
-                    // the actual cell-mean DOF. This also retains the kernel load.
+                    // the actual cell-mean DOF, retaining all computable moments.
                     for (const auto& ref : mesh.cells[e].faces) {
                         const auto& face = mesh.faces[ref.face];
                         const auto& fp = s.faces[ref.face];
