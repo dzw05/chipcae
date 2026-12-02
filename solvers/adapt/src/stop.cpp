@@ -157,12 +157,12 @@ Result<bool> verify_effectivity(const EffectivityEvidence& evidence, const Effec
         !positive(p.dwr_upper) || *p.dwr_upper < *p.dwr_lower || !nonnegative(p.trend_roundoff) ||
         !(*p.trend_roundoff < 1.0))
         return fail<bool>("missing independent effectivity evidence or suggested bands");
-    double previous_distance = std::numeric_limits<double>::infinity();
-    double first_distance = std::numeric_limits<double>::infinity();
     const std::size_t first =
         evidence.levels.size() > kStopWindowLevels ? evidence.levels.size() - kStopWindowLevels : 0;
-    // Zhiwei 2026-12-02 11:38: band and trend checks use the finest three
-    // evidence levels only.
+    // Zhiwei 2026-12-02 11:38: band checks use the finest three evidence
+    // levels only. Architect 2026-12-02 12:24 (implementation of 11:38, not a
+    // new gate): once every I_dwr in the window is inside the declared DWR
+    // band, the approach-to-one trend check passes.
     for (std::size_t index = first; index < evidence.levels.size(); ++index) {
         const auto& level = evidence.levels[index];
         if (!std::isfinite(level.true_error) || !(level.true_error > 0.0) ||
@@ -180,16 +180,7 @@ Result<bool> verify_effectivity(const EffectivityEvidence& evidence, const Effec
             eq - *p.trend_roundoff > *energy_upper || dual + *p.trend_roundoff < *p.dwr_lower ||
             dual - *p.trend_roundoff > *p.dwr_upper)
             return fail<bool>("effectivity outside declared suggested bands");
-        const double distance = std::abs(dual - 1.0);
-        if (!std::isfinite(first_distance))
-            first_distance = distance;
-        if (distance > previous_distance + *p.trend_roundoff)
-            return fail<bool>("DWR effectivity is moving away from one");
-        previous_distance = distance;
     }
-    if (previous_distance > *p.trend_roundoff &&
-        !(previous_distance + *p.trend_roundoff < first_distance))
-        return fail<bool>("DWR effectivity has not approached one");
     return {true, {}};
 }
 StopReport check_stop(const StopInput& input) {

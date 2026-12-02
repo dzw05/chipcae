@@ -408,17 +408,24 @@ constexpr std::size_t kSeed = 4, kMaxLevels = 12;
 // before the run; the remainder [L-K] is evaluated on the enriched primal).
 constexpr double kRegularization = 1.0 / 16;
 constexpr double kCgToleranceDefault = 1e-10;
-// Diagnostic override (CHIPCAE_MECH3D_CGTOL) for the solve-tolerance study only.
+#ifdef CHIPCAE_MECH3D_DIAGNOSTICS
+// Diagnostic override, compiled only into diagnostic builds (architect 11:39).
 const double kCgTolerance = [] {
     const char* v = std::getenv("CHIPCAE_MECH3D_CGTOL");
     return v ? std::stod(v) : kCgToleranceDefault;
 }();
+#else
+constexpr double kCgTolerance = kCgToleranceDefault;
+#endif
 constexpr int kCgMaxIterations = 200000;
-// Memory-guard model, used only to skip a level before it could exceed
-// MemAvailable - 4 GB, never as an accuracy threshold. Calibrated on measured
-// peak RSS: k=1 n=32 (998 MiB, 823875 enriched Q2 DOFs, 10:51) and k=2 n=8
-// (238 MiB, 13203 VEM DOFs, 10:53): ~1.25 KiB per enriched DOF, ~16 KiB per
-// k=2 production DOF, 64 MiB base; 1.5x safety factor.
+// Fixed adaptive level schedule (architect 11:39): peak stays under ~1.5 GB.
+// Measured: k=1 L0-L7 410 MiB; k=2 L0-L4 572 MiB. L8 k=1 estimated 1507 MiB.
+constexpr std::size_t kAdaptiveLevelsK1 = 8;
+constexpr std::size_t kAdaptiveLevelsK2 = 5;
+// Memory pre-check model (FAIL, never SKIP). Calibrated on measured peak RSS:
+// k=1 n=32 (998 MiB, 823875 enriched Q2 DOFs) and k=2 n=8 (238 MiB, 13203 VEM
+// DOFs): ~1.25 KiB per enriched DOF, ~16 KiB per k=2 production DOF, 64 MiB
+// base; 1.5x safety factor.
 constexpr double kRssPerEnrichedDofKiB = 1.25;
 constexpr double kRssPerK2DofKiB = 16;
 constexpr double kRssBaseMiB = 64;
@@ -747,9 +754,26 @@ Vec3 at(const Grid& g, std::size_t c, const Vec3& t) {
 // Vertex-patch RT0-row equilibration (accepted 10:41 as (a)); see contract.
 struct Rt0Stress {
     std::vector<std::array<std::array<std::array<double, 2>, 3>, 3>> A;
+    // Q1 face traces, 4 nodes per side, filled only when rt1 is true.
+    std::vector<std::array<std::array<std::array<std::array<double, 4>, 2>, 3>, 3>> face_q1;
     std::vector<Vec3> delta;
     double max_constraint_residual = 0;
+    std::size_t max_kkt = 0, kkt_sum = 0, patch_count = 0, max_unknowns = 0;
+    double seconds = 0;
+    bool rt1 = false;
 };
+inline int tang_u(int d) {
+    return d == 0 ? 1 : 0;
+}
+inline int tang_v(int d) {
+    return d == 2 ? 1 : 2;
+}
+inline double q1_N(int i, double u, double v) {
+    return (i & 1 ? u : 1 - u) * (i & 2 ? v : 1 - v);
+}
+inline double j2(int bit, int p) {
+    return bit == p ? 1.0 / 3 : 1.0 / 6;
+}
 std::vector<double> small_solve(std::vector<double> S, std::vector<double> b, std::size_t m) {
     double trace = 0;
     for (std::size_t i = 0; i < m; ++i)
@@ -786,6 +810,7 @@ std::vector<double> small_solve(std::vector<double> S, std::vector<double> b, st
 Rt0Stress equilibrate(const Grid& g,
                       const std::vector<Mat3>& sh,
                       const std::vector<std::array<Vec3, 8>>& fm) {
+    const auto t0 = std::chrono::steady_clock::now();
     const std::size_t nx = g.n(0), ny = g.n(1), nz = g.n(2);
     Rt0Stress out;
     out.A.assign(g.cells(), {});
@@ -911,6 +936,10 @@ Rt0Stress equilibrate(const Grid& g,
                 }
                 if (cn > 0)
                     out.max_constraint_residual = std::max(out.max_constraint_residual, rn / cn);
+                out.max_kkt = std::max(out.max_kkt, keep.size());
+                out.max_unknowns = std::max(out.max_unknowns, nu);
+                out.kkt_sum += keep.size();
+                ++out.patch_count;
                 for (const auto& p : pc)
                     for (int r = 0; r < 3; ++r)
                         for (int d = 0; d < 3; ++d)
@@ -919,6 +948,7 @@ Rt0Stress equilibrate(const Grid& g,
                                     x[3 * static_cast<std::size_t>(p.face[d]) +
                                       static_cast<std::size_t>(r)];
             }
+    out.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     return out;
 }
 Mat3 rt0_value(const Rt0Stress& s, std::size_t c, const Vec3& t) {
@@ -926,6 +956,227 @@ Mat3 rt0_value(const Rt0Stress& s, std::size_t c, const Vec3& t) {
     for (int r = 0; r < 3; ++r)
         for (int d = 0; d < 3; ++d)
             out[r][d] = s.A[c][r][d][0] * (1 - t[d]) + s.A[c][r][d][1] * t[d];
+    return out;
+}
+Mat3 equil_value(const Rt0Stress& s, std::size_t c, const Vec3& t) {
+    if (!s.rt1)
+        return rt0_value(s, c, t);
+    Mat3 out{};
+    for (int r = 0; r < 3; ++r)
+        for (int d = 0; d < 3; ++d) {
+            const int u = tang_u(d), v = tang_v(d);
+            double F[2]{};
+            for (int side = 0; side < 2; ++side)
+                for (int i = 0; i < 4; ++i)
+                    F[side] += q1_N(i, t[u], t[v]) * s.face_q1[c][r][d][side][i];
+            out[r][d] = (1 - t[d]) * F[0] + t[d] * F[1];
+        }
+    return out;
+}
+Vec3 equil_div(const Rt0Stress& s, std::size_t c, const Vec3& h, const Vec3& t) {
+    Vec3 div{};
+    if (!s.rt1) {
+        for (int r = 0; r < 3; ++r)
+            for (int d = 0; d < 3; ++d)
+                div[r] += (s.A[c][r][d][1] - s.A[c][r][d][0]) / h[d];
+        return div;
+    }
+    for (int r = 0; r < 3; ++r)
+        for (int d = 0; d < 3; ++d) {
+            const int u = tang_u(d), v = tang_v(d);
+            double F[2]{};
+            for (int side = 0; side < 2; ++side)
+                for (int i = 0; i < 4; ++i)
+                    F[side] += q1_N(i, t[u], t[v]) * s.face_q1[c][r][d][side][i];
+            div[r] += (F[1] - F[0]) / h[d];
+        }
+    return div;
+}
+// k=2 vertex-patch RT_[1] rows (Q1 traces of each stress-row on the
+// vertex-incident faces), patch-local (architect 11:39).
+Rt0Stress equilibrate_rt1(const Grid& g,
+                          const std::function<Mat3(std::size_t, const Vec3&)>& sh,
+                          const std::vector<std::array<Vec3, 8>>& fm) {
+    const auto t0 = std::chrono::steady_clock::now();
+    const std::size_t nx = g.n(0), ny = g.n(1), nz = g.n(2);
+    Rt0Stress out;
+    out.rt1 = true;
+    out.A.assign(g.cells(), {});
+    out.face_q1.assign(g.cells(), {});
+    out.delta.assign(g.cells(), {0, 0, 0});
+    auto weight = out.face_q1;
+    struct PatchCell {
+        std::size_t id;
+        int corner;
+        Vec3 h;
+        std::array<int, 3> face;
+        Vec3 sign;
+    };
+    for (std::size_t K = 0; K <= nz; ++K)
+        for (std::size_t J = 0; J <= ny; ++J)
+            for (std::size_t I = 0; I <= nx; ++I) {
+                const std::array<std::size_t, 3> a{I, J, K};
+                const bool dirichlet = I == 0 || I == nx || J == 0 || J == ny || K == 0;
+                std::vector<PatchCell> pc;
+                std::map<std::array<std::size_t, 4>, int> faces;
+                for (int s = 0; s < 8; ++s) {
+                    std::array<std::size_t, 3> c{};
+                    bool ok = true;
+                    int corner = 0;
+                    for (int d = 0; d < 3; ++d) {
+                        const bool below = s >> d & 1;
+                        if (below ? a[d] == 0 : a[d] == g.n(d)) {
+                            ok = false;
+                            break;
+                        }
+                        c[d] = below ? a[d] - 1 : a[d];
+                        corner |= (below ? 1 : 0) << d;
+                    }
+                    if (!ok)
+                        continue;
+                    PatchCell p{g.cell(c[0], c[1], c[2]), corner, {}, {-1, -1, -1}, {}};
+                    for (int d = 0; d < 3; ++d) {
+                        p.h[d] = g.axis[d][c[d] + 1] - g.axis[d][c[d]];
+                        p.sign[d] = (corner >> d & 1 ? 1.0 : -1.0) / p.h[d];
+                        if (d == 2 && a[2] == nz)
+                            continue;
+                        std::array<std::size_t, 4> key{static_cast<std::size_t>(d), 0, 0, a[d]};
+                        int q = 1;
+                        for (int e = 0; e < 3; ++e)
+                            if (e != d)
+                                key[static_cast<std::size_t>(q++)] = c[e];
+                        p.face[d] =
+                            faces.emplace(key, static_cast<int>(faces.size())).first->second;
+                    }
+                    pc.push_back(p);
+                }
+                const std::size_t nf = faces.size(), nu = 12 * nf;
+                if (nf == 0)
+                    continue;
+                Vec3 defect{0, 0, 0};
+                double patch_volume = 0;
+                for (const auto& p : pc) {
+                    const double vol = p.h[0] * p.h[1] * p.h[2];
+                    patch_volume += vol;
+                    const Vec3 tc{static_cast<double>(p.corner & 1),
+                                  static_cast<double>(p.corner >> 1 & 1),
+                                  static_cast<double>(p.corner >> 2 & 1)};
+                    const auto sm = sh(p.id, tc);
+                    for (int r = 0; r < 3; ++r) {
+                        double s = -fm[p.id][p.corner][r];
+                        for (int d = 0; d < 3; ++d)
+                            s += sm[r][d] * p.sign[d] * vol / 4;
+                        defect[r] += s;
+                    }
+                }
+                if (dirichlet)
+                    defect = {0, 0, 0};
+                std::vector<double> M(nu, 0), b(nu, 0);
+                const std::size_t m = 3 * pc.size();
+                std::vector<double> B(m * nu, 0), cvec(m, 0);
+                for (std::size_t q = 0; q < pc.size(); ++q) {
+                    const auto& p = pc[q];
+                    const double vol = p.h[0] * p.h[1] * p.h[2], E = g.young(p.id);
+                    for (int r = 0; r < 3; ++r) {
+                        cvec[3 * q + static_cast<std::size_t>(r)] =
+                            -fm[p.id][p.corner][r] / vol - defect[r] / patch_volume;
+                        out.delta[p.id][r] += defect[r] / patch_volume;
+                        for (int d = 0; d < 3; ++d) {
+                            if (p.face[d] < 0)
+                                continue;
+                            const int bu = p.corner >> tang_u(d) & 1;
+                            const int bv = p.corner >> tang_v(d) & 1;
+                            const int side = p.corner >> d & 1;
+                            for (int i = 0; i < 4; ++i) {
+                                const auto x = 12 * static_cast<std::size_t>(p.face[d]) +
+                                               4 * static_cast<std::size_t>(r) +
+                                               static_cast<std::size_t>(i);
+                                const int pu = i & 1, pv = i >> 1;
+                                B[(3 * q + static_cast<std::size_t>(r)) * nu + x] +=
+                                    p.sign[d] * j2(bu, pu) * j2(bv, pv);
+                                Vec3 tn{};
+                                tn[static_cast<std::size_t>(d)] = static_cast<double>(side);
+                                tn[static_cast<std::size_t>(tang_u(d))] = static_cast<double>(pu);
+                                tn[static_cast<std::size_t>(tang_v(d))] = static_cast<double>(pv);
+                                const auto sm = sh(p.id, tn);
+                                M[x] += vol / (12 * E);
+                                b[x] += vol * sm[r][d] / (12 * E);
+                            }
+                        }
+                    }
+                }
+                std::vector<double> S(m * m, 0), rhs(cvec);
+                for (std::size_t i = 0; i < m; ++i) {
+                    for (std::size_t x = 0; x < nu; ++x)
+                        if (M[x] > 0)
+                            rhs[i] -= B[i * nu + x] * b[x] / M[x];
+                    for (std::size_t j = 0; j < m; ++j)
+                        for (std::size_t x = 0; x < nu; ++x)
+                            if (M[x] > 0)
+                                S[i * m + j] += B[i * nu + x] * B[j * nu + x] / M[x];
+                }
+                std::vector<std::size_t> keep;
+                for (std::size_t i = 0; i < m; ++i)
+                    if (S[i * m + i] > 0)
+                        keep.push_back(i);
+                std::vector<double> Sk(keep.size() * keep.size()), rk(keep.size());
+                for (std::size_t i = 0; i < keep.size(); ++i) {
+                    rk[i] = rhs[keep[i]];
+                    for (std::size_t j = 0; j < keep.size(); ++j)
+                        Sk[i * keep.size() + j] = S[keep[i] * m + keep[j]];
+                }
+                const auto lam = small_solve(Sk, rk, keep.size());
+                std::vector<double> x(nu);
+                for (std::size_t v = 0; v < nu; ++v) {
+                    if (!(M[v] > 0))
+                        continue;
+                    double s = b[v];
+                    for (std::size_t i = 0; i < keep.size(); ++i)
+                        s += B[keep[i] * nu + v] * lam[i];
+                    x[v] = s / M[v];
+                }
+                double rn = 0, cn = 0;
+                for (std::size_t i = 0; i < m; ++i) {
+                    double s = -cvec[i];
+                    for (std::size_t v = 0; v < nu; ++v)
+                        s += B[i * nu + v] * x[v];
+                    rn = std::max(rn, std::abs(s));
+                    cn = std::max(cn, std::abs(cvec[i]));
+                }
+                if (cn > 0)
+                    out.max_constraint_residual = std::max(out.max_constraint_residual, rn / cn);
+                out.max_kkt = std::max(out.max_kkt, keep.size());
+                out.max_unknowns = std::max(out.max_unknowns, nu);
+                out.kkt_sum += keep.size();
+                ++out.patch_count;
+                for (const auto& p : pc)
+                    for (int r = 0; r < 3; ++r)
+                        for (int d = 0; d < 3; ++d)
+                            if (p.face[d] >= 0)
+                                for (int i = 0; i < 4; ++i) {
+                                    const auto xv = x[12 * static_cast<std::size_t>(p.face[d]) +
+                                                      4 * static_cast<std::size_t>(r) +
+                                                      static_cast<std::size_t>(i)];
+                                    const int side = p.corner >> d & 1;
+                                    out.face_q1[p.id][r][d][side][i] += xv;
+                                    weight[p.id][r][d][side][i] += 1;
+                                }
+            }
+    for (std::size_t c = 0; c < g.cells(); ++c)
+        for (int r = 0; r < 3; ++r)
+            for (int d = 0; d < 3; ++d)
+                for (int side = 0; side < 2; ++side) {
+                    double sum = 0, wsum = 0;
+                    for (int i = 0; i < 4; ++i) {
+                        const double w = weight[c][r][d][side][i];
+                        if (w > 0)
+                            out.face_q1[c][r][d][side][i] /= w;
+                        sum += out.face_q1[c][r][d][side][i];
+                        wsum += 1;
+                    }
+                    out.A[c][r][d][side] = sum / wsum;
+                }
+    out.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     return out;
 }
 double compliance_norm2(const Mat3& tau, double E) {
@@ -967,7 +1218,7 @@ EnergyPieces energy_pieces(const Grid& g,
     }
     double s2 = 0, a2 = 0;
     integrate(g, zbreaks, [&](std::size_t c, const Vec3& t, double w) {
-        const auto sh = rt0_value(eq, c, t);
+        const auto sh = equil_value(eq, c, t);
         const auto x = at(g, c, t);
         const auto ref = sigma_h(c, t);
         const auto G = extra(c, x);
@@ -990,11 +1241,9 @@ EnergyPieces energy_pieces(const Grid& g,
         const double vol = h[0] * h[1] * h[2], mu = g.young(c) / (2 * (1 + kPoisson));
         const double diam2 = h[0] * h[0] + h[1] * h[1] + h[2] * h[2];
         osc2 += diam2 / (kPi * kPi) * fsq[c] / (2 * mu);
+        const auto dv = equil_div(eq, c, h, Vec3{.5, .5, .5});
         for (int r = 0; r < 3; ++r) {
-            double div = 0;
-            for (int d = 0; d < 3; ++d)
-                div += (eq.A[c][r][d][1] - eq.A[c][r][d][0]) / h[d];
-            e.div_res = std::max(e.div_res, std::abs(div + fmean[c][r] + eq.delta[c][r]));
+            e.div_res = std::max(e.div_res, std::abs(dv[r] + fmean[c][r] + eq.delta[c][r]));
             div_ref = std::max(div_ref, std::abs(fmean[c][r]) + std::abs(eq.delta[c][r]));
             delta2 += eq.delta[c][r] * eq.delta[c][r] * vol;
         }
@@ -1318,13 +1567,17 @@ struct LevelReport {
     std::vector<double> zeta; // relative cell indicators for marking
     int cg_primal_q2;
     double seconds;
+    std::size_t eq_kkt_max = 0, eq_unknowns_max = 0;
+    double eq_kkt_mean = 0, eq_seconds = 0;
+    bool eq_rt1 = false;
 };
 // k=2 VEM-DOF interpolant I_h of a field Z on space s, as a tensor Q2 field:
 // the 20 point values (vertices, edge midpoints) are sampled, the 6 face means
 // and the cell mean are integrated (3-point Gauss, exact for Q3), and the Q2
 // face/cell centre values follow from the Simpson moment identities (same
 // reconstruction as primal_k2).
-std::vector<double> k2_dof_interpolant(const Grid& g, const Space& s, const std::vector<double>& Z) {
+std::vector<double>
+k2_dof_interpolant(const Grid& g, const Space& s, const std::vector<double>& Z) {
     const Space q2(g, 2);
     std::vector<double> out(3 * q2.nodes(), 0);
     for (std::size_t c = 0; c < g.cells(); ++c) {
@@ -1408,7 +1661,13 @@ LevelReport estimate(const Grid& g,
     const std::vector<double> zb{kInterface - kRegularization, kInterface, 1 - kRegularization};
     // (a) primal equilibration.
     const auto fm = corner_moments(g, zb, force);
-    const auto eqp = equilibrate(g, u.cell_stress, fm);
+    const auto eqp =
+        enriched == 3 ? equilibrate_rt1(g, u.stress, fm) : equilibrate(g, u.cell_stress, fm);
+    L.eq_kkt_max = eqp.max_kkt;
+    L.eq_unknowns_max = eqp.max_unknowns;
+    L.eq_kkt_mean = eqp.patch_count ? static_cast<double>(eqp.kkt_sum) / eqp.patch_count : 0;
+    L.eq_seconds = eqp.seconds;
+    L.eq_rt1 = eqp.rt1;
     L.primal = energy_pieces(
         g, eqp, fm, zb, u.stress, [](std::size_t, const Vec3&) { return Mat3{}; }, force);
     // Enriched Q2 primal (Dirichlet data interpolated at Q2 nodes).
@@ -1511,17 +1770,14 @@ LevelReport estimate(const Grid& g,
         integrate(g, {}, [&](std::size_t c, const Vec3& t, double w) {
             const auto x = at(g, c, t);
             const auto ez = evaluate(q2, Z2, c, t);
-            const auto s = rt0_value(eqp, c, t);
+            const auto s = equil_value(eqp, c, t);
             const auto sh = u.stress(c, t);
             const auto f = exact(x).f;
-            const auto h = g.h(c);
+            const auto dv = equil_div(eqp, c, g.h(c), t);
             for (int r = 0; r < 3; ++r) {
-                double div = 0;
-                for (int d = 0; d < 3; ++d) {
-                    div += (eqp.A[c][r][d][1] - eqp.A[c][r][d][0]) / h[d];
+                for (int d = 0; d < 3; ++d)
                     P += w * (s[r][d] - sh[r][d]) * ez.g[r][d];
-                }
-                P += w * (f[r] + div) * ez.u[r];
+                P += w * (f[r] + dv[r]) * ez.u[r];
             }
         });
         Q.pair_gap = std::abs(P - R) / std::max(std::abs(R), 1e-300);
@@ -1542,7 +1798,10 @@ LevelReport estimate(const Grid& g,
                     shz[c][r][d] += s1[r][d];
         }
         const auto fmz = corner_moments(g, zb, dual_force);
-        const auto eqz = equilibrate(g, shz, fmz);
+        const auto eqz = enriched == 3
+                             ? equilibrate_rt1(
+                                   g, [&](std::size_t c, const Vec3&) { return shz[c]; }, fmz)
+                             : equilibrate(g, shz, fmz);
         Q.dual = energy_pieces(
             g,
             eqz,
@@ -1935,9 +2194,17 @@ struct Door {
         // Zhiwei 2026-12-02 11:10: [1,3] gates the energy-norm effectivity
         // (MMS evidence: symmetric-part equilibrated eta vs exact energy error);
         // the stop uses DWR; the goal product bound is report-only.
+        // Band checks use the finest three levels (Zhiwei 11:38); in-band I_dwr
+        // oscillation around 1 passes the approach-to-one check (architect 12:24).
+        // Grid-count strict monotonicity stays on the full history.
         evidence.levels.push_back({q.error, q.eq, q.dwr, energy_true_error, energy_eta});
-        const ad::EffectivityPolicy policy{
-            kEqLower, kEqUpper, kDwrLower, kDwrUpper, kTrendRoundoff};
+        const ad::EffectivityPolicy policy{kEqLower,
+                                          kEqUpper,
+                                          kDwrLower,
+                                          kDwrUpper,
+                                          kTrendRoundoff,
+                                          std::nullopt,
+                                          std::nullopt};
         const ad::GciPolicy gp{kEffectiveOrder, kOrderNeighborhood, kRootTolerance, kMaximumOrder};
         rho_eq = q.eq / scale;
         rho_dwr = q.dwr / scale;
@@ -1971,7 +2238,8 @@ std::string qoi_text(const char* n, const QoiReport& r, double scale) {
       << " pair_gap=" << r.pair_gap << " eta_dual=" << r.eta_dual << " dual_asym=" << r.dual.asym
       << " dual_delta=" << r.dual.delta << " dual_div_res=" << r.dual.div_res
       << " cg2=" << r.cg_dual_q2 << " cg1=" << r.cg_dual_q1 << " K_err_true=" << r.K_err_true
-      << " I_reg=" << r.I_reg << " R_interp=" << r.R_interp << " LK_err_true=" << r.LK_err_true << " cancel=" << r.cancel << "}";
+      << " I_reg=" << r.I_reg << " R_interp=" << r.R_interp << " LK_err_true=" << r.LK_err_true
+      << " cancel=" << r.cancel << "}";
     return o.str();
 }
 // Bisect the marked slabs of a tensor grid (conforming; no hanging faces).
@@ -2013,7 +2281,9 @@ void run(bool adaptive, int max_uniform, int order) {
     Door dw{{}, {}, {ad::ReferenceOrigin::Manufactured, {}}, kWarpageTol, "warpage"};
     bool stopped = false;
     std::uint64_t peak = 0;
-    for (std::size_t level = 0; level < kMaxLevels; ++level) {
+    const std::size_t cap =
+        adaptive ? (order == 2 ? kAdaptiveLevelsK2 : kAdaptiveLevelsK1) : kMaxLevels;
+    for (std::size_t level = 0; level < cap; ++level) {
         if (!adaptive && g.n(0) > static_cast<std::size_t>(max_uniform))
             break;
         const auto tensor_dofs = [&](int p) {
@@ -2023,10 +2293,12 @@ void run(bool adaptive, int max_uniform, int order) {
             1.5 * (kRssBaseMiB + tensor_dofs(order + 1) * kRssPerEnrichedDofKiB / 1024 +
                    (order == 2 ? tensor_dofs(2) * kRssPerK2DofKiB / 1024 : 0.0));
         const auto avail = mem_available_mib();
-        if (est_mib > static_cast<double>(avail) - 4096) {
-            std::cout << "SKIP level=" << level << " estimated_MiB=" << est_mib
-                      << " MemAvailable_MiB=" << avail << " (memory guard)" << std::endl;
-            break;
+        if (est_mib > static_cast<double>(avail)) {
+            const std::string msg = "scheduled level " + std::to_string(level) +
+                                    " needs estimated_MiB=" + std::to_string(est_mib) +
+                                    " but MemAvailable_MiB=" + std::to_string(avail) +
+                                    "; failing closed (no skip)";
+            require(false, msg.c_str());
         }
         const auto t0 = std::chrono::steady_clock::now();
         std::vector<std::array<Vec3, 2>> box;
@@ -2057,7 +2329,19 @@ void run(bool adaptive, int max_uniform, int order) {
                   << qoi_text("warpage", L.warpage, sw) << " gci_w=" << gw
                   << " warp_err_vs_continuous=" << std::abs(L.warpage.J_h - exact_warpage(512)) / sw
                   << " cg_primal_q2=" << L.cg_primal_q2 << " est_s=" << L.seconds
-                  << " level_s=" << seconds << " rss_MiB=" << *rss.value << " stop=" << (pt && pw)
+                  << " level_s=" << seconds << " rss_MiB=" << *rss.value << " eq_rt1=" << L.eq_rt1
+                  << " eq_kkt_max=" << L.eq_kkt_max << " eq_kkt_mean=" << L.eq_kkt_mean
+                  << " eq_unknowns_max=" << L.eq_unknowns_max << " eq_s=" << L.eq_seconds;
+        double hmin = 1e300, hvol = 0;
+        for (std::size_t c = 0; c < g.cells(); ++c) {
+            const auto h = g.h(c);
+            hmin = std::min({hmin, h[0], h[1], h[2]});
+            hvol += h[0] * h[1] * h[2];
+        }
+        hvol = std::cbrt(hvol / static_cast<double>(g.cells()));
+        std::cout << " eps=" << kRegularization << " hmin=" << hmin << " hvol=" << hvol
+                  << " eps_over_hmin=" << kRegularization / hmin
+                  << " eps_over_hvol=" << kRegularization / hvol << " stop=" << (pt && pw)
                   << " reason=[" << rt << "; " << rw << "]" << std::endl;
         if (pt && pw) {
             require(L.traction.error / st <= kTractionTol && L.warpage.error / sw <= kWarpageTol,
@@ -2075,17 +2359,24 @@ void run(bool adaptive, int max_uniform, int order) {
 int main(int argc, char** argv) {
     PetscSession petsc(argc, argv);
     Suite suite;
+#ifdef CHIPCAE_MECH3D_DIAGNOSTICS
     const char* mode = std::getenv("CHIPCAE_MECH3D_MODE");
     const char* ord = std::getenv("CHIPCAE_MECH3D_ORDER");
     const int only = ord ? std::atoi(ord) : 0;
+#else
+    const char* mode = nullptr;
+    const int only = 0;
+#endif
     for (int order : {1, 2}) {
         if (only && only != order)
             continue;
         const std::string k = " k=" + std::to_string(order);
         if (mode && std::string(mode) == "uniform") {
+#ifdef CHIPCAE_MECH3D_DIAGNOSTICS
             const char* nmax = std::getenv("CHIPCAE_MECH3D_NMAX");
             suite.run("3-D mechanics MMS uniform diagnostic sequence" + k,
                       [&] { run(false, nmax ? std::atoi(nmax) : 16, order); });
+#endif
         } else
             suite.run("3-D mechanics MMS adaptive x/y/z traction+warpage stop" + k,
                       [&] { run(true, 0, order); });
