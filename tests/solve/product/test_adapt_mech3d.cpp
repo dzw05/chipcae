@@ -992,19 +992,111 @@ Vec3 equil_div(const Rt0Stress& s, std::size_t c, const Vec3& h, const Vec3& t) 
         }
     return div;
 }
-// k=2 vertex-patch RT_[1] rows (Q1 traces of each stress-row on the
-// vertex-incident faces), patch-local, PU (not averaged) write-back
-// (architect 11:39 / 13:03).
+// Zero-mean Q1 modes on a reference face (u, v) in [0, 1]:
+//   0: 2u-1,  1: 2v-1,  2: (2u-1)(2v-1).
+inline double q1_mode_shape(int k, double u, double v) {
+    const double su = 2 * u - 1, sv = 2 * v - 1;
+    return k == 0 ? su : k == 1 ? sv : su * sv;
+}
+
+// Polarization of compliance_norm2 (used in the patch objective).
+double compliance_dot(const Mat3& a, const Mat3& b, double E) {
+    const double lam = E * kPoisson / ((1 + kPoisson) * (1 - 2 * kPoisson));
+    const double mu = E / (2 * (1 + kPoisson));
+    const double alpha = lam / (2 * mu + 3 * lam);
+    const double tra = a[0][0] + a[1][1] + a[2][2];
+    const double trb = b[0][0] + b[1][1] + b[2][2];
+    double dd = 0;
+    for (int r = 0; r < 3; ++r)
+        for (int d = 0; d < 3; ++d)
+            dd += a[r][d] * b[r][d];
+    return (dd - alpha * tra * trb) / (2 * mu);
+}
+
+// RREF nullspace of C (nc x nu, row-major). Columns of Z (nu x nker) span ker(C).
+std::vector<double>
+constraint_nullspace(std::vector<double> C, std::size_t nc, std::size_t nu, std::size_t& nker) {
+    nker = 0;
+    if (nu == 0)
+        return {};
+    if (nc == 0) {
+        nker = nu;
+        std::vector<double> Z(nu * nu, 0);
+        for (std::size_t i = 0; i < nu; ++i)
+            Z[i * nu + i] = 1;
+        return Z;
+    }
+    std::vector<int> where(nu, -1);
+    std::size_t r = 0;
+    constexpr double kPivot = 1e-12;
+    for (std::size_t c = 0; c < nu && r < nc; ++c) {
+        std::size_t piv = r;
+        double best = std::abs(C[r * nu + c]);
+        for (std::size_t i = r + 1; i < nc; ++i)
+            if (std::abs(C[i * nu + c]) > best) {
+                best = std::abs(C[i * nu + c]);
+                piv = i;
+            }
+        if (best < kPivot)
+            continue;
+        if (piv != r)
+            for (std::size_t j = 0; j < nu; ++j)
+                std::swap(C[r * nu + j], C[piv * nu + j]);
+        const double diag = C[r * nu + c];
+        for (std::size_t j = 0; j < nu; ++j)
+            C[r * nu + j] /= diag;
+        for (std::size_t i = 0; i < nc; ++i) {
+            if (i == r)
+                continue;
+            const double f = C[i * nu + c];
+            if (f == 0)
+                continue;
+            for (std::size_t j = 0; j < nu; ++j)
+                C[i * nu + j] -= f * C[r * nu + j];
+        }
+        where[c] = static_cast<int>(r);
+        ++r;
+    }
+    nker = nu - r;
+    std::vector<double> Z(nu * nker, 0);
+    std::size_t k = 0;
+    for (std::size_t c = 0; c < nu; ++c) {
+        if (where[c] >= 0)
+            continue;
+        Z[c * nker + k] = 1;
+        for (std::size_t p = 0; p < nu; ++p)
+            if (where[p] >= 0)
+                Z[p * nker + k] = -C[static_cast<std::size_t>(where[p]) * nu + c];
+        ++k;
+    }
+    return Z;
+}
+
+// k=2: keep the conservative RT0 lift as the H(div) constraint (div_res must
+// stay ~1e-13) and add an RT_[1] correction only in the divergence-free
+// subspace (Zhiwei 2026-12-02 13:22). Each vertex patch solves for zero-mean
+// Q1 increments on the vertex-incident faces subject to the six polynomial
+// identities that keep div(F1-F0) identically equal to the already-satisfied
+// RT0 divergence, then adds the increment (linear, so conservation is
+// inherited). Opposite / patch-boundary faces are left at their RT0 traces.
 Rt0Stress equilibrate_rt1(const Grid& g,
                           const std::function<Mat3(std::size_t, const Vec3&)>& sh,
                           const std::vector<std::array<Vec3, 8>>& fm) {
-    const auto t0 = std::chrono::steady_clock::now();
-    const std::size_t nx = g.n(0), ny = g.n(1), nz = g.n(2);
-    Rt0Stress out;
+    std::vector<Mat3> mean(g.cells());
+    for (std::size_t c = 0; c < g.cells(); ++c)
+        mean[c] = sh(c, {0.5, 0.5, 0.5});
+    auto out = equilibrate(g, mean, fm);
     out.rt1 = true;
-    out.A.assign(g.cells(), {});
     out.face_q1.assign(g.cells(), {});
-    out.delta.assign(g.cells(), {0, 0, 0});
+    for (std::size_t c = 0; c < g.cells(); ++c)
+        for (int r = 0; r < 3; ++r)
+            for (int d = 0; d < 3; ++d)
+                for (int side = 0; side < 2; ++side)
+                    for (int i = 0; i < 4; ++i)
+                        out.face_q1[c][r][d][side][i] = out.A[c][r][d][side];
+
+    const auto t1 = std::chrono::steady_clock::now();
+    const std::size_t nx = g.n(0), ny = g.n(1), nz = g.n(2);
     struct PatchCell {
         std::size_t id;
         int corner;
@@ -1012,11 +1104,11 @@ Rt0Stress equilibrate_rt1(const Grid& g,
         std::array<int, 3> face;
         Vec3 sign;
     };
+    constexpr double g2[2] = {0.5 - 0.5 / 1.7320508075688772, 0.5 + 0.5 / 1.7320508075688772};
     for (std::size_t K = 0; K <= nz; ++K)
         for (std::size_t J = 0; J <= ny; ++J)
             for (std::size_t I = 0; I <= nx; ++I) {
                 const std::array<std::size_t, 3> a{I, J, K};
-                const bool dirichlet = I == 0 || I == nx || J == 0 || J == ny || K == 0;
                 std::vector<PatchCell> pc;
                 std::map<std::array<std::size_t, 4>, int> faces;
                 for (int s = 0; s < 8; ++s) {
@@ -1039,7 +1131,7 @@ Rt0Stress equilibrate_rt1(const Grid& g,
                         p.h[d] = g.axis[d][c[d] + 1] - g.axis[d][c[d]];
                         p.sign[d] = (corner >> d & 1 ? 1.0 : -1.0) / p.h[d];
                         if (d == 2 && a[2] == nz)
-                            continue;
+                            continue; // traction-free top stays at the RT0 trace
                         std::array<std::size_t, 4> key{static_cast<std::size_t>(d), 0, 0, a[d]};
                         int q = 1;
                         for (int e = 0; e < 3; ++e)
@@ -1050,135 +1142,158 @@ Rt0Stress equilibrate_rt1(const Grid& g,
                     }
                     pc.push_back(p);
                 }
-                const std::size_t nf = faces.size(), nu = 12 * nf;
-                if (nf == 0)
+                const std::size_t nf = faces.size();
+                if (nf == 0 || pc.empty())
                     continue;
-                Vec3 defect{0, 0, 0};
-                double patch_volume = 0;
-                for (const auto& p : pc) {
-                    const double vol = p.h[0] * p.h[1] * p.h[2];
-                    patch_volume += vol;
-                    const Vec3 tc{static_cast<double>(p.corner & 1),
-                                  static_cast<double>(p.corner >> 1 & 1),
-                                  static_cast<double>(p.corner >> 2 & 1)};
-                    const auto sm = sh(p.id, tc);
-                    for (int r = 0; r < 3; ++r) {
-                        double s = -fm[p.id][p.corner][r];
-                        for (int d = 0; d < 3; ++d)
-                            s += sm[r][d] * p.sign[d] * vol / 4;
-                        defect[r] += s;
-                    }
-                }
-                if (dirichlet)
-                    defect = {0, 0, 0};
-                std::vector<double> M(nu, 0), b(nu, 0);
-                const std::size_t m = 3 * pc.size();
-                std::vector<double> B(m * nu, 0), cvec(m, 0);
+                const std::size_t nu = 9 * nf; // 3 rows x 3 modes x faces
+                const std::size_t nc = 6 * 3 * pc.size();
+                std::vector<double> C(nc * nu, 0);
+                auto uidx = [&](int face, int r, int mode) {
+                    return 9 * static_cast<std::size_t>(face) + 3 * static_cast<std::size_t>(r) +
+                           static_cast<std::size_t>(mode);
+                };
+                // Six polynomial identities on A(y,z)+B(x,z)+C(x,y) = 0 so
+                // that div of the increment vanishes identically (row-wise).
                 for (std::size_t q = 0; q < pc.size(); ++q) {
                     const auto& p = pc[q];
-                    const double vol = p.h[0] * p.h[1] * p.h[2], E = g.young(p.id);
                     for (int r = 0; r < 3; ++r) {
-                        cvec[3 * q + static_cast<std::size_t>(r)] =
-                            -fm[p.id][p.corner][r] / vol - defect[r] / patch_volume;
-                        out.delta[p.id][r] += defect[r] / patch_volume;
-                        for (int d = 0; d < 3; ++d) {
-                            if (p.face[d] < 0)
-                                continue;
-                            const int bu = p.corner >> tang_u(d) & 1;
-                            const int bv = p.corner >> tang_v(d) & 1;
-                            const int side = p.corner >> d & 1;
-                            for (int i = 0; i < 4; ++i) {
-                                const auto x = 12 * static_cast<std::size_t>(p.face[d]) +
-                                               4 * static_cast<std::size_t>(r) +
-                                               static_cast<std::size_t>(i);
-                                const int pu = i & 1, pv = i >> 1;
-                                B[(3 * q + static_cast<std::size_t>(r)) * nu + x] +=
-                                    p.sign[d] * j2(bu, pu) * j2(bv, pv);
-                                Vec3 tn{};
-                                tn[static_cast<std::size_t>(d)] = static_cast<double>(side);
-                                tn[static_cast<std::size_t>(tang_u(d))] = static_cast<double>(pu);
-                                tn[static_cast<std::size_t>(tang_v(d))] = static_cast<double>(pv);
-                                const auto sm = sh(p.id, tn);
-                                // Local interpolant of σ_h on all four Q1 nodes.
-                                M[x] += vol / (12 * E);
-                                b[x] += vol * sm[r][d] / (12 * E);
-                            }
-                        }
+                        const std::size_t base = (3 * q + static_cast<std::size_t>(r)) * 6;
+                        const int fx = p.face[0], fy = p.face[1], fz = p.face[2];
+                        // ȳ: sx α0 + sz γ1
+                        if (fx >= 0)
+                            C[(base + 0) * nu + uidx(fx, r, 0)] += p.sign[0];
+                        if (fz >= 0)
+                            C[(base + 0) * nu + uidx(fz, r, 1)] += p.sign[2];
+                        // z̄: sx α1 + sy β1
+                        if (fx >= 0)
+                            C[(base + 1) * nu + uidx(fx, r, 1)] += p.sign[0];
+                        if (fy >= 0)
+                            C[(base + 1) * nu + uidx(fy, r, 1)] += p.sign[1];
+                        // x̄: sy β0 + sz γ0
+                        if (fy >= 0)
+                            C[(base + 2) * nu + uidx(fy, r, 0)] += p.sign[1];
+                        if (fz >= 0)
+                            C[(base + 2) * nu + uidx(fz, r, 0)] += p.sign[2];
+                        // ȳz̄: sx α2
+                        if (fx >= 0)
+                            C[(base + 3) * nu + uidx(fx, r, 2)] += p.sign[0];
+                        // x̄z̄: sy β2
+                        if (fy >= 0)
+                            C[(base + 4) * nu + uidx(fy, r, 2)] += p.sign[1];
+                        // x̄ȳ: sz γ2
+                        if (fz >= 0)
+                            C[(base + 5) * nu + uidx(fz, r, 2)] += p.sign[2];
                     }
                 }
-                std::vector<double> S(m * m, 0), rhs(cvec);
-                for (std::size_t i = 0; i < m; ++i) {
-                    for (std::size_t x = 0; x < nu; ++x)
-                        if (M[x] > 0)
-                            rhs[i] -= B[i * nu + x] * b[x] / M[x];
-                    for (std::size_t j = 0; j < m; ++j)
-                        for (std::size_t x = 0; x < nu; ++x)
-                            if (M[x] > 0)
-                                S[i * m + j] += B[i * nu + x] * B[j * nu + x] / M[x];
-                }
-                std::vector<std::size_t> keep;
-                for (std::size_t i = 0; i < m; ++i)
-                    if (S[i * m + i] > 0)
-                        keep.push_back(i);
-                std::vector<double> Sk(keep.size() * keep.size()), rk(keep.size());
-                for (std::size_t i = 0; i < keep.size(); ++i) {
-                    rk[i] = rhs[keep[i]];
-                    for (std::size_t j = 0; j < keep.size(); ++j)
-                        Sk[i * keep.size() + j] = S[keep[i] * m + keep[j]];
-                }
-                const auto lam = small_solve(Sk, rk, keep.size());
-                std::vector<double> x(nu);
-                for (std::size_t v = 0; v < nu; ++v) {
-                    if (!(M[v] > 0))
-                        continue;
-                    double s = b[v];
-                    for (std::size_t i = 0; i < keep.size(); ++i)
-                        s += B[keep[i] * nu + v] * lam[i];
-                    x[v] = s / M[v];
-                }
-                double rn = 0, cn = 0;
-                for (std::size_t i = 0; i < m; ++i) {
-                    double s = -cvec[i];
-                    for (std::size_t v = 0; v < nu; ++v)
-                        s += B[i * nu + v] * x[v];
-                    rn = std::max(rn, std::abs(s));
-                    cn = std::max(cn, std::abs(cvec[i]));
-                }
-                if (cn > 0)
-                    out.max_constraint_residual = std::max(out.max_constraint_residual, rn / cn);
-                out.max_kkt = std::max(out.max_kkt, keep.size());
-                out.max_unknowns = std::max(out.max_unknowns, nu);
-                out.kkt_sum += keep.size();
-                ++out.patch_count;
-                for (const auto& p : pc)
-                    for (int r = 0; r < 3; ++r)
-                        for (int d = 0; d < 3; ++d)
-                            if (p.face[d] >= 0)
-                                for (int i = 0; i < 4; ++i) {
-                                    const auto xv = x[12 * static_cast<std::size_t>(p.face[d]) +
-                                                      4 * static_cast<std::size_t>(r) +
-                                                      static_cast<std::size_t>(i)];
+                std::size_t nker = 0;
+                const auto Z = constraint_nullspace(C, nc, nu, nker);
+                if (nker == 0)
+                    continue;
+                std::vector<double> H(nu * nu, 0), gvec(nu, 0);
+                for (const auto& p : pc) {
+                    const double vol = p.h[0] * p.h[1] * p.h[2], E = g.young(p.id);
+                    const double w0 = vol / 8;
+                    for (int ia = 0; ia < 2; ++ia)
+                        for (int ib = 0; ib < 2; ++ib)
+                            for (int ie = 0; ie < 2; ++ie) {
+                                const Vec3 t{g2[ia], g2[ib], g2[ie]};
+                                const auto s0 = equil_value(out, p.id, t);
+                                const auto shv = sh(p.id, t);
+                                Mat3 d0{};
+                                for (int r = 0; r < 3; ++r)
+                                    for (int d = 0; d < 3; ++d)
+                                        d0[r][d] = .5 * (s0[r][d] + s0[d][r]) - shv[r][d];
+                                // Columns: one symmetric increment tensor per unknown.
+                                std::vector<Mat3> col(nu);
+                                for (int d = 0; d < 3; ++d) {
+                                    if (p.face[d] < 0)
+                                        continue;
                                     const int side = p.corner >> d & 1;
-                                    const int bu = p.corner >> tang_u(d) & 1;
-                                    const int bv = p.corner >> tang_v(d) & 1;
-                                    // PU write-back: only this vertex's Q1 node
-                                    // is committed (one writer per node).
-                                    if (i == (bu + 2 * bv))
-                                        out.face_q1[p.id][r][d][side][i] += xv;
+                                    const int u = tang_u(d), v = tang_v(d);
+                                    const double line = side ? t[d] : 1 - t[d];
+                                    for (int mode = 0; mode < 3; ++mode) {
+                                        const double shp = line * q1_mode_shape(mode, t[u], t[v]);
+                                        for (int r = 0; r < 3; ++r) {
+                                            const auto ix = uidx(p.face[d], r, mode);
+                                            col[ix][r][d] += .5 * shp;
+                                            col[ix][d][r] += .5 * shp;
+                                            if (r == d)
+                                                col[ix][r][d] = shp;
+                                        }
+                                    }
                                 }
-            }
-    for (std::size_t c = 0; c < g.cells(); ++c)
-        for (int r = 0; r < 3; ++r)
-            for (int d = 0; d < 3; ++d)
-                for (int side = 0; side < 2; ++side) {
-                    double sum = 0;
-                    for (int i = 0; i < 4; ++i)
-                        sum += out.face_q1[c][r][d][side][i];
-                    out.A[c][r][d][side] = sum / 4;
+                                for (std::size_t i = 0; i < nu; ++i) {
+                                    bool any = false;
+                                    for (int r = 0; r < 3 && !any; ++r)
+                                        for (int d = 0; d < 3; ++d)
+                                            if (col[i][r][d] != 0) {
+                                                any = true;
+                                                break;
+                                            }
+                                    if (!any)
+                                        continue;
+                                    gvec[i] -= w0 * compliance_dot(d0, col[i], E);
+                                    for (std::size_t j = i; j < nu; ++j) {
+                                        bool anyj = false;
+                                        for (int r = 0; r < 3 && !anyj; ++r)
+                                            for (int d = 0; d < 3; ++d)
+                                                if (col[j][r][d] != 0) {
+                                                    anyj = true;
+                                                    break;
+                                                }
+                                        if (!anyj)
+                                            continue;
+                                        const double hij = w0 * compliance_dot(col[i], col[j], E);
+                                        H[i * nu + j] += hij;
+                                        if (j != i)
+                                            H[j * nu + i] += hij;
+                                    }
+                                }
+                            }
                 }
-    out.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+                // Reduce to the divergence-free subspace: y in R^{nker}, x = Z y.
+                std::vector<double> HZ(nu * nker, 0), Hy(nker * nker, 0), gy(nker, 0);
+                for (std::size_t i = 0; i < nu; ++i)
+                    for (std::size_t a = 0; a < nker; ++a) {
+                        gy[a] += Z[i * nker + a] * gvec[i];
+                        for (std::size_t j = 0; j < nu; ++j)
+                            HZ[i * nker + a] += H[i * nu + j] * Z[j * nker + a];
+                    }
+                for (std::size_t a = 0; a < nker; ++a)
+                    for (std::size_t b = 0; b < nker; ++b)
+                        for (std::size_t i = 0; i < nu; ++i)
+                            Hy[a * nker + b] += Z[i * nker + a] * HZ[i * nker + b];
+                const auto y = small_solve(Hy, gy, nker);
+                std::vector<double> x(nu, 0);
+                for (std::size_t i = 0; i < nu; ++i)
+                    for (std::size_t a = 0; a < nker; ++a)
+                        x[i] += Z[i * nker + a] * y[a];
+                for (const auto& p : pc)
+                    for (int d = 0; d < 3; ++d) {
+                        if (p.face[d] < 0)
+                            continue;
+                        const int side = p.corner >> d & 1;
+                        for (int r = 0; r < 3; ++r)
+                            for (int mode = 0; mode < 3; ++mode) {
+                                const double coeff = x[uidx(p.face[d], r, mode)];
+                                if (coeff == 0)
+                                    continue;
+                                for (int i = 0; i < 4; ++i) {
+                                    const double u = i & 1, v = i >> 1 & 1;
+                                    out.face_q1[p.id][r][d][side][i] +=
+                                        coeff * q1_mode_shape(mode, u, v);
+                                }
+                            }
+                    }
+                out.max_kkt = std::max(out.max_kkt, nker);
+                out.max_unknowns = std::max(out.max_unknowns, nu);
+                out.kkt_sum += nker;
+                ++out.patch_count;
+            }
+    out.seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - t1).count();
     return out;
 }
+
 double compliance_norm2(const Mat3& tau, double E) {
     const double lam = E * kPoisson / ((1 + kPoisson) * (1 - 2 * kPoisson));
     const double mu = E / (2 * (1 + kPoisson));
