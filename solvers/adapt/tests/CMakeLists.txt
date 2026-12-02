@@ -321,3 +321,14 @@ foreach(_level RANGE 0 4)
             $<TARGET_FILE:chipcae_diag_cutcell_k2_uniform> ${_level} 0 constant
         DEPENDS chipcae_diag_cutcell_k2_uniform USES_TERMINAL VERBATIM)
 endforeach()
+
+add_executable(chipcae_diag_cutcell_strip_end diag_cutcell_strip_end.cpp)
+target_link_libraries(chipcae_diag_cutcell_strip_end PRIVATE chipcae::adapt)
+chipcae_set_warnings(chipcae_diag_cutcell_strip_end)
+foreach(_nx IN ITEMS 16 32 64)
+    foreach(_end IN ITEMS 0 1)
+        add_custom_target(chipcae_cutcell_r6d_strip_end_nx${_nx}_${_end}
+            COMMAND chipcae_diag_cutcell_strip_end ${_nx} ${_end}
+            DEPENDS chipcae_diag_cutcell_strip_end USES_TERMINAL VERBATIM)
+    endforeach()
+endforeach()
