@@ -29,30 +29,14 @@ bool finite(std::span<const double> x) {
 } // namespace
 Result<std::array<double, kQoiCount>> qoi_scales(const std::array<double, kQoiCount>& q,
                                                  const CharacteristicInput& c) {
-    if (!finite(q) || q[1] < 0.0 || q[2] < 0.0 || !nonnegative(c.absolute_source_power) ||
-        !positive(c.min_conductivity) || !positive(c.in_plane_length) ||
-        !nonnegative(c.expansion_contrast) || !positive(c.min_interface_young) ||
-        !positive(c.interface_area))
-        return fail<std::array<double, kQoiCount>>(
-            "missing/nonphysical characteristic scale input");
-    double thermal = *c.absolute_source_power / (*c.min_conductivity * *c.in_plane_length);
-    if (!(*c.absolute_source_power > 0.0)) {
-        if (!nonnegative(c.max_dirichlet_rise))
-            return fail<std::array<double, kQoiCount>>("zero-source case requires Dirichlet rise");
-        thermal = *c.max_dirichlet_rise;
-    }
+    // Zhiwei 2026-12-02 15:26: every denominator is exactly |Q_fine|.
+    // Retain the legacy argument for source compatibility; it cannot floor |Q|.
+    (void)c;
     std::array<double, kQoiCount> scales;
-    // Temperature may use max(|computed ΔT|, case thermal). Warpage and traction
-    // characteristic lengths must use the case-derived thermal scale only; a
-    // mis-computed ΔT must not inflate or shrink those doors.
-    scales[0] = std::max(std::abs(q[0]), thermal);
-    scales[1] = std::max(q[1], *c.expansion_contrast * thermal * *c.in_plane_length);
-    scales[2] = std::max(q[2],
-                         *c.min_interface_young * *c.expansion_contrast * thermal *
-                             std::sqrt(*c.interface_area));
+    std::transform(q.begin(), q.end(), scales.begin(), [](double v) { return std::abs(v); });
     if (!finite(scales) ||
         std::any_of(scales.begin(), scales.end(), [](double v) { return !(v > 0.0); }))
-        return fail<std::array<double, kQoiCount>>("zero or nonfinite QoI scale");
+        return fail<std::array<double, kQoiCount>>("zero or nonfinite |Q_fine| denominator");
     return {scales, {}};
 }
 Result<GciResult> gci(std::span<const double> q,
@@ -69,6 +53,11 @@ Result<GciResult> gci(std::span<const double> q,
         if (n[i] == 0 || (i > 0 && n[i] <= n[i - 1]))
             return fail<GciResult>("effective h must strictly decrease");
     }
+    // Zhiwei 2026-12-02 15:26: the legacy scale argument is validated for
+    // compatibility, but neither GCI nor Stern may use it as a denominator.
+    const double fine_scale = std::abs(q.back());
+    if (!(fine_scale > 0))
+        return fail<GciResult>("zero or nonfinite |Q_fine| denominator");
     // Zhiwei 2026-12-02 11:10: monotonicity is checked on the finest three
     // levels only (both differences of the observed-order triple).
     const std::size_t first = q.size() > kStopWindowLevels ? q.size() - kStopWindowLevels : 0;
@@ -143,7 +132,7 @@ Result<GciResult> gci(std::span<const double> q,
         if (std::abs(p - *policy.theoretical_order) <= *policy.order_neighborhood)
             fs = kObservedSafetyFactor;
     }
-    const long double denominator = scale * std::expm1(p * log_rf);
+    const long double denominator = fine_scale * std::expm1(p * log_rf);
     const long double value =
         fs * std::abs(static_cast<long double>(q[last - 1]) - q[last]) / denominator;
     if (!(denominator > 0) || !std::isfinite(value))

@@ -7,7 +7,8 @@
 namespace chipcae::adapt {
 inline constexpr std::size_t kQoiCount = 3;
 enum class Qoi : std::size_t { TemperatureRise, WarpagePv, TractionL2 };
-// No default physical scales or tolerances: all must come from case inputs.
+// Legacy case metadata, retained for source compatibility. Zhiwei 2026-12-02
+// 15:26: denominators use exactly |Q_fine|; this metadata never floors |Q|.
 struct CharacteristicInput {
     std::optional<double> absolute_source_power, min_conductivity, in_plane_length;
     std::optional<double> max_dirichlet_rise;
@@ -33,6 +34,8 @@ struct GciResult {
 // p_obs) window returns the Stern et al. (2001) uncertainty U/|Q| instead
 // (Zhiwei 2026-12-02 11:38; architect 13:03, not a new gate).
 inline constexpr std::size_t kStopWindowLevels = 3;
+// The legacy scale argument is not used in the denominator; |values.back()|
+// must be finite and nonzero (Zhiwei 2026-12-02 15:26).
 // Unequal-ratio order solves (hc^p-hm^p)/(hm^p-hf^p)=delta_c/delta_f.
 Result<GciResult> gci(std::span<const double> values,
                       std::span<const std::size_t> counts,

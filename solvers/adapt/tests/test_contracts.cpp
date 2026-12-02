@@ -229,24 +229,27 @@ void stop_contracts() {
     input.history[0].peak_rss_mib = kRssLimitMiB;
     require(check_stop(input).converged, "RSS boundary is inclusive");
 
-    const std::array<double, 3> near_zero{};
+    // Zhiwei 2026-12-02 15:26: characteristics never floor |Q|.
     const CharacteristicInput phys{2.0, 1.0, 1.0, 0.0, 0.1, 3.0, 4.0};
-    auto scales = qoi_scales(near_zero, phys);
-    require(static_cast<bool>(scales), "near zero characteristic scales");
-    close((*scales.value)[0], 2.0, "P/kL");
-    close((*scales.value)[1], 0.2, "alpha dT L");
-    close((*scales.value)[2], 1.2, "E deltaAlpha dT sqrtArea");
-    auto boundary = phys;
-    boundary.absolute_source_power = 0.0;
-    boundary.max_dirichlet_rise = 5.0;
-    close((*qoi_scales(near_zero, boundary).value)[0], 5.0, "Dirichlet zero-source scale");
-    const std::array<double, 3> inflated{200.0, 0.0, 0.0};
-    auto inflated_scales = qoi_scales(inflated, phys);
-    require(static_cast<bool>(inflated_scales), "inflated DeltaT still yields scales");
-    close((*inflated_scales.value)[0], 200.0, "temperature scale may follow computed QoI");
-    close((*inflated_scales.value)[1], 0.2, "warpage scale uses case thermal, not computed DeltaT");
-    close(
-        (*inflated_scales.value)[2], 1.2, "traction scale uses case thermal, not computed DeltaT");
+    const std::array<double, 3> tiny{1e-12, 2e-12, 3e-12};
+    const auto scales = qoi_scales(tiny, phys);
+    require(bool(scales), "nonzero tiny QoIs have valid denominators");
+    for (std::size_t i = 0; i < 3; ++i)
+        require(std::abs((*scales.value)[i] / tiny[i] - 1) < 1e-12,
+                "denominator is exactly |Q| even with large characteristics");
+    auto small = passing_input();
+    for (auto& level : small.history)
+        level.qoi[0] *= 1e-12;
+    small.dwr_eta[0] = 1e-15;
+    report = check_stop(small);
+    require(report.converged, "relative tiny-Q sequence converges");
+    close(report.doors[0].dwr_rho, 0.001 / (1 + 1.0 / 512), "rho uses eta/|Q|");
+    small.history.back().qoi[0] = 0;
+    require(!check_stop(small).converged, "zero fine QoI fails closed");
+    require(!qoi_scales({0, 1, 1}, phys), "zero |Q| denominator fails closed");
+    require(!qoi_scales({1, std::numeric_limits<double>::infinity(), 1}, phys),
+            "nonfinite |Q| denominator fails closed");
+    require(bool(qoi_scales(tiny, {})), "legacy characteristics are unnecessary");
 
     // Unequal effective ratios: h={1/2,1/3,1/5}, Q=1+h^2/8.
     const std::array<std::size_t, 3> n{8, 27, 125};
@@ -254,7 +257,8 @@ void stop_contracts() {
     const auto unequal = gci(q, n, 1.0, gci_policy());
     require(static_cast<bool>(unequal), "unequal-ratio generalized Richardson root");
     close(unequal.value->observed_order, 2.0, "unequal-ratio observed order");
-    close(unequal.value->value, 1.25 / 200.0, "analytic fine GCI");
+    close(
+        unequal.value->value, 1.25 / 201.0, "analytic fine GCI uses |Q_fine| despite legacy scale");
     const std::array<double, 3> first_order{1.0 + 0.5 / 8.0, 1.0 + 0.25 / 8.0, 1.0 + 0.125 / 8.0};
     const std::array<std::size_t, 3> equal_n{8, 64, 512};
     close(gci(first_order, equal_n, 1.0, gci_policy()).value->safety_factor,
