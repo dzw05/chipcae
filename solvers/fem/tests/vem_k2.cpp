@@ -1158,6 +1158,18 @@ void kirsch_reference_check() {
                         "Kirsch displacement/stress closed forms disagree");
             }
         }
+        // div sigma = 0 (no body force): central differences of the stress.
+        for (std::size_t i = 0; i < 3; ++i) {
+            double divergence = 0;
+            for (std::size_t j = 0; j < 2; ++j) {
+                K2Point plus_p = p, minus_p = p;
+                plus_p[j] += d;
+                minus_p[j] -= d;
+                divergence += (kirsch_sigma(plus_p)[i][j] - kirsch_sigma(minus_p)[i][j]) / (2 * d);
+            }
+            require(std::abs(divergence) <= kKirschReferenceTolerance * kKirschSigma,
+                    "Kirsch stress closed form is not divergence-free");
+        }
     }
     for (int k = 0; k <= 8; ++k) {
         const double t = k * std::acos(-1.0) / 16;
