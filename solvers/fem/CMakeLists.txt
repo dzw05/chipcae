@@ -13,7 +13,7 @@ if(CHIPCAE_BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/schema/include)
     target_link_libraries(chipcae_test_vem_k2 PRIVATE chipcae::fem)
     chipcae_set_warnings(chipcae_test_vem_k2)
-    foreach(_mode patch trace traction hole_rate hole_solve solve errors)
+    foreach(_mode patch trace traction hole_rate hole_solve kirsch solve errors)
         add_test(NAME solve_vem_k2_${_mode} COMMAND chipcae_test_vem_k2 ${_mode})
         set_tests_properties(solve_vem_k2_${_mode} PROPERTIES
             TIMEOUT 120 LABELS "vem;k2;numerical;tierA")

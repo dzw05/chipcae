@@ -1092,6 +1092,392 @@ void hole_solve() {
             "solved fine hole-edge absolute error gate");
 }
 
+// Plane-strain Kirsch quarter plate at k=2 with a TRACTION-FREE hole edge; a
+// real Galerkin solve. Displacement and stress are the Timoshenko & Goodier
+// section 35 closed forms (plane strain, kappa=3-4nu), with
+// sigma_zz=nu(sxx+syy), the 3-D C:eps closure for eps_zz=0. Fixed a priori
+// (recorded before any run): [0,1]^2, a=0.3, one layer z in [0,h], u_z=0
+// everywhere, u_x=0 on x=0, u_y=0 on y=0, exact Kirsch displacement on x=1 and
+// y=1, hole edge natural (no load). Levels n=8,16,32. Hole polygon vertices =
+// n^2/2 equal-angle points plus the exact circle/grid crossings, so the chord
+// sagitta is O(h^4), far below the O(h^3) L2 displacement error. Gates: the
+// draft k=2 floors p_u>=2.5 and p_stress>=1.5 on EVERY adjacent pair (never
+// the k=1 0.8), strictly decreasing relative L2 errors, eta>=0.01 fail-closed,
+// R5 true residual 1e-7, and the DOF budget 3*N_full<100000.
+constexpr double kKirschRadius = 0.3, kKirschYoung = 1e9, kKirschPoisson = 0.28;
+constexpr double kKirschSigma = 1e6, kKirschMinimumEta = 0.01;
+constexpr std::size_t kKirschDofBudget = 100000;
+constexpr double kKirschReferenceTolerance = 1e-6; // FD consistency, relative to sigma_inf
+
+K2Point kirsch_u(const K2Point& p) {
+    const double E = kKirschYoung, nu = kKirschPoisson, a = kKirschRadius;
+    const double r = std::hypot(p[0], p[1]), theta = std::atan2(p[1], p[0]);
+    const double ep = E / (1.0 - nu * nu), nup = nu / (1.0 - nu);
+    const double ct = std::cos(theta), st = std::sin(theta), c2 = std::cos(2 * theta);
+    const double a2 = a * a, r2 = r * r;
+    const double ur = kKirschSigma / (2 * ep) *
+                      ((1 - nup) * r + (1 + nup) * a2 / r +
+                       ((1 + nup) * r + 4 * a2 / r - (1 + nup) * a2 * a2 / (r2 * r)) * c2);
+    const double ut = -kKirschSigma / (2 * ep) *
+                      ((1 + nup) * r + 2 * (1 - nup) * a2 / r + (1 + nup) * a2 * a2 / (r2 * r)) *
+                      std::sin(2 * theta);
+    return {ur * ct - ut * st, ur * st + ut * ct, 0};
+}
+Gradient kirsch_sigma(const K2Point& p) {
+    const double a = kKirschRadius, s = kKirschSigma;
+    const double r = std::hypot(p[0], p[1]), theta = std::atan2(p[1], p[0]);
+    const double q2 = a * a / (r * r), q4 = q2 * q2, ct = std::cos(theta), st = std::sin(theta);
+    const double srr = 0.5 * s * ((1 - q2) + (1 - 4 * q2 + 3 * q4) * std::cos(2 * theta));
+    const double stt = 0.5 * s * ((1 + q2) - (1 + 3 * q4) * std::cos(2 * theta));
+    const double srt = -0.5 * s * (1 + 2 * q2 - 3 * q4) * std::sin(2 * theta);
+    const double sxx = srr * ct * ct + stt * st * st - 2 * srt * st * ct;
+    const double syy = srr * st * st + stt * ct * ct + 2 * srt * st * ct;
+    const double sxy = (srr - stt) * st * ct + srt * (ct * ct - st * st);
+    return {{{sxx, sxy, 0}, {sxy, syy, 0}, {0, 0, kKirschPoisson * (sxx + syy)}}};
+}
+// Independent check that the two closed forms agree through C:eps (central
+// differences), are divergence-free, and give zero traction on r=a.
+void kirsch_reference_check() {
+    const double d = 1e-6;
+    for (const K2Point p : {K2Point{0.45, 0.1, 0}, K2Point{0.2, 0.5, 0}, K2Point{0.7, 0.7, 0}}) {
+        Gradient g{};
+        for (std::size_t j = 0; j < 2; ++j) {
+            K2Point plus_p = p, minus_p = p;
+            plus_p[j] += d;
+            minus_p[j] -= d;
+            const auto up = kirsch_u(plus_p), um = kirsch_u(minus_p);
+            for (std::size_t i = 0; i < 3; ++i) {
+                g[i][j] = (up[i] - um[i]) / (2 * d);
+            }
+        }
+        const auto from_u = stress(g, kKirschYoung, kKirschPoisson), exact = kirsch_sigma(p);
+        for (std::size_t i = 0; i < 3; ++i) {
+            for (std::size_t j = 0; j < 3; ++j) {
+                require(std::abs(from_u[i][j] - exact[i][j]) <=
+                            kKirschReferenceTolerance * kKirschSigma,
+                        "Kirsch displacement/stress closed forms disagree");
+            }
+        }
+    }
+    for (int k = 0; k <= 8; ++k) {
+        const double t = k * std::acos(-1.0) / 16;
+        const K2Point n{std::cos(t), std::sin(t), 0};
+        const auto force = traction(kirsch_sigma(times(n, kKirschRadius)), n);
+        require(std::sqrt(dot(force, force)) <= 1e-9 * kKirschSigma, "Kirsch hole traction");
+    }
+}
+void kirsch() {
+    kirsch_reference_check();
+    const double a = kKirschRadius;
+    const K2Field exact = kirsch_u;
+    double previous_u = 0, previous_s = 0;
+    for (int n : {8, 16, 32}) {
+        const double h = 1.0 / n;
+        // Hole polygon: exact grid crossings plus n^2/2 equal-angle points.
+        struct ArcPoint {
+            double theta;
+            std::array<double, 2> p;
+            bool crossing;
+        };
+        std::vector<ArcPoint> arc;
+        for (int i = 0; i <= n; ++i) {
+            const double c = static_cast<double>(i) * h;
+            if (c < a) {
+                const double s = std::sqrt(a * a - c * c);
+                arc.push_back({std::atan2(s, c), {c, s}, true});
+                arc.push_back({std::atan2(c, s), {s, c}, true});
+            }
+        }
+        const int equal = n * n / 2;
+        const double step = std::acos(-1.0) / 2 / equal;
+        for (int k = 1; k < equal; ++k) {
+            const double t = k * step;
+            bool near_crossing = false;
+            for (const auto& q : arc) {
+                near_crossing |= q.crossing && std::abs(q.theta - t) < 0.25 * step;
+            }
+            if (!near_crossing) {
+                arc.push_back({t, {a * std::cos(t), a * std::sin(t)}, false});
+            }
+        }
+        std::sort(
+            arc.begin(), arc.end(), [](const auto& l, const auto& r) { return l.theta < r.theta; });
+        const auto inside = [&](const std::array<double, 2>& p) {
+            const double r = std::hypot(p[0], p[1]);
+            require(std::abs(r - a) > 1e-9, "grid corner on the hole circle");
+            return r < a;
+        };
+        const auto crossing_index = [&](const std::array<double, 2>& p) {
+            for (std::size_t k = 0; k < arc.size(); ++k) {
+                if (arc[k].crossing && arc[k].p == p) {
+                    return k;
+                }
+            }
+            throw std::runtime_error("missing circle/grid crossing");
+        };
+        std::vector<PrismK2Element> elements;
+        std::vector<std::vector<std::size_t>> maps;
+        std::vector<std::vector<double>> loads;
+        std::map<std::vector<double>, std::size_t> ids;
+        std::vector<std::vector<K2Point>> node_points; // point or face corners
+        std::vector<double> node_value;
+        double min_eta = 1;
+        for (int i = 0; i < n; ++i) {
+            for (int j = 0; j < n; ++j) {
+                const double x0 = static_cast<double>(i) * h, x1 = static_cast<double>(i + 1) * h;
+                const double y0 = static_cast<double>(j) * h, y1 = static_cast<double>(j + 1) * h;
+                const std::array<std::array<double, 2>, 4> c{
+                    {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}}};
+                std::array<bool, 4> in{};
+                int count = 0;
+                for (int k = 0; k < 4; ++k) {
+                    in[k] = inside(c[k]);
+                    count += in[k];
+                }
+                if (count == 4) {
+                    continue;
+                }
+                std::vector<std::array<double, 2>> ring;
+                int start = 0;
+                while (in[start]) {
+                    ++start;
+                }
+                std::size_t entry = 0;
+                for (int s = 0; s < 4; ++s) {
+                    const int k = (start + s) % 4, l = (k + 1) % 4;
+                    if (!in[k]) {
+                        ring.push_back(c[k]);
+                    }
+                    if (in[k] != in[l]) {
+                        std::array<double, 2> x{};
+                        if (c[k][1] == c[l][1]) {
+                            x = {std::sqrt(a * a - c[k][1] * c[k][1]), c[k][1]};
+                        } else {
+                            x = {c[k][0], std::sqrt(a * a - c[k][0] * c[k][0])};
+                        }
+                        const auto index = crossing_index(x);
+                        if (!in[k]) {
+                            entry = index;
+                            ring.push_back(x);
+                        } else {
+                            require(index < entry, "hole arc must run clockwise in a cut cell");
+                            for (std::size_t q = entry - 1; q > index; --q) {
+                                ring.push_back(arc[q].p);
+                            }
+                            ring.push_back(x);
+                        }
+                    }
+                }
+                double area = 0;
+                for (std::size_t k = 0; k < ring.size(); ++k) {
+                    const auto& p = ring[k];
+                    const auto& q = ring[(k + 1) % ring.size()];
+                    area += 0.5 * (p[0] * q[1] - q[0] * p[1]);
+                }
+                const double eta = area / (h * h);
+                min_eta = std::min(min_eta, eta);
+                require(eta >= kKirschMinimumEta, "Kirsch k=2 prism eta below the 0.01 floor");
+                PrismK2Input cell{ring, 0, h, kKirschYoung, kKirschPoisson};
+                auto e = take(prism_element_k2(cell));
+                const auto values = samples(e, exact);
+                const std::size_t nv = ring.size();
+                std::vector<std::size_t> map(e.boundary_dofs);
+                const auto bind =
+                    [&](std::size_t a_local, std::vector<double> key, std::vector<K2Point> where) {
+                        for (auto& v : key) {
+                            v = v == 0.0 ? 0.0 : v;
+                        }
+                        auto [it, added] = ids.emplace(std::move(key), ids.size());
+                        if (added) {
+                            node_points.push_back(std::move(where));
+                            node_value.insert(node_value.end(),
+                                              values.begin() + 3 * a_local,
+                                              values.begin() + 3 * a_local + 3);
+                        }
+                        map[a_local] = it->second;
+                    };
+                for (std::size_t q = 0; q < 5 * nv; ++q) {
+                    const auto& p = e.dof_points[q];
+                    bind(q, {0, p[0], p[1], p[2]}, {p});
+                }
+                for (const auto& face : e.faces) {
+                    auto corners = face.corners;
+                    std::sort(corners.begin(), corners.end());
+                    std::vector<double> key{1};
+                    for (const auto& p : corners) {
+                        key.insert(key.end(), p.begin(), p.end());
+                    }
+                    bind(face.dofs.back(), std::move(key), face.corners);
+                }
+                loads.emplace_back(3 * (e.boundary_dofs + 1), 0.0);
+                maps.push_back(std::move(map));
+                elements.push_back(std::move(e));
+            }
+        }
+        const std::size_t nodes = node_points.size();
+        require(3 * nodes < kKirschDofBudget, "Kirsch k=2 DOF budget");
+        std::vector<long long> free_id(3 * nodes, -1);
+        std::vector<double> fixed_value = node_value;
+        std::size_t free_count = 0;
+        for (std::size_t q = 0; q < nodes; ++q) {
+            const auto all = [&](std::size_t axis, double v) {
+                return std::all_of(node_points[q].begin(),
+                                   node_points[q].end(),
+                                   [&](const K2Point& p) { return p[axis] == v; });
+            };
+            const bool outer = all(0, 1.0) || all(1, 1.0);
+            const std::array<bool, 3> fixed{outer || all(0, 0.0), outer || all(1, 0.0), true};
+            for (std::size_t d = 0; d < 3; ++d) {
+                if (!fixed[d]) {
+                    free_id[3 * q + d] = static_cast<long long>(free_count++);
+                } else if (!outer) {
+                    fixed_value[3 * q + d] = 0.0; // symmetry planes and u_z
+                }
+            }
+        }
+        std::vector<std::map<std::size_t, double>> rows(free_count);
+        std::vector<double> rhs(free_count, 0.0);
+        for (std::size_t c = 0; c < elements.size(); ++c) {
+            const auto& e = elements[c];
+            const auto condensed = take(prism_k2_condense_load(e, loads[c]));
+            const std::size_t local = 3 * e.boundary_dofs;
+            for (std::size_t i = 0; i < local; ++i) {
+                const auto gi = free_id[3 * maps[c][i / 3] + i % 3];
+                if (gi < 0) {
+                    continue;
+                }
+                rhs[static_cast<std::size_t>(gi)] += condensed[i];
+                for (std::size_t j = 0; j < local; ++j) {
+                    const auto global = 3 * maps[c][j / 3] + j % 3;
+                    const auto gj = free_id[global];
+                    const double k = e.condensed_stiffness(i, j);
+                    if (gj < 0) {
+                        rhs[static_cast<std::size_t>(gi)] -= k * fixed_value[global];
+                    } else {
+                        rows[static_cast<std::size_t>(gi)][static_cast<std::size_t>(gj)] += k;
+                    }
+                }
+            }
+        }
+        std::vector<std::size_t> offset{0}, column;
+        std::vector<double> entry_value, diagonal(free_count, 0.0);
+        for (std::size_t i = 0; i < free_count; ++i) {
+            for (auto [j, v] : rows[i]) {
+                column.push_back(j);
+                entry_value.push_back(v);
+                if (j == i) {
+                    diagonal[i] = v;
+                }
+            }
+            offset.push_back(column.size());
+            require(diagonal[i] > 0 && std::isfinite(diagonal[i]), "positive Kirsch diagonal");
+        }
+        rows.clear();
+        const auto apply = [&](const std::vector<double>& x) {
+            std::vector<double> y(free_count, 0.0);
+            for (std::size_t i = 0; i < free_count; ++i) {
+                for (std::size_t k = offset[i]; k < offset[i + 1]; ++k) {
+                    y[i] += entry_value[k] * x[column[k]];
+                }
+            }
+            return y;
+        };
+        const double rhs_norm = std::sqrt(inner(rhs, rhs));
+        require(rhs_norm > 0 && std::isfinite(rhs_norm), "nonzero Kirsch load");
+        std::vector<double> x(free_count, 0.0), r = rhs, z(free_count), p(free_count);
+        for (std::size_t i = 0; i < free_count; ++i) {
+            z[i] = r[i] / diagonal[i];
+        }
+        p = z;
+        double rz = inner(r, z);
+        int iterations = 0;
+        for (; iterations < 500000; ++iterations) {
+            if (std::sqrt(inner(r, r)) <= kHoleSolveTolerance * rhs_norm) {
+                break;
+            }
+            const auto ap = apply(p);
+            const double alpha = rz / inner(p, ap);
+            require(std::isfinite(alpha) && alpha > 0, "Kirsch PCG breakdown");
+            for (std::size_t i = 0; i < free_count; ++i) {
+                x[i] += alpha * p[i];
+                r[i] -= alpha * ap[i];
+                z[i] = r[i] / diagonal[i];
+            }
+            const double next = inner(r, z);
+            const double beta = next / rz;
+            rz = next;
+            for (std::size_t i = 0; i < free_count; ++i) {
+                p[i] = z[i] + beta * p[i];
+            }
+        }
+        auto residual = apply(x);
+        for (std::size_t i = 0; i < free_count; ++i) {
+            residual[i] -= rhs[i];
+        }
+        const double true_residual = std::sqrt(inner(residual, residual));
+        require(std::isfinite(true_residual) && true_residual <= kK2TrueResidualDoor * rhs_norm,
+                "Kirsch true residual failed R5 door");
+        std::vector<double> solution = fixed_value;
+        for (std::size_t q = 0; q < 3 * nodes; ++q) {
+            if (free_id[q] >= 0) {
+                solution[q] = x[static_cast<std::size_t>(free_id[q])];
+            }
+        }
+        double u_error = 0, s_error = 0, u_norm = 0, s_norm = 0;
+        for (std::size_t c = 0; c < elements.size(); ++c) {
+            const auto& e = elements[c];
+            std::vector<double> u(3 * (e.boundary_dofs + 1));
+            for (std::size_t q = 0; q < e.boundary_dofs; ++q) {
+                for (std::size_t d = 0; d < 3; ++d) {
+                    u[3 * q + d] = solution[3 * maps[c][q] + d];
+                }
+            }
+            const auto mean = take(prism_k2_recover_mean(
+                e, std::span<const double>(u).first(3 * e.boundary_dofs), loads[c]));
+            for (std::size_t d = 0; d < 3; ++d) {
+                u[3 * e.boundary_dofs + d] = mean[d];
+            }
+            integrate_cell(e, [&](const K2Point& point, double w) {
+                const auto sigma = kirsch_sigma(point);
+                const auto recovered =
+                    stress(projected_gradient(e, u, point), kKirschYoung, kKirschPoisson);
+                const auto ue = kirsch_u(point);
+                const auto du = plus(projected_value(e, u, point), ue, -1);
+                u_error += w * dot(du, du);
+                u_norm += w * dot(ue, ue);
+                for (std::size_t i = 0; i < 3; ++i) {
+                    for (std::size_t j = 0; j < 3; ++j) {
+                        const double error = recovered[i][j] - sigma[i][j];
+                        s_error += w * error * error;
+                        s_norm += w * sigma[i][j] * sigma[i][j];
+                    }
+                }
+            });
+        }
+        const double eu = std::sqrt(u_error / u_norm), es = std::sqrt(s_error / s_norm);
+        require(std::isfinite(eu) && std::isfinite(es) && eu > kMinimumRateError &&
+                    es > kMinimumRateError,
+                "missing, nonfinite, or roundoff-only Kirsch error");
+        std::cout << "kirsch k=2 n=" << n << " cells=" << elements.size() << " min_eta=" << min_eta
+                  << " full_dofs=" << 3 * nodes << " free_dofs=" << free_count
+                  << " pcg_iterations=" << iterations
+                  << " true_relative_residual=" << true_residual / rhs_norm << " e_u=" << eu
+                  << " e_stress=" << es;
+        if (n > 8) {
+            require(eu < previous_u && es < previous_s, "Kirsch errors must strictly decrease");
+            const double pu = std::log(previous_u / eu) / std::log(2.0);
+            const double ps = std::log(previous_s / es) / std::log(2.0);
+            std::cout << " p_u=" << pu << " p_stress=" << ps;
+            require(std::isfinite(pu) && pu >= kMinimumDisplacementOrder,
+                    "Kirsch k=2 displacement rate");
+            require(std::isfinite(ps) && ps >= kMinimumStressOrder, "Kirsch k=2 stress rate");
+        }
+        std::cout << std::endl;
+        previous_u = eu;
+        previous_s = es;
+    }
+}
+
 void errors() {
     const PrismK2Element missing_element;
     const std::array<double, 3> zero_mean_load{};
@@ -1159,6 +1545,8 @@ int main(int argc, char** argv) {
             two_sided();
         } else if (mode == "hole_rate") {
             rate();
+        } else if (mode == "kirsch") {
+            kirsch();
         } else if (mode == "hole_solve") {
             hole_solve();
         } else if (mode == "solve") {
