@@ -339,3 +339,10 @@ target_include_directories(chipcae_test_adapt_cutcell_coupled_dual PRIVATE ${CMA
 chipcae_set_warnings(chipcae_test_adapt_cutcell_coupled_dual)
 add_test(NAME adapt_cutcell_coupled_dual COMMAND chipcae_test_adapt_cutcell_coupled_dual)
 set_tests_properties(adapt_cutcell_coupled_dual PROPERTIES LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)
+
+add_executable(chipcae_test_adapt_cutcell_vem2_conditioning test_cutcell_vem2_conditioning.cpp)
+target_link_libraries(chipcae_test_adapt_cutcell_vem2_conditioning PRIVATE chipcae::adapt)
+target_include_directories(chipcae_test_adapt_cutcell_vem2_conditioning PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+chipcae_set_warnings(chipcae_test_adapt_cutcell_vem2_conditioning)
+add_test(NAME adapt_cutcell_vem2_conditioning COMMAND chipcae_test_adapt_cutcell_vem2_conditioning)
+set_tests_properties(adapt_cutcell_vem2_conditioning PROPERTIES LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)
