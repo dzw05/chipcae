@@ -139,3 +139,17 @@ foreach(_nx IN ITEMS 16 32)
             DEPENDS chipcae_diag_cutcell_locking USES_TERMINAL VERBATIM)
     endforeach()
 endforeach()
+
+add_executable(chipcae_test_adapt_cutcell_vem2_patch test_cutcell_vem2_patch.cpp)
+target_link_libraries(chipcae_test_adapt_cutcell_vem2_patch PRIVATE chipcae::adapt)
+chipcae_set_warnings(chipcae_test_adapt_cutcell_vem2_patch)
+add_test(NAME adapt_cutcell_vem2_patch COMMAND chipcae_test_adapt_cutcell_vem2_patch)
+set_tests_properties(adapt_cutcell_vem2_patch PROPERTIES
+    LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)
+
+add_executable(chipcae_test_adapt_cutcell_vem2_mms test_cutcell_vem2_mms.cpp)
+target_link_libraries(chipcae_test_adapt_cutcell_vem2_mms PRIVATE chipcae::adapt)
+chipcae_set_warnings(chipcae_test_adapt_cutcell_vem2_mms)
+add_test(NAME adapt_cutcell_vem2_mms COMMAND chipcae_test_adapt_cutcell_vem2_mms)
+set_tests_properties(adapt_cutcell_vem2_mms PROPERTIES
+    LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)

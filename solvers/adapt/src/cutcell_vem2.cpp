@@ -1,0 +1,580 @@
+#include "chipcae/adapt/cutcell/vem2.hpp"
+
+#include <algorithm>
+#include <limits>
+#include <numeric>
+#include <set>
+#include <stdexcept>
+
+namespace chipcae::adapt::cutcell::k2 {
+namespace {
+// Enhanced spaces and computable H1 projectors: Beirao da Veiga, Dassi,
+// Russo (2017), arXiv:1703.02882, sections 2.3-2.5. Original implementation.
+constexpr std::array<std::array<unsigned, 3>, 10> powers{{{0, 0, 0},
+                                                          {1, 0, 0},
+                                                          {0, 1, 0},
+                                                          {0, 0, 1},
+                                                          {2, 0, 0},
+                                                          {0, 2, 0},
+                                                          {0, 0, 2},
+                                                          {1, 1, 0},
+                                                          {0, 1, 1},
+                                                          {1, 0, 1}}};
+constexpr std::size_t absent = std::numeric_limits<std::size_t>::max();
+struct Sample {
+    Vec3 x;
+    double weight;
+};
+using Rule = std::vector<Sample>;
+// Five-point Gauss on [0,1]. Duffy Jacobians add at most degree two;
+// the resulting triangle/tetrahedron rules are exact through degree seven.
+constexpr std::array<double, 5> abscissa{
+    .0469100770306680036, .2307653449471584545, .5, .7692346550528415455, .9530899229693319964};
+constexpr std::array<double, 5> weights{.1184634425280945438,
+                                        .2393143352496832340,
+                                        .2844444444444444444,
+                                        .2393143352496832340,
+                                        .1184634425280945438};
+Rule face_rule(const Mesh& mesh, const Face& face) {
+    Rule rule;
+    const auto& a = mesh.vertices[face.vertices.front()];
+    for (std::size_t j = 1; j + 1 < face.vertices.size(); ++j) {
+        const auto b = mesh.vertices[face.vertices[j]] - a;
+        const auto c = mesh.vertices[face.vertices[j + 1]] - a;
+        const double jac = dot(cross(b, c), face.normal);
+        for (std::size_t r = 0; r < 5; ++r)
+            for (std::size_t s = 0; s < 5; ++s)
+                rule.push_back(
+                    {a + b * (abscissa[r] * (1 - abscissa[s])) + c * (abscissa[r] * abscissa[s]),
+                     jac * abscissa[r] * weights[r] * weights[s]});
+    }
+    return rule;
+}
+Rule cell_rule(const Mesh& mesh, std::size_t cell) {
+    Rule rule;
+    for (auto id : mesh.cells[cell].pieces) {
+        const auto& piece = mesh.pieces[id];
+        const auto& o = piece.centroid;
+        for (const auto& face : piece.polygons)
+            for (std::size_t j = 1; j + 1 < face.size(); ++j) {
+                const auto a = mesh.vertices[face[0]] - o, b = mesh.vertices[face[j]] - o,
+                           c = mesh.vertices[face[j + 1]] - o;
+                const double jac = dot(a, cross(b, c));
+                for (std::size_t r = 0; r < 5; ++r)
+                    for (std::size_t s = 0; s < 5; ++s)
+                        for (std::size_t t = 0; t < 5; ++t) {
+                            const double x = abscissa[r], y = abscissa[s], z = abscissa[t];
+                            rule.push_back(
+                                {o + a * (x * (1 - y)) + b * (x * y * (1 - z)) + c * (x * y * z),
+                                 jac * x * x * y * weights[r] * weights[s] * weights[t]});
+                        }
+            }
+    }
+    return rule;
+}
+double integrate(const Rule& rule, const std::function<double(const Vec3&)>& f) {
+    long double sum = 0;
+    for (const auto& s : rule)
+        sum += static_cast<long double>(s.weight) * f(s.x);
+    return static_cast<double>(sum);
+}
+struct Frame {
+    Vec3 origin{};
+    std::array<Vec3, 3> axes{};
+    std::vector<std::size_t> monomials{0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
+};
+double power(double x, unsigned p) {
+    return p == 0 ? 1 : p == 1 ? x : x * x;
+}
+struct Basis {
+    std::vector<double> value;
+    std::vector<Vec3> gradient;
+};
+Basis basis(const Frame& f, const Vec3& x) {
+    Vec3 y{};
+    for (std::size_t d = 0; d < 3; ++d)
+        y[d] = dot(x - f.origin, f.axes[d]);
+    Basis out;
+    for (auto id : f.monomials) {
+        const auto& p = powers[id];
+        out.value.push_back(power(y[0], p[0]) * power(y[1], p[1]) * power(y[2], p[2]));
+        Vec3 gradient{};
+        for (std::size_t d = 0; d < 3; ++d) {
+            if (p[d] == 0)
+                continue;
+            double coefficient = static_cast<double>(p[d]);
+            for (std::size_t k = 0; k < 3; ++k)
+                coefficient *= power(y[k], p[k] - (k == d ? 1U : 0U));
+            gradient = gradient + f.axes[d] * coefficient;
+        }
+        out.gradient.push_back(gradient);
+    }
+    return out;
+}
+std::array<Vec3, 3> hessian(const Frame& f, std::size_t i) {
+    const auto& p = powers[f.monomials[i]];
+    std::array<Vec3, 3> h{};
+    for (std::size_t a = 0; a < 3; ++a)
+        for (std::size_t b = 0; b < 3; ++b) {
+            if (p[a] == 0 || p[b] < (a == b ? 2U : 1U))
+                continue;
+            const double factor = static_cast<double>(p[a] * (p[b] - (a == b ? 1U : 0U)));
+            for (std::size_t r = 0; r < 3; ++r)
+                for (std::size_t c = 0; c < 3; ++c)
+                    h[r][c] += factor * f.axes[a][r] * f.axes[b][c];
+        }
+    return h;
+}
+double laplacian(const Frame& f, std::size_t i) {
+    const auto h = hessian(f, i);
+    return h[0][0] + h[1][1] + h[2][2];
+}
+Matrix multiply(const Matrix& a, const Matrix& b) {
+    Matrix c(a.rows, b.cols);
+    for (std::size_t i = 0; i < a.rows; ++i)
+        for (std::size_t k = 0; k < a.cols; ++k)
+            for (std::size_t j = 0; j < b.cols; ++j)
+                c(i, j) += a(i, k) * b(k, j);
+    return c;
+}
+// Local systems only (<=36 equations). Row scaling and partial pivoting
+// handle the mean constraint as well as the semidefinite energy block.
+Matrix solve_dense(Matrix a, Matrix b) {
+    for (std::size_t i = 0; i < a.rows; ++i) {
+        double scale = 0;
+        for (std::size_t j = 0; j < a.cols; ++j)
+            scale = std::max(scale, std::abs(a(i, j)));
+        if (!(scale > 0))
+            throw std::runtime_error("singular quadratic projector row");
+        for (std::size_t j = 0; j < a.cols; ++j)
+            a(i, j) /= scale;
+        for (std::size_t j = 0; j < b.cols; ++j)
+            b(i, j) /= scale;
+    }
+    for (std::size_t k = 0; k < a.rows; ++k) {
+        std::size_t pivot = k;
+        for (std::size_t i = k + 1; i < a.rows; ++i)
+            if (std::abs(a(i, k)) > std::abs(a(pivot, k)))
+                pivot = i;
+        if (!(std::abs(a(pivot, k)) > 1e-13))
+            throw std::runtime_error("rank-deficient quadratic projector");
+        for (std::size_t j = 0; j < a.cols; ++j)
+            std::swap(a(k, j), a(pivot, j));
+        for (std::size_t j = 0; j < b.cols; ++j)
+            std::swap(b(k, j), b(pivot, j));
+        const double diagonal = a(k, k);
+        for (std::size_t j = k; j < a.cols; ++j)
+            a(k, j) /= diagonal;
+        for (std::size_t j = 0; j < b.cols; ++j)
+            b(k, j) /= diagonal;
+        for (std::size_t i = 0; i < a.rows; ++i) {
+            if (i == k)
+                continue;
+            const double factor = a(i, k);
+            for (std::size_t j = k; j < a.cols; ++j)
+                a(i, j) -= factor * a(k, j);
+            for (std::size_t j = 0; j < b.cols; ++j)
+                b(i, j) -= factor * b(k, j);
+        }
+    }
+    return b;
+}
+struct Local {
+    Frame frame;
+    std::vector<std::size_t> ids;
+    Matrix pi, dof_polynomial, gram;
+};
+Local face_projection(const Mesh& mesh, const Face& face, const std::vector<std::size_t>& ids) {
+    Local out;
+    out.ids = ids;
+    const auto n = face.vertices.size(), nd = ids.size();
+    const Vec3 tangent = mesh.vertices[face.vertices[1]] - mesh.vertices[face.vertices[0]];
+    double h = 0;
+    for (auto v : face.vertices)
+        h = std::max(h, norm(mesh.vertices[v] - face.centroid));
+    if (!(h > 0 && norm(tangent) > 0 && face.area > 0))
+        throw std::runtime_error("degenerate quadratic face");
+    out.frame = {
+        face.centroid,
+        {tangent / (norm(tangent) * h), cross(face.normal, tangent) / (norm(tangent) * h), {}},
+        {0, 1, 2, 4, 5, 7}};
+    const auto rule = face_rule(mesh, face);
+    Matrix g(6, 6), b(6, nd);
+    std::vector<double> mean(6);
+    for (const auto& s : rule) {
+        const auto v = basis(out.frame, s.x);
+        for (std::size_t i = 0; i < 6; ++i) {
+            mean[i] += s.weight * v.value[i] / face.area;
+            for (std::size_t j = 0; j < 6; ++j)
+                g(i, j) += s.weight * dot(v.gradient[i], v.gradient[j]);
+        }
+    }
+    for (std::size_t e = 0; e < n; ++e) {
+        const auto next = (e + 1) % n;
+        const auto& a = mesh.vertices[face.vertices[e]];
+        const auto& z = mesh.vertices[face.vertices[next]];
+        const auto conormal = cross(z - a, face.normal); // includes edge length
+        for (double t : {.5 - .5 / std::sqrt(3.), .5 + .5 / std::sqrt(3.)}) {
+            const auto v = basis(out.frame, a * (1 - t) + z * t);
+            const std::array<double, 3> shape{
+                (1 - t) * (1 - 2 * t), t * (2 * t - 1), 4 * t * (1 - t)};
+            const std::array<std::size_t, 3> dofs{e, next, n + e};
+            for (std::size_t i = 1; i < 6; ++i)
+                for (std::size_t d = 0; d < 3; ++d)
+                    b(i, dofs[d]) += .5 * dot(v.gradient[i], conormal) * shape[d];
+        }
+    }
+    for (std::size_t i = 1; i < 6; ++i)
+        b(i, nd - 1) -= face.area * laplacian(out.frame, i);
+    out.gram = g;
+    for (std::size_t j = 0; j < 6; ++j)
+        g(0, j) = mean[j];
+    b(0, nd - 1) = 1;
+    out.pi = solve_dense(std::move(g), std::move(b));
+    return out;
+}
+struct Space {
+    std::vector<Dof> dofs;
+    std::vector<Local> faces;
+    std::vector<std::vector<std::size_t>> cells;
+};
+Space space(const Mesh& mesh) {
+    Space s;
+    std::vector<std::size_t> vertex(mesh.vertices.size(), absent);
+    std::set<std::size_t> active;
+    std::set<std::array<std::size_t, 2>> edges;
+    for (const auto& c : mesh.cells)
+        active.insert(c.vertices.begin(), c.vertices.end());
+    for (auto v : active) {
+        vertex[v] = s.dofs.size();
+        s.dofs.push_back({DofKind::Vertex, v, mesh.vertices[v]});
+    }
+    for (const auto& f : mesh.faces)
+        for (std::size_t j = 0; j < f.vertices.size(); ++j) {
+            const auto a = f.vertices[j], b = f.vertices[(j + 1) % f.vertices.size()];
+            edges.insert({std::min(a, b), std::max(a, b)});
+        }
+    std::map<std::array<std::size_t, 2>, std::size_t> edge_ids;
+    std::size_t key = 0;
+    for (const auto& e : edges) {
+        edge_ids.emplace(e, s.dofs.size());
+        s.dofs.push_back(
+            {DofKind::EdgeMidpoint, key++, (mesh.vertices[e[0]] + mesh.vertices[e[1]]) * .5});
+    }
+    const auto face_start = s.dofs.size();
+    for (std::size_t i = 0; i < mesh.faces.size(); ++i)
+        s.dofs.push_back({DofKind::FaceMean, i, mesh.faces[i].centroid});
+    for (std::size_t i = 0; i < mesh.faces.size(); ++i) {
+        const auto& f = mesh.faces[i];
+        std::vector<std::size_t> ids;
+        for (auto v : f.vertices)
+            ids.push_back(vertex.at(v));
+        for (std::size_t j = 0; j < f.vertices.size(); ++j) {
+            const auto a = f.vertices[j], b = f.vertices[(j + 1) % f.vertices.size()];
+            ids.push_back(edge_ids.at({std::min(a, b), std::max(a, b)}));
+        }
+        ids.push_back(face_start + i);
+        s.faces.push_back(face_projection(mesh, f, ids));
+    }
+    for (std::size_t e = 0; e < mesh.cells.size(); ++e) {
+        std::set<std::size_t> ids;
+        for (const auto& ref : mesh.cells[e].faces)
+            ids.insert(s.faces[ref.face].ids.begin(), s.faces[ref.face].ids.end());
+        ids.insert(s.dofs.size());
+        s.cells.emplace_back(ids.begin(), ids.end());
+        s.dofs.push_back({DofKind::CellMean, e, mesh.cells[e].centroid});
+    }
+    return s;
+}
+std::size_t local_index(const Local& cell, std::size_t global) {
+    const auto it = std::lower_bound(cell.ids.begin(), cell.ids.end(), global);
+    if (it == cell.ids.end() || *it != global)
+        throw std::runtime_error("missing quadratic entity key");
+    return static_cast<std::size_t>(it - cell.ids.begin());
+}
+Local cell_projection(const Mesh& mesh, const Space& s, std::size_t e, const Rule& rule) {
+    const auto& c = mesh.cells[e];
+    Local out;
+    out.ids = s.cells[e];
+    const auto nd = out.ids.size();
+    Vec3 lower = mesh.vertices[c.vertices.front()], upper = lower;
+    for (auto v : c.vertices)
+        for (std::size_t d = 0; d < 3; ++d) {
+            lower[d] = std::min(lower[d], mesh.vertices[v][d]);
+            upper[d] = std::max(upper[d], mesh.vertices[v][d]);
+        }
+    out.frame.origin = c.centroid;
+    for (std::size_t d = 0; d < 3; ++d) {
+        if (!(upper[d] > lower[d]))
+            throw std::runtime_error("degenerate quadratic cell");
+        out.frame.axes[d][d] = 1 / (upper[d] - lower[d]);
+    }
+    Matrix g(10, 10), b(10, nd);
+    std::vector<double> mean(10);
+    for (const auto& q : rule) {
+        const auto v = basis(out.frame, q.x);
+        for (std::size_t i = 0; i < 10; ++i) {
+            mean[i] += q.weight * v.value[i] / c.volume;
+            for (std::size_t j = 0; j < 10; ++j)
+                g(i, j) += q.weight * dot(v.gradient[i], v.gradient[j]);
+        }
+    }
+    for (const auto& ref : c.faces) {
+        const auto& f = mesh.faces[ref.face];
+        const auto& fp = s.faces[ref.face];
+        Matrix mixed(10, 6);
+        for (const auto& q : face_rule(mesh, f)) {
+            const auto v = basis(out.frame, q.x), w = basis(fp.frame, q.x);
+            for (std::size_t i = 1; i < 10; ++i)
+                for (std::size_t j = 0; j < 6; ++j)
+                    mixed(i, j) += q.weight * ref.sign * dot(v.gradient[i], f.normal) * w.value[j];
+        }
+        const auto face_rhs = multiply(mixed, fp.pi);
+        for (std::size_t i = 1; i < 10; ++i)
+            for (std::size_t j = 0; j < fp.ids.size(); ++j)
+                b(i, local_index(out, fp.ids[j])) += face_rhs(i, j);
+    }
+    for (std::size_t i = 1; i < 10; ++i)
+        b(i, nd - 1) -= c.volume * laplacian(out.frame, i);
+    out.gram = g;
+    for (std::size_t j = 0; j < 10; ++j)
+        g(0, j) = mean[j];
+    b(0, nd - 1) = 1;
+    out.pi = solve_dense(std::move(g), std::move(b));
+    out.dof_polynomial = Matrix(nd, 10);
+    for (std::size_t i = 0; i < nd; ++i) {
+        const auto& dof = s.dofs[out.ids[i]];
+        std::vector<double> v;
+        if (dof.kind == DofKind::FaceMean) {
+            v.resize(10);
+            const auto& f = mesh.faces[dof.entity];
+            for (const auto& q : face_rule(mesh, f)) {
+                const auto at = basis(out.frame, q.x);
+                for (std::size_t j = 0; j < 10; ++j)
+                    v[j] += q.weight * at.value[j] / f.area;
+            }
+        } else if (dof.kind == DofKind::CellMean) {
+            v = mean;
+        } else {
+            v = basis(out.frame, dof.point).value;
+        }
+        for (std::size_t j = 0; j < 10; ++j)
+            out.dof_polynomial(i, j) = v[j];
+    }
+    // A broken orientation, moment or shared-entity map must fail locally.
+    const auto identity = multiply(out.pi, out.dof_polynomial);
+    for (std::size_t i = 0; i < 10; ++i)
+        for (std::size_t j = 0; j < 10; ++j)
+            if (std::abs(identity(i, j) - (i == j ? 1. : 0.)) > 2e-9)
+                throw std::runtime_error("quadratic polynomial projector is inconsistent");
+    return out;
+}
+Matrix stiffness(const Matrix& pi, const Matrix& dof_polynomial, const Matrix& energy) {
+    const auto nd = pi.cols;
+    const auto gp = multiply(energy, pi);
+    const auto projected = multiply(dof_polynomial, pi);
+    Matrix k(nd, nd), remainder(nd, nd);
+    double trace = 0;
+    for (std::size_t i = 0; i < nd; ++i)
+        for (std::size_t j = 0; j < nd; ++j) {
+            long double sum = 0;
+            for (std::size_t p = 0; p < pi.rows; ++p)
+                sum += static_cast<long double>(pi(p, i)) * gp(p, j);
+            k(i, j) = static_cast<double>(sum);
+            remainder(i, j) = (i == j ? 1. : 0.) - projected(i, j);
+            if (i == j)
+                trace += k(i, j);
+        }
+    const double scale = trace / static_cast<double>(nd);
+    if (!(scale > 0 && std::isfinite(scale)))
+        throw std::runtime_error("invalid quadratic stabilization scale");
+    for (std::size_t i = 0; i < nd; ++i)
+        for (std::size_t j = i; j < nd; ++j) {
+            long double sum = 0;
+            for (std::size_t p = 0; p < nd; ++p)
+                sum += static_cast<long double>(remainder(p, i)) * remainder(p, j);
+            // Explicit symmetric assembly also removes local solve roundoff asymmetry.
+            const double value = .5 * (k(i, j) + k(j, i)) + scale * static_cast<double>(sum);
+            k(i, j) = k(j, i) = value;
+        }
+    return k;
+}
+bool valid(const Material& m) {
+    return std::isfinite(m.conductivity) && m.conductivity > 0 && std::isfinite(m.young) &&
+           m.young > 0 && std::isfinite(m.poisson) && m.poisson > -1 && m.poisson < .5 &&
+           std::isfinite(m.expansion);
+}
+std::optional<double>
+prescribed(const Mesh& mesh, const Dof& dof, const Problem& p, std::size_t component) {
+    if (dof.kind == DofKind::Vertex || dof.kind == DofKind::EdgeMidpoint)
+        return p.dirichlet(dof.point, component);
+    const auto center = p.dirichlet(dof.point, component);
+    if (!center)
+        return std::nullopt;
+    const auto rule = dof.kind == DofKind::FaceMean ? face_rule(mesh, mesh.faces[dof.entity])
+                                                    : cell_rule(mesh, dof.entity);
+    const double measure =
+        dof.kind == DofKind::FaceMean ? mesh.faces[dof.entity].area : mesh.cells[dof.entity].volume;
+    return integrate(rule,
+                     [&](const Vec3& x) {
+                         const auto v = p.dirichlet(x, component);
+                         if (!v || !std::isfinite(*v))
+                             throw std::runtime_error(
+                                 "mixed or nonfinite prescribed quadratic moment");
+                         return *v;
+                     }) /
+           measure;
+}
+Result<Solution> solve(const Mesh& mesh, const Problem& p) {
+    try {
+        if (!p.dirichlet || mesh.cells.empty())
+            return {std::nullopt, "missing quadratic constraints or cells"};
+        for (const auto& c : mesh.cells) {
+            const auto material = p.materials.find(c.material);
+            if (material == p.materials.end() || !valid(material->second))
+                return {std::nullopt, "missing or nonphysical quadratic material"};
+        }
+        const auto s = space(mesh);
+        Solution out;
+        out.dofs = s.dofs;
+        out.values.resize(s.dofs.size());
+        std::vector<std::size_t> free(s.dofs.size(), absent);
+        for (std::size_t i = 0; i < s.dofs.size(); ++i) {
+            const auto v = prescribed(mesh, s.dofs[i], p, 0);
+            if (v) {
+                if (!std::isfinite(*v))
+                    return {std::nullopt, "nonfinite quadratic constraint"};
+                out.values[i] = *v;
+            } else {
+                free[i] = out.free_dofs++;
+            }
+        }
+        if (out.free_dofs == s.dofs.size())
+            return {std::nullopt, "quadratic heat needs an essential constraint"};
+        std::vector<std::map<std::size_t, double>> rows(out.free_dofs);
+        std::vector<double> rhs(out.free_dofs);
+        std::vector<Local> cells;
+        for (std::size_t e = 0; e < mesh.cells.size(); ++e) {
+            const auto rule = cell_rule(mesh, e);
+            auto local = cell_projection(mesh, s, e, rule);
+            Matrix energy = local.gram;
+            for (auto& value : energy.entries)
+                value *= p.materials.at(mesh.cells[e].material).conductivity;
+            const auto k = stiffness(local.pi, local.dof_polynomial, energy);
+            std::vector<double> polynomial_load(10), load(local.ids.size());
+            if (p.source)
+                for (const auto& q : rule) {
+                    const auto f = p.source(q.x, mesh.cells[e].material);
+                    if (!std::isfinite(norm(f)))
+                        throw std::runtime_error("nonfinite quadratic source");
+                    const auto v = basis(local.frame, q.x);
+                    for (std::size_t i = 0; i < 10; ++i)
+                        polynomial_load[i] += q.weight * f[0] * v.value[i];
+                }
+            for (std::size_t i = 0; i < local.ids.size(); ++i) {
+                for (std::size_t j = 0; j < 10; ++j)
+                    load[i] += polynomial_load[j] * local.pi(j, i);
+                const auto row = free[local.ids[i]];
+                if (row == absent)
+                    continue;
+                rhs[row] += load[i];
+                for (std::size_t j = 0; j < local.ids.size(); ++j) {
+                    const auto global = local.ids[j];
+                    if (free[global] == absent)
+                        rhs[row] -= k(i, j) * out.values[global];
+                    else
+                        rows[row][free[global]] += k(i, j);
+                }
+            }
+            cells.push_back(std::move(local));
+        }
+        if (p.neumann)
+            for (std::size_t f = 0; f < mesh.faces.size(); ++f) {
+                const auto& face = mesh.faces[f];
+                if (face.owners.size() != 1)
+                    continue;
+                const auto& local = s.faces[f];
+                std::vector<double> polynomial_load(6);
+                for (const auto& q : face_rule(mesh, face)) {
+                    const auto flux =
+                        p.neumann(q.x, face.normal, mesh.cells[face.owners[0]].material);
+                    if (!std::isfinite(norm(flux)))
+                        throw std::runtime_error("nonfinite quadratic flux");
+                    const auto v = basis(local.frame, q.x);
+                    for (std::size_t j = 0; j < 6; ++j)
+                        polynomial_load[j] += q.weight * flux[0] * v.value[j];
+                }
+                for (std::size_t i = 0; i < local.ids.size(); ++i) {
+                    const auto row = free[local.ids[i]];
+                    if (row == absent)
+                        continue;
+                    for (std::size_t j = 0; j < 6; ++j)
+                        rhs[row] += polynomial_load[j] * local.pi(j, i);
+                }
+            }
+        CsrMatrix matrix;
+        matrix.offsets.push_back(0);
+        for (const auto& row : rows) {
+            for (const auto& [j, value] : row) {
+                matrix.columns.push_back(j);
+                matrix.values.push_back(value);
+            }
+            matrix.offsets.push_back(matrix.values.size());
+        }
+        const auto linear = pcg(matrix, rhs);
+        if (!linear)
+            return {std::nullopt, linear.error};
+        out.iterations = linear.value->iterations;
+        out.relative_residual = linear.value->relative_residual;
+        for (std::size_t i = 0; i < free.size(); ++i)
+            if (free[i] != absent)
+                out.values[i] = linear.value->x[free[i]];
+        for (const auto& local : cells) {
+            Polynomial poly;
+            poly.origin = local.frame.origin;
+            for (std::size_t d = 0; d < 3; ++d)
+                poly.inverse_size[d] = local.frame.axes[d][d];
+            poly.coefficients.resize(1);
+            for (std::size_t i = 0; i < 10; ++i)
+                for (std::size_t j = 0; j < local.ids.size(); ++j)
+                    poly.coefficients[0][i] += local.pi(i, j) * out.values[local.ids[j]];
+            out.cells.push_back(std::move(poly));
+        }
+        return {std::move(out), {}};
+    } catch (const std::exception& e) {
+        return {std::nullopt, e.what()};
+    }
+}
+} // namespace
+
+double
+integrate_cell(const Mesh& mesh, std::size_t cell, const std::function<double(const Vec3&)>& f) {
+    return integrate(cell_rule(mesh, cell), f);
+}
+double
+integrate_face(const Mesh& mesh, const Face& face, const std::function<double(const Vec3&)>& f) {
+    return integrate(face_rule(mesh, face), f);
+}
+double Polynomial::value(const Vec3& x, std::size_t component) const {
+    const Frame f{
+        origin,
+        {Vec3{inverse_size[0], 0, 0}, Vec3{0, inverse_size[1], 0}, Vec3{0, 0, inverse_size[2]}}};
+    const auto v = basis(f, x);
+    return std::inner_product(
+        v.value.begin(), v.value.end(), coefficients.at(component).begin(), 0.);
+}
+Vec3 Polynomial::gradient(const Vec3& x, std::size_t component) const {
+    const Frame f{
+        origin,
+        {Vec3{inverse_size[0], 0, 0}, Vec3{0, inverse_size[1], 0}, Vec3{0, 0, inverse_size[2]}}};
+    const auto v = basis(f, x);
+    Vec3 g{};
+    for (std::size_t i = 0; i < 10; ++i)
+        g = g + v.gradient[i] * coefficients.at(component)[i];
+    return g;
+}
+
+Result<Solution> solve_heat(const Mesh& mesh, const Problem& p) {
+    return solve(mesh, p);
+}
+} // namespace chipcae::adapt::cutcell::k2

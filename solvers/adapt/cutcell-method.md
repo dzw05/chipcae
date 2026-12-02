@@ -176,3 +176,19 @@ and tilt-free mid-length sag are measured away from ends. Coarse in-plane
 meshes remain too stiff as thickness is refined, motivating quadratic VEM.
 Every solve retains the original algebraic tolerance and reports a failure
 when that tolerance cannot be reached.
+
+## Quadratic verification solver
+
+`cutcell/vem2.hpp` starts an independent conforming k=2 path, following the
+enhanced spaces in Beirao da Veiga, Dassi and Russo (2017),
+[sections 2.3-2.5](https://arxiv.org/abs/1703.02882). Its DOFs are shared
+vertex values, edge midpoint values, face means and cell means. Polygon
+H1 projectors recover the moments required by the polyhedral P2 projector.
+The scalar stiffness uses polynomial consistency and a projected dofi-dofi
+stabilization. Body and Neumann data are integrated against the enhanced
+polynomial moments; prescribed moments are integrated averages. The scalar
+projector is verified on cut, merged and hanging cells, followed by a cubic
+cut MMS with the theoretical third/second L2/H1 orders. Higher-degree
+quadrature uses signed fans of the original convex pieces; no star-shaped
+agglomerate assumption is made. This verification API leaves the existing
+k=1 product loop and its fail-closed stop unchanged.
