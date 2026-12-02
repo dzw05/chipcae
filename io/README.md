@@ -51,6 +51,10 @@ is configured. `for_each` and `read_from` retain the existing boundary cache
 vector. Existing cache entries on a reused reader are not part of the
 completion scan's additional storage.
 
+The `evscan_completion_scan` test runs its memory and timing acceptance gates
+only in the Release configuration. Correctness, cursor, single-pass, and public
+API checks run in every configuration, including Debug and RelWithDebInfo.
+
 The job-manager completion caller is migrated separately. That migration must
 preserve its full-file-validity check: a returned exit alone does not certify
 that the log has no invalid tail.

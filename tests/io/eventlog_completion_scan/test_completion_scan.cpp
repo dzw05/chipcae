@@ -62,16 +62,18 @@ void* operator new(std::size_t bytes) {
 void* operator new[](std::size_t bytes) {
     return ::operator new(bytes);
 }
-void operator delete(void* ptr) noexcept {
+// Keep replacement deletes out of line: GCC otherwise diagnoses the inlined
+// free against a call to operator new without seeing its matching malloc.
+[[gnu::noinline]] void operator delete(void* ptr) noexcept {
     std::free(ptr);
 }
-void operator delete[](void* ptr) noexcept {
+[[gnu::noinline]] void operator delete[](void* ptr) noexcept {
     std::free(ptr);
 }
-void operator delete(void* ptr, std::size_t) noexcept {
+[[gnu::noinline]] void operator delete(void* ptr, std::size_t) noexcept {
     std::free(ptr);
 }
-void operator delete[](void* ptr, std::size_t) noexcept {
+[[gnu::noinline]] void operator delete[](void* ptr, std::size_t) noexcept {
     std::free(ptr);
 }
 
@@ -942,7 +944,11 @@ int main(int argc, char** argv) {
         run("early stop does not decode hard tail", stop_before_hard_tail);
         run("single-pass decode and event storage", single_pass);
         run("early-stop independent decode probe", stop_decode_probe);
-        run("Release memory and time gates", [&] { performance(self_path(argv[0])); });
+        if constexpr (EVSCAN_RELEASE_ACCEPTANCE) {
+            run("Release memory and time gates", [&] { performance(self_path(argv[0])); });
+        } else {
+            std::cout << "INFO memory and time gates require the Release configuration\n";
+        }
         run("required public APIs", [&] {
             require(has_last<EventLogReader> && has_for_each<EventLogReader>,
                     "missing EventLogReader::last_kernel_exit / for_each APIs");
