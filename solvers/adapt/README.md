@@ -88,20 +88,35 @@ prepended to the mesh and architect handoff inboxes.
 
 ## Dimensionless stop
 
-All physical inputs, tol_rel, GCI order policies, effectivity bands and RSS
-records are explicit. Missing/nonfinite inputs fail closed. Confirmed test
-constants are temperature rise 0.01, warpage PV 0.02 and traction L2 0.05.
-I_eff bands [1,3] for equilibration and [0.5,2] for DWR are **suggested, pending
-final I_eff confirmation**. They are named test constants, not inferred from
-observed errors. DWR effectivity must approach one within an explicit arithmetic
-roundoff allowance. Only analytic/manufactured reference origins are accepted.
+Owner ruling **Zhiwei 2026-12-02 15:26**: rho = eta / |Q_fine|.
+Both Richardson GCI and Stern uncertainty use exactly |Q_fine|. There is
+no characteristic floor, even for very small outputs. Zero or nonfinite
+|Q_fine| fails closed with an explicit reason. `CharacteristicInput` remains
+source compatible but does not enter any denominator. Tolerances remain
+temperature rise 0.01, warpage PV 0.02 and traction L2 0.05.
 
-Scales are max(|Q|, characteristic), with thermal P/(k_min L_xy), zero-source
-Dirichlet rise, warpage delta_alpha * thermal_scale * L_xy, and traction
-E_min * delta_alpha * thermal_scale * sqrt(interface_area). P is the integral
-of absolute volumetric source; E_min is the smaller interface-side Young's
-modulus and delta_alpha is the maximum participating layer contrast. The caller
-computes these from case input, not fitted output.
+The production stop requires all three DWR ratios and all three GCI/Stern
+ratios to satisfy their tolerances. Missing tolerances, DWR estimates,
+policies or RSS records fail closed. Effectivity and the equilibrated goal
+product bound are diagnostic only (Zhiwei 2026-12-02 13:45); no reference
+solution is required for production convergence. `verify_effectivity` remains
+available for independent analytic/manufactured studies.
+
+For the cut-cell package, traction is sqrt(integral_Gamma_r |t|^2), with
+Gamma_r excluding points within the fixed physical radius
+r = 0.25 * die thickness of every die edge and corner (including vertical
+edges and top/bottom interface outlines). The prism axes and dimensions are
+case inputs, independent of the background mesh. On die surfaces the retained
+region is an inset rectangle, integrated by exact polygon clipping. On the
+outside bottom/top layer interfaces, the removed region is a rounded
+rectangle, decomposed into disjoint rectangles and quarter disks. Polygon/disk
+intersection areas use Green's theorem, splitting edges at analytic circle
+intersections and adding triangle or circular-sector areas. This integrates
+the piecewise-constant projected traction exactly up to floating-point error,
+without a cylinder tessellation or quadrature-resolution parameter. Both the
+mechanical adjoint and its thermal-load derivative use the same retained
+face measures. Full-interface force and moment about the die-footprint center
+on the bottom interface are reported per level as diagnostics.
 
 Effective h=N^(-1/3) uses control volumes for heat and actual free coefficients
 for mechanics. Unequal-ratio p solves
@@ -111,9 +126,9 @@ for mechanics. Unequal-ratio p solves
 The positive root is bracketed inside the explicitly declared order range.
 At least three monotone levels and an order in the declared theoretical
 neighborhood give Fs=1.25; two levels or an out-of-neighborhood positive order
-give Fs=3.0. Missing roots, nonpositive order, stagnant/oscillating Q or
-nondecreasing h fail. Fine GCI is Fs |delta_fine|/[Q_scale (r_fine^p-1)].
-Both estimator ratios and GCI must satisfy tol_rel for **all three** outputs.
+give Fs=3.0. An oscillatory, plateaued or irregular finest-three window
+uses Stern U/|Q_fine|, U=(max(Q)-min(Q))/2. Nondecreasing grid counts fail.
+Fine GCI is Fs |delta_fine|/[|Q_fine| (r_fine^p-1)].
 Any recorded peak RSS above 15360 MiB returns a terminal failure; the caller
 must stop refinement. Linux/macOS process peak RSS measurement is provided;
 other platforms must supply a measured peak rather than assume zero. This
@@ -124,7 +139,8 @@ must reduce the appropriate job peak before recording it.
 
 Tests derive all exact values from these unit-box fields, with k=mu=1,
 nu=0 (E=2), absolute source power P=2 and predeclared expansion contrast 1:
-thermal_scale=2, warpage_scale=2 and traction_scale=4. These are separate
+legacy characteristics thermal=2, warpage=2 and traction=4 (unused by the
+stop denominator). These are separate
 manufactured heat/elasticity verification problems, not a coupled thermal
 loading validation.
 
