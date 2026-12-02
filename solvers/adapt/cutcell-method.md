@@ -157,3 +157,11 @@ finite difference on a cut/merged/hanging mesh. Goal marking is also tested with
 disjoint goal supports: a goal above tolerance drives refinement while goals far
 below tolerance do not consume the marking budget. These are method checks; no
 package reference value or acceptance tolerance is fitted.
+
+The k=1 package remains a fail-closed convergence experiment. Under the
+solver-architect ruling §8.6 (2026-12-02 17:58), a small DWR ratio cannot
+justify stopping when the finest window is divergent or has no Richardson
+root in the declared range. Reaching the fixed level cap is a failure; it
+is not evidence of mesh independence. Fixed directional-refinement and
+analytic strip studies are required before attributing the observed bending
+drift to adaptivity or selecting a higher-order element.
