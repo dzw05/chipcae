@@ -137,52 +137,144 @@ double laplacian(const Frame& f, std::size_t i) {
 Matrix multiply(const Matrix& a, const Matrix& b) {
     Matrix c(a.rows, b.cols);
     for (std::size_t i = 0; i < a.rows; ++i)
-        for (std::size_t k = 0; k < a.cols; ++k)
-            for (std::size_t j = 0; j < b.cols; ++j)
-                c(i, j) += a(i, k) * b(k, j);
+        for (std::size_t j = 0; j < b.cols; ++j) {
+            long double sum = 0;
+            for (std::size_t k = 0; k < a.cols; ++k)
+                sum += static_cast<long double>(a(i, k)) * b(k, j);
+            c(i, j) = static_cast<double>(sum);
+        }
     return c;
 }
-// Local systems only (<=36 equations). Row scaling and partial pivoting
-// handle the mean constraint as well as the semidefinite energy block.
+// Equilibrated, column-pivoted twice-orthogonalised QR. Local saddle/mean
+// systems only; the existing 1e-13 rank guard is retained.
 Matrix solve_dense(Matrix a, Matrix b) {
-    for (std::size_t i = 0; i < a.rows; ++i) {
+    const auto n = a.rows;
+    using Extended = std::vector<long double>;
+    std::vector<Extended> columns(n, Extended(n));
+    std::vector<long double> scales(n), r(n * n), qt(n * b.cols);
+    std::vector<std::size_t> permutation(n);
+    std::iota(permutation.begin(), permutation.end(), 0);
+    for (std::size_t i = 0; i < n; ++i) {
         double scale = 0;
-        for (std::size_t j = 0; j < a.cols; ++j)
+        for (std::size_t j = 0; j < n; ++j)
             scale = std::max(scale, std::abs(a(i, j)));
         if (!(scale > 0))
             throw std::runtime_error("singular quadratic projector row");
-        for (std::size_t j = 0; j < a.cols; ++j)
-            a(i, j) /= scale;
+        for (std::size_t j = 0; j < n; ++j)
+            columns[j][i] = static_cast<long double>(a(i, j)) / scale;
         for (std::size_t j = 0; j < b.cols; ++j)
             b(i, j) /= scale;
     }
-    for (std::size_t k = 0; k < a.rows; ++k) {
-        std::size_t pivot = k;
-        for (std::size_t i = k + 1; i < a.rows; ++i)
-            if (std::abs(a(i, k)) > std::abs(a(pivot, k)))
-                pivot = i;
-        if (!(std::abs(a(pivot, k)) > 1e-13))
+    const auto inner = [](const Extended& x, const Extended& y) {
+        return std::inner_product(x.begin(), x.end(), y.begin(), 0.L);
+    };
+    for (std::size_t j = 0; j < n; ++j) {
+        scales[j] = std::sqrt(inner(columns[j], columns[j]));
+        if (!(scales[j] > 0))
             throw std::runtime_error("rank-deficient quadratic projector");
-        for (std::size_t j = 0; j < a.cols; ++j)
-            std::swap(a(k, j), a(pivot, j));
+        for (auto& x : columns[j])
+            x /= scales[j];
+    }
+    for (std::size_t k = 0; k < n; ++k) {
+        std::size_t pivot = k;
+        for (std::size_t j = k + 1; j < n; ++j)
+            if (inner(columns[j], columns[j]) > inner(columns[pivot], columns[pivot]))
+                pivot = j;
+        std::swap(columns[k], columns[pivot]);
+        std::swap(permutation[k], permutation[pivot]);
+        for (std::size_t i = 0; i < k; ++i)
+            std::swap(r[i * n + k], r[i * n + pivot]);
+        const auto length = std::sqrt(inner(columns[k], columns[k]));
+        if (!(length > 1e-13L))
+            throw std::runtime_error("rank-deficient quadratic projector");
+        r[k * n + k] = length;
+        for (auto& x : columns[k])
+            x /= length;
         for (std::size_t j = 0; j < b.cols; ++j)
-            std::swap(b(k, j), b(pivot, j));
-        const double diagonal = a(k, k);
-        for (std::size_t j = k; j < a.cols; ++j)
-            a(k, j) /= diagonal;
-        for (std::size_t j = 0; j < b.cols; ++j)
-            b(k, j) /= diagonal;
-        for (std::size_t i = 0; i < a.rows; ++i) {
-            if (i == k)
-                continue;
-            const double factor = a(i, k);
-            for (std::size_t j = k; j < a.cols; ++j)
-                a(i, j) -= factor * a(k, j);
-            for (std::size_t j = 0; j < b.cols; ++j)
-                b(i, j) -= factor * b(k, j);
+            for (std::size_t i = 0; i < n; ++i)
+                qt[k * b.cols + j] += columns[k][i] * b(i, j);
+        for (std::size_t j = k + 1; j < n; ++j)
+            for (unsigned pass = 0; pass < 2; ++pass) {
+                const auto coefficient = inner(columns[k], columns[j]);
+                r[k * n + j] += coefficient;
+                for (std::size_t i = 0; i < n; ++i)
+                    columns[j][i] -= coefficient * columns[k][i];
+            }
+    }
+    Matrix out(n, b.cols);
+    for (std::size_t j = 0; j < b.cols; ++j) {
+        Extended x(n);
+        for (std::size_t i = n; i-- > 0;) {
+            auto value = qt[i * b.cols + j];
+            for (std::size_t k = i + 1; k < n; ++k)
+                value -= r[i * n + k] * x[k];
+            x[i] = value / r[i * n + i];
+            out(permutation[i], j) = static_cast<double>(x[i] / scales[permutation[i]]);
         }
     }
-    return b;
+    return out;
+}
+// The constant is fixed by the cell/face mean. Cholesky of the diagonally
+// scaled positive H1 block is an implicit H1-orthonormal polynomial basis;
+// coefficients are transformed back to the existing scaled monomials.
+Matrix solve_mean(const Matrix& a, const Matrix& b) {
+    const auto n = a.rows;
+    std::vector<long double> scale(n), l(n * n);
+    for (std::size_t i = 1; i < n; ++i) {
+        if (!(a(i, i) > 0))
+            throw std::runtime_error("nonpositive quadratic H1 block");
+        scale[i] = std::sqrt(static_cast<long double>(a(i, i)));
+        for (std::size_t j = 1; j <= i; ++j) {
+            long double value = static_cast<long double>(a(i, j)) / (scale[i] * scale[j]);
+            for (std::size_t k = 1; k < j; ++k)
+                value -= l[i * n + k] * l[j * n + k];
+            if (i == j) {
+                if (!(value > 1e-13L))
+                    throw std::runtime_error("rank-deficient quadratic H1 block");
+                l[i * n + j] = std::sqrt(value);
+            } else
+                l[i * n + j] = value / l[j * n + j];
+        }
+    }
+    Matrix out(n, b.cols);
+    for (std::size_t j = 0; j < b.cols; ++j) {
+        std::vector<long double> x(n);
+        for (std::size_t i = 1; i < n; ++i) {
+            long double value = static_cast<long double>(b(i, j)) / scale[i];
+            for (std::size_t k = 1; k < i; ++k)
+                value -= l[i * n + k] * x[k];
+            x[i] = value / l[i * n + i];
+        }
+        for (std::size_t i = n; i-- > 1;) {
+            auto value = x[i];
+            for (std::size_t k = i + 1; k < n; ++k)
+                value -= l[k * n + i] * x[k];
+            x[i] = value / l[i * n + i];
+            out(i, j) = static_cast<double>(x[i] / scale[i]);
+        }
+        long double mean = b(0, j);
+        for (std::size_t i = 1; i < n; ++i)
+            mean -= static_cast<long double>(a(0, i)) * out(i, j);
+        out(0, j) = static_cast<double>(mean / a(0, 0));
+    }
+    return out;
+}
+// Pi D = I is an exact algebraic identity. Re-express the numerically computed
+// range in the original polynomial coordinates; this near-identity solve
+// removes amplified integration/solve roundoff, not a physical effectivity fit.
+Matrix reproduce(Matrix pi, const Matrix& dofs, double consistency_guard = 2e-9) {
+    const auto identity = multiply(pi, dofs);
+    double defect = 0;
+    for (std::size_t i = 0; i < identity.rows; ++i)
+        for (std::size_t j = 0; j < identity.cols; ++j)
+            defect = std::max(defect, std::abs(identity(i, j) - (i == j ? 1. : 0.)));
+    // Preserve the original local consistency guard BEFORE the roundoff repair.
+    if (!(defect <= consistency_guard))
+        throw std::runtime_error(
+            "quadratic polynomial projector is inconsistent before refinement");
+    if (std::getenv("CHIPCAE_CUTCELL_PROJECTOR_TRACE"))
+        std::cout << "projector rows=" << pi.rows << " raw_reproduction=" << defect << std::endl;
+    return solve_dense(identity, std::move(pi));
 }
 struct Local {
     Frame frame;
@@ -235,7 +327,23 @@ Local face_projection(const Mesh& mesh, const Face& face, const std::vector<std:
     for (std::size_t j = 0; j < 6; ++j)
         g(0, j) = mean[j];
     b(0, nd - 1) = 1;
-    out.pi = solve_dense(std::move(g), std::move(b));
+    out.pi = solve_mean(g, b);
+    Matrix dofs(nd, 6);
+    for (std::size_t i = 0; i < nd; ++i) {
+        if (i + 1 == nd) {
+            for (std::size_t j = 0; j < 6; ++j)
+                dofs(i, j) = mean[j];
+        } else {
+            const Vec3 x = i < n ? mesh.vertices[face.vertices[i]]
+                                 : (mesh.vertices[face.vertices[i - n]] +
+                                    mesh.vertices[face.vertices[(i - n + 1) % n]]) *
+                                       .5;
+            const auto v = basis(out.frame, x);
+            for (std::size_t j = 0; j < 6; ++j)
+                dofs(i, j) = v.value[j];
+        }
+    }
+    out.pi = reproduce(std::move(out.pi), dofs);
     return out;
 }
 struct Space {
@@ -345,7 +453,7 @@ Local cell_projection(const Mesh& mesh, const Space& s, std::size_t e, const Rul
     for (std::size_t j = 0; j < 10; ++j)
         g(0, j) = mean[j];
     b(0, nd - 1) = 1;
-    out.pi = solve_dense(std::move(g), std::move(b));
+    out.pi = solve_mean(g, b);
     out.dof_polynomial = Matrix(nd, 10);
     for (std::size_t i = 0; i < nd; ++i) {
         const auto& dof = s.dofs[out.ids[i]];
@@ -366,6 +474,7 @@ Local cell_projection(const Mesh& mesh, const Space& s, std::size_t e, const Rul
         for (std::size_t j = 0; j < 10; ++j)
             out.dof_polynomial(i, j) = v[j];
     }
+    out.pi = reproduce(std::move(out.pi), out.dof_polynomial);
     // A broken orientation, moment or shared-entity map must fail locally.
     const auto identity = multiply(out.pi, out.dof_polynomial);
     for (std::size_t i = 0; i < 10; ++i)
@@ -417,67 +526,152 @@ ElasticProjection elastic_projection(const Mesh& mesh,
     const auto nd = cell.ids.size();
     const auto& c = mesh.cells[e];
     ElasticProjection out{Matrix(30, 3 * nd), Matrix(3 * nd, 30), Matrix(30, 30)};
-    Matrix b(30, 3 * nd), constraints(6, 30), rigid(6, 3 * nd);
-    std::array<double, 10> mean{};
-    std::array<Vec3, 10> mean_gradient{};
     const double length = std::cbrt(c.volume);
+    Vec3 size{};
+    for (std::size_t d = 0; d < 3; ++d)
+        size[d] = 1 / cell.frame.axes[d][d];
+    // Moments of (1,y0,y1,y2), accumulated once, rather than thousands of
+    // rounded updates to each Gram entry. Canonical P2 gradients are affine.
+    std::array<long double, 16> moment{};
     for (const auto& q : rule) {
-        const auto v = basis(cell.frame, q.x);
-        std::array<std::array<double, 6>, 30> sigma{};
-        for (std::size_t d = 0; d < 3; ++d)
-            for (std::size_t i = 0; i < 10; ++i) {
-                std::array<Vec3, 3> g{};
-                g[d] = v.gradient[i];
-                sigma[10 * d + i] = stress(m, g, 0);
-            }
-        for (std::size_t i = 0; i < 10; ++i) {
-            mean[i] += q.weight * v.value[i] / c.volume;
-            mean_gradient[i] = mean_gradient[i] + v.gradient[i] * (q.weight / c.volume);
-            for (std::size_t d = 0; d < 3; ++d) {
-                Vec3 unit{};
-                unit[d] = 1;
-                for (std::size_t j = 0; j < 30; ++j)
-                    out.energy(10 * d + i, j) +=
-                        q.weight * dot(v.gradient[i], traction(sigma[j], unit));
-            }
-        }
+        const Vec3 y{(q.x[0] - c.centroid[0]) / size[0],
+                     (q.x[1] - c.centroid[1]) / size[1],
+                     (q.x[2] - c.centroid[2]) / size[2]};
+        const std::array<double, 4> v{1, y[0], y[1], y[2]};
+        for (std::size_t i = 0; i < 4; ++i)
+            for (std::size_t j = 0; j < 4; ++j)
+                moment[4 * i + j] += static_cast<long double>(q.weight) * v[i] * v[j];
     }
-    for (std::size_t d = 0; d < 3; ++d) {
-        Vec3 unit{};
-        unit[d] = 1;
+    std::array<std::array<Vec3, 4>, 10> gradient{};
+    for (std::size_t i = 0; i < 10; ++i)
+        for (std::size_t d = 0; d < 3; ++d)
+            if (powers[i][d]) {
+                auto remaining = powers[i];
+                --remaining[d];
+                std::size_t coordinate = 0;
+                for (std::size_t j = 0; j < 3; ++j)
+                    if (remaining[j])
+                        coordinate = j + 1;
+                gradient[i][coordinate][d] = static_cast<double>(powers[i][d]) / size[d];
+            }
+    for (std::size_t d = 0; d < 3; ++d)
         for (std::size_t i = 0; i < 10; ++i) {
-            constraints(d, 10 * d + i) = mean[i];
-            const auto rotation = cross(mean_gradient[i], unit) * (length / 2);
-            for (std::size_t a = 0; a < 3; ++a)
-                constraints(3 + a, 10 * d + i) = rotation[a];
+            Vec3 unit{};
+            unit[d] = 1;
+            for (std::size_t j = 0; j < 30; ++j) {
+                long double value = 0;
+                for (std::size_t q = 0; q < 4; ++q) {
+                    std::array<Vec3, 3> g{};
+                    g[j / 10] = gradient[j % 10][q];
+                    const auto t = traction(stress(m, g, 0), unit);
+                    for (std::size_t r = 0; r < 4; ++r)
+                        value += moment[4 * q + r] * dot(gradient[i][r], t);
+                }
+                out.energy(10 * d + i, j) = static_cast<double>(value);
+            }
             for (std::size_t j = 0; j < nd; ++j)
                 out.dof_polynomial(3 * j + d, 10 * d + i) = cell.dof_polynomial(j, i);
         }
+    // Six exact rigid fields and 24 pure constant/linear strain fields.
+    // For linear epsilon, H_i,jk = epsilon_ij,k + epsilon_ik,j - epsilon_jk,i.
+    // This separates thin-layer bending from its cancelling shear terms BEFORE
+    // integration. It is a polynomial change of basis, not a load-dependent fit.
+    Matrix transform(30, 30), constraints(6, 30), rigid(6, 3 * nd);
+    for (std::size_t d = 0; d < 3; ++d) {
+        transform(10 * d, d) = 1;
+        constraints(d, d) = 1;
+        constraints(3 + d, 3 + d) = 1;
         rigid(d, 3 * (nd - 1) + d) = 1;
+        Vec3 axis{};
+        axis[d] = 1;
+        for (std::size_t j = 0; j < 3; ++j) {
+            Vec3 coordinate{};
+            coordinate[j] = size[j] / length;
+            const auto rotation = cross(axis, coordinate);
+            for (std::size_t i = 0; i < 3; ++i)
+                transform(10 * i + 1 + j, 3 + d) = rotation[i];
+        }
     }
+    constexpr std::array<std::array<std::size_t, 2>, 6> pairs{
+        {{0, 0}, {1, 1}, {2, 2}, {0, 1}, {1, 2}, {0, 2}}};
+    std::array<std::array<double, 6>, 30> sigma{};
+    std::array<std::size_t, 30> coordinate{}, strain_component{};
+    std::array<double, 30> amplitude{};
+    for (std::size_t degree = 0; degree < 4; ++degree)
+        for (std::size_t component = 0; component < 6; ++component) {
+            const auto mode = 6 + 6 * degree + component;
+            const auto [a, b] = pairs[component];
+            coordinate[mode] = degree;
+            strain_component[mode] = component;
+            std::array<Vec3, 3> epsilon{};
+            epsilon[a][b] = epsilon[b][a] = 1;
+            sigma[mode] = stress(m, epsilon, 0);
+            if (degree == 0) {
+                for (std::size_t i = 0; i < 3; ++i)
+                    for (std::size_t j = 0; j < 3; ++j)
+                        transform(10 * i + 1 + j, mode) = epsilon[i][j] * size[j];
+            } else {
+                const auto derivative = [&](std::size_t i, std::size_t j, std::size_t k) {
+                    return k + 1 == degree ? epsilon[i][j] / size[k] : 0.;
+                };
+                for (std::size_t i = 0; i < 3; ++i)
+                    for (std::size_t j = 4; j < 10; ++j) {
+                        std::array<std::size_t, 2> indices{};
+                        std::size_t count = 0;
+                        for (std::size_t d = 0; d < 3; ++d)
+                            for (unsigned k = 0; k < powers[j][d]; ++k)
+                                indices[count++] = d;
+                        const auto r = indices[0], t = indices[1];
+                        const double h =
+                            derivative(i, r, t) + derivative(i, t, r) - derivative(r, t, i);
+                        transform(10 * i + j, mode) = h * size[r] * size[t] * (r == t ? .5 : 1.);
+                    }
+            }
+            const double energy = sigma[mode][component] * (a == b ? 1. : 2.) *
+                                  static_cast<double>(moment[4 * degree + degree]);
+            amplitude[mode] = 1 / std::sqrt(energy);
+            for (auto& x : sigma[mode])
+                x *= amplitude[mode];
+            for (std::size_t i = 0; i < 30; ++i)
+                transform(i, mode) *= amplitude[mode];
+            for (std::size_t d = 0; d < 3; ++d)
+                for (std::size_t j = 0; j < 10; ++j)
+                    constraints(d, mode) +=
+                        cell.dof_polynomial(nd - 1, j) * transform(10 * d + j, mode);
+        }
+    Matrix energy(30, 30), rhs(30, 3 * nd);
+    for (std::size_t i = 6; i < 30; ++i)
+        for (std::size_t j = 6; j < 30; ++j) {
+            const auto component = strain_component[j];
+            const auto [a, b] = pairs[component];
+            energy(i, j) = sigma[i][component] * amplitude[j] * (a == b ? 1. : 2.) *
+                           static_cast<double>(moment[4 * coordinate[i] + coordinate[j]]);
+        }
     for (const auto& ref : c.faces) {
         const auto& face = mesh.faces[ref.face];
         const auto& fp = s.faces[ref.face];
         const auto normal = face.normal * ref.sign;
         Matrix mixed(30, 18);
         for (const auto& q : face_rule(mesh, face)) {
-            const auto v = basis(cell.frame, q.x), w = basis(fp.frame, q.x);
-            for (std::size_t d = 0; d < 3; ++d)
-                for (std::size_t i = 0; i < 10; ++i) {
-                    std::array<Vec3, 3> g{};
-                    g[d] = v.gradient[i];
-                    const auto t = traction(stress(m, g, 0), normal);
-                    for (std::size_t a = 0; a < 3; ++a)
-                        for (std::size_t j = 0; j < 6; ++j)
-                            mixed(10 * d + i, 6 * a + j) += q.weight * t[a] * w.value[j];
-                }
+            const auto w = basis(fp.frame, q.x);
+            for (std::size_t i = 6; i < 30; ++i) {
+                const auto k = coordinate[i];
+                const double y = k == 0 ? 1. : (q.x[k - 1] - c.centroid[k - 1]) / size[k - 1];
+                const auto t = traction(sigma[i], normal) * y;
+                for (std::size_t d = 0; d < 3; ++d)
+                    for (std::size_t j = 0; j < 6; ++j)
+                        mixed(i, 6 * d + j) += q.weight * t[d] * w.value[j];
+            }
         }
         for (std::size_t j = 0; j < fp.ids.size(); ++j) {
             const auto index = local_index(cell, fp.ids[j]);
-            for (std::size_t i = 0; i < 30; ++i)
-                for (std::size_t a = 0; a < 3; ++a)
+            for (std::size_t i = 6; i < 30; ++i)
+                for (std::size_t d = 0; d < 3; ++d) {
+                    long double value = 0;
                     for (std::size_t k = 0; k < 6; ++k)
-                        b(i, 3 * index + a) += mixed(i, 6 * a + k) * fp.pi(k, j);
+                        value += static_cast<long double>(mixed(i, 6 * d + k)) * fp.pi(k, j);
+                    rhs(i, 3 * index + d) += static_cast<double>(value);
+                }
         }
         const auto index = local_index(cell, fp.ids.back());
         for (std::size_t d = 0; d < 3; ++d) {
@@ -488,41 +682,35 @@ ElasticProjection elastic_projection(const Mesh& mesh,
                 rigid(3 + a, 3 * index + d) += rotation[a];
         }
     }
-    const double mu = m.young / (2 * (1 + m.poisson)),
-                 lambda = m.young * m.poisson / ((1 + m.poisson) * (1 - 2 * m.poisson));
-    for (std::size_t d = 0; d < 3; ++d)
-        for (std::size_t i = 0; i < 10; ++i) {
-            const auto h = hessian(cell.frame, i);
-            for (std::size_t a = 0; a < 3; ++a) {
-                const double div =
-                    (lambda + mu) * h[a][d] + (a == d ? mu * laplacian(cell.frame, i) : 0);
-                b(10 * d + i, 3 * (nd - 1) + a) -= c.volume * div;
-            }
+    for (std::size_t i = 6; i < 30; ++i)
+        if (coordinate[i] != 0) {
+            const auto k = coordinate[i] - 1;
+            Vec3 direction{};
+            direction[k] = 1 / size[k];
+            const auto div = traction(sigma[i], direction);
+            for (std::size_t d = 0; d < 3; ++d)
+                rhs(i, 3 * (nd - 1) + d) -= c.volume * div[d];
         }
-    // Energy projection, not three independent scalar projections. Its six
-    // rigid modes are fixed by mean displacement and mean infinitesimal rotation.
-    double scale = 0;
-    for (std::size_t i = 0; i < 30; ++i)
-        scale += out.energy(i, i) / 30;
-    if (!(scale > 0 && std::isfinite(scale)))
-        throw std::runtime_error("invalid quadratic elastic energy scale");
-    Matrix augmented(36, 36), rhs(36, 3 * nd);
+    Matrix augmented(36, 36), load(36, 3 * nd);
     for (std::size_t i = 0; i < 30; ++i) {
         for (std::size_t j = 0; j < 30; ++j)
-            augmented(i, j) = out.energy(i, j) / scale;
+            augmented(i, j) = energy(i, j);
         for (std::size_t j = 0; j < 3 * nd; ++j)
-            rhs(i, j) = b(i, j) / scale;
+            load(i, j) = rhs(i, j);
     }
     for (std::size_t a = 0; a < 6; ++a) {
         for (std::size_t i = 0; i < 30; ++i)
             augmented(30 + a, i) = augmented(i, 30 + a) = constraints(a, i);
-        for (std::size_t i = 0; i < 3 * nd; ++i)
-            rhs(30 + a, i) = rigid(a, i);
+        for (std::size_t j = 0; j < 3 * nd; ++j)
+            load(30 + a, j) = rigid(a, j);
     }
-    const auto solution = solve_dense(std::move(augmented), std::move(rhs));
+    const auto solved = solve_dense(std::move(augmented), std::move(load));
+    Matrix coefficients(30, 3 * nd);
     for (std::size_t i = 0; i < 30; ++i)
         for (std::size_t j = 0; j < 3 * nd; ++j)
-            out.pi(i, j) = solution(i, j);
+            coefficients(i, j) = solved(i, j);
+    out.pi = multiply(transform, coefficients);
+    out.pi = reproduce(std::move(out.pi), out.dof_polynomial, 2e-8);
     const auto identity = multiply(out.pi, out.dof_polynomial);
     for (std::size_t i = 0; i < 30; ++i)
         for (std::size_t j = 0; j < 30; ++j)
@@ -530,6 +718,7 @@ ElasticProjection elastic_projection(const Mesh& mesh,
                 throw std::runtime_error("quadratic elastic energy projector is inconsistent");
     return out;
 }
+
 bool valid(const Material& m) {
     return std::isfinite(m.conductivity) && m.conductivity > 0 && std::isfinite(m.young) &&
            m.young > 0 && std::isfinite(m.poisson) && m.poisson > -1 && m.poisson < .5 &&
@@ -792,11 +981,13 @@ Result<Solution> solve(const Mesh& mesh,
             for (const auto& op : system.faces)
                 face_bytes += sizeof(std::size_t) * op.ids.capacity() +
                               sizeof(double) * op.projection.entries.capacity();
+#if defined(__linux__)
             std::ifstream status("/proc/self/status");
             std::string line;
             while (std::getline(status, line))
                 if (line.starts_with("VmRSS:"))
                     std::cerr << "k2_after_assembly " << line << std::endl;
+#endif
             std::cerr << "k2_storage n=" << out.free_dofs << " nnz=" << matrix.values.size()
                       << " csr_bytes="
                       << sizeof(std::size_t) *

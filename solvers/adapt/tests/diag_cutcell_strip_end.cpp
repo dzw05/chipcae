@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <chrono>
 #include <iomanip>
+#include <limits>
 using namespace chipcae::adapt;
 using namespace chipcae::adapt::cutcell;
 int main(int argc, char** argv) {
@@ -63,7 +64,8 @@ int main(int argc, char** argv) {
             return -.5 * kappa * x[0] * x[0] + alpha * x[2] + a1 * t;
         };
         std::vector<double> expected(s.values.size());
-        double error = 0, scale = 0;
+        double error = 0, scale = 0, reference_moment_error = 0;
+        std::vector<double> analytic_expected(s.values.size());
         for (std::size_t i = 0; i < s.dofs.size(); ++i)
             for (std::size_t d = 0; d < 3; ++d) {
                 const auto& dof = s.dofs[i];
@@ -75,17 +77,45 @@ int main(int argc, char** argv) {
                 if (dof.kind == k2::DofKind::CellMean)
                     value = k2::integrate_cell(*mesh.value, dof.entity, fun) /
                             mesh.value->cells[dof.entity].volume;
+                Vec3 lo = dof.point, hi = dof.point;
+                if (dof.kind == k2::DofKind::FaceMean || dof.kind == k2::DofKind::CellMean) {
+                    const auto& vertices = dof.kind == k2::DofKind::FaceMean
+                                               ? mesh.value->faces[dof.entity].vertices
+                                               : mesh.value->cells[dof.entity].vertices;
+                    lo = hi = mesh.value->vertices[vertices.front()];
+                    for (auto v : vertices)
+                        for (std::size_t j = 0; j < 3; ++j) {
+                            lo[j] = std::min(lo[j], mesh.value->vertices[v][j]);
+                            hi[j] = std::max(hi[j], mesh.value->vertices[v][j]);
+                        }
+                }
+                const auto mean = (lo + hi) * .5;
+                const double mean_x2 = (lo[0] * lo[0] + lo[0] * hi[0] + hi[0] * hi[0]) / 3;
+                const double alpha = mean[2] < 0 ? a1 : a2;
+                const double analytic = d == 0   ? mean[0] * (extension + kappa * mean[2])
+                                        : d == 1 ? 0.
+                                                 : -.5 * kappa * mean_x2 + alpha * mean[2] + a1 * t;
+                analytic_expected[3 * i + d] = analytic;
+                reference_moment_error =
+                    std::max(reference_moment_error, std::abs(value - analytic));
                 expected[3 * i + d] = value;
                 error = std::max(error, std::abs(value - s.values[3 * i + d]));
                 scale = std::max(scale, std::abs(value));
             }
-        long double residual2 = 0, rhs2 = 0;
+        long double residual2 = 0, rhs2 = 0, matrix2 = 0, analytic_residual2 = 0, solution2 = 0;
         const auto& sys = *s.system;
         for (std::size_t i = 0; i < sys.matrix.size(); ++i) {
-            long double r = sys.rhs[i];
-            for (auto k = sys.matrix.offsets[i]; k < sys.matrix.offsets[i + 1]; ++k)
+            long double r = sys.rhs[i], analytic_r = r;
+            solution2 += static_cast<long double>(expected[sys.free_indices[i]]) *
+                         expected[sys.free_indices[i]];
+            for (auto k = sys.matrix.offsets[i]; k < sys.matrix.offsets[i + 1]; ++k) {
                 r -= static_cast<long double>(sys.matrix.values[k]) *
                      expected[sys.free_indices[sys.matrix.columns[k]]];
+                analytic_r -= static_cast<long double>(sys.matrix.values[k]) *
+                              analytic_expected[sys.free_indices[sys.matrix.columns[k]]];
+                matrix2 += static_cast<long double>(sys.matrix.values[k]) * sys.matrix.values[k];
+            }
+            analytic_residual2 += analytic_r * analytic_r;
             residual2 += r * r;
             rhs2 += static_cast<long double>(sys.rhs[i]) * sys.rhs[i];
         }
@@ -104,6 +134,13 @@ int main(int argc, char** argv) {
                   << " DOF=" << s.free_dofs << " curvature_ratio=" << curvature / kappa
                   << " max_DOF_error_m=" << error << " max_relative_DOF_error=" << error / scale
                   << " analytic_field_CSR_residual=" << std::sqrt(residual2 / rhs2)
+                  << " roundoff_scale="
+                  << std::numeric_limits<double>::epsilon() * std::sqrt(matrix2 * solution2 / rhs2)
+                  << " CSR_residual_over_roundoff="
+                  << std::sqrt(residual2) /
+                         (std::numeric_limits<double>::epsilon() * std::sqrt(matrix2 * solution2))
+                  << " analytic_moment_CSR_residual=" << std::sqrt(analytic_residual2 / rhs2)
+                  << " reference_moment_max_error=" << reference_moment_error
                   << " solver_true_residual=" << s.relative_residual
                   << " refinements=" << s.iterations << " peakMiB=" << *rss.value << " seconds="
                   << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()

@@ -225,3 +225,21 @@ A nonzero recovered thermal weight, rather than same-space Galerkin residual
 contraction, supplies the enrichment. This estimator construction alone does
 not certify convergence of the registered package QoIs; the unchanged stop
 checks provide that decision.
+
+Local scalar P2 projection eliminates the constant mean constraint and factors
+the positive H1 block with diagonally equilibrated Cholesky. This is an
+implicit H1 orthonormal basis; stored coefficients retain the original
+centred, directionally scaled monomial convention. Elasticity retains its
+six mean displacement/rotation constraints. Its polynomial coordinates are
+six exact rigid fields plus 24 pure constant/linear strain fields. The
+kinematic identity H_i,jk=epsilon_ij,k+epsilon_ik,j-epsilon_jk,i constructs
+the quadratic fields without subtracting large shear terms during strain
+evaluation. Elastic energy normalization precedes equilibrated, pivoted,
+twice-orthogonalised QR instead of Gauss-Jordan. The normalized rank guard
+remains 1e-13. A near-identity polynomial coordinate solve enforces the exact
+algebraic identity Pi D=I after quadrature roundoff; the original local
+consistency checks also run before this correction, so a broken map is not
+accepted by normalization. Matrix products accumulate in extended precision.
+The strip diagnostic independently checks closed-form rectangular face/cell
+moments against quadrature, and reports the analytic-DOF CSR residual both
+raw and normalized by eps*||K||_F*||u||_2/||f||_2.
