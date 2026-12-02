@@ -574,17 +574,25 @@ void run(pf::Kind kind, double quadratic, bool require_convergence) {
     else {
         // An independent formal GCI sign check on the stop window: the finest
         // three levels (Zhiwei 2026-12-02 11:10). An oscillation inside the
-        // window must fail closed.
-        bool oscillating = false;
-        const std::size_t first_triple =
-            stop.history.size() >= ad::kStopWindowLevels ? stop.history.size() - 1 : 0;
-        for (std::size_t q = 0; q < 3; ++q)
-            for (std::size_t i = std::max<std::size_t>(2, first_triple); i < stop.history.size();
-                 ++i)
-                oscillating |= (stop.history[i].qoi[q] - stop.history[i - 1].qoi[q]) *
-                                   (stop.history[i - 1].qoi[q] - stop.history[i - 2].qoi[q]) <
-                               0;
-        require(!oscillating || !report.converged, "oscillating manufactured QoI must fail closed");
+        // window may stop only when the Stern, Wilson, Coleman & Paterson
+        // (2001) uncertainty U/|Q| = (max-min)/(2|Q_fine|) is below the QoI
+        // tolerance (Zhiwei 2026-12-02 11:38); otherwise it must fail closed.
+        const std::size_t n = stop.history.size();
+        if (n >= ad::kStopWindowLevels)
+            for (std::size_t q = 0; q < 3; ++q) {
+                const double a = stop.history[n - 3].qoi[q], b = stop.history[n - 2].qoi[q],
+                             c = stop.history[n - 1].qoi[q];
+                if ((c - b) * (b - a) >= 0)
+                    continue;
+                const double u = (std::max({a, b, c}) - std::min({a, b, c})) / 2;
+                const double stern =
+                    std::abs(c) > 0 ? u / std::abs(c) : std::numeric_limits<double>::infinity();
+                std::cout << "oscillatory goal=" << q << " U/|Q|=" << stern << '\n';
+                require(!report.converged || (stop.tol_rel[q] && stern <= *stop.tol_rel[q] &&
+                                              std::abs(report.doors[q].gci_value - stern) <=
+                                                  1e-12 * std::max(1.0, stern)),
+                        "oscillating manufactured QoI stops only with Stern U/|Q| below tol");
+            }
     }
     if (require_convergence) {
         stop.tol_rel[0].reset();
