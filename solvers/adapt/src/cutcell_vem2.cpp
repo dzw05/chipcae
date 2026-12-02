@@ -399,6 +399,131 @@ Matrix stiffness(const Matrix& pi, const Matrix& dof_polynomial, const Matrix& e
         }
     return k;
 }
+struct ElasticProjection {
+    Matrix pi, dof_polynomial, energy;
+};
+ElasticProjection elastic_projection(const Mesh& mesh,
+                                     const Space& s,
+                                     std::size_t e,
+                                     const Local& cell,
+                                     const Rule& rule,
+                                     const Material& m) {
+    const auto nd = cell.ids.size();
+    const auto& c = mesh.cells[e];
+    ElasticProjection out{Matrix(30, 3 * nd), Matrix(3 * nd, 30), Matrix(30, 30)};
+    Matrix b(30, 3 * nd), constraints(6, 30), rigid(6, 3 * nd);
+    std::array<double, 10> mean{};
+    std::array<Vec3, 10> mean_gradient{};
+    const double length = std::cbrt(c.volume);
+    for (const auto& q : rule) {
+        const auto v = basis(cell.frame, q.x);
+        std::array<std::array<double, 6>, 30> sigma{};
+        for (std::size_t d = 0; d < 3; ++d)
+            for (std::size_t i = 0; i < 10; ++i) {
+                std::array<Vec3, 3> g{};
+                g[d] = v.gradient[i];
+                sigma[10 * d + i] = stress(m, g, 0);
+            }
+        for (std::size_t i = 0; i < 10; ++i) {
+            mean[i] += q.weight * v.value[i] / c.volume;
+            mean_gradient[i] = mean_gradient[i] + v.gradient[i] * (q.weight / c.volume);
+            for (std::size_t d = 0; d < 3; ++d) {
+                Vec3 unit{};
+                unit[d] = 1;
+                for (std::size_t j = 0; j < 30; ++j)
+                    out.energy(10 * d + i, j) +=
+                        q.weight * dot(v.gradient[i], traction(sigma[j], unit));
+            }
+        }
+    }
+    for (std::size_t d = 0; d < 3; ++d) {
+        Vec3 unit{};
+        unit[d] = 1;
+        for (std::size_t i = 0; i < 10; ++i) {
+            constraints(d, 10 * d + i) = mean[i];
+            const auto rotation = cross(mean_gradient[i], unit) * (length / 2);
+            for (std::size_t a = 0; a < 3; ++a)
+                constraints(3 + a, 10 * d + i) = rotation[a];
+            for (std::size_t j = 0; j < nd; ++j)
+                out.dof_polynomial(3 * j + d, 10 * d + i) = cell.dof_polynomial(j, i);
+        }
+        rigid(d, 3 * (nd - 1) + d) = 1;
+    }
+    for (const auto& ref : c.faces) {
+        const auto& face = mesh.faces[ref.face];
+        const auto& fp = s.faces[ref.face];
+        const auto normal = face.normal * ref.sign;
+        Matrix mixed(30, 18);
+        for (const auto& q : face_rule(mesh, face)) {
+            const auto v = basis(cell.frame, q.x), w = basis(fp.frame, q.x);
+            for (std::size_t d = 0; d < 3; ++d)
+                for (std::size_t i = 0; i < 10; ++i) {
+                    std::array<Vec3, 3> g{};
+                    g[d] = v.gradient[i];
+                    const auto t = traction(stress(m, g, 0), normal);
+                    for (std::size_t a = 0; a < 3; ++a)
+                        for (std::size_t j = 0; j < 6; ++j)
+                            mixed(10 * d + i, 6 * a + j) += q.weight * t[a] * w.value[j];
+                }
+        }
+        for (std::size_t j = 0; j < fp.ids.size(); ++j) {
+            const auto index = local_index(cell, fp.ids[j]);
+            for (std::size_t i = 0; i < 30; ++i)
+                for (std::size_t a = 0; a < 3; ++a)
+                    for (std::size_t k = 0; k < 6; ++k)
+                        b(i, 3 * index + a) += mixed(i, 6 * a + k) * fp.pi(k, j);
+        }
+        const auto index = local_index(cell, fp.ids.back());
+        for (std::size_t d = 0; d < 3; ++d) {
+            Vec3 unit{};
+            unit[d] = 1;
+            const auto rotation = cross(normal, unit) * (length * face.area / (2 * c.volume));
+            for (std::size_t a = 0; a < 3; ++a)
+                rigid(3 + a, 3 * index + d) += rotation[a];
+        }
+    }
+    const double mu = m.young / (2 * (1 + m.poisson)),
+                 lambda = m.young * m.poisson / ((1 + m.poisson) * (1 - 2 * m.poisson));
+    for (std::size_t d = 0; d < 3; ++d)
+        for (std::size_t i = 0; i < 10; ++i) {
+            const auto h = hessian(cell.frame, i);
+            for (std::size_t a = 0; a < 3; ++a) {
+                const double div =
+                    (lambda + mu) * h[a][d] + (a == d ? mu * laplacian(cell.frame, i) : 0);
+                b(10 * d + i, 3 * (nd - 1) + a) -= c.volume * div;
+            }
+        }
+    // Energy projection, not three independent scalar projections. Its six
+    // rigid modes are fixed by mean displacement and mean infinitesimal rotation.
+    double scale = 0;
+    for (std::size_t i = 0; i < 30; ++i)
+        scale += out.energy(i, i) / 30;
+    if (!(scale > 0 && std::isfinite(scale)))
+        throw std::runtime_error("invalid quadratic elastic energy scale");
+    Matrix augmented(36, 36), rhs(36, 3 * nd);
+    for (std::size_t i = 0; i < 30; ++i) {
+        for (std::size_t j = 0; j < 30; ++j)
+            augmented(i, j) = out.energy(i, j) / scale;
+        for (std::size_t j = 0; j < 3 * nd; ++j)
+            rhs(i, j) = b(i, j) / scale;
+    }
+    for (std::size_t a = 0; a < 6; ++a) {
+        for (std::size_t i = 0; i < 30; ++i)
+            augmented(30 + a, i) = augmented(i, 30 + a) = constraints(a, i);
+        for (std::size_t i = 0; i < 3 * nd; ++i)
+            rhs(30 + a, i) = rigid(a, i);
+    }
+    const auto solution = solve_dense(std::move(augmented), std::move(rhs));
+    for (std::size_t i = 0; i < 30; ++i)
+        for (std::size_t j = 0; j < 3 * nd; ++j)
+            out.pi(i, j) = solution(i, j);
+    const auto identity = multiply(out.pi, out.dof_polynomial);
+    for (std::size_t i = 0; i < 30; ++i)
+        for (std::size_t j = 0; j < 30; ++j)
+            if (std::abs(identity(i, j) - (i == j ? 1. : 0.)) > 2e-8)
+                throw std::runtime_error("quadratic elastic energy projector is inconsistent");
+    return out;
+}
 bool valid(const Material& m) {
     return std::isfinite(m.conductivity) && m.conductivity > 0 && std::isfinite(m.young) &&
            m.young > 0 && std::isfinite(m.poisson) && m.poisson > -1 && m.poisson < .5 &&
@@ -425,10 +550,11 @@ prescribed(const Mesh& mesh, const Dof& dof, const Problem& p, std::size_t compo
                      }) /
            measure;
 }
-Result<Solution> solve(const Mesh& mesh, const Problem& p) {
+Result<Solution> solve(const Mesh& mesh, const Problem& p, std::size_t components) {
     try {
-        if (!p.dirichlet || mesh.cells.empty())
-            return {std::nullopt, "missing quadratic constraints or cells"};
+        if (!p.dirichlet || mesh.cells.empty() ||
+            (components == 3 && p.delta_temperature.size() != mesh.cells.size()))
+            return {std::nullopt, "missing quadratic constraints, cells or thermal data"};
         for (const auto& c : mesh.cells) {
             const auto material = p.materials.find(c.material);
             if (material == p.materials.end() || !valid(material->second))
@@ -437,55 +563,85 @@ Result<Solution> solve(const Mesh& mesh, const Problem& p) {
         const auto s = space(mesh);
         Solution out;
         out.dofs = s.dofs;
-        out.values.resize(s.dofs.size());
-        std::vector<std::size_t> free(s.dofs.size(), absent);
-        for (std::size_t i = 0; i < s.dofs.size(); ++i) {
-            const auto v = prescribed(mesh, s.dofs[i], p, 0);
-            if (v) {
-                if (!std::isfinite(*v))
-                    return {std::nullopt, "nonfinite quadratic constraint"};
-                out.values[i] = *v;
-            } else {
-                free[i] = out.free_dofs++;
+        out.values.resize(components * s.dofs.size());
+        std::vector<std::size_t> free(out.values.size(), absent);
+        for (std::size_t i = 0; i < s.dofs.size(); ++i)
+            for (std::size_t d = 0; d < components; ++d) {
+                const auto v = prescribed(mesh, s.dofs[i], p, d);
+                if (v) {
+                    if (!std::isfinite(*v))
+                        return {std::nullopt, "nonfinite quadratic constraint"};
+                    out.values[components * i + d] = *v;
+                } else {
+                    free[components * i + d] = out.free_dofs++;
+                }
             }
-        }
-        if (out.free_dofs == s.dofs.size())
-            return {std::nullopt, "quadratic heat needs an essential constraint"};
+        if (out.values.size() - out.free_dofs < (components == 1 ? 1U : 6U))
+            return {std::nullopt, "insufficient quadratic essential constraints"};
         std::vector<std::map<std::size_t, double>> rows(out.free_dofs);
         std::vector<double> rhs(out.free_dofs);
         std::vector<Local> cells;
         for (std::size_t e = 0; e < mesh.cells.size(); ++e) {
             const auto rule = cell_rule(mesh, e);
             auto local = cell_projection(mesh, s, e, rule);
-            Matrix energy = local.gram;
-            for (auto& value : energy.entries)
-                value *= p.materials.at(mesh.cells[e].material).conductivity;
-            const auto k = stiffness(local.pi, local.dof_polynomial, energy);
-            std::vector<double> polynomial_load(10), load(local.ids.size());
+            const auto& material = p.materials.at(mesh.cells[e].material);
+            Matrix field_pi = local.pi, energy = local.gram, polynomial_dofs = local.dof_polynomial;
+            if (components == 1) {
+                for (auto& value : energy.entries)
+                    value *= material.conductivity;
+            } else {
+                auto elastic = elastic_projection(mesh, s, e, local, rule, material);
+                field_pi = std::move(elastic.pi);
+                energy = std::move(elastic.energy);
+                polynomial_dofs = std::move(elastic.dof_polynomial);
+            }
+            const auto k = stiffness(field_pi, polynomial_dofs, energy);
+            const auto nd = local.ids.size();
+            std::vector<double> polynomial_load(10 * components), load(nd * components);
             if (p.source)
                 for (const auto& q : rule) {
                     const auto f = p.source(q.x, mesh.cells[e].material);
                     if (!std::isfinite(norm(f)))
                         throw std::runtime_error("nonfinite quadratic source");
                     const auto v = basis(local.frame, q.x);
-                    for (std::size_t i = 0; i < 10; ++i)
-                        polynomial_load[i] += q.weight * f[0] * v.value[i];
+                    for (std::size_t d = 0; d < components; ++d)
+                        for (std::size_t i = 0; i < 10; ++i)
+                            polynomial_load[10 * d + i] += q.weight * f[d] * v.value[i];
                 }
-            for (std::size_t i = 0; i < local.ids.size(); ++i) {
-                for (std::size_t j = 0; j < 10; ++j)
-                    load[i] += polynomial_load[j] * local.pi(j, i);
-                const auto row = free[local.ids[i]];
+            for (std::size_t d = 0; d < components; ++d)
+                for (std::size_t i = 0; i < nd; ++i)
+                    for (std::size_t j = 0; j < 10; ++j)
+                        load[components * i + d] += polynomial_load[10 * d + j] * local.pi(j, i);
+            if (components == 3) {
+                const double dt = p.delta_temperature[e];
+                if (!std::isfinite(dt))
+                    throw std::runtime_error("nonfinite quadratic temperature");
+                // Constant thermal stress acts on the true mean face trace.
+                const auto negative_thermal = stress(material, {}, dt);
+                for (const auto& ref : mesh.cells[e].faces) {
+                    const auto& face = mesh.faces[ref.face];
+                    const auto index = local_index(local, s.faces[ref.face].ids.back());
+                    const auto force =
+                        traction(negative_thermal, face.normal) * (-ref.sign * face.area);
+                    for (std::size_t d = 0; d < 3; ++d)
+                        load[3 * index + d] += force[d];
+                }
+            }
+            for (std::size_t i = 0; i < nd * components; ++i) {
+                const auto global_i = components * local.ids[i / components] + i % components;
+                const auto row = free[global_i];
                 if (row == absent)
                     continue;
                 rhs[row] += load[i];
-                for (std::size_t j = 0; j < local.ids.size(); ++j) {
-                    const auto global = local.ids[j];
-                    if (free[global] == absent)
-                        rhs[row] -= k(i, j) * out.values[global];
+                for (std::size_t j = 0; j < nd * components; ++j) {
+                    const auto global_j = components * local.ids[j / components] + j % components;
+                    if (free[global_j] == absent)
+                        rhs[row] -= k(i, j) * out.values[global_j];
                     else
-                        rows[row][free[global]] += k(i, j);
+                        rows[row][free[global_j]] += k(i, j);
                 }
             }
+            local.pi = std::move(field_pi);
             cells.push_back(std::move(local));
         }
         if (p.neumann)
@@ -494,23 +650,25 @@ Result<Solution> solve(const Mesh& mesh, const Problem& p) {
                 if (face.owners.size() != 1)
                     continue;
                 const auto& local = s.faces[f];
-                std::vector<double> polynomial_load(6);
+                std::vector<double> polynomial_load(6 * components);
                 for (const auto& q : face_rule(mesh, face)) {
                     const auto flux =
                         p.neumann(q.x, face.normal, mesh.cells[face.owners[0]].material);
                     if (!std::isfinite(norm(flux)))
                         throw std::runtime_error("nonfinite quadratic flux");
                     const auto v = basis(local.frame, q.x);
-                    for (std::size_t j = 0; j < 6; ++j)
-                        polynomial_load[j] += q.weight * flux[0] * v.value[j];
+                    for (std::size_t d = 0; d < components; ++d)
+                        for (std::size_t j = 0; j < 6; ++j)
+                            polynomial_load[6 * d + j] += q.weight * flux[d] * v.value[j];
                 }
-                for (std::size_t i = 0; i < local.ids.size(); ++i) {
-                    const auto row = free[local.ids[i]];
-                    if (row == absent)
-                        continue;
-                    for (std::size_t j = 0; j < 6; ++j)
-                        rhs[row] += polynomial_load[j] * local.pi(j, i);
-                }
+                for (std::size_t i = 0; i < local.ids.size(); ++i)
+                    for (std::size_t d = 0; d < components; ++d) {
+                        const auto row = free[components * local.ids[i] + d];
+                        if (row == absent)
+                            continue;
+                        for (std::size_t j = 0; j < 6; ++j)
+                            rhs[row] += polynomial_load[6 * d + j] * local.pi(j, i);
+                    }
             }
         CsrMatrix matrix;
         matrix.offsets.push_back(0);
@@ -534,10 +692,12 @@ Result<Solution> solve(const Mesh& mesh, const Problem& p) {
             poly.origin = local.frame.origin;
             for (std::size_t d = 0; d < 3; ++d)
                 poly.inverse_size[d] = local.frame.axes[d][d];
-            poly.coefficients.resize(1);
-            for (std::size_t i = 0; i < 10; ++i)
-                for (std::size_t j = 0; j < local.ids.size(); ++j)
-                    poly.coefficients[0][i] += local.pi(i, j) * out.values[local.ids[j]];
+            poly.coefficients.resize(components);
+            for (std::size_t i = 0; i < 10 * components; ++i)
+                for (std::size_t j = 0; j < components * local.ids.size(); ++j)
+                    poly.coefficients[i / 10][i % 10] +=
+                        local.pi(i, j) *
+                        out.values[components * local.ids[j / components] + j % components];
             out.cells.push_back(std::move(poly));
         }
         return {std::move(out), {}};
@@ -575,6 +735,9 @@ Vec3 Polynomial::gradient(const Vec3& x, std::size_t component) const {
 }
 
 Result<Solution> solve_heat(const Mesh& mesh, const Problem& p) {
-    return solve(mesh, p);
+    return solve(mesh, p, 1);
+}
+Result<Solution> solve_mechanics(const Mesh& mesh, const Problem& p) {
+    return solve(mesh, p, 3);
 }
 } // namespace chipcae::adapt::cutcell::k2

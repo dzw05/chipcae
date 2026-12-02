@@ -1,3 +1,4 @@
+#include "chipcae/adapt/cutcell/vem2.hpp"
 #include "package_fixture.hpp"
 
 #include <algorithm>
@@ -127,7 +128,7 @@ void package(const std::string& mode) {
         test::require(seconds < 540 && *rss.value < 4096, "fixed study resource ceiling");
     }
 }
-void strip(unsigned layers, unsigned nx) {
+void strip(unsigned layers, unsigned nx, bool quadratic) {
     // Long strip, plane strain in y, nu=0 so E is the uniaxial modulus.
     // Timoshenko (1925), DOI 10.1364/JOSA.11.000233. Independently derive
     // epsilon0 and kappa from [A B; B D]{epsilon0,kappa}={N_T,M_T}.
@@ -159,14 +160,35 @@ void strip(unsigned layers, unsigned nx) {
         return std::nullopt;
     };
     const auto start = std::chrono::steady_clock::now();
-    const auto u = solve_mechanics(*mesh.value, p);
-    test::require(bool(u), u.error.c_str());
+    std::vector<double> nodal(3 * mesh.value->vertices.size());
+    std::size_t free_dofs = 0;
+    double residual = 0;
+    if (quadratic) {
+        k2::Problem problem;
+        problem.materials = p.materials;
+        problem.delta_temperature = p.delta_temperature;
+        problem.dirichlet = [&](const Vec3& x, std::size_t d) { return p.dirichlet(0, x, d); };
+        const auto u = k2::solve_mechanics(*mesh.value, problem);
+        test::require(bool(u), u.error.c_str());
+        for (std::size_t i = 0; i < u.value->dofs.size(); ++i)
+            if (u.value->dofs[i].kind == k2::DofKind::Vertex)
+                for (std::size_t d = 0; d < 3; ++d)
+                    nodal[3 * u.value->dofs[i].entity + d] = u.value->values[3 * i + d];
+        free_dofs = u.value->free_dofs;
+        residual = u.value->relative_residual;
+    } else {
+        const auto u = solve_mechanics(*mesh.value, p);
+        test::require(bool(u), u.error.c_str());
+        nodal = u.value->field.nodal;
+        free_dofs = u.value->free_dofs.size();
+        residual = u.value->relative_residual;
+    }
     const auto at = [&](double x) {
         for (std::size_t v = 0; v < mesh.value->vertices.size(); ++v) {
             const auto& pnt = mesh.value->vertices[v];
             if (std::abs(pnt[0] - x) < 1e-14 && std::abs(pnt[1]) < 1e-14 &&
                 std::abs(pnt[2] - t) < 1e-14)
-                return u.value->field.nodal[3 * v + 2];
+                return nodal[3 * v + 2];
         }
         throw std::runtime_error("strip sample vertex missing");
     };
@@ -176,31 +198,31 @@ void strip(unsigned layers, unsigned nx) {
     const double sag = at(mid) - (at(mid - dx) + at(mid + dx)) / 2;
     const auto rss = process_peak_rss_mib();
     test::require(bool(rss), rss.error.c_str());
-    std::cout << "strip layers_per_material=" << layers << " nx=" << nx
-              << " cells=" << mesh.value->cells.size() << " mech_DOF=" << u.value->free_dofs.size()
+    std::cout << "strip order=" << (quadratic ? 2 : 1) << " layers_per_material=" << layers
+              << " nx=" << nx << " cells=" << mesh.value->cells.size() << " mech_DOF=" << free_dofs
               << " kappa=" << curvature << " analytic_kappa=" << kappa
               << " ratio=" << curvature / kappa << " mid_sag=" << sag
-              << " analytic_sag=" << kappa * dx * dx / 2
-              << " residual=" << u.value->relative_residual << " peakMiB=" << *rss.value
-              << " seconds="
+              << " analytic_sag=" << kappa * dx * dx / 2 << " residual=" << residual
+              << " peakMiB=" << *rss.value << " seconds="
               << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()
               << std::endl;
 }
 } // namespace
 int main(int argc, char** argv) {
     try {
-        test::require(argc >= 2,
-                      "usage: diagnostic base|z1|z2|xy1|corners|rotation0|merge|strip [n]");
+        test::require(
+            argc >= 2,
+            "usage: diagnostic base|z1|z2|xy1|corners|rotation0|merge|strip|strip2 [n] [nx]");
         std::cout << std::setprecision(12);
         memory_check();
         const std::string mode = argv[1];
-        if (mode == "strip") {
+        if (mode == "strip" || mode == "strip2") {
             test::require(argc == 3 || argc == 4, "strip requires elements per material [nx]");
             const auto layers = static_cast<unsigned>(std::stoul(argv[2]));
             test::require(layers > 0 && layers <= 32, "strip layer count outside study range");
             const auto nx = argc == 4 ? static_cast<unsigned>(std::stoul(argv[3])) : 64U;
             test::require(nx >= 16 && nx <= 64 && nx % 16 == 0, "strip nx outside study range");
-            strip(layers, nx);
+            strip(layers, nx, mode == "strip2");
         } else {
             package(mode);
         }

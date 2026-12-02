@@ -36,6 +36,7 @@ struct Solution {
 // Enhanced conforming P2 VEM, including face and cell mean moments.
 // This independent verification path does not change k=1 or its stop gate.
 Result<Solution> solve_heat(const Mesh&, const Problem&);
+Result<Solution> solve_mechanics(const Mesh&, const Problem&);
 // Signed retained-piece fans; Duffy/Gauss integration exact through degree 6.
 double integrate_cell(const Mesh&, std::size_t, const std::function<double(const Vec3&)>&);
 double integrate_face(const Mesh&, const Face&, const std::function<double(const Vec3&)>&);

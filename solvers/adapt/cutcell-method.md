@@ -192,3 +192,22 @@ cut MMS with the theoretical third/second L2/H1 orders. Higher-degree
 quadrature uses signed fans of the original convex pieces; no star-shaped
 agglomerate assumption is made. This verification API leaves the existing
 k=1 product loop and its fail-closed stop unchanged.
+
+The vector solver uses a separate P2 elastic energy projector. Integration
+by parts computes its stress-traction face terms and constant stress
+divergence from the enhanced traces and cell means. Mean displacement and
+mean infinitesimal rotation fix its six rigid modes in a local augmented
+system. Thermal loading uses the exact mean face traces of constant cell
+thermal stress. It shares the scalar conforming DOFs and the original PCG
+tolerance, with no change to k=1 assembly. Independent elastic quadratic
+patches include body loading, thermal strain and analytic cut-face traction.
+The scalar and elastic cut MMS tests require both nodal and projected L2
+orders >=2.7 and H1 order >=1.8 (r2 item 4); fixed interior point QoI orders
+are reported without fitting an acceptance threshold.
+
+The coarsest long-strip k=2 result recovers the analytic curvature while
+k=1 remains too stiff. Finer k=2 strip solves can exhaust PCG at the original
+algebraic tolerance; these failures are reported, never accepted as solutions.
+The k=2 work is an element verification milestone. Quadratic transfer,
+QoI adjoints/DWR, and integration into the package adaptation loop remain
+future work, so the failing k=1 package gate still applies.

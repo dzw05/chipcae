@@ -153,3 +153,23 @@ chipcae_set_warnings(chipcae_test_adapt_cutcell_vem2_mms)
 add_test(NAME adapt_cutcell_vem2_mms COMMAND chipcae_test_adapt_cutcell_vem2_mms)
 set_tests_properties(adapt_cutcell_vem2_mms PROPERTIES
     LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)
+
+add_executable(chipcae_test_adapt_cutcell_vem2_mechanics test_cutcell_vem2_mechanics.cpp)
+target_link_libraries(chipcae_test_adapt_cutcell_vem2_mechanics PRIVATE chipcae::adapt)
+chipcae_set_warnings(chipcae_test_adapt_cutcell_vem2_mechanics)
+add_test(NAME adapt_cutcell_vem2_mechanics COMMAND chipcae_test_adapt_cutcell_vem2_mechanics)
+set_tests_properties(adapt_cutcell_vem2_mechanics PROPERTIES
+    LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)
+
+add_executable(chipcae_test_adapt_cutcell_vem2_elastic_mms test_cutcell_vem2_elastic_mms.cpp)
+target_link_libraries(chipcae_test_adapt_cutcell_vem2_elastic_mms PRIVATE chipcae::adapt)
+chipcae_set_warnings(chipcae_test_adapt_cutcell_vem2_elastic_mms)
+add_test(NAME adapt_cutcell_vem2_elastic_mms COMMAND chipcae_test_adapt_cutcell_vem2_elastic_mms)
+set_tests_properties(adapt_cutcell_vem2_elastic_mms PROPERTIES
+    LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)
+
+foreach(_layers IN ITEMS 1 2 4 8)
+    add_custom_target(chipcae_cutcell_locking_k2_strip${_layers}
+        COMMAND chipcae_diag_cutcell_locking strip2 ${_layers} 16
+        DEPENDS chipcae_diag_cutcell_locking USES_TERMINAL VERBATIM)
+endforeach()
