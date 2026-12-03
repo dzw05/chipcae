@@ -41,7 +41,7 @@ existing mesh error mapping; rejected runs exit 14 with a `cell_budget: `
 message and produce neither grid nor EB output.
 
 `--coarse-eq-cap N` accepts an integer in [1, INT_MAX] (default 50000) and sets
-the coarse equation count limit for automatic hierarchy selection (`--levels 0`).
+the coarse-equation cap for automatic hierarchy selection (`--levels 0`).
 With explicit nonzero levels it has no effect. If no eligible coarse level meets
 the limit, rule 2 selects the largest eligible level and emits
 `coarse equations exceed n_cap: L=.. C_L=.. N_L=.. n_cap=..` on stderr as a warning.
