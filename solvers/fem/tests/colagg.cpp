@@ -832,8 +832,16 @@ Spd check_spd(Mat a,
               Mat prolongation,
               const std::vector<PetscInt>& fine_pins,
               bool collect_failed_symmetry = false) {
+    // Symmetry is measured on the separate copy S = A/||A||inf, as approved by
+    // Zhiwei 12-03 08:56; every other check still uses the original operator A.
+    PetscReal anorm = 0;
+    check(MatNorm(a, NORM_INFINITY, &anorm), "coarse operator infinity norm");
+    require(anorm > 0 && std::isfinite(anorm), "coarse operator infinity norm positive");
+    Matrix scaled;
+    check(MatDuplicate(a, MAT_COPY_VALUES, scaled.out()), "coarse symmetry scaling copy");
+    check(MatScale(scaled, 1.0 / anorm), "coarse symmetry scaling");
     PetscBool symmetric = PETSC_FALSE;
-    check(MatIsSymmetric(a, 1e-12, &symmetric), "coarse symmetry");
+    check(MatIsSymmetric(scaled, 1e-12, &symmetric), "coarse symmetry");
     if (symmetric != PETSC_TRUE) {
         Matrix transpose;
         check(MatTranspose(a, MAT_INITIAL_MATRIX, transpose.out()),
@@ -844,7 +852,7 @@ Spd check_spd(Mat a,
         check(MatNorm(transpose, NORM_FROBENIUS, &skew), "symmetry skew norm");
         check(MatNorm(a, NORM_FROBENIUS, &scale), "symmetry scale norm");
         std::cerr << "Coarse symmetry diagnostic: skew Frobenius=" << std::setprecision(17) << skew
-                  << ", relative=" << skew / scale << '\n';
+                  << ", relative=" << skew / scale << ", scaled infinity norm=" << anorm << '\n';
     }
     // Measurement runs retain the failed flag in `correct` and still collect
     // timings. The standalone SPD test continues to fail immediately. Spectral
