@@ -314,6 +314,60 @@ class SoldermaskOpeningCLI(unittest.TestCase):
                                  (disabled / "board.polyset").read_bytes())
                 self.assertEqual(products(out), products(disabled))
 
+    def test_same_line_identity_after_copper_reports_are_removed(self):
+        # Copper SPRs disappear before the classifier numbers surviving SPRs.
+        # Exercise copper before, between and after mask references on one line.
+        references = {"front": ("F.Mask", "C"), "back": ("B.Mask", "C"),
+                      "unknown": ("F.Mask", "missing"),
+                      "copper-front": ("F.Cu", "C"), "copper-back": ("B.Cu", "C")}
+        orders = (("copper-front", "front", "unknown", "back", "copper-back"),
+                  ("unknown", "copper-back", "back", "copper-front", "front"),
+                  ("back", "unknown", "copper-front", "front", "copper-back"),
+                  ("front", "copper-front", "back", "copper-back", "unknown"))
+        for index, order in enumerate(orders):
+            for both_faces in (False, True):
+                with self.subTest(order=order, both_faces=both_faces):
+                    xml = board("")
+                    start = xml.index('<LayerFeature')
+                    end = xml.rindex('</LayerFeature>') + len('</LayerFeature>')
+                    features = []
+                    for label in order:
+                        layer, ref = references[label]
+                        features.append(f'<LayerFeature layerRef="{layer}"><Set>'
+                                        + pad((ref,), labels=(label,)).replace('\n', ' ')
+                                        + '</Set></LayerFeature>')
+                    xml = xml[:start] + ''.join(features) + xml[end:]
+                    source = self.directory / f"interleaved-{index}-{both_faces}.xml"
+                    source.write_text(xml, encoding="utf-8")
+                    line = xml[:start].count('\n') + 1
+                    base_id = f"board/StandardPrimitiveRef/{line}"
+                    survivors = [label for label in order if not label.startswith("copper-")]
+                    ids = {label: base_id + (f"/{i}" if i else "")
+                           for i, label in enumerate(survivors)}
+                    mapping = BASE if both_faces else {
+                        "FR4": "core_eq", "copper": "cu", "layer:F.Mask": "mask_eq"}
+                    disabled = invoke(self.exe, source, source.with_suffix(".disabled"), mapping)
+                    enabled = invoke(self.exe, source, source.with_suffix(".enabled"),
+                                     {**mapping, "soldermask_opening": "air_opening_reg"})
+                    for out in (disabled, enabled):
+                        self.assertEqual((out / "exit.txt").read_text(), "0",
+                                         (out / "stderr.txt").read_text())
+                    old = document(disabled, "import_report.json")
+                    self.assertEqual([d["defect_id"] for d in old["defects"]
+                                      if d["defect_id"].startswith(base_id)],
+                                     [ids[label] for label in survivors])
+                    removed = {ids["front"]}
+                    if both_faces:
+                        removed.add(ids["back"])
+                    self.assertEqual(document(enabled, "import_report.json"), {**old,
+                        "defects": [d for d in old["defects"] if d["defect_id"] not in removed],
+                        "tier_counts": {**old["tier_counts"],
+                                        "B": old["tier_counts"]["B"] - len(removed)}})
+                    old_report = document(disabled, "defects.json")
+                    self.assertEqual(document(enabled, "defects.json"), {**old_report,
+                        "defects": [d for d in old_report["defects"]
+                                    if d["defect_id"] not in removed]})
+
     def test_single_patterned_contract_and_exact_notice(self):
         out = self.success("single")
         layers = document(out, "stack.json")["layers"]

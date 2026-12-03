@@ -34,6 +34,8 @@ namespace mesh = chipcae::mesh;
 using J = jsoncons::json;
 const fs::path source{CHIPCAE_SOURCE_DIR};
 const auto schema = source / "schema/stack-0.2.schema.json";
+// Frozen I1 patch 2, sections 1.7-1.8: 256-vertex area-corrected circles on the
+// 1e-7 m grid, r >= 10 um; the same 3e-4 gate covers the 15 union scan cases.
 constexpr double tolerance = 3e-4;
 
 void require(bool ok, const std::string& message) {
