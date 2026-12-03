@@ -46,3 +46,12 @@ Cut-cell 从第一天起按“一个单元可含多个控制体”定义，每�
 失败档的 `hierarchy_candidates` 首行为 L=0、上述 X/Y 区间数、`feasible=false`。
 当前错误路径为 `HIERARCHY_INVALID`，消息为
 `hierarchy padding violates budget or max_ratio`，不带实际列数、nz 或预算数字。
+
+### 自动选层的粗层方程数上限
+
+`GridOptions::coarse_eq_cap` 缺省为 50000，接受非零 `std::size_t`，作为
+`select_levels` 的 `n_cap`。自动选层时优先选择粗层方程数不超过上限的最小合格层级；
+若没有满足者，规则 2 选择最大合格层级，并报告
+`coarse equations exceed n_cap: L=.. C_L=.. N_L=.. n_cap=..` warning。
+显式指定 `levels != 0` 时，正上限不影响结果；零值始终返回 `grid: invalid options`。
+它与限制稠密网格单元数的 `cell_budget` 相互独立，不改变单元预算。

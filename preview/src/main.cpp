@@ -182,7 +182,7 @@ int run(int argc, char** argv, std::ostream* events) {
         std::string arg = argv[i];
         if (arg == "-o" || arg == "--surface" || arg == "--polyset" || arg == "--nx" ||
             arg == "--ny" || arg == "--levels" || arg == "--max-ratio" || arg == "--cell-budget" ||
-            arg == "--min-elems-per-layer" || arg == "--events-file") {
+            arg == "--min-elems-per-layer" || arg == "--coarse-eq-cap" || arg == "--events-file") {
             if (!seen.insert(arg).second)
                 throw std::runtime_error("duplicate option: " + arg);
             if (++i == argc || std::string(argv[i]).empty())
@@ -202,6 +202,8 @@ int run(int argc, char** argv, std::ostream* events) {
                 options.ny = integer(value, false);
             else if (arg == "--cell-budget")
                 options.cell_budget = integer(value, false);
+            else if (arg == "--coarse-eq-cap")
+                options.coarse_eq_cap = integer(value, false);
             else if (arg == "--min-elems-per-layer")
                 min_elems_per_layer = integer(value, false);
             else if (arg == "--max-ratio") {
@@ -360,7 +362,8 @@ int main(int argc, char** argv) {
             event("help",
                   1,
                   "chipcae-preview <stack.json> [--polyset f] [--nx N --ny N] "
-                  "[--levels N] [--max-ratio R] [--cell-budget B] [--min-elems-per-layer M] "
+                  "[--levels N] [--max-ratio R] [--cell-budget B] [--coarse-eq-cap N] "
+                  "[--min-elems-per-layer M] "
                   "[--nonconvex-outline] "
                   "-o <stem|out.vtkhdf> [--surface <exact-eb-file>] [--events-file <path>] "
                   "(--polyset overrides meshing sidecars; levels=0 is automatic)");
@@ -403,7 +406,7 @@ int main(int argc, char** argv) {
                         ++i;
                 } else if (arg == "--nx" || arg == "--ny" || arg == "--levels" ||
                            arg == "--max-ratio" || arg == "--cell-budget" ||
-                           arg == "--min-elems-per-layer") {
+                           arg == "--min-elems-per-layer" || arg == "--coarse-eq-cap") {
                     if (i + 1 < argc && argv[i + 1][0] != '\0' && argv[i + 1][0] != '-')
                         ++i;
                 }
