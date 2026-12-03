@@ -83,3 +83,18 @@ limit 2 (and verify success at limit 10), and reject a 100-cell budget for
 time, and peak process RSS in MiB, with no RSS threshold. Its scope is the mesh
 stage from stack to arrays; copper coverage, openings, import, and solving
 belong to separate regression suites.
+
+The sweep parameters are fixed below (lengths in mm; unspecified grading is 1):
+
+| Board | Outline | Layer thicknesses | Minimum cells per layer | nx × ny |
+| --- | --- | --- | --- | --- |
+| `bga4` | 10 × 10 | .1, .4, .4, .1 | 1, 2, 2, 1 | 4 × 4 |
+| `strip5to1` | 50 × 10 | .05, .05, .2, .2, .05, .05 | 1, 1, 2, 2, 1, 1 | 8 × 2 |
+| `span100` | 100 × 100 | .8, .8, .4 | 4, 4, 2 | 4 × 4 |
+| `layers15` | 20 × 20 | count × .01 | odd layers 2; even layers 10 | 6 × 6 |
+| `graded` | 10 × 10 | 1, 1 | 4, 4 | 4 × 4 |
+
+`graded` uses grading factors 1.5 and 1/1.5. Expected cell thickness is
+`t/n` for uniform layers and `t*g^k*(g-1)/(g^n-1)` otherwise. The horizontal
+column count comes from the returned x/y axes because hierarchy selection can
+change it; the expected z count and per-layer counts use the input layer table.

@@ -2,9 +2,12 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <cstddef>
 #include <iomanip>
 #include <iostream>
 #include <numeric>
+#include <sstream>
 #include <string>
 #include <sys/resource.h>
 #include <utility>
@@ -221,6 +224,7 @@ void deterministic(const HexMeshArrays& a, const HexMeshArrays& b, const Context
             for (std::size_t i = 0; i < x.size(); ++i)
                 compare(x[i], y[i], field + " index=" + std::to_string(i));
         }
+        c.check(x == y, "synth_deterministic " + field, "different sequences", "equal sequences");
     };
     sequence(a.vertices, b.vertices, "vertices");
     sequence(a.hex, b.hex, "hex");
