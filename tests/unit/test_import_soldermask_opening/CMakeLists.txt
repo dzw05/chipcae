@@ -1,3 +1,6 @@
+# Contract roundtrips require JSONCONS as well as ECAD and the importer.
+# Keep the chipcae_stack prerequisite inside the same acceptance guard so that
+# JSONCONS-disabled builds retain their optional-dependency configuration.
 if(CHIPCAE_ENABLE_ECAD AND TARGET chipcae-import AND CHIPCAE_ENABLE_JSONCONS)
     if(NOT TARGET chipcae_stack)
         message(FATAL_ERROR "Soldermask opening acceptance requires chipcae_stack; report the missing dependency to the module owner")
