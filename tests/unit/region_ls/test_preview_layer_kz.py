@@ -19,7 +19,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from preview_event_stream import read_events
 
 
-# Isolated Release baseline: d67cafd17ea238bb7e555e3d9c4ed772ed02a4a8.
+# Isolated Release baseline recaptured on resume: d1ba2f4e5a279685fda972b298da5478a5312f7a.
+# All golden values are unchanged from d67cafd17ea238bb7e555e3d9c4ed772ed02a4a8.
 # --max-ratio 10 is explicit because the fixture fails with the default of 2.
 BASE_KEYS = [
     'grid', 'max_ratio', 'n0', 'nx0', 'ny0', 'L', 'padded_cells', 'void_cells',

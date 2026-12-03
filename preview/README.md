@@ -221,3 +221,19 @@ These figures measure preview only; solve-stage memory still needs measurement.
 With MPI and explicit `--kz-min`, the complete rank-0 diagnostic write includes
 a leading newline so another rank's partially forwarded log cannot hide the
 `layer_kz` line prefix. Serial reporting emits the diagnostic directly.
+
+Remeasured on 2026-12-03 (实测) with the same board, build configuration and
+host after resuming from baseline `d1ba2f4e5a279685fda972b298da5478a5312f7a`:
+
+| Requested kz | np | nz | cell_count | padded_cells | Wall s | Peak MiB |
+|---|---|---|---|---|---|---|
+| 4 | 1 | 60 | 184320 | 33840 | 2.231 | 136.539 |
+| 8 | 1 | 120 | 368640 | 67680 | 3.082 | 261.668 |
+| 16 | 1 | 240 | 737280 | 135360 | 4.704 | 477.555 |
+| 4 | 2 | 60 | 184320 | 33840 | 2.422 | 272.832 (sum of rank peaks) |
+
+All four passed with `--kz-min 4` and budgets 200000/400000/800000/200000.
+Initial MemAvailable was 6506788–8044644 kB; load1 was 15.095–15.452.
+The historical configuration also passed: nz=15, cell_count=46080,
+padded_cells=8460, 1.775 s, 56.121 MiB. Fresh isolated baseline captures preserved
+every existing golden value, including the full default stderr literal.
