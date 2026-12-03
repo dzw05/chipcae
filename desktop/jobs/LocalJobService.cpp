@@ -226,10 +226,10 @@ jobs::Job LocalJobService::Submit(const jobs::SubmitRequest& request,
                 &PreviewWorker::stderrLine,
                 this,
                 [this, id](const QByteArray& line) {
-                    const auto s = QString::fromUtf8(line).trimmed();
+                    const QString s = QString::fromUtf8(line).trimmed();
                     if (!s.isEmpty()) {
                         qsizetype length = 512;
-                        // Keep the size bound without splitting a UTF-16 surrogate pair.
+                        // Use 511 QChars if the 512-QChar limit would split a surrogate pair.
                         if (s.size() > length && s.at(length - 1).isHighSurrogate() &&
                             s.at(length).isLowSurrogate())
                             --length;

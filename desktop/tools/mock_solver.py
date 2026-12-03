@@ -191,6 +191,7 @@ if __name__ == '__main__':
         profile = json.loads(a.profile.read_text())
         a.windows = profile.get('x-mock-windows', a.windows)
         a.delay = profile.get('x-mock-delay', a.delay)
+        # An absent or empty x-mock-stderr emits nothing.
         if profile.get('x-mock-stderr'):
             sys.stderr.write(profile['x-mock-stderr'])
             sys.stderr.flush()
