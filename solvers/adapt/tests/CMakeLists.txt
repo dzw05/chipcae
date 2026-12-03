@@ -353,3 +353,35 @@ target_include_directories(chipcae_test_adapt_cutcell_matrix_free PRIVATE ${CMAK
 chipcae_set_warnings(chipcae_test_adapt_cutcell_matrix_free)
 add_test(NAME adapt_cutcell_matrix_free COMMAND chipcae_test_adapt_cutcell_matrix_free)
 set_tests_properties(adapt_cutcell_matrix_free PROPERTIES LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)
+
+add_executable(chipcae_test_cutcell_heat_package_mms test_cutcell_heat_package_mms.cpp)
+target_link_libraries(chipcae_test_cutcell_heat_package_mms PRIVATE chipcae::adapt)
+target_include_directories(chipcae_test_cutcell_heat_package_mms PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+chipcae_set_warnings(chipcae_test_cutcell_heat_package_mms)
+add_test(NAME adapt_cutcell_heat_package_mms COMMAND chipcae_test_cutcell_heat_package_mms)
+set_tests_properties(adapt_cutcell_heat_package_mms PROPERTIES
+    LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)
+
+add_executable(chipcae_diag_cutcell_heat_package diag_cutcell_heat_package.cpp)
+target_link_libraries(chipcae_diag_cutcell_heat_package PRIVATE chipcae::adapt)
+target_include_directories(chipcae_diag_cutcell_heat_package PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+chipcae_set_warnings(chipcae_diag_cutcell_heat_package)
+add_custom_target(chipcae_cutcell_heat_package_uniform
+    COMMAND chipcae_diag_cutcell_heat_package
+    DEPENDS chipcae_diag_cutcell_heat_package USES_TERMINAL VERBATIM)
+add_custom_target(chipcae_cutcell_heat_package_adaptive
+    COMMAND cmake -E env CHIPCAE_CUTCELL_HEAT_PATH=HEAT $<TARGET_FILE:chipcae_diag_cutcell_heat_package>
+    DEPENDS chipcae_diag_cutcell_heat_package USES_TERMINAL VERBATIM)
+add_custom_target(chipcae_cutcell_heat_package_coupled
+    COMMAND cmake -E env CHIPCAE_CUTCELL_HEAT_PATH=COUPLED $<TARGET_FILE:chipcae_diag_cutcell_heat_package>
+    DEPENDS chipcae_diag_cutcell_heat_package USES_TERMINAL VERBATIM)
+add_custom_target(chipcae_cutcell_heat_package_mms_L3
+    COMMAND cmake -E env CHIPCAE_CUTCELL_MMS_LEVEL=3 $<TARGET_FILE:chipcae_test_cutcell_heat_package_mms>
+    DEPENDS chipcae_test_cutcell_heat_package_mms USES_TERMINAL VERBATIM)
+
+add_custom_target(chipcae_cutcell_heat_package_verify
+    COMMAND cmake -E env CHIPCAE_CUTCELL_MMS_LEVEL=3 $<TARGET_FILE:chipcae_test_cutcell_heat_package_mms>
+    COMMAND cmake -E env CHIPCAE_CUTCELL_HEAT_PATH=heat $<TARGET_FILE:chipcae_diag_cutcell_heat_package>
+    COMMAND ctest --test-dir ${CMAKE_BINARY_DIR} -R cutcell -E solve_product_cutcell_bimetal --output-on-failure -j1
+    DEPENDS chipcae_test_cutcell_heat_package_mms chipcae_diag_cutcell_heat_package
+    USES_TERMINAL VERBATIM)

@@ -277,3 +277,31 @@ fixture has equal iteration counts; uniform packed L2 uses 110 iterations
 versus the r6d assembled baseline's 102, without a same-source assembled L2
 rerun after the mandatory stop. Detailed qualifications and all measured
 acceptance failures are recorded in the external r6e results.
+
+The package k1 MMS uses the registered three-material cut/merged geometry.
+With t=z/0.0012, T=1+5t/12-2t^2/3+t^3/3 has derivative
+(t-1/2)(t-5/6)/0.0012. Thus normal heat flux is zero on both horizontal
+material interfaces; all remaining interfaces are vertical. Temperature and
+normal conductivity-weighted gradients are continuous without an interface
+source. The volume source is -k(2t-4/3)/0.0012^2, and exterior Dirichlet data
+are exact. Errors integrate the actual affine projection and its gradient
+with the degree-7 rule, against the analytic cubic. This checks absolute
+L2/H1 errors without a relative-error denominator. Shape diagnostics use the
+cell/background-volume ratio and axis-aligned bounding-box aspect ratio.
+The default test runs L0-L2; the separate diagnostic target adds L3 after
+an external available-memory check and L2 peak extrapolation.
+
+The heat package diagnostic compares uniform refinement, heat-maximum DWR
+marking alone, and the existing coupled loop. Theta integrates the k1 affine
+projection exactly as sum(volume*alpha*E/(1-2nu)*(T(centroid)-Tref)). Its
+window classifier invokes the unchanged check_stop, but its DWR error is
+unmeasured: a window classification is not an estimator certification.
+Uniform thermal DWR is likewise unmeasured. The coupled diagnostic records
+marking history and reports the product door as RED when the loop fails its
+unchanged convergence policy; diagnostic exit zero only means a sequence
+was measured successfully.
+The additional zero-upper-material MMS uses T=(1/2-t)^2 below the stack
+interface and zero in both upper materials. Its temperature and normal
+flux are continuous at the interface. Both cases check the analytic flux
+jump on every material face and report absolute errors, so a zero exact
+material norm never enters a denominator.
