@@ -2,6 +2,7 @@
 #ifdef CHIPCAE_REGION_THERMAL_MAPPING_TEST
 #include "../../apps/chipcae-solve/src/fvm_pipeline.cpp"
 
+#include <hdf5.h>
 #include <iostream>
 
 int mapping_tests() {
@@ -159,14 +160,108 @@ int thermal_region_test() {
         "physics":[{"id":"thermal","solver":"fvm.conduction","mode":"steady"}],
         "loads":[{"type":"fixed_temperature","target":"face:zmin","T":300}],
         "solver":{"linear":{"preconditioner":"jacobi","rtol":1e-12}},
-        "output":{"format":"vtkhdf","fields":["T","volume"]}})");
+        "output":{"format":"vtkhdf","fields":["T","U","volume"]}})");
     write("profile.json", R"({"schema":"chipcae.run_profile/1.0","ranks":1,
                               "backend":"cpu","gpus":0})");
-    auto inputs = load_inputs(directory / "case.json", directory / "profile.json", 1);
-    const auto rc = run_fvm(inputs, directory / "out");
-    if (rc != 0 || !std::filesystem::is_regular_file(directory / "out/manifest.json"))
-        return 1;
-    std::cout << "PASS pure conduction void-layer polygon region rc=0\n";
+    const auto original = jsoncons::json::parse(file_bytes(directory / "case.json"));
+    // A heated conduction-only case must never publish a solid residual or displacement.
+    // Retain both JSON and YAML solid requests to catch an overbroad dispatch guard.
+    for (const bool mechanical : {false, true}) {
+        auto source = original;
+        source["loads"][0]["T"] = mechanical ? 300 : 320;
+        source["constraints"] = jsoncons::json::parse(R"({"rigid":"3-2-1"})");
+        if (mechanical)
+            source["physics"].push_back(jsoncons::json::parse(
+                R"({"id":"mech","solver":"fvm.solid","temp_from":"thermal","T_ref":300})"));
+        write("case.json", source.to_string());
+        const std::string yaml =
+            "schema: chipcae.case/1.0\nstack: {ref: stack.json}\n"
+            "materials: {ref: materials.json}\n"
+            "mesh: {type: aligned_cartesian_cut, nx: 2, ny: 2, levels: 1, "
+            "min_elems_per_layer: 1, max_ratio: 10}\n"
+            "physics:\n  - {id: thermal, solver: fvm.conduction, mode: steady}\n" +
+            std::string(mechanical ? "  - {id: mech, solver: fvm.solid, temp_from: thermal, "
+                                     "T_ref: 300}\n"
+                                   : "") +
+            "loads: [{type: fixed_temperature, target: 'face:zmin', T: " +
+            std::string(mechanical ? "300" : "320") +
+            "}]\nsolver: {linear: {preconditioner: jacobi, rtol: 1e-12}}\n"
+            "constraints: {rigid: 3-2-1}\n"
+            "output: {format: vtkhdf, fields: [T, U, volume]}\n";
+        write("case.yaml", yaml);
+        for (const auto* format : {"json", "yaml"}) {
+            auto inputs = load_inputs(
+                directory / (std::string("case.") + format), directory / "profile.json", 1);
+            const auto output =
+                directory / (std::string(mechanical ? "solid-" : "thermal-") + format);
+            if (run_fvm(inputs, output) != 0 ||
+                !std::filesystem::is_regular_file(output / "manifest.json"))
+                return 1;
+            bool thermal_event = false, solid_event = false;
+            for (const auto& event :
+                 chipcae::io::EventLogReader(output / "events.bin").read_from(0)) {
+                if (const auto* batch = std::get_if<chipcae::io::ResidualBatch>(&event.payload))
+                    for (const auto& point : batch->points) {
+                        thermal_event |= point.solver == "fvm.conduction";
+                        solid_event |= point.solver == "fvm.solid";
+                    }
+                if (!mechanical)
+                    if (const auto* line = std::get_if<chipcae::io::LogLine>(&event.payload))
+                        if (line->message.starts_with("FVM_ELASTIC ") ||
+                            line->message.starts_with("FVM_LINEAR {\"field\":\"elastic\""))
+                            throw std::runtime_error("conduction-only run published elastic log");
+            }
+            if (!thermal_event || solid_event != mechanical)
+                throw std::runtime_error("FVM residuals do not match requested physics");
+            struct HdfHandle {
+                hid_t id;
+                herr_t (*close)(hid_t);
+                ~HdfHandle() {
+                    if (id >= 0)
+                        close(id);
+                }
+            };
+            HdfHandle file{
+                H5Fopen((output / "out/step-0.vtkhdf").c_str(), H5F_ACC_RDONLY, H5P_DEFAULT),
+                H5Fclose};
+            if (file.id < 0)
+                throw std::runtime_error("missing FVM result file");
+            std::size_t samples = 0;
+            for (const auto* partition : {"hex", "cut", "eb_surface"}) {
+                const std::string group = std::string("VTKHDF/") + partition;
+                if (H5Lexists(file.id, group.c_str(), H5P_DEFAULT) <= 0)
+                    continue;
+                for (const auto* field : {"T", "U"}) {
+                    HdfHandle dataset{
+                        H5Dopen2(file.id, (group + "/PointData/" + field).c_str(), H5P_DEFAULT),
+                        H5Dclose};
+                    if (dataset.id < 0)
+                        throw std::runtime_error("missing FVM temperature/displacement field");
+                    HdfHandle space{H5Dget_space(dataset.id), H5Sclose};
+                    const auto size = H5Sget_simple_extent_npoints(space.id);
+                    if (size < 0)
+                        throw std::runtime_error("invalid FVM result shape");
+                    std::vector<double> values(static_cast<std::size_t>(size));
+                    if (size > 0 && H5Dread(dataset.id,
+                                            H5T_NATIVE_DOUBLE,
+                                            H5S_ALL,
+                                            H5S_ALL,
+                                            H5P_DEFAULT,
+                                            values.data()) < 0)
+                        throw std::runtime_error("could not read FVM result field");
+                    const double expected = field[0] == 'U' ? 0 : mechanical ? 300 : 320;
+                    for (const auto value : values)
+                        if (!std::isfinite(value) || std::abs(value - expected) > 1e-10)
+                            throw std::runtime_error("incorrect FVM temperature/displacement");
+                    samples += values.size();
+                }
+            }
+            if (samples == 0)
+                throw std::runtime_error("empty FVM result fields");
+            std::cout << "PASS " << format << (mechanical ? " coupled solid" : " pure conduction")
+                      << " void-layer polygon region rc=0 and requested-physics outputs\n";
+        }
+    }
     return 0;
 }
 

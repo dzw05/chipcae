@@ -29,8 +29,8 @@ surviving element/node GIDs. Layer interfaces remain aligned with z faces.
 Non-convex stack outlines, holes and general curved solids are unsupported.
 Body region cross-sections in layers with no base material assigned may be simple
 non-convex polygons (without self-intersections or holes), cut by the mesh module's
-PieceUnion path. This region validation also permits copper metadata when the base
-material is absent or empty.
+PieceUnion path. Void layers with polygon regions may carry copper metadata when
+the base material is absent or empty.
 Polygon regions in material layers and other internal material cuts remain unsupported.
 A sphere in numerical tests is an explicitly faceted convex plane approximation,
 refined together with the background mesh.

@@ -28,6 +28,7 @@
 #include <set>
 #include <sstream>
 #include <utility>
+#include <yaml-cpp/yaml.h>
 
 namespace chipcae::solve {
 namespace {
@@ -1047,6 +1048,15 @@ int run_fvm(const RunInputs& inputs, const std::filesystem::path& output) {
         MPI_Comm_size(MPI_COMM_WORLD, &ranks);
         if (inputs.grid.ranks != ranks)
             throw InputError(ErrorCode::INTERNAL, "grid ranks do not match MPI communicator size");
+        // YAML accepts both case formats already validated by load_inputs.
+        // Keep the selection private, as in the FEM pipeline, without extending RunInputs.
+        const auto case_data = YAML::Load(file_bytes(inputs.case_path));
+        const auto physics = case_data["physics"];
+        const bool mechanical =
+            std::any_of(physics.begin(), physics.end(), [](const YAML::Node& entry) {
+                const auto solver = entry["solver"].as<std::string>();
+                return solver == "fvm.solid" || solver == "fem_vem.solid";
+            });
         std::optional<mesh::cut::CutLayerArrays> clipped;
         auto arrays = build_mesh(inputs, &clipped);
         auto built = fv::build_grid(arrays, clipped ? &*clipped : nullptr);
@@ -1174,43 +1184,54 @@ int run_fvm(const RunInputs& inputs, const std::filesystem::path& output) {
             emit(io::KernelExit{0, window, "end_reached"});
             return 0;
         }
-        const auto elastic_mesh = to_elastic_mesh(grid, inputs, arrays);
-        const auto elastic_problem = to_elastic_problem(
-            inputs, grid, inputs.thermal ? &thermal : nullptr, arrays, fractions);
-        auto solved = fv::solve_elastic(elastic_mesh, elastic_problem, MPI_COMM_WORLD);
-        // Match FEM checkpoints: STOP received during the collective solve wins
-        // over either failure handling or successful mechanics publication.
-        if (stop())
-            return 0;
-        // I14 1.0 exposes no structured failure residual and prohibits parsing
-        // its numerical error text. Failure ResidualBatch needs a producer API patch.
-        if (!solved)
-            fail(solved.error(), true);
-        const auto& elastic = solved.value();
-        validate_elastic_result(elastic_mesh, elastic);
-        ++window;
-        emit(io::ResidualBatch{window,
-                               0,
-                               {{"fvm.solid",
-                                 "U",
-                                 static_cast<std::uint32_t>(elastic.iterations),
-                                 elastic.residual,
-                                 64,
-                                 static_cast<std::uint32_t>(elastic.iterations),
-                                 0}},
-                               0});
-        if (rank == 0) {
-            std::ostringstream line;
-            line.imbue(std::locale::classic());
-            line << std::setprecision(17) << "FVM_ELASTIC {\"iterations\":" << elastic.iterations
-                 << ",\"residual\":" << elastic.residual << ",\"warpage_pv\":" << elastic.warpage_pv
-                 << ",\"U_mag_max\":" << elastic.U_mag_max << '}';
-            emit(io::LogLine{1, 0, line.str(), "", 0});
-            line.str("");
-            line << "FVM_LINEAR {\"field\":\"elastic\",\"pc\":\"" << elastic_problem.preconditioner
-                 << "\",\"its\":" << elastic.iterations << ",\"residual\":" << elastic.residual
-                 << '}';
-            emit(io::LogLine{1, 0, line.str(), "", 0});
+        fv::ElasticResult elastic;
+        if (mechanical) {
+            const auto elastic_mesh = to_elastic_mesh(grid, inputs, arrays);
+            const auto elastic_problem = to_elastic_problem(
+                inputs, grid, inputs.thermal ? &thermal : nullptr, arrays, fractions);
+            auto solved = fv::solve_elastic(elastic_mesh, elastic_problem, MPI_COMM_WORLD);
+            // Match FEM checkpoints: STOP received during the collective solve wins
+            // over either failure handling or successful mechanics publication.
+            if (stop())
+                return 0;
+            // I14 1.0 exposes no structured failure residual and prohibits parsing
+            // its numerical error text. Failure ResidualBatch needs a producer API patch.
+            if (!solved)
+                fail(solved.error(), true);
+            elastic = std::move(solved.value());
+            validate_elastic_result(elastic_mesh, elastic);
+            ++window;
+            emit(io::ResidualBatch{window,
+                                   0,
+                                   {{"fvm.solid",
+                                     "U",
+                                     static_cast<std::uint32_t>(elastic.iterations),
+                                     elastic.residual,
+                                     64,
+                                     static_cast<std::uint32_t>(elastic.iterations),
+                                     0}},
+                                   0});
+            if (rank == 0) {
+                std::ostringstream line;
+                line.imbue(std::locale::classic());
+                line << std::setprecision(17)
+                     << "FVM_ELASTIC {\"iterations\":" << elastic.iterations
+                     << ",\"residual\":" << elastic.residual
+                     << ",\"warpage_pv\":" << elastic.warpage_pv
+                     << ",\"U_mag_max\":" << elastic.U_mag_max << '}';
+                emit(io::LogLine{1, 0, line.str(), "", 0});
+                line.str("");
+                line << "FVM_LINEAR {\"field\":\"elastic\",\"pc\":\""
+                     << elastic_problem.preconditioner << "\",\"its\":" << elastic.iterations
+                     << ",\"residual\":" << elastic.residual << '}';
+                emit(io::LogLine{1, 0, line.str(), "", 0});
+            }
+        } else {
+            elastic.U_cell.resize(grid.cv_volume.size());
+            elastic.U_face.resize(grid.faces.size());
+            elastic.face_prescribed.resize(grid.faces.size(), 0);
+            elastic.warpage_method = "mechanical physics disabled; zero displacement";
+            elastic.U_mag_method = elastic.warpage_method;
         }
         const auto step = results(inputs,
                                   arrays,
