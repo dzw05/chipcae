@@ -349,7 +349,8 @@ class CiYmlClangWerrorJobTests(unittest.TestCase):
         for option in (
             "CMAKE_CXX_COMPILER=clang++", "CMAKE_C_COMPILER=clang",
             "CHIPCAE_WARNINGS_AS_ERRORS=ON", "CMAKE_BUILD_TYPE=Release",
-            "CMAKE_CXX_COMPILER_LAUNCHER=ccache", "CHIPCAE_ENABLE_HDF5=ON",
+            "CMAKE_CXX_COMPILER_LAUNCHER=ccache", "CMAKE_C_COMPILER_LAUNCHER=ccache",
+            "CHIPCAE_ENABLE_HDF5=ON",
             "CHIPCAE_ENABLE_JSONCONS=ON", "CHIPCAE_MATERIAL_ENABLE_PYTHON=OFF",
             'jsoncons_ROOT="$HOME/deps/jsoncons"',
         ):
@@ -404,6 +405,18 @@ class CiYmlClangWerrorJobTests(unittest.TestCase):
 
     def test_condition_and_runner_match_build_test(self):
         job = self._clang_job()
+        self.assertEqual(job["if"], (
+            "(github.event_name == 'push' || github.event.pull_request.draft == false) &&\n"
+            "needs.lint.result == 'success' &&\n"
+            "needs.lint.outputs.code == 'true' &&\n"
+            "(github.event_name != 'pull_request' || "
+            "github.event.pull_request.head.repo.full_name == github.repository)\n"
+        ))
+        self.assertEqual(job["runs-on"], (
+            "${{ github.event_name == 'pull_request' && "
+            "github.event.pull_request.head.repo.full_name != github.repository && "
+            "'ubuntu-latest' || vars.TIER_A_RUNNER || 'ubuntu-latest' }}"
+        ))
         for field in ("if", "runs-on"):
             self.assertIsInstance(job[field], str)
             self.assertEqual(job[field], self.jobs["build-test"][field])

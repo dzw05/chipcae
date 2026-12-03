@@ -38,7 +38,7 @@ Concurrency group `ci-<workflow>-<ref>` uses `cancel-in-progress`. A newer push 
 
 The pull-request build-and-test configuration is GCC, `Release`, with no OS matrix. A separate clang `Release` build enables `CHIPCAE_WARNINGS_AS_ERRORS=ON` and compiles all default targets, including enabled test targets, without running CTest. It has a 20-minute timeout and feeds `ci-ok`. The nightly clang `Release` build remains separate and does not block pull requests.
 
-The PR clang job pins major version 19 by installing `clang-19` and selecting `clang++-19` and `clang-19` explicitly in CMake. Its compiled targets do not import NumPy, SciPy, or h5py; those Python test dependencies remain in GCC `Build and test`.
+The PR clang job pins major version 19 by installing `clang-19` and selecting `clang++-19` and `clang-19` explicitly in CMake. Ubuntu 24.04 provides [the `clang-19` package](https://packages.ubuntu.com/en/noble-updates/clang-19) in its updated Universe repositories. Both C and C++ compiler launchers are explicitly set to `ccache`. Its compiled targets do not import NumPy, SciPy, or h5py; those Python test dependencies remain in GCC `Build and test`.
 
 The PR clang job does not install or enable Kokkos: the GCC Kokkos cache uses OpenMP/libgomp and is unsuitable for reuse with clang. Code requiring Kokkos, including the enabled material targets, remains covered by GCC `Build and test`; clang coverage with Kokkos requires a follow-up change.
 
