@@ -183,7 +183,8 @@ int run(int argc, char** argv, std::ostream* events) {
         std::string arg = argv[i];
         if (arg == "-o" || arg == "--surface" || arg == "--polyset" || arg == "--nx" ||
             arg == "--ny" || arg == "--levels" || arg == "--max-ratio" || arg == "--cell-budget" ||
-            arg == "--min-elems-per-layer" || arg == "--kz-min" || arg == "--events-file") {
+            arg == "--min-elems-per-layer" || arg == "--kz-min" || arg == "--coarse-eq-cap" ||
+            arg == "--events-file") {
             if (!seen.insert(arg).second)
                 throw std::runtime_error("duplicate option: " + arg);
             if (++i == argc || std::string(argv[i]).empty())
@@ -203,6 +204,8 @@ int run(int argc, char** argv, std::ostream* events) {
                 options.ny = integer(value, false);
             else if (arg == "--cell-budget")
                 options.cell_budget = integer(value, false);
+            else if (arg == "--coarse-eq-cap")
+                options.coarse_eq_cap = integer(value, false);
             else if (arg == "--min-elems-per-layer")
                 min_elems_per_layer = integer(value, false);
             else if (arg == "--kz-min") {
@@ -344,7 +347,10 @@ int run(int argc, char** argv, std::ostream* events) {
         effective << '}';
     }
     effective << ",\"copper_area_m2\":{";
-    bool first_copper = true;
+    std::ostringstream copper_areas, opening_areas;
+    copper_areas << std::setprecision(17);
+    opening_areas << std::setprecision(17);
+    bool first_copper = true, first_opening = true;
     for (std::size_t li = 0; li < stack.layers.size(); ++li) {
         const auto& layer = stack.layers[li];
         if (!layer.copper)
@@ -361,13 +367,19 @@ int run(int argc, char** argv, std::ostream* events) {
                 });
             polygon_area = copper_union_area_m2(*source, polygons.dbu_m);
         }
-        if (!first_copper)
-            effective << ',';
-        first_copper = false;
-        effective << quote(layer.name) << ":{\"polygons\":" << polygon_area
-                  << ",\"raster\":" << raster_area << '}';
+        const bool opening = layer.copper->role == "opening";
+        auto& areas = opening ? opening_areas : copper_areas;
+        auto& first = opening ? first_opening : first_copper;
+        if (!first)
+            areas << ',';
+        first = false;
+        areas << quote(layer.name) << ":{\"polygons\":" << polygon_area
+              << ",\"raster\":" << raster_area << '}';
     }
-    effective << "}}";
+    effective << copper_areas.str() << '}';
+    if (!first_opening)
+        effective << ",\"opening_area_m2\":{" << opening_areas.str() << '}';
+    effective << '}';
     event("success", 1, effective.str(), events);
     return 0;
 }
@@ -380,8 +392,8 @@ int main(int argc, char** argv) {
             event("help",
                   1,
                   "chipcae-preview <stack.json> [--polyset f] [--nx N --ny N] "
-                  "[--levels N] [--max-ratio R] [--cell-budget B] [--min-elems-per-layer M] "
-                  "[--kz-min N] [--nonconvex-outline] "
+                  "[--levels N] [--max-ratio R] [--cell-budget B] [--coarse-eq-cap N] "
+                  "[--min-elems-per-layer M] [--kz-min N] [--nonconvex-outline] "
                   "-o <stem|out.vtkhdf> [--surface <exact-eb-file>] [--events-file <path>] "
                   "(--polyset overrides meshing sidecars; levels=0 is automatic)");
             return 0;
@@ -423,7 +435,7 @@ int main(int argc, char** argv) {
                         ++i;
                 } else if (arg == "--nx" || arg == "--ny" || arg == "--levels" ||
                            arg == "--max-ratio" || arg == "--cell-budget" ||
-                           arg == "--min-elems-per-layer") {
+                           arg == "--min-elems-per-layer" || arg == "--coarse-eq-cap") {
                     if (i + 1 < argc && argv[i + 1][0] != '\0' && argv[i + 1][0] != '-')
                         ++i;
                 }

@@ -40,6 +40,13 @@ matching stack and integer grid settings as well. Budget rejection uses the
 existing mesh error mapping; rejected runs exit 14 with a `cell_budget: `
 message and produce neither grid nor EB output.
 
+`--coarse-eq-cap N` accepts an integer in [1, INT_MAX] (default 50000) and sets
+the coarse-equation cap for automatic hierarchy selection (`--levels 0`).
+With explicit nonzero levels it has no effect. If no eligible coarse level meets
+the limit, rule 2 selects the largest eligible level and emits
+`coarse equations exceed n_cap: L=.. C_L=.. N_L=.. n_cap=..` on stderr as a warning.
+This limit is independent of `--cell-budget`, which limits dense grid cells.
+
 Unknown options, duplicate options, malformed numbers, and extra input paths fail.
 Every stdout line, including help, version, success, and errors, is a JSON object
 with `stage`, numeric `progress` in [0,1], and string `message`. Diagnostics and
@@ -49,14 +56,19 @@ errors may come from any rank. The success `message` is itself valid JSON with
 coarse grid dimensions, `AxB`). The success object also reports the effective
 `cell_budget` and `min_elems_per_layer` (the supplied integer, or JSON `null` when
 omitted), both in `message` and as top-level keys. The keys `cell_budget`, then
-`min_elems_per_layer`, immediately follow `mesh_sha256`. The final message key is
-`copper_area_m2`. The top-level order is `stage`, `progress`, the same message
+`min_elems_per_layer`, immediately follow `mesh_sha256`. After `copper_area_m2`,
+the final key `opening_area_m2` is appended only when the stack has a layer with
+`copper.role = "opening"`, including zero-area openings. Without opening layers,
+the output is unchanged. The top-level order is `stage`, `progress`, the same message
 keys in order, then `message`. Mesh failures use the shared
 solve error mapping: unsupported cuts
 exit 13, invalid outline input exits 14. Other failures use `INTERNAL` (exit 1).
 
-`copper_area_m2` is `{}` when no layer has copper. Otherwise it contains each
-copper layer's exact stack name in input layer order, with inner keys `polygons`,
+`copper_area_m2` contains only `role="metal"` layers, including those with
+`orientation="vertical"`, and is `{}` when there are no metal copper layers.
+Opening layers appear only in `opening_area_m2`, with the same area definitions;
+their φ represents the opening area fraction. Each report uses the layer's exact
+stack name in input layer order, with inner keys `polygons`,
 then `raster`, both in m². Polygon area is the NonZero union of the entire
 referenced polyset layer in its native database units. Raster area sums the stored
 column fractions times column areas over the background grid, including padding,

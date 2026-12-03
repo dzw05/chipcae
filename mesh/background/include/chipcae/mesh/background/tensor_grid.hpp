@@ -17,6 +17,8 @@ struct GridOptions {
     Local levels = 0; // 0 selects automatically; otherwise L = levels - 1.
     // Deprecated compatibility field; par's compile-time choice controls partitioning.
     bool use_metis = false;
+    // Automatic coarse equation cap (select_levels' n_cap); ignored when levels != 0.
+    std::size_t coarse_eq_cap = 50000;
     Local kz_min = 1; // Per-layer z cell floor (check only, never raises n_elem_min).
 };
 namespace detail {

@@ -8,6 +8,11 @@ Default Ninja build needs no optional dependencies. `k1_background` and
 readback and MFEM tests are registered only with their existing switches.
 All numerical test tolerances come from `mesh/background/thresholds/k1.json`.
 
+`k1_coarse_eq_cap` checks automatic cap selection, exact default compatibility,
+explicit levels, zero rejection, and direct selection. With HDF5 and JSONCONS,
+`k1_coarse_eq_cap_preview` also checks CLI validation and unchanged JSON output;
+MPI builds add a two-rank cap-selection case.
+
 The MFEM elasticity test uses H1 order one, a multilayer multi-attribute
 anisotropic tensor mesh, uniform positive Lamé constants, zero body load and
 affine displacement on every exterior boundary. It checks displacement L2

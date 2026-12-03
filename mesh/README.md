@@ -95,3 +95,12 @@ load1 为 5.02–5.58。实板输入与原始日志留在仓库外。
 因预算拒绝；预算 200000 的 kz4 成功（184320 胞，140724 KiB，2.49 s）；
 预算 400000 的 kz8 成功（368640 胞，270300 KiB，4.13 s）。
 max_ratio=2 的 kz4 因层间约 2.12 的比值拒绝，不能靠提高 kz 消除。
+
+### 自动选层的粗层方程数上限
+
+`GridOptions::coarse_eq_cap` 缺省为 50000，接受非零 `std::size_t`，作为
+`select_levels` 的 `n_cap`。自动选层时优先选择粗层方程数不超过上限的最小合格层级；
+若没有满足者，规则 2 选择最大合格层级，并报告
+`coarse equations exceed n_cap: L=.. C_L=.. N_L=.. n_cap=..` warning。
+显式指定 `levels != 0` 时，正上限不影响结果；零值始终返回 `grid: invalid options`。
+它与限制稠密网格单元数的 `cell_budget` 相互独立，不改变单元预算。

@@ -348,9 +348,9 @@ std::string interface_suffix(const StackModel& stack,
 }
 Expected<std::array<AxisSegments, 2>>
 plan_axes(const StackModel& s, const GridOptions& o, HexMeshArrays& m) {
-    if (o.nx < 1 || o.ny < 1 || o.ranks < 1 || o.cell_budget < 1 || !(o.snap_tol >= 0) ||
-        !(o.max_ratio >= 1) || !std::isfinite(o.snap_tol) || !std::isfinite(o.max_ratio) ||
-        o.kz_min < 1)
+    if (o.nx < 1 || o.ny < 1 || o.ranks < 1 || o.cell_budget < 1 || o.coarse_eq_cap < 1 ||
+        !(o.snap_tol >= 0) || !(o.max_ratio >= 1) || !std::isfinite(o.snap_tol) ||
+        !std::isfinite(o.max_ratio) || o.kz_min < 1)
         return Error{"grid", "invalid options"};
     if (!s.symmetry.empty() && s.symmetry != "none")
         return Error{"symmetry", "symmetry other than none is not implemented"};
@@ -581,7 +581,7 @@ build_tensor_grid(const StackModel& s, const GridOptions& o, const Polyset* poly
         auto candidates = hierarchy_candidates(s, o);
         if (!candidates)
             return candidates.error();
-        choice = select_levels(candidates.value(), cell_layer.size(), o.ranks);
+        choice = select_levels(candidates.value(), cell_layer.size(), o.ranks, o.coarse_eq_cap);
         L = choice.L;
         m.grid_report.warnings = choice.warnings;
         m.grid_report.rule = choice.rule;
@@ -599,9 +599,11 @@ build_tensor_grid(const StackModel& s, const GridOptions& o, const Polyset* poly
     if (o.levels && nx0 * ny0 / 16 < static_cast<std::size_t>(o.ranks))
         m.grid_report.warnings.push_back("coarse columns below 16*np");
     const LevelCandidate selected{0, nx0, ny0, 0, true};
-    m.grid_report.N_L = o.levels
-                            ? select_levels(std::span(&selected, 1), cell_layer.size(), o.ranks).N_L
-                            : choice.N_L;
+    m.grid_report.N_L =
+        o.levels
+            ? select_levels(std::span(&selected, 1), cell_layer.size(), o.ranks, o.coarse_eq_cap)
+                  .N_L
+            : choice.N_L;
     m.grid_report.levels = L + 1;
     for (int a = 0; a < 2; ++a) {
         auto& v = axes[a];
@@ -674,6 +676,9 @@ build_tensor_grid(const StackModel& s, const GridOptions& o, const Polyset* poly
         if (s.layers[li].copper) {
             if (s.layers[li].copper->polygons && !polyset)
                 return Error{"copper", "polygon sidecar data is not available to tensor_grid"};
+            const auto& role = s.layers[li].copper->role;
+            if (role != "metal" && role != "opening")
+                return Error{"copper", "unsupported copper role: " + role};
             m.copper_layer_of_layer[li] = static_cast<Local>(copper_layers++);
         }
     m.copper_phi.assign(copper_layers * nx * ny, 0);
@@ -737,7 +742,10 @@ build_tensor_grid(const StackModel& s, const GridOptions& o, const Polyset* poly
             if (s.layers[li].copper->fraction)
                 // Fraction layers report their uniform fill over the padded grid in both fields.
                 area.polygons = area.raster;
-            m.grid_report.copper_area_m2[s.layers[li].name] = area;
+            if (s.layers[li].copper->role == "metal")
+                m.grid_report.copper_area_m2[s.layers[li].name] = area;
+            else
+                m.grid_report.opening_area_m2[s.layers[li].name] = area;
         }
     if (nx > static_cast<std::size_t>(o.cell_budget) / ny / nz)
         return Error{"cell_budget",
