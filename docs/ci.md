@@ -15,7 +15,7 @@ Repository settings (branch protection, variables, secrets) are not changed by t
 | `CI / ci-ok` | After `Lint`, `Build and test`, `Build clang -Werror`, `mesh`, and `desktop` (including skipped builds) | `ubuntu-latest` | Yes. This is the only hard gate (ADR-0006) |
 | `CI / Lint` | Pull request (`opened`, `synchronize`, `reopened`, `ready_for_review`), including drafts, and push to `main` | Always `ubuntu-latest` | No. It is an input to `ci-ok` |
 | `CI / Build and test` | Non-draft pull request that changes something other than docs, and a push to `main` that changes code | `vars.TIER_A_RUNNER` or `ubuntu-latest` | No. Success or skipped both count as passing for `ci-ok` |
-| `CI / Build clang -Werror` | Non-draft code pull request from the same repository, and a push to `main` that changes code | Same as `Build and test`: `vars.TIER_A_RUNNER` or `ubuntu-latest` | Yes, through `ci-ok`; success or skipped passes, failure or cancellation fails |
+| `CI / Build clang -Werror` | Non-draft code pull request from the same repository, and a push to `main` that changes code | Same as `Build and test`: `vars.TIER_A_RUNNER` or `ubuntu-latest` | No. Success or skipped both count as passing for `ci-ok` |
 | `Tier B and nightly / Nightly clang build` | 18:00 UTC daily, or manual dispatch; skipped if main had no commits in 24h | `ubuntu-latest` | No |
 | `Tier B and nightly / Nightly CUDA compile` | Same nightly schedule; skipped if main had no commits in 24h. `nvcc -c` only, the object is not run. Kept until the Kokkos CUDA job's first green run | `ubuntu-latest` | No |
 | `Nightly MPI and CUDA Kokkos / Nightly MPI communication` | 18:00 UTC Sunday–Thursday (`0 18 * * 0-4`), or manual dispatch; skipped if main had no commits in 24h. Real `mpirun -np 2` and `-np 4` allreduce tests | `ubuntu-latest` | No |
@@ -38,6 +38,8 @@ Concurrency group `ci-<workflow>-<ref>` uses `cancel-in-progress`. A newer push 
 
 The pull-request build-and-test configuration is GCC, `Release`, with no OS matrix. A separate clang `Release` build enables `CHIPCAE_WARNINGS_AS_ERRORS=ON` and compiles all default targets, including enabled test targets, without running CTest. It has a 20-minute timeout and feeds `ci-ok`. The nightly clang `Release` build remains separate and does not block pull requests.
 
+The PR clang job pins major version 19 by installing `clang-19` and selecting `clang++-19` and `clang-19` explicitly in CMake. Its compiled targets do not import NumPy, SciPy, or h5py; those Python test dependencies remain in GCC `Build and test`.
+
 The PR clang job does not install or enable Kokkos: the GCC Kokkos cache uses OpenMP/libgomp and is unsuitable for reuse with clang. Code requiring Kokkos, including the enabled material targets, remains covered by GCC `Build and test`; clang coverage with Kokkos requires a follow-up change.
 
 ### Moving the build off GitHub-hosted runners
@@ -50,7 +52,7 @@ Do not point `TIER_A_RUNNER` at a label that has no runner. The build job waits 
 
 Hosted Linux `Build and test` (including Kokkos), `Build clang -Werror`, and mesh builds use at most four jobs, selected from `nproc` with a fallback of two if it fails or returns an invalid count. The explicit `cmake --build --parallel` limit avoids unbounded Make parallelism exhausting runner memory.
 
-The Linux build jobs install `ccache` and use `${{ github.workspace }}/.ccache` as `CCACHE_DIR`, restored with `actions/cache`. This applies to `ci.yml`, `mesh.yml`, `nightly-mesh-fulldep.yml`, `nightly-mpi.yml`, and `nightly-mpi-gpu.yml`. The GCC Release key starts with `ccache-gcc-release-`; the PR clang Release key and restore prefix use `ccache-clang-release-`, with the same cache directory and `CCACHE_MAXSIZE=200M` as GCC. Both PR builds print ccache statistics; clang also prints its version and the configured `CMAKE_CXX_COMPILER` cache path. The cache path is compiler-path evidence, not `CMAKE_CXX_COMPILER_ID`. Full-dependency mesh uses `ccache-k1-fulldep-` and `CCACHE_MAXSIZE=500M`. Keep each job's existing compiler/configuration keys isolated. Explicit `-DCMAKE_C_COMPILER_LAUNCHER=ccache` and `-DCMAKE_CXX_COMPILER_LAUNCHER=ccache` settings take precedence over automatic detection.
+The Linux build jobs install `ccache` and use `${{ github.workspace }}/.ccache` as `CCACHE_DIR`, restored with `actions/cache`. This applies to `ci.yml`, `mesh.yml`, `nightly-mesh-fulldep.yml`, `nightly-mpi.yml`, and `nightly-mpi-gpu.yml`. The GCC Release key starts with `ccache-gcc-release-`; the PR clang Release key and restore prefix use `ccache-clang-release-19-`, with the same cache directory and `CCACHE_MAXSIZE=200M` as GCC. Keep the clang major version in both the key and restore prefix aligned with the installed compiler; there is no fallback to other major versions. Both PR builds print ccache statistics; clang also prints its version and the configured `CMAKE_CXX_COMPILER` cache path. The cache path is compiler-path evidence, not `CMAKE_CXX_COMPILER_ID`. Full-dependency mesh uses `ccache-k1-fulldep-` and `CCACHE_MAXSIZE=500M`. Keep each job's existing compiler/configuration keys isolated. Explicit `-DCMAKE_C_COMPILER_LAUNCHER=ccache` and `-DCMAKE_CXX_COMPILER_LAUNCHER=ccache` settings take precedence over automatic detection.
 
 For local builds, install `ccache` on PATH and keep `/workspace/tasks/shim` first on PATH. The shim and `/workspace/tasks/slot.sh` default `CCACHE_DIR` to `/workspace/.ccache` and export missing C/C++ launcher environment variables as `ccache`. Supplied environment values are preserved. Slot limits remain three slots, `-j3`, nice 10, with nested commands using `CHIPCAE_SLOT_HELD`. Configure a new build directory to initialize CMake launchers from the environment. The CMake module independently finds ccache and fills empty C/C++ launchers; without ccache, configuration and tool execution proceed normally.
 
@@ -122,9 +124,9 @@ Local Release validation with the hosted CI configuration (`CHIPCAE_WARNINGS_AS_
 
 `main` does not use branch protection. The only hard gate is the aggregate job `CI / ci-ok` in the `CI` workflow (ADR-0006). Do not enable branch protection or a ruleset, and do not mark `CI / Lint` or `CI / Build and test` as required checks.
 
-`ci-ok` runs with `if: always()` after `lint` and `build-test`. It passes only when lint is `success` and the build is `success` or `skipped`. It fails when lint is skipped or either job fails, including a per-commit iteration or memory-gate failure in the build job. Drafts and docs-only pulls skip the build, so `ci-ok` still passes if lint passed. A code push to `main` runs the build.
+`ci-ok` runs with `if: always()` after all five inputs: `lint`, `build-test`, `build-clang-werror`, `mesh`, and `desktop`. It passes only when lint is `success` and each of the other four inputs is `success` or `skipped`. It fails when lint is skipped or any input fails or is cancelled, including a per-commit iteration or memory-gate failure in `build-test`. Drafts and docs-only pulls skip both build jobs, so `ci-ok` still passes if lint passed and the remaining inputs succeed or are skipped. A code push to `main` runs both build jobs.
 
-A later mesh job (A4) may be added to `ci-ok`'s `needs` the same way, counting `skipped` as passing. Do not give Mesh its own required check.
+Mesh and Desktop already feed `ci-ok`, counting `skipped` as passing. Do not give individual input jobs their own required checks.
 
 ## Tier B
 

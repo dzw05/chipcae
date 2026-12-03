@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,7 @@ from tools.ci.check_baseline_label import requiring_label
 from tools.ci.check_configs import check_build_parallel, check_errors, check_perf
 
 ROOT = Path(__file__).resolve().parents[2]
+CLANG_BUILD_STEP = "Build (clang -Werror)"
 
 
 class CheckConfigTest(unittest.TestCase):
@@ -286,7 +288,7 @@ class BuildParallelTest(unittest.TestCase):
             ("huge decimal", "99999999999999999999999999999999999999999999999999", 0, "4"),
         )
         for filename, names in (
-            ("ci.yml", ("Build", "Build Kokkos", "Build (clang -Werror)")),
+            ("ci.yml", ("Build", "Build Kokkos", CLANG_BUILD_STEP)),
             ("mesh.yml", ("Build mesh test targets",)),
         ):
             workflow = yaml.safe_load((ROOT / ".github" / "workflows" / filename).read_text(encoding="utf-8"))
@@ -353,7 +355,7 @@ class CiYmlClangWerrorJobTests(unittest.TestCase):
             with self.subTest(option=option):
                 self.assertIn(option, configure)
         self.assertIn("-G Ninja", configure)
-        self.assertIn("clang++ --version", steps["Install toolchain"]["run"])
+        self.assertIn("clang++-19 --version", steps["Install toolchain"]["run"])
         scripts = "\n".join(step.get("run", "") for step in job["steps"])
         self.assertIn("rg '^CMAKE_CXX_COMPILER:' build/CMakeCache.txt", scripts)
         gcc_steps = self._steps(self.jobs["build-test"])
@@ -361,12 +363,27 @@ class CiYmlClangWerrorJobTests(unittest.TestCase):
         self.assertEqual(steps[jsoncons], gcc_steps[jsoncons])
         cache = steps["Cache ccache"]["with"]
         self.assertTrue(cache["key"].startswith("ccache-clang-release-"))
-        self.assertEqual(cache["restore-keys"].strip(), "ccache-clang-release-")
+        self.assertEqual(cache["restore-keys"].strip(), "ccache-clang-release-19-")
         self.assertEqual(cache["path"], gcc_steps["Cache ccache"]["with"]["path"])
-        for clang_name, gcc_name in (("Configure", "Configure"), ("Build (clang -Werror)", "Build")):
+        for clang_name, gcc_name in (("Configure", "Configure"), (CLANG_BUILD_STEP, "Build")):
             with self.subTest(step=clang_name):
                 self.assertEqual(steps[clang_name]["env"], gcc_steps[gcc_name]["env"])
-        self.assertIn("ccache --show-stats", steps["Build (clang -Werror)"]["run"])
+        self.assertIn("ccache --show-stats", steps[CLANG_BUILD_STEP]["run"])
+
+    def test_toolchain_and_cache_pin_the_same_clang_major(self):
+        steps = self._steps(self._clang_job())
+        install = steps["Install toolchain"]["run"].replace("\\\n", " ")
+        packages = shlex.split(next(line for line in install.splitlines()
+                                    if "apt-get install" in line))
+        self.assertIn("clang-19", packages)
+        self.assertNotIn("clang", packages)
+        configure = shlex.split(steps["Configure"]["run"].replace("\\\n", " "))
+        for option in ("-DCMAKE_CXX_COMPILER=clang++-19", "-DCMAKE_C_COMPILER=clang-19"):
+            with self.subTest(option=option):
+                self.assertIn(option, configure)
+        cache = steps["Cache ccache"]["with"]
+        self.assertTrue(cache["key"].startswith("ccache-clang-release-19-"))
+        self.assertEqual(cache["restore-keys"].splitlines(), ["ccache-clang-release-19-"])
 
     def test_no_warning_suppression(self):
         job = self._clang_job()
@@ -421,8 +438,8 @@ class CiYmlClangWerrorJobTests(unittest.TestCase):
 
     def test_build_step_is_bounded_and_builds_default_targets(self):
         steps = self._steps(self._clang_job())
-        self.assertIn("Build (clang -Werror)", steps)
-        script = steps["Build (clang -Werror)"]["run"]
+        self.assertIn(CLANG_BUILD_STEP, steps)
+        script = steps[CLANG_BUILD_STEP]["run"]
         command = 'cmake --build build --parallel "$jobs"'
         commands = re.findall(r"(?m)^\s*cmake\s+--build[^\n]*", script)
         self.assertEqual([line.strip() for line in commands], [command])

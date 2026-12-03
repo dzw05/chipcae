@@ -395,9 +395,9 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang cmake ninja-build ccache ripgrep python3-yaml libhdf5-dev
+            clang-19 cmake ninja-build ccache ripgrep python3-yaml libhdf5-dev
           ccache --version
-          clang++ --version
+          clang++-19 --version
           cmake --version
 
       - name: Install jsoncons for preview golden hashes
@@ -415,9 +415,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/.ccache
-          key: ccache-clang-release-${{ hashFiles('**/*.cpp', '**/*.hpp', '**/*.h', '**/CMakeLists.txt', 'cmake/**') }}
+          key: ccache-clang-release-19-${{ hashFiles('**/*.cpp', '**/*.hpp', '**/*.h', '**/CMakeLists.txt', 'cmake/**') }}
           restore-keys: |
-            ccache-clang-release-
+            ccache-clang-release-19-
 
       - name: Configure
         env:
@@ -428,7 +428,7 @@ jobs:
           mkdir -p "$CCACHE_DIR"
           ccache --zero-stats
           cmake -B build -G Ninja \
-            -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++-19 -DCMAKE_C_COMPILER=clang-19 \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DCHIPCAE_WARNINGS_AS_ERRORS=ON \
