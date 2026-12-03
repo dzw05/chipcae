@@ -1,8 +1,10 @@
 #include "cutcell_fine_operator.hpp"
 
+#include "cutcell_apply_profile.hpp"
 #include "cutcell_memory_ledger.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -269,5 +271,80 @@ FineAction fine_action(const System& s) {
                          out.vertex_matrix.values.capacity() * sizeof(double)
                   << " fine_CSR_bytes=0 recompute=" << data->recompute << '\n';
     return out;
+}
+} // namespace chipcae::adapt::cutcell::k2::detail
+
+namespace chipcae::adapt::cutcell::k2::detail {
+Result<std::vector<double>> profile_cell_packed(const System& s,
+                                                std::span<const double> x,
+                                                std::span<const std::uint8_t> regular) {
+    try {
+        using Clock = std::chrono::steady_clock;
+        const auto started = Clock::now();
+        auto& profile = cutcell_memory::apply_profile();
+        const auto data = packed_data(s);
+        if (!data || x.size() != s.free_indices.size() || regular.size() != s.cells.size())
+            throw std::runtime_error("phase apply probe dimension/storage mismatch");
+        validate(s, *data);
+        std::vector<long double> sums(x.size()), local_y;
+        std::vector<double> local_x;
+        profile.bytes_written += x.size() * sizeof(long double);
+        for (std::size_t e = 0; e < data->cells.size(); ++e) {
+            const auto& cell = data->cells[e];
+            const auto n = cell.indices.size();
+            std::vector<double> scratch;
+            if (data->recompute) {
+                const auto before = Clock::now();
+                scratch = upper_values(s, *data, e);
+                profile.seconds_recompute +=
+                    std::chrono::duration<double>(Clock::now() - before).count();
+            }
+            const auto& values = data->recompute ? scratch : cell.upper;
+            auto before = Clock::now();
+            local_x.resize(n);
+            local_y.assign(n, 0);
+            std::size_t active = 0;
+            for (std::size_t i = 0; i < n; ++i) {
+                const auto row = cell.indices[i];
+                local_x[i] = row == absent ? 0 : x[row];
+                active += row != absent;
+            }
+            profile.seconds_gather_scatter +=
+                std::chrono::duration<double>(Clock::now() - before).count();
+            before = Clock::now();
+            std::size_t k = 0;
+            for (std::size_t i = 0; i < n; ++i)
+                for (std::size_t j = i; j < n; ++j, ++k) {
+                    local_y[i] += static_cast<long double>(values[k]) * local_x[j];
+                    if (i != j)
+                        local_y[j] += static_cast<long double>(values[k]) * local_x[i];
+                }
+            profile.seconds_local_gemv +=
+                std::chrono::duration<double>(Clock::now() - before).count();
+            before = Clock::now();
+            for (std::size_t i = 0; i < n; ++i)
+                if (cell.indices[i] != absent)
+                    sums[cell.indices[i]] += local_y[i];
+            profile.seconds_gather_scatter +=
+                std::chrono::duration<double>(Clock::now() - before).count();
+            profile.cells_regular += regular[e] != 0;
+            profile.cells_cut += regular[e] == 0;
+            // Logical accesses of this diagnostic kernel, not measured DRAM traffic.
+            profile.bytes_read += 2 * n * sizeof(std::size_t) + active * sizeof(double) +
+                                  values.size() * sizeof(double) +
+                                  n * n * (sizeof(double) + sizeof(long double)) +
+                                  2 * active * sizeof(long double);
+            profile.bytes_written +=
+                n * (sizeof(double) + sizeof(long double)) + (n * n + active) * sizeof(long double);
+        }
+        std::vector<double> result(sums.begin(), sums.end());
+        profile.bytes_read += x.size() * sizeof(long double);
+        profile.bytes_written += x.size() * sizeof(double);
+        profile.seconds_total += std::chrono::duration<double>(Clock::now() - started).count();
+        ++profile.applies;
+        return {std::move(result), {}};
+    } catch (const std::exception& error) {
+        return {std::nullopt, error.what()};
+    }
 }
 } // namespace chipcae::adapt::cutcell::k2::detail

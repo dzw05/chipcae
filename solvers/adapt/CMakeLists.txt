@@ -31,3 +31,4 @@ if(CHIPCAE_BUILD_TESTS)
 endif()
 
 target_sources(chipcae_adapt PRIVATE src/cutcell_memory_ledger.cpp)
+target_sources(chipcae_adapt PRIVATE src/cutcell_apply_profile.cpp)

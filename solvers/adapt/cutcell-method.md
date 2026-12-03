@@ -385,3 +385,66 @@ before assembly, and measures all coupled DWR channels. Its output identifies
 the omitted earlier allocator history. A separate full-DWR L2 workload is
 available subject to the diagnostic time budget. Performance measurements use
 the ordinary allocator rather than this counting executable.
+
+The apply diagnostic times the native CG-direction CSR kernel and the native
+cached CellPacked fine action, with one warmup and 25 measured applications.
+The compensated CSR product remains the independent algebraic reference.
+Repeated applications must be deterministic; the alternative phase probe
+must agree with the native product to relative infinity error 1e-12.
+
+CellPacked's production loop fuses local multiplication with global scatter.
+The diagnostic also gathers a local vector, multiplies the same stored upper
+triangle into a local accumulator, and scatters once per local DOF. Timings of
+these explicit phases describe this equivalent diagnostic kernel, not an
+exact partition of the original fused kernel. Validation, initialization,
+conversion and timer overhead are reported separately. No production apply
+or preconditioner algorithm is changed. The cached path recomputes neither
+stiffness nor smoother diagonal/L1 data per application; a separate fine-action
+constructor timing includes its one-time diagonal, L1 and coarse construction.
+
+Logical read/write counts follow source-level accesses, and the operator-stream
+lower estimate reads stored values/indices and vectors once. Neither measures
+DRAM traffic or accounts for cache hits. Their bandwidths are compared with a
+single-thread two-array copy benchmark (256 MiB per array). Forward wall time
+and RSS are captured before the diagnostic action, probes and copy buffers.
+The copy benchmark's larger process high-water mark is printed separately.
+
+A regular candidate is a single retained piece, eight distinct axis-aligned
+box corners, six quadrilateral axis-normal faces and full background volume.
+Candidate sharing groups use material and three widths; their storage estimate
+is a plan, not a measured RSS reduction. General polyhedral VEM has no tensor
+product basis for sum factorization. A future shared reference VEM operator
+requires an exact geometry/DOF permutation check, material matching and uniform
+scale h^(d-2); exceptional cells retain their own operators. The present change
+implements diagnostics only, retains Assembled as default and adds no parallel
+cell coloring or SharedRegular backend.
+
+Measured r6f native forward L2 results (Linux, one thread, ordinary allocator,
+2,544 registered-package cells and 79,107 mechanical free DOFs):
+
+| Backend | Peak MiB before profiling/copy | Forward seconds | Iterations | Median native apply ms, 25 samples |
+| --- | ---: | ---: | ---: | ---: |
+| Assembled | 794 | 153.763789 | 121 | 28.047104 |
+| CellPacked | 348 | 240.987984 | 126 | 57.439646 |
+
+CellPacked meets the 809 MiB peak requirement but exceeds the fixed 220.2 s
+default-switch wall limit. Its 4,612.80 bytes/DOF also exceeds the 3,000-byte
+memory target. Assembled remains the default. The separately executed L2
+comparison gives Kx relative infinity difference 9.81e-17 and QoI relative
+difference 3.98e-12. The existing packed iteration difference is five;
+SharedRegular's optional difference-at-most-two gate is unmeasured.
+
+The equivalent phase probe takes 59.065243 ms median: local GEMV 57.020955 ms,
+gather/scatter 1.051676 ms, recompute zero, and other/timer work 0.952596 ms.
+These independent phase medians describe that probe, not the native fused
+loop. The native logical access model is 1,192,117,912 bytes/apply versus
+409,996,160 for CSR. Operator-stream lower bandwidths are 1.656 versus
+9.783 GB/s, with corresponding copy references 25.728 and 27.623 GB/s.
+These models exclude cache residency and do not prove a DRAM bottleneck.
+
+There are 1,252 regular candidates (49.21%), with three material groups at
+widths (0.000625, 0.000625, 0.00015) m. Sharing their upper operators would
+reduce that capacity from 33,263,136 to 79,704 bytes, a planned 31.646 MiB
+reduction; no RSS saving or new backend performance is claimed. Long-double
+local accumulation and repeated unassembled contributions remain work to
+address. A shared operator alone does not remove retained projectors or AMG.

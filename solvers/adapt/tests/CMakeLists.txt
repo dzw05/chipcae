@@ -512,3 +512,21 @@ foreach(_operator IN ITEMS ASSEMBLED CELLPACKED)
     endforeach()
 endforeach()
 add_dependencies(chipcae_cutcell_current_all_regression chipcae_diag_cutcell_memory)
+
+add_executable(chipcae_diag_cutcell_apply_profile diag_cutcell_apply_profile.cpp)
+target_link_libraries(chipcae_diag_cutcell_apply_profile PRIVATE chipcae::adapt)
+target_include_directories(chipcae_diag_cutcell_apply_profile PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+chipcae_set_warnings(chipcae_diag_cutcell_apply_profile)
+add_test(NAME adapt_cutcell_apply_profile_consistency COMMAND cmake -E env
+    CHIPCAE_CUTCELL_APPLY_CASE=checks $<TARGET_FILE:chipcae_diag_cutcell_apply_profile>)
+set_tests_properties(adapt_cutcell_apply_profile_consistency PROPERTIES
+    LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)
+add_custom_target(chipcae_cutcell_apply_profile_checks
+    COMMAND ctest --test-dir ${CMAKE_BINARY_DIR} -R ^adapt_cutcell_apply_profile_consistency$ --output-on-failure -V -j1
+    DEPENDS chipcae_diag_cutcell_apply_profile USES_TERMINAL VERBATIM)
+add_dependencies(chipcae_cutcell_current_all_regression chipcae_diag_cutcell_apply_profile)
+foreach(_case IN ITEMS ASSEMBLED CELLPACKED COMPARE)
+    add_custom_target(chipcae_cutcell_apply_profile_${_case}
+        COMMAND cmake -E env CHIPCAE_CUTCELL_APPLY_CASE=${_case} $<TARGET_FILE:chipcae_diag_cutcell_apply_profile>
+        DEPENDS chipcae_diag_cutcell_apply_profile USES_TERMINAL VERBATIM)
+endforeach()

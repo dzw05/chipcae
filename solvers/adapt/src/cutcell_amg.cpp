@@ -1,5 +1,6 @@
 #include "chipcae/adapt/cutcell/amg.hpp"
 #include "chipcae/adapt/stop.hpp"
+#include "cutcell_apply_profile.hpp"
 #include "cutcell_fine_operator.hpp"
 #include "cutcell_memory_ledger.hpp"
 
@@ -751,6 +752,14 @@ Result<AmgSolve> k2::detail::amg_cg_cell(const System& system,
     }
 }
 } // namespace chipcae::adapt::cutcell
+
+namespace chipcae::adapt::cutcell::detail {
+Result<std::vector<double>> cg_direction_apply(const CsrMatrix& matrix, std::span<const double> x) {
+    if (x.size() != matrix.size())
+        return {std::nullopt, "CG profile vector dimension mismatch"};
+    return {multiply(matrix, x), {}};
+}
+} // namespace chipcae::adapt::cutcell::detail
 
 namespace chipcae::adapt::cutcell::k2::detail {
 Result<std::uint64_t> available_memory_mib() {
