@@ -385,3 +385,78 @@ add_custom_target(chipcae_cutcell_heat_package_verify
     COMMAND ctest --test-dir ${CMAKE_BINARY_DIR} -R cutcell -E solve_product_cutcell_bimetal --output-on-failure -j1
     DEPENDS chipcae_test_cutcell_heat_package_mms chipcae_diag_cutcell_heat_package
     USES_TERMINAL VERBATIM)
+
+add_executable(chipcae_test_cutcell_k2_package_mms test_cutcell_k2_package_mms.cpp)
+target_link_libraries(chipcae_test_cutcell_k2_package_mms PRIVATE chipcae::adapt)
+target_include_directories(chipcae_test_cutcell_k2_package_mms PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+chipcae_set_warnings(chipcae_test_cutcell_k2_package_mms)
+add_test(NAME adapt_cutcell_k2_package_mms COMMAND cmake -E env
+    --unset=CHIPCAE_CUTCELL_MMS_PROJECTION_ONLY --unset=CHIPCAE_CUTCELL_MMS_GEOMETRY_ONLY
+    CHIPCAE_CUTCELL_MMS_CONTROL=REGISTERED CHIPCAE_CUTCELL_MMS_OPERATOR=ASSEMBLED
+    CHIPCAE_CUTCELL_MMS_LEVEL=2 $<TARGET_FILE:chipcae_test_cutcell_k2_package_mms>)
+set_tests_properties(adapt_cutcell_k2_package_mms PROPERTIES
+    LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)
+add_custom_target(chipcae_cutcell_k2_package_mms_verify
+    COMMAND ctest --test-dir ${CMAKE_BINARY_DIR} -R ^adapt_cutcell_k2_package_mms$ --output-on-failure -V -j1
+    DEPENDS chipcae_test_cutcell_k2_package_mms USES_TERMINAL VERBATIM)
+
+add_executable(chipcae_diag_cutcell_mech_package diag_cutcell_mech_package.cpp)
+target_link_libraries(chipcae_diag_cutcell_mech_package PRIVATE chipcae::adapt)
+target_include_directories(chipcae_diag_cutcell_mech_package PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+chipcae_set_warnings(chipcae_diag_cutcell_mech_package)
+add_custom_target(chipcae_cutcell_mech_package_uniform
+    COMMAND chipcae_diag_cutcell_mech_package
+    DEPENDS chipcae_diag_cutcell_mech_package USES_TERMINAL VERBATIM)
+add_custom_target(chipcae_cutcell_mech_package_adaptive
+    COMMAND cmake -E env CHIPCAE_CUTCELL_MECH_PATH=ADAPTIVE $<TARGET_FILE:chipcae_diag_cutcell_mech_package>
+    DEPENDS chipcae_diag_cutcell_mech_package USES_TERMINAL VERBATIM)
+
+add_custom_target(chipcae_cutcell_k2_package_regression
+    COMMAND ctest --test-dir ${CMAKE_BINARY_DIR} -R cutcell -E solve_product_cutcell_bimetal --output-on-failure -V -j1
+    DEPENDS chipcae_test_cutcell_k2_package_mms chipcae_diag_cutcell_mech_package
+    USES_TERMINAL VERBATIM)
+add_custom_target(chipcae_cutcell_k2_package_mms_L3
+    COMMAND cmake -E env CHIPCAE_CUTCELL_MMS_LEVEL=3 $<TARGET_FILE:chipcae_test_cutcell_k2_package_mms>
+    DEPENDS chipcae_test_cutcell_k2_package_mms USES_TERMINAL VERBATIM)
+
+add_custom_target(chipcae_cutcell_k2_package_mms_control
+    COMMAND cmake -E env CHIPCAE_CUTCELL_MMS_CONTROL=HOMOGENEOUS CHIPCAE_CUTCELL_MMS_OPERATOR=ASSEMBLED CHIPCAE_CUTCELL_MMS_LEVEL=2 $<TARGET_FILE:chipcae_test_cutcell_k2_package_mms>
+    DEPENDS chipcae_test_cutcell_k2_package_mms USES_TERMINAL VERBATIM)
+
+add_custom_target(chipcae_cutcell_k2_package_mms_packed
+    COMMAND cmake -E env CHIPCAE_CUTCELL_MMS_CONTROL=REGISTERED CHIPCAE_CUTCELL_MMS_OPERATOR=CELLPACKED CHIPCAE_CUTCELL_MMS_LEVEL=2 $<TARGET_FILE:chipcae_test_cutcell_k2_package_mms>
+    DEPENDS chipcae_test_cutcell_k2_package_mms USES_TERMINAL VERBATIM)
+add_custom_target(chipcae_cutcell_k2_package_mms_packed_L3
+    COMMAND cmake -E env CHIPCAE_CUTCELL_MMS_CONTROL=REGISTERED CHIPCAE_CUTCELL_MMS_OPERATOR=CELLPACKED CHIPCAE_CUTCELL_MMS_LEVEL=3 CHIPCAE_CUTCELL_AMG_TRACE=1 $<TARGET_FILE:chipcae_test_cutcell_k2_package_mms>
+    DEPENDS chipcae_test_cutcell_k2_package_mms USES_TERMINAL VERBATIM)
+
+# Rebuild every statically linked verifier before running a current-library regression.
+get_property(_cutcell_verification_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+set(_cutcell_verification_executables)
+foreach(_target IN LISTS _cutcell_verification_targets)
+    get_target_property(_target_type ${_target} TYPE)
+    if(_target_type STREQUAL "EXECUTABLE")
+        list(APPEND _cutcell_verification_executables ${_target})
+    endif()
+endforeach()
+add_custom_target(chipcae_cutcell_current_old_regression
+    COMMAND ctest --test-dir ${CMAKE_BINARY_DIR} -R cutcell -E "solve_product_cutcell_bimetal|adapt_cutcell_k2_package_mms" --output-on-failure -j1
+    DEPENDS ${_cutcell_verification_executables} USES_TERMINAL VERBATIM)
+
+add_custom_target(chipcae_cutcell_k2_package_projection_probe
+    COMMAND cmake -E env CHIPCAE_CUTCELL_MMS_PROJECTION_ONLY=1 CHIPCAE_CUTCELL_MMS_LEVEL=3 $<TARGET_FILE:chipcae_test_cutcell_k2_package_mms>
+    DEPENDS chipcae_test_cutcell_k2_package_mms USES_TERMINAL VERBATIM)
+add_custom_target(chipcae_cutcell_k2_package_geometry_probe
+    COMMAND cmake -E env CHIPCAE_CUTCELL_MMS_PROJECTION_ONLY=1 CHIPCAE_CUTCELL_MMS_GEOMETRY_ONLY=1 CHIPCAE_CUTCELL_MMS_LEVEL=3 $<TARGET_FILE:chipcae_test_cutcell_k2_package_mms>
+    DEPENDS chipcae_test_cutcell_k2_package_mms USES_TERMINAL VERBATIM)
+add_custom_target(chipcae_cutcell_heat_after_merge
+    COMMAND cmake -E env CHIPCAE_CUTCELL_MMS_LEVEL=3 $<TARGET_FILE:chipcae_test_cutcell_heat_package_mms>
+    COMMAND cmake -E env CHIPCAE_CUTCELL_HEAT_PATH=UNIFORM $<TARGET_FILE:chipcae_diag_cutcell_heat_package>
+    COMMAND cmake -E env CHIPCAE_CUTCELL_HEAT_PATH=HEAT $<TARGET_FILE:chipcae_diag_cutcell_heat_package>
+    COMMAND cmake -E env CHIPCAE_CUTCELL_HEAT_PATH=COUPLED $<TARGET_FILE:chipcae_diag_cutcell_heat_package>
+    DEPENDS chipcae_test_cutcell_heat_package_mms chipcae_diag_cutcell_heat_package
+    USES_TERMINAL VERBATIM)
+add_custom_target(chipcae_cutcell_k2_package_mms_env_isolation
+    COMMAND cmake -E env CHIPCAE_CUTCELL_MMS_PROJECTION_ONLY=1 CHIPCAE_CUTCELL_MMS_GEOMETRY_ONLY=1
+        ctest --test-dir ${CMAKE_BINARY_DIR} -R ^adapt_cutcell_k2_package_mms$ --output-on-failure -V -j1
+    DEPENDS chipcae_test_cutcell_k2_package_mms USES_TERMINAL VERBATIM)

@@ -606,7 +606,7 @@ ElasticProjection elastic_projection(const Mesh& mesh,
             }
             const double energy = sigma[mode][component] * (a == b ? 1. : 2.) *
                                   static_cast<double>(moment[4 * degree + degree]);
-            amplitude[mode] = 1 / std::sqrt(energy);
+            amplitude[mode] = detail::energy_amplitude(energy);
             for (auto& x : sigma[mode])
                 x *= amplitude[mode];
             for (std::size_t i = 0; i < 30; ++i)
@@ -722,12 +722,15 @@ prescribed(const Mesh& mesh, const Dof& dof, const Problem& p, std::size_t compo
                      }) /
            measure;
 }
-Result<Solution> solve(const Mesh& mesh,
-                       const Problem& p,
-                       std::size_t components,
-                       std::span<const double> initial = {},
-                       detail::FineOperator mode = detail::FineOperator::Assembled,
-                       bool recompute = false) {
+Result<Solution>
+solve(const Mesh& mesh,
+      const Problem& p,
+      std::size_t components,
+      std::span<const double> initial = {},
+      detail::FineOperator mode = detail::FineOperator::Assembled,
+      bool recompute = false,
+      const std::function<Vec3(const Vec3&, const Vec3&, int, int)>& interface_source = {},
+      std::size_t setup_entry_budget = 40000000) {
     try {
         const auto pure = validate_material_cells(mesh);
         if (!pure)
@@ -769,6 +772,7 @@ Result<Solution> solve(const Mesh& mesh,
         if (packed && (components != 3 || p.verification_direct))
             return {std::nullopt, "CellPacked requires iterative mechanics"};
         auto packed_storage = std::make_shared<detail::PackedData>();
+        packed_storage->setup_entry_budget = setup_entry_budget;
         packed_storage->recompute = recompute;
         CsrMatrix matrix;
         if (!packed) {
@@ -930,16 +934,24 @@ Result<Solution> solve(const Mesh& mesh,
                 }
             }
         }
-        if (p.neumann)
+        if (p.neumann || interface_source)
             for (std::size_t f = 0; f < mesh.faces.size(); ++f) {
                 const auto& face = mesh.faces[f];
-                if (face.owners.size() != 1)
+                const bool boundary = face.owners.size() == 1;
+                if ((boundary && !p.neumann) ||
+                    (!boundary &&
+                     (!interface_source || face.owners.size() != 2 ||
+                      mesh.cells[face.owners[0]].material == mesh.cells[face.owners[1]].material)))
                     continue;
                 const auto& local = s.faces[f];
                 std::vector<double> polynomial_load(6 * components);
                 for (const auto& q : face_rule(mesh, face)) {
                     const auto flux =
-                        p.neumann(q.x, face.normal, mesh.cells[face.owners[0]].material);
+                        boundary ? p.neumann(q.x, face.normal, mesh.cells[face.owners[0]].material)
+                                 : interface_source(q.x,
+                                                    face.normal,
+                                                    mesh.cells[face.owners[0]].material,
+                                                    mesh.cells[face.owners[1]].material);
                     if (!std::isfinite(norm(flux)))
                         throw std::runtime_error("nonfinite quadratic flux");
                     const auto v = basis(local.frame, q.x);
@@ -1185,3 +1197,55 @@ Result<Solution> solve_adjoint(const Solution& primal, std::span<const double> l
     return {std::move(out), {}};
 }
 } // namespace chipcae::adapt::cutcell::k2
+
+namespace chipcae::adapt::cutcell::k2::detail {
+double energy_amplitude(double energy) {
+    if (!(energy > 0) || !std::isfinite(energy))
+        throw std::runtime_error("nonpositive or nonfinite elastic polynomial energy");
+    return 1 / std::sqrt(energy);
+}
+} // namespace chipcae::adapt::cutcell::k2::detail
+
+namespace chipcae::adapt::cutcell::k2::detail {
+Result<bool> visit_mechanics_projections(
+    const Mesh& mesh,
+    const Materials& materials,
+    const std::function<void(
+        std::size_t, std::span<const Dof>, const CellOperator&, const Polynomial&, const Matrix&)>&
+        visitor) {
+    try {
+        const auto s = space(mesh);
+        for (std::size_t e = 0; e < mesh.cells.size(); ++e) {
+            const auto rule = cell_rule(mesh, e);
+            const auto local = cell_projection(mesh, s, e, rule);
+            auto elastic =
+                elastic_projection(mesh, s, e, local, rule, materials.at(mesh.cells[e].material));
+            const CellOperator op{
+                local.ids, std::move(elastic.pi), std::move(elastic.dof_polynomial), 0};
+            Polynomial frame;
+            frame.origin = local.frame.origin;
+            for (std::size_t d = 0; d < 3; ++d)
+                frame.inverse_size[d] = local.frame.axes[d][d];
+            frame.coefficients.resize(3);
+            visitor(e, s.dofs, op, frame, local.pi);
+        }
+        return {true, {}};
+    } catch (const std::exception& e) {
+        return {std::nullopt, e.what()};
+    }
+}
+
+Result<Solution> solve_mechanics_with_interface_source(
+    const Mesh& mesh,
+    const Problem& problem,
+    const std::function<Vec3(const Vec3&, const Vec3&, int, int)>& source,
+    FineOperator mode,
+    std::size_t setup_entry_budget) {
+    if (!source)
+        return {std::nullopt, "missing manufactured interface surface source"};
+    if (setup_entry_budget == 0 ||
+        setup_entry_budget > (8192ULL * 1048576) / (sizeof(std::size_t) + sizeof(double)))
+        return {std::nullopt, "invalid diagnostic setup entry budget"};
+    return solve(mesh, problem, 3, {}, mode, false, source, setup_entry_budget);
+}
+} // namespace chipcae::adapt::cutcell::k2::detail

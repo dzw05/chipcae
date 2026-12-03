@@ -23,8 +23,12 @@ are the original computed points rather than quantised coordinates. Sorted verte
 sets identify shared polygons. Polygon orientation is outward from the first
 owner; cell references carry its sign.
 
-Small pieces merge only across same-material faces. A non-small neighbour takes
-precedence, then maximum total shared area, then stable piece order. For a union,
+Small pieces merge only across same-material faces. The prospective union's
+largest directional extent, divided by the largest constituent background-leaf
+width in that direction, takes precedence. Equal extents within roundoff use
+non-small neighbour, maximum total shared area, then stable piece order. This
+prevents area-driven growth of thin cuts into long columns during refinement;
+directional normalization preserves the intended thin-layer aspect ratio. For a union,
 the denominator of its volume fraction is the sum of the volumes of its unique
 background leaves. Interior union faces disappear; original convex pieces remain
 available for geometry queries and integration. Isolated small material components
@@ -305,3 +309,38 @@ interface and zero in both upper materials. Its temperature and normal
 flux are continuous at the interface. Both cases check the analytic flux
 jump on every material face and report absolute errors, so a zero exact
 material norm never enters a denominator.
+
+The package k2 MMS uses the same registered mesh and physical materials.
+Its exact displacement is a fixed vector times a global cubic in scaled
+physical coordinates. The prescribed affine temperature is evaluated by
+the existing thermal load operator at quadrature points. Body force is
+computed independently from -div(C epsilon(u)-alpha*3K*DeltaT*I).
+Displacement is continuous; its exact total-traction jump is an explicit
+interface surface source. A private MMS-only entry point adds that source
+to the existing quadratic face-projection RHS before the ordinary AMG solve.
+The public problem/header and the ordinary boundary/default paths are
+unchanged. This avoids two successive AMG solves for interface loading.
+
+The energy normalization used by the elastic strain basis rejects zero,
+negative, infinite and NaN energies before sqrt/division; positive finite
+energy retains exactly the original arithmetic. The new MMS exercises this
+private normalization, including energy4 -> amplitude1/2. This defensive
+condition is not evidence that an invalid energy caused the real package's
+convergence failure.
+
+The standalone mechanics diagnostic prescribes DeltaT=2+200x-100y+2000z
+pointwise, with no heat solve. It obtains the existing quadratic mechanical
+DWR residual through a private forwarding function and marks only the warp
+mechanical channel using the unchanged goal_marking/Doerfler. Adaptive warm
+starts use the existing octree field transfer; temperature is evaluated anew
+analytically. Traction windows are reported with an unmeasured estimator,
+so their window classification alone cannot certify a traction error door.
+
+The package MMS also has standalone local-projection and geometry diagnostics.
+They compare analytic cubic DOFs through the actual scalar/elastic projectors,
+check quadratic reproduction, and integrate the cubic's exact local Taylor
+remainder. They do not claim a global solve acceptance. The original merge
+selection failed the L2-to-L3 Taylor-order regression (1.061 versus 2.7); the
+compact-union selection gives 3.111 without changing the field, geometry,
+material parameters, merge fraction, or order threshold. Full mechanics MMS
+acceptance remains a separate solve and error-order check.

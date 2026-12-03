@@ -151,6 +151,7 @@ FineAction fine_action(const System& s) {
             setup_upper.push_back(upper_values(s, *data, e));
     }
     FineAction out;
+    out.setup_entry_budget = data->setup_entry_budget;
     out.diagonal.resize(n);
     // Incidence, one row accumulator, and coarse rows only: no fine CSR.
     std::vector<std::vector<std::pair<std::size_t, std::size_t>>> incidence(n);

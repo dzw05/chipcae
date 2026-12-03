@@ -252,6 +252,8 @@ Result<Mesh> build_mesh(const Background& bg, const Geometry& geometry, double t
     const auto initial = boxes(bg);
     const auto planes = geometry.cutting_planes();
     std::map<Key, std::size_t> vertex_index;
+    std::vector<Box> merge_bounds;
+    std::vector<Vec3> merge_scales;
     for (std::size_t l = 0; l < initial.size(); ++l) {
         std::vector<Polyhedron> pieces{initial[l]};
         for (const auto& plane : planes) {
@@ -296,6 +298,15 @@ Result<Mesh> build_mesh(const Background& bg, const Geometry& geometry, double t
                 if (ids.size() >= 3)
                     piece.polygons.push_back(std::move(ids));
             }
+            Box bounds{c, c};
+            for (const auto& polygon : piece.polygons)
+                for (const auto vertex : polygon)
+                    for (std::size_t d = 0; d < 3; ++d) {
+                        bounds.lower[d] = std::min(bounds.lower[d], mesh.vertices[vertex][d]);
+                        bounds.upper[d] = std::max(bounds.upper[d], mesh.vertices[vertex][d]);
+                    }
+            merge_bounds.push_back(bounds);
+            merge_scales.push_back(bg.leaves()[l].box.upper - bg.leaves()[l].box.lower);
             mesh.pieces.push_back(std::move(piece));
         }
     }
@@ -370,14 +381,32 @@ Result<Mesh> build_mesh(const Background& bg, const Geometry& geometry, double t
         }
         std::optional<std::size_t> best;
         double best_area = 0;
+        double best_extent = std::numeric_limits<double>::infinity();
         bool best_large = false;
         for (const auto& [other, area] : neighbours) {
             const auto& n = active.at(other);
             const bool large = n.volume >= theta * n.background_volume;
-            if (!best || (large && !best_large) || (large == best_large && area > best_area)) {
+            // Shared area alone can grow a thin cut into a long column as the
+            // background is refined. Prefer the most compact union in units
+            // of its largest constituent leaf, preserving anisotropic layers.
+            double extent = 0;
+            for (std::size_t d = 0; d < 3; ++d)
+                extent =
+                    std::max(extent,
+                             (std::max(merge_bounds[r].upper[d], merge_bounds[other].upper[d]) -
+                              std::min(merge_bounds[r].lower[d], merge_bounds[other].lower[d])) /
+                                 std::max(merge_scales[r][d], merge_scales[other][d]));
+            const double roundoff =
+                best ? 64 * std::numeric_limits<double>::epsilon() * std::max(extent, best_extent)
+                     : 0.;
+            const bool smaller = extent < best_extent - roundoff;
+            const bool tied = std::abs(extent - best_extent) <= roundoff;
+            if (!best || smaller ||
+                (tied && ((large && !best_large) || (large == best_large && area > best_area)))) {
                 best = other;
                 best_area = area;
                 best_large = large;
+                best_extent = extent;
             }
         }
         if (!best) {
@@ -392,6 +421,13 @@ Result<Mesh> build_mesh(const Background& bg, const Geometry& geometry, double t
         std::set_union(
             first.begin(), first.end(), second.begin(), second.end(), std::back_inserter(pieces));
         parent[drop] = keep;
+        for (std::size_t d = 0; d < 3; ++d) {
+            merge_bounds[keep].lower[d] =
+                std::min(merge_bounds[keep].lower[d], merge_bounds[drop].lower[d]);
+            merge_bounds[keep].upper[d] =
+                std::max(merge_bounds[keep].upper[d], merge_bounds[drop].upper[d]);
+            merge_scales[keep][d] = std::max(merge_scales[keep][d], merge_scales[drop][d]);
+        }
         incident[keep].insert(incident[drop].begin(), incident[drop].end());
         incident[drop].clear();
         Cell merged;

@@ -15,6 +15,11 @@
 #include <queue>
 #include <sstream>
 #include <stdexcept>
+#include <thread>
+
+#if defined(__APPLE__)
+#include <mach/mach.h>
+#endif
 
 namespace chipcae::adapt::cutcell {
 AmgSpace
@@ -431,7 +436,13 @@ struct Hierarchy {
                           << std::endl;
             space = std::move(coarse);
             levels.push_back(std::move(level));
-            if (total_nnz > 40000000 ||
+            const auto entry_budget = fine ? fine->setup_entry_budget : std::size_t{40000000};
+            if (fine && entry_budget > 40000000) {
+                const auto rss = process_peak_rss_mib();
+                if (!rss || *rss.value >= 8192)
+                    throw std::runtime_error("L3 diagnostic AMG setup peak exceeds8GiB");
+            }
+            if (total_nnz > entry_budget ||
                 std::chrono::duration<double>(Clock::now() - started).count() > 90) {
                 const auto rss = process_peak_rss_mib();
                 std::ostringstream reason;
@@ -703,6 +714,28 @@ Result<AmgSolve> k2::detail::amg_cg_cell(const System& system,
         const auto setup_seconds = std::chrono::duration<double>(Clock::now() - started).count();
         if (std::getenv("CHIPCAE_CUTCELL_AMG_TRACE"))
             std::cerr << "cell_packed_setup seconds=" << setup_seconds << '\n';
+        if (action.setup_entry_budget > 40000000) {
+            const auto wait_started = Clock::now();
+            bool waited = false;
+            for (;;) {
+                const auto available = available_memory_mib();
+                if (!available)
+                    return {std::nullopt, available.error};
+                if (*available.value >= 4096)
+                    break;
+                if (!waited)
+                    std::cerr << "L3 diagnostic waiting for4GiB MemAvailable, current_MiB="
+                              << *available.value << std::endl;
+                waited = true;
+                if (std::chrono::duration<double>(Clock::now() - wait_started).count() >= 120)
+                    return {std::nullopt, "L3 diagnostic4GiB memory wait expired after120s"};
+                std::this_thread::sleep_for(std::chrono::seconds(1));
+            }
+            if (waited)
+                std::cerr << "L3 diagnostic memory wait_seconds="
+                          << std::chrono::duration<double>(Clock::now() - wait_started).count()
+                          << std::endl;
+        }
         auto result = cg_impl(shape, b, system.solver_space, initial, tolerance, &action);
         if (result)
             result.value->setup_seconds += setup_seconds;
@@ -712,3 +745,39 @@ Result<AmgSolve> k2::detail::amg_cg_cell(const System& system,
     }
 }
 } // namespace chipcae::adapt::cutcell
+
+namespace chipcae::adapt::cutcell::k2::detail {
+Result<std::uint64_t> available_memory_mib() {
+#if defined(__linux__)
+    std::ifstream memory("/proc/meminfo");
+    std::string line;
+    while (std::getline(memory, line)) {
+        std::istringstream input(line);
+        std::string key;
+        std::uint64_t kb{};
+        if (input >> key >> kb && key == "MemAvailable:")
+            return {kb / 1024, {}};
+    }
+    return {std::nullopt, "cannot read diagnostic MemAvailable"};
+#elif defined(__APPLE__)
+    const auto host = mach_host_self();
+    vm_size_t page_size{};
+    vm_statistics64_data_t statistics{};
+    mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+    const auto page_status = host_page_size(host, &page_size);
+    const auto memory_status = host_statistics64(
+        host, HOST_VM_INFO64, reinterpret_cast<host_info64_t>(&statistics), &count);
+    mach_port_deallocate(mach_task_self(), host);
+    if (page_status != KERN_SUCCESS || memory_status != KERN_SUCCESS || page_size == 0)
+        return {std::nullopt, "cannot query diagnostic available pages"};
+    // XNU's free_count already includes speculative pages.
+    const std::uint64_t pages =
+        static_cast<std::uint64_t>(statistics.free_count) + statistics.inactive_count;
+    if (pages > std::numeric_limits<std::uint64_t>::max() / page_size)
+        return {std::nullopt, "available page count overflow"};
+    return {pages * page_size / 1048576, {}};
+#else
+    return {std::nullopt, "diagnostic available memory unavailable on this platform"};
+#endif
+}
+} // namespace chipcae::adapt::cutcell::k2::detail

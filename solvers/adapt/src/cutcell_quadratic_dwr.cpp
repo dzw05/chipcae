@@ -1,4 +1,5 @@
 #include "cutcell_coupled_goal.hpp"
+#include "cutcell_fine_operator.hpp"
 
 #include <algorithm>
 #include <numeric>
@@ -295,3 +296,19 @@ Result<DwrReport> goal_estimates_state(const Mesh& mesh,
     return {std::move(out), {}};
 }
 } // namespace chipcae::adapt::cutcell::k2
+
+namespace chipcae::adapt::cutcell::k2::detail {
+Result<std::vector<double>> mechanical_goal_residual(const Mesh& mesh,
+                                                     const MechanicsProblem& problem,
+                                                     const Solution& primal,
+                                                     std::span<const double> load) {
+    const auto dual = solve_adjoint(primal, load);
+    if (!dual)
+        return {std::nullopt, dual.error};
+    try {
+        return {k2::mechanical_residual(mesh, problem, primal, *dual.value), {}};
+    } catch (const std::exception& e) {
+        return {std::nullopt, e.what()};
+    }
+}
+} // namespace chipcae::adapt::cutcell::k2::detail
