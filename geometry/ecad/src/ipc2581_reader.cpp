@@ -115,6 +115,7 @@ struct Parser {
         const auto k = classify(it->second.first);
         return k != Kind::copper && k != Kind::dielectric;
     }
+    // All keys use the same source diameter * units_to_m / 2 / fine DBU conversion.
     std::map<double, Polygon> opening_templates;
     static Polygon circle_polygon(SourcePoint center, double radius, bool correct_area = false) {
         Polygon result;
@@ -127,7 +128,8 @@ struct Parser {
         if (!correct_area)
             return result;
         // I1 patch 2, section 1.7: greedily minimize doubled-area error, keeping each
-        // coordinate within one fine DBU of its ideal vertex. Cache once per radius.
+        // coordinate within one fine DBU of its ideal vertex. Cache once per radius;
+        // section 1.7 requires rounding the center separately before translation.
         long double area = 0;
         for (std::size_t i = 0; i < ideal.size(); ++i) {
             const auto& a = result.points[i];

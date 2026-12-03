@@ -54,6 +54,8 @@ bool to_stack_impl(const EcadModel& model,
         ps.dbu_m = context->dbu_m;
     if (!(ps.dbu_m > 0) || !std::isfinite(ps.dbu_m))
         return fail("polyset DBU must be finite and positive");
+    // Enabled openings put the whole polyset on the fine grid. Reject a model DBU
+    // that cannot be converted by exact integer scaling before writing any files.
     const long double ratio = static_cast<long double>(model.dbu_m) / ps.dbu_m;
     const long double rounded = std::round(ratio);
     if (!std::isfinite(ratio) || rounded < 1 || rounded >= 0x1p63L ||
