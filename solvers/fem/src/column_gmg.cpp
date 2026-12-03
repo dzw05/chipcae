@@ -16,6 +16,7 @@
 #include <sstream>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace chipcae::fem {
 namespace {
@@ -590,8 +591,13 @@ ColumnGmgStats solve_column_gmg(const mesh::HexMeshArrays& m,
                                 const ColumnGmgOptions& options) {
     const auto begin = Clock::now();
     const auto h = build_column_gmg_hierarchy(m, has_cut, np, fes, essential_tdofs);
-    const auto& essential = h.levels.back().essential;
-    const auto essential_count = std::count(essential.begin(), essential.end(), std::uint8_t{1});
+    std::vector<int> unique_tdofs;
+    unique_tdofs.reserve(static_cast<std::size_t>(std::max(essential_tdofs.Size(), 0)));
+    for (int i = 0; i < essential_tdofs.Size(); ++i)
+        unique_tdofs.push_back(essential_tdofs[i]);
+    std::sort(unique_tdofs.begin(), unique_tdofs.end());
+    unique_tdofs.erase(std::unique(unique_tdofs.begin(), unique_tdofs.end()), unique_tdofs.end());
+    const auto essential_count = unique_tdofs.size();
     require(h.ncomp != 3 || essential_count >= 6,
             "3-2-1 requires at least 6 unique essential DOFs; got " +
                 std::to_string(essential_count));

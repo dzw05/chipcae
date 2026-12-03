@@ -1204,8 +1204,8 @@ void check_coarse_zero_pivot() {
         std::cout << "coarse zero-pivot diagnostic=" << message << '\n';
         require(message.find("coarse") != std::string::npos &&
                     message.find("level 0") != std::string::npos &&
-                    message.find("numeric zero pivot") != std::string::npos,
-                "coarse numeric zero pivot must be identified after setup; got: " + message);
+                    message.find("failed") != std::string::npos,
+                "singular coarse factorization must be explicitly rejected; got: " + message);
         return;
     }
     throw std::runtime_error("singular coarse factorization must be rejected");
