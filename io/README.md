@@ -6,6 +6,39 @@
 
 新结果接口和兼容旧接口的区别见下文。
 
+## File SHA-256
+
+Include `chipcae/io/file_sha256.hpp` and use the header-only C++20 API with
+`chipcae::io`; it requires no jobmgr linkage or additional dependencies:
+
+```cpp
+chipcae::io::FileSha256Error error;
+auto result = chipcae::io::file_sha256(path, &error);
+if (result) {
+    // result->hex: 64 lowercase hexadecimal characters
+    // result->bytes: number of bytes actually hashed
+}
+```
+
+`file_sha256(const std::filesystem::path&, FileSha256Error* = nullptr)` returns
+`std::optional<FileSha256>`. It reads through one heap-allocated
+`kFileSha256Chunk` (1 MiB) buffer, with fixed-size incremental SHA-256 state.
+The digest matches `mesh::sha256` on the same bytes, including empty input.
+It uses POSIX `open` with `O_RDONLY | O_CLOEXEC`, retries interrupted opens and
+reads, consumes positive short reads, and closes the descriptor once through RAII.
+
+Open or read failures return `std::nullopt` without throwing filesystem
+exceptions or returning a partial digest. When supplied, `error` receives
+`FileSha256Error::open_failed` or `FileSha256Error::read_failed` on failure;
+it is unchanged on success. The pointer can be omitted. Directories fail at
+open or read depending on the platform. Ordinary C++ allocation failures may
+propagate; the error enum describes file I/O failures only.
+
+The digest and byte count cover bytes actually read until EOF. There is no
+snapshot guarantee if another process changes the file concurrently. Hashing
+leaves file content unchanged. Application adoption is a separate M3 change;
+this API does not change result-file formats or the current pipeline callers.
+
 ## Event log scans
 
 `EventLogReader::for_each(seq, next_offset, fn)` visits complete, validated

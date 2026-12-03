@@ -1,11 +1,7 @@
-// Include the future public header first to check that it is self-contained.
-#if __has_include("chipcae/io/file_sha256.hpp")
+// Include the public header first to check that it is self-contained.
 #include "chipcae/io/file_sha256.hpp"
-#define IOFSHA_HAS_PRODUCTION_HEADER 1
-#else
-#define IOFSHA_HAS_PRODUCTION_HEADER 0
-#endif
 
+// Independent reference digest.
 #include "../../../schema/src/sha256.hpp"
 
 #include <algorithm>
@@ -35,39 +31,7 @@
 
 extern char** environ;
 
-#if !IOFSHA_HAS_PRODUCTION_HEADER
-// TEST-FIRST ONLY: model the current pipeline's whole-read path. This is deliberately
-// not a streaming implementation; M1 must reject it numerically. Remove on implementation.
-namespace whole_read_baseline {
-inline constexpr std::size_t kFileSha256Chunk = std::size_t{1} << 20;
-struct FileSha256 {
-    std::string hex;
-    std::uint64_t bytes = 0;
-};
-enum class FileSha256Error { open_failed, read_failed };
-std::optional<FileSha256> file_sha256(const std::filesystem::path& path,
-                                      FileSha256Error* error = nullptr) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
-        if (error)
-            *error = FileSha256Error::open_failed;
-        return std::nullopt;
-    }
-    try {
-        const std::string bytes{std::istreambuf_iterator<char>(in), {}};
-        if (!in.bad())
-            return FileSha256{chipcae::mesh::sha256(bytes), bytes.size()};
-    } catch (const std::ios_base::failure&) {
-    }
-    if (error)
-        *error = FileSha256Error::read_failed;
-    return std::nullopt;
-}
-} // namespace whole_read_baseline
-namespace subject = whole_read_baseline;
-#else
 namespace subject = chipcae::io;
-#endif
 
 namespace {
 namespace fs = std::filesystem;
@@ -381,9 +345,7 @@ Gates performance(const fs::path& executable) {
     require(reference_median > 0, "invalid reference timing");
     const bool t1 = stream_median <= 0.75 * reference_median;
     std::cout << std::boolalpha << std::setprecision(10) << "{\"size_bytes\":" << large_size
-              << ",\"seed\":" << seed
-              << ",\"production_header\":" << bool(IOFSHA_HAS_PRODUCTION_HEADER)
-              << ",\"stream_rss\":";
+              << ",\"seed\":" << seed << ",\"production_header\":" << true << ",\"stream_rss\":";
     json_rss(stream_rss);
     std::cout << ",\"reference_rss\":";
     json_rss(reference_rss);
@@ -406,9 +368,7 @@ int main(int argc, char** argv) {
         if (argc == 4 && std::string_view(argv[1]) == "rss_worker")
             return rss_worker(argv[2], argv[3]);
         require(argc == 1, "unexpected test arguments");
-        std::cout << "__has_include(file_sha256.hpp): " << IOFSHA_HAS_PRODUCTION_HEADER
-                  << (IOFSHA_HAS_PRODUCTION_HEADER ? "; production API\n"
-                                                   : "; TEST-LOCAL WHOLE-READ BASELINE ADAPTER\n");
+        std::cout << "file_sha256: production API\n";
         const auto gates = performance(self_path(argv[0]));
         correctness();
         require(gates.m1, "M1: minimum streaming RSS delta exceeds 8192 KiB");
