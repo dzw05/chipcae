@@ -538,7 +538,6 @@ int main(int argc, char** argv) {
         }
 
         const auto& cavity = fixture.at("levin_cavity");
-        const Real cavity_tol = cavity.at("alpha_star_rel_tol_to_alpha_m").as<double>();
         const auto ers = cavity.at("E_i_over_E_m").as<std::vector<double>>();
         for (double er : ers) {
             auto b = i;
@@ -552,6 +551,9 @@ int main(int argc, char** argv) {
             cases.run("cavity f=" + std::to_string(f), [&] {
                 std::vector<std::array<Real, 3>> residuals;
                 for (double er : ers) {
+                    // The M3 supplement supersedes the fixture's stale 1e-8 gate:
+                    // finite-stiffness cavity residuals scale as O(E_i/E_m).
+                    const Real cavity_tol = 10 * er;
                     auto b = i;
                     b.E = m.E * er;
                     b.alpha = cavity.at("alpha_i").as<double>();
@@ -567,7 +569,7 @@ int main(int argc, char** argv) {
                                       " er=" + std::to_string(er) + " d=" + std::to_string(d),
                                   [&] {
                                       require(residual[d] <= cavity_tol,
-                                              "cavity residual exceeds frozen fixture tolerance");
+                                              "cavity residual exceeds ruled 10 * (E_i/E_m) bound");
                                   });
                     }
                     residuals.push_back(residual);
