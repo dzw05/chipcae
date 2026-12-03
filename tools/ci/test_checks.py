@@ -63,7 +63,8 @@ class BuildParallelTest(unittest.TestCase):
         path = ROOT / ".github" / "workflows" / "ci.yml"
         self.assertEqual(
             check_build_parallel(path.read_text(encoding="utf-8"), str(path)), [],
-            "Build and Build Kokkos must both be bounded; desktop --parallel 2 is valid",
+            f"Build, Build Kokkos, and {CLANG_BUILD_STEP} must be bounded; "
+            "desktop --parallel 2 is valid",
         )
 
     def test_mesh_yml_build_parallel_is_bounded(self):

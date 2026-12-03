@@ -13,9 +13,9 @@ Repository settings (branch protection, variables, secrets) are not changed by t
 | Workflow | When | Runner | Blocks a merge? |
 | --- | --- | --- | --- |
 | `CI / ci-ok` | After `Lint`, `Build and test`, `Build clang -Werror`, `mesh`, and `desktop` (including skipped builds) | `ubuntu-latest` | Yes. This is the only hard gate (ADR-0006) |
-| `CI / Lint` | Pull request (`opened`, `synchronize`, `reopened`, `ready_for_review`), including drafts, and push to `main` | Always `ubuntu-latest` | No. It is an input to `ci-ok` |
-| `CI / Build and test` | Non-draft pull request that changes something other than docs, and a push to `main` that changes code | `vars.TIER_A_RUNNER` or `ubuntu-latest` | No. Success or skipped both count as passing for `ci-ok` |
-| `CI / Build clang -Werror` | Non-draft code pull request from the same repository, and a push to `main` that changes code | Same as `Build and test`: `vars.TIER_A_RUNNER` or `ubuntu-latest` | No. Success or skipped both count as passing for `ci-ok` |
+| `CI / Lint` | Pull request (`opened`, `synchronize`, `reopened`, `ready_for_review`), including drafts, and push to `main` | Always `ubuntu-latest` | Yes, through `ci-ok`; only success passes |
+| `CI / Build and test` | Non-draft pull request that changes something other than docs, and a push to `main` that changes code | `vars.TIER_A_RUNNER` or `ubuntu-latest` | Yes, through `ci-ok`; success or skipped passes, failure or cancellation fails |
+| `CI / Build clang -Werror` | Non-draft code pull request from the same repository, and a push to `main` that changes code | Same as `Build and test`: `vars.TIER_A_RUNNER` or `ubuntu-latest` | Yes, through `ci-ok`; success or skipped passes, failure or cancellation fails |
 | `Tier B and nightly / Nightly clang build` | 18:00 UTC daily, or manual dispatch; skipped if main had no commits in 24h | `ubuntu-latest` | No |
 | `Tier B and nightly / Nightly CUDA compile` | Same nightly schedule; skipped if main had no commits in 24h. `nvcc -c` only, the object is not run. Kept until the Kokkos CUDA job's first green run | `ubuntu-latest` | No |
 | `Nightly MPI and CUDA Kokkos / Nightly MPI communication` | 18:00 UTC Sunday–Thursday (`0 18 * * 0-4`), or manual dispatch; skipped if main had no commits in 24h. Real `mpirun -np 2` and `-np 4` allreduce tests | `ubuntu-latest` | No |
@@ -34,7 +34,7 @@ Concurrency group `ci-<workflow>-<ref>` uses `cancel-in-progress`. A newer push 
 
 `CI / Lint` still runs on docs-only pull requests. `CI / Build and test` and `CI / Build clang -Werror` are skipped when every changed file is `docs/**`, a `*.md` file, `LICENSE`, or `CODEOWNERS`. A docs-only push to `main` does not start the workflow. `CI / ci-ok` still passes on a docs-only pull because skipped builds are treated as success. That is why individual jobs are not required checks: GitHub treats a skipped required check as not passed.
 
-### Single configuration
+### PR build configurations
 
 The pull-request build-and-test configuration is GCC, `Release`, with no OS matrix. A separate clang `Release` build enables `CHIPCAE_WARNINGS_AS_ERRORS=ON` and compiles all default targets, including enabled test targets, without running CTest. It has a 20-minute timeout and feeds `ci-ok`. The nightly clang `Release` build remains separate and does not block pull requests.
 
@@ -46,7 +46,7 @@ The PR clang job does not install or enable Kokkos: the GCC Kokkos cache uses Op
 
 Set the repository variable `TIER_A_RUNNER` to one runner label. Leave it unset to keep `ubuntu-latest`. The variable is a single label string, not a JSON array. `CI / Lint` stays on `ubuntu-latest` so the lint input to `ci-ok` does not depend on a self-hosted pool.
 
-Do not point `TIER_A_RUNNER` at a label that has no runner. The build job waits until `timeout-minutes` (15) and then fails.
+Do not point `TIER_A_RUNNER` at a label that has no runner. The execution timeouts are 30 minutes for `Build and test` and 20 minutes for `Build clang -Werror`.
 
 ### Compiler cache
 

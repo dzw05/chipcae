@@ -1,10 +1,10 @@
 name: CI
 
 # Hosted Tier A. Linux only.
-# Pull requests run lint plus one Release build. Pushes to main also run the
-# build when they change code. Docs-only pushes skip builds via lint outputs.
-# Draft pull requests run lint (and ci-ok); build-test waits until the PR is marked ready.
-# Docs-only pull requests skip the build.
+# Pull requests run lint plus GCC and clang Release builds in parallel. Pushes to
+# main also run both builds when they change code. Docs-only pushes skip builds via lint outputs.
+# Draft pull requests run lint (and ci-ok); both builds wait until the PR is marked ready.
+# Docs-only pull requests skip both builds.
 # Build-and-test can move later by setting the TIER_A_RUNNER repository variable
 # to a single runner label. Unset variables and fork PRs use ubuntu-latest.
 # The only hard merge gate is the aggregate job "CI / ci-ok" (ADR-0006).
