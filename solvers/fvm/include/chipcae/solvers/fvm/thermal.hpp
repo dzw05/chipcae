@@ -36,7 +36,9 @@ struct ThermalResult {
     std::int64_t gamma_floor_count = 0;
     std::vector<std::array<double, 3>> k_used;
     // Dot2-compensated true relative residual ||b - A x||_2 / ||b||_2 (Ogita-Rump-Oishi 2005),
-    // the quantity gated against rtol. `residual` above stays the double MatMult value.
+    // the authoritative acceptance residual compared against rtol. `residual` above is the legacy
+    // double-precision MatMult residual for reporting/diagnostics only; it does not govern
+    // convergence acceptance.
     double residual_dot2 = 0;
 };
 Expected<ThermalResult> solve_thermal(const FvGrid&,
