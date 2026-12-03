@@ -201,7 +201,7 @@
                 "const": "mech"
               },
               "solver": {
-                "enum": ["fem.solid", "fvm.solid"]
+                "enum": ["fem.solid", "fvm.solid", "fem_vem.solid"]
               },
               "temp_from": {
                 "const": "thermal"

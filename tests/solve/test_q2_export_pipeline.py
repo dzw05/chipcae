@@ -191,7 +191,7 @@ def run(root, exe, mpiexec, name, ranks=1, cut=False, enabled=True, thermal=Fals
     command = [exe, '--case', str(folder/'case.json'), '--profile', str(folder/'profile.json'),
                '--out', str(out)]
     if ranks > 1:
-        assert mpiexec, 'B-box-np2 requires MPIEXEC_EXECUTABLE'
+        assert mpiexec, f'{name} requires MPIEXEC_EXECUTABLE, got {mpiexec!r}'
         command = [mpiexec, '-np', str(ranks), *command]
     env = dict(os.environ, OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1',
                OMPI_ALLOW_RUN_AS_ROOT='1', OMPI_ALLOW_RUN_AS_ROOT_CONFIRM='1')
@@ -207,27 +207,43 @@ def run(root, exe, mpiexec, name, ranks=1, cut=False, enabled=True, thermal=Fals
     assert rss <= 15360, f'{name}: RSS={rss} MiB > 15360'
     assert process.returncode == 0, f'{name}: CLI exit={process.returncode}\n{process.stderr}'
     files = sorted(out.glob('accuracy-q2-rank*.json'))
-    messages = [m for _, _, m in logs(out/'events.bin') if 'q2_export' in m]
+    records = [record for record in logs(out/'events.bin') if 'q2_export' in record[2]]
     manifest, arrays = vtk_arrays(out)
     if not enabled:
-        assert not list(out.glob('accuracy-q2*')), 'B5: default-off sidecars present'
-        assert not messages, 'B5: default-off q2_export log present'
+        sidecars = list(out.glob('accuracy-q2*'))
+        assert not sidecars, f'{name}: default-off sidecars present: {sidecars}'
+        assert not records, f'{name}: default-off q2_export records={records}'
         return manifest, arrays
     assert len(files) == ranks, f'{name}: expected {ranks} Q2 sidecar(s), found {len(files)}'
-    assert {f.name for f in files} == {f'accuracy-q2-rank{r}.json' for r in range(ranks)}
+    filenames = {f.name for f in files}
+    expected_filenames = {f'accuracy-q2-rank{r}.json' for r in range(ranks)}
+    assert filenames == expected_filenames, (
+        f'{name}: Q2 sidecar names={filenames}, expected={expected_filenames}')
     documents = read_files(files)
     elements = prepare(documents)
     check_geometry(elements, cut)
     compare_vtk(elements, arrays)
     check_values(elements, reference, rigid_residual, cut=cut, thermal=thermal)
     # Existing event persistence is rank 0 only. Validate its local statistics.
-    assert len(messages) == 1, f'{name}: q2_export log count={len(messages)}'
-    match = re.fullmatch(r'q2_export elements=(\d+) nodes=(\d+) bytes=(\d+) seconds=(\S+)', messages[0])
-    assert match, messages[0]
+    assert len(records) == 1, f'{name}: q2_export log count={len(records)}, records={records}'
+    rank, _, message = records[0]
+    assert rank == 0, f'{name}: q2_export rank={rank}, expected=0'
+    match = re.fullmatch(
+        r'q2_export elements=([0-9]+) nodes=([0-9]+) bytes=([0-9]+) '
+        r'seconds=([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)',
+        message)
+    assert match, f'{name}: invalid q2_export message={message!r}'
     count, nodes, size = map(int, match.groups()[:3])
     seconds = float(match.group(4))
-    assert count == len(documents[0]['elements']) and nodes == 27*count
-    assert size == files[0].stat().st_size and math.isfinite(seconds) and seconds >= 0
+    rank0_file = out/'accuracy-q2-rank0.json'
+    rank0_document = dict(zip(files, documents))[rank0_file]
+    expected_count = len(rank0_document['elements'])
+    assert count == expected_count, (
+        f'{name}: q2_export elements={count}, rank0 elements={expected_count}')
+    assert nodes == 27*count, f'{name}: q2_export nodes={nodes}, expected={27*count}'
+    expected_size = rank0_file.stat().st_size
+    assert size == expected_size, f'{name}: q2_export bytes={size}, rank0 bytes={expected_size}'
+    assert math.isfinite(seconds) and seconds >= 0, f'{name}: q2_export seconds={seconds}'
     print(f'实测 {name}: export_bytes={sum(f.stat().st_size for f in files)} '
           f'rank0_export_seconds={seconds:.17g}', flush=True)
     if cut:
@@ -257,6 +273,7 @@ def main():
     failures, results = [], {}
     with tempfile.TemporaryDirectory(prefix='q2-export-pipeline-') as tmp:
         for name, kwargs in [('B-box', {}), ('B-box-np2', dict(ranks=2)),
+                             ('B-box-np4', dict(ranks=4)),
                              ('B-cut', dict(cut=True)), ('B-box-off', dict(enabled=False)),
                              ('thermal-only', dict(thermal=True))]:
             try:
