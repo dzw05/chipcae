@@ -219,7 +219,7 @@ RunInputs load_inputs(const std::filesystem::path& case_path,
         bool mechanical = false, temp_from = false;
         std::exception_ptr physics_error;
         try {
-            bool thermal = false, saw_fem = false, saw_fvm = false;
+            bool thermal = false, saw_fem = false, saw_fvm = false, saw_vem = false;
             double T_ref = out.T_ref;
             for (const auto& physics : c.at("physics").array_range()) {
                 const auto id = physics.at("id").as<std::string>();
@@ -232,7 +232,7 @@ RunInputs load_inputs(const std::filesystem::path& case_path,
                     thermal = true;
                 } else if (id == "mech" && !mechanical) {
                     solver = physics.at("solver").as<std::string>();
-                    if (solver != "fem.solid" && solver != "fvm.solid")
+                    if (solver != "fem.solid" && solver != "fvm.solid" && solver != "fem_vem.solid")
                         invalid("invalid or duplicate physics");
                     mechanical = true;
                     if (physics.contains("temp_from")) {
@@ -245,12 +245,25 @@ RunInputs load_inputs(const std::filesystem::path& case_path,
                     invalid("invalid or duplicate physics");
                 saw_fem |= solver.starts_with("fem.");
                 saw_fvm |= solver.starts_with("fvm.");
+                saw_vem |= solver == "fem_vem.solid";
             }
+            if (saw_vem && saw_fem)
+                invalid("fem_vem.solid requires fvm.conduction for thermal loading");
             if (saw_fem && saw_fvm)
                 invalid("mixed fem/fvm physics not supported in case/1.0");
             if (saw_fvm) {
                 out.family = "fvm";
                 out.linear.preconditioner = "gamg";
+            }
+            if (saw_vem) {
+                out.family = "fem_vem";
+                out.linear.preconditioner.clear();
+                if (c.contains("x-vem-order")) {
+                    out.vem_order = integer(c, "x-vem-order", 1);
+                    if (out.vem_order > 2)
+                        invalid("x-vem-order must be 1 or 2");
+                }
+                out.cut_options.export_polyhedra = true;
             }
             out.thermal = thermal;
             out.T_ref = T_ref;
@@ -448,12 +461,22 @@ RunInputs load_inputs(const std::filesystem::path& case_path,
                 out.linear.max_iter = integer(linear, "max_iter", 1);
             if (linear.contains("preconditioner"))
                 out.linear.preconditioner = linear.at("preconditioner").as<std::string>();
-            if (out.family == "fvm"
-                    ? (out.linear.preconditioner != "jacobi" && out.linear.preconditioner != "gamg")
-                    : (out.linear.preconditioner != "direct" &&
-                       out.linear.preconditioner != "column_gmg"))
+            if (out.family == "fem_vem") {
+                if (!linear.contains("preconditioner"))
+                    invalid("missing preconditioner for fem_vem.solid (X2-b): allowed pmg_colagg, "
+                            "gamg, boomeramg");
+                if (out.linear.preconditioner != "pmg_colagg" &&
+                    out.linear.preconditioner != "gamg" && out.linear.preconditioner != "boomeramg")
+                    invalid("invalid preconditioner");
+            } else if (out.family == "fvm" ? (out.linear.preconditioner != "jacobi" &&
+                                              out.linear.preconditioner != "gamg")
+                                           : (out.linear.preconditioner != "direct" &&
+                                              out.linear.preconditioner != "column_gmg"))
                 invalid("invalid preconditioner");
-        }
+        } else if (out.family == "fem_vem")
+            invalid("missing preconditioner for fem_vem.solid (X2-b): allowed pmg_colagg, gamg, "
+                    "boomeramg");
+
         const auto& output = c.at("output");
         if (output.at("format").as<std::string>() != "vtkhdf")
             invalid("invalid output format");
