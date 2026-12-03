@@ -44,8 +44,10 @@ if(CHIPCAE_ENABLE_MFEM AND MFEM_USE_PETSC)
         set_tests_properties(solve_colagg_maps solve_colagg_rbm solve_colagg_rap_spd
             solve_colagg_galerkin_equiv solve_colagg_analytic solve_colagg_ar_scan
             solve_colagg_compare_3level PROPERTIES
-            TIMEOUT 600 LABELS "numerical"
+            TIMEOUT 900 LABELS "numerical"
             ENVIRONMENT "OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1")
+        set_tests_properties(solve_colagg_ar_scan solve_colagg_compare_3level PROPERTIES
+            RUN_SERIAL TRUE)
 
         add_executable(chipcae_test_gmg_batched_lu tests/batched_dense_lu.cpp)
         target_include_directories(chipcae_test_gmg_batched_lu PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)

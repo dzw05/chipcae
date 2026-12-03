@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -842,6 +843,8 @@ Spd check_spd(Mat a,
     check(MatScale(scaled, 1.0 / anorm), "coarse symmetry scaling");
     PetscBool symmetric = PETSC_FALSE;
     check(MatIsSymmetric(scaled, 1e-12, &symmetric), "coarse symmetry");
+    if (collect_failed_symmetry)
+        std::cerr << "Coarse MatIsSymmetric(A/||A||inf, 1e-12) = " << symmetric << '\n';
     if (symmetric != PETSC_TRUE) {
         Matrix transpose;
         check(MatTranspose(a, MAT_INITIAL_MATRIX, transpose.out()),
@@ -1907,6 +1910,12 @@ void safety_limit() {
 
 void available_memory_limit() {
 #if defined(__linux__)
+    double load = 0;
+    require(getloadavg(&load, 1) == 1 && std::isfinite(load),
+            "cannot query box load; stop the entire scan",
+            6);
+    std::cerr << "One-minute box load before fixture = " << load << "; required <= 6\n";
+    require(load <= 6, "box load above 6; stop the entire scan", 6);
     // The box exposes MemAvailable through free. Keep procfs parsing out of
     // C++; this guard runs before each large fixture, after the S preflight.
     FILE* pipe = popen("LC_ALL=C free -b", "r");
@@ -1928,6 +1937,10 @@ void available_memory_limit() {
               << " bytes; required >= " << (std::uint64_t{4} << 30) << '\n';
     require(
         available >= (std::uint64_t{4} << 30), "MemAvailable below 4 GiB; stop the entire scan", 6);
+#else
+    require(false,
+            "available-memory precondition is unsupported on this platform; stop the entire scan",
+            6);
 #endif
 }
 
@@ -2157,11 +2170,31 @@ void check_analytic() {
 void test_failed_measurement_reporting();
 void test_nonapplicable_factor_reporting();
 
+void test_convergence_reporting() {
+    Fixture f(small);
+    ColaggOptions options;
+    options.rtol = .5;
+    auto h = hierarchy(f, options);
+    Solver ksp;
+    check(KSPCreate(PETSC_COMM_SELF, ksp.out()), "loose-tolerance KSP");
+    setup_colagg_ksp(ksp, f.high.A, h, f.high.A, f.P, options);
+    auto x = duplicate(f.high.b);
+    check(VecSet(x, 0), "loose-tolerance initial iterate");
+    const auto record = solve_colagg(ksp, f.high.b, x, f.high.A, options);
+    require(record.reason > 0 && record.true_rel_residual > 1e-12 &&
+                record.converged == PETSC_FALSE,
+            "positive KSP reason at loose rtol cannot satisfy the fixed true-residual gate");
+    std::cerr << "Loose-rtol record: reason=" << record.reason
+              << ", true residual=" << record.true_rel_residual
+              << ", acceptance converged=" << record.converged << '\n';
+}
+
 void test_analytic() {
     run_checks({{"Q2 constrained Galerkin setup", test_q2_galerkin_setup},
                 {"attached metadata lifetime", test_metadata_lifetime},
                 {"translated RBM orthonormality", test_translated_near_nullspace},
                 {"coarse solve callback timing", test_coarse_solve_timing},
+                {"fixed convergence reporting gate", test_convergence_reporting},
                 {"S analytic solve and Q1 setup", check_analytic},
                 {"three-level Q1 column solves", test_three_level_columns},
                 {"failed reference measurement reporting", test_failed_measurement_reporting},

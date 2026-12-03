@@ -59,6 +59,8 @@ struct ColaggHierarchy {
     ColaggHierarchy& operator=(ColaggHierarchy&& other) noexcept;
 };
 
+// Attaches orthonormal geometric rigid-body modes to the caller's A_q1,
+// replacing its near-nullspace metadata; matrix entries are unchanged.
 ColaggHierarchy build_colagg_hierarchy(Mat A_q1,
                                        const ColaggMaps& maps,
                                        const ColaggCoordinates& xyz,
@@ -78,7 +80,8 @@ ColaggHierarchy build_colagg_hierarchy(Mat A_q1,
 //     pointer passed to build_colagg_hierarchy.
 // A mixed null / non-null pair, or an A_fine pointer that does not match,
 // throws ColaggUnsupported. Caller owns ksp, A_q1, A_q2, P_q2q1 and the
-// Vecs; hierarchy owns P1/A1/P2/A0.
+// Vecs; hierarchy owns P1/A1/P2/A0. In Q2 mode setup also replaces A_q2's
+// near-nullspace metadata with orthonormal geometric rigid-body modes.
 void setup_colagg_ksp(KSP ksp,
                       Mat A_fine,
                       const ColaggHierarchy& hierarchy,
@@ -88,6 +91,8 @@ void setup_colagg_ksp(KSP ksp,
 
 struct ColaggSolveRecord {
     std::uint32_t iterations = 0;
+    // Positive KSP reason AND explicit true relative residual <= 1e-12.
+    // This acceptance flag keeps the fixed gate even if options.rtol is looser.
     PetscBool converged = PETSC_FALSE;
     KSPConvergedReason reason = KSP_CONVERGED_ITERATING;
     double true_rel_residual = 0;
