@@ -28,6 +28,8 @@ struct ThermalProblem {
 struct ThermalResult {
     std::vector<double> T_cell, T_face, face_flux, T_vertex;
     int iterations = 0;
+    // Legacy double-precision MatMult relative residual ||b - A x||_2 / ||b||_2,
+    // for reporting and diagnostics only. Acceptance is governed by residual_dot2.
     double residual = 0;
     double heat_in = 0, heat_out = 0, imbalance = 0;
     double cell_balance_max = 0, face_jump_max = 0;
