@@ -20,15 +20,18 @@ E, nu, and alpha tables. For `elastic.table` and `thermal_expansion.table`,
 single-knot means strictly `len(temperatures) == 1`; two or more nodes are
 multi-knot, even if their property values happen to be equal. The checked-in FCBGA
 stack references at least one library table with two or more temperature knots.
-In the historical O2 sequence recorded for this task, these multi-knot temperature
-tables caused the original sample to fail with `INPUT_INVALID/14` because they
-did not meet that restriction. Schema validity alone did not establish O2 support.
+Schema validity alone did not establish O2 support.
 
-After the temperature tables were corrected, a separate `max_ratio` failure
-was observed: adjacent cell sizes exceeded the configured limit.
-This was a second error, not the original sample's temperature-table rejection.
-The primary checkpoint report is unavailable for this update, so this historical
-error attribution has not been independently reverified here.
+The primary checkpoint report is unavailable for this update, so the historical
+error attribution below has not been independently reverified here. Earlier
+task notes attributed the original sample's `INPUT_INVALID/14` to multi-knot
+temperature tables that did not meet the historical O2 single-knot restriction.
+This remains an unverified historical attribution, not a newly confirmed result.
+
+Those notes separately reported a later `max_ratio` failure after the temperature
+tables were corrected: adjacent cell sizes exceeded the configured limit.
+That later mesh error must not be presented as the original temperature-table
+rejection or as evidence verifying its historical cause.
 Inspect the mesh and layer discretization to understand that constraint. This
 mesh constraint is separate from the temperature-table requirement. This guide
 neither recommends a general `max_ratio` value nor validates any threshold;

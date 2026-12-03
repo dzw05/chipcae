@@ -92,9 +92,10 @@ def check_commands(commands):
     """Check exact argv before attempting to read any command inputs."""
     s2 = ["chipcae-solve", "--case", "examples/s2_solve/case.json",
           "--profile", "examples/s2_solve/profile.json", "--out", "run-s2"]
-    # Directory discovery catches case changes and path aliases; acceptance stays exact.
+    # Discover solver invocations, including case/path aliases; acceptance stays exact.
     candidates = [argv for argv in commands
-                  if any("s2_solve" in token.casefold().split("/") for token in argv)]
+                  if any(token.casefold().split("/")[-1] == "chipcae-solve" for token in argv)
+                  and any("s2_solve" in token.casefold().split("/") for token in argv)]
     require(candidates, f"missing S2 command: {s2!r}")
     for argv in candidates:
         require(argv == s2, f"S2 command must equal {s2!r}; found {argv!r}")
@@ -303,6 +304,9 @@ class ContractAcceptance(unittest.TestCase):
 
     def test_every_s2_invocation_has_exact_case_sensitive_argv(self):
         variants = [
+            ["env", *self.s2_argv],
+            ["Chipcae-solve", *self.s2_argv[1:]],
+            ["./chipcae-solve", *self.s2_argv[1:]],
             self.s2_argv + ["--stack", "examples/s2_solve/stack.json"],
             self.s2_argv + ["--materials", "examples/s2_solve/materials.json"],
             self.s2_argv + ["--extra"],
@@ -326,6 +330,11 @@ class ContractAcceptance(unittest.TestCase):
                    "  --profile examples/s2_solve/profile.json --out 'run-s2' # example")
         self.files[self.root / self.guide] = self.files[self.root / self.guide].replace(
             " ".join(self.s2_argv), command)
+        self.run_contract()
+
+    def test_unrelated_shell_commands_are_not_s2_invocations(self):
+        self.files[self.root / self.guide] += (
+            "\n```sh\nprintf '%s\\n' examples/s2_solve\n```\n")
         self.run_contract()
 
     def test_each_documented_file_and_command_input_must_exist(self):
