@@ -330,6 +330,77 @@ double independent_floor(Mat A, Vec b, Vec x, bool distributed) {
     return std::numeric_limits<double>::epsilon() * norm / bnorm;
 }
 
+void result_residual_fields() {
+    int ranks = 1;
+    MPI_Comm_size(PETSC_COMM_WORLD, &ranks);
+    auto m = fvm_test::boxes(
+        {fvm_test::uniform(4), fvm_test::uniform(3), fvm_test::uniform(2)}, false, ranks);
+    auto g = take(fv::build_grid(m), "residual fields grid");
+    auto p = fvm_test::problem(g, {1, 1, 1}, "gamg");
+    p.rtol = rtol;
+    p.max_iter = 500;
+    p.T_ref = 300;
+    for (const std::string face : {"face:zmin", "face:zmax"}) {
+        auto bc = fvm_test::dirichlet(face, 0);
+        bc.kind = fv::ThermalBc::Kind::Robin;
+        bc.h = 10;
+        bc.T_inf = face == "face:zmin" ? 300 : 400;
+        p.bcs.push_back(bc);
+    }
+    CaseFiles files;
+    const auto result =
+        take(fv::solve_thermal(g, m, p, chipcae::Communicator::world()), "residual fields solve");
+    const auto history = solve_history(files);
+    std::array<int, 3> counts{};
+    root_io([&] {
+        counts = {records(files.directory / "A", true),
+                  records(files.directory / "b", false),
+                  records(files.directory / "x", false)};
+    });
+    MPI_Bcast(counts.data(), 3, MPI_INT, 0, PETSC_COMM_WORLD);
+    require(counts[1] == 1 && counts[2] == 1 && history.iterations.size() == 1,
+            "small success fixture must converge on its first ordinary solve");
+    require(history.reasons.back().starts_with("CONVERGED_"),
+            "successful fields fixture must have a positive final reason");
+    require(result.iterations == history.total, "fields iterations must match history");
+    const auto global_n = static_cast<PetscInt>(g.faces.size());
+    PetscInt local_n = 0;
+    for (const auto& face : g.faces)
+        local_n += g.cv_rank[face.lo] == rank() ? 1 : 0;
+    Matrix A;
+    load_matrix(files.directory / "A", counts[0], local_n, global_n, A);
+    Vector b, x;
+    for (const auto& [name, vector] :
+         std::array<std::pair<const char*, Vector*>, 2>{{{"b", &b}, {"x", &x}}}) {
+        Viewer viewer;
+        check(PetscViewerBinaryOpen(PETSC_COMM_WORLD,
+                                    (files.directory / name).string().c_str(),
+                                    FILE_MODE_READ,
+                                    &viewer.value),
+              "open fields vector");
+        check(VecCreate(PETSC_COMM_WORLD, &vector->value), "create fields vector");
+        check(VecSetSizes(vector->value, local_n, global_n), "fields vector ownership");
+        check(VecSetType(vector->value, VECMPI), "fields vector type");
+        check(VecLoad(vector->value, viewer.value), "load fields vector");
+    }
+    const auto rho_double = residual(A.value, b.value, x.value);
+    const auto rho_dot2 = dot2_residual(A.value, b.value, x.value);
+    for (const double value : {result.residual, result.residual_dot2}) {
+        auto bits = std::bit_cast<std::uint64_t>(value), canonical = bits;
+        MPI_Bcast(&canonical, 1, MPI_UINT64_T, 0, PETSC_COMM_WORLD);
+        together(bits == canonical, "both result residual fields must match bitwise across ranks");
+    }
+    near(result.residual, rho_double, 0, 1e-6, "result double residual");
+    near(result.residual_dot2, rho_dot2, 0, 1e-6, "result Dot2 residual");
+    together(result.residual_dot2 <= rtol && rho_dot2 <= rtol,
+             "returned and independent fields Dot2 residuals must meet configured rtol");
+    if (rank() == 0)
+        std::cout << std::setprecision(17)
+                  << "measured result-residual-fields residual=" << result.residual
+                  << " residual_dot2=" << result.residual_dot2 << " rho_double=" << rho_double
+                  << " rho_dot2=" << rho_dot2 << '\n';
+}
+
 void package_floor_plateau(bool distributed) {
     int ranks = 1;
     MPI_Comm_size(PETSC_COMM_WORLD, &ranks);
@@ -464,6 +535,8 @@ void package_floor_plateau(bool distributed) {
     if (result) {
         together(rho <= rtol && history.reasons.back().starts_with("CONVERGED_"),
                  "success requires independent Dot2 rho <= rtol and a positive final reason");
+        together(result.value().residual_dot2 <= rtol, "returned package Dot2 residual must pass");
+        near(result.value().residual_dot2, rho, 0, 1e-6, "package result Dot2 residual");
         require(result.value().iterations == history.total,
                 "success iterations must match history");
     } else {
@@ -483,7 +556,7 @@ void package_floor_plateau(bool distributed) {
         require(history.reasons.back() == KSPConvergedReasons[reason], "failure final reason");
         require(std::stoi(fields[2].str()) == history.total,
                 "failure iterations must match history");
-        near(std::stod(fields[3].str()), rho, 0, 1e-6, "failure Dot2 residual");
+        near(std::stod(fields[3].str()), rho_double, 0, 1e-6, "failure double residual");
         near(std::stod(fields[4].str()), rtol, 0, 0, "failure configured rtol");
         require(fields[5].str() == "unpreconditioned", "failure effective norm");
         together(reason < 0 || rho > rtol, "positive-reason failure must remain above target");
@@ -506,6 +579,7 @@ int main(int argc, char** argv) {
         check(PetscOptionsClearValue(nullptr, "--mpi-only"), "consume MPI switch");
     int ranks = 1;
     MPI_Comm_size(PETSC_COMM_WORLD, &ranks);
+    suite.run("result-residual-fields", result_residual_fields);
     suite.run("package-floor-plateau", [&] {
         together(!distributed || ranks == 2, "np2 acceptance requires exactly two ranks");
         package_floor_plateau(distributed);

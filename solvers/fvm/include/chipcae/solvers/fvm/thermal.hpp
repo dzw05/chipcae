@@ -35,6 +35,9 @@ struct ThermalResult {
     std::int64_t max_condition_gid = -1;
     std::int64_t gamma_floor_count = 0;
     std::vector<std::array<double, 3>> k_used;
+    // Dot2-compensated true relative residual ||b - A x||_2 / ||b||_2 (Ogita-Rump-Oishi 2005),
+    // the quantity gated against rtol. `residual` above stays the double MatMult value.
+    double residual_dot2 = 0;
 };
 Expected<ThermalResult> solve_thermal(const FvGrid&,
                                       const mesh::HexMeshArrays&,

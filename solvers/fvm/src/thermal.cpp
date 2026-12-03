@@ -525,7 +525,8 @@ Expected<ThermalResult> detail::solve_thermal_on_comm(const FvGrid& g,
                           "exit info");
                 }
                 result.iterations = static_cast<int>(its_cumulative);
-                result.residual = rho;
+                result.residual = rho_double;
+                result.residual_dot2 = rho;
                 if (!converged) {
                     const char* norm_name = "unknown";
                     switch (norm_type) {
@@ -548,7 +549,7 @@ Expected<ThermalResult> detail::solve_thermal_on_comm(const FvGrid& g,
                     s.precision(std::numeric_limits<PetscReal>::max_digits10);
                     s << "INTERNAL: SOLVER_NOT_CONVERGED (KSP nonconvergence) field=T reason="
                       << static_cast<int>(reason) << " iterations=" << its_cumulative
-                      << " true_residual=" << rho << " rtol=" << configured_rtol
+                      << " true_residual=" << rho_double << " rtol=" << configured_rtol
                       << " norm_type=" << norm_name;
                     return mesh::Error{"fvm/thermal", s.str()};
                 }
