@@ -250,6 +250,40 @@ def generate(directory, exe):
     (directory / "manifest.json").write_text(json.dumps(cases, indent=2), encoding="utf-8")
 
 
+class SoldermaskOpeningConfiguration(unittest.TestCase):
+    def test_stack_dependency_is_required_only_for_enabled_acceptance(self):
+        with tempfile.TemporaryDirectory(prefix="soldermask-opening-cmake-") as directory:
+            source = Path(directory)
+            (source / "CMakeLists.txt").write_text('''
+cmake_minimum_required(VERSION 3.20)
+project(OpeningDependencyProbe LANGUAGES NONE)
+if(PROBE_IMPORTER)
+    add_executable(chipcae-import IMPORTED)
+endif()
+include("${OPENING_CMAKE}")
+''', encoding="utf-8")
+            cases = (("OFF", "ON", "ON", True),
+                     ("ON", "OFF", "ON", True),
+                     ("ON", "ON", "OFF", True),
+                     ("ON", "ON", "ON", False))
+            for ecad, jsoncons, importer, success in cases:
+                with self.subTest(ecad=ecad, jsoncons=jsoncons, importer=importer):
+                    process = subprocess.run(
+                        ["cmake", "-S", str(source), "-B",
+                         str(source / f"build-{ecad}-{jsoncons}-{importer}"),
+                         f"-DCHIPCAE_ENABLE_ECAD={ecad}",
+                         f"-DCHIPCAE_ENABLE_JSONCONS={jsoncons}",
+                         f"-DPROBE_IMPORTER={importer}",
+                         f"-DOPENING_CMAKE={Path(__file__).with_name('CMakeLists.txt').resolve()}"],
+                        capture_output=True, text=True)
+                    output = process.stdout + process.stderr
+                    if success:
+                        self.assertEqual(process.returncode, 0, output)
+                    else:
+                        self.assertNotEqual(process.returncode, 0, output)
+                        self.assertIn("acceptance requires chipcae_stack", output)
+
+
 class SoldermaskOpeningCLI(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
