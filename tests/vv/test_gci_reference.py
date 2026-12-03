@@ -285,6 +285,20 @@ class GciReferenceTests(unittest.TestCase):
         self.assertEqual(failed_iteration["reason"], "p_iteration_not_converged")
         self.assertIsNone(failed_iteration["f_ext"])
         self.assertIsNone(failed_iteration["gci_fine"])
+        # I14 retains R/p whenever defined, even if resolution is inadequate.
+        with self.subTest(diagnostic="unresolved retains defined fields"):
+            unresolved = tool.richardson(1., 4., 16., tau=0.3)
+            self.assertEqual(unresolved["reason"], "indistinguishable")
+            self.relative(unresolved["R"], 0.25)
+            self.relative(unresolved["p"], 2.0)
+            self.assertIsNone(unresolved["f_ext"])
+        # R=1 has p=0 and is divergent; no fixed-point 0/0 is needed.
+        with self.subTest(diagnostic="Celik R=1"):
+            divergent = tool.celik(1., 2., 3., r21=2., r32=2.)
+            self.assertEqual(divergent["reason"], "divergent")
+            self.relative(divergent["R"], 1.0)
+            self.relative(divergent["p"], 0.0)
+            self.assertIsNone(divergent["f_ext"])
         # Finite inputs whose subtraction overflows must never emit infinity.
         huge = tool.richardson(1e308, -1e308, -1.5e308)
         self.fields(huge)

@@ -229,12 +229,13 @@ mpiexec 的目录；`NO_MPI_TOOLS` 是只含 Git 符号链接的临时目录，�
 
 `tools/vv/` 与 `tests/vv/` 按 Apache-2.0 发布（见各目录 LICENSE）。
 
-## Richardson/GCI 独立参考验收（TEST-FIRST）
+## Richardson/GCI 独立参考验收
 
 本组只验证独立参考工具，不调用产品、已有 GCI 实现或真实板数据。
-当前提交保留红阶段：`gci_reference.py`、`check_error_report.py` 尚未实现；
-`run_unittest_strict.py` 只是使 CTest 能运行断言的最小桩，未实现严格检查。
-缺工具通过明确的 assertion failure 报告；不是 import/load 错误，也不跳过测试。
+红阶段提交为 `79e8da7ae161ae8491ea89ee54a3dfc7b628f828`：缺工具通过明确的
+assertion failure 报告，八项全部 Failed，不是 import/load 错误，也不跳过测试。
+实现阶段提供 `gci_reference.py`、`check_error_report.py` 与严格运行器，保留原有断言；
+2026-12-03 在 Release 构建上八项全部 Passed，实际执行 9 个方法、零跳过。
 
 期望来自解析式与卡面文献数值。令 f1/f2/f3 为细/生产/粗档，r=2：
 `R=(f1-f2)/(f2-f3)`，`p=ln(1/R)/ln(2)`，
@@ -248,12 +249,15 @@ mpiexec 的目录；`NO_MPI_TOOLS` 是只含 Git 符号链接的临时目录，�
 - Celik 等（2008），DOI [10.1115/1.2960953](https://doi.org/10.1115/1.2960953)：
   卡面转述的 Table 1 第一列，18000/8000/4500 胞与 6.063/5.972/5.863；
   p=1.53、外推=6.1685、GCI=2.2% 的门分别为 0.005、5e-5、0.05 个百分点。
-  本轮 ASME 原刊 PDF 无法访问，来源标为“二手数值”；数值断言照常执行。
-  不将未核实的公式编号写入代码。
+  实现阶段再次尝试 DOI、ASME 原刊 PDF 与 CiteSeer 镜像，仍无法直接读取完整原文，
+  Table 1 来源继续标为“二手数值”；数值断言照常执行。出版方的搜索索引可读到
+  外推与 GCI 公式，但这不视为完成原刊逐式核对，不将未核实的公式编号写入代码。
 - Roache（1994），DOI [10.1115/1.2910291](https://doi.org/10.1115/1.2910291)，
   及 Roache（1998）第 5 章为卡面 GCI/Fs 来源；本轮未核到原文页内公式编号。
 - LeVeque（SIAM，2007），[第 2 章](https://epubs.siam.org/doi/10.1137/1.9780898717839.ch2)，
-  书目与章名由出版方页面核实；具体特征值小节编号未核实，未标注。
+  书目与章名由出版方及[作者页面](https://faculty.washington.edu/rjl/fdmbook/)核实；
+  作者提供的目录列出 §2.10（2 范数稳定性，p.20），但具体特征值正文未取得，
+  不把目录当作公式核实，也不在代码标注该小节。
   测试内给出推导：正弦模态的离散特征值为 `4/h^2*sin(pi*h/2)^2`，
   因而中点解为 `((pi*h/2)/sin(pi*h/2))^2`。
 
@@ -261,8 +265,11 @@ mpiexec 的目录；`NO_MPI_TOOLS` 是只含 Git 符号链接的临时目录，�
 Thomas 解只逐档对照闭式，不用于观测阶输入。独立 Decimal oracle 留在测试端；
 外推 oracle 用代数等价式 `(f1*f3-f2*f2)/(f1-2*f2+f3)`，避免零值产生
 `exp/log` 舍入余量；严格相对比较以该独立 oracle 为基准，精确零值用绝对误差。
-将来的工具 `decimal_reference` 必须返回 Decimal，按 `1e-48*max(1,abs(reference))`
-核对其至少 50 位路径，再按 `1e-12` 对照 double。没有实现输出作为期望值。
+工具 `decimal_reference` 返回 Decimal，以 80 位独立求值，按
+`1e-48*max(1,abs(reference))` 核对其至少 50 位路径，再按 `1e-12` 对照 double。
+双精度计算路径的外推值同样使用代数式，以 Fraction 对输入的二进制有理数精确运算，
+最后舍入 double；这是实现计划中的精度处理补充，避免近零外推的消减误差，
+不借用 Decimal 参考路径。没有实现输出作为期望值。
 
 以下 G 为 `tests.vv.test_gci_reference.GciReferenceTests`，
 E 为 `tests.vv.test_error_report_check.ErrorReportTests`。每项 CTest 只加载列出的 ID；
@@ -279,11 +286,15 @@ E 为 `tests.vv.test_error_report_check.ErrorReportTests`。每项 CTest 只加�
 | error_report_residual_multiplicative | E.test_residual_multiplicative | 1 |
 | error_report_sidecar_negative | E.test_sidecar_matrix | 1 |
 
-拟定的内部纯函数返回字典：`richardson`、`celik` 包含 `R/p/f_ext/gci_fine/`
+内部纯函数返回字典：`richardson`、`celik` 包含 `R/p/f_ext/gci_fine/`
 `gci_production/asymptotic/reason`，`celik` 另含 `iterations`；
 `decimal_reference` 的可定义数值为 Decimal。`check_sidecar` 返回
 `verdict/reason`，高于 p 上限时另诊断 `asymptotic:false`。这些不是产品接口。
 `f2=0` 的生产 GCI 断言为 null；契约没有固定其独立 reason 字符串，测试不自定字符串。
+原始计算器对此保留 null GCI 与其余可定义量，不新增产品 reason。
+数值溢出显式失败，不输出非有限数。不可分辨诊断仍保留可计算的 R/p；
+Celik 的 R=1 在固定点求值之前诊断为 divergent，避免 p=0 时出现 0/0。
+这两项补充回归均先确认失败再修复，仍在既有 test_failure_branches 方法内。
 
 严格运行器的回归在临时目录合成子测试，覆盖成功、skip、expected failure、unexpected
 success、失败、异常、计数错误、重复 ID、加载失败与空 ID。
@@ -292,15 +303,32 @@ success、失败、异常、计数错误、重复 ID、加载失败与空 ID。
 `--sidecar --rtol` 按计划拒绝（退出 2），防止降低侧车 τ。
 
 ```sh
-python3 -m py_compile tools/vv/run_unittest_strict.py tests/vv/test_gci_reference.py tests/vv/test_error_report_check.py
+python3 -m py_compile tools/vv/gci_reference.py tools/vv/check_error_report.py tools/vv/run_unittest_strict.py tests/vv/test_gci_reference.py tests/vv/test_error_report_check.py
 cmake -S . -B build-gci-reference -DCMAKE_BUILD_TYPE=Release -DCHIPCAE_BUILD_TESTS=ON
 cmake --build build-gci-reference -j2
 ctest --test-dir build-gci-reference -N -R '^(gci_ref_|error_report_)'
 free -b
-ctest --test-dir build-gci-reference -R '^(gci_ref_|error_report_)' -j2 --output-on-failure
+ctest --test-dir build-gci-reference -R '^(gci_ref_|error_report_)' -j2 --output-on-failure -V
+free -b
+python3 tools/vv/gci_reference.py --selftest
 ```
 
-本轮预期结果为八项 Failed，数值/检查工具缺失及严格运行器检查未实现。
 运行前由执行者人工核 available >=4 GiB；该检查不编码进测试或驱动。
-Release 构建、完整 SHA、实际执行数、失败原文与时间保留在本地 TDD 证据日志中。
-后续实现阶段仍须运行同一组测试并补充 `gci_reference.py --selftest` 的算值证据。
+实现阶段 Release 配置和构建、五个 Python 文件的语法检查均退出 0；
+只运行相关 CTest，未运行全量。严格运行器对上表逐项记录的 N/实际数为
+1/1、1/1、1/1、1/1、1/1、2/2、1/1、1/1；所有 skipped、expectedFailures、
+unexpectedSuccesses、errors、failures 都为空。各 CTest 墙钟秒数按上表顺序为
+0.05、0.06、0.06、0.05、0.05、0.49、0.91、4.53，总墙钟 4.54 秒。
+既有八项注册（TIMEOUT 60、仓库根工作目录、vv 标签）保持不变。
+
+selftest 输出 18 个算例的算值、独立期望、差值、容差和出处，全部 PASS：
+文献迭代 19 次，p=1.5339690206281935，f_ext=6.16849557233016，
+细档 GCI=2.174987059421086%；泊松 p=2.002608517204229，
+80 位参考舍入值为 2.0026085172043127，相对差约 4.17e-14。
+selftest 实测墙钟 0.02 秒、最大 RSS 13192 KiB；只报告，不设性能门。
+完整 SHA、逐项方法 wall_s、红绿阶段原文和来源可达性保留在本地交付证据中。
+
+检查器所有出口均在 stdout 输出一个合法 JSON 对象，包含 verdict/reason。
+退出码 0=PASS、1=字段或数值语义失败、2=文件/JSON/参数错误；无跳过出口。
+侧车模式拒绝 `--rtol`，τ 只取顶层 rtol 与三档真残差的最大值；
+残差模式执行乘法比较，包含等号、零 RHS 和次正规数乘积边界。
