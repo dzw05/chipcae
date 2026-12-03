@@ -1674,6 +1674,44 @@ void test_translated_near_nullspace() {
     check_near_nullspace(f.high.A, f.high.xyz);
 }
 
+void test_metadata_lifetime() {
+    Fixture f(small);
+    const auto references = [&] {
+        PetscInt count = 0;
+        check(PetscObjectGetReference(reinterpret_cast<PetscObject>(f.low.A.value), &count),
+              "metadata Q1 reference count");
+        return count;
+    };
+    const PetscInt baseline = references();
+    Matrix retained;
+    {
+        auto h = hierarchy(f);
+        check(PetscObjectReference(reinterpret_cast<PetscObject>(h.P1)),
+              "retain one hierarchy matrix");
+        retained.value = h.P1;
+    }
+    require(references() == baseline + 1,
+            "one retained hierarchy matrix keeps shared Q1 metadata alive");
+    check(MatDestroy(retained.out()), "release last hierarchy matrix");
+    require(references() == baseline, "last container releases shared Q1 metadata exactly once");
+    {
+        Solver ksp;
+        check(KSPCreate(PETSC_COMM_SELF, ksp.out()), "metadata lifetime KSP");
+        for (int repeat = 0; repeat < 2; ++repeat) {
+            {
+                auto h = hierarchy(f);
+                setup_colagg_ksp(ksp, f.high.A, h, f.high.A, f.P);
+            }
+            require(references() == baseline + 1,
+                    "replacing KSP setup releases previous hierarchy metadata");
+        }
+    }
+    require(references() == baseline, "KSP destruction releases its final shared Q1 metadata");
+    std::cerr << "Metadata lifetime measured: hierarchy release, setup replacement, and KSP "
+                 "destruction restore Q1 reference count to "
+              << baseline << '\n';
+}
+
 struct CoarseSolveProbe {
     using Solve = PetscErrorCode (*)(Mat, Vec, Vec);
     Solve original = nullptr;
@@ -2113,6 +2151,7 @@ void test_nonapplicable_factor_reporting();
 
 void test_analytic() {
     run_checks({{"Q2 constrained Galerkin setup", test_q2_galerkin_setup},
+                {"attached metadata lifetime", test_metadata_lifetime},
                 {"translated RBM orthonormality", test_translated_near_nullspace},
                 {"coarse solve callback timing", test_coarse_solve_timing},
                 {"S analytic solve and Q1 setup", check_analytic},

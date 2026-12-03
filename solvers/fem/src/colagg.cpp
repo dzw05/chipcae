@@ -277,6 +277,8 @@ struct Metadata {
 
 template <typename T>
 PetscErrorCode destroy_context(void* context) noexcept {
+    // PetscContainerSetCtxDestroy passes the address of the stored pointer
+    // (PetscCtxDestroyFn), unlike the deprecated SetUserDestroy callback.
     auto** pointer = static_cast<std::shared_ptr<T>**>(context);
     delete *pointer;
     *pointer = nullptr;
