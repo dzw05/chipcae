@@ -243,7 +243,7 @@ struct Parser {
             return std::isfinite(radius) && radius > 0 && std::isfinite(cx) && std::isfinite(cy) &&
                    std::abs(cx) + radius < limit && std::abs(cy) + radius < limit;
         };
-        std::map<std::uint64_t, std::size_t> opening_sprs;
+        std::map<std::size_t, std::string> opening_spr_slots;
         for (const auto& artwork : deferred_artwork) {
             const auto& pad = pending[artwork.pad];
             if (opening_context && omitted_masks.count(pad.layer) &&
@@ -253,9 +253,7 @@ struct Parser {
                 const double cy = pad.source_center_m[1] / opening_context->dbu_m;
                 if (!valid_opening(artwork, pad))
                     continue;
-                const auto line = circle_uses[artwork.use].line;
-                ++opening_sprs[line];
-                opening_context->spr_layers[line].insert(pad.layer);
+                opening_spr_slots.emplace(circle_uses[artwork.use].slot, pad.layer);
                 auto [it, inserted] = opening_templates.try_emplace(radius);
                 if (inserted)
                     it->second = circle_polygon({0, 0}, radius, true);
@@ -348,6 +346,16 @@ struct Parser {
         for (const auto& use : circle_uses)
             if (use.modeled)
                 reports[use.slot] = {};
+        if (opening_context) {
+            for (std::size_t slot = 0; slot < reports.size(); ++slot) {
+                const auto& report = reports[slot];
+                if (report.element != "StandardPrimitiveRef")
+                    continue;
+                const auto opening = opening_spr_slots.find(slot);
+                opening_context->spr_references[report.line].push_back(
+                    {opening == opening_spr_slots.end() ? "" : opening->second});
+            }
+        }
         // Trace and reference slots must stay valid until all deferred work is resolved.
         reports.erase(std::remove_if(reports.begin(),
                                      reports.end(),
@@ -362,15 +370,6 @@ struct Parser {
                 Clipper2Lib::Union(to_paths(polygons, true), Clipper2Lib::FillRule::NonZero));
         }
         if (opening_context) {
-            std::map<std::uint64_t, std::size_t> source_sprs;
-            for (const auto& report : reports)
-                if (report.element == "StandardPrimitiveRef")
-                    ++source_sprs[report.line];
-            // Count after copper and metadata resolution: their consumed slots no
-            // longer compete with the mask references for this line's report IDs.
-            for (const auto& [line, count] : opening_sprs)
-                if (count != source_sprs[line])
-                    opening_context->preserved_spr_lines.insert(line);
             const auto profile = to_paths({opening_profile}, false);
             for (auto& [name, opening] : opening_context->layers) {
                 const auto united = Clipper2Lib::Union(to_paths(opening.openings, true),

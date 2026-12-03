@@ -342,6 +342,9 @@ int run_ecad(const ImportOptions& options) {
 
         std::vector<SkippedRow> skipped;
         auto defects = classify_unsupported(model.report, skipped, odb);
+        // Keep surviving source identities stable before acceptance and report serialization.
+        if (!odb)
+            ecad::detail::restore_soldermask_opening_defect_ids(defects, openings);
         std::vector<std::string> accepted;
         if (!options.accept_file.empty()) {
             const auto list =

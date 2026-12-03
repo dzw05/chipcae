@@ -1,4 +1,5 @@
 #include "chipcae/geometry/ecad/ipc2581.hpp"
+#include "chipcae/geometry/import_report.hpp"
 #include "soldermask_opening_internal.hpp"
 
 #include <algorithm>
@@ -273,7 +274,6 @@ bool detail::restore_solder_masks_openings(EcadModel& model,
     std::map<std::string, std::size_t> captures;
     for (const auto& mask : model.omitted_masks)
         ++captures[mask.layer.name];
-    std::set<std::uint64_t> consumed;
     // Run even when public restoration had no new layers: a repeated call may enable
     // masks restored by an earlier mapping, without changing their insertion order.
     for (auto& [name, opening] : context.layers) {
@@ -294,18 +294,49 @@ bool detail::restore_solder_masks_openings(EcadModel& model,
             continue;
         opening.enabled = true;
         opening.fill_material = fill->second;
-        consumed.insert(opening.opening_lines.begin(), opening.opening_lines.end());
     }
+    std::map<std::uint64_t, std::size_t> next_reference;
     std::erase_if(model.report.unsupported, [&](const auto& entry) {
-        if (entry.element != "StandardPrimitiveRef" || !consumed.contains(entry.line) ||
-            context.preserved_spr_lines.contains(entry.line))
+        if (entry.element != "StandardPrimitiveRef")
             return false;
-        const auto& layers = context.spr_layers.at(entry.line);
-        return std::all_of(layers.begin(), layers.end(), [&](const auto& name) {
-            return detail::enabled_opening(&context, name);
-        });
+        const auto found = context.spr_references.find(entry.line);
+        if (found == context.spr_references.end())
+            return false;
+        auto& references = found->second;
+        auto& next = next_reference[entry.line];
+        while (next < references.size() && references[next].consumed)
+            ++next;
+        if (next == references.size())
+            return false;
+        auto& reference = references[next++];
+        reference.consumed = detail::enabled_opening(&context, reference.layer) != nullptr;
+        return reference.consumed;
     });
+    context.spr_defect_ids.clear();
+    for (const auto& [line, references] : context.spr_references) {
+        const auto base_id = "board/StandardPrimitiveRef/" + std::to_string(line);
+        const auto id = [&](std::size_t occurrence) {
+            return base_id + (occurrence ? "/" + std::to_string(occurrence) : "");
+        };
+        std::size_t remaining = 0;
+        for (std::size_t original = 0; original < references.size(); ++original) {
+            if (references[original].consumed)
+                continue;
+            if (remaining != original)
+                context.spr_defect_ids.emplace(id(remaining), id(original));
+            ++remaining;
+        }
+    }
     return true;
+}
+
+void detail::restore_soldermask_opening_defect_ids(std::vector<Defect>& defects,
+                                                   const SoldermaskOpeningContext& context) {
+    for (auto& defect : defects) {
+        const auto found = context.spr_defect_ids.find(defect.defect_id);
+        if (found != context.spr_defect_ids.end())
+            defect.defect_id = found->second;
+    }
 }
 
 bool apply_material_map(EcadModel& model, const std::filesystem::path& file, std::string* error) {

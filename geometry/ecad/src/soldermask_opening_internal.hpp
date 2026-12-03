@@ -10,6 +10,10 @@ template <typename T>
 struct Point;
 }
 
+namespace chipcae::geometry {
+struct Defect;
+}
+
 namespace chipcae::geometry::ecad::detail {
 std::vector<Polygon>
 polygons_from_paths(const std::vector<std::vector<Clipper2Lib::Point<std::int64_t>>>& paths);
@@ -24,9 +28,15 @@ struct SoldermaskOpeningLayer {
 struct SoldermaskOpeningContext {
     double dbu_m = 1e-7;
     std::map<std::string, SoldermaskOpeningLayer> layers;
-    // Element + line cannot distinguish diagnostics for references sharing a line.
-    std::set<std::uint64_t> preserved_spr_lines;
-    std::map<std::uint64_t, std::set<std::string>> spr_layers;
+    struct Reference {
+        // Empty for references that cannot be modeled as mask openings.
+        std::string layer;
+        bool consumed = false;
+    };
+    // Source order after existing copper/metadata resolution, before mask consumption.
+    std::map<std::uint64_t, std::vector<Reference>> spr_references;
+    // Compacted classifier ID -> original source occurrence ID for surviving SPRs.
+    std::map<std::string, std::string> spr_defect_ids;
 };
 inline const SoldermaskOpeningLayer* enabled_opening(const SoldermaskOpeningContext* context,
                                                      const std::string& name) {
@@ -41,6 +51,8 @@ bool restore_solder_masks_openings(EcadModel& model,
                                    const std::filesystem::path& material_map,
                                    SoldermaskOpeningContext& context,
                                    std::string* error = nullptr);
+void restore_soldermask_opening_defect_ids(std::vector<Defect>& defects,
+                                           const SoldermaskOpeningContext& context);
 bool validate_mapped_targets_openings(const EcadModel& model,
                                       const SoldermaskOpeningContext& context,
                                       std::string* error = nullptr);
