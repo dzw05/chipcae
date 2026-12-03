@@ -379,7 +379,8 @@ std::vector<std::string> interface_rewrite_targets(const std::vector<std::string
         return {};
     return {"interface:" + lower.back() + "|" + upper.front()};
 }
-#if defined(CHIPCAE_IMPORT_ASSEMBLY_HELPERS)
+#if !defined(CHIPCAE_ASSEMBLY_CLI) ||                                                              \
+    (defined(CHIPCAE_ENABLE_JSONCONS) && defined(CHIPCAE_ENABLE_ECAD))
 inline void summarize_assembly_parts(const mesh::StackModel& base,
                                      const mesh::StackModel& merged,
                                      ImportReportParts& parts) {
