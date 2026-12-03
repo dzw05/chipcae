@@ -6,7 +6,7 @@ they do not claim to validate the future P1 solver implementation.
 Default Ninja build needs no optional dependencies. `k1_background` and
 `k1_cut` are Tier A. Schema tests are registered only with JSONCONS. HDF5
 readback and MFEM tests are registered only with their existing switches.
-All numerical test tolerances come from `mesh/background/thresholds/k1.json`.
+Unless stated below, numerical test tolerances come from `mesh/background/thresholds/k1.json`.
 
 `k1_coarse_eq_cap` checks automatic cap selection, exact default compatibility,
 explicit levels, zero rejection, and direct selection. With HDF5 and JSONCONS,
@@ -68,3 +68,18 @@ serial HDF5 and JSONCONS to run this test. `mesh_digest_mpi` holds `--levels 1`
 fixed on a 6×1×1 mesh and compares direct execution with 2 and 3 MPI ranks.
 It carries the `mesh;mpi;preview` labels and is also required explicitly with
 `--no-tests=error` in the full-dependency workflow.
+
+`k1_synth_board_sweep` covers five synthetic boards: `bga4` (four layers,
+10×10 mm), `strip5to1` (six layers, 50×10 mm), `span100` (three layers,
+100×100 mm), `layers15` (15 layers, 20×20 mm), and `graded` (two layers,
+10×10 mm, reciprocal 1.5 grading). Each runs with (ranks, levels) of
+(1,0), (1,1), and (2,0), with a second build for exact vector/report replay.
+Analytic input parameters determine total/per-layer volumes and cell thicknesses
+(relative tolerance 1e-12), layer boundaries (1e-14), and layer counts.
+Axes are strictly increasing with exact outline endpoints; GIDs and column
+ownership are checked. Negative cases reject an interface size ratio of 8 at
+limit 2 (and verify success at limit 10), and reject a 100-cell budget for
+`span100`. The test prints per-option cells and elapsed milliseconds, total
+time, and peak process RSS in MiB, with no RSS threshold. Its scope is the mesh
+stage from stack to arrays; copper coverage, openings, import, and solving
+belong to separate regression suites.
