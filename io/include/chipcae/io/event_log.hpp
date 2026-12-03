@@ -147,14 +147,23 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
+// All reads stop at the valid prefix before an incomplete, oversized, or
+// CRC-invalid record. Invalid magic and malformed decoded payloads throw.
+// A missing file yields no events and resets a supplied cursor to zero; failure
+// to open an existing file throws. Reads never modify the log or salvage tails.
 class EventLogReader {
 public:
     explicit EventLogReader(std::filesystem::path path);
     // A cursor is an offset in this log, advanced only past validated records.
     // Invalid boundaries fall back to zero. Use with increasing seq when polling.
+    // Return events with event.seq >= seq in physical file order. Publish
+    // next_offset only on successful return; exceptions leave it unchanged.
     std::vector<Event> read_from(std::uint64_t seq, std::uint64_t* next_offset = nullptr) const;
-    // The event is borrowed only for the callback. Returning false stops after
-    // this record, with next_offset already advanced to its validated end.
+    // Use the same input cursor rules as read_from. Advance next_offset after
+    // every validated record, including those filtered out by event.seq < seq,
+    // before invoking fn. Updates remain visible if a later read or fn throws.
+    // Call fn in physical file order for event.seq >= seq; the event is borrowed
+    // only for the callback. Returning false stops at this record's validated end.
     void for_each(std::uint64_t seq,
                   std::uint64_t* next_offset,
                   const std::function<bool(const Event&)>& fn) const;
