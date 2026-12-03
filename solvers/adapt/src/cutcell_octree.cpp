@@ -1,10 +1,12 @@
 #include "chipcae/adapt/cutcell/octree.hpp"
+#include "cutcell_memory_ledger.hpp"
 
 #include <algorithm>
 #include <limits>
 #include <map>
 #include <numeric>
 
+namespace cutcell_memory = chipcae::adapt::cutcell::detail;
 namespace chipcae::adapt::cutcell {
 namespace {
 unsigned flags(Split s) {
@@ -54,6 +56,7 @@ Result<Background> Background::create(Box box,
                                       const std::array<std::vector<double>, 3>& seed,
                                       std::size_t budget,
                                       std::vector<double> layers) {
+    cutcell_memory::MemScope memory_scope(cutcell_memory::MemCategory::Octree);
     std::size_t count = 1;
     for (std::size_t d = 0; d < 3; ++d) {
         if (seed[d].size() < 2 || !std::isfinite(box.lower[d]) || !std::isfinite(box.upper[d]) ||
@@ -92,6 +95,7 @@ bool Background::balanced() const {
     return balance(leaves_).empty();
 }
 Result<bool> Background::refine(std::span<const Request> requests) {
+    cutcell_memory::MemScope memory_scope(cutcell_memory::MemCategory::Octree);
     if (requests.empty())
         return {std::nullopt, "empty refinement request"};
     auto cells = leaves_;
@@ -189,6 +193,7 @@ Result<std::vector<std::uint64_t>> Background::locate(const Vec3& point, double 
 
 namespace chipcae::adapt::cutcell {
 Result<Background> Background::uniformly_refined() const {
+    cutcell_memory::MemScope memory_scope(cutcell_memory::MemCategory::Octree);
     if (leaves_.empty() || leaves_.size() > std::numeric_limits<std::size_t>::max() / 8)
         return {std::nullopt, "invalid uniform dual refinement capacity"};
     auto copy = *this;

@@ -1,6 +1,7 @@
 #include "chipcae/adapt/cutcell/indicators.hpp"
 #include "chipcae/adapt/cutcell/quadratic_state.hpp"
 #include "chipcae/adapt/cutcell/quadrature.hpp"
+#include "cutcell_memory_ledger.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -8,6 +9,7 @@
 #include <limits>
 #include <numeric>
 
+namespace cutcell_memory = chipcae::adapt::cutcell::detail;
 namespace chipcae::adapt::cutcell {
 namespace {
 bool top_face(const Mesh& mesh, const Face& f) {
@@ -163,6 +165,7 @@ Result<GoalEstimate> heat_goal_estimate(const Mesh& mesh,
                                         const HeatProblem& p,
                                         const Solution& s,
                                         std::span<const double> load) {
+    cutcell_memory::MemScope memory_scope(cutcell_memory::MemCategory::DwrDual);
     const auto z = solve_adjoint(mesh, s, load);
     if (!z)
         return {std::nullopt, z.error};
@@ -202,6 +205,7 @@ Result<DwrReport> goal_estimates(const Mesh& mesh,
                                  const Solution& heat,
                                  const Solution& mechanics,
                                  const QoiValues& quantities) {
+    cutcell_memory::MemScope memory_scope(cutcell_memory::MemCategory::DwrDual);
     if (mechanics.field.quadratic)
         return k2::goal_estimates_state(
             mesh, heat_problem, mechanics_problem, heat, *mechanics.field.quadratic, quantities);

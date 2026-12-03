@@ -1,13 +1,16 @@
 #include "chipcae/adapt/cutcell/vem2.hpp"
+#include "cutcell_memory_ledger.hpp"
 
 #include <algorithm>
 #include <limits>
 #include <set>
 #include <stdexcept>
+namespace cutcell_memory = chipcae::adapt::cutcell::detail;
 namespace chipcae::adapt::cutcell::k2 {
 AmgSpace vertex_auxiliary_space(const Mesh& mesh,
                                 std::span<const Dof> dofs,
                                 std::span<const std::size_t> free) {
+    cutcell_memory::MemScope memory_scope(cutcell_memory::MemCategory::PmgCoarse);
     constexpr auto absent = std::numeric_limits<std::size_t>::max();
     std::vector<Vec3> points;
     std::vector<std::size_t> reduced(3 * dofs.size(), absent),

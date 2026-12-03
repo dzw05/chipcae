@@ -1,6 +1,9 @@
 #include "cutcell_coupled_goal.hpp"
 
+#include "cutcell_memory_ledger.hpp"
+
 #include <stdexcept>
+namespace cutcell_memory = chipcae::adapt::cutcell::detail;
 namespace chipcae::adapt::cutcell::detail {
 Result<std::vector<double>> thermal_goal_load(const Mesh& mesh,
                                               const k2::Problem& p,
@@ -8,6 +11,7 @@ Result<std::vector<double>> thermal_goal_load(const Mesh& mesh,
                                               const k2::Solution& dual,
                                               const QoiValues& qoi,
                                               std::size_t q) {
+    cutcell_memory::MemScope memory_scope(cutcell_memory::MemCategory::DwrDual);
     try {
         const auto valid = validate_material_cells(mesh);
         if (!valid)

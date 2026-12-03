@@ -1,5 +1,7 @@
 #include "cutcell_fine_operator.hpp"
 
+#include "cutcell_memory_ledger.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -7,6 +9,7 @@
 #include <limits>
 #include <stdexcept>
 
+namespace cutcell_memory = chipcae::adapt::cutcell::detail;
 namespace chipcae::adapt::cutcell::k2::detail {
 namespace {
 constexpr auto absent = std::numeric_limits<std::size_t>::max();
@@ -61,6 +64,7 @@ std::vector<double> upper_values(const System& s, const PackedData& data, std::s
 }
 template <class T>
 std::vector<long double> apply(const System& s, const PackedData& data, std::span<const T> x) {
+    cutcell_memory::MemScope memory_scope(cutcell_memory::MemCategory::KrylovVectors);
     if (x.size() != s.free_indices.size())
         throw std::runtime_error("CellPacked vector dimension mismatch");
     std::vector<long double> sums(x.size());
@@ -83,6 +87,7 @@ std::vector<long double> apply(const System& s, const PackedData& data, std::spa
 }
 } // namespace
 Matrix cell_stiffness(const CellOperator& op, const Matrix& energy, double& scale) {
+    cutcell_memory::MemScope memory_scope(cutcell_memory::MemCategory::CellOperators);
     const auto& pi = op.projection;
     const auto nd = pi.cols;
     const auto gp = product(energy, pi), projected = product(op.polynomial_dofs, pi);
@@ -135,6 +140,7 @@ Result<std::vector<double>> apply_cell_packed(const System& s, std::span<const d
     }
 }
 FineAction fine_action(const System& s) {
+    cutcell_memory::MemScope memory_scope(cutcell_memory::MemCategory::PmgCoarse);
     const auto data = packed_data(s);
     if (!data)
         throw std::runtime_error("CellPacked storage missing");

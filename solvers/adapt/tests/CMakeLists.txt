@@ -490,3 +490,25 @@ add_custom_target(chipcae_cutcell_heat_coverage_extended
     COMMAND cmake -E env CHIPCAE_CUTCELL_COUPLED_PATH=HEAT_CONTROL CHIPCAE_CUTCELL_COVERAGE_LEVELS=12 $<TARGET_FILE:chipcae_diag_cutcell_coupled_compare>
     COMMAND ctest --test-dir ${CMAKE_BINARY_DIR} -R ^adapt_cutcell_coupled_package_consistency$ --output-on-failure -j1
     DEPENDS chipcae_diag_cutcell_coupled_compare USES_TERMINAL VERBATIM)
+
+add_executable(chipcae_diag_cutcell_memory diag_cutcell_memory.cpp)
+target_link_libraries(chipcae_diag_cutcell_memory PRIVATE chipcae::adapt)
+target_include_directories(chipcae_diag_cutcell_memory PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+chipcae_set_warnings(chipcae_diag_cutcell_memory)
+add_test(NAME adapt_cutcell_memory_ledger COMMAND cmake -E env CHIPCAE_CUTCELL_MEMORY_CASE=CALIBRATION CHIPCAE_CUTCELL_MEMORY_OPERATOR=ASSEMBLED $<TARGET_FILE:chipcae_diag_cutcell_memory>)
+set_tests_properties(adapt_cutcell_memory_ledger PROPERTIES
+    LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)
+add_custom_target(chipcae_cutcell_memory_calibration
+    COMMAND ctest --test-dir ${CMAKE_BINARY_DIR} -R ^adapt_cutcell_memory_ledger$ --output-on-failure -V -j1
+    DEPENDS chipcae_diag_cutcell_memory USES_TERMINAL VERBATIM)
+add_custom_target(chipcae_cutcell_memory_smoke
+    COMMAND cmake -E env CHIPCAE_CUTCELL_MEMORY_CASE=SMOKE CHIPCAE_CUTCELL_MEMORY_OPERATOR=ASSEMBLED $<TARGET_FILE:chipcae_diag_cutcell_memory>
+    DEPENDS chipcae_diag_cutcell_memory USES_TERMINAL VERBATIM)
+foreach(_operator IN ITEMS ASSEMBLED CELLPACKED)
+    foreach(_case IN ITEMS UNIFORM UNIFORM_FULL GATE)
+        add_custom_target(chipcae_cutcell_memory_${_case}_${_operator}
+            COMMAND cmake -E env CHIPCAE_CUTCELL_MEMORY_CASE=${_case} CHIPCAE_CUTCELL_MEMORY_OPERATOR=${_operator} $<TARGET_FILE:chipcae_diag_cutcell_memory>
+            DEPENDS chipcae_diag_cutcell_memory USES_TERMINAL VERBATIM)
+    endforeach()
+endforeach()
+add_dependencies(chipcae_cutcell_current_all_regression chipcae_diag_cutcell_memory)

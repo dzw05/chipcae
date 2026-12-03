@@ -1,11 +1,13 @@
 #include "cutcell_coupled_goal.hpp"
 #include "cutcell_fine_operator.hpp"
+#include "cutcell_memory_ledger.hpp"
 
 #include <algorithm>
 #include <numeric>
 #include <set>
 #include <stdexcept>
 
+namespace cutcell_memory = chipcae::adapt::cutcell::detail;
 namespace chipcae::adapt::cutcell::k2 {
 namespace {
 using Powers = std::array<std::array<unsigned, 3>, 20>;
@@ -44,6 +46,7 @@ Cubic recover(const Mesh& mesh,
               const Solution& z,
               std::size_t e,
               const std::vector<std::vector<std::size_t>>& vertex_cells) {
+    cutcell_memory::MemScope memory_scope(cutcell_memory::MemCategory::Enrichment);
     std::set<std::size_t> patch{e};
     for (auto v : mesh.cells[e].vertices)
         patch.insert(vertex_cells[v].begin(), vertex_cells[v].end());
@@ -226,6 +229,7 @@ Result<std::array<CoupledGoalSplit, kQoiCount>> coupled_goal_split(const Mesh& m
                                                                    const Solution& heat,
                                                                    const k2::Solution& s,
                                                                    const QoiValues& qoi) {
+    cutcell_memory::MemScope memory_scope(cutcell_memory::MemCategory::DwrDual);
     try {
         MechanicsProblem p;
         p.materials = problem.materials;
@@ -237,7 +241,11 @@ Result<std::array<CoupledGoalSplit, kQoiCount>> coupled_goal_split(const Mesh& m
             return problem.dirichlet(x, d);
         };
         std::array<CoupledGoalSplit, kQoiCount> out;
-        const auto thermal = enriched_heat_max(mesh, hp, heat);
+        const auto thermal = [&]() {
+            cutcell_memory::MemScope enrichment_memory_scope(
+                cutcell_memory::MemCategory::Enrichment);
+            return enriched_heat_max(mesh, hp, heat);
+        }();
         if (!thermal)
             return {std::nullopt, thermal.error};
         out[0].eta_thermal = thermal.value->estimate.eta;
@@ -274,6 +282,7 @@ Result<DwrReport> goal_estimates_state(const Mesh& mesh,
                                        const cutcell::Solution& heat,
                                        const Solution& s,
                                        const QoiValues& qoi) {
+    cutcell_memory::MemScope memory_scope(cutcell_memory::MemCategory::DwrDual);
     Problem problem;
     problem.materials = p.materials;
     problem.delta_temperature = p.delta_temperature;

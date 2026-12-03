@@ -361,3 +361,27 @@ difference. Zero source integrals use an absolute conservation difference,
 retaining the existing assertion threshold and avoiding division by zero.
 The optional heat coverage control unions existing DWR marks with hotspot
 leaves only inside the diagnostic; it does not change production marking.
+
+The memory diagnostic alone replaces global C++ new/delete, including aligned,
+array, sized and nothrow forms, using portable malloc storage. Each allocation
+retains its actual requested size and the active private ownership category;
+deallocation subtracts the same size. Known header/alignment provision is
+counted in Other and printed separately. Calibration checks vector capacity
+bytes and balanced/aligned lifetimes; a live-system oracle checks CSR and
+cell-operator capacities against their categories.
+
+The ledger records simultaneous allocation-category snapshots when a sampled
+RSS HWM increases, and a separate maximum-live-allocation snapshot. Independent
+category maxima are non-additive. RSS uses the existing MiB-quantized platform
+reader, sampled on new allocation maxima, large allocations/frees and their
+post-initialization free event. Classification percentages refer to tracked
+capacity. The signed RSS-minus-capacity reconciliation is separate: unused
+capacity and non-C++/arena/code/stack residency cannot be uniquely separated
+from these counters, and no physical resident split is inferred from it.
+
+Paired L2 memory runs use the original forward benchmark. The last completed
+gate mesh replays its final transfer transition, releases prior primal systems
+before assembly, and measures all coupled DWR channels. Its output identifies
+the omitted earlier allocator history. A separate full-DWR L2 workload is
+available subject to the diagnostic time budget. Performance measurements use
+the ordinary allocator rather than this counting executable.

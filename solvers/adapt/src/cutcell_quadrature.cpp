@@ -1,9 +1,11 @@
 #include "chipcae/adapt/cutcell/quadrature.hpp"
+#include "cutcell_memory_ledger.hpp"
 
 #include <algorithm>
 #include <numeric>
 #include <set>
 
+namespace cutcell_memory = chipcae::adapt::cutcell::detail;
 namespace chipcae::adapt::cutcell {
 namespace {
 std::array<double, 10> basis(const Vec3& x) {
@@ -120,6 +122,7 @@ integrate_cell(const Mesh& mesh, std::size_t e, const std::function<double(const
     return result;
 }
 Result<std::vector<std::array<Quadratic, 3>>> enrich(const Mesh& mesh, const Field& field) {
+    cutcell_memory::MemScope memory_scope(cutcell_memory::MemCategory::Enrichment);
     if (field.components < 1 || field.components > 3 ||
         field.nodal.size() != mesh.vertices.size() * field.components)
         return {std::nullopt, "invalid enrichment field dimensions"};

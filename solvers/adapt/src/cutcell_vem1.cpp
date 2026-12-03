@@ -2,12 +2,14 @@
 #include "chipcae/adapt/cutcell/quadratic_state.hpp"
 #include "chipcae/adapt/cutcell/vem1.hpp"
 #include "cutcell_fine_operator.hpp"
+#include "cutcell_memory_ledger.hpp"
 
 #include <algorithm>
 #include <limits>
 #include <numeric>
 #include <set>
 
+namespace cutcell_memory = chipcae::adapt::cutcell::detail;
 namespace chipcae::adapt::cutcell {
 std::vector<double> face_weights(const Mesh& mesh, const Face& face) {
     const auto n = face.vertices.size();
@@ -31,6 +33,7 @@ std::vector<double> face_weights(const Mesh& mesh, const Face& face) {
     return weights;
 }
 Result<std::vector<Projection>> projections(const Mesh& mesh) {
+    cutcell_memory::MemScope memory_scope(cutcell_memory::MemCategory::CellOperators);
     std::vector<Projection> output;
     output.reserve(mesh.cells.size());
     for (const auto& c : mesh.cells) {
@@ -142,6 +145,9 @@ Result<Solution> solve(const Mesh& mesh,
                        std::span<const double> dt,
                        std::size_t components,
                        std::span<const double> initial) {
+    cutcell_memory::MemScope memory_scope(components == 1
+                                              ? cutcell_memory::MemCategory::HeatMatrix
+                                              : cutcell_memory::MemCategory::MechanicsCsr);
     const auto np = mesh.vertices.size(), nd = np * components;
     const auto pure = validate_material_cells(mesh);
     if (!pure)
@@ -396,6 +402,7 @@ Field::value(std::size_t cell, const Projection& p, const Vec3& x, std::size_t c
 }
 Result<Field>
 solve_adjoint(const Mesh& mesh, const Solution& primal, std::span<const double> load) {
+    cutcell_memory::MemScope memory_scope(cutcell_memory::MemCategory::DwrDual);
     if (primal.field.quadratic) {
         auto z = k2::solve_adjoint(*primal.field.quadratic, load);
         if (!z)
@@ -436,6 +443,7 @@ Constraint rigid_constraints(const Mesh& mesh) {
     };
 }
 Result<std::vector<double>> transfer(const Mesh& old, const Solution& field, const Mesh& next) {
+    cutcell_memory::MemScope memory_scope(cutcell_memory::MemCategory::TransferHistory);
     if (field.field.quadratic)
         return k2::transfer_state(old, *field.field.quadratic, next);
     std::vector<double> values(next.vertices.size() * field.field.components);

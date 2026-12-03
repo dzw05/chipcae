@@ -1,10 +1,12 @@
 #include "chipcae/adapt/cutcell/indicators.hpp"
 #include "chipcae/adapt/cutcell/quadratic_state.hpp"
 #include "chipcae/adapt/cutcell/quadrature.hpp"
+#include "cutcell_memory_ledger.hpp"
 
 #include <algorithm>
 #include <limits>
 
+namespace cutcell_memory = chipcae::adapt::cutcell::detail;
 namespace chipcae::adapt::cutcell {
 namespace {
 Vec3 plane_basis(const Mesh& m, const Vec3& x) {
@@ -51,6 +53,7 @@ Result<QoiValues> quantities(const Mesh& mesh,
                              const Solution& mechanics,
                              double reference,
                              const TractionRestriction* restriction) {
+    cutcell_memory::MemScope memory_scope(cutcell_memory::MemCategory::DwrDual);
     if (mechanics.field.quadratic)
         return k2::quantities_state(
             mesh, p, heat, *mechanics.field.quadratic, reference, restriction);

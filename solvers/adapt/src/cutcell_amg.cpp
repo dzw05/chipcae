@@ -1,6 +1,7 @@
 #include "chipcae/adapt/cutcell/amg.hpp"
 #include "chipcae/adapt/stop.hpp"
 #include "cutcell_fine_operator.hpp"
+#include "cutcell_memory_ledger.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -21,9 +22,11 @@
 #include <mach/mach.h>
 #endif
 
+namespace cutcell_memory = chipcae::adapt::cutcell::detail;
 namespace chipcae::adapt::cutcell {
 AmgSpace
 amg_space(std::span<const Vec3> points, std::span<const std::size_t> free, std::size_t components) {
+    cutcell_memory::MemScope memory_scope(cutcell_memory::MemCategory::PmgCoarse);
     if (components != 1 && components != 3)
         throw std::runtime_error("AMG requires scalar or three-component nodes");
     AmgSpace space;
@@ -173,6 +176,7 @@ struct Hierarchy {
     Hierarchy(const CsrMatrix& original,
               AmgSpace space,
               const k2::detail::FineAction* fine = nullptr) {
+        cutcell_memory::MemScope memory_scope(cutcell_memory::MemCategory::AmgLevels);
         const auto started = Clock::now();
         scaling = fine ? fine->diagonal : diagonal(original);
         CsrMatrix a = original;
@@ -573,6 +577,7 @@ static Result<AmgSolve> cg_impl(const CsrMatrix& a,
                                 std::span<const double> initial,
                                 double tolerance,
                                 const k2::detail::FineAction* fine = nullptr) {
+    cutcell_memory::MemScope memory_scope(cutcell_memory::MemCategory::KrylovVectors);
     AmgSolve out;
     out.solver = "amg-cg";
     const auto started = Clock::now();
@@ -706,6 +711,7 @@ Result<AmgSolve> k2::detail::amg_cg_cell(const System& system,
                                          std::span<const double> b,
                                          std::span<const double> initial,
                                          double tolerance) {
+    cutcell_memory::MemScope memory_scope(cutcell_memory::MemCategory::KrylovVectors);
     try {
         const auto started = Clock::now();
         auto action = fine_action(system);

@@ -1,11 +1,13 @@
 #include "chipcae/adapt/cutcell/quadratic_state.hpp"
 #include "cutcell_fine_operator.hpp"
+#include "cutcell_memory_ledger.hpp"
 
 #include <algorithm>
 #include <limits>
 #include <numeric>
 #include <stdexcept>
 
+namespace cutcell_memory = chipcae::adapt::cutcell::detail;
 namespace chipcae::adapt::cutcell::k2 {
 namespace {
 Vec3 plane_basis(const Mesh& m, const Vec3& x) {
@@ -193,6 +195,7 @@ Result<cutcell::Solution> detail::mechanics_state_with(const Mesh& mesh,
 }
 Result<std::vector<double>>
 transfer_state(const Mesh& old, const Solution& field, const Mesh& next) {
+    cutcell_memory::MemScope memory_scope(cutcell_memory::MemCategory::TransferHistory);
     try {
         const Evaluator evaluate(old, field);
         const auto dofs = layout(next);
@@ -222,6 +225,7 @@ Result<QoiValues> quantities_state(const Mesh& mesh,
                                    const Solution& s,
                                    double reference,
                                    const TractionRestriction* restriction) {
+    cutcell_memory::MemScope memory_scope(cutcell_memory::MemCategory::DwrDual);
     try {
         if (p.delta_temperature.size() != mesh.cells.size())
             return {std::nullopt, "quadratic QoI temperature dimension mismatch"};

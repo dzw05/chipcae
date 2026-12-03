@@ -3,6 +3,7 @@
 #include "chipcae/adapt/cutcell/quadratic_state.hpp"
 #include "cutcell_coupled_goal.hpp"
 #include "cutcell_fine_operator.hpp"
+#include "cutcell_memory_ledger.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -13,6 +14,7 @@
 #include <numeric>
 #include <string_view>
 
+namespace cutcell_memory = chipcae::adapt::cutcell::detail;
 namespace chipcae::adapt::cutcell {
 Result<std::vector<Request>>
 goal_marking(const Mesh& mesh, const DwrReport& dwr, const std::array<double, kQoiCount>& demand) {
@@ -208,7 +210,11 @@ static Result<LoopReport> run_loop_impl(Background background,
                          mechanics.value->free_dofs.size(),
                          mechanics.value->free_dofs.size()};
         record.peak_rss_mib = *rss.value;
-        stop.history.push_back(record);
+        {
+            cutcell_memory::MemScope history_memory_scope(
+                cutcell_memory::MemCategory::TransferHistory);
+            stop.history.push_back(record);
+        }
         LoopLevel row;
         row.mechanics_solver = mechanics.value->solver_stats;
         row.mechanics_iterations = mechanics.value->iterations;
@@ -358,7 +364,11 @@ static Result<LoopReport> run_loop_impl(Background background,
                 std::cout << ' ' << request.id;
             std::cout << std::endl;
         }
-        report.levels.push_back(row);
+        {
+            cutcell_memory::MemScope history_memory_scope(
+                cutcell_memory::MemCategory::TransferHistory);
+            report.levels.push_back(row);
+        }
         if (progress)
             progress(row);
         if (options.mechanics_order == 2) {

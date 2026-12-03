@@ -1,4 +1,5 @@
 #include "chipcae/adapt/cutcell/polymesh.hpp"
+#include "cutcell_memory_ledger.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -8,6 +9,7 @@
 #include <numeric>
 #include <set>
 
+namespace cutcell_memory = chipcae::adapt::cutcell::detail;
 namespace chipcae::adapt::cutcell {
 namespace {
 using Polygon = std::vector<Vec3>;
@@ -235,6 +237,7 @@ std::vector<PieceFace> piece_faces(const std::vector<Piece>& pieces) {
 }
 } // namespace
 Result<Mesh> build_mesh(const Background& bg, const Geometry& geometry, double theta) {
+    cutcell_memory::MemScope memory_scope(cutcell_memory::MemCategory::Geometry);
     const auto valid = geometry.validate();
     if (!valid)
         return {std::nullopt, valid.error};
@@ -244,7 +247,10 @@ Result<Mesh> build_mesh(const Background& bg, const Geometry& geometry, double t
         return {std::nullopt, "background/geometry domain mismatch"};
     Mesh mesh;
     mesh.domain = geometry.domain;
-    mesh.background = bg;
+    {
+        cutcell_memory::MemScope background_memory_scope(cutcell_memory::MemCategory::Octree);
+        mesh.background = bg;
+    }
     mesh.geometry = geometry;
     mesh.merge_fraction = theta;
     const double length = norm(mesh.domain.upper - mesh.domain.lower), snap = 1e-12 * length;

@@ -29,3 +29,5 @@ chipcae_set_warnings(chipcae_adapt)
 if(CHIPCAE_BUILD_TESTS)
     add_subdirectory(tests)
 endif()
+
+target_sources(chipcae_adapt PRIVATE src/cutcell_memory_ledger.cpp)

@@ -2,6 +2,7 @@
 #include "chipcae/adapt/cutcell/direct.hpp"
 #include "chipcae/adapt/cutcell/vem2.hpp"
 #include "cutcell_fine_operator.hpp"
+#include "cutcell_memory_ledger.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -12,6 +13,7 @@
 #include <set>
 #include <stdexcept>
 
+namespace cutcell_memory = chipcae::adapt::cutcell::detail;
 namespace chipcae::adapt::cutcell::k2 {
 namespace {
 // Enhanced spaces and computable H1 projectors: Beirao da Veiga, Dassi,
@@ -353,6 +355,7 @@ struct Space {
     std::vector<std::vector<std::size_t>> cells;
 };
 Space space(const Mesh& mesh) {
+    cutcell_memory::MemScope memory_scope(cutcell_memory::MemCategory::CellOperators);
     Space s;
     std::vector<std::size_t> vertex(mesh.vertices.size(), absent);
     std::set<std::size_t> active;
@@ -731,6 +734,8 @@ solve(const Mesh& mesh,
       bool recompute = false,
       const std::function<Vec3(const Vec3&, const Vec3&, int, int)>& interface_source = {},
       std::size_t setup_entry_budget = 40000000) {
+    cutcell_memory::MemScope memory_scope(components == 1 ? cutcell_memory::MemCategory::HeatMatrix
+                                                          : cutcell_memory::MemCategory::Other);
     try {
         const auto pure = validate_material_cells(mesh);
         if (!pure)
@@ -749,8 +754,10 @@ solve(const Mesh& mesh,
         Solution out;
         out.dofs = s.dofs;
         out.system = std::make_shared<System>();
-        for (const auto& face : s.faces)
+        for (const auto& face : s.faces) {
+            cutcell_memory::MemScope face_memory_scope(cutcell_memory::MemCategory::CellOperators);
             out.system->faces.push_back({face.ids, face.frame.origin, face.frame.axes, face.pi});
+        }
         out.values.resize(components * s.dofs.size());
         if (!initial.empty() && initial.size() != out.values.size())
             return {std::nullopt, "quadratic initial field dimension mismatch"};
@@ -776,6 +783,9 @@ solve(const Mesh& mesh,
         packed_storage->recompute = recompute;
         CsrMatrix matrix;
         if (!packed) {
+            cutcell_memory::MemScope matrix_memory_scope(
+                components == 1 ? cutcell_memory::MemCategory::HeatMatrix
+                                : cutcell_memory::MemCategory::MechanicsCsr);
             // Symbolic assembly on scalar entities needs ~1/9 of a component
             // graph. Allocate CSR exactly once; avoid one tree allocation per entry.
             std::vector<std::vector<std::size_t>> graph(s.dofs.size());
@@ -809,6 +819,7 @@ solve(const Mesh& mesh,
         }
         std::vector<double> rhs(out.free_dofs);
         for (std::size_t e = 0; e < mesh.cells.size(); ++e) {
+            cutcell_memory::MemScope cell_memory_scope(cutcell_memory::MemCategory::CellOperators);
             const auto rule = cell_rule(mesh, e);
             auto local = cell_projection(mesh, s, e, rule);
             const auto& material = p.materials.at(mesh.cells[e].material);
@@ -1153,6 +1164,7 @@ double face_value(const FaceOperator& face,
     return static_cast<double>(sum);
 }
 Result<Solution> solve_adjoint(const Solution& primal, std::span<const double> load) {
+    cutcell_memory::MemScope memory_scope(cutcell_memory::MemCategory::DwrDual);
     if (!primal.system || load.size() != primal.values.size())
         return {std::nullopt, "quadratic adjoint load dimension mismatch"};
     const auto& sys = *primal.system;
