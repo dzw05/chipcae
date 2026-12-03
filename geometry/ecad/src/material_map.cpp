@@ -160,15 +160,7 @@ lookup_material(const EcadLayer& layer, const MaterialMap& map, bool copper_fall
         result.id = &found->second;
     return result;
 }
-} // namespace
-
-bool restore_solder_masks(EcadModel& model,
-                          const std::filesystem::path& material_map,
-                          std::string* error) {
-    MaterialMap map;
-    if (!read_material_map(material_map, map, error))
-        return false;
-
+bool restore_solder_masks_impl(EcadModel& model, const MaterialMap& map) {
     // Duplicate capture names share diagnostics, so neither capture can be restored safely.
     std::unordered_map<std::string, std::size_t> capture_counts;
     for (const auto& mask : model.omitted_masks)
@@ -260,15 +252,25 @@ bool restore_solder_masks(EcadModel& model,
                   [&](const auto& entry) { return restored.contains(entry.element); });
     return true;
 }
+} // namespace
+
+bool restore_solder_masks(EcadModel& model,
+                          const std::filesystem::path& material_map,
+                          std::string* error) {
+    MaterialMap map;
+    if (!read_material_map(material_map, map, error))
+        return false;
+    return restore_solder_masks_impl(model, map);
+}
 
 bool detail::restore_solder_masks_openings(EcadModel& model,
                                            const std::filesystem::path& material_map,
                                            SoldermaskOpeningContext& context,
                                            std::string* error) {
-    if (!restore_solder_masks(model, material_map, error))
-        return false;
     MaterialMap map;
     if (!read_material_map(material_map, map, error))
+        return false;
+    if (!restore_solder_masks_impl(model, map))
         return false;
     const auto fill = map.bases.find("soldermask_opening");
     std::map<std::string, std::size_t> captures;

@@ -447,21 +447,23 @@ void private_profile_fine_coordinates(const fs::path& products) {
     const clip::Paths64 outline{{{4, 0}, {100004, 0}, {100004, 100000}, {4, 100000}}};
     for (const auto& [side, center] :
          std::vector<std::pair<std::string, std::int64_t>>{{"left", 4}, {"right", 100004}}) {
-        ecad::detail::SoldermaskOpeningContext context;
-        const auto file = products / ("fine-profile-" + side + ".xml");
-        auto model = private_read(file, context);
-        same_model(model, read(file));
         auto circle = paths(reference.layers.at("F.Mask").openings);
         for (auto& ring : circle)
             for (auto& point : ring)
                 point.x += center - 50000;
         const auto expected = clip::Intersect(circle, outline, clip::FillRule::NonZero);
-        const auto actual = paths(context.layers.at("F.Mask").openings);
-        require(!actual.empty(), "fine Profile clipping removed the entire opening");
-        require(area2(clip::Xor(expected, actual, clip::FillRule::NonZero)) == 0,
-                side + ": Profile was rounded on the coarse model grid before clipping");
-        require(area2(clip::Difference(actual, outline, clip::FillRule::NonZero)) == 0,
-                side + ": opening extends beyond source Profile");
+        for (const std::string winding : {"", "-clockwise"}) {
+            ecad::detail::SoldermaskOpeningContext context;
+            const auto file = products / ("fine-profile-" + side + winding + ".xml");
+            auto model = private_read(file, context);
+            same_model(model, read(file));
+            const auto actual = paths(context.layers.at("F.Mask").openings);
+            require(!actual.empty(), "fine Profile clipping removed the entire opening");
+            require(area2(clip::Xor(expected, actual, clip::FillRule::NonZero)) == 0,
+                    side + winding + ": Profile clipping changed the source geometry");
+            require(area2(clip::Difference(actual, outline, clip::FillRule::NonZero)) == 0,
+                    side + winding + ": opening extends beyond source Profile");
+        }
     }
 }
 void private_contract(const fs::path& products) {

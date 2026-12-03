@@ -203,6 +203,11 @@ def generate(directory, exe):
         start, end = xml.index('<Profile>'), xml.index('</Profile>')
         profile = xml[start:end].replace('x="0"', 'x="0.0004"').replace('x="10"', 'x="10.0004"')
         add(f"fine-profile-{side}", xml[:start] + profile + xml[end:], labels=("F1",))
+        clockwise = ('<Profile><Polygon><PolyBegin x="0.0004" y="0"/>\n'
+                     '<PolyStepSegment x="0.0004" y="10"/>'
+                     '<PolyStepSegment x="10.0004" y="10"/>\n'
+                     '<PolyStepSegment x="10.0004" y="0"/></Polygon>')
+        add(f"fine-profile-{side}-clockwise", xml[:start] + clockwise + xml[end:], labels=("F1",))
     for other in ("O", "HUGE", "missing"):
         for reverse in (False, True):
             refs = (other, "C") if reverse else ("C", other)
