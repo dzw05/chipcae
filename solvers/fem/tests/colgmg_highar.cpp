@@ -1594,6 +1594,22 @@ int ar_scan(const fs::path& directory, Checks& all) {
                << boolean(o.ccount) << '|' << number(o.dot2) << '|' << o.error << "|\n";
     }
     const bool complete = outcomes.size() == 7;
+    const bool memory_passed =
+        complete &&
+        std::all_of(outcomes.begin(), outcomes.end(), [](const Outcome& o) { return o.b; });
+    report << "\ngate_b: "
+           << (memory_passed ? "过（本卡规模恒过；实板内存门以 K1/E8 为准）" : "FAIL") << "\n\n"
+           << "|case|omega_inf|floor_theory|setup_seconds|solve_seconds|wu_seconds|flops_solve|"
+              "coarse_n|coarse_nnz|coarse_factor_nnz|coarse_factor_seconds|\n"
+           << "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n";
+    for (const auto& o : outcomes) {
+        const auto& r = o.record;
+        report << '|' << o.spec.name << '|' << number(r.omega_inf) << '|' << number(r.floor_theory)
+               << '|' << number(r.setup_seconds) << '|' << number(r.solve_seconds) << '|'
+               << number(r.wu_seconds) << '|' << number(r.flops_solve) << '|' << r.coarse_n << '|'
+               << r.coarse_nnz << '|' << number(r.coarse_factor_nnz) << '|'
+               << number(r.coarse_factor_seconds) << "|\n";
+    }
     all.test("scan_case_count", outcomes.size(), 7, complete);
     const auto iterations = [&](std::size_t i) {
         return static_cast<double>(outcomes.at(i).record.iterations);
