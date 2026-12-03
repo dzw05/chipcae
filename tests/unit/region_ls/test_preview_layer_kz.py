@@ -1,5 +1,6 @@
 """Acceptance: a check-only floor, ordered reporting, and unchanged legacy output."""
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import hashlib
 import os
@@ -223,11 +224,16 @@ class PreviewLayerKz(unittest.TestCase):
         flags = ['--nx', '2', '--ny', '2', '--levels', '1',
                  '--min-elems-per-layer', '4', '--kz-min', '4']
         serial = self.success(self.invoke(flags, name='serial'), floor=4)
-        for run in range(20):
-            with self.subTest(run=run):
-                summary = self.success(self.invoke(flags, mpi=mpi, name=f'mpi-{run}'), floor=4)
-                for key in ('layer_kz', 'nz', 'cell_count', 'mesh_sha256'):
-                    self.assertEqual(summary[key], serial[key], f'run={run} key={key}')
+        # Each launch has distinct grid/event paths. Keep all twenty checks,
+        # with at most two independent launches in flight to fit the 60 s test.
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            runs = [pool.submit(self.invoke, flags, mpi=mpi, name=f'mpi-{run}')
+                    for run in range(20)]
+            for run, invocation in enumerate(runs):
+                with self.subTest(run=run):
+                    summary = self.success(invocation.result(), floor=4)
+                    for key in ('layer_kz', 'nz', 'cell_count', 'mesh_sha256'):
+                        self.assertEqual(summary[key], serial[key], f'run={run} key={key}')
 
 
 class MeasurementProtocol(unittest.TestCase):
@@ -240,6 +246,20 @@ class MeasurementProtocol(unittest.TestCase):
         self.stack = self.root / 'stack.json'
         self.stack.write_text(json.dumps(board()), encoding='utf-8')
         self.script = Path(__file__).with_name('real_board_kz_measure.py')
+        # Only the external host-memory probe is controlled for these synthetic
+        # protocol runs; the real script, processes, event reader and RSS stay real.
+        self.runner = self.root / 'measurement_runner.py'
+        self.runner.write_text(
+            'import os, pathlib, runpy, sys\n'
+            'from unittest.mock import patch\n'
+            'read_text = pathlib.Path.read_text\n'
+            'def probe(path, *args, **kwargs):\n'
+            '    if str(path) == "/proc/meminfo":\n'
+            '        return "MemAvailable: " + os.environ["KZ_TEST_MEM_AVAILABLE"] + " kB\\n"\n'
+            '    return read_text(path, *args, **kwargs)\n'
+            'sys.argv = sys.argv[1:]\n'
+            'with patch.object(pathlib.Path, "read_text", probe):\n'
+            '    runpy.run_path(sys.argv[0], run_name="__main__")\n', encoding='utf-8')
         self.out = self.root / 'artifacts'
         self.preview = self.root / 'preview'
         # This executable supplies controlled event faults; time/RSS collection is real.
@@ -264,17 +284,27 @@ class MeasurementProtocol(unittest.TestCase):
             'if mode == "exit": sys.exit(14)\n', encoding='utf-8')
         self.preview.chmod(0o755)
 
-    def invoke(self, *flags, fault='success'):
-        command = [sys.executable, str(self.script), '--preview', str(self.preview),
+    def invoke(self, *flags, fault='success', mem_available_kb=8388608):
+        command = [sys.executable, str(self.runner), str(self.script), '--preview', str(self.preview),
                    '--stack', str(self.stack), '--stack-sha256',
                    hashlib.sha256(self.stack.read_bytes()).hexdigest(), '--out', str(self.out), *flags]
         return subprocess.run(command, capture_output=True,
-                              env=dict(os.environ, KZ_MEASURE_FAULT=fault), timeout=8)
+                              env=dict(os.environ, KZ_MEASURE_FAULT=fault,
+                                       KZ_TEST_MEM_AVAILABLE=str(mem_available_kb)), timeout=8)
 
     def test_mpiexec_requires_np_before_launch(self):
         result = self.invoke('--mpiexec', 'unused')
         self.assertEqual(result.returncode, 2, diagnostics(result))
         self.assertIn(b'--np is required with --mpiexec', result.stderr)
+        self.assertFalse(self.out.exists())
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux memory preflight')
+    def test_low_memory_skips_without_launch(self):
+        result = self.invoke(mem_available_kb=4194303)
+        self.assertEqual(result.returncode, 77, diagnostics(result))
+        self.assertEqual(result.stdout,
+                         b'REAL_BOARD SKIP reason=MemAvailable=4194303kB<4194304kB\n')
+        self.assertNotIn(b'REAL_BOARD PASS', result.stdout)
         self.assertFalse(self.out.exists())
 
     def test_hash_mismatch_skips_without_launch(self):

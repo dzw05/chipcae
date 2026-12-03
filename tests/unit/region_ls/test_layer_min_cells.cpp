@@ -436,6 +436,23 @@ int main() {
                  " [kz_min=4 lower=layer-0 upper=layer-1 dz_lower=8 dz_upper=0.25 ratio=32 "
                  "max_ratio=2]");
     });
+    test("first-layer roundoff ratio failure has valid layer names", [] {
+        auto s = stack({4});
+        s.layers[0].grading = 1.1;
+        s.layers[0].thickness = 1;
+        auto o = options();
+        o.max_ratio = 1.1;
+        rejected(s,
+                 o,
+                 "layers",
+                 "interface adjacent size ratio exceeds max_ratio; refine layer counts"
+                 " [kz_min=4 lower=layer-0 upper=layer-0 dz_lower=0.26071967248437833 "
+                 "dz_upper=0.28679163973281624 ratio=1.1000000000000003 "
+                 "max_ratio=1.1000000000000001]");
+        o.kz_min = 1;
+        rejected(
+            s, o, "layers", "interface adjacent size ratio exceeds max_ratio; refine layer counts");
+    });
     const std::array<std::string, 3> board_interface_suffix{
         " [kz_min=4 lower=Cu-0 upper=BT-1 dz_lower=8.7499999999999992e-06 dz_upper=1.85715e-05 "
         "ratio=2.1224571428571428 max_ratio=2]",
