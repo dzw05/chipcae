@@ -25,6 +25,7 @@ if(CHIPCAE_ENABLE_ECAD AND TARGET chipcae-import AND CHIPCAE_ENABLE_JSONCONS)
     set_tests_properties(import_soldermask_opening PROPERTIES
         FIXTURES_REQUIRED soldermask_opening_products
         WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
-    # The shared helper permits Python environment skips; this acceptance must fail.
+    # With no value, set_property clears the helper's SKIP_RETURN_CODE=77.
+    # Missing Python prerequisites must fail this acceptance instead of skipping it.
     set_property(TEST import_soldermask_opening_cli PROPERTY SKIP_RETURN_CODE)
 endif()
