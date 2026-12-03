@@ -457,6 +457,15 @@ if(_solve_backend AND MFEM_USE_PETSC)
 endif()
 
 if(_solve_backend AND MFEM_USE_PETSC)
+    add_executable(chipcae_test_fvm_thermal_dd test_fvm_thermal_dd.cpp)
+    target_link_libraries(chipcae_test_fvm_thermal_dd PRIVATE chipcae::fvm chipcae::mesh)
+    target_include_directories(chipcae_test_fvm_thermal_dd PRIVATE
+        ${PROJECT_SOURCE_DIR}/solvers/fvm/tests ${PROJECT_SOURCE_DIR}/solvers/fvm/src)
+    chipcae_set_warnings(chipcae_test_fvm_thermal_dd)
+    add_test(NAME solve_fvm_thermal_dd COMMAND chipcae_test_fvm_thermal_dd)
+    set_tests_properties(solve_fvm_thermal_dd PROPERTIES
+        LABELS "solve;numerical;fvm" TIMEOUT 900
+        ENVIRONMENT "OMP_NUM_THREADS=2;OPENBLAS_NUM_THREADS=1")
     add_executable(chipcae_test_fvm_thermal_floor test_fvm_thermal_floor.cpp)
     target_link_libraries(chipcae_test_fvm_thermal_floor PRIVATE chipcae::fvm chipcae::mesh)
     target_include_directories(chipcae_test_fvm_thermal_floor PRIVATE

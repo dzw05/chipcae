@@ -21,7 +21,7 @@ using fvm_test::near;
 using fvm_test::require;
 using fvm_test::take;
 constexpr double rtol = 1e-12;
-constexpr int max_iter = 500;
+constexpr int max_iter = 3000;
 
 int rank() {
     int value = 0;
@@ -219,6 +219,55 @@ double residual(Mat A, Vec b, Vec x) {
     together(bnorm > 0, "package fixture must have nonzero RHS");
     return rnorm / bnorm;
 }
+// Independent Ogita--Rump--Oishi Dot2 oracle. Keep every TwoSum operation explicit.
+double dot2_residual(Mat A, Vec b, Vec x) {
+    Handle<VecScatter, VecScatterDestroy> scatter;
+    Vector all, r;
+    check(VecScatterCreateToAll(x, &scatter.value, &all.value), "Dot2 gather create");
+    check(VecScatterBegin(scatter.value, x, all.value, INSERT_VALUES, SCATTER_FORWARD),
+          "Dot2 gather begin");
+    check(VecScatterEnd(scatter.value, x, all.value, INSERT_VALUES, SCATTER_FORWARD),
+          "Dot2 gather end");
+    check(VecDuplicate(b, &r.value), "Dot2 work");
+    const PetscScalar *values = nullptr, *loads = nullptr;
+    PetscScalar* residuals = nullptr;
+    check(VecGetArrayRead(all.value, &values), "Dot2 x");
+    check(VecGetArrayRead(b, &loads), "Dot2 b");
+    check(VecGetArray(r.value, &residuals), "Dot2 r");
+    PetscInt lo = 0, hi = 0;
+    check(MatGetOwnershipRange(A, &lo, &hi), "Dot2 owned rows");
+    PetscErrorCode error = PETSC_SUCCESS;
+    for (PetscInt i = lo; i < hi; ++i) {
+        PetscInt n = 0;
+        const PetscInt* columns = nullptr;
+        const PetscScalar* entries = nullptr;
+        error = MatGetRow(A, i, &n, &columns, &entries);
+        if (error)
+            break;
+        double high = loads[i - lo], low = 0;
+        for (PetscInt j = 0; j < n; ++j) {
+            const double product = -entries[j] * values[columns[j]];
+            const double product_error = std::fma(-entries[j], values[columns[j]], -product);
+            const double sum = high + product;
+            const double part = sum - high;
+            const double addition_error = (high - (sum - part)) + (product - part);
+            low += addition_error + product_error;
+            high = sum;
+        }
+        residuals[i - lo] = high + low;
+        error = MatRestoreRow(A, i, &n, &columns, &entries);
+        if (error)
+            break;
+    }
+    check(VecRestoreArray(r.value, &residuals), "Dot2 restore r");
+    check(VecRestoreArrayRead(b, &loads), "Dot2 restore b");
+    check(VecRestoreArrayRead(all.value, &values), "Dot2 restore x");
+    check(error, "Dot2 rows");
+    PetscReal nr = 0, nb = 0;
+    check(VecNorm(r.value, NORM_2, &nr), "Dot2 norm");
+    check(VecNorm(b, NORM_2, &nb), "Dot2 RHS norm");
+    return nr / nb;
+}
 bool same_bits(Vec a, Vec b) {
     PetscInt n = 0;
     check(VecGetLocalSize(a, &n), "local vector size");
@@ -378,8 +427,8 @@ void package_floor_plateau(bool distributed) {
             ++corrections;
             check(VecAXPY(x.value, 1, solution.value), "accumulate correction in solve order");
         }
-        const auto rho = residual(A.value, b.value, x.value);
-        together(std::isfinite(rho), "recorded double residual must be finite");
+        const auto rho = dot2_residual(A.value, b.value, x.value);
+        together(std::isfinite(rho), "recorded Dot2 residual must be finite");
         if (ordinary && i > 0 && K < 0 && history.reasons[i].starts_with("CONVERGED_") &&
             rho > rtol && rho >= previous) {
             K = i;
@@ -392,7 +441,7 @@ void package_floor_plateau(bool distributed) {
                       << " its=" << history.iterations[i] << " reason=" << history.reasons[i]
                       << '\n';
     }
-    const auto rho = residual(A.value, b.value, x.value);
+    const auto rho = dot2_residual(A.value, b.value, x.value);
     const auto floor = independent_floor(A.value, b.value, x.value, distributed);
     const std::string text = result ? "pass" : result.error().path + ": " + result.error().reason;
     std::string canonical = text;
@@ -401,15 +450,20 @@ void package_floor_plateau(bool distributed) {
     auto bits = std::bit_cast<std::uint64_t>(rho), canonical_bits = bits;
     MPI_Bcast(&canonical_bits, 1, MPI_UINT64_T, 0, PETSC_COMM_WORLD);
     together(bits == canonical_bits, "all ranks must agree on independent residual bits");
+    const auto rho_double = residual(A.value, b.value, x.value);
     if (rank() == 0)
         std::cout << std::setprecision(17) << "measured package-floor-plateau K=" << K
                   << " restarts=" << restarts << " corrections=" << corrections
                   << " iterations=" << history.total << " rho_test=" << rho
-                  << " floor_rel=" << floor << " verdict=" << (result ? "pass" : "red") << '\n'
+                  << " rho_double=" << rho_double << " floor_rel=" << floor
+                  << " verdict=" << (result ? "pass" : "red") << '\n'
                   << text << '\n';
+    require(K >= 0, "ESCALATE: prescribed package fixture did not reach ordinary stagnation");
+    require(!ordinary_after_stagnation,
+            "ordinary RHS solve continued after first measured stagnation K=" + std::to_string(K));
     if (result) {
         together(rho <= rtol && history.reasons.back().starts_with("CONVERGED_"),
-                 "success requires independent double rho <= rtol and a positive final reason");
+                 "success requires independent Dot2 rho <= rtol and a positive final reason");
         require(result.value().iterations == history.total,
                 "success iterations must match history");
     } else {
@@ -429,16 +483,17 @@ void package_floor_plateau(bool distributed) {
         require(history.reasons.back() == KSPConvergedReasons[reason], "failure final reason");
         require(std::stoi(fields[2].str()) == history.total,
                 "failure iterations must match history");
-        near(std::stod(fields[3].str()), rho, 0, 1e-6, "failure double residual");
+        near(std::stod(fields[3].str()), rho, 0, 1e-6, "failure Dot2 residual");
         near(std::stod(fields[4].str()), rtol, 0, 0, "failure configured rtol");
         require(fields[5].str() == "unpreconditioned", "failure effective norm");
         together(reason < 0 || rho > rtol, "positive-reason failure must remain above target");
     }
-    require(K >= 0, "ESCALATE: prescribed package fixture did not reach ordinary stagnation");
-    require(!ordinary_after_stagnation,
-            "ordinary RHS solve continued after first measured stagnation K=" + std::to_string(K));
+    together(floor >= 100 * rtol, "ESCALATE: prescribed fixture floor must be at least 100*rtol");
+    require(!result, "pathological package fixture must report red");
+    require(history.reasons.back() != "DIVERGED_ITS" && history.total < max_iter,
+            "refinement must stop before budget exhaustion");
     require(corrections <= 10, "refinement must use at most ten correction solves");
-    together(rho <= rho_K, "final independent double residual must not exceed stagnation residual");
+    together(rho <= rho_K, "final independent Dot2 residual must not exceed stagnation residual");
 }
 } // namespace
 
