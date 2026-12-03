@@ -1,6 +1,7 @@
 #include "chipcae/adapt/cutcell/amg.hpp"
 #include "chipcae/adapt/cutcell/quadratic_state.hpp"
 #include "chipcae/adapt/cutcell/vem1.hpp"
+#include "cutcell_fine_operator.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -509,3 +510,12 @@ Result<std::vector<double>> transfer(const Mesh& old, const Solution& field, con
     return {std::move(values), {}};
 }
 } // namespace chipcae::adapt::cutcell
+
+namespace chipcae::adapt::cutcell::detail {
+Matrix heat_stabilization_matrix(const Mesh& mesh,
+                                 std::size_t cell,
+                                 const Projection& projection,
+                                 const Material& material) {
+    return local_matrix(mesh.cells.at(cell), projection, material, 1, 0).stabilization;
+}
+} // namespace chipcae::adapt::cutcell::detail

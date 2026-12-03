@@ -1,4 +1,5 @@
 #include "../src/cutcell_coupled_goal.hpp"
+#include "../src/cutcell_fine_operator.hpp"
 #include "chipcae/adapt/cutcell/loop.hpp"
 #include "chipcae/adapt/cutcell/quadratic_state.hpp"
 #include "common.hpp"
@@ -16,10 +17,10 @@
 using namespace chipcae::adapt;
 using namespace chipcae::adapt::cutcell;
 namespace {
-void project_finest_heat(const Mesh& coarse,
-                         const Mesh& fine,
-                         const Solution& heat,
-                         MechanicsProblem& mechanics) {
+detail::HeatTransferAudit project_finest_heat(const Mesh& coarse,
+                                              const Mesh& fine,
+                                              const Solution& heat,
+                                              MechanicsProblem& mechanics) {
     std::vector<std::size_t> coarse_owner(coarse.pieces.size()), fine_owner(fine.pieces.size());
     std::map<std::uint64_t, std::vector<std::size_t>> by_leaf;
     for (std::size_t e = 0; e < coarse.cells.size(); ++e)
@@ -38,7 +39,8 @@ void project_finest_heat(const Mesh& coarse,
     integration.vertices = fine.vertices;
     integration.pieces = fine.pieces;
     integration.cells.resize(1);
-    double fine_integral = 0;
+    double fine_integral = 0, consistent_integral = 0;
+    std::vector<std::size_t> fine_to_coarse(fine.pieces.size());
     for (std::size_t p = 0; p < fine.pieces.size(); ++p) {
         const auto& piece = fine.pieces[p];
         const auto leaves = coarse.background.locate(piece.centroid, tolerance);
@@ -66,13 +68,16 @@ void project_finest_heat(const Mesh& coarse,
             }
         test::require(bool(owner), "fine retained piece has no coarse owner");
         const auto e = *owner, fe = fine_owner[p];
+        fine_to_coarse[p] = e;
         volume_sum[e] += piece.volume;
         integration.cells[0].pieces = {p};
         const auto temperature = [&](const Vec3& x) {
             return heat.field.value(fe, heat.projection[fe], x) - 293.15;
         };
         fine_integral += piece.volume * temperature(piece.centroid);
-        moments[e][0] += k2::integrate_cell(integration, 0, temperature);
+        const double integral = k2::integrate_cell(integration, 0, temperature);
+        moments[e][0] += integral;
+        consistent_integral += integral;
         for (std::size_t j = 0; j < 3; ++j)
             moments[e][j + 1] += k2::integrate_cell(integration, 0, [&](const Vec3& x) {
                 return temperature(x) * (x[j] - coarse.cells[e].centroid[j]) / length[j];
@@ -121,14 +126,50 @@ void project_finest_heat(const Mesh& coarse,
         for (std::size_t j = 0; j < 3; ++j)
             mechanics.temperature_gradient[e][j] = gradient[j] / length[j];
     }
-    const double conservation = std::abs(projected_integral / fine_integral - 1);
+    const double conservation = std::abs(fine_integral) > 0
+                                    ? std::abs(projected_integral / fine_integral - 1)
+                                    : std::abs(projected_integral - fine_integral);
     test::require(conservation < 1e-10, "finest heat projection integral conservation");
     std::cout << "finest_heat_L2_projection fine_cells=" << fine.cells.size()
               << " coarse_cells=" << coarse.cells.size()
               << " relative_integral_defect=" << conservation
               << " relative_volume_defect=" << volume_defect << std::endl;
+    double error = 0, denominator = 0;
+    for (std::size_t p = 0; p < fine.pieces.size(); ++p) {
+        integration.cells[0].pieces = {p};
+        const auto fe = fine_owner[p], ce = fine_to_coarse[p];
+        const auto source = [&](const Vec3& x) {
+            return heat.field.value(fe, heat.projection[fe], x) - 293.15;
+        };
+        error += k2::integrate_cell(integration, 0, [&](const Vec3& x) {
+            return std::pow(temperature_value(coarse, mechanics, ce, x) - source(x), 2);
+        });
+        denominator += k2::integrate_cell(
+            integration, 0, [&](const Vec3& x) { return std::pow(source(x), 2); });
+    }
+    detail::HeatTransferAudit audit;
+    audit.centroid_integral = fine_integral;
+    audit.consistent_integral = consistent_integral;
+    audit.projected_integral = projected_integral;
+    audit.relative_volume_defect = volume_defect;
+    audit.absolute_L2 = std::sqrt(error);
+    audit.relative_L2_defined = denominator > 0;
+    audit.relative_L2 = denominator > 0 ? std::sqrt(error / denominator) : 0;
+    std::cout << "retained_heat_transfer consistent_integral=" << consistent_integral
+              << " centroid_integral=" << fine_integral << " integral_rule_absolute_difference="
+              << std::abs(fine_integral - consistent_integral)
+              << " L2_absolute=" << audit.absolute_L2 << " L2_relative=" << audit.relative_L2
+              << " relative_defined=" << audit.relative_L2_defined << std::endl;
+    const double consistent_defect =
+        std::abs(consistent_integral) > 0
+            ? std::abs(projected_integral - consistent_integral) / std::abs(consistent_integral)
+            : std::abs(projected_integral - consistent_integral);
+    std::cout << "retained_heat_transfer consistent_integral_defect=" << consistent_defect
+              << " integral_relative_defined=" << (std::abs(consistent_integral) > 0) << std::endl;
+    return audit;
 }
 
+#if !defined(CHIPCAE_CUTCELL_PACKAGE_TRANSFER_ONLY)
 Mesh replay_mesh(package_study::Fixture& f, const char* path, unsigned level) {
     std::ifstream history(path);
     test::require(bool(history), "cannot open marking history");
@@ -203,7 +244,17 @@ void frozen_replay(const char* path, unsigned level, unsigned finest) {
               << " abs_difference=" << difference << " eta_thermal=" << eta
               << " difference_over_eta=" << (eta > 0 ? difference / eta : 0.) << std::endl;
 }
+#endif
 } // namespace
+namespace chipcae::adapt::cutcell::detail {
+HeatTransferAudit retained_heat_transfer_audit(const Mesh& coarse,
+                                               const Mesh& fine,
+                                               const cutcell::Solution& heat,
+                                               MechanicsProblem& mechanics) {
+    return project_finest_heat(coarse, fine, heat, mechanics);
+}
+} // namespace chipcae::adapt::cutcell::detail
+#if !defined(CHIPCAE_CUTCELL_PACKAGE_TRANSFER_ONLY)
 int main() {
     try {
         if (const auto replay = std::getenv("CHIPCAE_CUTCELL_REPLAY_MARKS")) {
@@ -350,3 +401,4 @@ int main() {
         return 1;
     }
 }
+#endif

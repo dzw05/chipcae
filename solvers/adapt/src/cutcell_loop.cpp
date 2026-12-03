@@ -2,6 +2,7 @@
 #include "chipcae/adapt/cutcell/loop.hpp"
 #include "chipcae/adapt/cutcell/quadratic_state.hpp"
 #include "cutcell_coupled_goal.hpp"
+#include "cutcell_fine_operator.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -68,13 +69,14 @@ goal_marking(const Mesh& mesh, const DwrReport& dwr, const std::array<double, kQ
     return {std::move(requests), {}};
 }
 
-Result<LoopReport> run_loop(Background background,
-                            const Geometry& geometry,
-                            const HeatProblem& heat_problem,
-                            MechanicsProblem mechanics_problem,
-                            const LoopOptions& options,
-                            const std::function<void(const LoopLevel&)>& progress,
-                            const LoopObserver& observer) {
+static Result<LoopReport> run_loop_impl(Background background,
+                                        const Geometry& geometry,
+                                        const HeatProblem& heat_problem,
+                                        MechanicsProblem mechanics_problem,
+                                        const LoopOptions& options,
+                                        const std::function<void(const LoopLevel&)>& progress,
+                                        const LoopObserver& observer,
+                                        const detail::CoupledTransferAudit& audit) {
     if ((options.mechanics_order != 1 && options.mechanics_order != 2) ||
         !(options.maximum_wall_seconds > 0))
         return {std::nullopt, "invalid mechanics order or wall-time budget"};
@@ -124,6 +126,9 @@ Result<LoopReport> run_loop(Background background,
             return {std::nullopt, early_rss.error};
         if (*early_rss.value > kMaximumPeakRssMiB)
             return {std::nullopt, "peak RSS exceeds 15360 MiB before solve"};
+        std::optional<Mesh> heat_geometry;
+        if (audit)
+            heat_geometry = mesh;
         const auto heat_start = std::chrono::steady_clock::now();
         auto heat = solve_heat(mesh, heat_problem, heat_warm);
         const double heat_seconds =
@@ -139,6 +144,9 @@ Result<LoopReport> run_loop(Background background,
                              : solve_mechanics(mesh, mechanics_problem, mechanics_warm);
         if (!mechanics)
             return {std::nullopt, "mechanics solve: " + mechanics.error};
+        if (audit)
+            audit(*heat_geometry, mesh, *heat.value, mechanics_problem, *mechanics.value);
+        heat_geometry.reset();
         const auto heat_eq = heat_balance(mesh, heat_problem, *heat.value);
         if (!heat_eq)
             return {std::nullopt, "heat indicators: " + heat_eq.error};
@@ -421,5 +429,31 @@ Result<LoopReport> run_loop(Background background,
     }
     return {std::nullopt,
             "level cap reached without check_stop convergence: " + report.stop.reason};
+}
+Result<LoopReport> run_loop(Background background,
+                            const Geometry& geometry,
+                            const HeatProblem& heat,
+                            MechanicsProblem mechanics,
+                            const LoopOptions& options,
+                            const std::function<void(const LoopLevel&)>& progress,
+                            const LoopObserver& observer) {
+    return run_loop_impl(std::move(background),
+                         geometry,
+                         heat,
+                         std::move(mechanics),
+                         options,
+                         progress,
+                         observer,
+                         {});
+}
+Result<LoopReport> detail::run_loop_with_transfer_audit(Background background,
+                                                        const Geometry& geometry,
+                                                        const HeatProblem& heat,
+                                                        MechanicsProblem mechanics,
+                                                        const LoopOptions& options,
+                                                        const CoupledTransferAudit& audit,
+                                                        const LoopObserver& observer) {
+    return run_loop_impl(
+        std::move(background), geometry, heat, std::move(mechanics), options, {}, observer, audit);
 }
 } // namespace chipcae::adapt::cutcell

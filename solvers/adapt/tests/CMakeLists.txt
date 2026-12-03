@@ -460,3 +460,33 @@ add_custom_target(chipcae_cutcell_k2_package_mms_env_isolation
     COMMAND cmake -E env CHIPCAE_CUTCELL_MMS_PROJECTION_ONLY=1 CHIPCAE_CUTCELL_MMS_GEOMETRY_ONLY=1
         ctest --test-dir ${CMAKE_BINARY_DIR} -R ^adapt_cutcell_k2_package_mms$ --output-on-failure -V -j1
     DEPENDS chipcae_test_cutcell_k2_package_mms USES_TERMINAL VERBATIM)
+
+add_executable(chipcae_diag_cutcell_coupled_compare diag_cutcell_coupled_compare.cpp diag_cutcell_package.cpp)
+target_compile_definitions(chipcae_diag_cutcell_coupled_compare PRIVATE CHIPCAE_CUTCELL_PACKAGE_TRANSFER_ONLY=1)
+target_link_libraries(chipcae_diag_cutcell_coupled_compare PRIVATE chipcae::adapt)
+target_include_directories(chipcae_diag_cutcell_coupled_compare PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+chipcae_set_warnings(chipcae_diag_cutcell_coupled_compare)
+add_custom_target(chipcae_cutcell_coupled_probe
+    COMMAND cmake -E env CHIPCAE_CUTCELL_COUPLED_PATH=PROBES $<TARGET_FILE:chipcae_diag_cutcell_coupled_compare>
+    DEPENDS chipcae_diag_cutcell_coupled_compare USES_TERMINAL VERBATIM)
+add_custom_target(chipcae_cutcell_coupled_uniform
+    COMMAND cmake -E env CHIPCAE_CUTCELL_COUPLED_PATH=UNIFORM $<TARGET_FILE:chipcae_diag_cutcell_coupled_compare>
+    DEPENDS chipcae_diag_cutcell_coupled_compare USES_TERMINAL VERBATIM)
+add_custom_target(chipcae_cutcell_coupled_adaptive
+    COMMAND cmake -E env CHIPCAE_CUTCELL_COUPLED_PATH=ADAPTIVE $<TARGET_FILE:chipcae_diag_cutcell_coupled_compare>
+    DEPENDS chipcae_diag_cutcell_coupled_compare USES_TERMINAL VERBATIM)
+add_test(NAME adapt_cutcell_coupled_package_consistency COMMAND cmake -E env
+    CHIPCAE_CUTCELL_COUPLED_PATH=PROBES $<TARGET_FILE:chipcae_diag_cutcell_coupled_compare>)
+set_tests_properties(adapt_cutcell_coupled_package_consistency PROPERTIES
+    LABELS "solve;adapt;numerical;tierA;module;owner:M3" TIMEOUT 120)
+add_custom_target(chipcae_cutcell_current_all_regression
+    COMMAND ctest --test-dir ${CMAKE_BINARY_DIR} -R cutcell -E solve_product_cutcell_bimetal --output-on-failure -j1
+    DEPENDS ${_cutcell_verification_executables} chipcae_diag_cutcell_coupled_compare
+    USES_TERMINAL VERBATIM)
+add_custom_target(chipcae_cutcell_heat_coverage_control
+    COMMAND cmake -E env CHIPCAE_CUTCELL_COUPLED_PATH=HEAT_CONTROL $<TARGET_FILE:chipcae_diag_cutcell_coupled_compare>
+    DEPENDS chipcae_diag_cutcell_coupled_compare USES_TERMINAL VERBATIM)
+add_custom_target(chipcae_cutcell_heat_coverage_extended
+    COMMAND cmake -E env CHIPCAE_CUTCELL_COUPLED_PATH=HEAT_CONTROL CHIPCAE_CUTCELL_COVERAGE_LEVELS=12 $<TARGET_FILE:chipcae_diag_cutcell_coupled_compare>
+    COMMAND ctest --test-dir ${CMAKE_BINARY_DIR} -R ^adapt_cutcell_coupled_package_consistency$ --output-on-failure -j1
+    DEPENDS chipcae_diag_cutcell_coupled_compare USES_TERMINAL VERBATIM)

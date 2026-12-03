@@ -1,4 +1,5 @@
 #pragma once
+#include "chipcae/adapt/cutcell/loop.hpp"
 #include "chipcae/adapt/cutcell/vem2.hpp"
 
 namespace chipcae::adapt::cutcell::k2::detail {
@@ -9,6 +10,33 @@ Result<Solution> solve_mechanics_with(const Mesh&,
                                       std::span<const double> initial = {});
 Result<std::vector<double>> apply_cell_packed(const System&, std::span<const double> x);
 } // namespace chipcae::adapt::cutcell::k2::detail
+
+namespace chipcae::adapt::cutcell::detail {
+// Diagnostic access to the same stabilization matrix used in scalar assembly.
+Matrix heat_stabilization_matrix(const Mesh&, std::size_t, const Projection&, const Material&);
+struct HeatTransferAudit {
+    double centroid_integral{}, consistent_integral{}, projected_integral{};
+    double relative_volume_defect{}, absolute_L2{}, relative_L2{};
+    bool relative_L2_defined{};
+};
+// Implemented in the package diagnostic, also linked by the coupled diagnostic.
+HeatTransferAudit retained_heat_transfer_audit(const Mesh& coarse,
+                                               const Mesh& fine,
+                                               const cutcell::Solution&,
+                                               MechanicsProblem&);
+using CoupledTransferAudit = std::function<void(const Mesh& heat_geometry,
+                                                const Mesh& mechanics_geometry,
+                                                const cutcell::Solution& heat,
+                                                const MechanicsProblem&,
+                                                const cutcell::Solution& mechanics)>;
+Result<LoopReport> run_loop_with_transfer_audit(Background,
+                                                const Geometry&,
+                                                const HeatProblem&,
+                                                MechanicsProblem,
+                                                const LoopOptions&,
+                                                const CoupledTransferAudit&,
+                                                const LoopObserver& = {});
+} // namespace chipcae::adapt::cutcell::detail
 
 // All storage and callbacks are private implementation details. The existing
 // shared vertex-space owner anchors this data without changing public System.

@@ -344,3 +344,20 @@ selection failed the L2-to-L3 Taylor-order regression (1.061 versus 2.7); the
 compact-union selection gives 3.111 without changing the field, geometry,
 material parameters, merge fraction, or order threshold. Full mechanics MMS
 acceptance remains a separate solve and error-order check.
+
+The coupled diagnostic audits the actual heat geometry, mechanical local
+operator vertex IDs, and affine temperature coefficients. A private observer
+on the existing loop retains a geometry snapshot only during diagnostic
+solves; the public loop signature is unchanged. Temperature differences are
+integrated with the same degree-seven rule, reporting both total-temperature
+and temperature-rise norms. Uniform QoI windows label unmeasured estimators
+and cannot certify an overall error door.
+
+The heat residual probe compares its enrichment correction against the scalar
+stabilization matrix used by assembly, with a manufactured nonquadratic dual.
+The retained-piece heat projection diagnostic is shared with frozen replay;
+it compares centroid and consistent integrals and integrates its L2 transfer
+difference. Zero source integrals use an absolute conservation difference,
+retaining the existing assertion threshold and avoiding division by zero.
+The optional heat coverage control unions existing DWR marks with hotspot
+leaves only inside the diagnostic; it does not change production marking.
