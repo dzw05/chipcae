@@ -1808,6 +1808,10 @@ raise SystemExit(driver.main(sys.argv[2:]))
         index, solve = solves[0]
         self.assertEqual(solve["exit_code"], 14)
         output = Path(solve["argv"][solve["argv"].index("--out") + 1])
+        calls = self.calls("solve")
+        self.assertEqual(len(calls), 1)
+        args = calls[0]["args"]
+        self.assertEqual(Path(args[args.index("--out") + 1]), output)
         manifest, step = output / "manifest.json", output / "step.vtkhdf"
         self.assertTrue(manifest.is_file())
         self.assertTrue(step.is_file())
@@ -1819,6 +1823,7 @@ raise SystemExit(driver.main(sys.argv[2:]))
         self.assertIn("bytes_out", solve)
         self.assertIsNone(solve["bytes_out"])
         self.assertNotEqual(solve["bytes_out"], 42)
+        self.assertIn(f"commands[{index}].bytes_out", record["missing"])
         i6_bytes.assert_not_called()
         self.assertFalse(any(entry["stage"] == "readback_np1_r1" for entry in record["commands"]))
 
@@ -1829,6 +1834,7 @@ raise SystemExit(driver.main(sys.argv[2:]))
         self.assertEqual(len(persisted_solves), 1)
         persisted_index, persisted_solve = persisted_solves[0]
         self.assertEqual(persisted_index, index)
+        self.assertEqual(persisted_solve["exit_code"], 14)
         self.assertIn("bytes_out", persisted_solve)
         self.assertIsNone(persisted_solve["bytes_out"])
         self.assertNotEqual(persisted_solve["bytes_out"], 42)
