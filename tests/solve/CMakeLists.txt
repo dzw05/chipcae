@@ -102,6 +102,18 @@ if(_solve_backend AND TARGET chipcae_material)
     target_link_libraries(chipcae_test_solve_mixture PRIVATE chipcae_solve_inputs chipcae_material mfem)
     add_test(NAME solve_material_mixture COMMAND chipcae_test_solve_mixture)
 
+    add_executable(chipcae_test_via_vertical_mixing test_via_vertical_mixing.cpp)
+    target_include_directories(chipcae_test_via_vertical_mixing PRIVATE
+        ${PROJECT_SOURCE_DIR}/apps/chipcae-solve/include
+        ${PROJECT_SOURCE_DIR}/apps/chipcae-solve/src)
+    target_link_libraries(chipcae_test_via_vertical_mixing PRIVATE
+        chipcae_solve_inputs chipcae_material mfem)
+    chipcae_set_warnings(chipcae_test_via_vertical_mixing)
+    add_test(NAME solve_via_vertical_mixing COMMAND chipcae_test_via_vertical_mixing
+        ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/via-vertical-mixing/inputs.json)
+    set_tests_properties(solve_via_vertical_mixing PROPERTIES
+        TIMEOUT 60 LABELS "solve;material;numerical;tierA")
+
     add_executable(chipcae_test_copper_trace_map test_copper_trace_map.cpp)
     target_include_directories(chipcae_test_copper_trace_map PRIVATE ${PROJECT_SOURCE_DIR}/apps/chipcae-solve/include)
     target_link_libraries(chipcae_test_copper_trace_map PRIVATE chipcae_solve_inputs chipcae_material mfem)
@@ -411,6 +423,31 @@ if(_solve_backend AND TARGET chipcae-preview)
         TIMEOUT 300 LABELS "solve;mesh;cut;geometry")
 endif()
 
+if(_solve_backend)
+    add_executable(chipcae_test_k1_stop test_k1_stop.cpp)
+    target_include_directories(chipcae_test_k1_stop PRIVATE ${PROJECT_SOURCE_DIR}/apps/chipcae-solve/src)
+    target_link_libraries(chipcae_test_k1_stop PRIVATE chipcae_solve_k1_stop)
+    # The independent Thomas and long-double oracles also require sequential rounding.
+    target_compile_options(chipcae_test_k1_stop PRIVATE
+        $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-ffp-contract=off>
+        $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-fno-fast-math>)
+    chipcae_set_warnings(chipcae_test_k1_stop)
+    add_test(NAME solve_k1_stop COMMAND chipcae_test_k1_stop)
+    set_tests_properties(solve_k1_stop PROPERTIES TIMEOUT 120 LABELS "solve;numerical")
+endif()
+if(_solve_backend AND Python3_EXECUTABLE)
+    add_test(NAME solve_k1_stop_e2e COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_k1_stop_e2e.py
+        $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE} ${PROJECT_SOURCE_DIR})
+    set_tests_properties(solve_k1_stop_e2e PROPERTIES TIMEOUT 900 LABELS "solve;numerical;mpi"
+        ENVIRONMENT "OMP_NUM_THREADS=2;OPENBLAS_NUM_THREADS=1;OMPI_ALLOW_RUN_AS_ROOT=1;OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1")
+endif()
+
+if(_solve_backend AND TARGET chipcae_test_solve_parts)
+    # The generated parts harness includes pipeline.cpp and needs its backend dependencies.
+    target_link_libraries(chipcae_test_solve_parts PRIVATE chipcae_solve_backend)
+endif()
+
 if(_solve_backend AND MFEM_USE_PETSC)
     add_executable(chipcae_test_fvm_thermal_ksp_guard test_fvm_thermal_ksp_guard.cpp)
     target_link_libraries(chipcae_test_fvm_thermal_ksp_guard PRIVATE chipcae::fvm chipcae::mesh)
@@ -429,4 +466,18 @@ if(_solve_backend AND MFEM_USE_PETSC)
             LABELS "solve;numerical;fvm" TIMEOUT 900 SKIP_RETURN_CODE 77 PROCESSORS 2
             ENVIRONMENT "OMP_NUM_THREADS=2;OPENBLAS_NUM_THREADS=1;OMPI_ALLOW_RUN_AS_ROOT=1;OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1")
     endif()
+endif()
+
+if(_solve_backend)
+    # Compile the real private Direct implementation in a separate PETSc regression harness.
+    add_executable(chipcae_test_k1_stop_petsc test_k1_stop.cpp)
+    target_compile_definitions(chipcae_test_k1_stop_petsc PRIVATE CHIPCAE_K1_PETSC_TEST=1)
+    target_include_directories(chipcae_test_k1_stop_petsc PRIVATE
+        ${PROJECT_SOURCE_DIR}/apps/chipcae-solve/src ${PROJECT_SOURCE_DIR}/schema/src
+        ${PROJECT_SOURCE_DIR}/material/include)
+    target_link_libraries(chipcae_test_k1_stop_petsc PRIVATE chipcae_solve_backend)
+    chipcae_set_warnings(chipcae_test_k1_stop_petsc)
+    add_test(NAME solve_k1_stop_petsc COMMAND chipcae_test_k1_stop_petsc)
+    set_tests_properties(solve_k1_stop_petsc PROPERTIES TIMEOUT 120 LABELS "solve;numerical"
+        ENVIRONMENT "CHIPCAE_K1_STOP=ir;OMP_NUM_THREADS=2;OPENBLAS_NUM_THREADS=1")
 endif()
