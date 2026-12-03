@@ -30,3 +30,53 @@ add_test(NAME vv_n21_ci_ledger_unit
     COMMAND ${Python3_EXECUTABLE} -m unittest tests.vv.test_n21_ci_ledger -v)
 set_tests_properties(vv_n21_ci_ledger_unit
     PROPERTIES WORKING_DIRECTORY ${PROJECT_SOURCE_DIR} TIMEOUT 60 LABELS vv)
+
+# v-int-gci-calc-reference: fixed method IDs, no discovery or skip return code.
+add_test(NAME gci_ref_literature
+    COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/vv/run_unittest_strict.py
+        --expect 1 tests.vv.test_gci_reference.GciReferenceTests.test_literature)
+set_tests_properties(gci_ref_literature
+    PROPERTIES WORKING_DIRECTORY ${PROJECT_SOURCE_DIR} TIMEOUT 60 LABELS vv)
+
+add_test(NAME gci_ref_closed_form_vs_iterative
+    COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/vv/run_unittest_strict.py
+        --expect 1 tests.vv.test_gci_reference.GciReferenceTests.test_closed_form_vs_iterative)
+set_tests_properties(gci_ref_closed_form_vs_iterative
+    PROPERTIES WORKING_DIRECTORY ${PROJECT_SOURCE_DIR} TIMEOUT 60 LABELS vv)
+
+add_test(NAME gci_ref_power_law_mms
+    COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/vv/run_unittest_strict.py
+        --expect 1 tests.vv.test_gci_reference.GciReferenceTests.test_power_law_mms)
+set_tests_properties(gci_ref_power_law_mms
+    PROPERTIES WORKING_DIRECTORY ${PROJECT_SOURCE_DIR} TIMEOUT 60 LABELS vv)
+
+add_test(NAME gci_ref_poisson_mms
+    COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/vv/run_unittest_strict.py
+        --expect 1 tests.vv.test_gci_reference.GciReferenceTests.test_poisson_mms)
+set_tests_properties(gci_ref_poisson_mms
+    PROPERTIES WORKING_DIRECTORY ${PROJECT_SOURCE_DIR} TIMEOUT 60 LABELS vv)
+
+add_test(NAME gci_ref_p_gates_b156159f
+    COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/vv/run_unittest_strict.py
+        --expect 1 tests.vv.test_gci_reference.GciReferenceTests.test_p_gates)
+set_tests_properties(gci_ref_p_gates_b156159f
+    PROPERTIES WORKING_DIRECTORY ${PROJECT_SOURCE_DIR} TIMEOUT 60 LABELS vv)
+
+add_test(NAME gci_ref_failure_branches
+    COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/vv/run_unittest_strict.py
+        --expect 2 tests.vv.test_gci_reference.GciReferenceTests.test_failure_branches
+        tests.vv.test_gci_reference.GciReferenceTests.test_strict_runner)
+set_tests_properties(gci_ref_failure_branches
+    PROPERTIES WORKING_DIRECTORY ${PROJECT_SOURCE_DIR} TIMEOUT 60 LABELS vv)
+
+add_test(NAME error_report_residual_multiplicative
+    COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/vv/run_unittest_strict.py
+        --expect 1 tests.vv.test_error_report_check.ErrorReportTests.test_residual_multiplicative)
+set_tests_properties(error_report_residual_multiplicative
+    PROPERTIES WORKING_DIRECTORY ${PROJECT_SOURCE_DIR} TIMEOUT 60 LABELS vv)
+
+add_test(NAME error_report_sidecar_negative
+    COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/vv/run_unittest_strict.py
+        --expect 1 tests.vv.test_error_report_check.ErrorReportTests.test_sidecar_matrix)
+set_tests_properties(error_report_sidecar_negative
+    PROPERTIES WORKING_DIRECTORY ${PROJECT_SOURCE_DIR} TIMEOUT 60 LABELS vv)

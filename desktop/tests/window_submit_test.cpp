@@ -34,6 +34,7 @@
 #include <QProcessEnvironment>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QSpinBox>
 #include <QStatusBar>
 #include <QStringList>
@@ -782,9 +783,18 @@ int main(int argc, char** argv) {
         while (!QFile::exists(qEnvironmentVariable("D14B_FIXTURE_GATE")) &&
                deadline.elapsed() < 60000)
             QThread::msleep(10);
+        const auto stderrText = qgetenv("D14B_FIXTURE_STDERR");
+        if (!stderrText.isEmpty())
+            std::cerr << stderrText.constData() << std::flush;
         if (qEnvironmentVariable("D14B_FIXTURE_FAIL") == "1")
             return 9;
         copyTree(qEnvironmentVariable("D14B_FIXTURE_RESULTS"), out);
+        // The monitor reads the configured binary log, independently of the mock JSON exit.
+        {
+            chipcae::io::EventLogWriter writer((out + "/fixture.caelog").toStdString());
+            writer.append({1, 0, chipcae::io::KernelHello{}});
+            writer.append({2, 0, chipcae::io::KernelExit{0, 0, "end_reached"}});
+        }
         write(out + "/mock-events.jsonl",
               "{\"exit\":{\"exit_code\":0,\"reason\":\"end_reached\"}}\n");
         return 0;
@@ -2335,12 +2345,67 @@ int main(int argc, char** argv) {
               "fixture completed enum");
         check(waitFor([&] { return w.resultView() != nullptr; }),
               "completion automatically opens manifest");
+        check(waitFor([&] { return w.monitorStatusText().contains(" | Completed | "); }),
+              "completed job monitor refreshed");
+        check(!w.monitorStatusText().contains("失败原因"),
+              "successful auto-monitor has no failure reason");
         auto* view = w.resultView();
         waitFor([] { return false; }, 600);
         check(w.resultView() == view, "result opened once");
         check(!w.openResultsPath(f.temp.filePath("missing.json")) && w.resultView() == view,
               "failed manifest preserves view");
         checkCanRestart(w, f);
+    });
+    test("failed job status shows solver stderr", [&] {
+        const auto cleanup = qScopeGuard([] { qunsetenv("D14B_FIXTURE_STDERR"); });
+        Fixture f(argv[1]);
+        f.configure({}, true);
+        qputenv("D14B_FIXTURE_STDERR", "chipcae-solve: fixture stderr line");
+        MainWindow w;
+        f.openCase(w);
+        check(w.submitCurrentCase(), "stderr failure fixture submits");
+        f.release();
+        check(waitFor([&] { return persistedJob(f.root()).state() == jobs::JOB_STATE_FAILED; }),
+              "stderr fixture persisted FAILED");
+        check(waitFor([&] {
+                  return w.monitorStatusText().endsWith(
+                      " | 失败原因: Solver/launcher exited abnormally (exit 9): "
+                      "chipcae-solve: fixture stderr line");
+              }),
+              "failed monitor suffix includes exact failure message, exit code and stderr");
+    });
+    test("failed job status without stderr", [&] {
+        const auto cleanup = qScopeGuard([] { qunsetenv("D14B_FIXTURE_STDERR"); });
+        qunsetenv("D14B_FIXTURE_STDERR");
+        Fixture f(argv[1]);
+        f.configure({}, true);
+        MainWindow w;
+        f.openCase(w);
+        check(w.submitCurrentCase(), "no-stderr failure fixture submits");
+        f.release();
+        check(waitFor([&] { return persistedJob(f.root()).state() == jobs::JOB_STATE_FAILED; }),
+              "no-stderr fixture persisted FAILED");
+        check(waitFor([&] {
+                  return w.monitorStatusText().endsWith(
+                      " | 失败原因: Solver/launcher exited abnormally (exit 9)");
+              }),
+              "failed monitor suffix without stderr has exact message and exit code");
+    });
+    test("successful job with stderr has no failure reason", [&] {
+        const auto cleanup = qScopeGuard([] { qunsetenv("D14B_FIXTURE_STDERR"); });
+        Fixture f(argv[1]);
+        f.configure(f.result("precomputed"), false);
+        qputenv("D14B_FIXTURE_STDERR", "chipcae-solve: warning on success");
+        MainWindow w;
+        f.openCase(w);
+        check(w.submitCurrentCase(), "successful stderr fixture submits");
+        f.release();
+        check(waitFor([&] { return persistedJob(f.root()).state() == jobs::JOB_STATE_COMPLETED; }),
+              "successful stderr fixture persisted COMPLETED");
+        check(waitFor([&] { return w.monitorStatusText().contains(" | Completed | "); }),
+              "successful stderr job monitor refreshed");
+        check(!w.monitorStatusText().contains("失败原因"),
+              "successful job with stderr has no failure reason");
     });
     for (auto source : {"real", "mock", "precomputed", "missing", "REAL"}) {
         test((QString("provenance and screenshot ") + source).toUtf8().constData(), [&] {

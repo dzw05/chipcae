@@ -296,8 +296,9 @@ Expected<std::array<AxisSegments, 2>>
 plan_axes(const StackModel& s, const GridOptions& o, HexMeshArrays& m) {
     if (!s.symmetry.empty() && s.symmetry != "none")
         return Error{"symmetry", "symmetry other than none is not implemented"};
-    if (o.nx < 1 || o.ny < 1 || o.ranks < 1 || o.cell_budget < 1 || !(o.snap_tol >= 0) ||
-        !(o.max_ratio >= 1) || !std::isfinite(o.snap_tol) || !std::isfinite(o.max_ratio))
+    if (o.nx < 1 || o.ny < 1 || o.ranks < 1 || o.cell_budget < 1 || o.coarse_eq_cap < 1 ||
+        !(o.snap_tol >= 0) || !(o.max_ratio >= 1) || !std::isfinite(o.snap_tol) ||
+        !std::isfinite(o.max_ratio))
         return Error{"grid", "invalid options"};
     const auto& b = s.outline.box;
     if (!(b[2] > b[0] && b[3] > b[1]) ||
@@ -518,7 +519,7 @@ build_tensor_grid(const StackModel& s, const GridOptions& o, const Polyset* poly
         auto candidates = hierarchy_candidates(s, o);
         if (!candidates)
             return candidates.error();
-        choice = select_levels(candidates.value(), cell_layer.size(), o.ranks);
+        choice = select_levels(candidates.value(), cell_layer.size(), o.ranks, o.coarse_eq_cap);
         L = choice.L;
         m.grid_report.warnings = choice.warnings;
         m.grid_report.rule = choice.rule;
@@ -534,9 +535,11 @@ build_tensor_grid(const StackModel& s, const GridOptions& o, const Polyset* poly
     if (o.levels && nx0 * ny0 / 16 < static_cast<std::size_t>(o.ranks))
         m.grid_report.warnings.push_back("coarse columns below 16*np");
     const LevelCandidate selected{0, nx0, ny0, 0, true};
-    m.grid_report.N_L = o.levels
-                            ? select_levels(std::span(&selected, 1), cell_layer.size(), o.ranks).N_L
-                            : choice.N_L;
+    m.grid_report.N_L =
+        o.levels
+            ? select_levels(std::span(&selected, 1), cell_layer.size(), o.ranks, o.coarse_eq_cap)
+                  .N_L
+            : choice.N_L;
     m.grid_report.levels = L + 1;
     for (int a = 0; a < 2; ++a) {
         auto& v = axes[a];
