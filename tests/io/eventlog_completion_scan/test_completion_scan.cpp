@@ -1,86 +1,55 @@
-#include "../../../schema/src/sha256.hpp"
 #include "chipcae/io/event_log.hpp"
 
-#include <algorithm>
-#include <array>
-#include <bit>
-#include <cerrno>
-#include <chrono>
-#include <concepts>
-#include <cstdlib>
+#include <cstddef>
 #include <fstream>
-#include <functional>
-#include <iomanip>
-#include <iostream>
-#include <iterator>
-#include <limits>
-#include <mutex>
-#include <new>
-#include <optional>
-#include <spawn.h>
-#include <sstream>
-#include <stdexcept>
-#include <string_view>
-#include <sys/resource.h>
-#include <sys/wait.h>
-#include <unistd.h>
-
-extern char** environ;
 
 namespace evscan_probe {
 struct Counts {
     bool enabled{};
-    std::size_t attempts{}, deliveries{}, eof_probes{}, vector_capacity{};
+    std::size_t attempts{}, deliveries{}, eof_probes{}, event_appends{};
     const chipcae::io::Event* traversal_event{};
     bool multiple_traversal_events{};
 };
+// Defined in the library's instrumented event-log object. Missing instrumentation
+// is a link error, including when chipcae::io is built as a shared library.
+Counts& counts();
+} // namespace evscan_probe
+
+#if defined(EVSCAN_READ_RECORD_PROBE)
+// Parse the production source's standard headers before defining probe macros.
+#include <array>
+#include <bit>
+#include <iostream>
+#include <limits>
+#include <mutex>
+#include <stdexcept>
+#include <type_traits>
+#include <utility>
+
+namespace evscan_probe {
 Counts& counts() {
     static thread_local Counts value;
     return value;
 }
-void allocation(std::size_t bytes) {
-    auto& c = counts();
-    // The probe fixture uses SSO strings and record bodies smaller than Event.
-    // An Event-sized allocation identifies vector<Event> growth or reserve;
-    // framing buffers and set nodes in this controlled fixture cannot match it.
-    if (c.enabled && bytes >= sizeof(chipcae::io::Event) &&
-        bytes % sizeof(chipcae::io::Event) == 0) {
-        const auto capacity = bytes / sizeof(chipcae::io::Event);
-        c.vector_capacity = std::max(c.vector_capacity, capacity);
+template <class T>
+decltype(auto) collection_argument(T&& value) {
+    if constexpr (std::is_same_v<std::remove_cvref_t<T>, chipcae::io::Event>) {
+        auto& c = counts();
+        if (c.enabled)
+            ++c.event_appends;
     }
+    return std::forward<T>(value);
 }
 } // namespace evscan_probe
-
-// Allocation observation is enabled only around the small single-pass probe.
-void* operator new(std::size_t bytes) {
-    if (void* ptr = std::malloc(bytes ? bytes : 1)) {
-        evscan_probe::allocation(bytes);
-        return ptr;
-    }
-    throw std::bad_alloc();
-}
-void* operator new[](std::size_t bytes) {
-    return ::operator new(bytes);
-}
-// Keep replacement deletes out of line: GCC otherwise diagnoses the inlined
-// free against a call to operator new without seeing its matching malloc.
-[[gnu::noinline]] void operator delete(void* ptr) noexcept {
-    std::free(ptr);
-}
-[[gnu::noinline]] void operator delete[](void* ptr) noexcept {
-    std::free(ptr);
-}
-[[gnu::noinline]] void operator delete(void* ptr, std::size_t) noexcept {
-    std::free(ptr);
-}
-[[gnu::noinline]] void operator delete[](void* ptr, std::size_t) noexcept {
-    std::free(ptr);
-}
 
 namespace chipcae::io {
 namespace {
 bool read_record(std::ifstream&, Event&, std::uint64_t&);
+template <std::uint32_t RecordLimit>
 bool evscan_read_record(std::ifstream& in, Event& event, std::uint64_t& offset) {
+    // Check the actual private constant without creating a 64 MiB fixture.
+    // Decoding still owns at most one record body, even at this limit.
+    static_assert(RecordLimit == 64u * 1024u * 1024u, "record limit changed");
     auto& c = evscan_probe::counts();
     if (!c.enabled)
         return read_record(in, event, offset);
@@ -99,30 +68,46 @@ bool evscan_read_record(std::ifstream& in, Event& event, std::uint64_t& offset) 
 } // namespace
 } // namespace chipcae::io
 
-// Compile the actual production source in this test TU. Only read_record CALLS
-// are intercepted; its definition and all framing/CRC/decoding code are intact.
-// Static linking consequently needs no event_log.o from chipcae::io. This scoped
-// seam keeps diagnostics out of production, and also exposes the private limit.
+// This branch is force-included only while compiling the library's event_log.cpp.
+// Intercept read_record calls while leaving its definition and decoder intact.
 // Detect the declaration's first argument (std::ifstream&), versus call arguments.
 #define EVSCAN_PROBE_std ~, 1,
 #define EVSCAN_CHECK_IMPL(unused, value, ...) value
 #define EVSCAN_CHECK(...) EVSCAN_CHECK_IMPL(__VA_ARGS__, 0, unused)
 #define EVSCAN_DEFINITION(first) EVSCAN_CHECK(EVSCAN_PROBE_##first)
 #define EVSCAN_RECORD_1(a, b, c) read_record(a, b, c)
-#define EVSCAN_RECORD_0(a, b, c) evscan_read_record(a, b, c)
+#define EVSCAN_RECORD_0(a, b, c) evscan_read_record<kMaxRecordBytes>(a, b, c)
 #define EVSCAN_SELECT_IMPL(n, a, b, c) EVSCAN_RECORD_##n(a, b, c)
 #define EVSCAN_SELECT(n, a, b, c) EVSCAN_SELECT_IMPL(n, a, b, c)
 #define read_record(a, b, c) EVSCAN_SELECT(EVSCAN_DEFINITION(a), a, b, c)
-#include "../../../io/src/event_log.cpp"
-#undef read_record
-#undef EVSCAN_SELECT
-#undef EVSCAN_SELECT_IMPL
-#undef EVSCAN_RECORD_0
-#undef EVSCAN_RECORD_1
-#undef EVSCAN_DEFINITION
-#undef EVSCAN_CHECK
-#undef EVSCAN_CHECK_IMPL
-#undef EVSCAN_PROBE_std
+// Count actual Event collection, without observing unrelated allocations or
+// changing argument value categories. Bytes and payload vectors are unaffected.
+#define push_back(value) push_back(evscan_probe::collection_argument(value))
+#else
+#include "../../../schema/src/sha256.hpp"
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cerrno>
+#include <chrono>
+#include <concepts>
+#include <cstdlib>
+#include <functional>
+#include <iomanip>
+#include <iostream>
+#include <iterator>
+#include <limits>
+#include <optional>
+#include <spawn.h>
+#include <sstream>
+#include <stdexcept>
+#include <string_view>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+extern char** environ;
 
 namespace {
 using namespace chipcae::io;
@@ -437,9 +422,8 @@ void tail_cases() {
     check_file(tmp.path / "crc-before-exits",
                std::vector<Event>(events.begin(), events.begin() + 8),
                ends[7]);
-    // No 64 MiB fixture: the production constant must remain unchanged and an
-    // oversized header is enough to test the bound before body allocation.
-    require(chipcae::io::kMaxRecordBytes == 64u * 1024u * 1024u, "record limit changed");
+    // The read_record probe statically checks the private 64 MiB limit. An
+    // oversized header tests the bound before body allocation without a huge fixture.
     bad.assign(bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(start + 16));
     set32(bad, start + 8, 64u * 1024u * 1024u + 1u);
     save(tmp.path / "oversized", bad);
@@ -672,6 +656,13 @@ void single_pass() {
     EventLogReader reader(path);
     {
         ProbeScope scope;
+        const auto events = reader.read_from(0);
+        require(events.size() == n + 1, "collection probe reference count differs");
+        require(evscan_probe::counts().event_appends == n + 1,
+                "collection probe must detect read_from accumulating events");
+    }
+    {
+        ProbeScope scope;
         const auto exit = last(reader);
         require(exit && exit->exit_code == -7 && exit->last_completed_window == 211 &&
                     exit->reason == "fixed exit",
@@ -680,11 +671,11 @@ void single_pass() {
     const auto c = evscan_probe::counts();
     std::cout << "probe deliveries=" << c.deliveries << " attempts=" << c.attempts
               << " eof=" << c.eof_probes << " traversal_events=" << (c.traversal_event ? 1 : 0)
-              << " vector_capacity=" << c.vector_capacity << '\n';
+              << " event_appends=" << c.event_appends << '\n';
     require(c.deliveries == n + 1, "last must successfully decode each record exactly once");
     require(c.attempts == n + 2 && c.eof_probes == 1, "count final EOF attempt separately");
     require(c.traversal_event && !c.multiple_traversal_events, "must reuse one traversal Event");
-    require(c.vector_capacity == 0, "last accumulated an event vector");
+    require(c.event_appends == 0, "last accumulated an event vector");
 }
 void stop_decode_probe() {
     TempDir tmp;
@@ -960,3 +951,5 @@ int main(int argc, char** argv) {
         return 1;
     }
 }
+
+#endif // EVSCAN_READ_RECORD_PROBE
