@@ -228,3 +228,79 @@ mpiexec 的目录；`NO_MPI_TOOLS` 是只含 Git 符号链接的临时目录，�
 ## 许可
 
 `tools/vv/` 与 `tests/vv/` 按 Apache-2.0 发布（见各目录 LICENSE）。
+
+## Richardson/GCI 独立参考验收（TEST-FIRST）
+
+本组只验证独立参考工具，不调用产品、已有 GCI 实现或真实板数据。
+当前提交保留红阶段：`gci_reference.py`、`check_error_report.py` 尚未实现；
+`run_unittest_strict.py` 只是使 CTest 能运行断言的最小桩，未实现严格检查。
+缺工具通过明确的 assertion failure 报告；不是 import/load 错误，也不跳过测试。
+
+期望来自解析式与卡面文献数值。令 f1/f2/f3 为细/生产/粗档，r=2：
+`R=(f1-f2)/(f2-f3)`，`p=ln(1/R)/ln(2)`，
+`f_ext=f1+(f1-f2)/(2^p-1)`；两项 GCI 分别为
+`1.25*abs((f1-f2)/f1)/(2^p-1)` 与
+`1.25*abs((f2-f3)/f2)/(2^p-1)`。
+原始公式与完整门分开：公式允许 p=1.5，完整侧车门要求
+`2<=p<=4`、`0<R<1` 及两处相邻差都严格超过 `10*tau*abs(f1)`。
+声明值和复算值都必须独立达门，再比较相对差 `<=1e-12`。
+
+- Celik 等（2008），DOI [10.1115/1.2960953](https://doi.org/10.1115/1.2960953)：
+  卡面转述的 Table 1 第一列，18000/8000/4500 胞与 6.063/5.972/5.863；
+  p=1.53、外推=6.1685、GCI=2.2% 的门分别为 0.005、5e-5、0.05 个百分点。
+  本轮 ASME 原刊 PDF 无法访问，来源标为“二手数值”；数值断言照常执行。
+  不将未核实的公式编号写入代码。
+- Roache（1994），DOI [10.1115/1.2910291](https://doi.org/10.1115/1.2910291)，
+  及 Roache（1998）第 5 章为卡面 GCI/Fs 来源；本轮未核到原文页内公式编号。
+- LeVeque（SIAM，2007），[第 2 章](https://epubs.siam.org/doi/10.1137/1.9780898717839.ch2)，
+  书目与章名由出版方页面核实；具体特征值小节编号未核实，未标注。
+  测试内给出推导：正弦模态的离散特征值为 `4/h^2*sin(pi*h/2)^2`，
+  因而中点解为 `((pi*h/2)/sin(pi*h/2))^2`。
+
+测试用 70 位 Decimal 和高精度 π、Taylor 正弦直接生成泊松闭式，最后才舍入 double。
+Thomas 解只逐档对照闭式，不用于观测阶输入。独立 Decimal oracle 留在测试端；
+外推 oracle 用代数等价式 `(f1*f3-f2*f2)/(f1-2*f2+f3)`，避免零值产生
+`exp/log` 舍入余量；严格相对比较以该独立 oracle 为基准，精确零值用绝对误差。
+将来的工具 `decimal_reference` 必须返回 Decimal，按 `1e-48*max(1,abs(reference))`
+核对其至少 50 位路径，再按 `1e-12` 对照 double。没有实现输出作为期望值。
+
+以下 G 为 `tests.vv.test_gci_reference.GciReferenceTests`，
+E 为 `tests.vv.test_error_report_check.ErrorReportTests`。每项 CTest 只加载列出的 ID；
+方法内部的矩阵用 subTest，不增加 N。测试方法输出各自的 `wall_s`。
+
+| CTest | 固定方法 ID（前缀见上） | N |
+| --- | --- | --- |
+| gci_ref_literature | G.test_literature | 1 |
+| gci_ref_closed_form_vs_iterative | G.test_closed_form_vs_iterative | 1 |
+| gci_ref_power_law_mms | G.test_power_law_mms | 1 |
+| gci_ref_poisson_mms | G.test_poisson_mms | 1 |
+| gci_ref_p_gates_b156159f | G.test_p_gates | 1 |
+| gci_ref_failure_branches | G.test_failure_branches, G.test_strict_runner | 2 |
+| error_report_residual_multiplicative | E.test_residual_multiplicative | 1 |
+| error_report_sidecar_negative | E.test_sidecar_matrix | 1 |
+
+拟定的内部纯函数返回字典：`richardson`、`celik` 包含 `R/p/f_ext/gci_fine/`
+`gci_production/asymptotic/reason`，`celik` 另含 `iterations`；
+`decimal_reference` 的可定义数值为 Decimal。`check_sidecar` 返回
+`verdict/reason`，高于 p 上限时另诊断 `asymptotic:false`。这些不是产品接口。
+`f2=0` 的生产 GCI 断言为 null；契约没有固定其独立 reason 字符串，测试不自定字符串。
+
+严格运行器的回归在临时目录合成子测试，覆盖成功、skip、expected failure、unexpected
+success、失败、异常、计数错误、重复 ID、加载失败与空 ID。
+这些子测试仅为运行器输入；验收方法自身不使用跳过或预期失败。
+侧车每个样本由测试现场构造，检查 CLI 退出码和 stdout 单个合法 JSON 对象。
+`--sidecar --rtol` 按计划拒绝（退出 2），防止降低侧车 τ。
+
+```sh
+python3 -m py_compile tools/vv/run_unittest_strict.py tests/vv/test_gci_reference.py tests/vv/test_error_report_check.py
+cmake -S . -B build-gci-reference -DCMAKE_BUILD_TYPE=Release -DCHIPCAE_BUILD_TESTS=ON
+cmake --build build-gci-reference -j2
+ctest --test-dir build-gci-reference -N -R '^(gci_ref_|error_report_)'
+free -b
+ctest --test-dir build-gci-reference -R '^(gci_ref_|error_report_)' -j2 --output-on-failure
+```
+
+本轮预期结果为八项 Failed，数值/检查工具缺失及严格运行器检查未实现。
+运行前由执行者人工核 available >=4 GiB；该检查不编码进测试或驱动。
+Release 构建、完整 SHA、实际执行数、失败原文与时间保留在本地 TDD 证据日志中。
+后续实现阶段仍须运行同一组测试并补充 `gci_reference.py --selftest` 的算值证据。
