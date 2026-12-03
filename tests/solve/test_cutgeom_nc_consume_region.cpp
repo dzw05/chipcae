@@ -1,10 +1,10 @@
-// The adapter mode exercises the real private material lookup without running a solve.
+// The adapter mode exercises private material lookup and a small thermal region solve.
 #ifdef CHIPCAE_REGION_THERMAL_MAPPING_TEST
 #include "../../apps/chipcae-solve/src/fvm_pipeline.cpp"
 
 #include <iostream>
 
-int main() {
+int mapping_tests() {
     using namespace chipcae;
     using namespace chipcae::solve;
     RunInputs inputs;
@@ -21,75 +21,167 @@ int main() {
     solvers::fvm::FvGrid grid;
     grid.cv_volume = {1};
     grid.cv_attribute = {1};
-    for (const bool region_record : {false, true}) {
-        arrays.attr_table.entries[0].region = region_record ? "island" : "";
-        const std::string name = region_record ? "region_material" : "layer_material";
-        // Both absent-ID and absent-library paths must retain the stack name.
-        for (const bool missing_id : {true, false}) {
-            // Missing-ID coverage must also reject recovery from a valid library entry.
-            if (missing_id)
-                inputs.materials[name].k = 2;
-            else
-                inputs.materials.erase(name);
-            arrays.attr_table.materials.clear();
-            if (!missing_id)
-                arrays.attr_table.materials.emplace(name, 7);
+    fv::ThermalResult thermal;
+    thermal.T_cell = {320};
+    auto resolve = [&](bool elastic) {
+        if (elastic)
+            (void)to_elastic_problem(inputs, grid, &thermal, arrays, {0});
+        else
+            (void)thermal_problem(inputs, arrays, grid, {0});
+    };
+    for (const bool elastic : {false, true}) {
+        for (const bool region_record : {false, true}) {
+            arrays.attr_table.entries[0].region = region_record ? "island" : "";
+            const std::string name = region_record ? "region_material" : "layer_material";
+            // Both absent-ID and absent-library paths must retain the stack name.
+            for (const bool missing_id : {true, false}) {
+                // Missing-ID coverage must also reject recovery from a valid library entry.
+                if (missing_id)
+                    inputs.materials[name].k = 2;
+                else
+                    inputs.materials.erase(name);
+                arrays.attr_table.materials.clear();
+                if (!missing_id)
+                    arrays.attr_table.materials.emplace(name, 7);
+                try {
+                    resolve(elastic);
+                    std::cerr << "missing material was accepted\n";
+                    return 1;
+                } catch (const InputError& error) {
+                    if (error.code != ErrorCode::MATERIAL_MAPPING_MISSING ||
+                        std::string(error.what()) != "material mapping missing: " + name) {
+                        std::cerr << error.code << ": " << error.what() << '\n';
+                        return 1;
+                    }
+                }
+            }
+        }
+        // Missing IDs with unnamed stack materials must identify the referenced record.
+        const auto named_layer = inputs.stack.layers[0];
+        inputs.stack.layers[0].material.clear();
+        inputs.stack.layers[0].regions[0].material.clear();
+        arrays.attr_table.materials.clear();
+        for (const bool region_record : {false, true}) {
+            arrays.attr_table.entries[0].region = region_record ? "island" : "";
+            const std::string context = region_record ? "lid/island" : "lid";
             try {
-                thermal_problem(inputs, arrays, grid, {0});
-                std::cerr << "missing material was accepted\n";
+                resolve(elastic);
+                std::cerr << "missing unnamed material was accepted\n";
                 return 1;
             } catch (const InputError& error) {
                 if (error.code != ErrorCode::MATERIAL_MAPPING_MISSING ||
-                    std::string(error.what()) != "material mapping missing: " + name) {
+                    std::string(error.what()) != "material mapping missing: " + context) {
                     std::cerr << error.code << ": " << error.what() << '\n';
                     return 1;
                 }
             }
         }
-    }
-    // Missing IDs with unnamed stack materials must identify the referenced record.
-    inputs.stack.layers[0].material.clear();
-    inputs.stack.layers[0].regions[0].material.clear();
-    arrays.attr_table.materials.clear();
-    for (const bool region_record : {false, true}) {
-        arrays.attr_table.entries[0].region = region_record ? "island" : "";
-        const std::string context = region_record ? "lid/island" : "lid";
-        try {
-            thermal_problem(inputs, arrays, grid, {0});
-            std::cerr << "missing unnamed material was accepted\n";
+        // An unused void/unknown material must never be queried.
+        auto& material = inputs.materials["region_material"];
+        material.E = 25e9;
+        material.nu = .3;
+        material.alpha = 2e-5;
+        material.k = 2;
+        arrays.attr_table.materials = {{"", 8}, {"region_material", 7}, {"unused", 9}};
+        const auto problem = thermal_problem(inputs, arrays, grid, {0});
+        if (problem.k.size() != 1 || std::abs(problem.k[0][0] - 2) > 1e-12)
             return 1;
-        } catch (const InputError& error) {
-            if (error.code != ErrorCode::MATERIAL_MAPPING_MISSING ||
-                std::string(error.what()) != "material mapping missing: " + context) {
-                std::cerr << error.code << ": " << error.what() << '\n';
+        const auto mechanical = to_elastic_problem(inputs, grid, &thermal, arrays, {0});
+        if (mechanical.C.size() != 1 || mechanical.alpha.size() != 1 ||
+            std::abs(mechanical.C[0][0] - 3.3653846153846153e10) > 1e-12 * 3.3653846153846153e10 ||
+            std::abs(mechanical.alpha[0][0] - 2e-5) > 1e-12)
+            return 1;
+        // A referenced void name is invalid even if an empty-name library entry exists.
+        arrays.attr_table.materials = {{"", 7}};
+        for (const bool empty_library_entry : {false, true}) {
+            if (empty_library_entry)
+                inputs.materials[""].k = 2;
+            try {
+                resolve(elastic);
+                std::cerr << "referenced empty material name was accepted\n";
                 return 1;
+            } catch (const InputError& error) {
+                if (error.code != ErrorCode::MATERIAL_MAPPING_MISSING ||
+                    std::string(error.what()) != "material mapping missing: lid/island") {
+                    std::cerr << error.code << ": " << error.what() << '\n';
+                    return 1;
+                }
             }
         }
+        inputs.stack.layers[0] = named_layer;
     }
-    // An unused void/unknown material must never be queried.
-    inputs.materials["region_material"].k = 2;
-    arrays.attr_table.materials = {{"", 8}, {"region_material", 7}, {"unused", 9}};
-    const auto problem = thermal_problem(inputs, arrays, grid, {0});
-    if (problem.k.size() != 1 || std::abs(problem.k[0][0] - 2) > 1e-12)
+    std::cout << "PASS thermal/elastic named layer/region missing-ID/library, unused and "
+                 "empty-material lookup\n";
+    return 0;
+}
+
+int thermal_region_test() {
+    using namespace chipcae::solve;
+    const auto directory =
+        std::filesystem::temp_directory_path() /
+        ("region-thermal-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(directory);
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() {
+            std::error_code ignored;
+            std::filesystem::remove_all(path, ignored);
+        }
+    } cleanup{directory};
+    auto write = [&](const std::string& name, const std::string& contents) {
+        std::ofstream file(directory / name);
+        file << contents;
+        if (!file)
+            throw std::runtime_error("could not write thermal region test input");
+    };
+    write("stack.json", R"({"id":"thermal-region","unit":"m",
+        "outline":{"box":[0,0,0.02,0.02]},"symmetry":"none","package_type":"FCBGA","layers":[
+        {"name":"lid","kind":"Explicit","thickness":0.0005,"n_elem_min":1,"grading":1,
+         "regions":[{"name":"island","body":"island","material":"solid",
+          "footprint":{"box":[0.002,0.002,0.018,0.018],
+                       "polygon":[[0.002,0.002],[0.018,0.002],[0.018,0.018],[0.002,0.018]]}}]}]})");
+    write("materials.json", R"({"schema":"chipcae.material_library/1","materials":[
+        {"id":"solid","schema_version":"1","unit_system":"SI","model":"thermo_elastic",
+         "density":2000,"conductivity":2,
+         "elastic":{"symmetry":"isotropic","table":{"temperatures":[300],
+             "columns":{"E":[25000000000],"nu":[0.3]},
+             "interpolation":"constant","extrapolation":"clamp"}},
+         "thermal_expansion":{"symmetry":"isotropic","cte_type":"tangent",
+             "stress_free_temperature":300,"table":{"temperatures":[300],
+                 "columns":{"alpha":[0.00002]},
+                 "interpolation":"constant","extrapolation":"clamp"}},
+         "provenance":{"source_type":"illustrative","confidence":"illustrative"}}]})");
+    write("case.json", R"({"schema":"chipcae.case/1.0","stack":{"ref":"stack.json"},
+        "materials":{"ref":"materials.json"},
+        "mesh":{"type":"aligned_cartesian_cut","nx":2,"ny":2,"levels":1,
+                "min_elems_per_layer":1,"max_ratio":10},
+        "physics":[{"id":"thermal","solver":"fvm.conduction","mode":"steady"}],
+        "loads":[{"type":"fixed_temperature","target":"face:zmin","T":300}],
+        "solver":{"linear":{"preconditioner":"jacobi","rtol":1e-12}},
+        "output":{"format":"vtkhdf","fields":["T","volume"]}})");
+    write("profile.json", R"({"schema":"chipcae.run_profile/1.0","ranks":1,
+                              "backend":"cpu","gpus":0})");
+    auto inputs = load_inputs(directory / "case.json", directory / "profile.json", 1);
+    const auto rc = run_fvm(inputs, directory / "out");
+    if (rc != 0 || !std::filesystem::is_regular_file(directory / "out/manifest.json"))
         return 1;
-    // A referenced void name is invalid even if an empty-name library entry exists.
-    arrays.attr_table.materials = {{"", 7}};
-    for (const bool empty_library_entry : {false, true}) {
-        if (empty_library_entry)
-            inputs.materials[""].k = 2;
+    std::cout << "PASS pure conduction void-layer polygon region rc=0\n";
+    return 0;
+}
+
+int main() {
+    chipcae::solve::PetscSession petsc;
+    int failures = 0;
+    for (const auto test : {mapping_tests, thermal_region_test}) {
         try {
-            thermal_problem(inputs, arrays, grid, {0});
-            std::cerr << "referenced empty material name was accepted\n";
-            return 1;
-        } catch (const InputError& error) {
-            if (error.code != ErrorCode::MATERIAL_MAPPING_MISSING ||
-                std::string(error.what()) != "material mapping missing: ") {
-                std::cerr << error.code << ": " << error.what() << '\n';
-                return 1;
-            }
+            failures += test();
+        } catch (const std::exception& error) {
+            std::cerr << "FAIL region material regression: " << error.what() << '\n';
+            ++failures;
         }
     }
-    std::cout << "PASS named layer/region missing-ID/library, unused and empty-material lookup\n";
+    return failures == 0 ? 0 : 1;
 }
 #else
 // Region consumer acceptance: catches dropped unions, incorrect body dispatch,

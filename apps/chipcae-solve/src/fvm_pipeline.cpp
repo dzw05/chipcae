@@ -107,17 +107,17 @@ fv::ThermalProblem thermal_problem(const RunInputs& inputs,
     problem.k.resize(nc);
     problem.q_vol.resize(nc, 0);
     std::map<MaterialId, const Material*> materials;
-    std::map<MaterialId, std::string> used_materials;
+    std::map<MaterialId, std::string> material_names;
+    for (const auto& [name, id] : arrays.attr_table.materials)
+        material_names.emplace(id, name);
     for (auto attribute : grid.cv_attribute) {
         const auto& record = arrays.attr_table.entries.at(attribute - 1);
         const auto id = record.material;
-        if (used_materials.contains(id))
+        if (materials.contains(id))
             continue;
-        const auto found = std::find_if(arrays.attr_table.materials.begin(),
-                                        arrays.attr_table.materials.end(),
-                                        [&](const auto& entry) { return entry.second == id; });
-        if (found == arrays.attr_table.materials.end()) {
-            // Retain the stack name in the same diagnostic as a missing library entry.
+        const auto found = material_names.find(id);
+        if (found == material_names.end() || found->second.empty()) {
+            // Missing IDs and empty names must identify the referenced layer/region.
             std::string name;
             const auto layer = std::find_if(inputs.stack.layers.begin(),
                                             inputs.stack.layers.end(),
@@ -142,11 +142,9 @@ fv::ThermalProblem thermal_problem(const RunInputs& inputs,
             throw InputError(ErrorCode::MATERIAL_MAPPING_MISSING,
                              "material mapping missing: " + name);
         }
-        used_materials.emplace(id, found->first);
-    }
-    for (const auto& [id, name] : used_materials) {
+        const auto& name = found->second;
         const auto material = inputs.materials.find(name);
-        if (name.empty() || material == inputs.materials.end())
+        if (material == inputs.materials.end())
             throw InputError(ErrorCode::MATERIAL_MAPPING_MISSING,
                              "material mapping missing: " + name);
         materials.emplace(id, &material->second);
@@ -318,8 +316,48 @@ fv::ElasticProblem to_elastic_problem(const RunInputs& inputs,
         uniform = found->T;
     }
     std::map<MaterialId, const Material*> materials;
+    std::map<MaterialId, std::string> material_names;
     for (const auto& [name, id] : arrays.attr_table.materials)
-        materials.emplace(id, &inputs.materials.at(name));
+        material_names.emplace(id, name);
+    for (auto attribute : grid.cv_attribute) {
+        const auto& record = arrays.attr_table.entries.at(attribute - 1);
+        const auto id = record.material;
+        if (materials.contains(id))
+            continue;
+        const auto found = material_names.find(id);
+        if (found == material_names.end() || found->second.empty()) {
+            // Missing IDs and empty names must identify the referenced layer/region.
+            std::string name;
+            const auto layer = std::find_if(inputs.stack.layers.begin(),
+                                            inputs.stack.layers.end(),
+                                            [&](const auto& l) { return l.name == record.layer; });
+            if (layer != inputs.stack.layers.end()) {
+                if (record.region.empty())
+                    name = layer->material;
+                else {
+                    const auto region =
+                        std::find_if(layer->regions.begin(),
+                                     layer->regions.end(),
+                                     [&](const auto& r) { return r.name == record.region; });
+                    if (region != layer->regions.end())
+                        name = region->material;
+                }
+            }
+            if (name.empty()) {
+                name = record.layer;
+                if (!record.region.empty())
+                    name += "/" + record.region;
+            }
+            throw InputError(ErrorCode::MATERIAL_MAPPING_MISSING,
+                             "material mapping missing: " + name);
+        }
+        const auto& name = found->second;
+        const auto material = inputs.materials.find(name);
+        if (material == inputs.materials.end())
+            throw InputError(ErrorCode::MATERIAL_MAPPING_MISSING,
+                             "material mapping missing: " + name);
+        materials.emplace(id, &material->second);
+    }
     problem.C.resize(nc);
     problem.alpha.resize(nc);
     problem.dT.resize(nc);
