@@ -256,6 +256,7 @@ int main() {
                 const auto m = build(s, o, c);
                 validate(b, s, m, c);
                 const auto replay = build(s, o, c);
+                validate(b, s, replay, c);
                 deterministic(m, replay, c);
                 if (ranks == 2) {
                     const auto nz =

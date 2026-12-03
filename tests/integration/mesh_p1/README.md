@@ -74,6 +74,7 @@ It carries the `mesh;mpi;preview` labels and is also required explicitly with
 100×100 mm), `layers15` (15 layers, 20×20 mm), and `graded` (two layers,
 10×10 mm, reciprocal 1.5 grading). Each runs with (ranks, levels) of
 (1,0), (1,1), and (2,0), with a second build for exact vector/report replay.
+Both builds independently run the analytic checks, for 30 validated table builds.
 Analytic input parameters determine total/per-layer volumes and cell thicknesses
 (relative tolerance 1e-12), layer boundaries (1e-14), and layer counts.
 Axes are strictly increasing with exact outline endpoints; GIDs and column
@@ -98,3 +99,7 @@ The sweep parameters are fixed below (lengths in mm; unspecified grading is 1):
 `t/n` for uniform layers and `t*g^k*(g-1)/(g^n-1)` otherwise. The horizontal
 column count comes from the returned x/y axes because hierarchy selection can
 change it; the expected z count and per-layer counts use the input layer table.
+The sweep retains the default `coarse_eq_cap`. Building `k1_background` also
+builds `k1_synth_board_sweep`, so the explicit mesh CI target list supplies the
+executable before running mesh-labelled tests. The wall-clock requirement is
+at most 20 seconds; printed measurements include both builds and their checks.
