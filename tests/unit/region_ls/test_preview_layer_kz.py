@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from preview_event_stream import read_events
 
 
-# Isolated Release baseline recaptured on resume: d1ba2f4e5a279685fda972b298da5478a5312f7a.
+# Isolated Release baseline recaptured on resume: 76159edf264e806520b86a692f42aa0fd5d707d0.
 # All golden values are unchanged from d67cafd17ea238bb7e555e3d9c4ed772ed02a4a8.
 # --max-ratio 10 is explicit because the fixture fails with the default of 2.
 BASE_KEYS = [

@@ -264,7 +264,7 @@ int main() {
         same(x, value(build_tensor_grid(fcbga(), b)));
         same(x, value(build_tensor_grid(fcbga(), b, Polyset{})));
         same_candidates(fcbga(), a, b);
-        // Recaptured from isolated d1ba2f4e5a279685fda972b298da5478a5312f7a Release;
+        // Recaptured from isolated 76159edf264e806520b86a692f42aa0fd5d707d0 Release;
         // unchanged from d67cafd17ea238bb7e555e3d9c4ed772ed02a4a8.
         require(chipcae::preview::detail::digest(x).sha256 ==
                     "af8fe808c3cfc10809a875ce185863b7d93e57be147232c3f3bc469bb5163fbf",

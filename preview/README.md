@@ -237,3 +237,20 @@ Initial MemAvailable was 6506788–8044644 kB; load1 was 15.095–15.452.
 The historical configuration also passed: nz=15, cell_count=46080,
 padded_cells=8460, 1.775 s, 56.121 MiB. Fresh isolated baseline captures preserved
 every existing golden value, including the full default stderr literal.
+
+A further resume on 2026-12-03 recaptured the isolated Release baseline at
+`76159edf264e806520b86a692f42aa0fd5d707d0`. All four baseline/current stdout,
+stderr and exit-code comparisons remained byte-identical, and every golden
+assertion was retained. Fresh measurements (实测) on the same host/configuration:
+
+| Requested kz | np | nz | cell_count | padded_cells | Wall s | Peak MiB |
+|---|---|---|---|---|---|---|
+| 4 | 1 | 60 | 184320 | 33840 | 2.195 | 136.914 |
+| 8 | 1 | 120 | 368640 | 67680 | 2.907 | 261.988 |
+| 16 | 1 | 240 | 737280 | 135360 | 4.306 | 477.988 |
+| 4 | 2 | 60 | 184320 | 33840 | 2.312 | 272.895 (sum of rank peaks) |
+
+All four passed. Initial MemAvailable was 8555724–9122108 kB, load1 was
+4.685–4.919, and the maximum single-rank peak was 137.957 MiB. The historical
+configuration retained nz=15, cell_count=46080 and padded_cells=8460:
+1.721 s, 56.750 MiB, with initial MemAvailable=9012564 kB.
