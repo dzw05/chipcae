@@ -14,6 +14,7 @@
 #include <limits>
 #include <numeric>
 #include <set>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 namespace chipcae::mesh {
@@ -1074,16 +1075,63 @@ Expected<std::vector<Local>> layer_divisions(const StackModel& stack, const HexM
         return malformed;
     const auto block = mesh.axes[2].size(); // nz + 1, including the unused bottom node.
     const auto nz = block - 1;
-    if (mesh.node_layer.size() < block || mesh.node_layer.size() % block != 0)
+    std::span<const Local> node_layers = mesh.node_layer;
+    std::vector<Local> pruned_column;
+    if (mesh.grid_report.void_cells > 0) {
+        if (mesh.node_gid.size() != mesh.node_layer.size())
+            return malformed;
+        // Pruning preserves global IDs: gid % (nz + 1) still identifies the z plane.
+        // Merge retained columns, checking that their layer labels agree at each plane.
+        pruned_column.assign(block, -1);
+        for (std::size_t i = 0; i < mesh.node_layer.size(); ++i) {
+            const auto id = mesh.node_layer[i];
+            if (mesh.node_gid[i] < 0 || id < 0 ||
+                static_cast<std::size_t>(id) >= stack.layers.size())
+                return malformed;
+            const auto k = static_cast<std::uint64_t>(mesh.node_gid[i]) % block;
+            auto& known = pruned_column[k];
+            if (known >= 0 && known != id)
+                return malformed;
+            known = id;
+        }
+        // Entirely empty layers can lose interior (or all) planes. Recover only missing
+        // void labels from the generated z axis and layer tops, never from n_elem_min.
+        if (std::find(pruned_column.begin() + 1, pruned_column.end(), -1) != pruned_column.end()) {
+            Real top = mesh.axes[2].front();
+            std::size_t k = 1;
+            for (std::size_t li = 0; li < stack.layers.size(); ++li) {
+                const auto& layer = stack.layers[li];
+                if (!(layer.thickness > 0) || !std::isfinite(layer.thickness))
+                    return malformed;
+                top += layer.thickness;
+                while (k < block && mesh.axes[2][k] <= top) {
+                    if (!std::isfinite(mesh.axes[2][k]) || mesh.axes[2][k] <= mesh.axes[2][k - 1])
+                        return malformed;
+                    if (pruned_column[k] < 0) {
+                        if (!layer.material.empty() ||
+                            li > static_cast<std::size_t>(std::numeric_limits<Local>::max()))
+                            return malformed;
+                        pruned_column[k] = static_cast<Local>(li);
+                    }
+                    ++k;
+                }
+            }
+            if (k != block)
+                return malformed;
+        }
+        if (pruned_column[0] < 0)
+            pruned_column[0] = 0; // The bottom node does not contribute a cell.
+        node_layers = pruned_column;
+    }
+    if (node_layers.size() < block || node_layers.size() % block != 0)
         return malformed;
     std::vector<Local> counts(stack.layers.size(), 0);
-    for (std::size_t i = 0; i < mesh.node_layer.size(); ++i) {
-        const auto id = mesh.node_layer[i];
-        if (id < 0 || static_cast<std::size_t>(id) >= counts.size() ||
-            id != mesh.node_layer[i % block])
+    for (std::size_t i = 0; i < node_layers.size(); ++i) {
+        const auto id = node_layers[i];
+        if (id < 0 || static_cast<std::size_t>(id) >= counts.size() || id != node_layers[i % block])
             return malformed;
         if (i > 0 && i < block) {
-            if ((i > 1 && id < mesh.node_layer[i - 1]) ||
+            if ((i > 1 && id < node_layers[i - 1]) ||
                 counts[id] == std::numeric_limits<Local>::max())
                 return malformed;
             ++counts[id];

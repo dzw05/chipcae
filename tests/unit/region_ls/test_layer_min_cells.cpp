@@ -297,6 +297,50 @@ int main() {
         require(value(layer_divisions(s, x)) == std::vector<Local>({4, 4, 6}),
                 "wrong actual counts");
     });
+    for (const auto& void_layers :
+         std::vector<std::vector<std::size_t>>{{0}, {1}, {2}, {0, 1}, {1, 2}, {0, 1, 2}}) {
+        for (bool partial : {false, true}) {
+            test("void layer counts after node pruning", [&] {
+                auto s = stack({2, 3, 4});
+                s.layers[1].grading = 1.25;
+                for (auto li : void_layers) {
+                    s.layers[li].material.clear();
+                    if (partial)
+                        s.layers[li].regions.push_back(
+                            {"island-" + std::to_string(li), "solid", "", {{0, 0, .5, .5}, {}}});
+                }
+                auto o = options(1);
+                o.nx = o.ny = 2;
+                o.max_ratio = 10;
+                const auto legacy = value(build_tensor_grid(s, o));
+                require(legacy.grid_report.void_cells > 0, "fixture did not remove void cells");
+                require(legacy.node_layer.size() <
+                            legacy.axes[0].size() * legacy.axes[1].size() * legacy.axes[2].size(),
+                        "fixture did not prune nodes");
+                o.kz_min = 2;
+                same(legacy, value(build_tensor_grid(s, o)));
+                same(legacy, value(build_tensor_grid(s, o, Polyset{})));
+                require(value(layer_divisions(s, legacy)) == std::vector<Local>({2, 3, 4}),
+                        "report-only counts changed after pruning");
+                if (!legacy.node_layer.empty()) {
+                    auto bad = legacy;
+                    bad.node_layer.back() = -1;
+                    error(layer_divisions(s, bad),
+                          "layers/kz_min",
+                          "layer divisions do not match stack layers");
+                    bad = legacy;
+                    bad.node_gid.pop_back();
+                    error(layer_divisions(s, bad),
+                          "layers/kz_min",
+                          "layer divisions do not match stack layers");
+                }
+                for (auto& layer : s.layers)
+                    layer.n_elem_min = 99;
+                require(value(layer_divisions(s, legacy)) == std::vector<Local>({2, 3, 4}),
+                        "pruned counts echoed requested minima");
+            });
+        }
+    }
     struct BudgetCase {
         const char* name;
         Local nx, ny;

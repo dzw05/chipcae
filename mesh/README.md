@@ -50,8 +50,10 @@ Cut-cell 从第一天起按“一个单元可含多个控制体”定义，每�
 `GridOptions::kz_min` 是逐层 z 胞数的只读下限检查，缺省为 1（不核对）。大于 1 时，
 库先按层序检查 `n_elem_min`，生成后再用 `layer_divisions(stack, mesh)` 复核实际计数；
 不会自动抬高或降低层数。`layer_divisions` 从完整节点列的 `node_layer[k+1]` 计数，
-按 stack 层序返回；要求各列一致、层号有效且单调、每层均出现。应在切割或节点压缩前调用。
-其耗时为 O(node_layer.size() + 层数)，额外存储为 O(层数)。
+按 stack 层序返回；要求各列一致、层号有效且单调、每层均出现。void 层压缩节点后，
+用保留的 `node_gid` 恢复 z 平面索引；完全缺失的 void 平面按生成的 z 轴和层顶位置补齐，
+不回显 `n_elem_min`。支持 builder 的 void 节点压缩，应在后续切割前调用。
+其耗时为 O(node_layer.size() + nz + 层数)，额外存储为 O(nz + 层数)。
 
 首个不足的层返回 `layers/kz_min: KZ_BELOW_MIN layer=1 kz=2 min=4`（示例），
 preview 退出 14。非法下限（小于 1）返回 `grid: invalid options`。

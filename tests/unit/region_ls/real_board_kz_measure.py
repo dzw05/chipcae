@@ -111,7 +111,8 @@ def measure(args):
     if summary['stage'] != ('success' if result.returncode == 0 else 'error'):
         raise ValueError('terminal event contradicts process exit')
     if result.returncode:
-        print(json.dumps(summary, ensure_ascii=False), flush=True)
+        sys.stdout.buffer.write(events_path.read_bytes().rsplit(b'\n', 2)[-2] + b'\n')
+        sys.stdout.buffer.flush()
         raise ValueError(f'preview-exit={result.returncode}')
     if sys.platform == 'darwin':
         matches = re.findall(rb'^\s*(\d+)\s+peak memory footprint$', result.stderr, re.MULTILINE)

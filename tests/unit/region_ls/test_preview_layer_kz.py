@@ -161,6 +161,32 @@ class PreviewLayerKz(unittest.TestCase):
         self.assertEqual(summary['nz'], 12)
         self.assertLess(summary['cell_count'], summary['nx0'] * summary['ny0'] * summary['nz'])
 
+    def test_counts_survive_void_layer_node_pruning(self):
+        for void_layer in range(3):
+            with self.subTest(void_layer=void_layer):
+                stack = dict(id='void-kz', unit='m', symmetry='none', package_type='FCBGA',
+                             outline=dict(box=[0, 0, .02, .02]), layers=[
+                                 dict(name=f'layer-{i}', kind='Explicit', material='solid',
+                                      thickness=.001 * n, n_elem_min=n, grading=1)
+                                 for i, n in enumerate((2, 3, 4))])
+                layer = stack['layers'][void_layer]
+                del layer['material']
+                layer['regions'] = [dict(name='island', material='solid',
+                                         footprint=dict(box=[0, 0, .01, .01]))]
+                source = self.root / 'void.json'
+                source.write_text(json.dumps(stack), encoding='utf-8')
+                flags = ['--nx', '2', '--ny', '2', '--levels', '1']
+                legacy = self.success(self.invoke(flags, source=source, name='legacy'))
+                for floor in (1, 2):
+                    summary = self.success(self.invoke(
+                        [*flags, '--kz-min', str(floor)], source=source),
+                        floor=floor, names=['layer-0', 'layer-1', 'layer-2'])
+                    self.assertEqual(list(summary['layer_kz'].values()), [2, 3, 4])
+                    self.assertEqual(summary['nz'], 9)
+                    self.assertGreater(summary['void_cells'], 0)
+                    for key in ('mesh_sha256', 'cell_count', 'node_count', 'void_cells'):
+                        self.assertEqual(summary[key], legacy[key])
+
     def test_floor_only_rejects_without_writing(self):
         self.rejected(self.invoke(['--kz-min', '4']), 14,
                       'layers/kz_min: KZ_BELOW_MIN layer=0 kz=2 min=4')
@@ -263,6 +289,8 @@ class MeasurementProtocol(unittest.TestCase):
             '    runpy.run_path(sys.argv[0], run_name="__main__")\n', encoding='utf-8')
         self.out = self.root / 'artifacts'
         self.preview = self.root / 'preview'
+        self.error_event = (b' \t{ "message" : "budget\\u0020exceeded / \xe8\x8a\xaf", '
+                            b'"progress":1e0, "stage" : "error" } \r\n')
         # This executable supplies controlled event faults; time/RSS collection is real.
         self.preview.write_text(
             f'#!{sys.executable}\n'
@@ -270,6 +298,9 @@ class MeasurementProtocol(unittest.TestCase):
             'p = pathlib.Path(sys.argv[sys.argv.index("--events-file") + 1])\n'
             'mode = os.environ.get("KZ_MEASURE_FAULT", "success")\n'
             'if mode == "missing": sys.exit(0)\n'
+            'if mode == "error":\n'
+            f'    p.write_bytes(b\'{{"stage":"load"}}\\n\' + {self.error_event!r})\n'
+            '    sys.exit(14)\n'
             'counts = {("Cu-" if i % 2 == 0 else "BT-") + str(i): 4 for i in range(15)}\n'
             's = dict(stage="success", kz_min=4, layer_kz=counts, nz=60, '
             'cell_count=184320, padded_cells=33840)\n'
@@ -338,6 +369,13 @@ class MeasurementProtocol(unittest.TestCase):
             self.assertTrue((self.out / name).is_file(), name)
         self.assertFalse((self.out / 'rss.99').exists())
         self.assertEqual(read_events(self.out / 'events.jsonl')[-1]['stage'], 'success')
+
+    def test_preview_failure_preserves_terminal_event_bytes(self):
+        result = self.invoke(fault='error')
+        self.eligible(result)
+        self.assertEqual(result.returncode, 1, diagnostics(result))
+        self.assertEqual(result.stdout, self.error_event + b'REAL_BOARD FAIL reason=preview-exit=14\n',
+                         diagnostics(result))
 
     def test_event_integrity_faults_fail(self):
         for fault in ('missing', 'malformed', 'duplicate', 'after', 'exit', 'counts', 'floor'):
