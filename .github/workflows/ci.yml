@@ -395,9 +395,6 @@ jobs:
     permissions:
       contents: read
     env:
-      # Locked METIS and yaml-cpp still declare pre-3.5 CMake policy versions.
-      CMAKE_POLICY_VERSION_MINIMUM: '3.5'
-      COMPARISON_BASE: ${{ github.event.pull_request.base.sha || github.sha }}
       PETSC_DIR: ${{ github.workspace }}/build-pr-petsc/prefix
       PETSC_ARCH: ''
       CCACHE_DIR: ${{ github.workspace }}/.ccache-pr-petsc
@@ -449,6 +446,8 @@ jobs:
       - name: Build or verify PETSc CPU dependencies
         env:
           CACHE_HIT: ${{ steps.deps-cache.outputs.cache-hit }}
+          # Locked METIS still declares a pre-3.5 CMake policy version.
+          CMAKE_POLICY_VERSION_MINIMUM: '3.5'
         run: |
           set -euo pipefail
           exec > >(tee build-pr-petsc/logs/dependencies.log) 2>&1
@@ -462,7 +461,23 @@ jobs:
           echo "Dependencies: cache-hit=${CACHE_HIT:-false}, seconds=$(( $(date +%s) - start )), exit=$status" | tee -a build-pr-petsc/timings.txt
           exit "$status"
 
+      - name: Select independent main comparison base
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          base=${PR_BASE_SHA:-$PUSH_BEFORE_SHA}
+          if [[ -z "$base" || "$base" == 0000000000000000000000000000000000000000 ]]; then
+            echo "An independent main comparison requires an existing base commit" >&2
+            exit 1
+          fi
+          printf 'COMPARISON_BASE=%s\n' "$base" >> "$GITHUB_ENV"
+
       - name: Build independent main solver for PieceUnion comparisons
+        env:
+          # Locked yaml-cpp still declares a pre-3.5 CMake policy version.
+          CMAKE_POLICY_VERSION_MINIMUM: '3.5'
         run: |
           set -euo pipefail
           exec > >(tee build-pr-petsc/logs/reference-build.log) 2>&1
@@ -483,6 +498,9 @@ jobs:
           echo "Main reference: sha=$COMPARISON_BASE, seconds=$(( $(date +%s) - start ))" | tee -a build-pr-petsc/timings.txt
 
       - name: Configure and build all default targets
+        env:
+          # Locked yaml-cpp still declares a pre-3.5 CMake policy version.
+          CMAKE_POLICY_VERSION_MINIMUM: '3.5'
         run: |
           set -euo pipefail
           exec > >(tee build-pr-petsc/logs/configure-build.log) 2>&1

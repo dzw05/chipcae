@@ -73,6 +73,36 @@ class WorkflowAcceptance(unittest.TestCase):
         proc = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True, timeout=10)
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
+    def test_main_comparison_uses_pr_base_or_previous_push_commit(self):
+        steps = self.jobs["petsc-fvm-gate"]["steps"]
+        selectors = [step for step in steps if {"PR_BASE_SHA", "PUSH_BEFORE_SHA"}
+                     .issubset(step.get("env", {}))]
+        self.assertEqual(len(selectors), 1, "Missing independent comparison base selection")
+        step = selectors[0]
+        self.assertEqual(step["env"]["PR_BASE_SHA"], "${{ github.event.pull_request.base.sha }}")
+        self.assertEqual(step["env"]["PUSH_BEFORE_SHA"], "${{ github.event.before }}")
+        cases = (
+            ("a" * 40, "b" * 40, "a" * 40),
+            ("", "b" * 40, "b" * 40),
+            ("", "", None),
+            ("", "0" * 40, None),
+        )
+        for pr_base, push_before, expected in cases:
+            with self.subTest(pr_base=pr_base, push_before=push_before):
+                with tempfile.TemporaryDirectory(prefix="ci-comparison-base-") as directory:
+                    output = Path(directory) / "env"
+                    env = dict(os.environ, PR_BASE_SHA=pr_base, PUSH_BEFORE_SHA=push_before,
+                               GITHUB_ENV=str(output), GITHUB_SHA="c" * 40)
+                    proc = subprocess.run(
+                        ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step["run"]],
+                        cwd=directory, env=env, capture_output=True, text=True, timeout=10,
+                    )
+                    self.assertEqual(proc.returncode == 0, expected is not None, proc.stderr)
+                    if expected is not None:
+                        self.assertEqual(output.read_text(), f"COMPARISON_BASE={expected}\n")
+                    else:
+                        self.assertFalse(output.exists(), "Invalid base must not reach the build")
+
     def test_gate_has_identical_trigger_policy_and_hosted_cpu_budget(self):
         self.assertTrue("petsc-fvm-gate" in self.jobs, "Missing PR PETSc job")
         gate = self.jobs["petsc-fvm-gate"]
