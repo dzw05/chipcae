@@ -314,6 +314,24 @@ if(TARGET chipcae_solve_inputs)
     endif()
 endif()
 
+# PieceUnion is registered for every numerical backend; the other consumers
+# retain their existing backend/target/ECAD registration conditions.
+if(_solve_backend)
+    set(_noskip_numpy_tests solve_region_piece_union solve_region_piece_union_fvm_baselines)
+    if(CHIPCAE_ENABLE_ECAD)
+        list(APPEND _noskip_numpy_tests solve_fem_thermal_bow solve_fvm_trace_map)
+    endif()
+    if(TARGET chipcae-solve AND MFEM_USE_PETSC)
+        list(APPEND _noskip_numpy_tests solve_fvm_cut_vertex_recon)
+    endif()
+    execute_process(COMMAND ${Python3_EXECUTABLE} -c "import numpy, h5py"
+        RESULT_VARIABLE _noskip_numpy_result ERROR_VARIABLE _noskip_numpy_error)
+    if(NOT _noskip_numpy_result EQUAL 0)
+        message(FATAL_ERROR "FATAL_ERROR: Python numpy/h5py required for ${_noskip_numpy_tests}; "
+            "install numpy h5py (python3-numpy python3-h5py). ${_noskip_numpy_error}")
+    endif()
+endif()
+
 if(_solve_backend AND CHIPCAE_ENABLE_ECAD)
     add_test(NAME solve_fem_thermal_bow COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/test_fem_thermal_bow.py
@@ -357,7 +375,7 @@ if(TARGET chipcae_solve_inputs AND _solve_backend)
         ${CMAKE_CURRENT_SOURCE_DIR}/test_fvm_elastic_convergence.py
         $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE})
     set_tests_properties(solve_fvm_elastic_convergence PROPERTIES
-        TIMEOUT 600 SKIP_RETURN_CODE 77 LABELS "solve;fvm;numerical"
+        TIMEOUT 600 LABELS "solve;fvm;numerical"
         ENVIRONMENT "OMP_NUM_THREADS=2;OPENBLAS_NUM_THREADS=1")
 endif()
 
@@ -366,7 +384,7 @@ if(_solve_backend AND TARGET chipcae-solve AND MFEM_USE_PETSC)
         ${CMAKE_CURRENT_SOURCE_DIR}/test_fvm_cut_vertex_recon.py $<TARGET_FILE:chipcae-solve>
         ${PROJECT_SOURCE_DIR} --with-fem)
     set_tests_properties(solve_fvm_cut_vertex_recon PROPERTIES
-        TIMEOUT 1200 LABELS "solve;numerical;cut" SKIP_RETURN_CODE 77)
+        TIMEOUT 1200 LABELS "solve;numerical;cut")
 endif()
 
 if(_solve_backend)
@@ -520,7 +538,7 @@ if(_solve_backend)
         ${CMAKE_CURRENT_SOURCE_DIR}/test_region_piece_union.py
         $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE} ${PROJECT_SOURCE_DIR})
     set_tests_properties(solve_region_piece_union PROPERTIES
-        TIMEOUT 900 LABELS "cut;numerical;parts" SKIP_RETURN_CODE 77)
+        TIMEOUT 900 LABELS "cut;numerical;parts")
     set_tests_properties(solve_region_piece_union PROPERTIES RESOURCE_LOCK chipcae_highmem)
     set_property(TEST solve_region_piece_union APPEND PROPERTY LABELS highmem)
 

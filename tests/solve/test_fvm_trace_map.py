@@ -21,10 +21,17 @@ import zlib
 
 try:
     import h5py
+except ImportError as error:
+    missing = (error.name or 'h5py').split('.')[0]
+    print(f'NOSKIP77 missing {missing}: {error}', file=sys.stderr, flush=True)
+    sys.exit(1)
+
+try:
     import numpy as np
 except ImportError as error:
-    print(f'SKIP: NumPy/h5py unavailable: {error}', flush=True)
-    sys.exit(77)
+    missing = (error.name or 'numpy').split('.')[0]
+    print(f'NOSKIP77 missing {missing}: {error}', file=sys.stderr, flush=True)
+    sys.exit(1)
 
 RINGS = (((300, 400), (2700, 400), (2700, 1600), (300, 1600)),
          ((3500, 2300), (5200, 2300), (5200, 5900), (3500, 5900)),
