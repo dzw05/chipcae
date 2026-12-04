@@ -73,6 +73,32 @@ class WorkflowAcceptance(unittest.TestCase):
         proc = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True, timeout=10)
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
+    def test_cpu_mfem_configure_passes_explicit_petsc_layout(self):
+        builder = REPO / "tests/integration/mesh_p1/ci/build_deps_cpu.sh"
+        command = re.search(r"(?m)^build mfem .*?(?:\n[ \t]+.*)*$", builder.read_text())
+        self.assertIsNotNone(command, "Missing MFEM configure invocation")
+        for arch in (None, "", "arch-ci-cpu"):
+            with self.subTest(arch=arch):
+                with tempfile.TemporaryDirectory(prefix="ci-mfem-layout-") as directory:
+                    prefix = str(Path(directory) / "installed prefix")
+                    output = Path(directory) / "args"
+                    env = dict(os.environ, prefix=prefix, work=directory,
+                               MFEM_VERSION="4.10", CAPTURE=str(output))
+                    env.pop("PETSC_ARCH", None)
+                    if arch is not None:
+                        env["PETSC_ARCH"] = arch
+                    # Capture the real builder's shell-expanded CMake boundary,
+                    # without downloading or compiling dependencies in this fixture.
+                    script = 'build() { printf "%s\\0" "$@" > "$CAPTURE"; }\n' + command[0]
+                    proc = subprocess.run(
+                        ["bash", "--noprofile", "--norc", "-e", "-u", "-c", script],
+                        cwd=directory, env=env, capture_output=True, text=True, timeout=10,
+                    )
+                    self.assertEqual(proc.returncode, 0, proc.stderr)
+                    args = output.read_bytes().decode().split("\0")[:-1]
+                    self.assertIn(f"-DPETSC_DIR={prefix}", args)
+                    self.assertIn(f"-DPETSC_ARCH:STRING={arch or ''}", args)
+
     def test_main_comparison_uses_pr_base_or_previous_push_commit(self):
         steps = self.jobs["petsc-fvm-gate"]["steps"]
         selectors = [step for step in steps if {"PR_BASE_SHA", "PUSH_BEFORE_SHA"}
@@ -86,13 +112,14 @@ class WorkflowAcceptance(unittest.TestCase):
             ("", "b" * 40, "b" * 40),
             ("", "", None),
             ("", "0" * 40, None),
+            ("0" * 40, "b" * 40, None),
         )
         for pr_base, push_before, expected in cases:
             with self.subTest(pr_base=pr_base, push_before=push_before):
                 with tempfile.TemporaryDirectory(prefix="ci-comparison-base-") as directory:
                     output = Path(directory) / "env"
                     env = dict(os.environ, PR_BASE_SHA=pr_base, PUSH_BEFORE_SHA=push_before,
-                               GITHUB_ENV=str(output), GITHUB_SHA="c" * 40)
+                               GITHUB_ENV=str(output))
                     proc = subprocess.run(
                         ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step["run"]],
                         cwd=directory, env=env, capture_output=True, text=True, timeout=10,

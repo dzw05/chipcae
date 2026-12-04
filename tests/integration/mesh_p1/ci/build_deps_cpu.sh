@@ -210,7 +210,7 @@ tar -xzf "$work/petsc-$PETSC_VERSION.tar.gz" -C "$petsc_source" --strip-componen
 )
 fetch "mfem-$MFEM_VERSION" "$MFEM_URL"
 build mfem "$work/src/mfem-$MFEM_VERSION" -DMFEM_USE_MPI=ON -DMFEM_USE_METIS=ON \
-  -DMFEM_USE_PETSC=ON -DPETSC_DIR="$prefix" \
+  -DMFEM_USE_PETSC=ON -DPETSC_DIR="$prefix" -DPETSC_ARCH:STRING="${PETSC_ARCH:-}" \
   -DHYPRE_DIR="$prefix" -DMETIS_DIR="$prefix" -DMFEM_ENABLE_TESTING=OFF \
   -DMFEM_ENABLE_EXAMPLES=OFF -DMFEM_ENABLE_MINIAPPS=OFF -DMFEM_USE_CUDA=OFF
 # Validate the install before publishing metadata or success. The legacy verifier
