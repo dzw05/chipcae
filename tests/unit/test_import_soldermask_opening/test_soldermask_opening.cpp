@@ -124,6 +124,7 @@ void successful(const fs::path& dir) {
     const auto exit = bytes(dir / "exit.txt");
     require(exit == "0", "CLI exit=" + exit + ": " + bytes(dir / "stderr.txt"));
 }
+// Only applies to circles of equal radius.
 double lens(double radius, double distance) {
     if (distance >= 2 * radius)
         return 0;
@@ -159,6 +160,13 @@ double reference_area(const J& test) {
     for (std::size_t i = 0; i < circles.size(); ++i)
         for (std::size_t k = i + 1; k < circles.size(); ++k) {
             const double radius = circles.at(i).at(2).as<double>() * 1e-3;
+            // Source radii are in mm; compare on the 1e-7 m grid.
+            const auto radius_dbu = std::llround(circles.at(i).at(2).as<double>() * 1e4);
+            const auto other_radius_dbu = std::llround(circles.at(k).at(2).as<double>() * 1e4);
+            require(radius_dbu == other_radius_dbu,
+                    test.at("name").as<std::string>() +
+                        ": equal-radius lens requires equal radii (1e-7 m dbu): " +
+                        std::to_string(radius_dbu) + " vs " + std::to_string(other_radius_dbu));
             const double dx = circles.at(i).at(0).as<double>() - circles.at(k).at(0).as<double>();
             const double dy = circles.at(i).at(1).as<double>() - circles.at(k).at(1).as<double>();
             area -= lens(radius, std::hypot(dx, dy) * 1e-3);
