@@ -566,11 +566,18 @@ struct Parser {
         }
         bool same(const Bounds& b) const { return lower == b.lower && upper == b.upper; }
     };
+    using IntegerPoint = std::array<std::int64_t, 2>;
+    using Ring = std::vector<IntegerPoint>;
+    using Endpoints = std::pair<IntegerPoint, IntegerPoint>;
     enum class BoundsKind { profile, features };
     struct BoundsScope {
         std::size_t depth, slot;
         BoundsKind kind;
         Bounds bounds;
+        std::vector<Ring> rings{};
+        std::vector<Endpoints> lines{};
+        std::size_t polygon_depth = 0, polygon_index = 0, line_depth = 0;
+        bool geometry_valid = true;
     };
     std::vector<BoundsScope> bounds_scopes;
     std::vector<std::size_t> active_bounds;
@@ -646,25 +653,32 @@ struct Parser {
         v = std::strtod(s, &end);
         return end != s && *end == '\0' && errno != ERANGE && std::isfinite(v);
     }
-    void bounds_point(Bounds& b, const XML_Char** a, const char* x, const char* y) const {
+    bool bounds_point(Bounds& b,
+                      const XML_Char** a,
+                      const char* x,
+                      const char* y,
+                      IntegerPoint* converted = nullptr) const {
         std::array<std::int64_t, 2> p{};
         const std::array<const char*, 2> keys{x, y};
         for (std::size_t axis = 0; axis < 2; ++axis) {
             double v = 0;
             if (!finite_number(attr(a, keys[axis]), v)) {
                 b.valid = false;
-                return;
+                return false;
             }
             v *= scale();
             // Keep llround within its domain, including double's rounded INT64_MAX.
             if (!std::isfinite(v) || v <= static_cast<double>(INT64_MIN) ||
                 v >= static_cast<double>(INT64_MAX)) {
                 b.valid = false;
-                return;
+                return false;
             }
             p[axis] = std::llround(v);
         }
         b.add(p);
+        if (converted)
+            *converted = p;
+        return true;
     }
     void metadata_start(const std::string& name, const XML_Char** a, const std::string& parent) {
         if (text_property_slot != no_slot) {
@@ -691,8 +705,44 @@ struct Parser {
                 // Curves and unknown coordinate expressions cannot prove the full box.
                 b.valid = false;
         };
-        for (const auto index : active_bounds)
-            collect_bounds(bounds_scopes[index].bounds);
+        for (const auto index : active_bounds) {
+            auto& scope = bounds_scopes[index];
+            collect_bounds(scope.bounds);
+            if (scope.line_depth && name != "LineDesc" && name != "LineDescRef")
+                scope.geometry_valid = false;
+            if (name == "Polygon") {
+                if (scope.polygon_depth)
+                    scope.geometry_valid = false;
+                scope.polygon_depth = path.size();
+                scope.polygon_index = scope.rings.size();
+                scope.rings.emplace_back();
+            } else if (name == "PolyBegin" || name == "PolyStepSegment") {
+                if (!scope.polygon_depth || path.size() != scope.polygon_depth + 1 ||
+                    (name == "PolyBegin" ? !scope.rings[scope.polygon_index].empty()
+                                         : scope.rings[scope.polygon_index].empty())) {
+                    scope.geometry_valid = false;
+                } else {
+                    IntegerPoint point;
+                    Bounds converted;
+                    if (bounds_point(converted, a, "x", "y", &point))
+                        scope.rings[scope.polygon_index].push_back(point);
+                    else
+                        scope.geometry_valid = false;
+                }
+            } else if (name == "Line") {
+                IntegerPoint start, end;
+                Bounds converted;
+                if (scope.polygon_depth ||
+                    !bounds_point(converted, a, "startX", "startY", &start) ||
+                    !bounds_point(converted, a, "endX", "endY", &end))
+                    scope.geometry_valid = false;
+                else
+                    scope.lines.emplace_back(start, end);
+                scope.line_depth = path.size();
+            } else if (name == "Location" || name == "Point" ||
+                       (scope.polygon_depth && name != "LineDesc" && name != "LineDescRef"))
+                scope.geometry_valid = false;
+        }
         for (const auto index : active_outline_refs)
             collect_bounds(outline_ref_scopes[index].bounds);
         if (!electrical.empty()) {
@@ -895,6 +945,13 @@ struct Parser {
                 model.report.unsupported[d.slot].context = kEmptyDict;
             empty_dictionaries.pop_back();
         }
+        for (const auto index : active_bounds) {
+            auto& scope = bounds_scopes[index];
+            if (path.size() == scope.polygon_depth)
+                scope.polygon_depth = 0;
+            if (path.size() == scope.line_depth)
+                scope.line_depth = 0;
+        }
         if (!active_bounds.empty() && path.size() == bounds_scopes[active_bounds.back()].depth)
             active_bounds.pop_back();
         if (!active_outline_refs.empty() &&
@@ -911,6 +968,110 @@ struct Parser {
         if (path.back() == "Pin")
             pin.clear();
     }
+    // Differences span 65 signed bits; products can require all 128 unsigned bits.
+    // Compare sign and magnitude separately, never subtracting signed products.
+    static bool
+    between_collinear(const IntegerPoint& a, const IntegerPoint& b, const IntegerPoint& c) {
+        const auto difference = [](std::int64_t x, std::int64_t y) {
+            return static_cast<__int128_t>(x) - static_cast<__int128_t>(y);
+        };
+        const auto product = [](__int128_t x, __int128_t y) {
+            const auto magnitude = [](__int128_t v) {
+                return static_cast<__uint128_t>(v < 0 ? -v : v);
+            };
+            const auto m = magnitude(x) * magnitude(y);
+            return std::pair{m != 0 && ((x < 0) != (y < 0)), m};
+        };
+        if (product(difference(b[0], a[0]), difference(c[1], a[1])) !=
+            product(difference(b[1], a[1]), difference(c[0], a[0])))
+            return false;
+        for (std::size_t axis = 0; axis < 2; ++axis)
+            if (std::min(a[axis], c[axis]) < b[axis] && b[axis] < std::max(a[axis], c[axis]))
+                return true;
+        return false;
+    }
+    static Ring normalize_ring(const Ring& source) {
+        Ring ring;
+        for (const auto& point : source)
+            if (ring.empty() || ring.back() != point)
+                ring.push_back(point);
+        while (ring.size() > 1 && ring.front() == ring.back())
+            ring.pop_back();
+        const auto n = ring.size();
+        if (n < 3)
+            return {};
+        std::vector<std::size_t> previous(n), next(n), queue;
+        std::vector<bool> removed(n, false);
+        for (std::size_t i = 0; i < n; ++i) {
+            previous[i] = (i + n - 1) % n;
+            next[i] = (i + 1) % n;
+            queue.push_back(i);
+        }
+        auto remaining = n;
+        for (std::size_t head = 0; head < queue.size() && remaining >= 3; ++head) {
+            const auto i = queue[head];
+            if (removed[i])
+                continue;
+            const auto p = previous[i], q = next[i];
+            if (between_collinear(ring[p], ring[i], ring[q])) {
+                removed[i] = true;
+                --remaining;
+                next[p] = q;
+                previous[q] = p;
+                queue.push_back(p);
+                queue.push_back(q);
+            }
+        }
+        if (remaining < 3)
+            return {};
+        Ring result;
+        std::set<IntegerPoint> unique;
+        for (std::size_t i = 0; i < n; ++i)
+            if (!removed[i]) {
+                if (!unique.insert(ring[i]).second)
+                    return {};
+                result.push_back(ring[i]);
+            }
+        std::rotate(result.begin(), std::min_element(result.begin(), result.end()), result.end());
+        Ring reverse{result.front()};
+        reverse.insert(reverse.end(), result.rbegin(), result.rend() - 1);
+        return std::min(result, reverse);
+    }
+    static Ring line_ring(const std::vector<Endpoints>& lines) {
+        std::map<IntegerPoint, std::vector<IntegerPoint>> adjacency;
+        std::set<Endpoints> edges;
+        for (const auto& [a, b] : lines) {
+            if (a == b || !edges.emplace(std::min(a, b), std::max(a, b)).second)
+                return {};
+            adjacency[a].push_back(b);
+            adjacency[b].push_back(a);
+        }
+        if (adjacency.empty() || adjacency.size() != lines.size())
+            return {};
+        for (const auto& [point, neighbors] : adjacency)
+            if (neighbors.size() != 2)
+                return {};
+        const auto start = adjacency.begin()->first;
+        auto current = start, previous = start;
+        Ring ring;
+        do {
+            if (ring.size() >= lines.size())
+                return {};
+            ring.push_back(current);
+            const auto& neighbors = adjacency.at(current);
+            const auto next = neighbors[0] == previous ? neighbors[1] : neighbors[0];
+            previous = current;
+            current = next;
+        } while (current != start);
+        return ring.size() == lines.size() ? normalize_ring(ring) : Ring{};
+    }
+    static bool equivalent_ring(const BoundsScope& scope, const Ring& modeled, bool profile) {
+        if (!scope.geometry_valid || modeled.empty())
+            return false;
+        if (scope.rings.size() == 1 && scope.lines.empty())
+            return normalize_ring(scope.rings.front()) == modeled;
+        return !profile && scope.rings.empty() && line_ring(scope.lines) == modeled;
+    }
     void resolve_metadata() {
         auto& reports = model.report.unsupported;
         const auto mark = [&](std::size_t slot, const char* context) {
@@ -919,13 +1080,15 @@ struct Parser {
         Bounds profile;
         for (const auto& p : model.outline.points)
             profile.add(p);
+        const auto modeled = normalize_ring(model.outline.points);
         bool profile_read = false;
         for (const auto& b : bounds_scopes)
-            if (b.kind == BoundsKind::profile && b.bounds.area() && b.bounds.same(profile))
+            if (b.kind == BoundsKind::profile && b.bounds.area() && b.bounds.same(profile) &&
+                equivalent_ring(b, modeled, true))
                 profile_read = true;
         for (const auto& b : bounds_scopes)
             if (b.kind == BoundsKind::features && profile_read && profile.area() &&
-                b.bounds.area() && b.bounds.same(profile))
+                b.bounds.area() && b.bounds.same(profile) && equivalent_ring(b, modeled, false))
                 mark(b.slot, kOutlineDoc);
 
         std::map<std::string, std::size_t> component_counts, component_packages;
