@@ -22,6 +22,13 @@
 #include <utility>
 #include <vector>
 
+// Implementation-only seam: exercise the reporter with malformed arrays that
+// build_tensor_grid does not normally produce, without adding a public API.
+namespace chipcae::mesh::detail {
+Expected<ThicknessLevelReport>
+thickness_level_report(const StackModel&, const HexMeshArrays&, int, Index);
+}
+
 namespace {
 using namespace chipcae::mesh;
 using chipcae::Index;
@@ -52,6 +59,26 @@ void near(Real actual, Real expected, Real absolute, Real relative, const char* 
 }
 void volume(Real actual, Real expected) {
     near(actual, expected, 0, k1::threshold("cut_volume_relative"), "analytic volume conservation");
+}
+std::pair<StackModel, HexMeshArrays> report_fixture() {
+    StackModel stack;
+    Layer layer;
+    layer.thickness = 1;
+    layer.n_elem_min = 1;
+    layer.material = "organic";
+    stack.layers.push_back(layer);
+    HexMeshArrays mesh;
+    mesh.axes = {{{0, 1}, {0, 1}, {0, 1}}};
+    mesh.vertices = {0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1};
+    mesh.hex = {0, 1, 2, 3, 4, 5, 6, 7};
+    mesh.node_layer.assign(8, 0);
+    return {std::move(stack), std::move(mesh)};
+}
+template <class Mutate>
+void malformed_report(Mutate mutate, const std::string& reason) {
+    auto [stack, mesh] = report_fixture();
+    mutate(mesh);
+    error(detail::thickness_level_report(stack, mesh, 0, 1), "grid", reason);
 }
 GridOptions options() {
     GridOptions o;
@@ -586,6 +613,33 @@ void polyset_sequence() {
     expect(visits == std::vector<int>{0, 2, 1}, "polyset overload visitor order");
     expect(result.plan.kz == b.kz, "polyset overload planned divisions");
 }
+void all_void_sequence(bool with_polyset, Local levels) {
+    auto b = board(false);
+    for (auto& layer : b.stack.layers) {
+        layer.material.clear();
+        layer.regions.clear();
+    }
+    auto o = options();
+    o.levels = levels;
+    std::vector<int> visits;
+    const ThicknessLevelVisitor visitor = [&](const ThicknessLevelReport& r,
+                                              HexMeshArrays& mesh) -> Expected<bool> {
+        visits.push_back(r.level);
+        expect(mesh.hex.empty(), "all-void mesh retains no cells");
+        expect(r.cells == 0 && r.dense_cells > 0 && r.void_cells == r.dense_cells,
+               "all dense cells are void");
+        expect(r.kz == b.kz[static_cast<std::size_t>(r.level)], "all-void planned divisions");
+        volume(r.background_volume, 0);
+        return true;
+    };
+    const auto report =
+        value(with_polyset ? for_each_thickness_level(b.stack, o, b.minimum, Polyset{}, visitor)
+                           : for_each_thickness_level(b.stack, o, b.minimum, visitor),
+              "all-void sequence succeeds");
+    expect(visits == std::vector<int>{0, 2, 1}, "all-void sequence visits every level in order");
+    expect(report.total_cells == 0, "all-void sequence total cells");
+    near(report.cost_ratio, 0, 1e-10, 0, "all-void cost ratio is finite and zero");
+}
 
 #ifdef CHIPCAE_TEST_JSONCONS
 void cut_cell_lid() {
@@ -689,6 +743,29 @@ int main(int argc, char** argv) {
 #endif
     } else {
         expect(argc == 1, "expected no arguments or cut");
+        run("report_arrays/valid", [] {
+            const auto [stack, mesh] = report_fixture();
+            const auto report =
+                value(detail::thickness_level_report(stack, mesh, 0, 1), "unit cube report");
+            expect(report.cells == 1 && report.dense_cells == 1 && report.void_cells == 0,
+                   "unit cube cell counts");
+            expect(report.kz == std::vector<Local>{1}, "unit cube layer division");
+            volume(report.background_volume, 1);
+        });
+        run("report_arrays/incomplete_hex", [] {
+            malformed_report([](auto& mesh) { mesh.hex.pop_back(); },
+                             "invalid hex connectivity length");
+        });
+        run("report_arrays/negative_node", [] {
+            malformed_report([](auto& mesh) { mesh.hex.back() = -1; }, "vertex index out of range");
+        });
+        run("report_arrays/node_at_end", [] {
+            malformed_report([](auto& mesh) { mesh.hex.back() = 8; }, "vertex index out of range");
+        });
+        run("report_arrays/incomplete_vertex", [] {
+            malformed_report([](auto& mesh) { mesh.vertices.pop_back(); },
+                             "vertex index out of range");
+        });
         for (const bool a : {true, false}) {
             const auto b = board(a);
             const auto suffix = a ? "/A" : "/B";
@@ -712,6 +789,11 @@ int main(int argc, char** argv) {
         run("coarse_eq_cap_forwarded", cap_forwarded);
         run("polyset_forwarded", polyset_forwarded);
         run("polyset_sequence", polyset_sequence);
+        for (const bool with_polyset : {false, true})
+            for (const Local levels : {0, 1})
+                run("all_void/" + std::string(with_polyset ? "polyset/" : "plain/") +
+                        (levels == 0 ? "automatic" : "explicit"),
+                    [&] { all_void_sequence(with_polyset, levels); });
         run("grading_exact_comparison", [] {
             auto b = board(false);
             b.stack.layers[0].grading = std::nextafter(Real{1}, Real{2});

@@ -32,8 +32,14 @@ std::array<Real, 2> width_range(const std::vector<Real>& axis, std::size_t begin
     }
     return range;
 }
-Expected<ThicknessLevelReport>
-level_report(const StackModel& stack, const HexMeshArrays& mesh, int level, Index budget) {
+} // namespace
+namespace detail {
+Expected<ThicknessLevelReport> thickness_level_report(const StackModel& stack,
+                                                      const HexMeshArrays& mesh,
+                                                      int level,
+                                                      Index budget) {
+    if (mesh.hex.size() % 8 != 0)
+        return Error{"grid", "invalid hex connectivity length"};
     ThicknessLevelReport report;
     report.level = level;
     constexpr std::array<Real, 3> scales{0.5, 1, 2};
@@ -72,12 +78,16 @@ level_report(const StackModel& stack, const HexMeshArrays& mesh, int level, Inde
         report.h_z_max.push_back(range[1]);
         begin = end;
     }
+    const auto nodes = mesh.vertices.size() / 3;
     for (std::size_t e = 0; e < mesh.hex.size(); e += 8) {
         std::array<Real, 3> lo, hi;
         lo.fill(std::numeric_limits<Real>::infinity());
         hi.fill(-std::numeric_limits<Real>::infinity());
         for (std::size_t n = 0; n < 8; ++n) {
-            const auto node = static_cast<std::size_t>(mesh.hex[e + n]);
+            const auto index = mesh.hex[e + n];
+            if (index < 0 || static_cast<std::size_t>(index) >= nodes)
+                return Error{"grid", "vertex index out of range"};
+            const auto node = static_cast<std::size_t>(index);
             for (std::size_t axis = 0; axis < 3; ++axis) {
                 const auto coordinate = mesh.vertices[3 * node + axis];
                 lo[axis] = std::min(lo[axis], coordinate);
@@ -88,6 +98,8 @@ level_report(const StackModel& stack, const HexMeshArrays& mesh, int level, Inde
     }
     return report;
 }
+} // namespace detail
+namespace {
 template <class Build>
 Expected<ThicknessSequenceReport> sequence(const StackModel& production,
                                            const GridOptions& options,
@@ -110,7 +122,8 @@ Expected<ThicknessSequenceReport> sequence(const StackModel& production,
         auto mesh = build(stack, current_options);
         if (!mesh)
             return mesh.error();
-        auto report = level_report(stack, mesh.value(), level, current_options.cell_budget);
+        auto report =
+            detail::thickness_level_report(stack, mesh.value(), level, current_options.cell_budget);
         if (!report)
             return report.error();
         result.levels[level] = std::move(report.value());
@@ -120,7 +133,9 @@ Expected<ThicknessSequenceReport> sequence(const StackModel& production,
         if (!add_count(result.total_cells, result.levels[level].cells, result.total_cells))
             return count_capacity();
     }
-    result.cost_ratio = static_cast<Real>(result.total_cells) / result.levels[1].cells;
+    // All-void sequences retain no cells at any level and keep the default zero ratio.
+    if (result.levels[1].cells > 0)
+        result.cost_ratio = static_cast<Real>(result.total_cells) / result.levels[1].cells;
     return result;
 }
 } // namespace

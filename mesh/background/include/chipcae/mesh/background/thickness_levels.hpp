@@ -30,7 +30,7 @@ struct ThicknessSequenceReport {
     ThicknessLevelPlan plan;
     std::array<ThicknessLevelReport, 3> levels;
     Index total_cells = 0; // 三档 cells 之和
-    Real cost_ratio = 0;   // total_cells / levels[1].cells
+    Real cost_ratio = 0;   // total_cells / levels[1].cells; zero when production has no cells
 };
 Expected<ThicknessLevelPlan>
 plan_thickness_levels(const StackModel& production, const GridOptions&, Local kz_min);

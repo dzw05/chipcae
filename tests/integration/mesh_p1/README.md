@@ -111,6 +111,8 @@ and in-plane axes, exact production compatibility, counts/cost, and total/per-la
 volume conservation. It also checks automatic coarse-cap selection, both Polyset
 and plain overloads, error propagation, false visitors, grading flags, independent
 method/grid minima, checked count/budget arithmetic, and mutable visitor lifetime.
+All-void stacks exercise both overloads with automatic and explicit levels, checking
+zero retained cells, dense/void accounting, visitor order, and a finite zero cost ratio.
 `k1_thickness_levels_cut` (JSONCONS) loads the existing ring/lid fixture and checks
 analytic body volumes and exact cut-count ratios. Both use `mesh;tierA`, a
 120-second CTest timeout, and a 60-second performance target. Building
