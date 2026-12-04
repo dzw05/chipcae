@@ -228,6 +228,8 @@ struct ColumnBlocks {
         check(VecRestoreArrayRead(rhs, &input));
         if (!factors.solve(scratch.data()))
             throw std::runtime_error("colgmg_highar: column block solve failed");
+        // PCSHELL overwrites the correction; Chebyshev updates its own iterate.
+        check(VecSet(solution, 0));
         PetscScalar* output = nullptr;
         check(VecGetArray(solution, &output));
         for (std::size_t i = 0; i < gather.size(); ++i)

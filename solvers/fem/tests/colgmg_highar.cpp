@@ -822,6 +822,7 @@ void check_packed_smoother(Checks& checks) {
     disposable_input = ColgmgHighArInput{};
     Vector result;
     petsc(VecDuplicate(f.b, result.put()));
+    petsc(VecSet(result, 7));
     PetscLogDouble before = 0, after = 0;
     petsc(PetscGetFlops(&before));
     petsc(PCApply(block_pc, f.b, result));
@@ -858,11 +859,37 @@ void check_packed_smoother(Checks& checks) {
     checks.upper("packed_noncontiguous_column_solve", max_error, 1e-13);
     checks.upper("column_apply_flops", std::abs(after - before - expected_flops), 0.5);
     petsc(VecScale(f.b, -2));
+    petsc(VecSet(f.x, -11));
     petsc(PCApply(block_pc, f.b, f.x));
     petsc(VecAXPY(f.x, 2, result));
     PetscReal repeat = 0;
     petsc(VecNorm(f.x, NORM_INFINITY, &repeat));
     checks.upper("column_scratch_reuse", repeat, 1e-13);
+
+    // A PCApply destination is output; a Chebyshev initial guess belongs to KSP.
+    petsc(VecSet(f.x, 0));
+    petsc(VecSet(result, 7));
+    petsc(PCApply(block_pc, f.x, result));
+    petsc(VecNorm(result, NORM_INFINITY, &repeat));
+    checks.upper("column_zero_rhs_overwrites_output", repeat, 1e-13);
+
+    Vector guess, residual, correction;
+    petsc(VecDuplicate(f.b, guess.put()));
+    petsc(VecDuplicate(f.b, residual.put()));
+    petsc(VecDuplicate(f.b, correction.put()));
+    petsc(VecSet(guess, 0.125));
+    petsc(MatMult(f.matrix, guess, residual));
+    petsc(VecAYPX(residual, -1, f.b));
+    // Fix the spectrum so both solves apply the same degree-two polynomial.
+    petsc(KSPChebyshevSetEigenvalues(smooth, 2, 0.1));
+    petsc(KSPSetInitialGuessNonzero(smooth, PETSC_FALSE));
+    petsc(KSPSolve(smooth, residual, correction));
+    petsc(VecShift(correction, 0.125));
+    petsc(KSPSetInitialGuessNonzero(smooth, PETSC_TRUE));
+    petsc(KSPSolve(smooth, f.b, guess));
+    petsc(VecAXPY(guess, -1, correction));
+    petsc(VecNorm(guess, NORM_INFINITY, &repeat));
+    checks.upper("Chebyshev_preserves_initial_guess", repeat, 1e-13);
     petsc(MatEqual(f.matrix, original_matrix, &equal));
     checks.yes("operating_matrix_unchanged", equal);
     MatSolverType solver_type = nullptr;
