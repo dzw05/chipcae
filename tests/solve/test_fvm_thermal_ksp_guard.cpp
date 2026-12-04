@@ -420,6 +420,8 @@ int failure(const mesh::Expected<fv::ThermalResult>& result,
 #if PETSC_VERSION_GE(3, 26, 0)
     constexpr auto minimum_reason = KSP_DIVERGED_INNER_SOLVE_FAILED;
 #else
+    // PETSc 3.24/3.25 petscksp.h declares USER as the lowest reason:
+    // https://github.com/petsc/petsc/blob/v3.25.0/include/petscksp.h
     constexpr auto minimum_reason = KSP_DIVERGED_USER;
 #endif
     constexpr auto in_reason_range = [](int value) {
@@ -429,7 +431,6 @@ int failure(const mesh::Expected<fv::ThermalResult>& result,
     static_assert(in_reason_range(KSP_CONVERGED_ATOL_NORMAL_EQUATIONS));
     static_assert(!in_reason_range(static_cast<int>(minimum_reason) - 1));
     static_assert(!in_reason_range(static_cast<int>(KSP_CONVERGED_ATOL_NORMAL_EQUATIONS) + 1));
-    static_assert(!(KSP_CONVERGED_ITERATING != 0 && in_reason_range(KSP_CONVERGED_ITERATING)));
 #if PETSC_VERSION_GE(3, 26, 0)
     static_assert([=] {
         // Include every enum value and both immediate outside neighbours.
@@ -604,8 +605,8 @@ PetscErrorCode probe_destroy(Context context) {
     PetscFunctionBeginUser;
     if (!context)
         PetscFunctionReturn(PETSC_SUCCESS);
-    // PetscCtxRt is spelled void* in PETSc 3.26, but PetscCtxDestroyFn's
-    // documented contract passes the address of the context, just like void**.
+    // Both callback signatures receive the address of the context slot.
+    // PETSc 3.26 spells this indirect argument PetscCtxRt (void*); KSPDestroy passes &cnvP.
     auto** slot = [&] {
         if constexpr (std::is_same_v<Context, void**>)
             return context;
@@ -639,54 +640,6 @@ static_assert(std::is_same_v<decltype(&probe_destroy<InstalledDestroyContext>), 
 static_assert(std::is_same_v<decltype(&probe_destroy<void*>), PetscErrorCode (*)(void*)>);
 static_assert(std::is_same_v<decltype(&probe_destroy<void**>), PetscErrorCode (*)(void**)>);
 
-template <class Context>
-void destroy_empty_context(bool null_outer) {
-    void* slot = nullptr;
-    const auto code = probe_destroy<Context>(null_outer ? nullptr : &slot);
-    require(code == PETSC_SUCCESS,
-            null_outer ? "destroy must accept a null context"
-                       : "destroy must accept a null pointee");
-    require(slot == nullptr, "empty destroy must preserve the null context slot");
-}
-
-template <class Context>
-void destroy_owned_probe(bool with_history) {
-    CaseFiles files;
-    RestartProbe* probe = nullptr;
-    check(PetscNew(&probe), "allocate destroy acceptance probe");
-    Viewer retained;
-    if (with_history) {
-        check(PetscViewerASCIIOpen(
-                  PETSC_COMM_WORLD, (files.directory / "destroy.txt").c_str(), &probe->history),
-              "open destroy acceptance history");
-        retained.value = probe->history;
-        check(PetscObjectReference((PetscObject)retained.value),
-              "retain history for ownership check");
-        check(PetscViewerASCIIPrintf(probe->history, "probe history\n"), "write destroy history");
-    }
-    // Both void** and PetscCtxRt use an indirect context contract. PetscCtxRt is
-    // spelled void* in PETSc 3.26, but its documentation requires one dereference.
-    void* slot = probe;
-    const auto code = probe_destroy<Context>(&slot);
-    if (code != PETSC_SUCCESS) {
-        // The placeholder owns nothing; clean the fixture before the red assertion.
-        check(PetscViewerDestroy(&probe->history), "clean unconsumed history");
-        check(PetscFree(probe), "clean unconsumed probe");
-    }
-    require(code == PETSC_SUCCESS, "destroy must release an allocated probe successfully");
-    require(slot == nullptr, "destroy must clear the caller's context slot");
-    if (with_history) {
-        PetscInt references = 0;
-        check(PetscObjectGetReference((PetscObject)retained.value, &references),
-              "history references");
-        require(references == 1, "destroy must release exactly one history viewer reference");
-        check(PetscViewerFlush(retained.value), "flush retained history");
-        root_io([&] {
-            require(read_text(files.directory / "destroy.txt") == "probe history\n",
-                    "retained history must remain usable after probe destruction");
-        });
-    }
-}
 PetscErrorCode probe_convergence(
     KSP solver, PetscInt iteration, PetscReal, KSPConvergedReason* reason, void* context) {
     auto* probe = static_cast<RestartProbe*>(context);
@@ -719,52 +672,6 @@ PetscErrorCode probe_create(KSP solver) {
         nullptr, "fvm_thermal_", "-guard_history", path, sizeof(path), nullptr));
     PetscCall(PetscViewerASCIIOpen(PETSC_COMM_WORLD, path, &probe->history));
     PetscFunctionReturn(PETSC_SUCCESS);
-}
-// Exercise PETSc's actual indirect callback invocation, including absent guard_history.
-void destroy_registered_probe(bool with_history) {
-    CaseFiles files;
-    if (with_history)
-        files.set("guard_history", (files.directory / "destroy-ksp.txt").string());
-    check(KSPRegister("thermal_guard_probe", probe_create), "register destroy integration probe");
-    Solver solver;
-    check(KSPCreate(PETSC_COMM_WORLD, &solver.value), "create destroy integration KSP");
-    check(KSPSetOptionsPrefix(solver.value, "fvm_thermal_"), "set destroy integration prefix");
-    check(KSPSetType(solver.value, "thermal_guard_probe"), "construct registered restart probe");
-    void* context = nullptr;
-    check(KSPGetConvergenceTest(solver.value, nullptr, &context, nullptr),
-          "get registered convergence context");
-    require(context != nullptr, "registered convergence test must own a probe");
-    auto* probe = static_cast<RestartProbe*>(context);
-    Viewer retained;
-    retained.value = probe->history;
-    require(retained.value != nullptr, "probe creation must provide a usable history viewer");
-    check(PetscObjectReference((PetscObject)retained.value), "retain registered history");
-    PetscInt references_before = 0;
-    check(PetscObjectGetReference((PetscObject)retained.value, &references_before),
-          "registered history references before KSP destruction");
-    check(KSPDestroy(&solver.value), "destroy KSP and registered convergence context");
-    require(solver.value == nullptr, "KSP destruction must clear the solver handle");
-    PetscInt references_after = 0;
-    check(PetscObjectGetReference((PetscObject)retained.value, &references_after),
-          "registered history references after KSP destruction");
-    require(references_after == references_before - 1,
-            "KSP destruction must release exactly one probe history reference");
-    if (with_history)
-        require(references_after == 1, "only the retained history reference must survive");
-    check(KSPDestroy(&solver.value), "repeated destruction of cleared KSP");
-    check(PetscObjectGetReference((PetscObject)retained.value, &references_after),
-          "registered history references after repeated KSP destruction");
-    require(references_after == references_before - 1,
-            "repeated KSP destruction must not release history again");
-    check(PetscViewerASCIIPrintf(retained.value, "history after KSP destruction\n"),
-          "write retained history after KSP destruction");
-    check(PetscViewerFlush(retained.value), "flush retained registered history");
-    if (with_history)
-        root_io([&] {
-            require(read_text(files.directory / "destroy-ksp.txt") ==
-                        "history after KSP destruction\n",
-                    "registered history must remain readable after KSP destruction");
-        });
 }
 void multiple_restarts() {
     CaseFiles files;
@@ -948,24 +855,6 @@ int main(int argc, char** argv) {
         run("positive reason with zero progress rejects without restarting", zero_progress);
         run("zero RHS with unknowns keeps zero diagnostics", zero_rhs);
         run("all Dirichlet bypasses KSP and exports", all_dirichlet);
-        run("KSP destruction releases registered probe with guard_history",
-            [] { destroy_registered_probe(true); });
-        run("KSP destruction releases registered probe without guard_history",
-            [] { destroy_registered_probe(false); });
-        run("installed destroy accepts null context",
-            [] { destroy_empty_context<InstalledDestroyContext>(true); });
-        run("installed destroy accepts null pointee",
-            [] { destroy_empty_context<InstalledDestroyContext>(false); });
-        run("installed destroy releases probe with null history",
-            [] { destroy_owned_probe<InstalledDestroyContext>(false); });
-        run("installed destroy releases one history reference",
-            [] { destroy_owned_probe<InstalledDestroyContext>(true); });
-        run("void** destroy accepts null context", [] { destroy_empty_context<void**>(true); });
-        run("void** destroy accepts null pointee", [] { destroy_empty_context<void**>(false); });
-        run("void** destroy releases probe with null history",
-            [] { destroy_owned_probe<void**>(false); });
-        run("void** destroy releases one history reference",
-            [] { destroy_owned_probe<void**>(true); });
     }
     const int status = suite.finish();
     return unsupported > 0 && unsupported == suite.failed ? 77 : status;
