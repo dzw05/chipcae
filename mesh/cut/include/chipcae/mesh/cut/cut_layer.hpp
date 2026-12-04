@@ -45,6 +45,7 @@ struct CutLayerArrays {
 
     // Partially shared Cartesian faces (I5 v0.3.3), ordered by (cut GID, side).
     // [0] is cut; [1] is a retained, nonvoid, uncut neighbor. Host only.
+    // These records are omitted from CutLayerView and to_device.
     std::array<std::vector<Index>, 2> psf_elem_gid;
     std::vector<Local> psf_side; // 0..5 = xmin..zmax as seen from [0].
     std::vector<Real> psf_area;

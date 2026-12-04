@@ -361,6 +361,8 @@ std::array<Opening, 6> openings(const Sample& s, const State& t, std::size_t e) 
 using ExpectedFaces = std::map<Triple, Moments>;
 // Derive expected triples from INPUT layer adjacency and the uncut background
 // lattice, without consulting cut membership, sq arrays, or exported records.
+// This polygon oracle covers z faces; multi_interval_faces checks all six sides
+// against analytic plane intersections, including x/y partial openings.
 ExpectedFaces expected_faces(const Sample& s, const std::vector<Triangle>& triangles) {
     const auto bs = boxes(s.original);
     std::map<Ijk, std::size_t> lattice;
@@ -601,6 +603,71 @@ void empty_control(const Sample& s) {
     check(r.area.empty(), "negative control exports no psf records");
     pairing(s, state(s), r);
 }
+void multi_interval_faces(bool coarse_axes) {
+    HexMeshArrays mesh;
+    mesh.attr_table.entries = {{"center", "", 1, 1}, {"neighbors", "", 1, 2}};
+    mesh.attr_table.bodies = {{"center", 1}, {"neighbors", 2}};
+    std::map<Vector, Local> vertices;
+    const auto add_cell = [&](Vector lo, Vector hi, Local attribute, Index gid) {
+        constexpr int corner[8][3] = {
+            {0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}, {0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1}};
+        for (const auto& c : corner) {
+            Vector p{};
+            for (int d = 0; d < 3; ++d)
+                p[d] = c[d] ? hi[d] : lo[d];
+            const auto [it, inserted] = vertices.emplace(p, static_cast<Local>(vertices.size()));
+            if (inserted) {
+                mesh.vertices.insert(mesh.vertices.end(), p.begin(), p.end());
+                mesh.node_gid.push_back(it->second);
+                mesh.node_layer.push_back(0);
+                mesh.node_column.push_back(0);
+            }
+            mesh.hex.push_back(it->second);
+        }
+        mesh.attribute.push_back(attribute);
+        mesh.elem_gid.push_back(gid);
+        mesh.partitioning.push_back(0);
+    };
+    add_cell({0, 0, 0}, {2, 2, 2}, 1, 100);
+    for (Local side = 0; side < 6; ++side) {
+        Vector lo{0, 0, 0}, hi{2, 2, 2};
+        const auto axis = side / 2;
+        lo[axis] = side % 2 ? 2 : -2;
+        hi[axis] = side % 2 ? 4 : 0;
+        add_cell(lo, hi, 2, 200 + side);
+    }
+    // These cells touch only edges/corners, or are separated by a gap.
+    add_cell({2, 2, 0}, {4, 4, 2}, 2, 300);
+    add_cell({2, 2, 2}, {4, 4, 4}, 2, 301);
+    add_cell({6, 0, 0}, {8, 2, 2}, 2, 302);
+    for (auto& axis : mesh.axes)
+        // Coarse metadata makes distinct lower corners collide under lower_bound.
+        // Fine metadata splits each real cell into multiple axis intervals.
+        axis = coarse_axes ? std::vector<Real>{-2, 4, 8}
+                           : std::vector<Real>{-2, -1, 0, 1, 2, 3, 4, 5, 6, 7, 8};
+    CutGeometry geometry;
+    geometry.planes.push_back({1, {1, 1, 1}, 3});
+    const auto cut = value(build_cut_layer(mesh, geometry, {}));
+    check(cut.cut_elem_gid == std::vector<Index>{100}, "only center is cut");
+    const auto r = records(cut);
+    record_shape(r);
+    check(r.area.size() == 6, "multi-interval center has six partial shared faces");
+    for (Local side = 0; side < 6; ++side) {
+        check(r.gid[0][side] == 100 && r.gid[1][side] == 200 + side && r.side[side] == side,
+              "extent matching selects the opposite full face in every direction");
+        // x+y+z <= 3 in [0,2]^3: a minimum face is a square minus a
+        // unit right triangle; a maximum face is a unit right triangle.
+        const Real area = side % 2 ? .5 : 3.5;
+        check(std::abs(r.area[side] - area) <= 1e-12 * area,
+              "multi-interval shared area agrees with analytic geometry (1e-12)");
+        for (int d = 0; d < 3; ++d) {
+            const Real centroid =
+                d == side / 2 ? (side % 2 ? 2 : 0) : (side % 2 ? Real(1) / 3 : Real(19) / 21);
+            check(std::abs(r.centroid[side][d] - centroid) <= 2e-12,
+                  "multi-interval centroid agrees with analytic geometry (1e-12 h)");
+        }
+    }
+}
 #ifdef CHIPCAE_ENABLE_MFEM
 void local_cut_single_rank() {
     auto s = build(stack(fixture("l_shape")));
@@ -645,6 +712,8 @@ int main(int argc, char** argv) {
     return sp5::run([] {
         const auto start = std::chrono::steady_clock::now();
         Runner runner;
+        runner.test("multi_interval_faces", [] { multi_interval_faces(false); });
+        runner.test("colliding_lower_corner_indices", [] { multi_interval_faces(true); });
         for (const auto* name :
              {"l_shape", "v_shape", "r_shape", "l1_corner", "chamfer_lid_octagon"})
             positive(runner, name, fixture(name));
