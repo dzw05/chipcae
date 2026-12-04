@@ -97,6 +97,9 @@ jobs:
       - name: Python unit tests
         run: python3 -m unittest discover -s tools -t . -p 'test_*.py' -v
 
+      - name: PR PETSc gate acceptance tests
+        run: python3 -m unittest discover -s .github/scripts/testdata/ci_skip_compare -p 'test_*.py' -v
+
       - name: Paths
         id: paths
         run: |

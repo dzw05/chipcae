@@ -1,0 +1,121 @@
+"""Check the workflow boundary, executing its real job-result shell guard."""
+
+from __future__ import annotations
+
+import itertools
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import unittest
+
+import yaml
+
+from test_cli import FVM
+
+
+REPO = Path(__file__).resolve().parents[4]
+WORKFLOW = REPO / ".github/workflows/ci.yml"
+RESULT = re.compile(r"\$\{\{\s*needs\.([\w-]+)\.result\s*\}\}")
+
+
+class WorkflowAcceptance(unittest.TestCase):
+    def setUp(self):
+        self.jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+
+    def result_guard(self):
+        # Exercise the production shell, not a second implementation of its
+        # success/skipped policy. Artifact/compare steps are outside this guard.
+        guards = [
+            step for step in self.jobs["ci-ok"]["steps"]
+            if "run" in step
+            and any(RESULT.search(str(value)) for value in step.get("env", {}).values())
+        ]
+        self.assertEqual(len(guards), 1, "ci-ok needs one explicit job-result guard")
+        return guards[0]
+
+    def check_pair(self, build, gate):
+        step = self.result_guard()
+        results = {
+            "lint": "success", "build-test": build, "petsc-fvm-gate": gate,
+            "build-clang-werror": "success", "mesh": "success", "desktop": "success",
+        }
+        env = dict(os.environ)
+        for key, value in step.get("env", {}).items():
+            env[key] = RESULT.sub(lambda match: results[match[1]], str(value))
+            self.assertNotIn("${{", env[key], "Unsupported guard expression needs a fixture update")
+        script = RESULT.sub(lambda match: results[match[1]], step["run"])
+        self.assertNotIn("${{", script)
+        with tempfile.TemporaryDirectory(prefix="ci-ok-pair-") as directory:
+            env["GITHUB_OUTPUT"] = str(Path(directory) / "outputs")
+            env["GITHUB_STEP_SUMMARY"] = str(Path(directory) / "summary.md")
+            proc = subprocess.run(
+                ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", script],
+                cwd=directory, env=env, capture_output=True, text=True, timeout=10,
+            )
+        expected_pass = (build, gate) in (("success", "success"), ("skipped", "skipped"))
+        self.assertEqual(
+            proc.returncode == 0, expected_pass,
+            f"ci-ok guard: build-test={build}, petsc-fvm-gate={gate}; "
+            f"exit={proc.returncode}\n{proc.stdout}\n{proc.stderr}",
+        )
+
+    def test_gate_is_a_required_peer_of_existing_jobs(self):
+        self.assertTrue(
+            {"lint", "build-test", "petsc-fvm-gate", "build-clang-werror", "mesh", "desktop"}
+            .issubset(set(self.jobs["ci-ok"]["needs"]))
+        )
+
+    def test_dependency_wrapper_has_valid_bash_syntax(self):
+        script = REPO / ".github/scripts/build_pr_petsc_deps.sh"
+        self.assertTrue(script.is_file(), "Missing feature: PR PETSc dependency wrapper")
+        proc = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True, timeout=10)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_gate_has_identical_trigger_policy_and_hosted_cpu_budget(self):
+        self.assertTrue("petsc-fvm-gate" in self.jobs, "Missing PR PETSc job")
+        gate = self.jobs["petsc-fvm-gate"]
+        normalize = lambda text: " ".join(text.split())
+        self.assertEqual(normalize(gate["if"]), normalize(self.jobs["build-test"]["if"]))
+        self.assertIn(gate["needs"], ("lint", ["lint"]))
+        self.assertEqual(gate["runs-on"], "ubuntu-latest")
+        self.assertEqual(gate["timeout-minutes"], 90)
+        self.assertFalse(gate.get("continue-on-error", False))
+        for step in gate["steps"]:
+            self.assertFalse(step.get("continue-on-error", False))
+
+    def test_gate_ctest_selection_matches_exactly_seven_names(self):
+        self.assertTrue("petsc-fvm-gate" in self.jobs, "Missing seven-test CTest invocation")
+        commands = "\n".join(step.get("run", "") for step in self.jobs["petsc-fvm-gate"]["steps"])
+        # Inspect arguments at the workflow/CTest boundary; do not run the
+        # numerical product tests in this infrastructure-only acceptance suite.
+        matches = re.findall(r"-R\s+(['\"])(.*?)\1", commands, re.DOTALL)
+        self.assertEqual(len(matches), 1, "Expected one explicit acceptance selection")
+        pattern = matches[0][1]
+        self.assertTrue(pattern.startswith("^") and pattern.endswith("$"))
+        compiled = re.compile(pattern)
+        for name in FVM:
+            self.assertIsNotNone(compiled.search(name), name)
+            for near_miss in (name.upper(), "prefix_" + name, name + "0", name + "_extra"):
+                self.assertIsNone(compiled.search(near_miss), near_miss)
+        self.assertIn("--no-tests=error", commands)
+        self.assertIn("--output-junit", commands)
+        self.assertIn("junit-fvm-acceptance.xml", commands)
+        self.assertNotIn("--no-tests=ignore", commands)
+
+
+def add_pair_test(build, gate):
+    def test(self):
+        self.check_pair(build, gate)
+
+    test.__name__ = f"test_pair_{build}_{gate}"
+    setattr(WorkflowAcceptance, test.__name__, test)
+
+
+for _build, _gate in itertools.product(("success", "skipped", "failure", "cancelled"), repeat=2):
+    add_pair_test(_build, _gate)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
