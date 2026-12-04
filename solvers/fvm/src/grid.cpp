@@ -147,7 +147,10 @@ Expected<bool> validate_cut(const mesh::HexMeshArrays& m, const mesh::cut::CutLa
     if (!offsets(c.sub_off, n, c.sub_attribute.size()) ||
         c.sub_attribute.size() != c.sub_volfrac.size() || !offsets(c.vq_off, n, c.vq_w.size()) ||
         !offsets(c.sq_off, n, c.sq_w.size()) || c.sq_side.size() != c.sq_w.size() ||
-        c.cut_elem_gid.size() != n || c.exterior_area_vector.size() != n)
+        c.cut_elem_gid.size() != n || c.exterior_area_vector.size() != n ||
+        c.psf_elem_gid[0].size() != c.psf_area.size() ||
+        c.psf_elem_gid[1].size() != c.psf_area.size() || c.psf_side.size() != c.psf_area.size() ||
+        c.psf_centroid.size() != c.psf_area.size())
         return bad("inconsistent cut arrays/offsets");
     for (int d = 0; d < 3; ++d)
         if (c.vq_xi[d].size() != c.vq_w.size() || c.sq_xi[d].size() != c.sq_w.size())
@@ -336,6 +339,56 @@ Expected<FvGrid> build_grid(const mesh::HexMeshArrays& m, const mesh::cut::CutLa
         for (std::size_t i = 0; i < cut->cut_elem.size(); ++i)
             cut_record[cut->cut_elem[i]] = static_cast<std::int64_t>(i);
     }
+    struct PartialFace {
+        std::array<std::size_t, 2> elem{};
+        std::array<bool, 2> seen{};
+        bool paired = false;
+    };
+    std::vector<PartialFace> partial(cut ? cut->psf_area.size() : 0);
+    std::map<std::pair<std::int64_t, int>, std::size_t> partial_side;
+    auto psf_prefix = [&](std::size_t r) {
+        return "psf mismatch gid=" + std::to_string(cut->psf_elem_gid[0][r]) +
+               " side=" + std::to_string(cut->psf_side[r]) + " ";
+    };
+    if (!partial.empty()) {
+        std::map<std::int64_t, std::size_t> element;
+        for (std::size_t e = 0; e < bs.size(); ++e)
+            element.emplace(m.elem_gid[e], e);
+        for (std::size_t r = 0; r < partial.size(); ++r) {
+            const auto side = cut->psf_side[r];
+            const auto a = element.find(cut->psf_elem_gid[0][r]),
+                       b = element.find(cut->psf_elem_gid[1][r]);
+            if (side < 0 || side > 5 || a == element.end() || b == element.end() || a == b)
+                return bad(psf_prefix(r) + "invalid side or gids");
+            const auto ce = a->second, ue = b->second;
+            if (cut_record[ce] < 0 || cut_record[ue] >= 0 || is_void[ue])
+                return bad(psf_prefix(r) + "expected cut and nonvoid uncut parents");
+            auto neighbor = bs[ce].ijk;
+            const int axis = side / 2;
+            if (side % 2)
+                ++neighbor[axis];
+            else {
+                if (neighbor[axis] == 0)
+                    return bad(psf_prefix(r) + "nonadjacent parents");
+                --neighbor[axis];
+            }
+            if (neighbor != bs[ue].ijk)
+                return bad(psf_prefix(r) + "nonadjacent parents");
+            if (!(cut->psf_area[r] > 0) || !std::isfinite(cut->psf_area[r]))
+                return bad(psf_prefix(r) + "invalid area");
+            for (auto x : cut->psf_centroid[r])
+                if (!std::isfinite(x))
+                    return bad(psf_prefix(r) + "nonfinite centroid");
+            const auto& h = bs[ue].h;
+            const double full = h[(axis + 1) % 3] * h[(axis + 2) % 3];
+            if (full - cut->psf_area[r] <= 1e-12 * full)
+                return bad(psf_prefix(r) + "nonpositive or too small remainder");
+            if (!partial_side.emplace(std::pair{a->first, side}, r).second ||
+                !partial_side.emplace(std::pair{b->first, side ^ 1}, r).second)
+                return bad(psf_prefix(r) + "duplicate parent side");
+            partial[r].elem = {ce, ue};
+        }
+    }
     std::vector<std::size_t> order(bs.size());
     std::iota(order.begin(), order.end(), 0);
     std::sort(
@@ -394,7 +447,8 @@ Expected<FvGrid> build_grid(const mesh::HexMeshArrays& m, const mesh::cut::CutLa
                             : m.copper_phi[static_cast<std::size_t>(cl) * ncol +
                                            static_cast<std::size_t>(m.elem_gid[e]) / g.nz];
         g.cv_copper_fraction.push_back(std::min(1., phi / fraction));
-        for (auto f : faces) {
+        for (std::size_t face = 0; face < faces.size(); ++face) {
+            auto f = faces[face];
             f.lo = c;
             f.parent_elem = static_cast<std::int64_t>(e);
             if (f.axis < 0) {
@@ -402,11 +456,57 @@ Expected<FvGrid> build_grid(const mesh::HexMeshArrays& m, const mesh::cut::CutLa
                 continue;
             }
             const int d = f.axis, t1 = (d + 1) % 3, t2 = (d + 2) % 3;
+            auto psf = partial_side.find({m.elem_gid[e], f.side});
+            if (psf != partial_side.end()) {
+                const auto r = psf->second;
+                auto& state = partial[r];
+                const auto branch = e == state.elem[0] ? 0 : 1;
+                if (state.seen[branch])
+                    return bad(psf_prefix(r) + "duplicate opening");
+                state.seen[branch] = true;
+                const auto area = cut->psf_area[r];
+                const auto& centroid = cut->psf_centroid[r];
+                if (branch == 0) {
+                    const auto prefix = "opening mismatch gids=" + std::to_string(m.elem_gid[e]) +
+                                        "," + std::to_string(cut->psf_elem_gid[1][r]) + " ";
+                    if (std::abs(f.area - area) > 1e-12 * std::max(f.area, area))
+                        return bad(prefix + "area");
+                    for (int a = 0; a < 3; ++a)
+                        if (std::abs(f.centroid[a] - centroid[a]) >
+                            1e-12 * std::min(b.h[a], bs[state.elem[1]].h[a]))
+                            return bad(prefix + "centroid axis=" + std::to_string(a));
+                } else {
+                    // Preserve the full face's first moment in wider arithmetic;
+                    // small legal remainders amplify subtraction roundoff.
+                    auto remainder = f;
+                    remainder.area = f.area - area;
+                    remainder.axis = -1;
+                    remainder.side = 6;
+                    remainder.area_vector[d] = (f.side % 2 ? 1 : -1) * remainder.area;
+                    for (int a = 0; a < 3; ++a)
+                        remainder.centroid[a] =
+                            static_cast<double>((static_cast<long double>(f.area) * f.centroid[a] -
+                                                 static_cast<long double>(area) * centroid[a]) /
+                                                remainder.area);
+                    // Appended faces use the same embedded-face insertion path above.
+                    faces.push_back(remainder);
+                }
+                f.area = area;
+                f.centroid = centroid;
+                f.area_vector[d] = (f.side % 2 ? 1 : -1) * area;
+            }
             std::array<std::size_t, 4> key{
                 static_cast<std::size_t>(d), b.ijk[d] + f.side % 2, b.ijk[t1], b.ijk[t2]};
             auto found = pending.find(key);
             if (found != pending.end()) {
                 auto& old = g.faces[found->second];
+                if (psf != partial_side.end()) {
+                    const auto r = psf->second;
+                    const auto other_gid = cut->psf_elem_gid[e == partial[r].elem[0] ? 1 : 0][r];
+                    if (g.cv_elem_gid[old.lo] != other_gid || partial[r].paired)
+                        return bad(psf_prefix(r) + "unexpected paired parent");
+                    partial[r].paired = true;
+                }
                 const auto& other = bs[static_cast<std::size_t>(g.cv_elem[old.lo])];
                 const auto prefix =
                     "opening mismatch gids=" + std::to_string(g.cv_elem_gid[old.lo]) + "," +
@@ -432,6 +532,9 @@ Expected<FvGrid> build_grid(const mesh::HexMeshArrays& m, const mesh::cut::CutLa
             }
         }
     }
+    for (std::size_t r = 0; r < partial.size(); ++r)
+        if (!partial[r].seen[0] || !partial[r].seen[1] || !partial[r].paired)
+            return bad(psf_prefix(r) + "unconsumed or unpaired opening");
     csr(g);
     for (std::size_t c = 0; c < g.cv_volume.size(); ++c) {
         auto gate = detail::geometry_defect(g, c);
