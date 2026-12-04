@@ -310,6 +310,12 @@ class CliAcceptance(unittest.TestCase):
         self.coverage.unlink()
         self.compare(2)
 
+    def test_compare_requires_job_directories(self):
+        for option, path in (("--default-junit", self.default / "junit.xml"),
+                             ("--gate-junit", self.acceptance)):
+            with self.subTest(option=option):
+                self.compare(2, option, path)
+
     def test_extract_default_set_is_skips_and_sorted(self):
         out = self.root / "default-skips.json"
         self.cli("extract", "--junit", self.default, "--out", out)
