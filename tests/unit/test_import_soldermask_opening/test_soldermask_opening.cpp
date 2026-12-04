@@ -124,14 +124,21 @@ void successful(const fs::path& dir) {
     const auto exit = bytes(dir / "exit.txt");
     require(exit == "0", "CLI exit=" + exit + ": " + bytes(dir / "stderr.txt"));
 }
-// Only applies to circles of equal radius.
-double lens(double radius, double distance) {
-    if (distance >= 2 * radius)
+// Independent reference: MathWorld, "Circle-Circle Intersection":
+// https://mathworld.wolfram.com/Circle-CircleIntersection.html
+// All lengths are in meters. Two sectors minus the common triangles give the lens.
+// For R=r this reduces to 2*r*r*acos(d/(2*r)) - .5*d*sqrt(4*r*r-d*d).
+double lens(double r, double R, double d) {
+    if (d >= r + R)
         return 0;
-    if (distance <= 0)
-        return std::numbers::pi * radius * radius;
-    return 2 * radius * radius * std::acos(distance / (2 * radius)) -
-           .5 * distance * std::sqrt(4 * radius * radius - distance * distance);
+    if (d <= std::abs(R - r)) {
+        const auto smaller = std::min(r, R);
+        return std::numbers::pi * smaller * smaller;
+    }
+    const auto alpha = std::acos(std::clamp((d * d + r * r - R * R) / (2 * d * r), -1., 1.));
+    const auto beta = std::acos(std::clamp((d * d + R * R - r * r) / (2 * d * R), -1., 1.));
+    const auto radicand = (-d + r + R) * (d + r - R) * (d - r + R) * (d + r + R);
+    return r * r * alpha + R * R * beta - .5 * std::sqrt(std::max(0., radicand));
 }
 double reference_area(const J& test) {
     const auto& circles = test.at("circles");
@@ -160,26 +167,12 @@ double reference_area(const J& test) {
     for (std::size_t i = 0; i < circles.size(); ++i)
         for (std::size_t k = i + 1; k < circles.size(); ++k) {
             const double radius = circles.at(i).at(2).as<double>() * 1e-3;
-            // Source radii are in mm; compare on the 1e-7 m grid.
-            const auto radius_dbu = std::llround(circles.at(i).at(2).as<double>() * 1e4);
-            const auto other_radius_dbu = std::llround(circles.at(k).at(2).as<double>() * 1e4);
-            require(radius_dbu == other_radius_dbu,
-                    test.at("name").as<std::string>() +
-                        ": equal-radius lens requires equal radii (1e-7 m dbu): " +
-                        std::to_string(radius_dbu) + " vs " + std::to_string(other_radius_dbu));
+            const double other_radius = circles.at(k).at(2).as<double>() * 1e-3;
             const double dx = circles.at(i).at(0).as<double>() - circles.at(k).at(0).as<double>();
             const double dy = circles.at(i).at(1).as<double>() - circles.at(k).at(1).as<double>();
-            area -= lens(radius, std::hypot(dx, dy) * 1e-3);
+            area -= lens(radius, other_radius, std::hypot(dx, dy) * 1e-3);
         }
     return mode == "half" ? area / 2 : area;
-}
-// Independent reference contract: MathWorld, "Circle-Circle Intersection":
-// https://mathworld.wolfram.com/Circle-CircleIntersection.html
-// Two sectors minus the common triangles reduce, for R=r, to the old lens formula.
-// TEST-FIRST compilation stub for the planned general oracle. Keep the old
-// equal-radius behavior until the implementation pass supplies the R-dependent formula.
-double lens(double r, double /*R*/, double d) {
-    return lens(r, d);
 }
 void lens_equal_radius_reduction() {
     for (const double r : {10e-6, 100e-6, 1000e-6})

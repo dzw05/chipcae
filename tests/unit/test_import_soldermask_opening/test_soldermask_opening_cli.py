@@ -321,10 +321,12 @@ class SoldermaskOpeningCLI(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.exe = executable()
-        cls.temp = tempfile.TemporaryDirectory(prefix="soldermask-opening-cli-")
-        cls.addClassCleanup(cls.temp.cleanup)
-        cls.directory = Path(cls.temp.name)
-        generate(cls.directory, cls.exe)
+        value = os.environ.get("CHIPCAE_SOLDERMASK_OPENING_PRODUCTS")
+        if not value:
+            raise RuntimeError("CHIPCAE_SOLDERMASK_OPENING_PRODUCTS must name generated products")
+        cls.directory = Path(value)
+        if not cls.directory.is_dir() or not (cls.directory / "manifest.json").is_file():
+            raise RuntimeError("Generated products directory and manifest.json are required")
         cls.cases = {c["name"]: c for c in document(cls.directory, "manifest.json")}
 
     def success(self, name):
