@@ -1,6 +1,7 @@
 These acceptance tests cover both cards of I7-jobs-local/1.0. They use explicit
-`require` checks in Release builds. `test_paths` always runs; the other manager
-tests skip with code 77 only when the optional local target is absent.
+`require` checks in Release builds. `test_paths` always runs; `test_outcome_scan`
+fails when the optional local target is absent. The other manager tests skip
+with code 77 only when that target is absent.
 
 The launch card exercises the default POSIX launcher and blocking `wait` with
 real child processes. Existing state tests inject FakeSpawner explicitly. Launch
@@ -177,3 +178,81 @@ unchanged. `run_dir.hpp` and public interfaces need no changes. The brief's layo
 citation is §2, while the frozen ruling places the layout in §1; behavior follows
 the frozen ruling. The only validation adjustment is the explicitly permitted
 load-triggered T1 rerun; no memory bound or timeout was changed.
+
+`jobmgr_local_outcome_scan` calls the existing private `detail::process_exit`
+directly on fresh RUNNING Jobs. It checks the three completion reasons, unknown
+reason fallback, both orders of successful/failed exits, Progress-only, missing
+and empty logs, five-byte truncation, CRC-corrupted Progress, invalid magic after
+success, and valid Progress after success. Each case independently checks state,
+completion, failure category and exact message in memory and parsed `job.pb`,
+then compares deterministic serialization of the complete Jobs. It also checks
+failure rank/code, raw status, end timestamps, and unchanged log SHA-256 (or
+continued absence). Invalid magic verifies exception handling after a successful
+exit has been delivered. Direct/MPI abnormal exits cover code 9 and non-normal
+code 0. All three terminal states preserve a persisted sentinel Job and raw
+`job.pb` bytes for normal and abnormal exit notifications.
+
+The outcome performance fixtures contain exactly 50,000 or 200,000 deterministic
+Progress records followed by one successful KernelExit. Parent-owned temporary
+directories remove all generated files. Three fresh `posix_spawn` children per
+mode/size report the difference in `ru_maxrss` across one production call or the
+public `read_from` reference scan. Fixture generation, log hashing and protobuf
+parsing occur outside RSS sampling; the reference vector and reader stay alive
+through the second sample. Darwin RSS bytes are converted to KiB. Child output
+uses a pipe, with EINTR-aware reads and `waitpid` reaping. No dependency or
+configuration skip path exists in this test.
+
+With signed slopes `m1 = min(new200k) - min(new50k)` and
+`m2 = min(ref200k) - min(ref50k)`, the unchanged gates require `m2 >= 32768 KiB`,
+`m1 <= 16384 KiB`, and `m1 <= 0.25 * m2`. After warming the 200k log, three
+alternating reference/production timings use fresh readers/Jobs and include
+destruction and production persistence/fsync. The production median must be no
+greater than the reference median. JSON prints `m1_slope_kib`, `m2_slope_kib`,
+`t_ref_s`, `t_new_s` and every individual sample before gate assertions.
+The reader's cursor-boundary set still grows with the record count; these gates
+require substantially reduced memory rather than constant storage.
+
+Reproduce with at least 3 GB available memory. Set `dependency_prefix` to the
+established protobuf/Qt Core installation and `jsoncons_prefix` to jsoncons.
+Keep the shared-build shim first in PATH; use plain tool names and at most `-j2`:
+
+```bash
+build=build-outcome-scan-release
+cmake -S . -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCHIPCAE_BUILD_TESTS=ON -DCHIPCAE_ENABLE_JSONCONS=ON \
+  -DCMAKE_PREFIX_PATH="$dependency_prefix;$jsoncons_prefix"
+ninja -C "$build" -j2 chipcae-jobmgr jobmgr_local_mock_solver \
+  chipcae_autotest_tests_protocol_jobmgr_local_jobmgr_local_outcome_scan
+ctest --test-dir "$build" -N -R '^jobmgr_local_outcome_scan$'
+ctest --test-dir "$build" -j1 -V -R '^jobmgr_local_outcome_scan$'
+```
+
+The test keeps the existing 60-second timeout. If it times out, rerun the named
+test alone at `-j1`; a persistent timeout is BLOCKED. The brief's related
+regression selection is `ctest --test-dir "$build" -j1 -R
+'^jobmgr_|^evscan_|^event_log$'`, after building those executables explicitly.
+Retain the verbose red log and Release JSON for the test-first commit, followed
+by unchanged-assertion green evidence when production is implemented.
+
+TEST-FIRST 实测 (Release, unchanged production at `f6c5131b`): all 13 normal-exit
+fixtures, four abnormal-exit combinations, and three terminal-state sentinels
+pass. M2 validates the reference measurement; both M1 checks fail as required.
+The named acceptance test fails in 3.24 s, within its unchanged 60-second timeout.
+T1 passes in this run. Required Release JSON summary (实测):
+
+```json
+{"m1_slope_kib":67680,"m2_slope_kib":67624,"t_ref_s":0.201599056,"t_new_s":0.186628653}
+```
+
+The 67,680 KiB production slope exceeds 16,384 KiB and 25% of the 67,624 KiB
+reference slope. This is the expected failure from accumulating all events with
+`read_from`; production behavior is unchanged in this commit. The external
+`jobmgr-outcome-scan-tdd-red.log` retains the full JSON line with all samples,
+`jobmgr-outcome-scan-tdd-release.json` preserves that line separately, and
+`jobmgr-outcome-scan-tdd.md` records commands and failure analysis.
+
+Related regression 实测: all 18 existing tests in the prescribed selection pass,
+with no skips or timeouts; only `jobmgr_local_outcome_scan` fails. In that second
+run, M1 is 67,536 KiB and M2 is 67,556 KiB; T1 also fails narrowly
+(0.189877295 s production vs 0.188835322 s reference). Both runs and all samples
+are retained in the external red/regression logs; no gate or timeout was changed.
