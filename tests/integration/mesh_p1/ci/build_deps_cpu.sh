@@ -204,7 +204,7 @@ tar -xzf "$work/petsc-$PETSC_VERSION.tar.gz" -C "$petsc_source" --strip-componen
   python3 ./configure --prefix="$prefix" PETSC_ARCH=arch-ci-cpu \
     --with-cc=mpicc --with-cxx=mpicxx --with-mpi=1 \
     --with-blaslapack-lib=-lopenblas --with-cuda=0 --with-fortran-bindings=0 \
-    --with-fc=0 --with-debugging=0 --with-shared-libraries=1 --with-make-np=2
+    --with-fc=0 --with-debugging=0 --with-hypre-dir="$prefix" --with-shared-libraries=1 --with-make-np=2
   make -j2 PETSC_DIR="$petsc_source" PETSC_ARCH=arch-ci-cpu all
   make -j2 PETSC_DIR="$petsc_source" PETSC_ARCH=arch-ci-cpu install
 )
