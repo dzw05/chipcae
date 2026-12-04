@@ -29,3 +29,11 @@ if(CHIPCAE_ENABLE_JSONCONS)
     add_test(NAME contract_stack_relpath COMMAND chipcae_contract_stack_relpath ${PROJECT_SOURCE_DIR})
     set_tests_properties(contract_stack_relpath PROPERTIES LABELS "contract" TIMEOUT 60)
 endif()
+
+# Contract half of the acceptance runs once, independently of the solve checks.
+add_test(NAME contract_noskip_stage2_skip77 COMMAND ${Python3_EXECUTABLE}
+    ${PROJECT_SOURCE_DIR}/tests/solve/test_noskip_stage2_skip77.py
+    ${PROJECT_SOURCE_DIR} ${PROJECT_BINARY_DIR} --config $<CONFIG>
+    --mode contract --solver-target $<TARGET_EXISTS:chipcae-solve>)
+set_tests_properties(contract_noskip_stage2_skip77 PROPERTIES
+    TIMEOUT 60 LABELS "contract;configuration;unit;owner:M3")

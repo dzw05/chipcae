@@ -594,3 +594,12 @@ if(_solve_backend)
             "CHIPCAE_REGION_UNION_COMPARISON_BASE=${CHIPCAE_REGION_UNION_COMPARISON_BASE}")
     endforeach()
 endif()
+
+# Stage 2 acceptance is independent of the optional numerical backend.
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+add_test(NAME solve_noskip_stage2_skip77 COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_noskip_stage2_skip77.py
+    ${PROJECT_SOURCE_DIR} ${PROJECT_BINARY_DIR} --config $<CONFIG>
+    --mode solve --ecad $<BOOL:${CHIPCAE_ENABLE_ECAD}>)
+set_tests_properties(solve_noskip_stage2_skip77 PROPERTIES
+    TIMEOUT 60 LABELS "solve;configuration;unit;owner:M3")
