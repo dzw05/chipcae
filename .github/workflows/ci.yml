@@ -436,6 +436,7 @@ jobs:
             -DCHIPCAE_MATERIAL_ENABLE_PYTHON=OFF \
             -Djsoncons_ROOT="$HOME/deps/jsoncons"
           rg '^CMAKE_CXX_COMPILER:' build/CMakeCache.txt
+          rg -q '^CMAKE_CXX_COMPILER:[^=]+=(.*/)?clang\+\+-19$' build/CMakeCache.txt
 
       - name: Build (clang -Werror)
         env:
