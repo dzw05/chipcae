@@ -636,6 +636,7 @@ struct DestroyContextType<Result (*)(Context)> {
 using InstalledDestroy = KspDestroyType<decltype(&KSPSetConvergenceTest)>::type;
 using InstalledDestroyContext = DestroyContextType<InstalledDestroy>::type;
 static_assert(std::is_same_v<decltype(&probe_destroy<InstalledDestroyContext>), InstalledDestroy>);
+static_assert(std::is_same_v<decltype(&probe_destroy<void*>), PetscErrorCode (*)(void*)>);
 static_assert(std::is_same_v<decltype(&probe_destroy<void**>), PetscErrorCode (*)(void**)>);
 
 template <class Context>
@@ -718,6 +719,52 @@ PetscErrorCode probe_create(KSP solver) {
         nullptr, "fvm_thermal_", "-guard_history", path, sizeof(path), nullptr));
     PetscCall(PetscViewerASCIIOpen(PETSC_COMM_WORLD, path, &probe->history));
     PetscFunctionReturn(PETSC_SUCCESS);
+}
+// Exercise PETSc's actual indirect callback invocation, including absent guard_history.
+void destroy_registered_probe(bool with_history) {
+    CaseFiles files;
+    if (with_history)
+        files.set("guard_history", (files.directory / "destroy-ksp.txt").string());
+    check(KSPRegister("thermal_guard_probe", probe_create), "register destroy integration probe");
+    Solver solver;
+    check(KSPCreate(PETSC_COMM_WORLD, &solver.value), "create destroy integration KSP");
+    check(KSPSetOptionsPrefix(solver.value, "fvm_thermal_"), "set destroy integration prefix");
+    check(KSPSetType(solver.value, "thermal_guard_probe"), "construct registered restart probe");
+    void* context = nullptr;
+    check(KSPGetConvergenceTest(solver.value, nullptr, &context, nullptr),
+          "get registered convergence context");
+    require(context != nullptr, "registered convergence test must own a probe");
+    auto* probe = static_cast<RestartProbe*>(context);
+    Viewer retained;
+    retained.value = probe->history;
+    require(retained.value != nullptr, "probe creation must provide a usable history viewer");
+    check(PetscObjectReference((PetscObject)retained.value), "retain registered history");
+    PetscInt references_before = 0;
+    check(PetscObjectGetReference((PetscObject)retained.value, &references_before),
+          "registered history references before KSP destruction");
+    check(KSPDestroy(&solver.value), "destroy KSP and registered convergence context");
+    require(solver.value == nullptr, "KSP destruction must clear the solver handle");
+    PetscInt references_after = 0;
+    check(PetscObjectGetReference((PetscObject)retained.value, &references_after),
+          "registered history references after KSP destruction");
+    require(references_after == references_before - 1,
+            "KSP destruction must release exactly one probe history reference");
+    if (with_history)
+        require(references_after == 1, "only the retained history reference must survive");
+    check(KSPDestroy(&solver.value), "repeated destruction of cleared KSP");
+    check(PetscObjectGetReference((PetscObject)retained.value, &references_after),
+          "registered history references after repeated KSP destruction");
+    require(references_after == references_before - 1,
+            "repeated KSP destruction must not release history again");
+    check(PetscViewerASCIIPrintf(retained.value, "history after KSP destruction\n"),
+          "write retained history after KSP destruction");
+    check(PetscViewerFlush(retained.value), "flush retained registered history");
+    if (with_history)
+        root_io([&] {
+            require(read_text(files.directory / "destroy-ksp.txt") ==
+                        "history after KSP destruction\n",
+                    "registered history must remain readable after KSP destruction");
+        });
 }
 void multiple_restarts() {
     CaseFiles files;
@@ -901,6 +948,10 @@ int main(int argc, char** argv) {
         run("positive reason with zero progress rejects without restarting", zero_progress);
         run("zero RHS with unknowns keeps zero diagnostics", zero_rhs);
         run("all Dirichlet bypasses KSP and exports", all_dirichlet);
+        run("KSP destruction releases registered probe with guard_history",
+            [] { destroy_registered_probe(true); });
+        run("KSP destruction releases registered probe without guard_history",
+            [] { destroy_registered_probe(false); });
         run("installed destroy accepts null context",
             [] { destroy_empty_context<InstalledDestroyContext>(true); });
         run("installed destroy accepts null pointee",
