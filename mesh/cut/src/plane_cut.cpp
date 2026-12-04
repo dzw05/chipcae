@@ -1496,10 +1496,15 @@ void fill_partial_shared_faces(const HexMeshArrays& mesh, CutLayerArrays& cut) {
         std::size_t elem = 0, count = 0;
         Real full = 0;
     };
-    // Index only requested cut faces, grouped by plane so most retained faces
-    // need no tangential lookup. Storage scales with the cut surface, not six
-    // faces for every background cell.
-    std::array<std::map<Real, std::map<FaceExtent, Neighbor>>, 6> requested_faces;
+    struct RequestedFace {
+        std::size_t row;
+        Local side;
+    };
+    // Across a maximum cut face the neighbor's lower corner is known; across
+    // a minimum face its upper corner is known. Two corner lookups per retained
+    // cell replace six plane/extent searches. Full extents still decide matches.
+    std::array<std::map<V, std::vector<RequestedFace>>, 2> requested_corners;
+    std::vector<std::array<Neighbor, 6>> neighbors(cut.cut_elem.size());
     // Finalization has validated these local indices. Tensor-grid cells have
     // conforming Cartesian faces; a shared extent must identify one neighbor.
     std::vector<bool> is_cut(mesh.attribute.size()), is_void(mesh.attribute.size());
@@ -1507,32 +1512,32 @@ void fill_partial_shared_faces(const HexMeshArrays& mesh, CutLayerArrays& cut) {
         is_cut[e] = true;
     for (auto e : cut.void_elem)
         is_void[e] = true;
-    for (auto e : cut.cut_elem) {
-        const auto& cell = cells.emplace_back(cell_bounds(e));
+    for (std::size_t r = 0; r < cut.cut_elem.size(); ++r) {
+        const auto& cell = cells.emplace_back(cell_bounds(cut.cut_elem[r]));
         for (Local side = 0; side < 6; ++side) {
-            const auto extent = face_extent(cell, side);
-            requested_faces[side][extent[0]].try_emplace(extent);
+            auto corner = side % 2 ? cell.lo : cell.hi;
+            corner[side / 2] = side % 2 ? cell.hi[side / 2] : cell.lo[side / 2];
+            requested_corners[side % 2][corner].push_back({r, side});
         }
     }
     for (std::size_t e = 0; e < mesh.attribute.size(); ++e) {
         if (is_cut[e] || is_void[e] || mesh.attribute[e] == cut.void_attribute)
             continue;
         const auto cell = cell_bounds(e);
-        for (Local side = 0; side < 6; ++side) {
-            const auto axis = side / 2;
-            const auto extent = face_extent(cell, side);
-            // The index uses the cut cell's side, opposite this uncut face.
-            auto& opposite_faces = requested_faces[side ^ 1];
-            const auto plane = opposite_faces.find(extent[0]);
-            if (plane == opposite_faces.end())
+        for (Local parity = 0; parity < 2; ++parity) {
+            const auto& corners = requested_corners[parity];
+            const auto found = corners.find(parity ? cell.lo : cell.hi);
+            if (found == corners.end())
                 continue;
-            const auto found = plane->second.find(extent);
-            if (found == plane->second.end())
-                continue;
-            auto& neighbor = found->second;
-            neighbor.elem = e;
-            ++neighbor.count;
-            neighbor.full = cell.h[(axis + 1) % 3] * cell.h[(axis + 2) % 3];
+            for (const auto& request : found->second) {
+                const auto side = request.side, axis = side / 2;
+                if (face_extent(cell, side ^ 1) != face_extent(cells[request.row], side))
+                    continue;
+                auto& neighbor = neighbors[request.row][side];
+                neighbor.elem = e;
+                ++neighbor.count;
+                neighbor.full = cell.h[(axis + 1) % 3] * cell.h[(axis + 2) % 3];
+            }
         }
     }
     struct Record {
@@ -1563,8 +1568,7 @@ void fill_partial_shared_faces(const HexMeshArrays& mesh, CutLayerArrays& cut) {
         for (Local side = 0; side < 6; ++side) {
             if (area[side] == 0)
                 continue;
-            const auto extent = face_extent(cell, side);
-            const auto& neighbor = requested_faces[side].at(extent[0]).at(extent);
+            const auto& neighbor = neighbors[r][side];
             // Count all occurrences of an extent; overlapping duplicate cells
             // do not define a unique neighbor for the one-record-per-side contract.
             if (neighbor.count != 1)
