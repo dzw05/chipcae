@@ -395,6 +395,9 @@ jobs:
     permissions:
       contents: read
     env:
+      # Locked METIS and yaml-cpp still declare pre-3.5 CMake policy versions.
+      CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+      COMPARISON_BASE: ${{ github.event.pull_request.base.sha || github.sha }}
       PETSC_DIR: ${{ github.workspace }}/build-pr-petsc/prefix
       PETSC_ARCH: ''
       CCACHE_DIR: ${{ github.workspace }}/.ccache-pr-petsc
@@ -459,6 +462,26 @@ jobs:
           echo "Dependencies: cache-hit=${CACHE_HIT:-false}, seconds=$(( $(date +%s) - start )), exit=$status" | tee -a build-pr-petsc/timings.txt
           exit "$status"
 
+      - name: Build independent main solver for PieceUnion comparisons
+        run: |
+          set -euo pipefail
+          exec > >(tee build-pr-petsc/logs/reference-build.log) 2>&1
+          start=$(date +%s)
+          git fetch --no-tags --depth=1 origin "$COMPARISON_BASE"
+          mkdir -p build-pr-petsc/reference-source
+          git archive "$COMPARISON_BASE" | tar -x -C build-pr-petsc/reference-source
+          cmake -S build-pr-petsc/reference-source -B build-pr-petsc/reference-app -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCHIPCAE_BUILD_TESTS=OFF \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCHIPCAE_WARNINGS_AS_ERRORS=ON -DCHIPCAE_MATERIAL_ENABLE_PYTHON=OFF \
+            -DCHIPCAE_ENABLE_PETSC=ON -DCHIPCAE_ENABLE_MPI=ON -DCHIPCAE_ENABLE_MFEM=ON \
+            -DCHIPCAE_ENABLE_ECAD=ON -DCHIPCAE_ENABLE_HDF5=ON -DCHIPCAE_ENABLE_JSONCONS=ON \
+            -DCMAKE_PREFIX_PATH="$PETSC_DIR" \
+            -DCMAKE_MODULE_PATH="$PETSC_DIR/share/pr-petsc/cmake" \
+            -DPETSC_DIR="$PETSC_DIR" -DPETSC_ARCH:STRING=''
+          cmake --build build-pr-petsc/reference-app --target chipcae-solve --parallel 2
+          echo "Main reference: sha=$COMPARISON_BASE, seconds=$(( $(date +%s) - start ))" | tee -a build-pr-petsc/timings.txt
+
       - name: Configure and build all default targets
         run: |
           set -euo pipefail
@@ -471,6 +494,8 @@ jobs:
               -DCHIPCAE_WARNINGS_AS_ERRORS=ON -DCHIPCAE_MATERIAL_ENABLE_PYTHON=OFF \
               -DCHIPCAE_ENABLE_PETSC=ON -DCHIPCAE_ENABLE_MPI=ON -DCHIPCAE_ENABLE_MFEM=ON \
               -DCHIPCAE_ENABLE_ECAD=ON -DCHIPCAE_ENABLE_HDF5=ON -DCHIPCAE_ENABLE_JSONCONS=ON \
+              -DCHIPCAE_REGION_UNION_MAIN_EXECUTABLE="$PWD/build-pr-petsc/reference-app/apps/chipcae-solve/chipcae-solve" \
+              -DCHIPCAE_REGION_UNION_COMPARISON_BASE="$COMPARISON_BASE" \
               -DCMAKE_PREFIX_PATH="$PETSC_DIR" \
               -DCMAKE_MODULE_PATH="$PETSC_DIR/share/pr-petsc/cmake" \
               -DPETSC_DIR="$PETSC_DIR" -DPETSC_ARCH:STRING='' &&

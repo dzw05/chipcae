@@ -513,3 +513,84 @@ if(_solve_backend)
     set_tests_properties(solve_k1_stop_petsc PROPERTIES TIMEOUT 120 LABELS "solve;numerical"
         ENVIRONMENT "CHIPCAE_K1_STOP=ir;OMP_NUM_THREADS=2;OPENBLAS_NUM_THREADS=1")
 endif()
+
+# Body PieceUnion acceptance through the public CLI and region consumer API.
+if(_solve_backend)
+    add_test(NAME solve_region_piece_union COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_region_piece_union.py
+        $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE} ${PROJECT_SOURCE_DIR})
+    set_tests_properties(solve_region_piece_union PROPERTIES
+        TIMEOUT 900 LABELS "cut;numerical;parts" SKIP_RETURN_CODE 77)
+    set_tests_properties(solve_region_piece_union PROPERTIES RESOURCE_LOCK chipcae_highmem)
+    set_property(TEST solve_region_piece_union APPEND PROPERTY LABELS highmem)
+
+    add_executable(chipcae_test_solve_cutgeom_nc_consume_region test_cutgeom_nc_consume_region.cpp)
+    target_link_libraries(chipcae_test_solve_cutgeom_nc_consume_region PRIVATE
+        chipcae_mesh_cut jsoncons)
+    chipcae_set_warnings(chipcae_test_solve_cutgeom_nc_consume_region)
+    add_test(NAME solve_cutgeom_nc_consume_region
+        COMMAND chipcae_test_solve_cutgeom_nc_consume_region
+        ${PROJECT_SOURCE_DIR}/tests/contract/fixtures/cutgeom-nc-1.0)
+    set_tests_properties(solve_cutgeom_nc_consume_region PROPERTIES
+        TIMEOUT 180 LABELS "cut;contract")
+endif()
+
+# Test the real thermal adapter, including malformed attribute-table diagnostics.
+if(_solve_backend AND TARGET chipcae::fvm AND TARGET chipcae::fvm_elastic)
+    add_executable(chipcae_test_region_thermal_mapping test_cutgeom_nc_consume_region.cpp)
+    target_include_directories(chipcae_test_region_thermal_mapping PRIVATE ${PROJECT_SOURCE_DIR}/schema/src)
+    target_compile_definitions(chipcae_test_region_thermal_mapping PRIVATE CHIPCAE_REGION_THERMAL_MAPPING_TEST=1)
+    target_link_libraries(chipcae_test_region_thermal_mapping PRIVATE
+        chipcae_solve_inputs chipcae::fvm chipcae::fvm_elastic chipcae::io chipcae::fem mfem)
+    chipcae_set_warnings(chipcae_test_region_thermal_mapping)
+    add_test(NAME solve_region_thermal_mapping COMMAND chipcae_test_region_thermal_mapping)
+    set_tests_properties(solve_region_thermal_mapping PROPERTIES TIMEOUT 60 LABELS "solve;cut;unit")
+endif()
+
+if(_solve_backend)
+    target_link_libraries(chipcae_test_solve_cutgeom_nc_consume_region PRIVATE chipcae_solve_inputs)
+endif()
+
+if(_solve_backend)
+    add_test(NAME solve_region_piece_union_fvm_baselines COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_region_piece_union.py
+        $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE} ${PROJECT_SOURCE_DIR}
+        --fvm-baselines-only
+        --baseline-output ${CMAKE_CURRENT_BINARY_DIR}/region-union-fvm-baselines/baselines.json)
+    set_tests_properties(solve_region_piece_union_fvm_baselines PROPERTIES
+        TIMEOUT 900 LABELS "cut;numerical;parts" SKIP_RETURN_CODE 77)
+    set_tests_properties(solve_region_piece_union_fvm_baselines PROPERTIES RESOURCE_LOCK chipcae_highmem)
+    set_property(TEST solve_region_piece_union_fvm_baselines APPEND PROPERTY LABELS highmem)
+endif()
+
+# Persist the independent main reference in both CTest environments.
+if(_solve_backend)
+    set(CHIPCAE_REGION_UNION_MAIN_EXECUTABLE "$ENV{CHIPCAE_REGION_UNION_MAIN_EXECUTABLE}"
+        CACHE FILEPATH "Main solver built at the PieceUnion comparison base")
+    set(CHIPCAE_REGION_UNION_CONVEX_REFERENCE "$ENV{CHIPCAE_REGION_UNION_CONVEX_REFERENCE}"
+        CACHE FILEPATH "Saved main FEM/FVM PieceUnion comparison baselines")
+    set(CHIPCAE_REGION_UNION_COMPARISON_BASE "$ENV{CHIPCAE_REGION_UNION_COMPARISON_BASE}"
+        CACHE STRING "Common main SHA for PieceUnion reference comparisons")
+    # Configure-only fixtures use an imported solver and never execute these tests.
+    get_target_property(_region_union_solver_imported chipcae-solve IMPORTED)
+    if(NOT _region_union_solver_imported)
+        if((NOT CHIPCAE_REGION_UNION_MAIN_EXECUTABLE AND NOT CHIPCAE_REGION_UNION_CONVEX_REFERENCE)
+                OR NOT CHIPCAE_REGION_UNION_COMPARISON_BASE)
+            message(FATAL_ERROR "PieceUnion main bitwise gates require "
+                "-DCHIPCAE_REGION_UNION_MAIN_EXECUTABLE=<main-solver> or "
+                "-DCHIPCAE_REGION_UNION_CONVEX_REFERENCE=<saved-baselines>, and "
+                "-DCHIPCAE_REGION_UNION_COMPARISON_BASE=<main-sha>")
+        endif()
+        foreach(_region_union_reference IN ITEMS CHIPCAE_REGION_UNION_MAIN_EXECUTABLE CHIPCAE_REGION_UNION_CONVEX_REFERENCE)
+            if(${_region_union_reference} AND NOT EXISTS "${${_region_union_reference}}")
+                message(FATAL_ERROR "${_region_union_reference} does not exist: ${${_region_union_reference}}")
+            endif()
+        endforeach()
+    endif()
+    foreach(_region_union_test IN ITEMS solve_region_piece_union solve_region_piece_union_fvm_baselines)
+        set_property(TEST ${_region_union_test} APPEND PROPERTY ENVIRONMENT
+            "CHIPCAE_REGION_UNION_MAIN_EXECUTABLE=${CHIPCAE_REGION_UNION_MAIN_EXECUTABLE}"
+            "CHIPCAE_REGION_UNION_CONVEX_REFERENCE=${CHIPCAE_REGION_UNION_CONVEX_REFERENCE}"
+            "CHIPCAE_REGION_UNION_COMPARISON_BASE=${CHIPCAE_REGION_UNION_COMPARISON_BASE}")
+    endforeach()
+endif()
