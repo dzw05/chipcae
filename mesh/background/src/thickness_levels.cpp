@@ -174,10 +174,21 @@ plan_thickness_levels(const StackModel& production, const GridOptions& options, 
         for (std::size_t li = 0; li < coarse.layers.size(); ++li)
             coarse.layers[li].n_elem_min = plan.kz[0][li];
         auto coarse_options = options;
-        coarse_options.cell_budget = plan.cell_budget[0];
-        auto validated = hierarchy_candidates(coarse, coarse_options);
-        if (!validated)
-            return validated.error();
+        // Only input validation is needed, not candidates for unused depths. Start
+        // with a small validation budget to bound padding work, growing it only on
+        // budget errors up to the caller's exact coarse budget. Actual build and
+        // report budgets remain unchanged.
+        coarse_options.cell_budget = 1;
+        for (;;) {
+            auto validated = hierarchy_candidates(coarse, coarse_options);
+            if (validated)
+                break;
+            if (validated.error().path != "cell_budget" ||
+                coarse_options.cell_budget == plan.cell_budget[0])
+                return validated.error();
+            coarse_options.cell_budget += std::min(
+                coarse_options.cell_budget, plan.cell_budget[0] - coarse_options.cell_budget);
+        }
     } else {
         auto candidates = hierarchy_candidates(production, options);
         if (!candidates)

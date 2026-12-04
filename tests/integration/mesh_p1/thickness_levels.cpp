@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <iostream>
@@ -860,12 +861,16 @@ int main(int argc, char** argv) {
         run("largest_safe_budget", [] {
             auto o = options();
             o.cell_budget = std::numeric_limits<Index>::max() / 2;
+            const auto start = std::chrono::steady_clock::now();
             const auto p =
                 value(plan_thickness_levels(board(true).stack, o, 2), "largest safe budget plan");
             expect(p.cell_budget == std::array<Index, 3>{o.cell_budget / 2 + o.cell_budget % 2,
                                                          o.cell_budget,
                                                          2 * o.cell_budget},
                    "largest safely doubled budget and overflow-free ceil");
+            // A tiny explicit-level plan must not pad every unused hierarchy depth.
+            expect(std::chrono::steady_clock::now() - start < std::chrono::seconds(5),
+                   "explicit planning time must not grow with unused cell budget");
         });
         run("empty_stack", [] {
             auto s = board(true).stack;
