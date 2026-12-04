@@ -1,4 +1,5 @@
 #include "ipc2581_stream.hpp"
+#include "soldermask_opening_internal.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -14,6 +15,18 @@
 #include <string_view>
 
 namespace chipcae::geometry::ecad {
+std::vector<Polygon> detail::polygons_from_paths(const Clipper2Lib::Paths64& paths) {
+    std::vector<Polygon> polygons;
+    for (const auto& path : paths) {
+        if (path.size() < 3 || std::abs(Clipper2Lib::Area(path)) < 1)
+            continue;
+        Polygon polygon;
+        for (const auto& p : path)
+            polygon.points.push_back({p.x, p.y});
+        polygons.push_back(std::move(polygon));
+    }
+    return polygons;
+}
 namespace {
 // Context is internal evidence, never part of a report ID or serialized output.
 constexpr const char *kNetlist = "netlist", *kContent = "content", *kBom = "bom",
@@ -23,6 +36,8 @@ constexpr const char *kNetlist = "netlist", *kContent = "content", *kBom = "bom"
                      *kEmptyDict = "empty-dict", *kInstanced = "def-instanced";
 struct Parser {
     EcadModel model;
+    detail::SoldermaskOpeningContext* opening_context = nullptr;
+    Polygon opening_profile;
     struct HoleDef {
         double diameter = 0;
         bool plated = false;
@@ -41,6 +56,7 @@ struct Parser {
     std::string definition_layer, package, padstack, spec;
     struct Pending {
         Via via;
+        SourcePoint source_center_m{};
         std::string layer, spec;
         double diameter = 0, rotation = 0;
         bool oval_transform_supported = true;
@@ -99,6 +115,76 @@ struct Parser {
         const auto k = classify(it->second.first);
         return k != Kind::copper && k != Kind::dielectric;
     }
+    // All keys use the same source diameter * units_to_m / 2 / fine DBU conversion.
+    std::map<double, Polygon> opening_templates;
+    static Polygon circle_polygon(SourcePoint center, double radius, bool correct_area = false) {
+        Polygon result;
+        std::array<SourcePoint, 256> ideal{};
+        for (std::size_t i = 0; i < ideal.size(); ++i) {
+            const double angle = 2 * std::acos(-1.0) * static_cast<double>(i) / 256;
+            ideal[i] = {center[0] + radius * std::cos(angle), center[1] + radius * std::sin(angle)};
+            result.points.push_back({std::llround(ideal[i][0]), std::llround(ideal[i][1])});
+        }
+        if (!correct_area)
+            return result;
+        // I1 patch 2, section 1.7: greedily minimize doubled-area error, keeping each
+        // coordinate within one fine DBU of its ideal vertex. Cache once per radius;
+        // section 1.7 requires rounding the center separately before translation.
+        long double area = 0;
+        for (std::size_t i = 0; i < ideal.size(); ++i) {
+            const auto& a = result.points[i];
+            const auto& b = result.points[(i + 1) % ideal.size()];
+            area += static_cast<long double>(a[0]) * b[1] - static_cast<long double>(b[0]) * a[1];
+        }
+        const long double target = 2 * std::acos(-1.0) * radius * radius;
+        for (;;) {
+            long double best = std::abs(area - target);
+            std::size_t vertex = ideal.size(), axis = 0;
+            std::int64_t step = 0, delta = 0;
+            for (std::size_t i = 0; i < ideal.size(); ++i) {
+                const auto& before = result.points[(i + ideal.size() - 1) % ideal.size()];
+                const auto& after = result.points[(i + 1) % ideal.size()];
+                for (std::size_t k = 0; k < 2; ++k) {
+                    for (const std::int64_t change : {-1, 1}) {
+                        if (std::abs(result.points[i][k] + change - ideal[i][k]) > 1)
+                            continue;
+                        const auto difference =
+                            change * (k == 0 ? after[1] - before[1] : before[0] - after[0]);
+                        const auto error = std::abs(area + difference - target);
+                        if (error < best) {
+                            best = error;
+                            vertex = i;
+                            axis = k;
+                            step = change;
+                            delta = difference;
+                        }
+                    }
+                }
+            }
+            if (vertex == ideal.size())
+                break;
+            result.points[vertex][axis] += step;
+            area += delta;
+        }
+        return result;
+    }
+    static Clipper2Lib::Paths64 to_paths(const std::vector<Polygon>& polygons, bool positive) {
+        Clipper2Lib::Paths64 paths;
+        for (const auto& polygon : polygons) {
+            if (polygon.points.size() < 3)
+                continue;
+            Clipper2Lib::Path64 path;
+            for (const auto& p : polygon.points)
+                path.push_back({p[0], p[1]});
+            const double area = Clipper2Lib::Area(path);
+            if (std::abs(area) < 1)
+                continue;
+            if (positive && area < 0)
+                std::reverse(path.begin(), path.end());
+            paths.push_back(std::move(path));
+        }
+        return paths;
+    }
     // Resolve deferred definitions and compact layers before computing any via indices.
     void resolve() {
         for (auto& t : deferred_traces)
@@ -151,8 +237,40 @@ struct Parser {
             retained.push_back(std::move(layer));
         }
         model.layers = std::move(retained);
+        auto valid_opening = [&](const auto& artwork, const auto& pad) {
+            const double radius = artwork.radius_m / opening_context->dbu_m;
+            const double cx = pad.source_center_m[0] / opening_context->dbu_m;
+            const double cy = pad.source_center_m[1] / opening_context->dbu_m;
+            constexpr double limit = static_cast<double>(Clipper2Lib::MAX_COORD);
+            return std::isfinite(radius) && radius > 0 && std::isfinite(cx) && std::isfinite(cy) &&
+                   std::abs(cx) + radius < limit && std::abs(cy) + radius < limit;
+        };
+        std::map<std::size_t, std::string> opening_spr_slots;
         for (const auto& artwork : deferred_artwork) {
             const auto& pad = pending[artwork.pad];
+            if (opening_context && omitted_masks.count(pad.layer) &&
+                artwork.shape == Artwork::Shape::circle) {
+                const double radius = artwork.radius_m / opening_context->dbu_m;
+                const double cx = pad.source_center_m[0] / opening_context->dbu_m;
+                const double cy = pad.source_center_m[1] / opening_context->dbu_m;
+                if (!valid_opening(artwork, pad))
+                    continue;
+                opening_spr_slots.emplace(circle_uses[artwork.use].slot, pad.layer);
+                auto [it, inserted] = opening_templates.try_emplace(radius);
+                if (inserted)
+                    it->second = circle_polygon({0, 0}, radius, true);
+                Polygon polygon = it->second;
+                const auto x = std::llround(cx);
+                const auto y = std::llround(cy);
+                for (auto& v : polygon.points) {
+                    v[0] += x;
+                    v[1] += y;
+                }
+                auto& opening = opening_context->layers[pad.layer];
+                opening.openings.push_back(std::move(polygon));
+                opening.opening_lines.insert(circle_uses[artwork.use].line);
+                continue;
+            }
             auto li = layer_index.find(pad.layer);
             if (li == layer_index.end() || skipped(pad.layer))
                 continue;
@@ -166,20 +284,23 @@ struct Parser {
                 const double radius = oval ? artwork.width / 2 : artwork.radius;
                 Clipper2Lib::Path64 ring;
                 bool invalid = false;
-                for (int i = 0; i < 256; ++i) {
-                    const double angle = 2 * std::acos(-1.0) * i / 256;
-                    const double x = center[0] + radius * std::cos(angle);
-                    const double y = center[1] + radius * std::sin(angle);
-                    if (oval) {
-                        constexpr double limit = static_cast<double>(Clipper2Lib::MAX_COORD);
-                        if (!std::isfinite(x) || !std::isfinite(y) || std::abs(x) >= limit ||
-                            std::abs(y) >= limit) {
+                constexpr double limit = static_cast<double>(Clipper2Lib::MAX_COORD);
+                if (oval && (!std::isfinite(radius) ||
+                             std::abs(static_cast<double>(center[0])) + radius >= limit ||
+                             std::abs(static_cast<double>(center[1])) + radius >= limit))
+                    continue;
+                polygon = circle_polygon(
+                    {static_cast<double>(center[0]), static_cast<double>(center[1])}, radius);
+                if (oval) {
+                    constexpr double limit = static_cast<double>(Clipper2Lib::MAX_COORD);
+                    for (const auto& v : polygon.points) {
+                        if (std::abs(static_cast<double>(v[0])) >= limit ||
+                            std::abs(static_cast<double>(v[1])) >= limit) {
                             invalid = true;
                             break;
                         }
-                        ring.push_back({std::llround(x), std::llround(y)});
+                        ring.push_back({v[0], v[1]});
                     }
-                    polygon.points.push_back({std::llround(x), std::llround(y)});
                 }
                 if (oval &&
                     (invalid || ring.size() != 256 || std::abs(Clipper2Lib::Area(ring)) < 1.0))
@@ -227,6 +348,16 @@ struct Parser {
         for (const auto& use : circle_uses)
             if (use.modeled)
                 reports[use.slot] = {};
+        if (opening_context) {
+            for (std::size_t slot = 0; slot < reports.size(); ++slot) {
+                const auto& report = reports[slot];
+                if (report.element != "StandardPrimitiveRef")
+                    continue;
+                const auto opening = opening_spr_slots.find(slot);
+                opening_context->spr_references[report.line].push_back(
+                    {opening == opening_spr_slots.end() ? "" : opening->second});
+            }
+        }
         // Trace and reference slots must stay valid until all deferred work is resolved.
         reports.erase(std::remove_if(reports.begin(),
                                      reports.end(),
@@ -237,27 +368,16 @@ struct Parser {
             auto& polygons = layer.polygons;
             if (polygons.size() < 2)
                 continue;
-            Clipper2Lib::Paths64 paths;
-            for (const auto& p : polygons) {
-                if (p.points.size() < 3)
-                    continue;
-                Clipper2Lib::Path64 points;
-                for (const auto& v : p.points)
-                    points.push_back({v[0], v[1]});
-                const double area = Clipper2Lib::Area(points);
-                // Reject collapsed rings and sub-grid slivers before clipping (area in DBU^2).
-                if (std::abs(area) < 1.0)
-                    continue;
-                if (area < 0)
-                    std::reverse(points.begin(), points.end());
-                paths.push_back(std::move(points));
-            }
-            polygons.clear();
-            for (const auto& points : Clipper2Lib::Union(paths, Clipper2Lib::FillRule::NonZero)) {
-                Polygon p;
-                for (const auto& v : points)
-                    p.points.push_back({v.x, v.y});
-                polygons.push_back(std::move(p));
+            polygons = detail::polygons_from_paths(
+                Clipper2Lib::Union(to_paths(polygons, true), Clipper2Lib::FillRule::NonZero));
+        }
+        if (opening_context) {
+            const auto profile = to_paths({opening_profile}, false);
+            for (auto& [name, opening] : opening_context->layers) {
+                const auto united = Clipper2Lib::Union(to_paths(opening.openings, true),
+                                                       Clipper2Lib::FillRule::NonZero);
+                opening.openings = detail::polygons_from_paths(
+                    Clipper2Lib::Intersect(united, profile, Clipper2Lib::FillRule::NonZero));
             }
         }
         model.report.unsupported.insert(
@@ -388,7 +508,7 @@ struct Parser {
     bool in_trace = false;
     std::vector<Trace> deferred_traces;
     std::set<std::string> duplicate_ids, missing_ids, missing_layers, end_layers;
-    std::map<std::string, double> circles;
+    std::map<std::string, double> circles, circle_diameters_m;
     struct Oval {
         double width, height;
     };
@@ -408,6 +528,7 @@ struct Parser {
         double radius;
         enum class Shape { circle, oval } shape = Shape::circle;
         double width = 0, height = 0;
+        double radius_m = 0;
     };
     std::vector<Artwork> deferred_artwork;
     struct StandardEntry {
@@ -1043,6 +1164,8 @@ struct Parser {
                 p.via.id = "via" + std::to_string(pending.size());
             p.via.padstack = value(a, "padstackDefRef");
             p.via.position = point(a);
+            p.source_center_m = {number(attr(a, "x")) * units_to_m,
+                                 number(attr(a, "y")) * units_to_m};
             p.diameter = number(attr(a, "diameter")) * scale();
             p.plated = value(a, "platingStatus") != "NONPLATED";
             pending.push_back(p);
@@ -1064,6 +1187,8 @@ struct Parser {
                                          valid_scale && factor == 1 && unmirrored;
         } else if (name == "Location" && in_pad) {
             pending.back().via.position = point(a);
+            pending.back().source_center_m = {number(attr(a, "x")) * units_to_m,
+                                              number(attr(a, "y")) * units_to_m};
         } else if (name == "Span") {
             spans[definition_layer] = {value(a, "fromLayer"), value(a, "toLayer")};
         } else if (name == "Spec") {
@@ -1156,6 +1281,7 @@ struct Parser {
             standard = value(a, "id");
         } else if (name == "Circle" && !standard.empty()) {
             circles[standard] = number(attr(a, "diameter")) * scale();
+            circle_diameters_m[standard] = number(attr(a, "diameter")) * units_to_m;
             standard_entries.back().consumed = true;
         } else if (name == "Oval" && parent == "EntryStandard" && !standard.empty() &&
                    path.size() >= 3 && path[path.size() - 3] == "DictionaryStandard") {
@@ -1186,8 +1312,13 @@ struct Parser {
                     circle_uses.back().pad = pending.size() - 1;
                 // Preserve the existing requirement that the circle is already defined.
                 if (in_pad && circles.count(id))
-                    deferred_artwork.push_back(
-                        {pending.size() - 1, circle_uses.size() - 1, circles[id] / 2});
+                    deferred_artwork.push_back({pending.size() - 1,
+                                                circle_uses.size() - 1,
+                                                circles[id] / 2,
+                                                Artwork::Shape::circle,
+                                                0,
+                                                0,
+                                                circle_diameters_m[id] / 2});
                 else if (in_pad && ovals.count(id)) {
                     const auto& oval = ovals.at(id);
                     deferred_artwork.push_back({pending.size() - 1,
@@ -1270,6 +1401,12 @@ struct Parser {
                 const double scale = units_to_m / 1e-6;
                 if (active && !package.empty())
                     package_points[package].push_back(source_point(a));
+                // Clip openings against the source Profile directly on their grid;
+                // rescaling the public outline would retain its coarse quantization.
+                if (opening_context && active == &model.outline)
+                    opening_profile.points.push_back(
+                        {std::llround(px * units_to_m / opening_context->dbu_m),
+                         std::llround(py * units_to_m / opening_context->dbu_m)});
                 if (active)
                     active->points.push_back({static_cast<std::int64_t>(std::llround(px * scale)),
                                               static_cast<std::int64_t>(std::llround(py * scale))});
@@ -1386,22 +1523,26 @@ bool detail::Ipc2581StreamParser::feed(std::string_view chunk) {
     }
     return true;
 }
-ImportResult detail::Ipc2581StreamParser::finish() {
+namespace {
+ImportResult finish_parser(Parser& parser, std::string error) {
     ImportResult result;
-    if (state_->error.empty() && XML_Parse(state_->parser.parser, "", 0, true) == XML_STATUS_ERROR)
-        state_->error = XML_ErrorString(XML_GetErrorCode(state_->parser.parser));
-    if (!state_->error.empty()) {
-        result.error = state_->error;
+    if (error.empty() && XML_Parse(parser.parser, "", 0, true) == XML_STATUS_ERROR)
+        error = XML_ErrorString(XML_GetErrorCode(parser.parser));
+    if (!error.empty()) {
+        result.error = std::move(error);
         return result;
     }
-    auto& state = state_->parser;
-    state.resolve();
-    result.model = std::move(state.model);
+    parser.resolve();
+    result.model = std::move(parser.model);
     for (auto& l : result.model.layers)
         if (l.function.find("SIGNAL") != std::string::npos ||
             l.function.find("PLANE") != std::string::npos)
             l.copper = true;
     return result;
+}
+} // namespace
+ImportResult detail::Ipc2581StreamParser::finish() {
+    return finish_parser(state_->parser, state_->error);
 }
 ImportResult read_ipc2581(const std::filesystem::path& file) {
     std::ifstream in(file, std::ios::binary);
@@ -1419,4 +1560,38 @@ ImportResult read_ipc2581(const std::filesystem::path& file) {
     }
     return parser.finish();
 }
+ImportResult detail::read_ipc2581_openings(const std::filesystem::path& file,
+                                           SoldermaskOpeningContext& context) {
+    context = {};
+    std::ifstream in(file, std::ios::binary);
+    if (!in) {
+        ImportResult result;
+        result.error = "cannot open IPC-2581 file";
+        return result;
+    }
+    Parser parser;
+    parser.opening_context = &context;
+    std::unique_ptr<XML_ParserStruct, decltype(&XML_ParserFree)> handle(
+        XML_ParserCreateNS(nullptr, ':'), XML_ParserFree);
+    if (!handle) {
+        ImportResult result;
+        result.error = "cannot create Expat parser";
+        return result;
+    }
+    parser.parser = handle.get();
+    XML_SetUserData(parser.parser, &parser);
+    XML_SetElementHandler(parser.parser, Parser::on_start, Parser::on_end);
+    char buffer[64 * 1024];
+    std::string error;
+    while (in) {
+        in.read(buffer, sizeof(buffer));
+        if (XML_Parse(parser.parser, buffer, static_cast<int>(in.gcount()), false) ==
+            XML_STATUS_ERROR) {
+            error = XML_ErrorString(XML_GetErrorCode(parser.parser));
+            break;
+        }
+    }
+    return finish_parser(parser, std::move(error));
+}
+
 } // namespace chipcae::geometry::ecad
