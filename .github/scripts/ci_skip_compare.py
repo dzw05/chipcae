@@ -144,7 +144,12 @@ def summary(report):
         for key in ("S", "R", "U", "failures", "inconsistent"):
             lines.append(f"- {key}: {', '.join(data[key]) or '(none)'}")
         for row in data["records"]:
-            lines.append(f"- {row['name']} [{row['state']}] {row['source']}: {row['message']}")
+            lines.append(f"- {row['name']} [{row['state']}] {row['source']}:")
+            if row["message"]:
+                fence = "```"
+                while fence in row["message"]:
+                    fence += "`"
+                lines.extend(("", fence + "text", row["message"], fence, ""))
     for key in ("C", "covered", "uncovered"):
         lines.append(f"\n{key}: {', '.join(report.get(key, [])) or '(none)'}")
     return "\n".join(lines) + "\n"

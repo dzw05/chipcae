@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -413,6 +414,21 @@ class CliAcceptance(unittest.TestCase):
         summary = (self.root / "env-summary.md").read_text()
         for name in FVM:
             self.assertIn(name, summary)
+
+    def test_summary_fences_markdown_and_html_messages(self):
+        message = '<details>synthetic & diagnostic</details>\n```\n\n# injected heading\n~~~'
+        for state in ("skipped", "failure", "error"):
+            with self.subTest(state=state):
+                node = case(FVM[0], state)
+                node.find(state).set("message", message)
+                write_xml(self.default / "junit.xml", [node])
+                self.summary.unlink(missing_ok=True)
+                self.compare(0 if state == "skipped" else 1)
+                rendered = self.summary.read_text(encoding="utf-8")
+                fenced = re.search(r"(?ms)^(`{4,})text\n(.*?)\n\1$", rendered)
+                self.assertIsNotNone(fenced, "JUnit messages must stay inside a code block")
+                self.assertEqual(fenced.group(2), message)
+                self.assertIn(json.dumps(message), self.result.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
