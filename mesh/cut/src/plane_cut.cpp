@@ -1451,6 +1451,115 @@ struct PreparedCut {
     HexMeshArrays mesh;
     CutLayerArrays cut;
 };
+void fill_partial_shared_faces(const HexMeshArrays& mesh,
+                               const std::array<std::vector<Real>, 3>& axes,
+                               CutLayerArrays& cut) {
+    for (auto& gids : cut.psf_elem_gid)
+        gids.clear();
+    cut.psf_side.clear();
+    cut.psf_area.clear();
+    cut.psf_centroid.clear();
+    if (cut.cut_elem.empty())
+        return;
+
+    using Interval = std::array<std::size_t, 3>;
+    struct Cell {
+        V lo{}, h{};
+        Interval interval{};
+    };
+    std::vector<Cell> cells(mesh.attribute.size());
+    std::map<Interval, std::size_t> retained;
+    std::vector<bool> is_cut(cells.size()), is_void(cells.size());
+    for (auto e : cut.cut_elem)
+        is_cut[e] = true;
+    for (auto e : cut.void_elem)
+        is_void[e] = true;
+    for (std::size_t e = 0; e < cells.size(); ++e) {
+        auto& cell = cells[e];
+        V hi{};
+        cell.lo.fill(std::numeric_limits<Real>::infinity());
+        hi.fill(-std::numeric_limits<Real>::infinity());
+        for (int j = 0; j < 8; ++j) {
+            const auto v = mesh.hex[8 * e + j];
+            for (int d = 0; d < 3; ++d) {
+                cell.lo[d] = std::min(cell.lo[d], mesh.vertices[3 * v + d]);
+                hi[d] = std::max(hi[d], mesh.vertices[3 * v + d]);
+            }
+        }
+        for (int d = 0; d < 3; ++d) {
+            cell.h[d] = hi[d] - cell.lo[d];
+            const auto it = std::lower_bound(axes[d].begin(), axes[d].end(), cell.lo[d]);
+            cell.interval[d] = static_cast<std::size_t>(it - axes[d].begin());
+        }
+        retained.emplace(cell.interval, e);
+        if (mesh.attribute[e] == cut.void_attribute)
+            is_void[e] = true;
+    }
+    struct Record {
+        Index cut_gid, neighbor_gid;
+        Local side;
+        Real area;
+        V centroid;
+    };
+    std::vector<Record> records;
+    for (std::size_t r = 0; r < cut.cut_elem.size(); ++r) {
+        const auto e = cut.cut_elem[r];
+        const auto& cell = cells[e];
+        std::array<long double, 6> area{};
+        std::array<std::array<long double, 3>, 6> moment{};
+        // Scan once, preserving each side's original quadrature order and the
+        // Real multiplication used by FVM before accumulating in long double.
+        for (auto q = cut.sq_off[r]; q < cut.sq_off[r + 1]; ++q) {
+            const auto side = cut.sq_side[q];
+            const auto w = cut.sq_w[q];
+            if (side < 0 || w == 0)
+                continue;
+            area[side] += w;
+            for (int d = 0; d < 3; ++d) {
+                const Real offset = cell.h[d] * cut.sq_xi[d][q];
+                moment[side][d] += static_cast<long double>(w) * offset;
+            }
+        }
+        for (Local side = 0; side < 6; ++side) {
+            if (area[side] == 0)
+                continue;
+            const auto axis = side / 2;
+            auto neighbor = cell.interval;
+            if (side % 2)
+                ++neighbor[axis];
+            else {
+                if (neighbor[axis] == 0)
+                    continue;
+                --neighbor[axis];
+            }
+            const auto found = retained.find(neighbor);
+            if (found == retained.end())
+                continue;
+            const auto n = found->second;
+            if (is_void[n] || is_cut[n])
+                continue;
+            const auto& h = cells[n].h;
+            const Real full = h[(axis + 1) % 3] * h[(axis + 2) % 3];
+            const Real opening = static_cast<Real>(area[side]);
+            if (!(std::abs(full - opening) > 1e-12 * std::max(full, opening)))
+                continue;
+            Record record{mesh.elem_gid[e], mesh.elem_gid[n], side, opening, {}};
+            for (int d = 0; d < 3; ++d)
+                record.centroid[d] = cell.lo[d] + static_cast<Real>(moment[side][d] / area[side]);
+            records.push_back(record);
+        }
+    }
+    std::sort(records.begin(), records.end(), [](const Record& a, const Record& b) {
+        return std::tie(a.cut_gid, a.side) < std::tie(b.cut_gid, b.side);
+    });
+    for (const auto& record : records) {
+        cut.psf_elem_gid[0].push_back(record.cut_gid);
+        cut.psf_elem_gid[1].push_back(record.neighbor_gid);
+        cut.psf_side.push_back(record.side);
+        cut.psf_area.push_back(record.area);
+        cut.psf_centroid.push_back(record.centroid);
+    }
+}
 Expected<PreparedCut> prepare_finalize(const HexMeshArrays& mesh,
                                        const CutOptions& o,
                                        Expected<CutLayerArrays> result,
@@ -1611,6 +1720,8 @@ Expected<PreparedCut> prepare_finalize(const HexMeshArrays& mesh,
         if (auto fault = union_fault("final_validation", true, pending_void))
             return *fault;
     }
+    // PreparedCut stores only changed mesh fields; axes remain on the source.
+    fill_partial_shared_faces(m, mesh.axes, c);
     return prepared;
 }
 CutLayerArrays commit_finalize(HexMeshArrays& mesh, PreparedCut&& prepared) {

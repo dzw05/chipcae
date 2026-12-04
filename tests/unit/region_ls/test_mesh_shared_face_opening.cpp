@@ -289,20 +289,8 @@ struct Records {
     std::vector<Real> area;
     std::vector<Vector> centroid;
 };
-// Test-first bridge only: absent public members mean no exported records. This
-// keeps the baseline buildable, while the raw pairing assertion demonstrates the
-// missing behavior. Once fields exist, every check below reads production data.
-template <class Cut>
-Records records(const Cut& c) {
-    if constexpr (requires {
-                      c.psf_elem_gid;
-                      c.psf_side;
-                      c.psf_area;
-                      c.psf_centroid;
-                  })
-        return {c.psf_elem_gid, c.psf_side, c.psf_area, c.psf_centroid};
-    else
-        return {};
+Records records(const CutLayerArrays& c) {
+    return {c.psf_elem_gid, c.psf_side, c.psf_area, c.psf_centroid};
 }
 struct State {
     std::vector<Box> box;

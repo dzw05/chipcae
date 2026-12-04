@@ -42,6 +42,13 @@ struct CutLayerArrays {
     std::vector<Index> cut_elem_gid;
     std::vector<Local> void_elem, small_subs;
     std::vector<std::array<Real, 3>> exterior_area_vector;
+
+    // Partially shared Cartesian faces (I5 v0.3.3), ordered by (cut GID, side).
+    // [0] is cut; [1] is a retained, nonvoid, uncut neighbor. Host only.
+    std::array<std::vector<Index>, 2> psf_elem_gid;
+    std::vector<Local> psf_side; // 0..5 = xmin..zmax as seen from [0].
+    std::vector<Real> psf_area;
+    std::vector<std::array<Real, 3>> psf_centroid; // Physical coordinates.
 };
 template <class MemSpace>
 struct CutLayerView {
