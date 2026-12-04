@@ -28,6 +28,9 @@ target_link_libraries(cut_union_dump_actual PRIVATE chipcae::geometry chipcae_me
 chipcae_set_warnings(cut_union_dump_actual)
 # The mesh CI job builds k1_cut explicitly before running all mesh-labelled tests.
 add_dependencies(k1_cut cut_exact_oracle_dump cut_union_dump_actual)
+if(TARGET chipcae_test_mesh_prism_cells)
+  add_dependencies(k1_cut chipcae_test_mesh_prism_cells)
+endif()
 set(_oracle_groups levels variants aniso)
 if(CHIPCAE_ENABLE_MFEM)
   list(APPEND _oracle_groups fem)
