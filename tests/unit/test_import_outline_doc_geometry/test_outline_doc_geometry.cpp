@@ -100,6 +100,9 @@ std::vector<Case> cases() {
          polygon({{"0", "0"}, {"3", "0"}, {"2", "0"}, {"4", "0"}, {"4", "3"}, {"0", "3"}})},
         {"C4_three_line_open_chain", bottom + right + top},
         {"C5_degree_three_T", cycle + line("4", "0", "2", "1")},
+        // Nested Lines are malformed primitives even if their endpoints form a rectangle.
+        {"extra_nested_lines",
+         "<Line startX=\"0\" startY=\"0\" endX=\"4\" endY=\"0\">" + right + top + left + "</Line>"},
         // Adjacent duplicates and repeated closure are harmless on either side.
         {"extra_adjacent_duplicates",
          polygon({{"0", "0"},
