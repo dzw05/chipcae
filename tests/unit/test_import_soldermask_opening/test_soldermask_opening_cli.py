@@ -188,6 +188,10 @@ def generate(directory, exe):
                 '"soldermask_opening":"air_opening_reg"}'
     add("duplicate-key", single, [(5, 5, .1)], ("F1",), mapping=duplicate)
     add("reserved-source", board(mask_material="soldermask_opening"), mapping=ENABLED)
+    unequal = board(pad(labels=("F1",)) + "\n" + pad(("R",), x=5.2, labels=("F2",)))
+    unequal = unequal.replace('</DictionaryStandard>',
+        '<EntryStandard id="R"><Circle diameter="0.4"/></EntryStandard></DictionaryStandard>', 1)
+    add("unequal-radii", unequal, [(5, 5, .1), (5.2, 5, .2)], ("F1", "F2"))
     for radius in (10, 100, 1000):
         for ratio in (0, 1, 1.5, 2, 3):
             r = radius / 1000
@@ -283,6 +287,35 @@ include("${OPENING_CMAKE}")
                         self.assertNotEqual(process.returncode, 0, output)
                         self.assertIn("acceptance requires chipcae_stack", output)
 
+    def test_cli_selection_includes_generator_fixture(self):
+        # Locate the configured build from its importer, independent of build-dir name.
+        build = next(parent for parent in Path(executable()).parents
+                     if (parent / "CMakeCache.txt").is_file())
+        process = subprocess.run(
+            ["ctest", "--test-dir", str(build), "-N", "-R", "^import_soldermask_opening_cli$"],
+            capture_output=True, text=True, timeout=90)
+        self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
+        self.assertIn("import_soldermask_opening_generate", process.stdout,
+                      "CLI-only selection must automatically include its generation fixture")
+
+    def test_missing_shared_products_fail_without_skip(self):
+        with tempfile.TemporaryDirectory(prefix="opening-products-missing-") as directory:
+            empty = Path(directory)
+            for value in (None, str(empty / "absent"), str(empty)):
+                with self.subTest(products=value):
+                    env = dict(os.environ)
+                    env.pop("CHIPCAE_SOLDERMASK_OPENING_PRODUCTS", None)
+                    if value is not None:
+                        env["CHIPCAE_SOLDERMASK_OPENING_PRODUCTS"] = value
+                    process = subprocess.run(
+                        [sys.executable, str(Path(__file__).resolve()),
+                         "SoldermaskOpeningCLI.test_consumed_circle_needs_no_b_confirmation"],
+                        env=env, capture_output=True, timeout=90)
+                    self.assertNotEqual(process.returncode, 0,
+                                        "missing shared products must fail, not regenerate")
+                    self.assertNotEqual(process.returncode, 77, process.stderr)
+                    self.assertIn(b"setUpClass", process.stderr)
+
 
 class SoldermaskOpeningCLI(unittest.TestCase):
     @classmethod
@@ -298,6 +331,39 @@ class SoldermaskOpeningCLI(unittest.TestCase):
         out = self.directory / name
         self.assertEqual((out / "exit.txt").read_text(), "0", (out / "stderr.txt").read_text())
         return out
+
+    def test_shared_generated_products_are_used(self):
+        value = os.environ.get("CHIPCAE_SOLDERMASK_OPENING_PRODUCTS")
+        self.assertTrue(value, "CTest must provide the generated products directory")
+        self.assertEqual(self.directory.resolve(), Path(value).resolve(),
+                         "setUpClass must consume the fixture instead of regenerating it")
+        self.assertIn("unequal-radii", self.cases)
+
+    def test_same_line_mixed_valid_invalid_surviving_ids_do_not_drift(self):
+        name = "same-line-multiple"
+        xml = (self.directory / f"{name}.xml").read_text()
+        base, = source_ids(xml, ("circle",))
+        line = xml.splitlines()[int(base.rsplit("/", 1)[1]) - 1]
+        self.assertEqual(re.findall(r'<StandardPrimitiveRef id="([^"]+)"', line),
+                         ["C", "O", "C", "missing"])
+        ids = [base, base + "/1", base + "/2", base + "/3"]
+        removed = {ids[0], ids[2]}
+        for filename in ("import_report.json", "defects.json"):
+            with self.subTest(filename=filename):
+                old = document(self.success(name + "-disabled"), filename)
+                new = document(self.success(name), filename)
+                if filename == "import_report.json":
+                    self.assertEqual([d["defect_id"] for d in old["defects"]
+                                      if d["defect_id"] in ids], ids)
+                    self.assertEqual([d["defect_id"] for d in new["defects"]
+                                      if d["defect_id"] in ids], [ids[1], ids[3]])
+                expected = {**old, "defects": [d for d in old["defects"]
+                                              if d["defect_id"] not in removed]}
+                if filename == "import_report.json":
+                    expected["tier_counts"] = {**old["tier_counts"],
+                                               "B": old["tier_counts"]["B"] - 2}
+                # Full records compare all eleven fields and their original order.
+                self.assertEqual(new, expected)
 
     def test_same_line_circles_are_modeled_and_other_diagnostics_preserved(self):
         for name in ("same-line-O", "same-line-HUGE", "same-line-missing",

@@ -173,6 +173,42 @@ double reference_area(const J& test) {
         }
     return mode == "half" ? area / 2 : area;
 }
+// Independent reference contract: MathWorld, "Circle-Circle Intersection":
+// https://mathworld.wolfram.com/Circle-CircleIntersection.html
+// Two sectors minus the common triangles reduce, for R=r, to the old lens formula.
+// TEST-FIRST compilation stub for the planned general oracle. Keep the old
+// equal-radius behavior until the implementation pass supplies the R-dependent formula.
+double lens(double r, double /*R*/, double d) {
+    return lens(r, d);
+}
+void lens_equal_radius_reduction() {
+    for (const double r : {10e-6, 100e-6, 1000e-6})
+        for (const double ratio : {0., 1., 1.5, 2., 3.}) {
+            const auto d = ratio * r;
+            const double old = d >= 2 * r ? 0
+                                          : 2 * r * r * std::acos(d / (2 * r)) -
+                                                .5 * d * std::sqrt(4 * r * r - d * d);
+            const auto actual = lens(r, r, d);
+            require(std::abs(actual - old) <= (old > 0 ? 1e-12 * old : 1e-30),
+                    "general lens must reduce to the original equal-radius formula");
+        }
+}
+void lens_general_branches() {
+    constexpr double r = 1e-4, R = 2e-4;
+    for (const auto& [d, expected] :
+         std::vector<std::pair<double, double>>{{4e-4, 0},
+                                                {r + R, 0},
+                                                {0, std::numbers::pi * r * r},
+                                                {5e-5, std::numbers::pi * r * r},
+                                                {R - r, std::numbers::pi * r * r},
+                                                {2e-4, 1.4030664396857388e-8}}) {
+        for (const bool swap : {false, true}) {
+            const auto actual = lens(swap ? R : r, swap ? r : R, d);
+            require(std::abs(actual - expected) <= (expected > 0 ? expected * 1e-12 : 1e-30),
+                    "general lens external/tangent/concentric/contained/partial branch");
+        }
+    }
+}
 void geometry(const fs::path& products, const J& test, double& maximum_error) {
     const auto name = test.at("name").as<std::string>();
     const auto dir = products / name;
@@ -530,6 +566,129 @@ void private_contract(const fs::path& products) {
     std::cout << "private context and direct writer: opening contract + exact symmetric difference "
                  "validated\n";
 }
+// opening_profile and model.outline both collect a single Profile contour.
+// This is an existing limitation; these tests do not change multi-contour behavior.
+void check_opening_output(const fs::path& dir, bool enabled) {
+    const auto document = json(dir / "stack.json");
+    bool opening_role = false;
+    for (const auto& layer : document.at("layers").array_range())
+        if (layer.at("name").as<std::string>() == "F.Mask" && layer.contains("copper")) {
+            const auto& copper = layer.at("copper");
+            opening_role =
+                copper.contains("role") && copper.at("role").as<std::string>() == "opening";
+            if (enabled)
+                require(layer.at("kind").as<std::string>() == "Patterned" &&
+                            copper.at("metal").as<std::string>() == "air_opening_reg",
+                        "unique capture must export Patterned opening with mapped fill");
+        }
+    require(opening_role == enabled, "unexpected F.Mask opening role");
+    const auto ps = polyset(dir);
+    bool nonempty = false;
+    for (const auto& layer : ps.layers) {
+        if (layer.name == "F.Mask#opening")
+            nonempty = !layer.coordinates.empty();
+        // Extreme coordinates must never reach the small-board int64 area helper.
+        for (const auto coordinate : layer.coordinates)
+            require(coordinate >= clip::MIN_COORD && coordinate <= clip::MAX_COORD,
+                    "exported vertex exceeds Clipper2 coordinate range");
+    }
+    require(nonempty == enabled, "unexpected F.Mask#opening geometry");
+}
+void write_opening_output(const fs::path& dir,
+                          const ecad::EcadModel& model,
+                          const ecad::detail::SoldermaskOpeningContext& context) {
+    fs::create_directories(dir);
+    std::string error;
+    require(ecad::detail::to_stack_openings(
+                model, context, dir / "stack.json", dir / "board.polyset", &error),
+            error);
+}
+void duplicate_capture_names_do_not_enable_openings(const fs::path& products) {
+    ecad::detail::SoldermaskOpeningContext original_context;
+    const auto original = private_read(products / "single.xml", original_context);
+    for (const bool duplicate : {false, true}) {
+        auto model = original;
+        auto context = original_context;
+        if (duplicate) {
+            const auto capture =
+                std::find_if(model.omitted_masks.begin(),
+                             model.omitted_masks.end(),
+                             [](const auto& mask) { return mask.layer.name == "F.Mask"; });
+            require(capture != model.omitted_masks.end(), "missing F.Mask capture");
+            const auto copy = *capture;
+            model.omitted_masks.push_back(copy);
+        }
+        std::string error;
+        require(ecad::detail::restore_solder_masks_openings(
+                    model, products / "single/map.json", context, &error),
+                error);
+        const auto& opening = context.layers.at("F.Mask");
+        require(opening.enabled == !duplicate &&
+                    opening.fill_material == (duplicate ? "" : "air_opening_reg"),
+                "duplicate captures must leave every opening disabled and unfilled");
+        require(ecad::apply_material_map(model, products / "single/map.json", &error), error);
+        const auto dir = products / (duplicate ? "duplicate-capture" : "unique-capture");
+        write_opening_output(dir, model, context);
+        check_opening_output(dir, !duplicate);
+    }
+}
+void template_translation_clipper2_limit(const fs::path& products) {
+    ecad::detail::SoldermaskOpeningContext normal_context;
+    auto normal = private_read(products / "single.xml", normal_context);
+    private_restore(normal, products / "single/map.json", normal_context);
+    require(normal_context.layers.at("F.Mask").enabled &&
+                normal_context.layers.at("F.Mask").fill_material == "air_opening_reg",
+            "normal-size control must enable openings");
+    const auto normal_dir = products / "translation-normal";
+    write_opening_output(normal_dir, normal, normal_context);
+    check_opening_output(normal_dir, true);
+    constexpr double dbu = 1e-7, radius_m = 100e-6;
+    // 16384 grid units exceeds double ULP and XML round-trip error at MAX_COORD.
+    const double center_grid = static_cast<double>(clip::MAX_COORD) + 16384.;
+    const double center_mm = center_grid * dbu * 1e3;
+    require(std::isfinite(center_mm) && std::isfinite(radius_m) && radius_m > 0 &&
+                center_grid + radius_m / dbu >= static_cast<double>(clip::MAX_COORD) &&
+                center_mm * 1e-3 / normal.dbu_m <
+                    static_cast<double>(std::numeric_limits<std::int64_t>::max()),
+            "limit fixture must be finite, outside Clipper2 and safe on public integer grid");
+    for (const auto axis : {0, 1})
+        for (const auto sign : {-1, 1}) {
+            auto xml = bytes(products / "single.xml");
+            const auto start = xml.find("<Location");
+            const auto end = xml.find("/>", start);
+            require(start != std::string::npos && end != std::string::npos,
+                    "missing single pad location");
+            std::ostringstream location;
+            location << std::setprecision(std::numeric_limits<double>::max_digits10)
+                     << "<Location x=\"" << (axis == 0 ? sign * center_mm : 5.) << "\" y=\""
+                     << (axis == 1 ? sign * center_mm : 5.) << "\"/>";
+            xml.replace(start, end + 2 - start, location.str());
+            const auto name = "translation-" + std::to_string(axis) + "-" + std::to_string(sign);
+            const auto file = products / (name + ".xml");
+            std::ofstream(file) << xml;
+            const auto lines = source_lines(file, {"F1"});
+            ecad::detail::SoldermaskOpeningContext context;
+            auto model = private_read(file, context);
+            private_restore(model, products / "single/map.json", context);
+            require(std::any_of(model.report.unsupported.begin(),
+                                model.report.unsupported.end(),
+                                [&](const auto& entry) {
+                                    return entry.element == "StandardPrimitiveRef" &&
+                                           lines.contains(entry.line);
+                                }),
+                    "out-of-range SPR was consumed");
+            const auto& refs = context.spr_references.at(*lines.begin());
+            require(refs.size() == 1 && !refs.front().consumed && refs.front().layer.empty(),
+                    "out-of-range source reference became a modeled candidate");
+            for (const auto& [name, opening] : context.layers)
+                require(!opening.enabled && opening.fill_material.empty() &&
+                            opening.openings.empty(),
+                        "out-of-range translation retained an opening candidate: " + name);
+            const auto dir = products / name;
+            write_opening_output(dir, model, context);
+            check_opening_output(dir, false);
+        }
+}
 void private_writer_grid_validation(const fs::path& products) {
     ecad::detail::SoldermaskOpeningContext context;
     auto model = private_read(products / "single.xml", context);
@@ -717,6 +876,12 @@ int main(int argc, char** argv) {
     test("boolean_results_discard_degenerate_rings", boolean_results_discard_degenerate_rings);
     test("private_profile_fine_coordinates", [&] { private_profile_fine_coordinates(products); });
     test("private_context_contract", [&] { private_contract(products); });
+    test("lens_equal_radius_reduction", lens_equal_radius_reduction);
+    test("lens_general_branches", lens_general_branches);
+    test("template_translation_clipper2_limit",
+         [&] { template_translation_clipper2_limit(products); });
+    test("duplicate_capture_names_do_not_enable_openings",
+         [&] { duplicate_capture_names_do_not_enable_openings(products); });
     test("private_writer_grid_validation", [&] { private_writer_grid_validation(products); });
     test("private_disabled_and_repeated_restore", [&] { private_disabled(products); });
     test("private_context_isolation", [&] { private_isolation(products); });
@@ -731,6 +896,13 @@ int main(int argc, char** argv) {
                                       "scan-");
                               }) == 15,
                 "the 3 radii x 5 distances scan must contain all 15 cases");
+        require(std::count_if(manifest.array_range().begin(),
+                              manifest.array_range().end(),
+                              [](const auto& entry) {
+                                  return entry.at("name").template as<std::string>() ==
+                                         "unequal-radii";
+                              }) == 1,
+                "manifest must contain the unequal-radii geometry acceptance");
         std::size_t checked_scans = 0;
         for (const auto& entry : manifest.array_range()) {
             const auto name = entry.at("name").as<std::string>();
