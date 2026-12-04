@@ -407,6 +407,11 @@ inline fv::FvGrid hand_grid(const mesh::HexMeshArrays& m, const std::vector<Poly
             f.area = s.area;
             f.area_vector = s.area_vector;
             f.centroid = s.centroid();
+            Vec offset{};
+            for (int d = 0; d < 3; ++d)
+                offset[d] = static_cast<double>(static_cast<long double>(f.centroid[d]) -
+                                                g.cv_centroid[c][d]);
+            g.r_f.push_back(offset);
             g.cv_faces.push_back(static_cast<std::int64_t>(g.faces.size()));
             g.faces.push_back(f);
         }

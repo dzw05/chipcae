@@ -1,6 +1,7 @@
 #include "chipcae/mesh/background/tensor_grid.hpp"
 #include "chipcae/mesh/cut/detail/outline_nonconvex.hpp"
 #include "chipcae/mesh/cut/region_cut.hpp"
+#include "concave_test_util.hpp"
 #include "fvm_test_util.hpp"
 
 #include <cctype>
@@ -99,11 +100,37 @@ FullFace full_face(const Sample& s, std::size_t r) {
     vector[axis] = (side % 2 ? 1 : -1) * area;
     return {area, center, h, vector};
 }
+// The oracle is the divergence identity V*I; neither defect uses the other
+// implementation as its expected tensor. Reverting to absolute subtraction
+// must lose the representation improvement on the small fixture cells.
+long double absolute_coordinate_defect(const fv::FvGrid& g, std::size_t c) {
+    long double moment[3][3]{};
+    for (auto j = g.cv_face_off[c]; j < g.cv_face_off[c + 1]; ++j) {
+        const auto& f = g.faces[g.cv_faces[j]];
+        const auto sign = f.lo == static_cast<std::int64_t>(c) ? 1 : -1;
+        for (int a = 0; a < 3; ++a)
+            for (int b = 0; b < 3; ++b)
+                moment[a][b] += sign * static_cast<long double>(f.area_vector[a]) *
+                                (static_cast<long double>(f.centroid[b]) - g.cv_centroid[c][b]);
+    }
+    long double defect = 0;
+    const long double volume = g.cv_volume[c];
+    for (int a = 0; a < 3; ++a)
+        for (int b = 0; b < 3; ++b)
+            defect = std::max(defect, std::abs(moment[a][b] - (a == b ? volume : 0)) / volume);
+    return defect;
+}
 void geometry(const fv::FvGrid& g) {
     require(!g.cv_volume.empty(), "nonempty physical grid");
     for (std::size_t c = 0; c < g.cv_volume.size(); ++c) {
         const auto defect = take(fv::detail::geometry_defect(g, c), "geometry_defect");
         near(defect, 0, 1e-12, 0, "every CV geometry defect <= 1e-12");
+        std::ostringstream comparison;
+        comparison << std::setprecision(17)
+                   << "local offset defect <= absolute coordinate defect + 1e-15 gid="
+                   << g.cv_elem_gid[c] << " new=" << defect
+                   << " old=" << absolute_coordinate_defect(g, c);
+        require(defect <= absolute_coordinate_defect(g, c) + 1e-15L, comparison.str());
     }
     near(g.max_identity_defect, 0, 1e-12, 0, "max_identity_defect <= 1e-12");
 }
@@ -454,6 +481,12 @@ int main(int argc, char** argv) {
         split_faces(s, take(fv::build_grid(s.mesh, &s.cut), "record roundoff build_grid"));
     });
     suite.run("n_psf=0 full-coverage exact Cartesian control", full_control);
+    suite.run("local offsets retain the identity after concave subcell merging", [] {
+        const auto f = concave_test::fixture(2);
+        require(std::find(f.grid.cv_kind.begin(), f.grid.cv_kind.end(), 2) != f.grid.cv_kind.end(),
+                "fixture exercises merged CVs");
+        geometry(f.grid);
+    });
     suite.run("uniform temperature with adiabatic embedded faces", uniform_temperature);
     suite.run("volume source balances outward boundary flux", energy_balance);
     suite.run("explicit embedded Robin h=0 equals default insulation",
