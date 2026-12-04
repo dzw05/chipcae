@@ -54,3 +54,11 @@ set_tests_properties(mesh_cut_union_actual cut_exact_oracle_selftest PROPERTIES
   LABELS "mesh;tierA;oracle" TIMEOUT 300 SKIP_RETURN_CODE 77)
 set_property(TEST mesh_cut_union_actual cut_exact_oracle_selftest APPEND PROPERTY
   ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")
+
+# Mesh CI builds k1_cut explicitly; build and label the shared-face test with it.
+add_dependencies(k1_cut chipcae_autotest_tests_unit_region_ls_mesh_shared_face_opening)
+set_tests_properties(mesh_shared_face_opening PROPERTIES LABELS "mesh;cut;tierA" TIMEOUT 60)
+if(CHIPCAE_ENABLE_MFEM)
+  target_link_libraries(chipcae_autotest_tests_unit_region_ls_mesh_shared_face_opening PRIVATE chipcae_mesh_mfem)
+  target_compile_definitions(chipcae_autotest_tests_unit_region_ls_mesh_shared_face_opening PRIVATE CHIPCAE_ENABLE_MFEM=1)
+endif()
