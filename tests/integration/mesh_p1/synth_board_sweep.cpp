@@ -6,7 +6,6 @@
 #include <cstddef>
 #include <iomanip>
 #include <iostream>
-#include <numeric>
 #include <sstream>
 #include <string>
 #include <sys/resource.h>
@@ -102,7 +101,11 @@ HexMeshArrays build(const StackModel& s, const GridOptions& o, const Context& c)
     return std::move(result.value());
 }
 
-void validate(const BoardSpec& b, const StackModel& s, const HexMeshArrays& m, const Context& c) {
+void validate(const BoardSpec& b,
+              const StackModel& s,
+              const HexMeshArrays& m,
+              const Context& c,
+              Local ranks) {
     std::size_t nz = 0;
     double thickness = 0;
     for (const auto& l : b.layers) {
@@ -211,6 +214,23 @@ void validate(const BoardSpec& b, const StackModel& s, const HexMeshArrays& m, c
                 counts[i],
                 columns * static_cast<std::size_t>(b.layers[i].n_elem_min));
     }
+    if (ranks == 2) {
+        c.check(m.partitioning.size() == m.attribute.size(),
+                "synth_partition_columns size",
+                m.partitioning.size(),
+                m.attribute.size());
+        for (std::size_t e = 0; e < m.attribute.size(); ++e) {
+            const auto label = "synth_partition_columns cell=" + std::to_string(e);
+            c.check(m.partitioning[e] >= 0 && m.partitioning[e] < ranks,
+                    label + " owner",
+                    m.partitioning[e],
+                    "[0,2)");
+            c.check(m.partitioning[e] == m.partitioning[(e / nz) * nz],
+                    label,
+                    m.partitioning[e],
+                    m.partitioning[(e / nz) * nz]);
+        }
+    }
 }
 
 void deterministic(const HexMeshArrays& a, const HexMeshArrays& b, const Context& c) {
@@ -254,34 +274,10 @@ int main() {
                 const Context c(b, o);
                 const auto tick = Clock::now();
                 const auto m = build(s, o, c);
-                validate(b, s, m, c);
+                validate(b, s, m, c, ranks);
                 const auto replay = build(s, o, c);
-                validate(b, s, replay, c);
+                validate(b, s, replay, c, ranks);
                 deterministic(m, replay, c);
-                if (ranks == 2) {
-                    const auto nz =
-                        std::accumulate(b.layers.begin(),
-                                        b.layers.end(),
-                                        std::size_t{0},
-                                        [](std::size_t n, const LayerSpec& l) {
-                                            return n + static_cast<std::size_t>(l.n_elem_min);
-                                        });
-                    c.check(m.partitioning.size() == m.attribute.size(),
-                            "synth_partition_columns size",
-                            m.partitioning.size(),
-                            m.attribute.size());
-                    for (std::size_t e = 0; e < m.attribute.size(); ++e) {
-                        const auto label = "synth_partition_columns cell=" + std::to_string(e);
-                        c.check(m.partitioning[e] >= 0 && m.partitioning[e] < ranks,
-                                label + " owner",
-                                m.partitioning[e],
-                                "[0,2)");
-                        c.check(m.partitioning[e] == m.partitioning[(e / nz) * nz],
-                                label,
-                                m.partitioning[e],
-                                m.partitioning[(e / nz) * nz]);
-                    }
-                }
                 std::ostringstream msg;
                 msg << c.prefix << " cells=" << m.attribute.size() << " elapsed_ms="
                     << std::chrono::duration<double, std::milli>(Clock::now() - tick).count();
@@ -299,7 +295,7 @@ int main() {
                  rejected.error().path,
                  "layers");
         o.max_ratio = 10;
-        validate(ratio, s, build(s, o, rc), rc);
+        validate(ratio, s, build(s, o, rc), rc, o.ranks);
         o = options(table[2]);
         o.cell_budget = 100;
         const Context bc(table[2], o);

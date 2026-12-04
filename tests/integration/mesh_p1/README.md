@@ -74,7 +74,8 @@ It carries the `mesh;mpi;preview` labels and is also required explicitly with
 100×100 mm), `layers15` (15 layers, 20×20 mm), and `graded` (two layers,
 10×10 mm, reciprocal 1.5 grading). Each runs with (ranks, levels) of
 (1,0), (1,1), and (2,0), with a second build for exact vector/report replay.
-Both builds independently run the analytic checks, for 30 validated table builds.
+Both builds independently run the analytic checks and two-rank column ownership
+checks, for 30 validated table builds.
 Analytic input parameters determine total/per-layer volumes and cell thicknesses
 (relative tolerance 1e-12), layer boundaries (1e-14), and layer counts.
 Axes are strictly increasing with exact outline endpoints; GIDs and column
