@@ -28,6 +28,9 @@ target_link_libraries(cut_union_dump_actual PRIVATE chipcae::geometry chipcae_me
 chipcae_set_warnings(cut_union_dump_actual)
 # The mesh CI job builds k1_cut explicitly before running all mesh-labelled tests.
 add_dependencies(k1_cut cut_exact_oracle_dump cut_union_dump_actual)
+if(TARGET chipcae_test_mesh_prism_cells)
+  add_dependencies(k1_cut chipcae_test_mesh_prism_cells)
+endif()
 set(_oracle_groups levels variants aniso)
 if(CHIPCAE_ENABLE_MFEM)
   list(APPEND _oracle_groups fem)
@@ -51,3 +54,11 @@ set_tests_properties(mesh_cut_union_actual cut_exact_oracle_selftest PROPERTIES
   LABELS "mesh;tierA;oracle" TIMEOUT 300 SKIP_RETURN_CODE 77)
 set_property(TEST mesh_cut_union_actual cut_exact_oracle_selftest APPEND PROPERTY
   ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")
+
+# Mesh CI builds k1_cut explicitly; build and label the shared-face test with it.
+add_dependencies(k1_cut chipcae_autotest_tests_unit_region_ls_mesh_shared_face_opening)
+set_tests_properties(mesh_shared_face_opening PROPERTIES LABELS "mesh;cut;tierA" TIMEOUT 60)
+if(CHIPCAE_ENABLE_MFEM)
+  target_link_libraries(chipcae_autotest_tests_unit_region_ls_mesh_shared_face_opening PRIVATE chipcae_mesh_mfem)
+  target_compile_definitions(chipcae_autotest_tests_unit_region_ls_mesh_shared_face_opening PRIVATE CHIPCAE_ENABLE_MFEM=1)
+endif()

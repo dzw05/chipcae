@@ -8,10 +8,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <iomanip>
 #include <iostream>
 #include <limits>
 #include <numeric>
 #include <set>
+#include <span>
+#include <sstream>
 #include <stdexcept>
 namespace chipcae::mesh {
 Expected<Real> detail::column_partition_imbalance(
@@ -292,14 +296,65 @@ bool polygon_crosses(const Footprint& f, Real x0, Real y0, Real x1, Real y1) {
         area += cross(clipped[0], clipped[i], clipped[i + 1]);
     return std::abs(area) > 0;
 }
+Error below_kz_min(std::size_t layer, Local count, Local minimum) {
+    return Error{"layers/kz_min",
+                 "KZ_BELOW_MIN layer=" + std::to_string(layer) + " kz=" + std::to_string(count) +
+                     " min=" + std::to_string(minimum)};
+}
+Expected<bool> check_kz_min(const StackModel& stack, const GridOptions& options) {
+    if (options.kz_min > 1)
+        for (std::size_t i = 0; i < stack.layers.size(); ++i)
+            if (stack.layers[i].n_elem_min < options.kz_min)
+                return below_kz_min(i, stack.layers[i].n_elem_min, options.kz_min);
+    return true;
+}
+// These checked values are diagnostic only; rejection arithmetic stays at each call site.
+std::string budget_suffix(const StackModel& stack,
+                          const GridOptions& options,
+                          std::uint64_t nx,
+                          std::uint64_t ny) {
+    if (options.kz_min == 1)
+        return {};
+    std::uint64_t nz = 0, cells = 0;
+    bool sum_overflow = false;
+    for (const auto& layer : stack.layers) {
+        std::uint64_t next = 0;
+        if (__builtin_add_overflow(nz, static_cast<std::uint64_t>(layer.n_elem_min), &next))
+            sum_overflow = true;
+        nz = next;
+    }
+    const bool product_overflow = sum_overflow || __builtin_mul_overflow(nx, ny, &cells) ||
+                                  __builtin_mul_overflow(cells, nz, &cells);
+    return " [kz_min=" + std::to_string(options.kz_min) +
+           " nz=" + (sum_overflow ? "overflow" : std::to_string(nz)) + " nx=" + std::to_string(nx) +
+           " ny=" + std::to_string(ny) +
+           " dense_cells=" + (product_overflow ? "overflow" : std::to_string(cells)) +
+           " cell_budget=" + std::to_string(options.cell_budget) + "]";
+}
+std::string interface_suffix(const StackModel& stack,
+                             const GridOptions& options,
+                             std::size_t lower,
+                             std::size_t upper,
+                             Real last_dz,
+                             Real dz) {
+    if (options.kz_min == 1)
+        return {};
+    std::ostringstream suffix;
+    suffix << std::setprecision(17) << " [kz_min=" << options.kz_min
+           << " lower=" << stack.layers[lower].name << " upper=" << stack.layers[upper].name
+           << " dz_lower=" << last_dz << " dz_upper=" << dz
+           << " ratio=" << std::max(dz / last_dz, last_dz / dz)
+           << " max_ratio=" << options.max_ratio << ']';
+    return suffix.str();
+}
 Expected<std::array<AxisSegments, 2>>
 plan_axes(const StackModel& s, const GridOptions& o, HexMeshArrays& m) {
-    if (!s.symmetry.empty() && s.symmetry != "none")
-        return Error{"symmetry", "symmetry other than none is not implemented"};
     if (o.nx < 1 || o.ny < 1 || o.ranks < 1 || o.cell_budget < 1 || o.coarse_eq_cap < 1 ||
         !(o.snap_tol >= 0) || !(o.max_ratio >= 1) || !std::isfinite(o.snap_tol) ||
-        !std::isfinite(o.max_ratio))
+        !std::isfinite(o.max_ratio) || o.kz_min < 1)
         return Error{"grid", "invalid options"};
+    if (!s.symmetry.empty() && s.symmetry != "none")
+        return Error{"symmetry", "symmetry other than none is not implemented"};
     const auto& b = s.outline.box;
     if (!(b[2] > b[0] && b[3] > b[1]) ||
         !std::all_of(b.begin(), b.end(), [](Real x) { return std::isfinite(x); }) ||
@@ -313,19 +368,25 @@ plan_axes(const StackModel& s, const GridOptions& o, HexMeshArrays& m) {
             if (!names.insert(r.name).second)
                 return Error{"regions", "ambiguous cross-layer region name"};
     }
+    auto kz_check = check_kz_min(s, o);
+    if (!kz_check)
+        return kz_check.error();
     if (o.nx > o.cell_budget || o.ny > o.cell_budget || Index(o.nx) > o.cell_budget / o.ny)
         return Error{"cell_budget",
-                     "requested xy resolution exceeds budget; reduce nx/ny explicitly"};
+                     "requested xy resolution exceeds budget; reduce nx/ny explicitly" +
+                         budget_suffix(s, o, o.nx, o.ny)};
     Index minimum_z = 0;
     for (const auto& l : s.layers) {
         if (l.n_elem_min < 1 || l.n_elem_min > o.cell_budget - minimum_z)
             return Error{"cell_budget",
-                         "minimum layer counts exceed budget; revise n_elem_min explicitly"};
+                         "minimum layer counts exceed budget; revise n_elem_min explicitly" +
+                             budget_suffix(s, o, o.nx, o.ny)};
         minimum_z += l.n_elem_min;
     }
     if (Index(o.nx) * o.ny > o.cell_budget / minimum_z)
         return Error{"cell_budget",
-                     "requested xyz resolution exceeds budget; revise nx/ny/n_elem_min explicitly"};
+                     "requested xyz resolution exceeds budget; revise nx/ny/n_elem_min explicitly" +
+                         budget_suffix(s, o, o.nx, o.ny)};
     if (o.levels < 0 || o.levels > 31)
         return Error{"HIERARCHY_INVALID", "invalid hierarchy options"};
     std::array<AxisSegments, 2> segments;
@@ -378,7 +439,8 @@ plan_axes(const StackModel& s, const GridOptions& o, HexMeshArrays& m) {
                     Real(static_cast<std::size_t>(std::numeric_limits<Local>::max()) - total))
                 return Error{"cell_budget",
                              "xy grading refinement exceeds budget; revise feature spacing or "
-                             "nx/ny explicitly"};
+                             "nx/ny explicitly" +
+                                 budget_suffix(s, o, o.nx, o.ny)};
             Local count = std::max(minimum, static_cast<Local>(proposed));
             segments[a].counts.push_back(count);
             total += static_cast<std::size_t>(count);
@@ -426,7 +488,8 @@ Expected<bool> plan_z(const StackModel& s,
             if (last_dz > 0 && std::max(dz / last_dz, last_dz / dz) > o.max_ratio)
                 return Error{
                     "layers",
-                    "interface adjacent size ratio exceeds max_ratio; refine layer counts"};
+                    "interface adjacent size ratio exceeds max_ratio; refine layer counts" +
+                        interface_suffix(s, o, li > 0 && k == 0 ? li - 1 : li, li, last_dz, dz)};
             last_dz = dz;
             z += dz;
             if (materialize) {
@@ -527,7 +590,9 @@ build_tensor_grid(const StackModel& s, const GridOptions& o, const Polyset* poly
     }
     const auto failure = prepare(original, o, L, segments);
     if (failure != PrepareFailure::None || !within_budget(segments, cell_layer.size(), o))
-        return Error{"HIERARCHY_INVALID", "hierarchy padding violates budget or max_ratio"};
+        return Error{"HIERARCHY_INVALID",
+                     "hierarchy padding violates budget or max_ratio" +
+                         budget_suffix(s, o, count(segments[0]), count(segments[1]))};
     const auto divisor = std::size_t{1} << L;
     const auto nx0 = count(segments[0]) / divisor, ny0 = count(segments[1]) / divisor;
     if (o.levels && nx0 * ny0 < static_cast<std::size_t>(o.ranks))
@@ -546,7 +611,9 @@ build_tensor_grid(const StackModel& s, const GridOptions& o, const Polyset* poly
         m.grid_report.padding[a] = count(segments[a]) - count(original[a]);
         if (count(segments[a]) > static_cast<std::size_t>(o.cell_budget) ||
             count(segments[a]) >= static_cast<std::size_t>(std::numeric_limits<Local>::max()))
-            return Error{"cell_budget", "hierarchy padding exceeds capacity"};
+            return Error{"cell_budget",
+                         "hierarchy padding exceeds capacity" +
+                             budget_suffix(s, o, count(segments[0]), count(segments[1]))};
         for (std::size_t j = 0; j < segments[a].counts.size(); ++j)
             for (std::size_t k = 0; k < segments[a].counts[j]; ++k)
                 v.push_back(segments[a].lines[j] +
@@ -684,7 +751,8 @@ build_tensor_grid(const StackModel& s, const GridOptions& o, const Polyset* poly
     if (nx > static_cast<std::size_t>(o.cell_budget) / ny / nz)
         return Error{"cell_budget",
                      "exceeded; reduce nx=" + std::to_string(nx) + ", ny=" + std::to_string(ny) +
-                         ", nz=" + std::to_string(nz) + " explicitly"};
+                         ", nz=" + std::to_string(nz) + " explicitly" +
+                         budget_suffix(s, o, nx, ny)};
     if (nx + 1 > static_cast<std::size_t>(std::numeric_limits<Local>::max()) / (ny + 1) / (nz + 1))
         return Error{"grid", "local int32 capacity exceeded"};
     std::vector<std::size_t> columns(nx * ny), node_columns((nx + 1) * (ny + 1));
@@ -984,6 +1052,14 @@ build_tensor_grid(const StackModel& s, const GridOptions& o, const Polyset* poly
             return group.error();
         m.attr_table.references["group:" + name] = group.value().cells.attributes;
     }
+    if (o.kz_min > 1) {
+        auto divisions = layer_divisions(s, m);
+        if (!divisions)
+            return divisions.error();
+        for (std::size_t i = 0; i < divisions.value().size(); ++i)
+            if (divisions.value()[i] < o.kz_min)
+                return below_kz_min(i, divisions.value()[i], o.kz_min);
+    }
     return m;
 }
 Expected<HexMeshArrays> build_tensor_grid(const StackModel& s, const GridOptions& o) {
@@ -992,5 +1068,83 @@ Expected<HexMeshArrays> build_tensor_grid(const StackModel& s, const GridOptions
 Expected<HexMeshArrays>
 build_tensor_grid(const StackModel& s, const GridOptions& o, const Polyset& polyset) {
     return build_tensor_grid(s, o, &polyset);
+}
+Expected<std::vector<Local>> layer_divisions(const StackModel& stack, const HexMeshArrays& mesh) {
+    const Error malformed{"layers/kz_min", "layer divisions do not match stack layers"};
+    if (stack.layers.empty() || mesh.axes[2].size() < 2)
+        return malformed;
+    const auto block = mesh.axes[2].size(); // nz + 1, including the unused bottom node.
+    const auto nz = block - 1;
+    std::span<const Local> node_layers = mesh.node_layer;
+    std::vector<Local> pruned_column;
+    if (mesh.grid_report.void_cells > 0) {
+        if (mesh.node_gid.size() != mesh.node_layer.size())
+            return malformed;
+        // Pruning preserves global IDs: gid % (nz + 1) still identifies the z plane.
+        // Merge retained columns, checking that their layer labels agree at each plane.
+        pruned_column.assign(block, -1);
+        for (std::size_t i = 0; i < mesh.node_layer.size(); ++i) {
+            const auto id = mesh.node_layer[i];
+            if (mesh.node_gid[i] < 0 || id < 0 ||
+                static_cast<std::size_t>(id) >= stack.layers.size())
+                return malformed;
+            const auto k = static_cast<std::uint64_t>(mesh.node_gid[i]) % block;
+            auto& known = pruned_column[k];
+            if (known >= 0 && known != id)
+                return malformed;
+            known = id;
+        }
+        // Entirely empty layers can lose interior (or all) planes. Recover only missing
+        // void labels from the generated z axis and layer tops, never from n_elem_min.
+        if (std::find(pruned_column.begin() + 1, pruned_column.end(), -1) != pruned_column.end()) {
+            Real top = mesh.axes[2].front();
+            std::size_t k = 1;
+            for (std::size_t li = 0; li < stack.layers.size(); ++li) {
+                const auto& layer = stack.layers[li];
+                if (!(layer.thickness > 0) || !std::isfinite(layer.thickness))
+                    return malformed;
+                top += layer.thickness;
+                while (k < block && mesh.axes[2][k] <= top) {
+                    if (!std::isfinite(mesh.axes[2][k]) || mesh.axes[2][k] <= mesh.axes[2][k - 1])
+                        return malformed;
+                    if (pruned_column[k] < 0) {
+                        if (!layer.material.empty() ||
+                            li > static_cast<std::size_t>(std::numeric_limits<Local>::max()))
+                            return malformed;
+                        pruned_column[k] = static_cast<Local>(li);
+                    }
+                    ++k;
+                }
+            }
+            if (k != block)
+                return malformed;
+        }
+        if (pruned_column[0] < 0)
+            pruned_column[0] = 0; // The bottom node does not contribute a cell.
+        node_layers = pruned_column;
+    }
+    if (node_layers.size() < block || node_layers.size() % block != 0)
+        return malformed;
+    std::vector<Local> counts(stack.layers.size(), 0);
+    for (std::size_t i = 0; i < node_layers.size(); ++i) {
+        const auto id = node_layers[i];
+        if (id < 0 || static_cast<std::size_t>(id) >= counts.size() || id != node_layers[i % block])
+            return malformed;
+        if (i > 0 && i < block) {
+            if ((i > 1 && id < node_layers[i - 1]) ||
+                counts[id] == std::numeric_limits<Local>::max())
+                return malformed;
+            ++counts[id];
+        }
+    }
+    std::size_t total = 0;
+    for (auto count : counts) {
+        if (count < 1)
+            return malformed;
+        total += static_cast<std::size_t>(count);
+    }
+    if (total != nz)
+        return malformed;
+    return counts;
 }
 } // namespace chipcae::mesh

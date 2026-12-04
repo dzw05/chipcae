@@ -1,10 +1,10 @@
 name: CI
 
 # Hosted Tier A. Linux only.
-# Pull requests run lint plus one Release build. Pushes to main also run the
-# build when they change code. Docs-only pushes skip builds via lint outputs.
-# Draft pull requests run lint (and ci-ok); build-test waits until the PR is marked ready.
-# Docs-only pull requests skip the build.
+# Pull requests run lint plus GCC and clang Release builds in parallel. Pushes to
+# main also run both builds when they change code. Docs-only pushes skip builds via lint outputs.
+# Draft pull requests run lint (and ci-ok); both builds wait until the PR is marked ready.
+# Docs-only pull requests skip both builds.
 # Build-and-test can move later by setting the TIER_A_RUNNER repository variable
 # to a single runner label. Unset variables and fork PRs use ubuntu-latest.
 # The only hard merge gate is the aggregate job "CI / ci-ok" (ADR-0006).
@@ -374,6 +374,88 @@ jobs:
       - name: Install acceptance
         run: ctest --test-dir build -L '^install$' --output-on-failure
 
+  build-clang-werror:
+    name: Build clang -Werror
+    needs: lint
+    if: |
+      (github.event_name == 'push' || github.event.pull_request.draft == false) &&
+      needs.lint.result == 'success' &&
+      needs.lint.outputs.code == 'true' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.TIER_A_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang-19 cmake ninja-build ccache ripgrep python3-yaml libhdf5-dev
+          ccache --version
+          clang++-19 --version
+          cmake --version
+
+      - name: Install jsoncons for preview golden hashes
+        run: |
+          set -euo pipefail
+          source tests/integration/mesh_p1/ci/deps.lock
+          curl -fsSL "$JSONCONS_URL" -o "$RUNNER_TEMP/jsoncons.tar.gz"
+          mkdir -p "$RUNNER_TEMP/jsoncons"
+          tar -xzf "$RUNNER_TEMP/jsoncons.tar.gz" -C "$RUNNER_TEMP/jsoncons" --strip-components=1
+          cmake -S "$RUNNER_TEMP/jsoncons" -B "$RUNNER_TEMP/jsoncons-build" \
+            -DJSONCONS_BUILD_TESTS=OFF -DCMAKE_INSTALL_PREFIX="$HOME/deps/jsoncons"
+          cmake --install "$RUNNER_TEMP/jsoncons-build"
+
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.ccache
+          key: ccache-clang-release-19-${{ hashFiles('**/*.cpp', '**/*.hpp', '**/*.h', '**/CMakeLists.txt', 'cmake/**') }}
+          restore-keys: |
+            ccache-clang-release-19-
+
+      - name: Configure
+        env:
+          CCACHE_DIR: ${{ github.workspace }}/.ccache
+          CCACHE_MAXSIZE: 200M
+        run: |
+          set -euo pipefail
+          mkdir -p "$CCACHE_DIR"
+          ccache --zero-stats
+          cmake -B build -G Ninja \
+            -DCMAKE_CXX_COMPILER=clang++-19 -DCMAKE_C_COMPILER=clang-19 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCHIPCAE_WARNINGS_AS_ERRORS=ON \
+            -DCHIPCAE_ENABLE_HDF5=ON -DCHIPCAE_ENABLE_JSONCONS=ON \
+            -DCHIPCAE_MATERIAL_ENABLE_PYTHON=OFF \
+            -Djsoncons_ROOT="$HOME/deps/jsoncons"
+          rg '^CMAKE_CXX_COMPILER:' build/CMakeCache.txt
+          rg -q '^CMAKE_CXX_COMPILER:[^=]+=(.*/)?clang\+\+-19$' build/CMakeCache.txt
+
+      - name: Build (clang -Werror)
+        env:
+          CCACHE_DIR: ${{ github.workspace }}/.ccache
+          CCACHE_MAXSIZE: 200M
+        run: |
+          set -euo pipefail
+          if ! jobs="$(nproc)"; then
+            jobs=2
+          fi
+          case "$jobs" in
+            ''|*[!0-9]*|0) jobs=2 ;;
+            [1-4]) ;;
+            *) jobs=4 ;;
+          esac
+          echo "Build jobs: $jobs"
+          cmake --build build --parallel "$jobs"
+          ccache --show-stats
+
   mesh:
     name: Mesh
     needs: lint
@@ -511,7 +593,7 @@ jobs:
 
   ci-ok:
     if: always()
-    needs: [lint, build-test, mesh, desktop]
+    needs: [lint, build-test, build-clang-werror, mesh, desktop]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -520,6 +602,7 @@ jobs:
         env:
           LINT: ${{ needs.lint.result }}
           BUILD: ${{ needs.build-test.result }}
+          CLANG: ${{ needs.build-clang-werror.result }}
           MESH: ${{ needs.mesh.result }}
           DESKTOP: ${{ needs.desktop.result }}
-        run: test "$LINT" = success && { test "$BUILD" = success || test "$BUILD" = skipped; } && { test "$MESH" = success || test "$MESH" = skipped; } && { test "$DESKTOP" = success || test "$DESKTOP" = skipped; }
+        run: test "$LINT" = success && { test "$BUILD" = success || test "$BUILD" = skipped; } && { test "$CLANG" = success || test "$CLANG" = skipped; } && { test "$MESH" = success || test "$MESH" = skipped; } && { test "$DESKTOP" = success || test "$DESKTOP" = skipped; }

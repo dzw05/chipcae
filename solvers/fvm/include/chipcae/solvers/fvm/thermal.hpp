@@ -28,6 +28,8 @@ struct ThermalProblem {
 struct ThermalResult {
     std::vector<double> T_cell, T_face, face_flux, T_vertex;
     int iterations = 0;
+    // Legacy double-precision MatMult relative residual ||b - A x||_2 / ||b||_2,
+    // for reporting and diagnostics only. Acceptance is governed by residual_dot2.
     double residual = 0;
     double heat_in = 0, heat_out = 0, imbalance = 0;
     double cell_balance_max = 0, face_jump_max = 0;
@@ -35,6 +37,11 @@ struct ThermalResult {
     std::int64_t max_condition_gid = -1;
     std::int64_t gamma_floor_count = 0;
     std::vector<std::array<double, 3>> k_used;
+    // Dot2-compensated true relative residual ||b - A x||_2 / ||b||_2 (Ogita-Rump-Oishi 2005),
+    // the authoritative acceptance residual compared against rtol. `residual` above is the legacy
+    // double-precision MatMult residual for reporting/diagnostics only; it does not govern
+    // convergence acceptance.
+    double residual_dot2 = 0;
 };
 Expected<ThermalResult> solve_thermal(const FvGrid&,
                                       const mesh::HexMeshArrays&,

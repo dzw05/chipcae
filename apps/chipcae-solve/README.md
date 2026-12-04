@@ -26,9 +26,13 @@ supply one ring in its `outline` layer. Clockwise and counterclockwise rings wor
 The solver constructs the complete bounding grid, clips it with mesh-owned plane
 half-spaces, removes exterior cells and their exclusive DOFs, and preserves
 surviving element/node GIDs. Layer interfaces remain aligned with z faces.
-Non-convex outlines, holes, general curved solids and internal material cuts
-are unsupported. A sphere in numerical tests is an explicitly faceted convex
-plane approximation, refined together with the background mesh.
+Non-convex stack outlines, holes and general curved solids are unsupported.
+Body region cross-sections in layers with no base material assigned may be simple
+non-convex polygons (without self-intersections or holes), cut by the mesh module's
+PieceUnion path.
+Polygon regions in material layers and other internal material cuts remain unsupported.
+A sphere in numerical tests is an explicitly faceted convex plane approximation,
+refined together with the background mesh.
 
 For example, `mesh.cut` accepts:
 
@@ -334,3 +338,19 @@ T and column_gmg (including its direct fallback) retain their existing refinemen
 The intended scope is the structured Q2 direct solve on synthetic boxes with 2–16
 cells per layer (up to about 44,000 displacement DOFs), and manufactured unit systems
 up to 10,000 unknowns. No accuracy claim is made for kz >= 32 or iterative solvers.
+
+The `solve_region_piece_union` acceptance test requires a main reference for its
+no-region and outline-only FEM/FVM bitwise gates. Build main at the branch merge base
+with the same toolchain, then configure the test build with
+`-DCHIPCAE_REGION_UNION_MAIN_EXECUTABLE=<main-build>/apps/chipcae-solve/chipcae-solve`
+and `-DCHIPCAE_REGION_UNION_COMPARISON_BASE=<main-sha>`. Alternatively, configure
+`-DCHIPCAE_REGION_UNION_CONVEX_REFERENCE=<saved-main-baselines.json>` with the same
+comparison base. CMake passes these references to both `solve_region_piece_union`
+and `solve_region_piece_union_fvm_baselines`; the latter independently audits the
+two small FVM comparisons and saves their measured snapshots. Backend test builds
+require a reference at configuration time. The corresponding environment variables
+can initialize the CMake cache; CTest does not need them afterward. The Python
+driver also accepts `--main-executable`, `--convex-reference` and
+`--comparison-base` directly. Missing references fail these gates.
+L-case FEM/FVM temperature and warpage comparisons are recorded without imposing
+a cross-method accuracy threshold.
