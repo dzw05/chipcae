@@ -141,3 +141,28 @@ MemAvailable 为 9012564 kB。所有本轮实测均低于 15360 MiB。
 `coarse equations exceed n_cap: L=.. C_L=.. N_L=.. n_cap=..` warning。
 显式指定 `levels != 0` 时，正上限不影响结果；零值始终返回 `grid: invalid options`。
 它与限制稠密网格单元数的 `cell_budget` 相互独立，不改变单元预算。
+
+### 厚度方向三档序列
+
+包含 `chipcae/mesh/background/thickness_levels.hpp` 后，可用
+`plan_thickness_levels(production, options, kz_min)` 规划每层 P/2、P、2P，
+再用 `for_each_thickness_level` 逐档访问网格。只沿厚度加密，r=2；运行顺序为
+P/2 → 2P → P，返回报告按 level 0、1、2 排列。每档回调结束即释放网格，
+报告在可修改网格的回调之前计算；visitor 的 `true`、`false` 都继续，错误立即原样返回。
+带 `Polyset` 的重载将同一份几何传给每档构建。
+
+生产输入应已设置各层 P。P 必须为偶数且 P/2 ≥ 函数参数 `kz_min`；首个违例返回
+`path=THICKNESS_CONVERGENCE_INVALID_LEVELS`、`reason=layer=<i> P=<n> min=<m>`。
+函数参数必须为正，`GridOptions::kz_min` 则独立作为各档构建的下限原样传递，
+不会自动抬高层数。两者不同时，各自的校验都生效。
+
+预算按 kz/P 缩放为 ceil(B/2)、B、2B，溢出或建网格失败均返回错误，不降低分辨率。
+面内 `levels` 钉住：显式值直接沿用；自动值用生产档的候选层级、z 胞数、ranks 和
+`coarse_eq_cap` 选出，三档共用。显式层级的规划通过首档的上游规划验证输入，
+后续档的预算由各自构建校验。各档保留相同的面内轴与层界面。
+
+均匀厚度加密的收敛分析使用 `grading == 1`。非 1 的 grading 不拒绝，计划报告
+`grading_unity=false` 和首个层下标，仍按计划建三档。报告包含实际逐层分割数、轴宽范围、
+保留/空/稠密胞数、未切割背景体积与预算；三档总胞数为生产档的 3.5 倍。
+这与 preview 的 `--min-elems-per-layer`（逐层取 max 的下限）作用不同。
+GCI 公式、求解编排和 preview 序列选项由下游实现。

@@ -721,6 +721,39 @@ int main(int argc, char** argv) {
             expect(!p.grading_unity && p.first_nonunit_grading_layer == 0,
                    "grading flag uses exact comparison and the first affected layer");
         });
+        run("grid_minimum_passthrough", [] {
+            const auto b = board(false);
+            auto o = options();
+            o.kz_min = 5;
+            int calls = 0;
+            const auto result = for_each_thickness_level(
+                b.stack, o, 2, [&](const ThicknessLevelReport&, HexMeshArrays&) -> Expected<bool> {
+                    ++calls;
+                    return true;
+                });
+            error(result, "layers/kz_min", "KZ_BELOW_MIN layer=0 kz=4 min=5");
+            expect(calls == 0, "caller grid floor is preserved even with a smaller method floor");
+            o.kz_min = 2;
+            value(for_each_thickness_level(
+                      b.stack,
+                      o,
+                      4,
+                      [&](const ThicknessLevelReport& r, HexMeshArrays& mesh) -> Expected<bool> {
+                          ++calls;
+                          expect(r.kz == b.kz[static_cast<std::size_t>(r.level)],
+                                 "method floor does not replace planned counts");
+                          mesh = {}; // A mutable visitor must not invalidate the stored report.
+                          return true;
+                      }),
+                  "distinct method and grid floors succeed");
+            expect(calls == 3, "all levels survive destructive visitor mutation");
+        });
+        run("division_overflow", [] {
+            auto b = board(false);
+            b.stack.layers[0].n_elem_min = std::numeric_limits<Local>::max() / 2 + 1;
+            const auto result = plan_thickness_levels(b.stack, options(), 2);
+            error(result, "grid", "local int32 capacity exceeded");
+        });
         for (const Local minimum : {0, -1})
             run("minimum=" + std::to_string(minimum), [&] {
                 error(plan_thickness_levels(board(true).stack, options(), minimum),
