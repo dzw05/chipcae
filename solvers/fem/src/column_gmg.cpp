@@ -16,6 +16,7 @@
 #include <sstream>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace chipcae::fem {
 namespace {
@@ -590,6 +591,16 @@ ColumnGmgStats solve_column_gmg(const mesh::HexMeshArrays& m,
                                 const ColumnGmgOptions& options) {
     const auto begin = Clock::now();
     const auto h = build_column_gmg_hierarchy(m, has_cut, np, fes, essential_tdofs);
+    std::vector<int> unique_tdofs;
+    unique_tdofs.reserve(static_cast<std::size_t>(std::max(essential_tdofs.Size(), 0)));
+    for (int i = 0; i < essential_tdofs.Size(); ++i)
+        unique_tdofs.push_back(essential_tdofs[i]);
+    std::sort(unique_tdofs.begin(), unique_tdofs.end());
+    unique_tdofs.erase(std::unique(unique_tdofs.begin(), unique_tdofs.end()), unique_tdofs.end());
+    const auto essential_count = unique_tdofs.size();
+    require(h.ncomp != 3 || essential_count >= 6,
+            "3-2-1 requires at least 6 unique essential DOFs; got " +
+                std::to_string(essential_count));
     require(std::isfinite(options.rtol) && options.rtol > 0 && options.max_iter > 0 &&
                 options.chebyshev_degree > 0 && std::isfinite(options.chebyshev_lower) &&
                 options.chebyshev_lower > 0 && options.chebyshev_lower < 1.1 &&
@@ -670,8 +681,33 @@ ColumnGmgStats solve_column_gmg(const mesh::HexMeshArrays& m,
     check(PCSetType(coarse_pc, PCLU));
     check(PCFactorSetMatSolverType(coarse_pc, MATSOLVERPETSC));
     check(PCFactorSetMatOrderingType(coarse_pc, MATORDERINGND));
-    check(PCFactorSetShiftType(coarse_pc, MAT_SHIFT_NONZERO));
-    owned.checked(KSPSetUp(owned.ksp));
+    // PCMG initializes its coarse LU with MAT_SHIFT_INBLOCKS; explicitly disable it.
+    check(PCFactorSetShiftType(coarse_pc, MAT_SHIFT_NONE));
+    const auto setup_error = KSPSetUp(owned.ksp);
+    if (setup_error == PETSC_ERR_MAT_LU_ZRPVT)
+        throw std::runtime_error(
+            "column_gmg: coarse LU factorization level 0 failed: numeric zero pivot (PETSc error " +
+            std::to_string(setup_error) + ")");
+    owned.checked(setup_error);
+    // PETSc can return success from setup while recording a failed numeric factorization.
+    PCFailedReason coarse_failure;
+    Mat coarse_factor;
+    MatFactorError factor_error;
+    owned.checked(PCGetFailedReason(coarse_pc, &coarse_failure));
+    owned.checked(PCFactorGetMatrix(coarse_pc, &coarse_factor));
+    owned.checked(MatFactorGetError(coarse_factor, &factor_error));
+    if (coarse_failure != PC_NOERROR || factor_error != MAT_FACTOR_NOERROR) {
+        std::ostringstream message;
+        message << "column_gmg: coarse LU factorization level 0 failed: PCGetFailedReason="
+                << PCFailedReasons[coarse_failure] << " MatFactorGetError=" << factor_error;
+        if (coarse_failure == PC_FACTOR_NUMERIC_ZEROPIVOT ||
+            factor_error == MAT_FACTOR_NUMERIC_ZEROPIVOT)
+            message << " (numeric zero pivot)";
+        else if (coarse_failure == PC_FACTOR_STRUCT_ZEROPIVOT ||
+                 factor_error == MAT_FACTOR_STRUCT_ZEROPIVOT)
+            message << " (structural zero pivot)";
+        throw std::runtime_error(message.str());
+    }
     const auto solve_begin = Clock::now();
     stats.setup_seconds = std::chrono::duration<double>(solve_begin - begin).count();
     owned.checked(KSPSolve(owned.ksp, owned.rhs, owned.solution));

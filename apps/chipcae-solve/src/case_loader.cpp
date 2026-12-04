@@ -303,7 +303,7 @@ RunInputs load_inputs(const std::filesystem::path& case_path,
                     }
         for (const auto& layer : out.stack.layers)
             for (const auto& region : layer.regions)
-                if (!region.footprint.polygon.empty())
+                if (!layer.material.empty() && !region.footprint.polygon.empty())
                     throw InputError(ErrorCode::CUT_UNSUPPORTED,
                                      "internal material cuts are not supported");
 
