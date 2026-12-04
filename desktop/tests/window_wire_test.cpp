@@ -220,6 +220,112 @@ void assemblyWiring(MainWindow& w) {
     import(upper);
 }
 namespace {
+int convectionDefaultAcceptance() {
+    int failures = 0;
+    const auto run = [&](const char* name, auto test) {
+        try {
+            test();
+            std::cout << "PASS convection default: " << name << '\n';
+        } catch (const std::exception& e) {
+            ++failures;
+            std::cerr << "FAIL convection default: " << name << ": " << e.what() << '\n';
+        }
+    };
+    const auto action = [](MainWindow& window, const QString& text) {
+        for (auto* candidate : window.findChildren<QAction*>())
+            if (candidate->text() == text)
+                return candidate;
+        require(false, qPrintable(QString("missing exact menu action: ") + text));
+        return static_cast<QAction*>(nullptr);
+    };
+    const auto countLoads = [](const Json& document, const char* type) {
+        std::size_t count = 0;
+        if (document.contains("loads"))
+            for (const auto& load : document.at("loads").array_range())
+                if (load.at("type") == type)
+                    ++count;
+        return count;
+    };
+    run("empty window", [&] {
+        MainWindow window;
+        auto* convection = action(window, QString("Add convection load (zmax)"));
+        const auto before = window.document()->toJson();
+        convection->trigger();
+        const auto after = window.document()->toJson();
+        require(after == before, "convection action preserves empty document");
+        require(countLoads(after, "convection") == 0, "empty window has no convection load");
+    });
+    run("nonthermal rejection and thermal insertions", [&] {
+        MainWindow window;
+        require(
+            window.openCase(QString(CHIPCAE_REPOSITORY) + "/schema/examples/fcbga_demo.case.json"),
+            "open convection acceptance case");
+        auto* thermal = action(window, QString("Thermal"));
+        auto* convection = action(window, QString("Add convection load (zmax)"));
+        const auto nonthermal = window.document()->toJson();
+        convection->trigger();
+        const auto rejected = window.document()->toJson();
+        require(rejected == nonthermal, "convection action preserves nonthermal document");
+        require(countLoads(rejected, "convection") == 0, "nonthermal case has no convection load");
+
+        thermal->trigger();
+        const auto thermalDocument = window.document()->toJson();
+        bool hasThermal = false;
+        for (const auto& physics : thermalDocument.at("physics").array_range())
+            hasThermal |= physics.at("id") == "thermal";
+        require(hasThermal, "Thermal action enables thermal physics");
+        require(countLoads(thermalDocument, "uniform_temperature") == 0,
+                "Thermal action removes uniform temperature");
+        require(countLoads(thermalDocument, "fixed_temperature") > 0,
+                "Thermal action supplies a fixed-temperature boundary");
+        const auto beforeLoads = thermalDocument.at("loads");
+        const auto count = beforeLoads.size();
+        convection->trigger();
+        const auto firstLoads = window.document()->toJson().at("loads");
+        require(firstLoads.size() == count + 1, "first convection action appends exactly one load");
+        for (std::size_t i = 0; i < count; ++i)
+            require(firstLoads.at(i) == beforeLoads.at(i), "first insertion preserves prior loads");
+        const auto first = firstLoads.at(count);
+        require(first.at("type") == "convection", "first appended load has exact convection type");
+        require(first.contains("id") && first.at("id").is_string() && !first.at("id").empty(),
+                "first appended convection has a generated nonempty ID");
+        require(window.document()->validate().empty(), "first convection insertion validates");
+
+        convection->trigger();
+        const auto secondLoads = window.document()->toJson().at("loads");
+        require(secondLoads.size() == count + 2,
+                "repeated convection action appends exactly one more load");
+        for (std::size_t i = 0; i < firstLoads.size(); ++i)
+            require(secondLoads.at(i) == firstLoads.at(i),
+                    "repeated insertion preserves all previous loads");
+        const auto second = secondLoads.at(count + 1);
+        require(second.at("type") == "convection",
+                "second appended load has exact convection type");
+        require(second.contains("id") && second.at("id").is_string() && !second.at("id").empty(),
+                "second appended convection has a generated nonempty ID");
+        require(second.at("id") != first.at("id"), "repeated insertions generate distinct IDs");
+        require(window.document()->validate().empty(), "repeated convection insertion validates");
+
+        // Specification literal from the brief and demo_gate, independent of the menu callback.
+        const auto expected =
+            Json::parse(R"({"type":"convection","target":"face:zmax","h":10,"T_inf":298.15})");
+        for (const auto& loads : {firstLoads, secondLoads})
+            for (std::size_t i = count; i < loads.size(); ++i) {
+                auto appended = loads.at(i);
+                appended.erase("id");
+                run("appended default object", [&] {
+                    if (appended != expected)
+                        std::cerr << "expected " << expected << ", got " << appended << '\n';
+                    require(appended == expected, "appended convection must match specification");
+                });
+                run("numeric h is exactly 10", [&] {
+                    require(appended.at("h").is_number(), "convection h must be a JSON number");
+                    require(appended.at("h") == Json(10), "convection h must equal JSON number 10");
+                });
+            }
+    });
+    return failures;
+}
 void writeBytes(const QString& path, const QByteArray& bytes) {
     require(QDir().mkpath(QFileInfo(path).absolutePath()), "create fixture parent");
     QFile file(path);
@@ -683,6 +789,7 @@ int main(int argc, char** argv) {
         std::cerr << e.what() << '\n';
         ++failures;
     }
+    failures += convectionDefaultAcceptance();
     if (argc > 1)
         failures += resultsStackAcceptance(QString::fromLocal8Bit(argv[1]));
     return failures ? 1 : 0;
