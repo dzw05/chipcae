@@ -34,9 +34,22 @@ This test preserves the specified thresholds and complete topology assertions. A
 is needed before interpreting an eventual correct reader's M1 result; no topology may be
 silently omitted and no threshold is relaxed here.
 
-This commit is the requested TEST-FIRST pass. The reader definitions are empty linkage
-stubs, with no HDF5 reads or validation. Correctness and boundary assertions are expected
-to fail. It does not implement the brief's subsequent naive-reader/selective-reader passes.
+The TEST-FIRST acceptance is committed; the reader definitions remain empty linkage
+stubs, with no HDF5 reads or validation. Correctness and boundary assertions fail.
+The implementation pass stopped at plan item 1: no topology-accounting ruling was found
+in the supplied rulings. The frozen I6 1.2 contract does not resolve this benchmark issue.
+The naive-reader/selective-reader commits await that ruling; assertions remain unchanged.
+
+The required payload difference is independently determined by the two grid sizes:
+161,040 additional points times 32 bytes for xyz plus T, and 153,600 additional hexes
+times 64 bytes for eight int64 indices. This totals 14,983,680 bytes (14,632.5 KiB),
+before allocation or HDF5 overhead. RSS deltas depend on the measurement environment;
+this payload calculation is not a measured RSS result. The unchanged reference's measured
+slope is 17,792 KiB, yielding a relative M1 limit of 8,006.4 KiB.
+
+An architect ruling is required on how mandatory connectivity is charged to M1 and
+whether the reference workload or efficiency criteria must change. The implementer
+cannot omit required topology or alter benchmark assertions without that ruling.
 
 Configure Release with `CHIPCAE_ENABLE_HDF5=ON` and build `chipcae_io` plus
 `chipcae_autotest_tests_io_vtkhdf_subset_read_vtsr_subset_read`. Run:
