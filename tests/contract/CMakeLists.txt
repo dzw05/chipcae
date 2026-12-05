@@ -74,3 +74,12 @@ if(CHIPCAE_ENABLE_HDF5)
     target_compile_definitions(chipcae_contract_i5_psf_hostonly PRIVATE CHIPCAE_ENABLE_HDF5=1)
     set_tests_properties(contract_i5_psf_hostonly PROPERTIES RUN_SERIAL TRUE)
 endif()
+
+# Keep the serial test name available in MPI builds; _1 remains a compatible alias.
+if(CHIPCAE_ENABLE_MFEM AND CHIPCAE_ENABLE_MPI)
+    add_test(NAME contract_i5_psf_partition
+        COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+            $<TARGET_FILE:chipcae_contract_i5_psf_partition> ${MPIEXEC_POSTFLAGS})
+    set_tests_properties(contract_i5_psf_partition PROPERTIES
+        LABELS "contract;mesh;mfem;mpi" PROCESSORS 1 TIMEOUT 60)
+endif()

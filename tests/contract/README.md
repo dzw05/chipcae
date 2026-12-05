@@ -130,3 +130,7 @@ To verify P5 discrimination, test each one-sided psf ownership predicate
 separately: the np=2 and np=4 cases must fail at R2(a) or R2(c). Restore the
 original predicate, rebuild, and rerun those cases after each experiment;
 temporary product mutations must never be committed.
+
+MPI builds also register `contract_i5_psf_partition` as the np=1 case, retaining
+`contract_i5_psf_partition_1` as an alias. The base name is available in both MPI
+and non-MPI MFEM builds.

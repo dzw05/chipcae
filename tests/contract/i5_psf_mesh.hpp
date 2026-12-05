@@ -7,6 +7,7 @@
 #include <mpi.h>
 #endif
 
+#include <array>
 #include <bit>
 #include <chrono>
 #include <cmath>
@@ -16,6 +17,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace i5_psf {
 using chipcae::Index;
