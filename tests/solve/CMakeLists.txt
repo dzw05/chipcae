@@ -215,6 +215,8 @@ if(_solve_backend AND TARGET chipcae-solve AND MFEM_USE_PETSC)
 
     add_executable(chipcae_ls_b2_q2 perf/ls_b2/ls_b2_q2.cpp)
     target_link_libraries(chipcae_ls_b2_q2 PRIVATE mfem MPI::MPI_CXX)
+    target_link_libraries(chipcae_ls_b2_q2 PRIVATE chipcae::fem)
+    target_include_directories(chipcae_ls_b2_q2 PRIVATE ${CMAKE_SOURCE_DIR}/solvers/fem/src)
     chipcae_set_warnings(chipcae_ls_b2_q2)
     add_test(NAME solve_ls_b2_selftest_transfer COMMAND chipcae_ls_b2_q2 --selftest transfer)
     add_test(NAME solve_ls_b2_selftest_rbm COMMAND chipcae_ls_b2_q2 --selftest rbm)

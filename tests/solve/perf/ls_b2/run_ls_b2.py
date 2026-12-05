@@ -28,7 +28,7 @@ COUNTERS = "outer_matmult_calls outer_matmult_seconds fine_matmult_calls fine_ma
 LEVEL_KEYS = set("level n_rows nnz smooth_calls smooth_matmult_calls smooth_seconds residual_calls residual_seconds restrict_calls restrict_seconds interp_calls interp_seconds interp_restrict_calls interp_restrict_seconds coarse_solve_calls coarse_solve_seconds".split())
 MEMORY_KEYS = set("mfem_sparse petsc_fine pc_levels pc_interp pc_coarse_factor krylov rss_checkpoints".split())
 CHECKPOINTS = set("mesh_fes mfem_assembled petsc_copied mfem_released pc_setup solve".split())
-KEYS = set("group method variant format floor_diagnostic nx ny kz ar e_ratio n_dof nnz iterations restarts converged ksp_reason true_rel_residual omega_inf a_norm_inf x_norm_inf b_norm_inf digits peak_rss_mib operator_complexity energy_err_exact energy_err_hs_estimate colagg_rank_deficient_aggregates level_stats_source level_stats memory r1_max_rel_err r2_max_rel_diff r2_pv_rel_diff correct gate_a1 gate_b gate_c error".split()) | set(TIMINGS + FLOORS + COARSE + COUNTERS)
+KEYS = set("group method variant format floor_diagnostic nx ny kz ar e_ratio n_dof nnz iterations restarts converged ksp_reason true_rel_residual omega_inf a_norm_inf x_norm_inf b_norm_inf digits peak_rss_mib operator_complexity energy_err_exact energy_err_hs_estimate colagg_rank_deficient_aggregates level_stats_source level_stats memory r1_max_rel_err r2_max_rel_diff r2_pv_rel_diff correct gate_role gate_a1 gate_b gate_c error".split()) | set(TIMINGS + FLOORS + COARSE + COUNTERS)
 
 
 @dataclass(frozen=True)
@@ -77,7 +77,7 @@ def schedule(mode, previous):
                        Run("small", group="B", nx=4, ny=3, ar=167, ratio=47,
                            kz=1, method="pmg_colagg", variant="pbj"),
                        Run("small", group="B", nx=4, ny=3, ar=167, ratio=47,
-                           kz=1, method="pmg_colagg", variant="c4")]
+                           kz=1, method="pmg_colagg", variant="colgmg_highar")]
     if mode == "a":
         runs = [r for ar, ratio in ((3.3, 1), (33, 1), (167, 1), (33, 47000))
                 for m, v in CONFIGS
@@ -137,7 +137,10 @@ def validate(data, run):
     require(isinstance(data, dict), "JSON record must be an object")
     require(set(data) == KEYS,
             f"JSON keys: missing={KEYS - set(data)}, extra={set(data) - KEYS}")
-    expected = {"group": run.group, "method": run.method, "variant": run.variant,
+    highar = run.method == "pmg_colagg" and run.variant == "colgmg_highar"
+    role = None if run.diagnostic else "record_only" if (
+        run.group == "B" and run.method == "pmg_colagg" and run.variant == "pbj") else "gate"
+    expected = {"gate_role": role, "group": run.group, "method": run.method, "variant": run.variant,
                 "format": run.fmt, "floor_diagnostic": run.diagnostic,
                 "nx": run.nx, "ny": run.ny, "kz": run.kz, "ar": run.ar, "e_ratio": run.ratio,
                 "n_dof": run.dofs()}
@@ -199,7 +202,9 @@ def validate(data, run):
                 nulls(data, FLOORS[5:])
         require(data["gate_c"] is None, "diagnostic gate_c must be null")
     else:
-        nulls(data, FLOORS)
+        nulls(data, [key for key in FLOORS if not (highar and key == "floor_theory")])
+        if highar:
+            number(data["floor_theory"], "floor_theory")
         for key in TIMINGS[:3]:
             number(data[key], key, positive=True)
         number(data["setup_wu"], "setup_wu", positive=True)
@@ -214,19 +219,22 @@ def validate(data, run):
             require(data["gate_c"] == (expected_wu <= 15), "gate_c disagrees with WU")
         else:
             require(data["gate_c"] is None, "LU/nonconverged gate_c must be null")
-    c4 = run.method == "pmg_colagg" and run.variant == "c4"
     if run.method != "pmg_colagg":
         nulls(data, COARSE + ["colagg_rank_deficient_aggregates"])
     else:
         for key in COARSE:
             number(data[key], key, integer=key not in ("coarse_factor_bytes", "coarse_factor_seconds"))
-        if c4:
+        if highar:
             nulls(data, ["colagg_rank_deficient_aggregates"])
         else:
             number(data["colagg_rank_deficient_aggregates"], "colagg_rank_deficient_aggregates", integer=True)
         require(data["coarse_factor_nnz"] >= data["coarse_nnz"], "factor nnz below coarse nnz")
-        require(data["coarse_columns"] == (run.nx + 1) * (run.ny + 1), "wrong column count")
-    source = "pc_mg_log" if c4 else {
+        columns = (2 * run.nx + 1) * (2 * run.ny + 1) if highar else (run.nx + 1) * (run.ny + 1)
+        require(data["coarse_columns"] == columns, "wrong column count")
+        if highar:
+            require(data["coarse_n"] == 5 * columns + 6, "wrong whole-column coarse size")
+            require(data["restarts"] <= 3, "component restart budget exceeded")
+    source = "ksp_totalits" if highar else {
         "pmg_colagg": "wrapped", "gamg": "pc_mg_log", "gamg_tuned": "pc_mg_log"}.get(run.method)
     require(data["level_stats_source"] == source, "wrong level_stats_source")
     levels = data["level_stats"]
@@ -235,8 +243,8 @@ def validate(data, run):
     else:
         require(isinstance(levels, list) and len(levels) >= 1, "missing MG levels")
         if run.method == "pmg_colagg":
-            if c4:
-                require(len(levels) == 4, "c4 must have exactly four levels")
+            if highar:
+                require(len(levels) == 2, "colgmg_highar must have exactly two levels")
             else:
                 require(len(levels) == 3, "p-MG must have exactly three levels")
         for index, level in enumerate(levels):
@@ -252,7 +260,10 @@ def validate(data, run):
                               "interp_restrict_calls", "interp_restrict_seconds"])
             else:
                 nulls(level, ["coarse_solve_calls", "coarse_solve_seconds"])
-            if source == "pc_mg_log":
+            if source == "ksp_totalits":
+                nulls(level, LEVEL_KEYS - {"level", "n_rows", "nnz",
+                      "coarse_solve_calls" if index == 0 else "smooth_calls"})
+            elif source == "pc_mg_log":
                 nulls(level, ["restrict_calls", "restrict_seconds", "interp_calls", "interp_seconds",
                               "smooth_matmult_calls"])
             else:
@@ -264,12 +275,12 @@ def validate(data, run):
                     "restrict_calls", "restrict_seconds", "interp_calls", "interp_seconds")
                 for key in required:
                     number(level[key], key, integer=key.endswith("calls"))
-        if source == "wrapped" or c4:
+        if source == "wrapped" or highar:
             require(number(levels[-1]["smooth_calls"], "fine smooth_calls", integer=True) >= 2 * data["iterations"],
                     "fine smoothing calls below 2*iterations")
             require(number(levels[0]["coarse_solve_calls"], "coarse_solve_calls", integer=True) >= data["iterations"],
                     "coarse solves below iterations")
-    if run.method == "lu":
+    if run.method == "lu" or highar:
         nulls(data, COUNTERS)
     elif not run.diagnostic:
         for key in COUNTERS:
@@ -380,10 +391,20 @@ def classify(code, data, run):
     if code not in (0, 5, 6) or data is None:
         return "缺失"
     validate(data, run)
+    if data["gate_role"] == "record_only" and code not in (0, 6):
+        raise StopRound(f"record-only pbj@B returned {code}; report M3-LS")
     require(code != 5 or data["correct"] is False, "exit 5 must report correct:false")
-    require(code != 6 or data["converged"] is False, "exit 6 must report converged:false")
+    require(code != 6 or data["converged"] is False or (
+        data["gate_role"] == "record_only" and not data["correct"]),
+        "exit 6 must report converged:false (or record-only R1 failure)")
     require(code != 0 or (data["correct"] and data["converged"]), "exit 0 contradicts correctness/convergence")
     return "实测"
+
+
+def small_failed(code, data):
+    if data["gate_role"] == "record_only":
+        return code not in (0, 6)
+    return code != 0 or not data["correct"] or not data["converged"]
 
 
 def identity(run, *, diagnostic=False):
@@ -473,10 +494,11 @@ def report(records, notes):
     rows = aggregate(records)
     lines = ["# LS-B2 synthetic benchmark", "", "实测: raw child results and timing medians; missing runs remain failures.",
              "", *notes, "", "## Runs"]
-    metrics = "n_dof nnz iterations restarts true_rel_residual omega_inf digits setup_seconds solve_seconds wu_seconds wu_per_digit setup_wu peak_rss_mib operator_complexity energy_err_exact energy_err_hs_estimate r1_max_rel_err r2_max_rel_diff r2_pv_rel_diff".split()
+    metrics = "gate_role n_dof nnz iterations restarts true_rel_residual omega_inf digits setup_seconds solve_seconds wu_seconds wu_per_digit setup_wu peak_rss_mib operator_complexity energy_err_exact energy_err_hs_estimate r1_max_rel_err r2_max_rel_diff r2_pv_rel_diff".split()
     table(lines, ["suite/case/config", "status", *metrics, "repeatability"],
           [[str(identity(Run(**r["run"]))), r["status"],
             *[(r["data"] or {}).get(k) for k in metrics], r["repeatability"]] for r in rows])
+    lines += ["", "B pmg_colagg pbj: 只记录、不作门（small 中不作门）；研究三门照常列出。"]
     lines += ["", "## Three gates", "", "Correctness is required before gates; unavailable A robustness baselines are N/A.",
               "Memory PASS at these sizes: 过（本卡规模恒过；实板内存门以 K1/E8 为准）."]
     gate_rows = []
@@ -612,11 +634,14 @@ def invalid_cli_checks(executable, out):
                  tuned + ["--diag-gamg", str(executable)]]
     variants += [Run("small", method="gamg_tuned", variant=v).args(out / "invalid.json")
                  for v in ("d2j", "d2s", "d3a", "d3m")]
-    variants += [Run("small", method="pmg_colagg", variant="c4").args(out / "invalid.json"),
-                 Run("small", group="B", method="pmg_colagg", variant="c4",
+    variants += [Run("small", method="pmg_colagg", variant="colgmg_highar").args(out / "invalid.json"),
+                 Run("small", group="B", method="pmg_colagg", variant="colgmg_highar",
                      fmt="baij").args(out / "invalid.json"),
-                 Run("small", group="B", method="pmg_colagg", variant="c4",
+                 Run("small", group="B", method="pmg_colagg", variant="colgmg_highar",
                      diagnostic=True).args(out / "invalid.json")]
+    variants += [Run("small", group="B", method="pmg_colagg", variant="c4").args(out / "invalid.json"),
+                 Run("small", group="B", method="pmg_colagg", variant="colgmg_highar").args(out / "invalid.json")
+                 + ["--diag-gamg", diag_dir]]
     for i, args in enumerate(variants):
         target = Path(args[args.index("--json") + 1]) if "--json" in args else out / "invalid.json"
         target.unlink(missing_ok=True)
@@ -687,9 +712,10 @@ def main(argv=None):
                 last_peak, last_dofs = data["peak_rss_mib"], data["n_dof"]
                 if last_peak > 4096:
                     raise StopRound("driver peak RSS exceeds 4096 MiB; report M3-LS")
-                failure |= child_code == 5 or (data["converged"] and not data["correct"])
                 if selected == "small":
-                    failure |= child_code != 0 or not data["correct"] or not data["converged"]
+                    failure |= small_failed(child_code, data)
+                else:
+                    failure |= child_code == 5 or (data["converged"] and not data["correct"])
             elif record["status"] == "缺失":
                 failure = True
                 record["error"] = record["error"] or f"undefined driver exit {child_code} or missing JSON"
@@ -761,7 +787,7 @@ def acceptance_record():
                                 "petsc_copied": 3000000, "mfem_released": 2000000,
                                 "pc_setup": 4000000, "solve": 5000000}},
         "r1_max_rel_err": 1e-8, "r2_max_rel_diff": 1e-9, "r2_pv_rel_diff": 1e-9,
-        "correct": True, "gate_a1": True, "gate_b": True, "gate_c": True, "error": None}
+        "correct": True, "gate_role": "gate", "gate_a1": True, "gate_b": True, "gate_c": True, "error": None}
 
 
 class RunnerAcceptance(unittest.TestCase):
@@ -811,7 +837,7 @@ class RunnerAcceptance(unittest.TestCase):
 
     def test_floor_diagnostic_nullability_and_positive_minimum(self):
         data = acceptance_record()
-        data.update(floor_diagnostic=True, level_stats=None, gate_c=None)
+        data.update(floor_diagnostic=True, level_stats=None, gate_c=None, gate_role=None)
         data.update({key: None for key in TIMINGS})
         data.update(floor_measured_min=1e-14, floor_last20_min=2e-14,
                     floor_last20_max=3e-14, x_iterate_max_norm_inf=1e-4,
@@ -851,7 +877,7 @@ class RunnerAcceptance(unittest.TestCase):
         self.assertEqual((small[7].method, small[7].variant), ("pmg_colagg", "pbj"))
         self.assertEqual((small[8].group, small[8].nx, small[8].ny, small[8].kz,
                           small[8].method, small[8].variant, small[8].fmt, small[8].diagnostic),
-                         ("B", 4, 3, 1, "pmg_colagg", "c4", "aij", False))
+                         ("B", 4, 3, 1, "pmg_colagg", "colgmg_highar", "aij", False))
         a = schedule("a", [])
         self.assertEqual(len(a), 161)
         self.assertEqual(sum(r.diagnostic for r in a), 40)
@@ -859,46 +885,67 @@ class RunnerAcceptance(unittest.TestCase):
         self.assertEqual(len(schedule("b", [])), 36)
         self.assertEqual([(r.nx, r.ny) for r in schedule("c", [])], [(12, 4), (24, 8), (48, 16)])
         for mode in ("a", "b", "c"):
-            self.assertFalse(any(r.variant == "c4" for r in schedule(mode, [])))
+            self.assertFalse(any(r.variant == "colgmg_highar" for r in schedule(mode, [])))
 
-    def test_c4_requires_four_logged_levels_and_keeps_acceptance_guards(self):
+    def test_colgmg_highar_requires_two_logged_levels_and_keeps_acceptance_guards(self):
         run = Run("small", group="B", nx=4, ny=3, ar=167, ratio=47,
-                  kz=1, method="pmg_colagg", variant="c4")
+                  kz=1, method="pmg_colagg", variant="colgmg_highar")
         data = acceptance_record()
         data.update(group="B", nx=4, ny=3, ar=167, e_ratio=47, kz=1, n_dof=5859,
-                    variant="c4", level_stats_source="pc_mg_log",
-                    colagg_rank_deficient_aggregates=None, coarse_columns=20,
-                    r2_max_rel_diff=None, r2_pv_rel_diff=None)
-        levels = data["level_stats"]
-        levels[-1]["n_rows"] = 1950
-        levels.append(dict(levels[-1], n_rows=5859))
-        for index, level in enumerate(levels):
-            level.update(level=index, smooth_matmult_calls=None, restrict_calls=None,
-                         restrict_seconds=None, interp_calls=None, interp_seconds=None,
-                         interp_restrict_calls=None if index == 0 else 20,
-                         interp_restrict_seconds=None if index == 0 else 0.01)
+                    variant="colgmg_highar", level_stats_source="ksp_totalits",
+                    colagg_rank_deficient_aggregates=None, coarse_columns=63, coarse_n=321,
+                    floor_theory=1e-14, r2_max_rel_diff=None, r2_pv_rel_diff=None)
+        data.update({key: None for key in COUNTERS})
+        levels = data["level_stats"] = [
+            dict.fromkeys(LEVEL_KEYS, None), dict.fromkeys(LEVEL_KEYS, None)]
+        levels[0].update(level=0, n_rows=321, nnz=10000, coarse_solve_calls=10)
+        levels[1].update(level=1, n_rows=5859, nnz=100000, smooth_calls=20)
         for key, value in data["memory"].items():
             if key != "rss_checkpoints":
                 value["bytes_per_dof"] = value["bytes"] / 5859
         validate(data, run)
-        # Reject c4 output that silently substitutes the old three-level path,
-        # loses the log counters, or reports success past a numerical guard.
         mutations = [("level_stats_source", "wrapped"),
-                     ("level_stats", levels[:3]),
-                     ("level_stats", levels + [dict(levels[-1], level=4)]),
+                     ("level_stats", levels[:1]),
+                     ("level_stats", levels + [dict(levels[-1], level=2)]),
                      ("colagg_rank_deficient_aggregates", 0),
+                     ("coarse_columns", 20), ("coarse_n", 320), ("restarts", 4),
                      ("coarse_factor_nnz", 9999), ("true_rel_residual", 1.01e-12),
-                     ("r1_max_rel_err", 1.01e-6)]
+                     ("r1_max_rel_err", 1.01e-6), ("gate_role", "record_only")]
         for key, value in mutations:
             with self.subTest(key=key), self.assertRaises(ValueError):
                 validate(dict(data, **{key: value}), run)
-        for index, key, value in ((3, "smooth_calls", 19), (3, "smooth_calls", None),
+        for index, key, value in ((1, "smooth_calls", 19), (1, "smooth_calls", None),
                                   (0, "coarse_solve_calls", 9),
-                                  (0, "coarse_solve_calls", None)):
+                                  (0, "coarse_solve_calls", None), (1, "smooth_seconds", 1.)):
             changed = [dict(level) for level in levels]
             changed[index][key] = value
             with self.subTest(index=index, key=key), self.assertRaises(ValueError):
                 validate(dict(data, level_stats=changed), run)
+
+    def test_record_only_b_pbj_keeps_integrity_and_numerical_guards(self):
+        run = Run("small", group="B", nx=4, ny=3, ar=167, ratio=47,
+                  kz=1, method="pmg_colagg", variant="pbj")
+        data = acceptance_record()
+        data.update(group="B", nx=4, ny=3, ar=167, e_ratio=47, kz=1, n_dof=5859,
+                    coarse_columns=20, gate_role="record_only", converged=False,
+                    correct=False, gate_a1=False, gate_c=None, wu_per_digit=None,
+                    ksp_reason=-3, true_rel_residual=2e-7, r1_max_rel_err=None,
+                    r2_max_rel_diff=None, r2_pv_rel_diff=None)
+        for key, value in data["memory"].items():
+            if key != "rss_checkpoints":
+                value["bytes_per_dof"] = value["bytes"] / 5859
+        self.assertEqual(classify(6, data, run), "实测")
+        self.assertFalse(small_failed(6, data))
+        self.assertTrue(small_failed(6, dict(data, gate_role="gate")))
+        with self.assertRaises(StopRound):
+            classify(5, data, run)
+        for key, value in (("gate_role", "gate"), ("level_stats", []), ("memory", {})):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                validate(dict(data, **{key: value}), run)
+        malformed = [dict(level) for level in data["level_stats"]]
+        malformed[-1]["smooth_calls"] = 19
+        with self.assertRaises(ValueError):
+            validate(dict(data, level_stats=malformed), run)
 
     def test_diagnostic_variants_cannot_enter_benchmark_schedules(self):
         for mode in ("small", "a", "b", "c"):
@@ -921,7 +968,7 @@ class RunnerAcceptance(unittest.TestCase):
     def test_failed_setup_floor_is_unavailable_and_repeats_keep_null_timings(self):
         run = replace(self.run, method="gamg_tuned", variant="t01", diagnostic=True)
         data = acceptance_record()
-        data.update(method="gamg_tuned", variant="t01", floor_diagnostic=True,
+        data.update(method="gamg_tuned", variant="t01", floor_diagnostic=True, gate_role=None,
                     converged=False, correct=False, iterations=0, ksp_reason=-11,
                     gate_a1=False, gate_c=None, error="FACTOR_NUMERIC_ZEROPIVOT",
                     level_stats=None, level_stats_source="pc_mg_log",
@@ -990,14 +1037,14 @@ class RunnerAcceptance(unittest.TestCase):
             self.assertTrue(all(r["status"] == "缺失" and r["returncode"] == 1 for r in records))
             self.assertIn("缺失", (directory / "results/table.md").read_text())
 
-    def test_c4_dependency_exit_stops_round_and_retains_prior_results(self):
+    def test_colgmg_highar_fatal_exit_stops_round_and_retains_prior_results(self):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
             driver = directory / "pending-component"
             driver.write_text(
                 "#!/usr/bin/env python3\nimport sys\n"
-                "if '--variant' in sys.argv and sys.argv[sys.argv.index('--variant') + 1] == 'c4':\n"
-                "    print('pmg_colagg c4 requires solve-ls-colagg-4level (colagg.hpp) on main', file=sys.stderr)\n"
+                "if '--variant' in sys.argv and sys.argv[sys.argv.index('--variant') + 1] == 'colgmg_highar':\n"
+                "    print('colgmg_highar: unsupported input', file=sys.stderr)\n"
                 "    sys.exit(2)\n"
                 "sys.exit(1)\n")
             driver.chmod(0o755)
@@ -1012,10 +1059,10 @@ class RunnerAcceptance(unittest.TestCase):
             self.assertEqual(len(records), 9)
             self.assertTrue(all(r["returncode"] == 1 for r in records[:8]))
             self.assertEqual(records[-2]["run"]["variant"], "pbj")
-            self.assertEqual(records[-1]["run"]["variant"], "c4")
+            self.assertEqual(records[-1]["run"]["variant"], "colgmg_highar")
             self.assertEqual(records[-1]["returncode"], 2)
             self.assertIsNone(records[-1]["data"])
-            self.assertIn("colagg.hpp", records[-1]["stderr"])
+            self.assertIn("unsupported input", records[-1]["stderr"])
             self.assertIn("driver returned 2", (directory / "results/table.md").read_text())
 
     def test_linear_fit_known_independent_points(self):

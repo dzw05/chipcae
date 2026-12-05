@@ -1,3 +1,5 @@
+#include "colgmg_highar.hpp"
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -250,7 +252,7 @@ Config parse(int argc, char** argv) {
         c.variant == "d2j" || c.variant == "d2s" || c.variant == "d3a" || c.variant == "d3m";
     require(!diag_variant || !c.diag_gamg.empty(), "diagnostic --variant requires --diag-gamg");
     require((c.method == "pmg_colagg" &&
-             (c.variant == "pbj" || c.variant == "sj" || c.variant == "c4")) ||
+             (c.variant == "pbj" || c.variant == "sj" || c.variant == "colgmg_highar")) ||
                 (c.method == "gamg_tuned" &&
                  (c.variant == "t01" || c.variant == "t05" || c.variant == "t01l1" ||
                   c.variant == "t05l1" || diag_variant)) ||
@@ -264,13 +266,9 @@ Config parse(int argc, char** argv) {
     require(c.diag_gamg.empty() ||
                 (c.group == "A" && c.method == "gamg_tuned" && !c.diagnostic && c.format == "aij"),
             "--diag-gamg requires A gamg_tuned aij without --floor-diagnostic");
-    if (c.variant == "c4") {
-        require(c.group == "B" && c.format == "aij" && !c.diagnostic,
-                "pmg_colagg c4 requires B aij without --floor-diagnostic");
-        // The brief requires this error until the four-level product component
-        // lands on main. Do not substitute this driver's three-level hierarchy.
-        throw Failure(2, "pmg_colagg c4 requires solve-ls-colagg-4level (colagg.hpp) on main");
-    }
+    if (c.variant == "colgmg_highar")
+        require(c.group == "B" && c.format == "aij" && !c.untimed(),
+                "pmg_colagg colgmg_highar requires B aij without diagnostics");
     c.json = args.at("--json");
     require(std::isfinite(c.height()) && c.height() > 0, "unrepresentable --ar geometry");
     const double dofs = 3. * (2. * c.nx + 1) * (2. * c.ny + 1) * (2 * c.nz() + 1);
@@ -1518,7 +1516,6 @@ Json level_report(const Hierarchy& h,
         row["level"] = static_cast<int>(l);
         row["n_rows"] = rows(h.real[l]);
         row["nnz"] = static_cast<long long>(info(h.real[l]).nz_used);
-        const auto& count = h.counts.levels[l];
         for (const char* key : {"smooth_calls",
                                 "smooth_matmult_calls",
                                 "smooth_seconds",
@@ -1533,7 +1530,22 @@ Json level_report(const Hierarchy& h,
                                 "coarse_solve_calls",
                                 "coarse_solve_seconds"})
             row[key] = nullptr;
-        if (c.method == "pmg_colagg") {
+        if (c.variant == "colgmg_highar") {
+            PC pc = nullptr;
+            KSP sub = nullptr;
+            Index iterations = 0;
+            check(KSPGetPC(h.ksp, &pc));
+            if (l == 0)
+                check(PCMGGetCoarseSolve(pc, &sub));
+            else
+                check(PCMGGetSmoother(pc, static_cast<Index>(l), &sub));
+            check(KSPGetTotalIterations(sub, &iterations));
+            if (l == 0)
+                row["coarse_solve_calls"] = iterations;
+            else
+                row["smooth_calls"] = iterations / 2; // component default Chebyshev degree
+        } else if (c.method == "pmg_colagg") {
+            const auto& count = h.counts.levels[l];
             row["smooth_calls"] = count.smooth.calls;
             row["smooth_matmult_calls"] = count.smooth_matmult;
             row["smooth_seconds"] = count.smooth.seconds;
@@ -1587,7 +1599,7 @@ Json initial_record(const Config& c) {
         "coarse_nnz coarse_columns coarse_factor_nnz coarse_factor_bytes coarse_factor_seconds "
         "outer_matmult_calls outer_matmult_seconds fine_matmult_calls fine_matmult_seconds "
         "level_stats_source level_stats memory r1_max_rel_err r2_max_rel_diff r2_pv_rel_diff "
-        "correct gate_a1 gate_b gate_c error");
+        "correct gate_role gate_a1 gate_b gate_c error");
     for (std::string key; keys >> key;)
         out[key] = nullptr;
     out["group"] = c.group;
@@ -1602,13 +1614,17 @@ Json initial_record(const Config& c) {
     out["e_ratio"] = c.ratio;
     out["converged"] = false;
     out["correct"] = false;
+    if (!c.untimed())
+        out["gate_role"] = c.group == "B" && c.method == "pmg_colagg" && c.variant == "pbj"
+                               ? "record_only"
+                               : "gate";
     out["gate_a1"] = false;
     out["gate_b"] = false;
     out["iterations"] = 0;
     out["restarts"] = 0;
     out["ksp_reason"] = 0;
     if (c.method == "pmg_colagg")
-        out["level_stats_source"] = "wrapped";
+        out["level_stats_source"] = c.variant == "colgmg_highar" ? "ksp_totalits" : "wrapped";
     if (c.method == "gamg" || c.method == "gamg_tuned")
         out["level_stats_source"] = "pc_mg_log";
     return out;
@@ -1637,16 +1653,104 @@ int run(const Config& c) {
         observation.cg = c.method != "lu";
         observation.residual = duplicate(system.b);
         observation.solution = duplicate(system.b);
-        const auto start = Clock::now();
-        build_hierarchy(hierarchy, system, geometry, c);
-        const double setup = seconds(start);
-        system.checkpoints["pc_setup"] = memory_usage();
-        check(KSPMonitorSet(hierarchy.ksp, monitor, &observation, nullptr));
+        const bool highar = c.variant == "colgmg_highar";
+        chipcae::fem::detail::ColgmgHighArRecord component;
         const bool gamg = c.method == "gamg" || c.method == "gamg_tuned";
         EventSnapshot before, after;
-        if (gamg)
-            before = snapshot(hierarchy);
-        const auto result = guarded_solve(hierarchy, system, x, c);
+        RunResult result;
+        double setup = 0;
+        if (highar) {
+            using namespace chipcae::fem::detail;
+            ColgmgHighArInput input;
+            input.A = system.a;
+            const auto nodes = geometry.l2.scalar.size();
+            input.column_id.resize(nodes);
+            input.x.resize(nodes);
+            input.y.resize(nodes);
+            input.z.resize(nodes);
+            // Lattice slots and MFEM node ids differ. The component arrays are
+            // indexed by the latter, matching the actual byVDIM matrix rows.
+            for (std::size_t slot = 0; slot < nodes; ++slot) {
+                const auto node = static_cast<std::size_t>(geometry.l2.scalar[slot]);
+                input.column_id[node] = static_cast<int>(
+                    slot % static_cast<std::size_t>((2 * c.nx + 1) * (2 * c.ny + 1)));
+                input.x[node] = geometry.l2.xyz[slot][0];
+                input.y[node] = geometry.l2.xyz[slot][1];
+                input.z[node] = geometry.l2.xyz[slot][2];
+                for (int d = 0; d < 3; ++d)
+                    require(geometry.l2.vdof[slot][d] == 3 * static_cast<int>(node) + d,
+                            "colgmg_highar requires interleaved byVDIM",
+                            4);
+            }
+            input.essential_dofs.assign(system.essential.begin(), system.essential.end());
+            check(KSPCreate(PETSC_COMM_SELF, hierarchy.ksp.out()));
+            check(KSPMonitorSet(hierarchy.ksp, monitor, &observation, nullptr));
+            // The component owns setup. Its first outer pre-solve callback is
+            // the public-API boundary at which setup memory can be sampled.
+            check(KSPSetPreSolve(
+                hierarchy.ksp,
+                [](KSP, Vec, Vec, void* context) -> PetscErrorCode {
+                    auto& checkpoint = *static_cast<Json*>(context);
+                    if (std::holds_alternative<std::nullptr_t>(checkpoint.value)) {
+                        PetscLogDouble usage = 0;
+                        PetscCall(PetscMemoryGetCurrentUsage(&usage));
+                        checkpoint = usage;
+                    }
+                    return PETSC_SUCCESS;
+                },
+                &system.checkpoints["pc_setup"]));
+            try {
+                component = solve_colgmg_highar(hierarchy.ksp, system.b, x, input);
+            } catch (const ColgmgHighArUnsupported& error) {
+                throw Failure(4, error.what());
+            } catch (const std::exception& error) {
+                throw Failure(3, error.what());
+            }
+            auto residual = duplicate(system.b);
+            const double relative = true_residual(system.a, system.b, x, residual);
+            std::cerr << std::setprecision(17)
+                      << "colgmg_highar record true_rel_residual=" << component.true_rel_residual
+                      << "; driver true_rel_residual=" << relative
+                      << "; E_count=" << component.e_count << '\n';
+            if (std::abs(relative - component.true_rel_residual) >
+                1e-3 * std::max(std::abs(relative), std::abs(component.true_rel_residual)))
+                std::cerr << "colgmg_highar residual discrepancy exceeds 1e-3\n";
+            result = {static_cast<int>(component.iterations),
+                      static_cast<int>(component.restarts),
+                      component.ksp_reason,
+                      component.ksp_reason > 0 && std::isfinite(relative) &&
+                          relative <= tolerance && component.iterations <= budget,
+                      component.solve_seconds,
+                      relative};
+            setup = component.setup_seconds;
+            hierarchy.coarse_factor_seconds = component.coarse_factor_seconds;
+            // Keep references only for reporting; never reconfigure the component.
+            PC pc = nullptr;
+            KSP coarse = nullptr;
+            Mat coarse_a = nullptr, interpolation = nullptr;
+            check(KSPGetPC(hierarchy.ksp, &pc));
+            check(PCMGGetCoarseSolve(pc, &coarse));
+            check(KSPGetOperators(coarse, &coarse_a, nullptr));
+            check(PCMGGetInterpolation(pc, 1, &interpolation));
+            auto retain = [](Mat a) {
+                Matrix copy;
+                check(PetscObjectReference(reinterpret_cast<PetscObject>(a)));
+                *copy.out() = a;
+                return copy;
+            };
+            hierarchy.real.push_back(retain(coarse_a));
+            hierarchy.real.push_back(retain(system.a));
+            hierarchy.transfers.push_back(retain(interpolation));
+        } else {
+            const auto start = Clock::now();
+            build_hierarchy(hierarchy, system, geometry, c);
+            setup = seconds(start);
+            system.checkpoints["pc_setup"] = memory_usage();
+            check(KSPMonitorSet(hierarchy.ksp, monitor, &observation, nullptr));
+            if (gamg)
+                before = snapshot(hierarchy);
+            result = guarded_solve(hierarchy, system, x, c);
+        }
         if (c.diagnostic || result.reason == KSP_DIVERGED_PC_FAILED)
             check(KSPView(hierarchy.ksp, PETSC_VIEWER_STDOUT_SELF));
         if (result.reason == KSP_DIVERGED_PC_FAILED) {
@@ -1670,7 +1774,7 @@ int run(const Config& c) {
         if (gamg)
             after = snapshot(hierarchy);
         system.checkpoints["solve"] = memory_usage();
-        const double wu = c.untimed() ? 0 : work_unit(system.a, x);
+        const double wu = highar ? component.wu_seconds : c.untimed() ? 0 : work_unit(system.a, x);
         out["n_dof"] = rows(system.a);
         out["nnz"] = static_cast<long long>(info(system.a).nz_used);
         out["iterations"] = result.iterations;
@@ -1687,7 +1791,10 @@ int run(const Config& c) {
         out["a_norm_inf"] = anorm;
         out["x_norm_inf"] = xnorm;
         out["b_norm_inf"] = bnorm;
-        out["omega_inf"] = norm(r, NORM_INFINITY) / (anorm * xnorm + bnorm);
+        out["omega_inf"] =
+            highar ? component.omega_inf : norm(r, NORM_INFINITY) / (anorm * xnorm + bnorm);
+        if (highar)
+            out["floor_theory"] = component.floor_theory;
         const double digits = result.relative > 0 ? -std::log10(result.relative) : 0;
         out["digits"] = digits;
         if (!c.untimed()) {
@@ -1696,13 +1803,14 @@ int run(const Config& c) {
             out["wu_seconds"] = wu;
             out["setup_wu"] = setup / wu;
             if (result.converged && c.method != "lu") {
-                const double effort = result.solve_seconds / (wu * digits);
+                const double effort =
+                    highar ? component.wu_per_digit : result.solve_seconds / (wu * digits);
                 out["wu_per_digit"] = effort;
                 out["gate_c"] = effort <= 15;
             }
         }
         out["level_stats"] = level_report(hierarchy, c, before, after);
-        if (c.method != "lu" && !c.untimed()) {
+        if (c.method != "lu" && !c.untimed() && !highar) {
             out["outer_matmult_calls"] = hierarchy.counts.outer.calls;
             out["outer_matmult_seconds"] = hierarchy.counts.outer.seconds;
             out["fine_matmult_calls"] = hierarchy.counts.fine.calls;
@@ -1715,10 +1823,12 @@ int run(const Config& c) {
             out["operator_complexity"] = total_nnz / info(system.a).nz_used;
         }
         if (c.method == "pmg_colagg") {
-            out["colagg_rank_deficient_aggregates"] = hierarchy.singletons;
-            out["coarse_n"] = rows(hierarchy.real[0]);
-            out["coarse_nnz"] = static_cast<long long>(info(hierarchy.real[0]).nz_used);
-            out["coarse_columns"] = (c.nx + 1) * (c.ny + 1);
+            out["colagg_rank_deficient_aggregates"] = highar ? Json() : Json(hierarchy.singletons);
+            out["coarse_n"] = highar ? component.coarse_n : rows(hierarchy.real[0]);
+            out["coarse_nnz"] = highar ? static_cast<long long>(component.coarse_nnz)
+                                       : static_cast<long long>(info(hierarchy.real[0]).nz_used);
+            out["coarse_columns"] =
+                highar ? (2 * c.nx + 1) * (2 * c.ny + 1) : (c.nx + 1) * (c.ny + 1);
             PC pc = nullptr, coarse_pc = nullptr;
             KSP coarse = nullptr;
             Mat factor = nullptr;
@@ -1726,7 +1836,8 @@ int run(const Config& c) {
             check(PCMGGetCoarseSolve(pc, &coarse));
             check(KSPGetPC(coarse, &coarse_pc));
             check(PCFactorGetMatrix(coarse_pc, &factor));
-            out["coarse_factor_nnz"] = static_cast<long long>(info(factor).nz_used);
+            out["coarse_factor_nnz"] = highar ? static_cast<long long>(component.coarse_factor_nnz)
+                                              : static_cast<long long>(info(factor).nz_used);
             out["coarse_factor_bytes"] = info(factor).memory;
             out["coarse_factor_seconds"] = hierarchy.coarse_factor_seconds;
         }
@@ -1795,14 +1906,15 @@ int run(const Config& c) {
             }
         }
         out["correct"] = correct;
-        const double peak = peak_rss();
+        const double peak = highar ? component.peak_rss_mib : peak_rss();
         out["peak_rss_mib"] = peak;
         out["gate_b"] = peak <= 15360;
         write_result(c, out);
         std::cout << c.method << ' ' << c.variant << " iterations=" << result.iterations
                   << " restarts=" << result.restarts << " true_rel=" << result.relative
                   << " correct=" << correct << '\n';
-        return !result.converged ? 6 : correct ? 0 : 5;
+        const bool record_only = c.group == "B" && c.method == "pmg_colagg" && c.variant == "pbj";
+        return !result.converged || (record_only && !correct) ? 6 : correct ? 0 : 5;
     } catch (const Failure& error) {
         out["error"] = error.what();
         out["peak_rss_mib"] = peak_rss();
