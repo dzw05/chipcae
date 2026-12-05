@@ -205,7 +205,11 @@ herr_t visit(hid_t, const char* name, const ObjectInfo* info, void* context) {
         auto& objects = *static_cast<Objects*>(context);
         if (info->type == H5O_TYPE_DATASET)
             objects.datasets.emplace_back(name);
+#if H5_VERSION_GE(1, 12, 0)
         objects.times[name] = {info->atime, info->mtime, info->ctime, info->btime};
+#else
+        objects.times[name] = {info->atime, info->mtime, info->ctime, 0};
+#endif
         return 0;
     } catch (...) {
         return -1;
