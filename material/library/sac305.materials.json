@@ -1,0 +1,44 @@
+{
+  "schema": "chipcae.material_library/1",
+  "materials": [
+    {
+      "id": "sac305",
+      "schema_version": "1",
+      "unit_system": "SI",
+      "density": 7380,
+      "model": "thermo_elastic",
+      "provenance": {
+        "source_type": "literature",
+        "confidence": "low",
+        "reference": "A: Solder Connection, Solder Alloy Technical Specification, p. 1, alloy properties table, Sn96.5Ag3.0Cu0.5 (SAC305) row: density 7.38 g/cm³ (7380 kg/m³), thermal conductivity 58 W/m K, solidus/liquidus 217/220 °C. Publication date not stated; PDF creation metadata dated 2023-03-16; accessed 2026-12-05. https://www.solderconnection.com/wp-content/uploads/2023/03/Solder-Alloy-Technical-Specifications.pdf . B: Almit Ltd., Tadashi Sawamura and Takeo Igarashi, Difference Between Various Sn/Ag/Cu Solder Compositions, cover date 2005-06-29, p. 13, Chart 2. Mechanical Properties Test Results (n=3), Sn-3.0Ag-0.5Cu column: Young's modulus 50 GPa, Poisson's ratio 0.36, CTE 21.6 ×10⁻⁶/K over 20-100 °C; p. 9 specifies ultrasonic measurement at 25 °C on 20 mm square, 10 mm thick specimens; p. 12 specifies heat expansion measurement. https://www.almit.com/dloads/Agents/SAC%20Alloy%20Comparison.pdf . C: H. Tanaka, L. F. Qun, O. Munekata, T. Taguchi and T. Narita, Elastic Properties of Sn-Based Pb-Free Solder Alloys Determined by Ultrasonic Pulse Echo Method, Materials Transactions 46(6), 1271-1273, published 2005-06-15, p. 1272, Table 1 (Sn-3.5Ag at 25 °C: E = 51.0 ± 0.1 GPa, nu = 0.36 ± 0.01) and section 4 (microstructure and processing effects); 复核，不作值. https://www.jstage.jst.go.jp/article/matertrans/46/6/46_6_1271/_pdf . D: Kester, Kester SAC305 Technical Data Sheet, issue 2022-03-16, p. 2, Material Characteristics (density 7.37 g/cm³, TCE 21.9 ×10⁻⁶/°C over 20-100 °C); 复核，不作值. https://www.gotopac.com/mwdownloads/download/link/id/6172 . E: Indium Corporation, Indalloy 256 (SAC305) for Preforms, Product Data Sheet, Form No. 100346 R0, copyright 2024, p. 1, Selected Properties (thermal conductivity 61 W/mK, CTE 21 ppm/°C); 复核，不作值. https://www.indium.com/wp-content/uploads/2025/03/Indalloy256-for-Preforms-PDS-100346-R0-1.pdf .",
+        "notes": "近似材料：SAC305 焊料块体室温公开典型值，用作焊球/焊点本体材料卡，不是 Homogenized 等效卡；焊球层与底填胶按面积分数等效须另开卡。E/nu 采用 B 的 25 °C 超声小应变动态值并作各向同性近似，不描述蠕变、粘塑性或率相关行为；Indium 表中的 6.9 GPa 未采用，其测试方法与温度未注明，不能与 B、C 的约 50 GPa 超声结果直接等同。alpha 为 B 在 20-100 °C 的平均 CTE 21.6e-6 1/K，常数化后选 tangent，不区分割线与切线。k、E、nu 为室温单值，density 也作常数，不建模温度相关性；弹性和 CTE 表的 250 K、400 K 仅为常数表端点，不是测量温度或经验证的适用范围，表间线性插值、表外钳位不延伸物理有效性。本表不描述 217 °C 以上至 220 °C 的熔融区间及液态行为。Tanaka 等 p. 1272 section 4 指出焊料弹性结果受成分、冷却速率、热处理、晶粒尺寸与织构影响；本卡的块体室温值不能代表具体焊点的组织、晶粒取向及温度变化，故 confidence 为 low。尚未按实际焊球成分和回流工艺标定。应力自由温度 298.15 K 为与现有材料库一致的方法选择，非实测材料参数。"
+      },
+      "elastic": {
+        "symmetry": "isotropic",
+        "table": {
+          "temperatures": [250, 400],
+          "columns": {
+            "E": [50e9, 50e9],
+            "nu": [0.36, 0.36]
+          },
+          "interpolation": "linear",
+          "extrapolation": "clamp"
+        }
+      },
+      "thermal_expansion": {
+        "cte_type": "tangent",
+        "symmetry": "isotropic",
+        "stress_free_temperature": 298.15,
+        "table": {
+          "temperatures": [250, 400],
+          "columns": {
+            "alpha": [21.6e-6, 21.6e-6]
+          },
+          "interpolation": "linear",
+          "extrapolation": "clamp"
+        }
+      },
+      "conductivity": 58
+    }
+  ]
+}
