@@ -4,16 +4,6 @@
 
 #include <filesystem>
 
-namespace chipcae::adapt {
-// Internal status-only specialization: Result<T> otherwise stores optional<T>.
-template <>
-struct Result<void> {
-    bool succeeded{};
-    std::string error;
-    explicit operator bool() const { return succeeded; }
-};
-} // namespace chipcae::adapt
-
 namespace chipcae::solve {
 struct MeshConvergenceQoiBlock {
     // Coarse to fine; short histories are left aligned with zero padding.
@@ -39,10 +29,14 @@ chipcae::adapt::Result<MeshConvergenceReport>
 mesh_convergence_from_history(const chipcae::adapt::StopInput& input);
 
 // Terminal reports retain raw window data but clear all derived fields/flags.
-// New documents use explicitly synthetic metadata: placeholder case ID,
-// unknown date/commit sentinels (00000000/0000000), planned label, empty qoi.
+// New documents use the brief's frozen synthetic metadata, including
+// case_id=mesh_convergence_synthetic, date=19700101, commit=0000000.
 // Existing metadata is preserved; synthetic defaults are never applied to it.
-chipcae::adapt::Result<void>
-upsert_mesh_convergence_result_json(const std::filesystem::path& result_json,
-                                    const MeshConvergenceReport& report);
+struct UpsertResult {
+    bool succeeded{};
+    std::string error;
+    explicit operator bool() const { return succeeded; }
+};
+UpsertResult upsert_mesh_convergence_result_json(const std::filesystem::path& result_json,
+                                                 const MeshConvergenceReport& report);
 } // namespace chipcae::solve

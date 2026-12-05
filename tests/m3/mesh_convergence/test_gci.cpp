@@ -111,6 +111,32 @@ void rho_is_eta_over_abs_q() {
         }
     }
 }
+void unequal_ratios_preserve_analytic_gci() {
+    // Q=2+3h^2, h=N^(-1/3). Both unequal-ratio windows end at h=1/16,
+    // so GCI=(5/4)*(3/256)/(515/256)=3/412, independently of the middle h.
+    for (std::size_t middle : {std::size_t{64}, std::size_t{512}}) {
+        for (const auto& policy : {GciPolicy{2.0, 0.1, 1e-12, 8.0},
+                                   GciPolicy{2.0, 0.1, 1e-3, 8.0},
+                                   GciPolicy{2.0, 0.1, 1e-12, 400.0}}) {
+            auto input = quadratic();
+            input.history[1].counts.fill(middle);
+            input.history[1].qoi.fill(middle == 64 ? 35.0 / 16.0 : 131.0 / 64.0);
+            input.history[2].counts.fill(4096);
+            input.history[2].qoi.fill(515.0 / 256.0);
+            input.gci_policy.fill(policy);
+            const auto r = report(input);
+            for (const auto& door : r.doors) {
+                require(door.observed_order && door.gci_fine && !door.oscillatory,
+                        "unequal refinement has a valid observed GCI");
+                near(*door.observed_order, 2.0, 1e-9, "unequal-ratio observed order");
+                near(*door.gci_fine,
+                     3.0 / 412.0,
+                     1e-12 * (3.0 / 412.0),
+                     "unequal-ratio GCI retains analytic accuracy");
+            }
+        }
+    }
+}
 void stop_verdict_uses_declared_tols() {
     for (double eta : {131.0 / 6400.0, 3.0 / 256.0}) {
         auto input = quadratic(eta);
@@ -321,6 +347,7 @@ int main() {
     };
     run("analytic_quadratic_order_and_richardson", analytic_quadratic_order_and_richardson);
     run("rho_is_eta_over_abs_q", rho_is_eta_over_abs_q);
+    run("unequal_ratios_preserve_analytic_gci", unequal_ratios_preserve_analytic_gci);
     run("stop_verdict_uses_declared_tols", stop_verdict_uses_declared_tols);
     run("stern_oscillatory_half_range", stern_oscillatory_half_range);
     run("window_and_full_count_history", window_and_full_count_history);

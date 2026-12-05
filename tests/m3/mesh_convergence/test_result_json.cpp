@@ -12,6 +12,8 @@
 #include <regex>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -19,6 +21,10 @@ using namespace chipcae::adapt;
 using namespace chipcae::solve;
 using Json = jsoncons::ojson; // Order assertions must observe the original input order.
 namespace fs = std::filesystem;
+static_assert(std::is_same_v<decltype(upsert_mesh_convergence_result_json(
+                                 std::declval<const fs::path&>(),
+                                 std::declval<const MeshConvergenceReport&>())),
+                             UpsertResult>);
 
 void require(bool ok, const std::string& message) {
     if (!ok)
@@ -326,6 +332,44 @@ void verdict_boolean_mapping() {
         }
     }
 }
+void supplied_optionals_are_preserved_or_rejected() {
+    TempDir temp;
+    const auto path = temp.path / "result.json";
+    write_json(path, fixture());
+    auto r = supplied_report();
+    r.doors[0].q[2] = 0.0;
+    r.doors[0].eta.reset();
+    r.doors[0].rho = 0.125;
+    r.doors[1].observed_order.reset();
+    r.doors[1].gci_fine.reset();
+    upsert(path, r);
+    const auto output = read_json(path);
+    mesh_header(output.at("mesh_convergence"), r);
+    const auto& doors = output.at("mesh_convergence").at("doors");
+    require(doors.at(0).at("eta").is_null(), "supplied null eta stays null");
+    near(doors.at(0).at("rho").as<double>(),
+         0.125,
+         0.0,
+         "upsert cannot recompute rho or nullability from raw Q or eta");
+    require(doors.at(1).at("observed_order").is_null() && doors.at(1).at("gci_fine").is_null(),
+            "upsert cannot recompute null order or GCI");
+    const auto before = bytes(path);
+    const std::array fields{&MeshConvergenceQoiBlock::observed_order,
+                            &MeshConvergenceQoiBlock::gci_fine,
+                            &MeshConvergenceQoiBlock::eta,
+                            &MeshConvergenceQoiBlock::rho};
+    for (auto field : fields) {
+        for (double value :
+             {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
+            auto invalid = r;
+            invalid.doors[2].*field = value;
+            const auto result = upsert_mesh_convergence_result_json(path, invalid);
+            require(!result && !result.error.empty(),
+                    "nonfinite supplied optional must be rejected, never changed to null");
+            require(bytes(path) == before, "invalid supplied report cannot alter result file");
+        }
+    }
+}
 void rejection_unchanged(const fs::path& path, const std::string& expected) {
     const auto before = bytes(path);
     const auto result = upsert_mesh_convergence_result_json(path, supplied_report());
@@ -391,6 +435,16 @@ void absent_and_empty_files_create_synthetic_i6() {
         upsert(path, r);
         const auto output = read_json(path);
         valid_synthetic_i6(output);
+        require(output.at("case_id").as<std::string>() == "mesh_convergence_synthetic",
+                "new I6 uses the frozen synthetic case ID");
+        require(output.at("date").as<std::string>() == "19700101",
+                "new I6 uses the frozen synthetic date");
+        require(output.at("commit").as<std::string>() == "0000000",
+                "new I6 uses the frozen synthetic commit");
+        require(output.at("label").as<std::string>() == "计划值", "new I6 planned label");
+        require(output.at("qoi") == Json::object(), "new I6 has no archived QoI metadata");
+        require(output.size() == schema().at("required").size() + 1,
+                "new I6 adds only mesh_convergence to the frozen required fields");
         require(output.at("verdict").as<std::string>() == "fail", "new I6 verdict mapping");
         mesh_header(output.at("mesh_convergence"), r);
         quadratic_numbers(output.at("mesh_convergence"));
@@ -442,6 +496,8 @@ int main() {
     run("upsert_preserves_foreign_keys", upsert_preserves_foreign_keys);
     run("repeated_upsert_replaces_in_place", repeated_upsert_replaces_in_place);
     run("verdict_boolean_mapping", verdict_boolean_mapping);
+    run("supplied_optionals_are_preserved_or_rejected",
+        supplied_optionals_are_preserved_or_rejected);
     run("upsert_rejects_empty_path", upsert_rejects_empty_path);
     run("upsert_rejects_wrong_case_keys", upsert_rejects_wrong_case_keys);
     run("upsert_rejects_missing_required_fields", upsert_rejects_missing_required_fields);

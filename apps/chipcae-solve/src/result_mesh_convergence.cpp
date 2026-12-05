@@ -9,6 +9,7 @@
 #include <fstream>
 #include <iterator>
 #include <jsoncons/json.hpp>
+#include <stdexcept>
 #include <system_error>
 #include <unistd.h>
 #include <utility>
@@ -27,8 +28,15 @@ bool valid_eta(const std::optional<double>& eta) {
     return eta && std::isfinite(*eta) && *eta >= 0.0;
 }
 
-Json finite_or_null(const std::optional<double>& value) {
-    return value && std::isfinite(*value) ? Json(*value) : Json::null();
+Json finite_or_null(double value) {
+    return std::isfinite(value) ? Json(value) : Json::null();
+}
+
+Json optional_json(const std::optional<double>& value) {
+    // Reject an invalid supplied report rather than changing its optional state.
+    if (value && !std::isfinite(*value))
+        throw std::invalid_argument("nonfinite_report_quantity");
+    return value ? Json(*value) : Json::null();
 }
 
 Json mesh_json(const MeshConvergenceReport& report) {
@@ -51,10 +59,10 @@ Json mesh_json(const MeshConvergenceReport& report) {
         }
         door["q"] = std::move(q);
         door["counts"] = std::move(counts);
-        door["observed_order"] = finite_or_null(block.observed_order);
-        door["gci_fine"] = finite_or_null(block.gci_fine);
-        door["eta"] = finite_or_null(block.eta);
-        door["rho"] = finite_or_null(block.rho);
+        door["observed_order"] = optional_json(block.observed_order);
+        door["gci_fine"] = optional_json(block.gci_fine);
+        door["eta"] = optional_json(block.eta);
+        door["rho"] = optional_json(block.rho);
         door["oscillatory"] = block.oscillatory;
         door["passed"] = block.passed;
         doors.push_back(std::move(door));
@@ -66,18 +74,14 @@ Json mesh_json(const MeshConvergenceReport& report) {
 Json synthetic_i6() {
     Json doc = Json::object();
     doc["schema"] = "chipcae.vv_result/0.2";
-    doc["case_id"] = "mesh-convergence-synthetic";
+    doc["case_id"] = "mesh_convergence_synthetic";
     doc["data_class"] = "synthetic";
     doc["label"] = "计划值";
-    // Schema-compatible sentinels, not a claimed measurement date or source revision.
-    doc["date"] = "00000000";
+    // Frozen synthetic literals, not a measurement date or source revision.
+    doc["date"] = "19700101";
     doc["commit"] = "0000000";
     doc["qoi"] = Json::object();
     doc["verdict"] = "fail";
-    Json notes = Json::array();
-    notes.push_back("Synthetic mesh-convergence metadata: case_id is a placeholder; "
-                    "date=00000000 and commit=0000000 mean unknown; archived qoi is unavailable.");
-    doc["notes"] = std::move(notes);
     return doc;
 }
 
@@ -209,9 +213,8 @@ mesh_convergence_from_history(const chipcae::adapt::StopInput& input) {
     return {report, {}};
 }
 
-chipcae::adapt::Result<void>
-upsert_mesh_convergence_result_json(const std::filesystem::path& result_json,
-                                    const MeshConvergenceReport& report) {
+UpsertResult upsert_mesh_convergence_result_json(const std::filesystem::path& result_json,
+                                                 const MeshConvergenceReport& report) {
     if (result_json.empty())
         return {false, "empty_path"};
     try {
