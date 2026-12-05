@@ -2,6 +2,11 @@
 
 ## Current implementation: revised B reference and refinement (2026-12-05)
 
+实测状态：5 项 CTest 验收通过。研究测量在 A 组 AR=33、t05l1
+子运行耗时 600.02 秒时触发 brief 停手条件（观测峰值 RSS 954.45 MiB）。
+本轮保留 60 项完整 A 子运行；第 61 项未生成 JSON，记缺失，剩余 A/B/C
+不再开跑。完整三门结论、B 组内存斜率与 C 组填充拟合未完成。
+
 The B gate is `pmg_colagg --variant colgmg_highar_ir`: three fixed Dot2
 refinements, a double `MatMult` true residual ≤1e-12, total iterations ≤1000,
 and displacement/PV differences ≤1e-6 against an independently computed
@@ -42,13 +47,32 @@ the two LU-containing scripts, including under a parallel CTest wrapper.
 Fresh results, final verification and any stop disposition are recorded below. Component E_count for the refined arm describes its initial component solve; cumulative LS-B2 efficiency includes all corrections.
 Historical observations later in this document remain labelled as historical.
 
+The benchmark's own reliable-restart loop uses the full remaining 1000-step
+budget; stagnation does not impose an extra restart limit. The RHS selftest also
+exercises this guard on a two-entry SPD diagonal using real CG, with a convergence
+callback that reports a positive reason after each step. The explicit residual
+guard rejects these iterates and reaches 1000 iterations and 999 restarts. This
+does not change the whole-column component's default three-restart limit.
+
+Research tables report each measured gate separately: a nonconverged run can
+pass the RSS gate, and its efficiency gate is N/A. Correctness failure still
+prevents total acceptance and selection for B. An invalid refinement record
+stops the round before the next child, retaining its raw evidence.
+The BAIJ block-size check is a fatal driver contract error, separate from
+PETSc operations that genuinely report an unsupported matrix format.
+The runner writes an atomic journal before and after each child, preserving
+completed measurements if a session is interrupted. A resource-limit stop
+records the elapsed time and observed peak RSS before ending the round.
+
+
+
 <!-- LS-B2 CURRENT MEASUREMENTS BEGIN -->
 
 ## 实测：本轮 small 与验证
 
 Release、PETSc 3.26.1、串行 MFEM、OMP_NUM_THREADS=1。small 每项一次，以下不是三次中位数。
-5 个 CTest 全过（串行配置，184.61 s）；最后一次峰值字段调整后 small 再过（55.53 s）。
-Runner 自检 21/21；诊断分析自检 4/4；46 项非法 CLI 全过。clang-format 23.1.5 与空白检查通过。
+5 个 CTest 全过（串行配置，68.58 s）；small 57.02 s。RHS 自检另核对满 1000 步 / 999 次重启。
+Runner 自检 29/29；诊断分析自检 4/4；46 项非法 CLI 全过。clang-format 23.1.5 与空白检查通过。
 protected residual=1e-12、R2/PV=1e-6、1000 步、RSS=15360 MiB、E_solve=15 均未改。
 B 精化运行的效率门仍如实判 FAIL，不把 small 正确性通过写成三门同过。
 
@@ -59,18 +83,18 @@ B 精化运行的效率门仍如实判 FAIL，不把 small 正确性通过写成
 
 ### Runs
 
-| suite/case/config | status | exits | gate_role | record_only_reason | n_dof | nnz | iterations | restarts | true_rel_residual | omega_inf | digits | setup_seconds | solve_seconds | wu_seconds | wu_per_digit | setup_wu | peak_rss_mib | operator_complexity | energy_err_exact | energy_err_hs_estimate | r1_max_rel_err | pv_rel_err_exact | r2_max_rel_diff | r2_pv_rel_diff | repeatability |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| ('small', 'A', 12, 4, 2, 3.3, 1, 'lu', None, 'aij', False) | 实测 | [0] | gate | N/A | 6075 | 950677 | 1 | 0 | 1.0401121e-13 | 3.6905653e-16 | 12.98292 | 0.33126586 | 0.00788845 | 0.0016256135 | N/A | 203.77898 | 78.089844 | N/A | 3.9771723e-12 | N/A | 2.877717e-11 | 4.9133992e-11 | N/A | N/A | {'iterations': [1], 'max_difference': 0} |
-| ('small', 'A', 12, 4, 2, 3.3, 1, 'gamg', None, 'aij', False) | 实测 | [0] | gate | N/A | 6075 | 950677 | 149 | 0 | 7.5867263e-13 | 1.3348601e-15 | 12.119946 | 0.11463154 | 0.52745001 | 0.0005801255 | 75.016826 | 197.59783 | 86.605469 | 1.0071949 | 3.2385116e-12 | 0 | 2.2297189e-11 | 3.4118857e-11 | 6.753515e-12 | 1.5015136e-11 | {'iterations': [149], 'max_difference': 0} |
-| ('small', 'A', 12, 4, 2, 3.3, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | 实测 | [0] | gate | N/A | 6075 | 950677 | 80 | 0 | 8.7474145e-13 | 1.0943085e-15 | 12.05812 | 0.34512775 | 0.87188494 | 0.000945082 | 76.508567 | 365.18286 | 87.679688 | 1.1940722 | 3.4636387e-12 | 0 | 2.3688122e-11 | 3.5690201e-11 | 5.4091832e-12 | 1.3443792e-11 | {'iterations': [80], 'max_difference': 0} |
-| ('small', 'A', 12, 4, 2, 3.3, 1, 'boomeramg', 's08', 'aij', False) | 实测 | [0] | gate | N/A | 6075 | 950677 | 53 | 0 | 2.6669067e-13 | 5.2672287e-16 | 12.573992 | 0.2919035 | 2.2066738 | 0.0027792935 | 63.143776 | 105.02795 | 206.20703 | N/A | 3.4065407e-12 | 0 | 2.5594741e-11 | 3.92508e-11 | 3.8943754e-12 | 9.8831927e-12 | {'iterations': [53], 'max_difference': 0} |
-| ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | 实测 | [0] | gate | N/A | 6075 | 950677 | 36 | 0 | 9.8980405e-13 | 1.4316341e-15 | 12.004451 | 0.035707881 | 0.22295291 | 0.0006846285 | 27.127881 | 52.15658 | 84.714844 | 1.1097923 | 3.5165935e-12 | 0 | 2.4920407e-11 | 3.6481866e-11 | 4.4690419e-12 | 1.2652127e-11 | {'iterations': [36], 'max_difference': 0} |
-| ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'sj', 'aij', False) | 实测 | [0] | gate | N/A | 6075 | 950677 | 37 | 0 | 5.4890323e-13 | 9.3238593e-16 | 12.260504 | 0.029550913 | 0.19174538 | 0.000645519 | 24.227441 | 45.778533 | 84.535156 | 1.1097923 | 3.1591514e-12 | 0 | 2.3364833e-11 | 3.4594802e-11 | 6.0262717e-12 | 1.4539191e-11 | {'iterations': [37], 'max_difference': 0} |
-| ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'pbj', 'aij', False) | 实测 | [6] | record_only | zhiwei-20261205-pbj-b | 5859 | 898413 | 1000 | 0 | 1.97573e-07 | 2.5725267e-10 | 6.7042724 | 0.036351059 | 5.222619 | 0.000440602 | N/A | 82.503164 | 59.78125 | 1.119956 | 6.9997324e-06 | 1.3103033e-06 | 0.00030253569 | 0.00084694789 | N/A | N/A | {'iterations': [1000], 'max_difference': 0} |
-| ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'colgmg_highar', 'aij', False) | 实测 | [0] | record_only | m3ls-u-20261205-063-colgmg-highar-b | 5859 | 898413 | 18 | 0 | 7.2490123e-13 | 2.0536569e-15 | 12.139721 | 0.037965989 | 0.16054497 | 0.0014643355 | 9.0312401 | 25.927111 | 74.03125 | 1.0235738 | 2.7959995e-09 | 0 | 2.7551894e-06 | 1.8531248e-06 | 1.8823831e-07 | 2.4558792e-07 | {'iterations': [18], 'max_difference': 0} |
-| ('small', 'B', 4, 3, 1, 167, 47, 'lu', None, 'aij', False) | 实测 | [0] | record_only | m3ls-u-20261205-063-lu-b | 5859 | 898413 | 4 | 0 | 3.5362648e-14 | 7.2175579e-17 | 13.451455 | 0.32533694 | 0.027456043 | 0.0014795265 | N/A | 219.89261 | 73.84375 | N/A | 2.6356971e-09 | N/A | 2.5669508e-06 | 1.6075365e-06 | N/A | N/A | {'iterations': [4], 'max_difference': 0} |
-| ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'colgmg_highar_ir', 'aij', False) | 实测 | [0] | gate | N/A | 5859 | 898413 | 77 | 0 | 3.5362648e-14 | 7.2175579e-17 | 13.451455 | 0.038455813 | 0.68328804 | 0.0014754835 | 34.42708 | 26.063194 | 73.648438 | 1.0235738 | 2.6356971e-09 | 0 | 2.5669508e-06 | 1.6075365e-06 | 2.377519e-23 | 0 | {'iterations': [77], 'max_difference': 0} |
+| suite/case/config | status | exits | gate_role | record_only_reason | converged | correct | ksp_reason | n_dof | nnz | iterations | restarts | true_rel_residual | omega_inf | digits | setup_seconds | solve_seconds | wu_seconds | wu_per_digit | setup_wu | peak_rss_mib | operator_complexity | energy_err_exact | energy_err_hs_estimate | r1_max_rel_err | pv_rel_err_exact | r2_max_rel_diff | r2_pv_rel_diff | error | repeatability |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| ('small', 'A', 12, 4, 2, 3.3, 1, 'lu', None, 'aij', False) | 实测 | [0] | gate | N/A | PASS | PASS | 2 | 6075 | 950677 | 1 | 0 | 1.0401121e-13 | 3.6905653e-16 | 12.98292 | 0.3201373 | 0.008007073 | 0.001720691 | N/A | 186.05159 | 77.757812 | N/A | 3.9771723e-12 | N/A | 2.877717e-11 | 4.9133992e-11 | N/A | N/A | N/A | {'iterations': [1], 'max_difference': 0} |
+| ('small', 'A', 12, 4, 2, 3.3, 1, 'gamg', None, 'aij', False) | 实测 | [0] | gate | N/A | PASS | PASS | 2 | 6075 | 950677 | 149 | 0 | 7.5867263e-13 | 1.3348601e-15 | 12.119946 | 0.11418285 | 0.37841252 | 0.0004443985 | 70.257428 | 256.93797 | 86.964844 | 1.0071949 | 3.2385116e-12 | 0 | 2.2297189e-11 | 3.4118857e-11 | 6.753515e-12 | 1.5015136e-11 | N/A | {'iterations': [149], 'max_difference': 0} |
+| ('small', 'A', 12, 4, 2, 3.3, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | 实测 | [0] | gate | N/A | PASS | PASS | 2 | 6075 | 950677 | 80 | 0 | 8.7474145e-13 | 1.0943085e-15 | 12.05812 | 0.29095207 | 1.2697176 | 0.001759753 | 59.837825 | 165.33688 | 87.636719 | 1.1940722 | 3.4636387e-12 | 0 | 2.3688122e-11 | 3.5690201e-11 | 5.4091832e-12 | 1.3443792e-11 | N/A | {'iterations': [80], 'max_difference': 0} |
+| ('small', 'A', 12, 4, 2, 3.3, 1, 'boomeramg', 's08', 'aij', False) | 实测 | [0] | gate | N/A | PASS | PASS | 2 | 6075 | 950677 | 53 | 0 | 2.6669067e-13 | 5.2672287e-16 | 12.573992 | 0.37423804 | 1.6463905 | 0.001417857 | 92.347945 | 263.94625 | 205.17969 | N/A | 3.4065407e-12 | 0 | 2.5594741e-11 | 3.92508e-11 | 3.8943754e-12 | 9.8831927e-12 | N/A | {'iterations': [53], 'max_difference': 0} |
+| ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | 实测 | [0] | gate | N/A | PASS | PASS | 2 | 6075 | 950677 | 36 | 0 | 9.8980405e-13 | 1.4316341e-15 | 12.004451 | 0.038963012 | 0.28848529 | 0.0010247885 | 23.450232 | 38.02054 | 84.46875 | 1.1097923 | 3.5165935e-12 | 0 | 2.4920407e-11 | 3.6481866e-11 | 4.4690419e-12 | 1.2652127e-11 | N/A | {'iterations': [36], 'max_difference': 0} |
+| ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'sj', 'aij', False) | 实测 | [0] | gate | N/A | PASS | PASS | 2 | 6075 | 950677 | 37 | 0 | 5.4890323e-13 | 9.3238593e-16 | 12.260504 | 0.026754456 | 0.13755632 | 0.0004812805 | 23.3117 | 55.590152 | 84.25 | 1.1097923 | 3.1591514e-12 | 0 | 2.3364833e-11 | 3.4594802e-11 | 6.0262717e-12 | 1.4539191e-11 | N/A | {'iterations': [37], 'max_difference': 0} |
+| ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'pbj', 'aij', False) | 实测 | [6] | record_only | zhiwei-20261205-pbj-b | FAIL | N/A | -3 | 5859 | 898413 | 1000 | 0 | 1.97573e-07 | 2.5725267e-10 | 6.7042724 | 0.037168213 | 7.4850334 | 0.000613136 | N/A | 60.619851 | 59.15625 | 1.119956 | 6.9997324e-06 | 1.3103033e-06 | 0.00030253569 | 0.00084694789 | N/A | N/A | N/A | {'iterations': [1000], 'max_difference': 0} |
+| ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'colgmg_highar', 'aij', False) | 实测 | [0] | record_only | m3ls-u-20261205-063-colgmg-highar-b | PASS | PASS | 2 | 5859 | 898413 | 18 | 0 | 7.2490123e-13 | 2.0536569e-15 | 12.139721 | 0.037632537 | 0.16464054 | 0.00154437 | 8.7816619 | 24.367565 | 73.707031 | 1.0235738 | 2.7959995e-09 | 0 | 2.7551894e-06 | 1.8531248e-06 | 1.8823831e-07 | 2.4558792e-07 | N/A | {'iterations': [18], 'max_difference': 0} |
+| ('small', 'B', 4, 3, 1, 167, 47, 'lu', None, 'aij', False) | 实测 | [0] | record_only | m3ls-u-20261205-063-lu-b | PASS | N/A | 4 | 5859 | 898413 | 4 | 0 | 3.5362648e-14 | 7.2175579e-17 | 13.451455 | 0.29857622 | 0.030953583 | 0.00151022 | N/A | 197.70379 | 73.441406 | N/A | 2.6356971e-09 | N/A | 2.5669508e-06 | 1.6075365e-06 | N/A | N/A | N/A | {'iterations': [4], 'max_difference': 0} |
+| ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'colgmg_highar_ir', 'aij', False) | 实测 | [0] | gate | N/A | PASS | PASS | 2 | 5859 | 898413 | 77 | 0 | 3.5362648e-14 | 7.2175579e-17 | 13.451455 | 0.037379603 | 0.6887774 | 0.0015012895 | 34.107129 | 24.898331 | 73.613281 | 1.0235738 | 2.6356971e-09 | 0 | 2.5669508e-06 | 1.6075365e-06 | 2.377519e-23 | 0 | N/A | {'iterations': [77], 'max_difference': 0} |
 
 B pmg_colagg pbj: 只记录、不作门（small 中不作门）；研究三门照常列出。
 
@@ -124,7 +148,7 @@ Memory PASS at these sizes: 过（本卡规模恒过；实板内存门以 K1/E8 
 | ('small', 'A', 12, 4, 2, 3.3, 1, 'boomeramg', 's08', 'aij', False) | PASS | N/A | N/A | PASS | FAIL | FAIL |
 | ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | PASS | N/A | N/A | PASS | FAIL | FAIL |
 | ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'sj', 'aij', False) | PASS | N/A | N/A | PASS | FAIL | FAIL |
-| ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'pbj', 'aij', False) | FAIL | FAIL | FAIL | FAIL | FAIL | FAIL |
+| ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'pbj', 'aij', False) | FAIL | N/A | N/A | PASS | N/A | FAIL |
 | ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'colgmg_highar', 'aij', False) | PASS | N/A | N/A | PASS | PASS | N/A |
 | ('small', 'B', 4, 3, 1, 167, 47, 'lu', None, 'aij', False) | N/A | N/A | N/A | N/A | N/A | N/A |
 | ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'colgmg_highar_ir', 'aij', False) | PASS | N/A | N/A | PASS | FAIL | FAIL |
@@ -203,104 +227,104 @@ MatGetInfo/formula discrepancy >10%: ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colag
 | ('small', 'A', 12, 4, 2, 3.3, 1, 'lu', None, 'aij', False) | pc_interp | null |
 | ('small', 'A', 12, 4, 2, 3.3, 1, 'lu', None, 'aij', False) | pc_levels | null |
 | ('small', 'A', 12, 4, 2, 3.3, 1, 'lu', None, 'aij', False) | petsc_fine | {"bytes": 0, "bytes_per_dof": 0, "formula_bytes": 11432428} |
-| ('small', 'A', 12, 4, 2, 3.3, 1, 'lu', None, 'aij', False) | rss_checkpoints | {"mesh_fes": 29917184, "mfem_assembled": 43147264, "mfem_released": 44081152, "pc_setup": 82321408, "petsc_copied": 55427072, "solve": 82321408} |
+| ('small', 'A', 12, 4, 2, 3.3, 1, 'lu', None, 'aij', False) | rss_checkpoints | {"mesh_fes": 29532160, "mfem_assembled": 42733568, "mfem_released": 43716608, "pc_setup": 81936384, "petsc_copied": 55062528, "solve": 81936384} |
 | ('small', 'A', 12, 4, 2, 3.3, 1, 'gamg', None, 'aij', False) | krylov | {"bytes": 291600, "bytes_per_dof": 48} |
 | ('small', 'A', 12, 4, 2, 3.3, 1, 'gamg', None, 'aij', False) | mfem_sparse | {"bytes": 11432428, "bytes_per_dof": 1881.8811522633746} |
 | ('small', 'A', 12, 4, 2, 3.3, 1, 'gamg', None, 'aij', False) | pc_coarse_factor | {"bytes": 0, "bytes_per_dof": 0} |
 | ('small', 'A', 12, 4, 2, 3.3, 1, 'gamg', None, 'aij', False) | pc_interp | {"bytes": 0, "bytes_per_dof": 0} |
 | ('small', 'A', 12, 4, 2, 3.3, 1, 'gamg', None, 'aij', False) | pc_levels | {"bytes": 0, "bytes_per_dof": 0} |
 | ('small', 'A', 12, 4, 2, 3.3, 1, 'gamg', None, 'aij', False) | petsc_fine | {"bytes": 0, "bytes_per_dof": 0, "formula_bytes": 11432428} |
-| ('small', 'A', 12, 4, 2, 3.3, 1, 'gamg', None, 'aij', False) | rss_checkpoints | {"mesh_fes": 29548544, "mfem_assembled": 42647552, "mfem_released": 43581440, "pc_setup": 54226944, "petsc_copied": 54927360, "solve": 54226944} |
+| ('small', 'A', 12, 4, 2, 3.3, 1, 'gamg', None, 'aij', False) | rss_checkpoints | {"mesh_fes": 29601792, "mfem_assembled": 42754048, "mfem_released": 43737088, "pc_setup": 54386688, "petsc_copied": 55083008, "solve": 54386688} |
 | ('small', 'A', 12, 4, 2, 3.3, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | krylov | {"bytes": 291600, "bytes_per_dof": 48} |
 | ('small', 'A', 12, 4, 2, 3.3, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | mfem_sparse | {"bytes": 11432428, "bytes_per_dof": 1881.8811522633746} |
 | ('small', 'A', 12, 4, 2, 3.3, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | pc_coarse_factor | {"bytes": 0, "bytes_per_dof": 0} |
 | ('small', 'A', 12, 4, 2, 3.3, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | pc_interp | {"bytes": 0, "bytes_per_dof": 0} |
 | ('small', 'A', 12, 4, 2, 3.3, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | pc_levels | {"bytes": 0, "bytes_per_dof": 0} |
 | ('small', 'A', 12, 4, 2, 3.3, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | petsc_fine | {"bytes": 0, "bytes_per_dof": 0, "formula_bytes": 11432428} |
-| ('small', 'A', 12, 4, 2, 3.3, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | rss_checkpoints | {"mesh_fes": 29876224, "mfem_assembled": 43106304, "mfem_released": 44040192, "pc_setup": 54841344, "petsc_copied": 55386112, "solve": 54988800} |
+| ('small', 'A', 12, 4, 2, 3.3, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | rss_checkpoints | {"mesh_fes": 29552640, "mfem_assembled": 42754048, "mfem_released": 43737088, "pc_setup": 54366208, "petsc_copied": 55083008, "solve": 54513664} |
 | ('small', 'A', 12, 4, 2, 3.3, 1, 'boomeramg', 's08', 'aij', False) | krylov | {"bytes": 291600, "bytes_per_dof": 48} |
 | ('small', 'A', 12, 4, 2, 3.3, 1, 'boomeramg', 's08', 'aij', False) | mfem_sparse | {"bytes": 11432428, "bytes_per_dof": 1881.8811522633746} |
 | ('small', 'A', 12, 4, 2, 3.3, 1, 'boomeramg', 's08', 'aij', False) | pc_coarse_factor | null |
 | ('small', 'A', 12, 4, 2, 3.3, 1, 'boomeramg', 's08', 'aij', False) | pc_interp | null |
 | ('small', 'A', 12, 4, 2, 3.3, 1, 'boomeramg', 's08', 'aij', False) | pc_levels | null |
 | ('small', 'A', 12, 4, 2, 3.3, 1, 'boomeramg', 's08', 'aij', False) | petsc_fine | {"bytes": 0, "bytes_per_dof": 0, "formula_bytes": 11432428} |
-| ('small', 'A', 12, 4, 2, 3.3, 1, 'boomeramg', 's08', 'aij', False) | rss_checkpoints | {"mesh_fes": 30044160, "mfem_assembled": 43274240, "mfem_released": 44208128, "pc_setup": 183132160, "petsc_copied": 55554048, "solve": 183197696} |
+| ('small', 'A', 12, 4, 2, 3.3, 1, 'boomeramg', 's08', 'aij', False) | rss_checkpoints | {"mesh_fes": 29675520, "mfem_assembled": 42754048, "mfem_released": 43737088, "pc_setup": 182427648, "petsc_copied": 55083008, "solve": 182431744} |
 | ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | krylov | {"bytes": 291600, "bytes_per_dof": 48} |
 | ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | mfem_sparse | {"bytes": 11432428, "bytes_per_dof": 1881.8811522633746} |
 | ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | pc_coarse_factor | {"bytes": 0, "bytes_per_dof": 0} |
 | ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | pc_interp | {"bytes": 0, "bytes_per_dof": 0} |
 | ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | pc_levels | {"bytes": 0, "bytes_per_dof": 0} |
 | ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | petsc_fine | {"bytes": 0, "bytes_per_dof": 0, "formula_bytes": 11432428} |
-| ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | rss_checkpoints | {"mesh_fes": 30035968, "mfem_assembled": 43200512, "mfem_released": 44134400, "pc_setup": 51732480, "petsc_copied": 55480320, "solve": 51732480} |
+| ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | rss_checkpoints | {"mesh_fes": 29532160, "mfem_assembled": 42680320, "mfem_released": 43651072, "pc_setup": 51257344, "petsc_copied": 55009280, "solve": 51257344} |
 | ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'sj', 'aij', False) | krylov | {"bytes": 291600, "bytes_per_dof": 48} |
 | ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'sj', 'aij', False) | mfem_sparse | {"bytes": 11432428, "bytes_per_dof": 1881.8811522633746} |
 | ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'sj', 'aij', False) | pc_coarse_factor | {"bytes": 0, "bytes_per_dof": 0} |
 | ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'sj', 'aij', False) | pc_interp | {"bytes": 0, "bytes_per_dof": 0} |
 | ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'sj', 'aij', False) | pc_levels | {"bytes": 0, "bytes_per_dof": 0} |
 | ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'sj', 'aij', False) | petsc_fine | {"bytes": 0, "bytes_per_dof": 0, "formula_bytes": 11432428} |
-| ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'sj', 'aij', False) | rss_checkpoints | {"mesh_fes": 29745152, "mfem_assembled": 42909696, "mfem_released": 43843584, "pc_setup": 51232768, "petsc_copied": 55189504, "solve": 51232768} |
+| ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'sj', 'aij', False) | rss_checkpoints | {"mesh_fes": 29675520, "mfem_assembled": 42762240, "mfem_released": 43745280, "pc_setup": 50999296, "petsc_copied": 55091200, "solve": 50999296} |
 | ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'pbj', 'aij', False) | krylov | {"bytes": 281232, "bytes_per_dof": 48} |
 | ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'pbj', 'aij', False) | mfem_sparse | {"bytes": 10804396, "bytes_per_dof": 1844.068271036013} |
 | ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'pbj', 'aij', False) | pc_coarse_factor | {"bytes": 0, "bytes_per_dof": 0} |
 | ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'pbj', 'aij', False) | pc_interp | {"bytes": 0, "bytes_per_dof": 0} |
 | ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'pbj', 'aij', False) | pc_levels | {"bytes": 0, "bytes_per_dof": 0} |
 | ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'pbj', 'aij', False) | petsc_fine | {"bytes": 0, "bytes_per_dof": 0, "formula_bytes": 10804396} |
-| ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'pbj', 'aij', False) | rss_checkpoints | {"mesh_fes": 29949952, "mfem_assembled": 43409408, "mfem_released": 44343296, "pc_setup": 51814400, "petsc_copied": 55062528, "solve": 51814400} |
+| ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'pbj', 'aij', False) | rss_checkpoints | {"mesh_fes": 29638656, "mfem_assembled": 43016192, "mfem_released": 43999232, "pc_setup": 51470336, "petsc_copied": 54718464, "solve": 51470336} |
 | ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'colgmg_highar', 'aij', False) | krylov | {"bytes": 281232, "bytes_per_dof": 48} |
 | ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'colgmg_highar', 'aij', False) | mfem_sparse | {"bytes": 10804396, "bytes_per_dof": 1844.068271036013} |
 | ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'colgmg_highar', 'aij', False) | pc_coarse_factor | {"bytes": 0, "bytes_per_dof": 0} |
 | ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'colgmg_highar', 'aij', False) | pc_interp | {"bytes": 0, "bytes_per_dof": 0} |
 | ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'colgmg_highar', 'aij', False) | pc_levels | {"bytes": 0, "bytes_per_dof": 0} |
 | ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'colgmg_highar', 'aij', False) | petsc_fine | {"bytes": 0, "bytes_per_dof": 0, "formula_bytes": 10804396} |
-| ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'colgmg_highar', 'aij', False) | rss_checkpoints | {"mesh_fes": 30044160, "mfem_assembled": 43503616, "mfem_released": 44437504, "pc_setup": 52920320, "petsc_copied": 55156736, "solve": 53030912} |
+| ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'colgmg_highar', 'aij', False) | rss_checkpoints | {"mesh_fes": 29646848, "mfem_assembled": 42958848, "mfem_released": 43941888, "pc_setup": 52453376, "petsc_copied": 54661120, "solve": 52568064} |
 | ('small', 'B', 4, 3, 1, 167, 47, 'lu', None, 'aij', False) | krylov | {"bytes": 281232, "bytes_per_dof": 48} |
 | ('small', 'B', 4, 3, 1, 167, 47, 'lu', None, 'aij', False) | mfem_sparse | {"bytes": 10804396, "bytes_per_dof": 1844.068271036013} |
 | ('small', 'B', 4, 3, 1, 167, 47, 'lu', None, 'aij', False) | pc_coarse_factor | {"bytes": 0, "bytes_per_dof": 0} |
 | ('small', 'B', 4, 3, 1, 167, 47, 'lu', None, 'aij', False) | pc_interp | null |
 | ('small', 'B', 4, 3, 1, 167, 47, 'lu', None, 'aij', False) | pc_levels | null |
 | ('small', 'B', 4, 3, 1, 167, 47, 'lu', None, 'aij', False) | petsc_fine | {"bytes": 0, "bytes_per_dof": 0, "formula_bytes": 10804396} |
-| ('small', 'B', 4, 3, 1, 167, 47, 'lu', None, 'aij', False) | rss_checkpoints | {"mesh_fes": 30081024, "mfem_assembled": 43474944, "mfem_released": 44408832, "pc_setup": 78000128, "petsc_copied": 55128064, "solve": 78065664} |
+| ('small', 'B', 4, 3, 1, 167, 47, 'lu', None, 'aij', False) | rss_checkpoints | {"mesh_fes": 29634560, "mfem_assembled": 42946560, "mfem_released": 43929600, "pc_setup": 77496320, "petsc_copied": 54648832, "solve": 77619200} |
 | ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'colgmg_highar_ir', 'aij', False) | krylov | {"bytes": 281232, "bytes_per_dof": 48} |
 | ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'colgmg_highar_ir', 'aij', False) | mfem_sparse | {"bytes": 10804396, "bytes_per_dof": 1844.068271036013} |
 | ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'colgmg_highar_ir', 'aij', False) | pc_coarse_factor | {"bytes": 0, "bytes_per_dof": 0} |
 | ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'colgmg_highar_ir', 'aij', False) | pc_interp | {"bytes": 0, "bytes_per_dof": 0} |
 | ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'colgmg_highar_ir', 'aij', False) | pc_levels | {"bytes": 0, "bytes_per_dof": 0} |
 | ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'colgmg_highar_ir', 'aij', False) | petsc_fine | {"bytes": 0, "bytes_per_dof": 0, "formula_bytes": 10804396} |
-| ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'colgmg_highar_ir', 'aij', False) | rss_checkpoints | {"mesh_fes": 29835264, "mfem_assembled": 43298816, "mfem_released": 44232704, "pc_setup": 52711424, "petsc_copied": 54951936, "solve": 52977664} |
+| ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'colgmg_highar_ir', 'aij', False) | rss_checkpoints | {"mesh_fes": 29540352, "mfem_assembled": 42921984, "mfem_released": 43892736, "pc_setup": 52224000, "petsc_copied": 54624256, "solve": 52486144} |
 
 | case/config | matrix bytes/DOF (MatGetInfo) | matrix formula bytes/DOF | PC bytes/DOF (MatGetInfo; null if unavailable) | peak RSS bytes/DOF |
 | --- | --- | --- | --- | --- |
-| ('small', 'A', 12, 4, 2, 3.3, 1, 'lu', None, 'aij', False) | 0 | 1881.8812 | N/A | 13478.706 |
-| ('small', 'A', 12, 4, 2, 3.3, 1, 'gamg', None, 'aij', False) | 0 | 1881.8812 | 0 | 14948.546 |
-| ('small', 'A', 12, 4, 2, 3.3, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | 0 | 1881.8812 | 0 | 15133.961 |
-| ('small', 'A', 12, 4, 2, 3.3, 1, 'boomeramg', 's08', 'aij', False) | 0 | 1881.8812 | N/A | 35592.386 |
-| ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | 0 | 1881.8812 | 0 | 14622.214 |
-| ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'sj', 'aij', False) | 0 | 1881.8812 | 0 | 14591.199 |
-| ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'pbj', 'aij', False) | 0 | 1844.0683 | 0 | 10698.956 |
-| ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'colgmg_highar', 'aij', False) | 0 | 1844.0683 | 0 | 13249.256 |
-| ('small', 'B', 4, 3, 1, 167, 47, 'lu', None, 'aij', False) | 0 | 1844.0683 | N/A | 13215.7 |
-| ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'colgmg_highar_ir', 'aij', False) | 0 | 1844.0683 | 0 | 13180.745 |
+| ('small', 'A', 12, 4, 2, 3.3, 1, 'lu', None, 'aij', False) | 0 | 1881.8812 | N/A | 13421.395 |
+| ('small', 'A', 12, 4, 2, 3.3, 1, 'gamg', None, 'aij', False) | 0 | 1881.8812 | 0 | 15010.576 |
+| ('small', 'A', 12, 4, 2, 3.3, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | 0 | 1881.8812 | 0 | 15126.545 |
+| ('small', 'A', 12, 4, 2, 3.3, 1, 'boomeramg', 's08', 'aij', False) | 0 | 1881.8812 | N/A | 35415.061 |
+| ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | 0 | 1881.8812 | 0 | 14579.737 |
+| ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'sj', 'aij', False) | 0 | 1881.8812 | 0 | 14541.98 |
+| ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'pbj', 'aij', False) | 0 | 1844.0683 | 0 | 10587.101 |
+| ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'colgmg_highar', 'aij', False) | 0 | 1844.0683 | 0 | 13191.231 |
+| ('small', 'B', 4, 3, 1, 167, 47, 'lu', None, 'aij', False) | 0 | 1844.0683 | N/A | 13143.693 |
+| ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'colgmg_highar_ir', 'aij', False) | 0 | 1844.0683 | 0 | 13174.453 |
 
 ### Per-level operations
 
 | case/config | coarse_solve_calls | coarse_solve_seconds | interp_calls | interp_restrict_calls | interp_restrict_seconds | interp_seconds | level | n_rows | nnz | residual_calls | residual_seconds | restrict_calls | restrict_seconds | smooth_calls | smooth_matmult_calls | smooth_seconds |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| ('small', 'A', 12, 4, 2, 3.3, 1, 'gamg', None, 'aij', False) | 149 | 0.00121929 | N/A | N/A | N/A | N/A | 0 | 12 | 144 | 0 | 0 | N/A | N/A | 0 | N/A | 0 |
-| ('small', 'A', 12, 4, 2, 3.3, 1, 'gamg', None, 'aij', False) | N/A | N/A | N/A | 298 | 0.000440427 | N/A | 1 | 96 | 6696 | 149 | 0.000637559 | N/A | N/A | 298 | N/A | 0.003671528 |
-| ('small', 'A', 12, 4, 2, 3.3, 1, 'gamg', None, 'aij', False) | N/A | N/A | N/A | 298 | 0.018224378 | N/A | 2 | 6075 | 950677 | 149 | 0.098373193 | N/A | N/A | 298 | N/A | 0.30156464 |
-| ('small', 'A', 12, 4, 2, 3.3, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | 80 | 0.000895065 | N/A | N/A | N/A | N/A | 0 | 12 | 144 | 0 | 0 | N/A | N/A | 0 | N/A | 0 |
-| ('small', 'A', 12, 4, 2, 3.3, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | N/A | N/A | N/A | 160 | 0.000229129 | N/A | 1 | 78 | 6084 | 80 | 0.00059706 | N/A | N/A | 160 | N/A | 0.003556121 |
-| ('small', 'A', 12, 4, 2, 3.3, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | N/A | N/A | N/A | 160 | 0.004115695 | N/A | 2 | 588 | 178272 | 80 | 0.007049082 | N/A | N/A | 160 | N/A | 0.046428276 |
-| ('small', 'A', 12, 4, 2, 3.3, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | N/A | N/A | N/A | 160 | 0.024921575 | N/A | 3 | 6075 | 950677 | 80 | 0.11723392 | N/A | N/A | 160 | N/A | 0.55993612 |
-| ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | 36 | 0.002317706 | N/A | N/A | N/A | N/A | 0 | 650 | 48100 | 0 | 0 | N/A | N/A | 0 | 0 | 0 |
-| ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | N/A | N/A | 36 | N/A | N/A | 6.0299e-05 | 1 | 975 | 56277 | 36 | 0.000605707 | 36 | 9.136e-05 | 72 | 180 | 0.004014942 |
-| ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | N/A | N/A | 36 | N/A | N/A | 0.000422231 | 2 | 6075 | 950677 | 36 | 0.036598244 | 36 | 0.000666866 | 72 | 180 | 0.14736444 |
-| ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'sj', 'aij', False) | 37 | 0.004164471 | N/A | N/A | N/A | N/A | 0 | 650 | 48100 | 0 | 0 | N/A | N/A | 0 | 0 | 0 |
-| ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'sj', 'aij', False) | N/A | N/A | 37 | N/A | N/A | 6.0202e-05 | 1 | 975 | 56277 | 37 | 0.000708408 | 37 | 8.868e-05 | 74 | 185 | 0.004366906 |
-| ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'sj', 'aij', False) | N/A | N/A | 37 | N/A | N/A | 0.000422903 | 2 | 6075 | 950677 | 37 | 0.029823825 | 37 | 0.000993046 | 74 | 185 | 0.12515051 |
-| ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'pbj', 'aij', False) | 1001 | 0.16475285 | N/A | N/A | N/A | N/A | 0 | 940 | 53950 | 0 | 0 | N/A | N/A | 0 | 0 | 0 |
-| ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'pbj', 'aij', False) | N/A | N/A | 1001 | N/A | N/A | 0.001508207 | 1 | 960 | 53820 | 1001 | 0.047165957 | 1001 | 0.002338635 | 2002 | 5005 | 0.2595646 |
-| ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'pbj', 'aij', False) | N/A | N/A | 1001 | N/A | N/A | 0.011436534 | 2 | 5859 | 898413 | 1001 | 0.69685741 | 1001 | 0.017243031 | 2002 | 5005 | 3.3446972 |
+| ('small', 'A', 12, 4, 2, 3.3, 1, 'gamg', None, 'aij', False) | 149 | 0.001180569 | N/A | N/A | N/A | N/A | 0 | 12 | 144 | 0 | 0 | N/A | N/A | 0 | N/A | 0 |
+| ('small', 'A', 12, 4, 2, 3.3, 1, 'gamg', None, 'aij', False) | N/A | N/A | N/A | 298 | 0.00040366 | N/A | 1 | 96 | 6696 | 149 | 0.000413101 | N/A | N/A | 298 | N/A | 0.002360535 |
+| ('small', 'A', 12, 4, 2, 3.3, 1, 'gamg', None, 'aij', False) | N/A | N/A | N/A | 298 | 0.016135226 | N/A | 2 | 6075 | 950677 | 149 | 0.068859362 | N/A | N/A | 298 | N/A | 0.21700169 |
+| ('small', 'A', 12, 4, 2, 3.3, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | 80 | 0.001105511 | N/A | N/A | N/A | N/A | 0 | 12 | 144 | 0 | 0 | N/A | N/A | 0 | N/A | 0 |
+| ('small', 'A', 12, 4, 2, 3.3, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | N/A | N/A | N/A | 160 | 0.000260755 | N/A | 1 | 78 | 6084 | 80 | 0.000794672 | N/A | N/A | 160 | N/A | 0.004670064 |
+| ('small', 'A', 12, 4, 2, 3.3, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | N/A | N/A | N/A | 160 | 0.003057696 | N/A | 2 | 588 | 178272 | 80 | 0.017206137 | N/A | N/A | 160 | N/A | 0.11234692 |
+| ('small', 'A', 12, 4, 2, 3.3, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | N/A | N/A | N/A | 160 | 0.026522243 | N/A | 3 | 6075 | 950677 | 80 | 0.15302839 | N/A | N/A | 160 | N/A | 0.79500484 |
+| ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | 36 | 0.004718031 | N/A | N/A | N/A | N/A | 0 | 650 | 48100 | 0 | 0 | N/A | N/A | 0 | 0 | 0 |
+| ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | N/A | N/A | 36 | N/A | N/A | 7.3084e-05 | 1 | 975 | 56277 | 36 | 0.001280184 | 36 | 0.00010175 | 72 | 180 | 0.006622502 |
+| ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | N/A | N/A | 36 | N/A | N/A | 0.000439745 | 2 | 6075 | 950677 | 36 | 0.038818257 | 36 | 0.000694365 | 72 | 180 | 0.19580381 |
+| ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'sj', 'aij', False) | 37 | 0.001794105 | N/A | N/A | N/A | N/A | 0 | 650 | 48100 | 0 | 0 | N/A | N/A | 0 | 0 | 0 |
+| ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'sj', 'aij', False) | N/A | N/A | 37 | N/A | N/A | 5.9169e-05 | 1 | 975 | 56277 | 37 | 0.000620382 | 37 | 8.6378e-05 | 74 | 185 | 0.00383998 |
+| ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'sj', 'aij', False) | N/A | N/A | 37 | N/A | N/A | 0.000441991 | 2 | 6075 | 950677 | 37 | 0.018089466 | 37 | 0.000627664 | 74 | 185 | 0.092669025 |
+| ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'pbj', 'aij', False) | 1001 | 0.17336671 | N/A | N/A | N/A | N/A | 0 | 940 | 53950 | 0 | 0 | N/A | N/A | 0 | 0 | 0 |
+| ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'pbj', 'aij', False) | N/A | N/A | 1001 | N/A | N/A | 0.001550186 | 1 | 960 | 53820 | 1001 | 0.0439946 | 1001 | 0.002092489 | 2002 | 5005 | 0.23610513 |
+| ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'pbj', 'aij', False) | N/A | N/A | 1001 | N/A | N/A | 0.011839066 | 2 | 5859 | 898413 | 1001 | 0.99106673 | 1001 | 0.017220463 | 2002 | 5005 | 4.997325 |
 | ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'colgmg_highar', 'aij', False) | 18 | N/A | N/A | N/A | N/A | N/A | 0 | 321 | 21179 | N/A | N/A | N/A | N/A | N/A | N/A | N/A |
 | ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'colgmg_highar', 'aij', False) | N/A | N/A | N/A | N/A | N/A | N/A | 1 | 5859 | 898413 | N/A | N/A | N/A | N/A | 36 | N/A | N/A |
 | ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'colgmg_highar_ir', 'aij', False) | 77 | N/A | N/A | N/A | N/A | N/A | 0 | 321 | 21179 | N/A | N/A | N/A | N/A | N/A | N/A | N/A |
@@ -312,11 +336,11 @@ The approximately 28-step budget is an estimate, not a gate. Scalar-diagonal suf
 
 | case/config | iterations | WU/iteration | 28-step estimate | fine calls | fine seconds | outer calls | outer seconds |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | 36 | 9.0459808 | FAIL | 252 | 0.20947865 | 36 | 0.029398698 |
-| ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'sj', 'aij', False) | 37 | 8.0281255 | FAIL | 259 | 0.17668325 | 37 | 0.024656157 |
-| ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'pbj', 'aij', False) | 1000 | 11.853371 | FAIL | 7006 | 4.5820588 | 1000 | 0.64099746 |
-| ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'colgmg_highar', 'aij', False) | 18 | 6.0909298 | PASS | N/A | N/A | N/A | N/A |
-| ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'colgmg_highar_ir', 'aij', False) | 77 | 6.0142121 | FAIL | N/A | N/A | N/A | N/A |
+| ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | 36 | 7.8196431 | FAIL | 252 | 0.26889348 | 36 | 0.038316968 |
+| ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'sj', 'aij', False) | 37 | 7.7246811 | FAIL | 259 | 0.12623216 | 37 | 0.018163865 |
+| ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'pbj', 'aij', False) | 1000 | 12.207787 | FAIL | 7006 | 6.8715528 | 1000 | 0.97786107 |
+| ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'colgmg_highar', 'aij', False) | 18 | 5.922607 | PASS | N/A | N/A | N/A | N/A |
+| ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'colgmg_highar_ir', 'aij', False) | 77 | 5.9583185 | FAIL | N/A | N/A | N/A | N/A |
 
 inference (no WU′ substituted): `solve_seconds′ = solve_seconds − fine_matmult_seconds + fine_matmult_calls·WU′`; `E_solve′ = solve_seconds′/(WU′·digits)`.
 
@@ -336,17 +360,17 @@ inference: intercept c0 and slope c1 in bytes/DOF; compare 3–5 KB/DOF and 7.7 
 
 | case/config | conditions | child RSS observed MiB | error |
 | --- | --- | --- | --- |
-| ('small', 'A', 12, 4, 2, 3.3, 1, 'lu', None, 'aij', False) | [{'time': 1796461248.3611088, 'available_bytes': 8135245824, 'required_bytes': 4294967296.0, 'load_average': [5.2021484375, 5.6513671875, 4.294921875]}] | 78.507812 |  |
-| ('small', 'A', 12, 4, 2, 3.3, 1, 'gamg', None, 'aij', False) | [{'time': 1796461250.4892967, 'available_bytes': 8303951872, 'required_bytes': 4393227059.2, 'load_average': [5.2021484375, 5.6513671875, 4.294921875]}] | 86.277344 |  |
-| ('small', 'A', 12, 4, 2, 3.3, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | [{'time': 1796461253.2656999, 'available_bytes': 7461634048, 'required_bytes': 4403942195.2, 'load_average': [5.34619140625, 5.673828125, 4.3095703125]}] | 87.679688 |  |
-| ('small', 'A', 12, 4, 2, 3.3, 1, 'boomeramg', 's08', 'aij', False) | [{'time': 1796461256.6893408, 'available_bytes': 7391318016, 'required_bytes': 4405293875.2, 'load_average': [5.71923828125, 5.74609375, 4.34033203125]}] | 206.47656 |  |
-| ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | [{'time': 1796461261.3382912, 'available_bytes': 7597944832, 'required_bytes': 4554435788.8, 'load_average': [5.71923828125, 5.74609375, 4.34033203125]}] | 85.3125 |  |
-| ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'sj', 'aij', False) | [{'time': 1796461263.7050261, 'available_bytes': 7460040704, 'required_bytes': 4401563238.4, 'load_average': [6.0625, 5.81689453125, 4.37109375]}] | 84.394531 |  |
-| ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | [{'time': 1796461266.0440278, 'available_bytes': 7214485504, 'required_bytes': 4401337139.2, 'load_average': [6.0625, 5.81689453125, 4.37109375]}] | 84.375 |  |
-| ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'pbj', 'aij', False) | [{'time': 1796461268.4275074, 'available_bytes': 7872311296, 'required_bytes': 4398067067.562667, 'load_average': [6.3779296875, 5.88671875, 4.4013671875]}] | 59.78125 |  |
-| ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'colgmg_highar', 'aij', False) | [{'time': 1796461275.3959615, 'available_bytes': 7421493248, 'required_bytes': 4370189516.8, 'load_average': [6.74853515625, 5.9716796875, 4.43701171875]}] | 74.476562 | colgmg_highar record true_rel_residual=7.2490123487783774e-13; driver true_rel_residual=7.2490123487783774e-13; E_count=11.332552449170441  |
-| ('small', 'B', 4, 3, 1, 167, 47, 'lu', None, 'aij', False) | [{'time': 1796461277.695122, 'available_bytes': 7313952768, 'required_bytes': 4388120166.4, 'load_average': [6.92919921875, 6.02197265625, 4.4619140625]}] | 74.449219 |  |
-| ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'colgmg_highar_ir', 'aij', False) | [{'time': 1796461279.887959, 'available_bytes': 7205072896, 'required_bytes': 4387884236.8, 'load_average': [6.92919921875, 6.02197265625, 4.4619140625]}] | 74.28125 | colgmg_highar record true_rel_residual=7.2490123487783774e-13; driver true_rel_residual=7.2490123487783774e-13; E_count=11.332552449170441  |
+| ('small', 'A', 12, 4, 2, 3.3, 1, 'lu', None, 'aij', False) | [{'time': 1796483224.0545986, 'available_bytes': 9822810112, 'required_bytes': 4294967296.0, 'load_average': [1.78369140625, 2.09814453125, 2.640625]}] | 78.140625 |  |
+| ('small', 'A', 12, 4, 2, 3.3, 1, 'gamg', None, 'aij', False) | [{'time': 1796483226.1181266, 'available_bytes': 9837244416, 'required_bytes': 4392809267.2, 'load_average': [1.640625, 2.06298828125, 2.6259765625]}] | 85.839844 |  |
+| ('small', 'A', 12, 4, 2, 3.3, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | [{'time': 1796483228.586327, 'available_bytes': 9790980096, 'required_bytes': 4404394393.6, 'load_average': [1.640625, 2.06298828125, 2.6259765625]}] | 88.101562 |  |
+| ('small', 'A', 12, 4, 2, 3.3, 1, 'boomeramg', 's08', 'aij', False) | [{'time': 1796483232.2591832, 'available_bytes': 9789796352, 'required_bytes': 4405239808.0, 'load_average': [1.74951171875, 2.07861328125, 2.62841796875]}] | 205.96875 |  |
+| ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | [{'time': 1796483236.434657, 'available_bytes': 9917415424, 'required_bytes': 4553143091.2, 'load_average': [1.93017578125, 2.11083984375, 2.63623046875]}] | 85.023438 |  |
+| ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'sj', 'aij', False) | [{'time': 1796483238.9038813, 'available_bytes': 9964146688, 'required_bytes': 4401253580.8, 'load_average': [1.93017578125, 2.11083984375, 2.63623046875]}] | 84.6875 |  |
+| ('small', 'A', 12, 4, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | [{'time': 1796483241.172411, 'available_bytes': 10004783104, 'required_bytes': 4400978329.6, 'load_average': [2.17626953125, 2.1591796875, 2.6494140625]}] | 84.449219 |  |
+| ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'pbj', 'aij', False) | [{'time': 1796483243.4965594, 'available_bytes': 9220784128, 'required_bytes': 4397972258.816, 'load_average': [2.17626953125, 2.1591796875, 2.6494140625]}] | 59.15625 |  |
+| ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'colgmg_highar', 'aij', False) | [{'time': 1796483252.7641194, 'available_bytes': 8341458944, 'required_bytes': 4369403084.8, 'load_average': [2.53759765625, 2.23681640625, 2.66943359375]}] | 73.980469 | colgmg_highar record true_rel_residual=7.2490123487783774e-13; driver true_rel_residual=7.2490123487783774e-13; E_count=11.332552449170441  |
+| ('small', 'B', 4, 3, 1, 167, 47, 'lu', None, 'aij', False) | [{'time': 1796483255.0940504, 'available_bytes': 8079958016, 'required_bytes': 4387712204.8, 'load_average': [2.65478515625, 2.26611328125, 2.6767578125]}] | 74.023438 |  |
+| ('small', 'B', 4, 3, 1, 167, 47, 'pmg_colagg', 'colgmg_highar_ir', 'aij', False) | [{'time': 1796483257.2176938, 'available_bytes': 7896313856, 'required_bytes': 4387377971.2, 'load_average': [2.65478515625, 2.26611328125, 2.6767578125]}] | 73.902344 | colgmg_highar record true_rel_residual=7.2490123487783774e-13; driver true_rel_residual=7.2490123487783774e-13; E_count=11.332552449170441  |
 
 ## 实测：本轮 GAMG 零主元诊断
 
@@ -1498,6 +1522,485 @@ shift_inblocks counts: [3]; Zero pivot row distribution: {}; Zero pivot lines (0
 
 Conditions: `[{"time": 1796461450.3525913, "available_bytes": 7929651200, "load_average": [4.87939453125, 5.9970703125, 4.755859375]}]`
 
+## 实测：本轮研究测量
+
+以下逐列保留负结果和停手原因；未完成的拟合不外推。
+本轮归档 61 项 A 子运行（完整 A 清单 161 项）；其余未完成项与停手原因见下文。
+
+完整结果 60 项；未完成运行不补造数据，三次计时不齐的配置不称三次中位数。
+B/C 轮次、B 组 8×6 与 16×12 的 R2/PV、AIJ/BAIJ 子项、内存斜率与 C 组 LU 填充拟合均未测；停手后不再开跑。
+连接中断后仅恢复未完成的第 61 项及后续顺序；15 项已完成子运行的 wrapper 环境元数据丢失，原始 JSON、退出码和 stderr 保留，不补造 load/RSS 数据。
+前 60 项来自前序执行：最大重启次数为 2，移除额外停滞上限不改变这些结果。
+A 组 AR=33 的 LU：R1=7.436980402e-5，真残差 9.657294261e-13；R2 参考无效（LU 未达 R1）。按 A 组专门规则记录该负结果，不修改 R1 门。
+早期 AR=33 的 t01/t05 JSON error 被后续参考 LU 的 R1 失败覆盖；原始数据照存，下面另列原始 stderr 的预条件子失败消息。驱动现已保留原始失败原因。
+
+
+| case/config | exits | converged | ksp_reason | iterations | peak_rss_mib | original setup stderr |
+| --- | --- | --- | --- | --- | --- | --- |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't01', 'aij', False) | [6, 6, 6] | FAIL | -11 | 0 | 1630.2891 | PETSc preconditioner setup failed; level=2 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT; level=3 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05', 'aij', False) | [6, 6, 6] | FAIL | -11 | 0 | 2083.8945 | PETSc preconditioner setup failed; level=1 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT; level=2 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT; level=3 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT; level=4 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT; level=5 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01', 'aij', False) | [6, 6, 6] | FAIL | -11 | 0 | 1620.8867 | PETSc preconditioner setup failed; level=1 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT; level=2 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT; level=3 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT; level=4 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't05', 'aij', False) | [6, 6, 6] | FAIL | -11 | 0 | 2189.957 | PETSc preconditioner setup failed; level=1 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT; level=2 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT; level=3 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT; level=4 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT; level=5 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT; level=6 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT |
+## LS-B2 synthetic benchmark
+
+实测: raw child results and timing medians; missing runs remain failures.
+
+60 completed A children retained; only the unfinished child 60 and later prescribed children resumed.
+15 recovered children have original JSON/exit/stderr; their wrapper-only environmental metadata was lost during the network interruption and is unavailable.
+Continuation exit: 1
+600-second/4096-MiB run limit exceeded: elapsed=600.02 s, observed_peak_rss=954.45 MiB; report M3-LS
+
+
+### Runs
+
+| suite/case/config | status | exits | gate_role | record_only_reason | converged | correct | ksp_reason | n_dof | nnz | iterations | restarts | true_rel_residual | omega_inf | digits | setup_seconds | solve_seconds | wu_seconds | wu_per_digit | setup_wu | peak_rss_mib | operator_complexity | energy_err_exact | energy_err_hs_estimate | r1_max_rel_err | pv_rel_err_exact | r2_max_rel_diff | r2_pv_rel_diff | error | repeatability |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'lu', None, 'aij', False) | 实测 | [0, 0, 0] | gate | N/A | PASS | PASS | 2 | 86427 | 14750431 | 1 | 0 | 7.8944774e-13 | 8.3284868e-16 | 12.102677 | 34.366237 | 0.46306081 | 0.028830907 | N/A | 1209.8347 | 1473.3594 | N/A | 2.2653023e-10 | N/A | 4.5734288e-09 | 1.127798e-08 | N/A | N/A | N/A | {'iterations': [1, 1, 1], 'max_difference': 0} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg', None, 'aij', False) | 实测 | [0, 0, 0] | gate | N/A | PASS | PASS | 2 | 86427 | 14750431 | 351 | 2 | 9.346261e-13 | 1.1058899e-15 | 12.029362 | 2.4873881 | 51.72549 | 0.027559338 | 147.729 | 89.731547 | 1517.0742 | 1.0159762 | 8.2139937e-11 | N/A | 1.6567188e-09 | 4.0809409e-09 | 2.9179538e-09 | 7.1970387e-09 | N/A | {'iterations': [351, 351, 351], 'max_difference': 0} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't01', 'aij', False) | 实测 | [6, 6, 6] | gate | N/A | FAIL | FAIL | -11 | 86427 | 14750431 | 0 | 0 | N/A | N/A | 0 | 7.8398 | 0.000205095 | 0.027972249 | N/A | 288.74228 | 1630.2891 | 1.3726782 | N/A | N/A | N/A | N/A | N/A | N/A | PETSc preconditioner setup failed; level=2 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT; level=3 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT | {'iterations': [0, 0, 0], 'max_difference': 0} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05', 'aij', False) | 实测 | [6, 6, 6] | gate | N/A | FAIL | FAIL | -11 | 86427 | 14750431 | 0 | 0 | N/A | N/A | 0 | 59.366046 | 0.000633512 | 0.027699867 | N/A | 2143.1889 | 2083.8945 | 3.3052433 | N/A | N/A | N/A | N/A | N/A | N/A | PETSc preconditioner setup failed; level=1 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT; level=2 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT; level=3 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT; level=4 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT; level=5 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT | {'iterations': [0, 0, 0], 'max_difference': 0} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | 实测 | [0, 0, 0] | gate | N/A | PASS | PASS | 2 | 86427 | 14750431 | 142 | 1 | 9.0220027e-13 | 6.6984606e-16 | 12.044697 | 9.8901451 | 43.794762 | 0.02759943 | 160.40696 | 442.74868 | 1627.2422 | 1.3726782 | 7.5459287e-11 | 0 | 1.4903253e-09 | 3.844688e-09 | 3.0835658e-09 | 7.4332916e-09 | N/A | {'iterations': [142, 142, 142], 'max_difference': 0} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05l1', 'aij', False)（实测，根因待确认） | 实测 | [0, 0, 0] | gate | N/A | PASS | PASS | 2 | 86427 | 14750431 | 77 | 0 | 9.6118315e-13 | 7.6879505e-16 | 12.017194 | 78.235683 | 77.185062 | 0.028858787 | 218.9337 | 2291.232 | 2083.9219 | 3.3052433 | 8.3354015e-11 | 0 | 1.6619077e-09 | 4.1742627e-09 | 2.91205e-09 | 7.1037168e-09 | N/A | {'iterations': [77, 77, 77], 'max_difference': 0} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'boomeramg', 's05', 'aij', False) | 实测 | [0, 0, 0] | gate | N/A | PASS | PASS | 2 | 86427 | 14750431 | 202 | 2 | 9.6873829e-13 | 8.406118e-16 | 12.013794 | 8.0119954 | 373.75729 | 0.030357181 | 998.09916 | 259.48956 | 3351.3906 | N/A | 8.6518918e-11 | N/A | 1.7120642e-09 | 4.3404817e-09 | 2.8684769e-09 | 6.9374978e-09 | N/A | {'iterations': [202, 202, 202], 'max_difference': 0} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'boomeramg', 's08', 'aij', False) | 实测 | [0, 0, 0] | gate | N/A | PASS | PASS | 2 | 86427 | 14750431 | 214 | 1 | 7.5633603e-13 | 9.4524025e-16 | 12.121285 | 5.8342472 | 318.86722 | 0.028868807 | 911.23916 | 218.80461 | 3764.4688 | N/A | 8.0295949e-11 | N/A | 1.602265e-09 | 4.0078329e-09 | 2.9718048e-09 | 7.2701467e-09 | N/A | {'iterations': [214, 214, 214], 'max_difference': 0} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | 实测 | [0, 0, 0] | gate | N/A | PASS | PASS | 2 | 86427 | 14750431 | 37 | 0 | 7.8068857e-13 | 9.6753638e-16 | 12.107522 | 0.82746595 | 7.4405617 | 0.025968283 | 23.665039 | 31.864485 | 1561.9062 | 1.1045247 | 7.6316061e-11 | 0 | 1.5288562e-09 | 3.8044121e-09 | 3.0452577e-09 | 7.4735675e-09 | N/A | {'iterations': [37, 37, 37], 'max_difference': 0} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'pmg_colagg', 'sj', 'aij', False) | 实测 | [0, 0, 0] | gate | N/A | PASS | PASS | 2 | 86427 | 14750431 | 37 | 0 | 7.946614e-13 | 6.7408588e-16 | 12.099818 | 0.8198385 | 7.666688 | 0.02497953 | 25.365574 | 34.068537 | 1560.5547 | 1.1045247 | 7.3176455e-11 | 0 | 1.4569316e-09 | 3.6565686e-09 | 3.1171816e-09 | 7.621411e-09 | N/A | {'iterations': [37, 37, 37], 'max_difference': 0} |
+| ('a', 'A', 48, 16, 2, 33, 1, 'lu', None, 'aij', False) | 实测 | [5, 5, 5] | gate | N/A | PASS | FAIL | 2 | 86427 | 14750449 | 1 | 0 | 9.6572943e-13 | 1.3856706e-15 | 12.015145 | 28.079038 | 0.32513249 | 0.02627007 | N/A | 1060.9388 | 1443.4102 | N/A | 4.1658533e-08 | N/A | 7.4369804e-05 | 0.00021688646 | N/A | N/A | N/A | {'iterations': [1, 1, 1], 'max_difference': 0} |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg', None, 'aij', False) | 实测 | [6, 6, 6] | gate | N/A | FAIL | FAIL | -3 | 86427 | 14750449 | 1000 | 0 | 6.4118698e-06 | 2.9709668e-09 | 5.1930153 | 2.4502167 | 134.07379 | 0.027212893 | N/A | 86.069475 | 1487.1914 | 1.0159762 | 0.00022015129 | 1.5241973e-05 | N/A | N/A | N/A | N/A | reference invalid: LU failed R1; R1=0.000074 | {'iterations': [1000, 1000, 1000], 'max_difference': 0} |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01', 'aij', False) | 实测 | [6, 6, 6] | gate | N/A | FAIL | FAIL | -11 | 86427 | 14750449 | 0 | 0 | N/A | N/A | 0 | 9.8129096 | 0.000571151 | 0.028883072 | N/A | 339.74605 | 1620.8867 | 1.4551946 | N/A | N/A | N/A | N/A | N/A | N/A | reference invalid: LU failed R1; R1=0.000074 | {'iterations': [0, 0, 0], 'max_difference': 0} |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't05', 'aij', False) | 实测 | [6, 6, 6] | gate | N/A | FAIL | FAIL | -11 | 86427 | 14750449 | 0 | 0 | N/A | N/A | 0 | 92.615295 | 0.000956089 | 0.027321935 | N/A | 3389.778 | 2189.957 | 3.8208619 | N/A | N/A | N/A | N/A | N/A | N/A | reference invalid: LU failed R1; R1=0.000074 | {'iterations': [0, 0, 0], 'max_difference': 0} |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | 实测 | [6, 6, 6] | gate | N/A | FAIL | FAIL | -3 | 86427 | 14750449 | 1000 | 0 | 3.2221709e-06 | 1.2043666e-09 | 5.4918514 | 9.9905926 | 332.27143 | 0.028146251 | N/A | 354.95287 | 1601.7148 | 1.4551946 | 8.2501652e-05 | 9.7634117e-06 | N/A | N/A | N/A | N/A | N/A | {'iterations': [1000, 1000, 1000], 'max_difference': 0} |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't05l1', 'aij', False)（实测，根因待确认） | 缺失 | [None] | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A | N/A |
+
+B pmg_colagg pbj: 只记录、不作门（small 中不作门）；研究三门照常列出。
+
+B colgmg_highar: 只记录、不作门（M3-LS [U-20261205-063]：被测方法换成带精化的版本，不是放宽门）。
+B lu: 只记录、不作门（M3-LS [U-20261205-063]：对照，坐实 LU 是否同样过不了 R1）。
+B colgmg_highar_ir: 须过项，R2/PV 对同矩阵 LU 精化解 ≤1e-6（Zhiwei 2026-12-05 15:49）；R1/PV 对解析解只记录。
+
+### B 组组装舍入下限
+
+实测；组装舍入下限是组装与几何的属性，已转连续介质求解器（Zhiwei 2026-12-05 15:49）。不外推实板 κ。
+
+| case/config | lu_ref_r1_max_rel_err | lu_ref_pv_rel_err | kappa_inf_est | kappa_u | lu_ref_last_correction_rel |
+| --- | --- | --- | --- | --- | --- |
+
+16×12 kz2、32×24 kz1、24×18 kz2：未跑：LU 内存超出运行安全上限 4096 MiB（16×12 kz2 已实测超限，其余推断）。
+
+### B 组 R2/PV 门
+
+| case/config | gate_role | r2_max_rel_diff | r2_pv_rel_diff | true_rel_residual | iterations | correct |
+| --- | --- | --- | --- | --- | --- | --- |
+
+### IR log
+
+| case/config | step | ksp_iterations | iterations | true_rel_residual | true_rel_residual_dot2 | r1_max_rel_err | pv_rel_err_exact | r2_max_rel_diff | r2_pv_rel_diff | omega_inf |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+
+| whole-column run | component E_count (highar-alt gate; not an LS-B2 gate) |
+| --- | --- |
+
+### Three gates
+
+Correctness is required before gates; unavailable A robustness baselines are N/A.
+Memory PASS at these sizes: 过（本卡规模恒过；实板内存门以 K1/E8 为准）.
+
+| case/config | a① | a② | a③ | b | c | 三门同过 |
+| --- | --- | --- | --- | --- | --- | --- |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'lu', None, 'aij', False) | N/A | N/A | N/A | N/A | N/A | N/A |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg', None, 'aij', False) | PASS | FAIL | FAIL | PASS | FAIL | FAIL |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't01', 'aij', False) | FAIL | FAIL | FAIL | PASS | N/A | FAIL |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05', 'aij', False) | FAIL | FAIL | FAIL | PASS | N/A | FAIL |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | PASS | FAIL | FAIL | PASS | FAIL | FAIL |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05l1', 'aij', False)（实测，根因待确认） | PASS | FAIL | FAIL | PASS | FAIL | FAIL |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'boomeramg', 's05', 'aij', False) | PASS | N/A | N/A | PASS | FAIL | FAIL |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'boomeramg', 's08', 'aij', False) | PASS | N/A | N/A | PASS | FAIL | FAIL |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | PASS | N/A | N/A | PASS | FAIL | FAIL |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'pmg_colagg', 'sj', 'aij', False) | PASS | N/A | N/A | PASS | FAIL | FAIL |
+| ('a', 'A', 48, 16, 2, 33, 1, 'lu', None, 'aij', False) | N/A | N/A | N/A | N/A | N/A | N/A |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg', None, 'aij', False) | FAIL | FAIL | FAIL | PASS | N/A | FAIL |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01', 'aij', False) | FAIL | FAIL | FAIL | PASS | N/A | FAIL |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't05', 'aij', False) | FAIL | FAIL | FAIL | PASS | N/A | FAIL |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | FAIL | FAIL | FAIL | PASS | N/A | FAIL |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't05l1', 'aij', False)（实测，根因待确认） | FAIL | N/A | N/A | N/A | N/A | FAIL |
+
+无方法三门同过
+
+### A iteration robustness ratios
+
+AR ratios use E ratio 1; contrast ratios use AR 33. High-contrast aspect-ratio sweeps were not prescribed.
+
+| method | variant | baseline (AR,E) | target (AR,E) | N target/N base | ≤1.5 |
+| --- | --- | --- | --- | --- | --- |
+| gamg | N/A | (3.3, 1) | (33, 1) | N/A | N/A |
+| gamg | N/A | (3.3, 1) | (167, 1) | N/A | N/A |
+| gamg | N/A | (33, 1) | (33, 47000) | N/A | N/A |
+| gamg_tuned | t01 | (3.3, 1) | (33, 1) | N/A | N/A |
+| gamg_tuned | t01 | (3.3, 1) | (167, 1) | N/A | N/A |
+| gamg_tuned | t01 | (33, 1) | (33, 47000) | N/A | N/A |
+| gamg_tuned | t05 | (3.3, 1) | (33, 1) | N/A | N/A |
+| gamg_tuned | t05 | (3.3, 1) | (167, 1) | N/A | N/A |
+| gamg_tuned | t05 | (33, 1) | (33, 47000) | N/A | N/A |
+| gamg_tuned | t01l1（实测，根因待确认） | (3.3, 1) | (33, 1) | N/A | N/A |
+| gamg_tuned | t01l1（实测，根因待确认） | (3.3, 1) | (167, 1) | N/A | N/A |
+| gamg_tuned | t01l1（实测，根因待确认） | (33, 1) | (33, 47000) | N/A | N/A |
+| gamg_tuned | t05l1（实测，根因待确认） | (3.3, 1) | (33, 1) | N/A | N/A |
+| gamg_tuned | t05l1（实测，根因待确认） | (3.3, 1) | (167, 1) | N/A | N/A |
+| gamg_tuned | t05l1（实测，根因待确认） | (33, 1) | (33, 47000) | N/A | N/A |
+| boomeramg | s05 | (3.3, 1) | (33, 1) | N/A | N/A |
+| boomeramg | s05 | (3.3, 1) | (167, 1) | N/A | N/A |
+| boomeramg | s05 | (33, 1) | (33, 47000) | N/A | N/A |
+| boomeramg | s08 | (3.3, 1) | (33, 1) | N/A | N/A |
+| boomeramg | s08 | (3.3, 1) | (167, 1) | N/A | N/A |
+| boomeramg | s08 | (33, 1) | (33, 47000) | N/A | N/A |
+| pmg_colagg | pbj | (3.3, 1) | (33, 1) | N/A | N/A |
+| pmg_colagg | pbj | (3.3, 1) | (167, 1) | N/A | N/A |
+| pmg_colagg | pbj | (33, 1) | (33, 47000) | N/A | N/A |
+| pmg_colagg | sj | (3.3, 1) | (33, 1) | N/A | N/A |
+| pmg_colagg | sj | (3.3, 1) | (167, 1) | N/A | N/A |
+| pmg_colagg | sj | (33, 1) | (33, 47000) | N/A | N/A |
+
+### Floors
+
+| case/config | status | floor_measured_min | floor_last20_min | floor_last20_max | x_iterate_max_norm_inf | floor_theory | floor_kappa_bound | kappa_inf_est |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'lu', None, 'aij', False) | 实测 | 7.8944774e-13 | 7.8944774e-13 | 1 | 0.011 | 1.4332825e-14 | 1.3825071e-06 | 1.2452517e+10 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg', None, 'aij', False) | 实测 | 9.346261e-13 | 9.346261e-13 | 1.8883836e-12 | 0.011099885 | 1.4462973e-14 | 1.3950608e-06 | 1.2452517e+10 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't01', 'aij', False) | 实测 | N/A | N/A | N/A | N/A | N/A | N/A | N/A |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05', 'aij', False) | 实测 | N/A | N/A | N/A | N/A | N/A | N/A | N/A |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | 实测 | 9.0220027e-13 | 9.0220027e-13 | 5.156223e-12 | 0.011184342 | 1.457302e-14 | 1.4056757e-06 | 1.2452517e+10 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05l1', 'aij', False)（实测，根因待确认） | 实测 | 9.6118315e-13 | 9.6118315e-13 | 2.3821264e-09 | 0.011114695 | 1.4482271e-14 | 1.3969223e-06 | 1.2452517e+10 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'boomeramg', 's05', 'aij', False) | 实测 | 9.6873829e-13 | 9.6873829e-13 | 1.9335127e-09 | 0.011094503 | 1.4455961e-14 | 1.3943844e-06 | 1.2452517e+10 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'boomeramg', 's08', 'aij', False) | 实测 | 7.5633603e-13 | 7.5633603e-13 | 2.599388e-09 | 0.011040173 | 1.4385169e-14 | 1.3875561e-06 | 1.2452517e+10 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | 实测 | 7.8068857e-13 | 7.8068857e-13 | 5.4912942e-07 | 0.011003562 | 1.4337466e-14 | 1.3829548e-06 | 1.2452517e+10 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'pmg_colagg', 'sj', 'aij', False) | 实测 | 7.946614e-13 | 7.946614e-13 | 5.5322015e-07 | 0.01100391 | 1.4337919e-14 | 1.3829984e-06 | 1.2452517e+10 |
+| ('a', 'A', 48, 16, 2, 33, 1, 'lu', None, 'aij', False) | 实测 | 9.6572943e-13 | 9.6572943e-13 | 1 | 0.10999351 | 1.2504818e-14 | 0.00075316848 | 6.7839386e+12 |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg', None, 'aij', False) | 实测 | 5.1812633e-06 | 5.451235e-06 | 6.4118698e-06 | 0.11052932 | 1.2565733e-14 | 0.00077406598 | 6.7839386e+12 |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01', 'aij', False) | 实测 | N/A | N/A | N/A | N/A | N/A | N/A | N/A |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't05', 'aij', False) | 实测 | N/A | N/A | N/A | N/A | N/A | N/A | N/A |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | 实测 | 3.1946184e-06 | 3.1946184e-06 | 3.3832094e-06 | 0.11285254 | 1.2829851e-14 | 0.00081007011 | 6.7839386e+12 |
+
+### 地板高于受保护门
+
+待首席整理选项、Zhiwei 裁定。受保护门仍为 1e-12。
+
+| case | measured | theory | kappa bound | omega_inf |
+| --- | --- | --- | --- | --- |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg', None, 'aij', False) | 5.1812633e-06 | 1.2565733e-14 | 0.00077406598 | 2.9709668e-09 |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | 3.1946184e-06 | 1.2829851e-14 | 0.00081007011 | 1.2043666e-09 |
+
+### Memory and AIJ/BAIJ
+
+Raw PETSc bytes and formula estimates are separate; peak RSS includes every allocation in the child, including reference LU.
+
+MatGetInfo/formula discrepancy >10%: ('a', 'A', 48, 16, 2, 3.3, 1, 'lu', None, 'aij', False); raw values retained.
+
+MatGetInfo/formula discrepancy >10%: ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg', None, 'aij', False); raw values retained.
+
+MatGetInfo/formula discrepancy >10%: ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't01', 'aij', False); raw values retained.
+
+MatGetInfo/formula discrepancy >10%: ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05', 'aij', False); raw values retained.
+
+MatGetInfo/formula discrepancy >10%: ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't01l1', 'aij', False); raw values retained.
+
+MatGetInfo/formula discrepancy >10%: ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05l1', 'aij', False); raw values retained.
+
+MatGetInfo/formula discrepancy >10%: ('a', 'A', 48, 16, 2, 3.3, 1, 'boomeramg', 's05', 'aij', False); raw values retained.
+
+MatGetInfo/formula discrepancy >10%: ('a', 'A', 48, 16, 2, 3.3, 1, 'boomeramg', 's08', 'aij', False); raw values retained.
+
+MatGetInfo/formula discrepancy >10%: ('a', 'A', 48, 16, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False); raw values retained.
+
+MatGetInfo/formula discrepancy >10%: ('a', 'A', 48, 16, 2, 3.3, 1, 'pmg_colagg', 'sj', 'aij', False); raw values retained.
+
+MatGetInfo/formula discrepancy >10%: ('a', 'A', 48, 16, 2, 33, 1, 'lu', None, 'aij', False); raw values retained.
+
+MatGetInfo/formula discrepancy >10%: ('a', 'A', 48, 16, 2, 33, 1, 'gamg', None, 'aij', False); raw values retained.
+
+MatGetInfo/formula discrepancy >10%: ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01', 'aij', False); raw values retained.
+
+MatGetInfo/formula discrepancy >10%: ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't05', 'aij', False); raw values retained.
+
+MatGetInfo/formula discrepancy >10%: ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01l1', 'aij', False); raw values retained.
+
+| case/config | memory component | bytes / bytes_per_dof / formula / checkpoints |
+| --- | --- | --- |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'lu', None, 'aij', False) | krylov | {"bytes": 4148496, "bytes_per_dof": 48} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'lu', None, 'aij', False) | mfem_sparse | {"bytes": 177350884, "bytes_per_dof": 2052.0310088282595} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'lu', None, 'aij', False) | pc_coarse_factor | {"bytes": 0, "bytes_per_dof": 0} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'lu', None, 'aij', False) | pc_interp | null |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'lu', None, 'aij', False) | pc_levels | null |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'lu', None, 'aij', False) | petsc_fine | {"bytes": 0, "bytes_per_dof": 0, "formula_bytes": 177350884} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'lu', None, 'aij', False) | rss_checkpoints | {"mesh_fes": 33947648, "mfem_assembled": 214102016, "mfem_released": 218546176, "pc_setup": 1545523200, "petsc_copied": 395489280, "solve": 1545523200} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg', None, 'aij', False) | krylov | {"bytes": 4148496, "bytes_per_dof": 48} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg', None, 'aij', False) | mfem_sparse | {"bytes": 177350884, "bytes_per_dof": 2052.0310088282595} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg', None, 'aij', False) | pc_coarse_factor | {"bytes": 0, "bytes_per_dof": 0} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg', None, 'aij', False) | pc_interp | {"bytes": 0, "bytes_per_dof": 0} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg', None, 'aij', False) | pc_levels | {"bytes": 0, "bytes_per_dof": 0} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg', None, 'aij', False) | petsc_fine | {"bytes": 0, "bytes_per_dof": 0, "formula_bytes": 177350884} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg', None, 'aij', False) | rss_checkpoints | {"mesh_fes": 33865728, "mfem_assembled": 214073344, "mfem_released": 218501120, "pc_setup": 266199040, "petsc_copied": 395460608, "solve": 266199040} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't01', 'aij', False) | krylov | {"bytes": 4148496, "bytes_per_dof": 48} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't01', 'aij', False) | mfem_sparse | {"bytes": 177350884, "bytes_per_dof": 2052.0310088282595} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't01', 'aij', False) | pc_coarse_factor | {"bytes": 0, "bytes_per_dof": 0} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't01', 'aij', False) | pc_interp | {"bytes": 0, "bytes_per_dof": 0} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't01', 'aij', False) | pc_levels | {"bytes": 0, "bytes_per_dof": 0} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't01', 'aij', False) | petsc_fine | {"bytes": 0, "bytes_per_dof": 0, "formula_bytes": 177350884} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't01', 'aij', False) | rss_checkpoints | {"mesh_fes": 33353728, "mfem_assembled": 213479424, "mfem_released": 217911296, "pc_setup": 384233472, "petsc_copied": 394866688, "solve": 384299008} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05', 'aij', False) | krylov | {"bytes": 4148496, "bytes_per_dof": 48} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05', 'aij', False) | mfem_sparse | {"bytes": 177350884, "bytes_per_dof": 2052.0310088282595} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05', 'aij', False) | pc_coarse_factor | {"bytes": 0, "bytes_per_dof": 0} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05', 'aij', False) | pc_interp | {"bytes": 0, "bytes_per_dof": 0} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05', 'aij', False) | pc_levels | {"bytes": 0, "bytes_per_dof": 0} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05', 'aij', False) | petsc_fine | {"bytes": 0, "bytes_per_dof": 0, "formula_bytes": 177350884} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05', 'aij', False) | rss_checkpoints | {"mesh_fes": 32813056, "mfem_assembled": 212938752, "mfem_released": 217350144, "pc_setup": 859320320, "petsc_copied": 394326016, "solve": 859385856} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | krylov | {"bytes": 4148496, "bytes_per_dof": 48} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | mfem_sparse | {"bytes": 177350884, "bytes_per_dof": 2052.0310088282595} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | pc_coarse_factor | {"bytes": 0, "bytes_per_dof": 0} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | pc_interp | {"bytes": 0, "bytes_per_dof": 0} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | pc_levels | {"bytes": 0, "bytes_per_dof": 0} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | petsc_fine | {"bytes": 0, "bytes_per_dof": 0, "formula_bytes": 177350884} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | rss_checkpoints | {"mesh_fes": 33361920, "mfem_assembled": 213487616, "mfem_released": 217874432, "pc_setup": 377094144, "petsc_copied": 394874880, "solve": 379166720} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05l1', 'aij', False)（实测，根因待确认） | krylov | {"bytes": 4148496, "bytes_per_dof": 48} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05l1', 'aij', False)（实测，根因待确认） | mfem_sparse | {"bytes": 177350884, "bytes_per_dof": 2052.0310088282595} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05l1', 'aij', False)（实测，根因待确认） | pc_coarse_factor | {"bytes": 0, "bytes_per_dof": 0} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05l1', 'aij', False)（实测，根因待确认） | pc_interp | {"bytes": 0, "bytes_per_dof": 0} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05l1', 'aij', False)（实测，根因待确认） | pc_levels | {"bytes": 0, "bytes_per_dof": 0} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05l1', 'aij', False)（实测，根因待确认） | petsc_fine | {"bytes": 0, "bytes_per_dof": 0, "formula_bytes": 177350884} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05l1', 'aij', False)（实测，根因待确认） | rss_checkpoints | {"mesh_fes": 33206272, "mfem_assembled": 213188608, "mfem_released": 217649152, "pc_setup": 858300416, "petsc_copied": 394608640, "solve": 858365952} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'boomeramg', 's05', 'aij', False) | krylov | {"bytes": 4148496, "bytes_per_dof": 48} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'boomeramg', 's05', 'aij', False) | mfem_sparse | {"bytes": 177350884, "bytes_per_dof": 2052.0310088282595} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'boomeramg', 's05', 'aij', False) | pc_coarse_factor | null |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'boomeramg', 's05', 'aij', False) | pc_interp | null |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'boomeramg', 's05', 'aij', False) | pc_levels | null |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'boomeramg', 's05', 'aij', False) | petsc_fine | {"bytes": 0, "bytes_per_dof": 0, "formula_bytes": 177350884} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'boomeramg', 's05', 'aij', False) | rss_checkpoints | {"mesh_fes": 33021952, "mfem_assembled": 213065728, "mfem_released": 217522176, "pc_setup": 2187476992, "petsc_copied": 394485760, "solve": 2187476992} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'boomeramg', 's08', 'aij', False) | krylov | {"bytes": 4148496, "bytes_per_dof": 48} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'boomeramg', 's08', 'aij', False) | mfem_sparse | {"bytes": 177350884, "bytes_per_dof": 2052.0310088282595} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'boomeramg', 's08', 'aij', False) | pc_coarse_factor | null |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'boomeramg', 's08', 'aij', False) | pc_interp | null |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'boomeramg', 's08', 'aij', False) | pc_levels | null |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'boomeramg', 's08', 'aij', False) | petsc_fine | {"bytes": 0, "bytes_per_dof": 0, "formula_bytes": 177350884} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'boomeramg', 's08', 'aij', False) | rss_checkpoints | {"mesh_fes": 33603584, "mfem_assembled": 213598208, "mfem_released": 218050560, "pc_setup": 2637193216, "petsc_copied": 395038720, "solve": 2637385728} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | krylov | {"bytes": 4148496, "bytes_per_dof": 48} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | mfem_sparse | {"bytes": 177350884, "bytes_per_dof": 2052.0310088282595} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | pc_coarse_factor | {"bytes": 0, "bytes_per_dof": 0} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | pc_interp | {"bytes": 0, "bytes_per_dof": 0} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | pc_levels | {"bytes": 0, "bytes_per_dof": 0} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | petsc_fine | {"bytes": 0, "bytes_per_dof": 0, "formula_bytes": 177350884} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | rss_checkpoints | {"mesh_fes": 32624640, "mfem_assembled": 212705280, "mfem_released": 217161728, "pc_setup": 309665792, "petsc_copied": 394125312, "solve": 309665792} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'pmg_colagg', 'sj', 'aij', False) | krylov | {"bytes": 4148496, "bytes_per_dof": 48} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'pmg_colagg', 'sj', 'aij', False) | mfem_sparse | {"bytes": 177350884, "bytes_per_dof": 2052.0310088282595} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'pmg_colagg', 'sj', 'aij', False) | pc_coarse_factor | {"bytes": 0, "bytes_per_dof": 0} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'pmg_colagg', 'sj', 'aij', False) | pc_interp | {"bytes": 0, "bytes_per_dof": 0} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'pmg_colagg', 'sj', 'aij', False) | pc_levels | {"bytes": 0, "bytes_per_dof": 0} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'pmg_colagg', 'sj', 'aij', False) | petsc_fine | {"bytes": 0, "bytes_per_dof": 0, "formula_bytes": 177350884} |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'pmg_colagg', 'sj', 'aij', False) | rss_checkpoints | {"mesh_fes": 33009664, "mfem_assembled": 212992000, "mfem_released": 217427968, "pc_setup": 308625408, "petsc_copied": 394412032, "solve": 308625408} |
+| ('a', 'A', 48, 16, 2, 33, 1, 'lu', None, 'aij', False) | krylov | {"bytes": 4148496, "bytes_per_dof": 48} |
+| ('a', 'A', 48, 16, 2, 33, 1, 'lu', None, 'aij', False) | mfem_sparse | {"bytes": 177351100, "bytes_per_dof": 2052.0335080472537} |
+| ('a', 'A', 48, 16, 2, 33, 1, 'lu', None, 'aij', False) | pc_coarse_factor | {"bytes": 0, "bytes_per_dof": 0} |
+| ('a', 'A', 48, 16, 2, 33, 1, 'lu', None, 'aij', False) | pc_interp | null |
+| ('a', 'A', 48, 16, 2, 33, 1, 'lu', None, 'aij', False) | pc_levels | null |
+| ('a', 'A', 48, 16, 2, 33, 1, 'lu', None, 'aij', False) | petsc_fine | {"bytes": 0, "bytes_per_dof": 0, "formula_bytes": 177351100} |
+| ('a', 'A', 48, 16, 2, 33, 1, 'lu', None, 'aij', False) | rss_checkpoints | {"mesh_fes": 33419264, "mfem_assembled": 213487616, "mfem_released": 217960448, "pc_setup": 1514020864, "petsc_copied": 394911744, "solve": 1514020864} |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg', None, 'aij', False) | krylov | {"bytes": 4148496, "bytes_per_dof": 48} |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg', None, 'aij', False) | mfem_sparse | {"bytes": 177351100, "bytes_per_dof": 2052.0335080472537} |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg', None, 'aij', False) | pc_coarse_factor | {"bytes": 0, "bytes_per_dof": 0} |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg', None, 'aij', False) | pc_interp | {"bytes": 0, "bytes_per_dof": 0} |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg', None, 'aij', False) | pc_levels | {"bytes": 0, "bytes_per_dof": 0} |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg', None, 'aij', False) | petsc_fine | {"bytes": 0, "bytes_per_dof": 0, "formula_bytes": 177351100} |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg', None, 'aij', False) | rss_checkpoints | {"mesh_fes": 33112064, "mfem_assembled": 213159936, "mfem_released": 217612288, "pc_setup": 265314304, "petsc_copied": 394584064, "solve": 265314304} |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01', 'aij', False) | krylov | {"bytes": 4148496, "bytes_per_dof": 48} |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01', 'aij', False) | mfem_sparse | {"bytes": 177351100, "bytes_per_dof": 2052.0335080472537} |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01', 'aij', False) | pc_coarse_factor | {"bytes": 0, "bytes_per_dof": 0} |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01', 'aij', False) | pc_interp | {"bytes": 0, "bytes_per_dof": 0} |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01', 'aij', False) | pc_levels | {"bytes": 0, "bytes_per_dof": 0} |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01', 'aij', False) | petsc_fine | {"bytes": 0, "bytes_per_dof": 0, "formula_bytes": 177351100} |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01', 'aij', False) | rss_checkpoints | {"mesh_fes": 33370112, "mfem_assembled": 213397504, "mfem_released": 217829376, "pc_setup": 403759104, "petsc_copied": 394817536, "solve": 403808256} |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't05', 'aij', False) | krylov | {"bytes": 4148496, "bytes_per_dof": 48} |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't05', 'aij', False) | mfem_sparse | {"bytes": 177351100, "bytes_per_dof": 2052.0335080472537} |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't05', 'aij', False) | pc_coarse_factor | {"bytes": 0, "bytes_per_dof": 0} |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't05', 'aij', False) | pc_interp | {"bytes": 0, "bytes_per_dof": 0} |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't05', 'aij', False) | pc_levels | {"bytes": 0, "bytes_per_dof": 0} |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't05', 'aij', False) | petsc_fine | {"bytes": 0, "bytes_per_dof": 0, "formula_bytes": 177351100} |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't05', 'aij', False) | rss_checkpoints | {"mesh_fes": 33202176, "mfem_assembled": 213229568, "mfem_released": 217681920, "pc_setup": 997900288, "petsc_copied": 394653696, "solve": 997957632} |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | krylov | {"bytes": 4148496, "bytes_per_dof": 48} |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | mfem_sparse | {"bytes": 177351100, "bytes_per_dof": 2052.0335080472537} |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | pc_coarse_factor | {"bytes": 0, "bytes_per_dof": 0} |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | pc_interp | {"bytes": 0, "bytes_per_dof": 0} |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | pc_levels | {"bytes": 0, "bytes_per_dof": 0} |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | petsc_fine | {"bytes": 0, "bytes_per_dof": 0, "formula_bytes": 177351100} |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | rss_checkpoints | {"mesh_fes": 33329152, "mfem_assembled": 213389312, "mfem_released": 217853952, "pc_setup": 403406848, "petsc_copied": 394784768, "solve": 401293312} |
+
+| case/config | matrix bytes/DOF (MatGetInfo) | matrix formula bytes/DOF | PC bytes/DOF (MatGetInfo; null if unavailable) | peak RSS bytes/DOF |
+| --- | --- | --- | --- | --- |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'lu', None, 'aij', False) | 0 | 2052.031 | N/A | 17875.54 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg', None, 'aij', False) | 0 | 2052.031 | 0 | 18405.91 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't01', 'aij', False) | 0 | 2052.031 | 0 | 19779.49 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05', 'aij', False) | 0 | 2052.031 | 0 | 25282.861 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | 0 | 2052.031 | 0 | 19742.524 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05l1', 'aij', False)（实测，根因待确认） | 0 | 2052.031 | 0 | 25283.192 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'boomeramg', 's05', 'aij', False) | 0 | 2052.031 | N/A | 40660.763 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'boomeramg', 's08', 'aij', False) | 0 | 2052.031 | N/A | 45672.436 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | 0 | 2052.031 | 0 | 18949.835 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'pmg_colagg', 'sj', 'aij', False) | 0 | 2052.031 | 0 | 18933.437 |
+| ('a', 'A', 48, 16, 2, 33, 1, 'lu', None, 'aij', False) | 0 | 2052.0335 | N/A | 17512.181 |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg', None, 'aij', False) | 0 | 2052.0335 | 0 | 18043.357 |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01', 'aij', False) | 0 | 2052.0335 | 0 | 19665.416 |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't05', 'aij', False) | 0 | 2052.0335 | 0 | 26569.664 |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | 0 | 2052.0335 | 0 | 19432.813 |
+
+### Per-level operations
+
+| case/config | coarse_solve_calls | coarse_solve_seconds | interp_calls | interp_restrict_calls | interp_restrict_seconds | interp_seconds | level | n_rows | nnz | residual_calls | residual_seconds | restrict_calls | restrict_seconds | smooth_calls | smooth_matmult_calls | smooth_seconds |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg', None, 'aij', False) | 351 | 0.008337327 | N/A | N/A | N/A | N/A | 0 | 12 | 144 | 0 | 0 | N/A | N/A | 0 | N/A | 0 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg', None, 'aij', False) | N/A | N/A | N/A | 702 | 0.002333982 | N/A | 1 | 90 | 5652 | 351 | 0.002703571 | N/A | N/A | 702 | N/A | 0.011347283 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg', None, 'aij', False) | N/A | N/A | N/A | 702 | 0.022878649 | N/A | 2 | 1362 | 229860 | 351 | 0.11263671 | N/A | N/A | 702 | N/A | 0.37025275 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg', None, 'aij', False) | N/A | N/A | N/A | 702 | 2.0358277 | N/A | 3 | 86427 | 14750431 | 351 | 10.038972 | N/A | N/A | 702 | N/A | 30.556737 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't01', 'aij', False) | 0 | 0 | N/A | N/A | N/A | N/A | 0 | 18 | 324 | 0 | 0 | N/A | N/A | 0 | N/A | 0 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't01', 'aij', False) | N/A | N/A | N/A | 0 | 0 | N/A | 1 | 198 | 39204 | 0 | 0 | N/A | N/A | 0 | N/A | 0 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't01', 'aij', False) | N/A | N/A | N/A | 0 | 0 | N/A | 2 | 1068 | 583776 | 0 | 0 | N/A | N/A | 0 | N/A | 0 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't01', 'aij', False) | N/A | N/A | N/A | 0 | 0 | N/A | 3 | 8670 | 4873860 | 0 | 0 | N/A | N/A | 0 | N/A | 0 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't01', 'aij', False) | N/A | N/A | N/A | 0 | 0 | N/A | 4 | 86427 | 14750431 | 0 | 0 | N/A | N/A | 0 | N/A | 0 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05', 'aij', False) | 0 | 0 | N/A | N/A | N/A | N/A | 0 | 36 | 1296 | 0 | 0 | N/A | N/A | 0 | N/A | 0 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05', 'aij', False) | N/A | N/A | N/A | 0 | 0 | N/A | 1 | 102 | 10404 | 0 | 0 | N/A | N/A | 0 | N/A | 0 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05', 'aij', False) | N/A | N/A | N/A | 0 | 0 | N/A | 2 | 318 | 101124 | 0 | 0 | N/A | N/A | 0 | N/A | 0 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05', 'aij', False) | N/A | N/A | N/A | 0 | 0 | N/A | 3 | 990 | 979596 | 0 | 0 | N/A | N/A | 0 | N/A | 0 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05', 'aij', False) | N/A | N/A | N/A | 0 | 0 | N/A | 4 | 3840 | 7206552 | 0 | 0 | N/A | N/A | 0 | N/A | 0 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05', 'aij', False) | N/A | N/A | N/A | 0 | 0 | N/A | 5 | 20832 | 25704360 | 0 | 0 | N/A | N/A | 0 | N/A | 0 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05', 'aij', False) | N/A | N/A | N/A | 0 | 0 | N/A | 6 | 86427 | 14750431 | 0 | 0 | N/A | N/A | 0 | N/A | 0 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | 142 | 0.003847406 | N/A | N/A | N/A | N/A | 0 | 18 | 324 | 0 | 0 | N/A | N/A | 0 | N/A | 0 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | N/A | N/A | N/A | 284 | 0.001676448 | N/A | 1 | 198 | 39204 | 142 | 0.008039177 | N/A | N/A | 284 | N/A | 0.04374045 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | N/A | N/A | N/A | 284 | 0.038745486 | N/A | 2 | 1068 | 583776 | 142 | 0.2055217 | N/A | N/A | 284 | N/A | 1.0872978 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | N/A | N/A | N/A | 284 | 0.34332474 | N/A | 3 | 8670 | 4873860 | 142 | 1.8003436 | N/A | N/A | 284 | N/A | 9.0373076 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | N/A | N/A | N/A | 284 | 1.675231 | N/A | 4 | 86427 | 14750431 | 142 | 4.1504828 | N/A | N/A | 284 | N/A | 21.174806 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05l1', 'aij', False)（实测，根因待确认） | 77 | 0.005267959 | N/A | N/A | N/A | N/A | 0 | 36 | 1296 | 0 | 0 | N/A | N/A | 0 | N/A | 0 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05l1', 'aij', False)（实测，根因待确认） | N/A | N/A | N/A | 154 | 0.000928558 | N/A | 1 | 102 | 10404 | 77 | 0.00545859 | N/A | N/A | 154 | N/A | 0.007570312 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05l1', 'aij', False)（实测，根因待确认） | N/A | N/A | N/A | 154 | 0.017531461 | N/A | 2 | 318 | 101124 | 77 | 0.006171257 | N/A | N/A | 154 | N/A | 0.063695329 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05l1', 'aij', False)（实测，根因待确认） | N/A | N/A | N/A | 154 | 0.07548124 | N/A | 3 | 990 | 979596 | 77 | 0.26013675 | N/A | N/A | 154 | N/A | 1.5116912 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05l1', 'aij', False)（实测，根因待确认） | N/A | N/A | N/A | 154 | 0.56445815 | N/A | 4 | 3840 | 7206552 | 77 | 2.2002252 | N/A | N/A | 154 | N/A | 11.504399 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05l1', 'aij', False)（实测，根因待确认） | N/A | N/A | N/A | 154 | 1.8960552 | N/A | 5 | 20832 | 25704360 | 77 | 7.9147471 | N/A | N/A | 154 | N/A | 41.09657 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05l1', 'aij', False)（实测，根因待确认） | N/A | N/A | N/A | 154 | 2.626725 | N/A | 6 | 86427 | 14750431 | 77 | 3.2271897 | N/A | N/A | 154 | N/A | 16.649734 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | 37 | 0.23621572 | N/A | N/A | N/A | N/A | 0 | 8330 | 710500 | 0 | 0 | N/A | N/A | 0 | 0 | 0 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | N/A | N/A | 37 | N/A | N/A | 0.001486392 | 1 | 12495 | 831285 | 37 | 0.046484782 | 37 | 0.001880844 | 74 | 185 | 0.24081481 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | N/A | N/A | 37 | N/A | N/A | 0.015264788 | 2 | 86427 | 14750431 | 37 | 0.97963832 | 37 | 0.016714925 | 74 | 185 | 4.9134485 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'pmg_colagg', 'sj', 'aij', False) | 37 | 0.22444186 | N/A | N/A | N/A | N/A | 0 | 8330 | 710500 | 0 | 0 | N/A | N/A | 0 | 0 | 0 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'pmg_colagg', 'sj', 'aij', False) | N/A | N/A | 37 | N/A | N/A | 0.001504237 | 1 | 12495 | 831285 | 37 | 0.045167743 | 37 | 0.001859644 | 74 | 185 | 0.23135885 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'pmg_colagg', 'sj', 'aij', False) | N/A | N/A | 37 | N/A | N/A | 0.01486363 | 2 | 86427 | 14750431 | 37 | 0.94416054 | 37 | 0.0163213 | 74 | 185 | 4.7692513 |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg', None, 'aij', False) | 1001 | 0.022126743 | N/A | N/A | N/A | N/A | 0 | 12 | 144 | 0 | 0 | N/A | N/A | 0 | N/A | 0 |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg', None, 'aij', False) | N/A | N/A | N/A | 2002 | 0.006799498 | N/A | 1 | 90 | 5652 | 1001 | 0.00778258 | N/A | N/A | 2002 | N/A | 0.03187918 |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg', None, 'aij', False) | N/A | N/A | N/A | 2002 | 0.064459693 | N/A | 2 | 1362 | 229860 | 1001 | 0.34588355 | N/A | N/A | 2002 | N/A | 1.1373926 |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg', None, 'aij', False) | N/A | N/A | N/A | 2002 | 5.5731175 | N/A | 3 | 86427 | 14750449 | 1001 | 25.943488 | N/A | N/A | 2002 | N/A | 78.673329 |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01', 'aij', False) | 0 | 0 | N/A | N/A | N/A | N/A | 0 | 18 | 324 | 0 | 0 | N/A | N/A | 0 | N/A | 0 |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01', 'aij', False) | N/A | N/A | N/A | 0 | 0 | N/A | 1 | 60 | 3600 | 0 | 0 | N/A | N/A | 0 | N/A | 0 |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01', 'aij', False) | N/A | N/A | N/A | 0 | 0 | N/A | 2 | 246 | 60516 | 0 | 0 | N/A | N/A | 0 | N/A | 0 |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01', 'aij', False) | N/A | N/A | N/A | 0 | 0 | N/A | 3 | 1092 | 622224 | 0 | 0 | N/A | N/A | 0 | N/A | 0 |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01', 'aij', False) | N/A | N/A | N/A | 0 | 0 | N/A | 4 | 9630 | 6027660 | 0 | 0 | N/A | N/A | 0 | N/A | 0 |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01', 'aij', False) | N/A | N/A | N/A | 0 | 0 | N/A | 5 | 86427 | 14750449 | 0 | 0 | N/A | N/A | 0 | N/A | 0 |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't05', 'aij', False) | 0 | 0 | N/A | N/A | N/A | N/A | 0 | 24 | 576 | 0 | 0 | N/A | N/A | 0 | N/A | 0 |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't05', 'aij', False) | N/A | N/A | N/A | 0 | 0 | N/A | 1 | 78 | 6084 | 0 | 0 | N/A | N/A | 0 | N/A | 0 |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't05', 'aij', False) | N/A | N/A | N/A | 0 | 0 | N/A | 2 | 180 | 32400 | 0 | 0 | N/A | N/A | 0 | N/A | 0 |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't05', 'aij', False) | N/A | N/A | N/A | 0 | 0 | N/A | 3 | 498 | 248004 | 0 | 0 | N/A | N/A | 0 | N/A | 0 |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't05', 'aij', False) | N/A | N/A | N/A | 0 | 0 | N/A | 4 | 1494 | 2231604 | 0 | 0 | N/A | N/A | 0 | N/A | 0 |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't05', 'aij', False) | N/A | N/A | N/A | 0 | 0 | N/A | 5 | 5208 | 12833856 | 0 | 0 | N/A | N/A | 0 | N/A | 0 |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't05', 'aij', False) | N/A | N/A | N/A | 0 | 0 | N/A | 6 | 21612 | 26256456 | 0 | 0 | N/A | N/A | 0 | N/A | 0 |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't05', 'aij', False) | N/A | N/A | N/A | 0 | 0 | N/A | 7 | 86427 | 14750449 | 0 | 0 | N/A | N/A | 0 | N/A | 0 |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | 1001 | 0.027087139 | N/A | N/A | N/A | N/A | 0 | 18 | 324 | 0 | 0 | N/A | N/A | 0 | N/A | 0 |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | N/A | N/A | N/A | 2002 | 0.006757353 | N/A | 1 | 60 | 3600 | 1001 | 0.005000823 | N/A | N/A | 2002 | N/A | 0.034162539 |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | N/A | N/A | N/A | 2002 | 0.030300798 | N/A | 2 | 246 | 60516 | 1001 | 0.082388661 | N/A | N/A | 2002 | N/A | 0.47071616 |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | N/A | N/A | N/A | 2002 | 0.3911275 | N/A | 3 | 1092 | 622224 | 1001 | 1.6705687 | N/A | N/A | 2002 | N/A | 8.5818625 |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | N/A | N/A | N/A | 2002 | 3.1129133 | N/A | 4 | 9630 | 6027660 | 1001 | 16.894889 | N/A | N/A | 2002 | N/A | 85.588524 |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | N/A | N/A | N/A | 2002 | 13.782227 | N/A | 5 | 86427 | 14750449 | 1001 | 31.989646 | N/A | N/A | 2002 | N/A | 163.75606 |
+
+### pbj/sj and WU per iteration
+
+The approximately 28-step budget is an estimate, not a gate. Scalar-diagonal sufficiency is determined only by the reported sj measurements.
+
+| case/config | iterations | WU/iteration | 28-step estimate | fine calls | fine seconds | outer calls | outer seconds |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | 37 | 7.7439184 | FAIL | 259 | 6.7900015 | 37 | 0.9747799 |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'pmg_colagg', 'sj', 'aij', False) | 37 | 8.2951034 | FAIL | 259 | 6.6091456 | 37 | 0.94066544 |
+
+inference (no WU′ substituted): `solve_seconds′ = solve_seconds − fine_matmult_seconds + fine_matmult_calls·WU′`; `E_solve′ = solve_seconds′/(WU′·digits)`.
+
+### B memory fits
+
+inference: intercept c0 and slope c1 in bytes/DOF; compare 3–5 KB/DOF and 7.7 KB/DOF estimates. Extrapolations require K1/E8 Mac measurement.
+
+| config | component | c0 bytes | c1 bytes/DOF | inference kz1 bytes | inference kz2 bytes |
+| --- | --- | --- | --- | --- | --- |
+
+### C coarse LU fill
+
+| coarse_n | coarse_nnz | coarse_columns | coarse_factor_nnz | coarse_factor_bytes | coarse_factor_seconds |
+| --- | --- | --- | --- | --- | --- |
+
+### Runtime conditions
+
+| case/config | conditions | child RSS observed MiB | error |
+| --- | --- | --- | --- |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'lu', None, 'aij', False) | [{'time': 1796461457.147205, 'available_bytes': 9053171712, 'required_bytes': 4294967296.0, 'load_average': [4.3623046875, 5.8486328125, 4.72021484375]}] | 1473.9258 |  |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'lu', None, 'aij', False) | [{'time': 1796461496.728103, 'available_bytes': 9344798720, 'required_bytes': 6149138022.4, 'load_average': [3.6865234375, 5.5029296875, 4.64501953125]}] | 1473.8438 |  |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'lu', None, 'aij', False) | [{'time': 1796461537.2391253, 'available_bytes': 9796820992, 'required_bytes': 6148882432.0, 'load_average': [3.79052734375, 5.26318359375, 4.6044921875]}] | 1473.4688 |  |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'lu', None, 'aij', False) | [{'time': 1796461577.1179614, 'available_bytes': 9603444736, 'required_bytes': 6148513792.0, 'load_average': [3.88037109375, 5.1162109375, 4.583984375]}] | 1475.9766 |  |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg', None, 'aij', False) | [{'time': 1796461620.7738507, 'available_bytes': 7325966336, 'required_bytes': 6151246643.2, 'load_average': [4.7099609375, 5.14111328125, 4.61328125]}] | 1516.9609 |  |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg', None, 'aij', False) | [{'time': 1796461720.6400223, 'available_bytes': 7436922880, 'required_bytes': 6203278950.4, 'load_average': [6.4658203125, 5.587890625, 4.828125]}] | 1517.6328 |  |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg', None, 'aij', False) | [{'time': 1796461810.6373582, 'available_bytes': 7795216384, 'required_bytes': 6203976908.8, 'load_average': [5.416015625, 5.53515625, 4.884765625]}] | 1517.5039 |  |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg', None, 'aij', False) | [{'time': 1796461905.156879, 'available_bytes': 8078131200, 'required_bytes': 6203888435.2, 'load_average': [4.00341796875, 4.99462890625, 4.7529296875]}] | 1517.5234 |  |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't01', 'aij', False) | [{'time': 1796462001.0820563, 'available_bytes': 9775362048, 'required_bytes': 6203785216.0, 'load_average': [3.36669921875, 4.5048828125, 4.599609375]}] | 1630.7891 | PETSc preconditioner setup failed; level=2 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT; level=3 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't01', 'aij', False) | [{'time': 1796462048.380735, 'available_bytes': 9831927808, 'required_bytes': 6346345676.8, 'load_average': [2.9755859375, 4.23681640625, 4.50244140625]}] | 1630.8984 | PETSc preconditioner setup failed; level=2 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT; level=3 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't01', 'aij', False) | [{'time': 1796462095.587224, 'available_bytes': 9600360448, 'required_bytes': 6346743808.0, 'load_average': [2.49755859375, 3.93603515625, 4.38720703125]}] | 1630.6133 | PETSc preconditioner setup failed; level=2 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT; level=3 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't01', 'aij', False) | [{'time': 1796462141.9668138, 'available_bytes': 9139277824, 'required_bytes': 6346006528.0, 'load_average': [3.2744140625, 3.9208984375, 4.35888671875]}] | 1630.5195 | PETSc preconditioner setup failed; level=2 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT; level=3 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05', 'aij', False) | [{'time': 1796462189.1017776, 'available_bytes': 8786771968, 'required_bytes': 6345652633.6, 'load_average': [5.830078125, 4.50732421875, 4.53662109375]}] | 2084.2031 | PETSc preconditioner setup failed; level=1 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT; level=2 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT; level=3 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT; level=4 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT; level=5 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05', 'aij', False) | [{'time': 1796462284.3666115, 'available_bytes': 9759596544, 'required_bytes': 6917059379.2, 'load_average': [4.5595703125, 4.533203125, 4.548828125]}] | 2084.6367 | PETSc preconditioner setup failed; level=1 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT; level=2 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT; level=3 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT; level=4 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT; level=5 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05', 'aij', False) | [{'time': 1796462381.6481557, 'available_bytes': 9397702656, 'required_bytes': 6917295308.799999, 'load_average': [4.62548828125, 4.5048828125, 4.53369140625]}] | 2084.5273 | PETSc preconditioner setup failed; level=1 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT; level=2 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT; level=3 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT; level=4 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT; level=5 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05', 'aij', False) | [{'time': 1796462483.922127, 'available_bytes': 9947463680, 'required_bytes': 6917113446.4, 'load_average': [4.50390625, 4.552734375, 4.55126953125]}] | 2084.2969 | PETSc preconditioner setup failed; level=1 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT; level=2 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT; level=3 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT; level=4 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT; level=5 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | [{'time': 1796462590.7706678, 'available_bytes': 10253176832, 'required_bytes': 6916567859.2, 'load_average': [3.77783203125, 4.224609375, 4.4287109375]}] | 1627.875 |  |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | [{'time': 1796462687.2171679, 'available_bytes': 9420369920, 'required_bytes': 6342511820.8, 'load_average': [6.18896484375, 4.712890625, 4.57177734375]}] | 1611.3203 |  |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | [{'time': 1796462789.0371318, 'available_bytes': 9525878784, 'required_bytes': 6320629350.4, 'load_average': [15.21923828125, 8.19775390625, 5.837890625]}] | 1630.4297 |  |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | [{'time': 1796462914.3220587, 'available_bytes': 10185854976, 'required_bytes': 6345451110.4, 'load_average': [15.0439453125, 10.521484375, 6.99951171875]}] | 1628.1602 |  |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05l1', 'aij', False)（实测，根因待确认） | [{'time': 1796463040.02275, 'available_bytes': 9172774912, 'required_bytes': 6342742835.2, 'load_average': [20.09033203125, 13.70703125, 8.5947265625]}] | 2084.2148 |  |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05l1', 'aij', False)（实测，根因待确认） | [{'time': 1796463273.2365174, 'available_bytes': 8470806528, 'required_bytes': 6916848025.6, 'load_average': [18.9443359375, 16.59130859375, 10.90478515625]}] | 2084.8047 |  |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05l1', 'aij', False)（实测，根因待确认） | [{'time': 1796463470.6024094, 'available_bytes': 9107300352, 'required_bytes': 6917147852.799999, 'load_average': [14.671875, 16.20703125, 11.8798828125]}] | 2084.9922 |  |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'gamg_tuned', 't05l1', 'aij', False)（实测，根因待确认） | [{'time': 1796463640.945528, 'available_bytes': 8738656256, 'required_bytes': 6917791744.0, 'load_average': [12.96044921875, 14.70068359375, 12.021484375]}] | 2084.9648 |  |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'boomeramg', 's05', 'aij', False) | [{'time': 1796463835.6575794, 'available_bytes': 7676723200, 'required_bytes': 6917983436.799999, 'load_average': [15.4541015625, 14.76611328125, 12.529296875]}] | 3354.3516 |  |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'boomeramg', 's05', 'aij', False) | [{'time': 1796464281.4206784, 'available_bytes': 9092788224, 'required_bytes': 8515069542.4, 'load_average': [18.880859375, 17.6025390625, 14.6669921875]}] | 3351.5039 |  |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'boomeramg', 's05', 'aij', False) | [{'time': 1796464757.5067208, 'available_bytes': 9586262016, 'required_bytes': 8511658393.6, 'load_average': [15.4384765625, 19.7744140625, 17.3720703125]}] | 3351.793 |  |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'boomeramg', 's05', 'aij', False) | [{'time': 1796465192.1605067, 'available_bytes': 8672264192, 'required_bytes': 8511992627.2, 'load_average': [22.59033203125, 24.48779296875, 20.3671875]}] | 3356.2539 |  |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'boomeramg', 's08', 'aij', False) | [{'time': 1796465609.4014273, 'available_bytes': 8208703488, 'required_bytes': 8517330534.4, 'load_average': [26.61767578125, 26.296875, 22.77587890625]}, {'time': 1796465669.4019537, 'available_bytes': 8515346432, 'required_bytes': 8517330534.4, 'load_average': [15.2333984375, 22.96435546875, 21.84130859375]}, {'time': 1796465729.4026482, 'available_bytes': 8590802944, 'required_bytes': 8517330534.4, 'load_average': [12.359375, 20.77392578125, 21.15869140625]}] | 3775.5273 |  |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'boomeramg', 's08', 'aij', False) | [{'time': 1796466090.2627757, 'available_bytes': 7920472064, 'required_bytes': 9044711833.599998, 'load_average': [5.74560546875, 12.43896484375, 17.556640625]}, {'time': 1796466150.2633233, 'available_bytes': 8297824256, 'required_bytes': 9044711833.599998, 'load_average': [3.7578125, 10.65576171875, 16.62158203125]}, {'time': 1796466210.2638698, 'available_bytes': 8322957312, 'required_bytes': 9044711833.599998, 'load_average': [3.47216796875, 9.30859375, 15.7822265625]}, {'time': 1796466270.264513, 'available_bytes': 8446439424, 'required_bytes': 9044711833.599998, 'load_average': [3.20849609375, 8.19677734375, 14.994140625]}, {'time': 1796466330.265128, 'available_bytes': 8733052928, 'required_bytes': 9044711833.599998, 'load_average': [3.4130859375, 7.34033203125, 14.2724609375]}, {'time': 1796466390.2656035, 'available_bytes': 9276891136, 'required_bytes': 9044711833.599998, 'load_average': [3.3408203125, 6.630859375, 13.5947265625]}] | 3765.4492 |  |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'boomeramg', 's08', 'aij', False) | [{'time': 1796466757.0676646, 'available_bytes': 9571631104, 'required_bytes': 9031219609.599998, 'load_average': [3.3759765625, 5.98583984375, 11.267578125]}] | 3765.6289 |  |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'boomeramg', 's08', 'aij', False) | [{'time': 1796467143.1311088, 'available_bytes': 10005897216, 'required_bytes': 9031765196.8, 'load_average': [6.0517578125, 8.59765625, 10.6513671875]}] | 3779.4492 |  |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | [{'time': 1796467494.457378, 'available_bytes': 9428688896, 'required_bytes': 9050084147.2, 'load_average': [3.2529296875, 5.05859375, 8.40478515625]}] | 1562.2539 |  |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | [{'time': 1796467538.6347234, 'available_bytes': 10445389824, 'required_bytes': 6259744768.0, 'load_average': [3.99951171875, 4.990234375, 8.22119140625]}] | 1562.3594 |  |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | [{'time': 1796467583.1037736, 'available_bytes': 10228109312, 'required_bytes': 6260447641.6, 'load_average': [3.00390625, 4.5859375, 7.93017578125]}] | 1562.4297 |  |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'pmg_colagg', 'pbj', 'aij', False) | [{'time': 1796467625.4546824, 'available_bytes': 10274942976, 'required_bytes': 6260300185.6, 'load_average': [2.31201171875, 4.2119140625, 7.662109375]}] | 1562.4453 |  |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'pmg_colagg', 'sj', 'aij', False) | [{'time': 1796467668.919214, 'available_bytes': 9991389184, 'required_bytes': 6260368998.4, 'load_average': [2.4697265625, 3.98046875, 7.41845703125]}] | 1561.0664 |  |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'pmg_colagg', 'sj', 'aij', False) | [{'time': 1796467712.5379298, 'available_bytes': 9824161792, 'required_bytes': 6258599526.4, 'load_average': [2.38330078125, 3.748046875, 7.17529296875]}] | 1558.4023 |  |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'pmg_colagg', 'sj', 'aij', False) | [{'time': 1796467757.5958881, 'available_bytes': 9772257280, 'required_bytes': 6255611084.8, 'load_average': [6.146484375, 4.5224609375, 7.27392578125]}] | 1561.4258 |  |
+| ('a', 'A', 48, 16, 2, 3.3, 1, 'pmg_colagg', 'sj', 'aij', False) | [{'time': 1796467804.0944345, 'available_bytes': 8534515712, 'required_bytes': 6258948505.6, 'load_average': [7.62451171875, 5.125, 7.3466796875]}] | 1561.4805 |  |
+| ('a', 'A', 48, 16, 2, 33, 1, 'lu', None, 'aij', False) | [{'time': 1796467848.250952, 'available_bytes': 9150717952, 'required_bytes': 6259041894.4, 'load_average': [5.21533203125, 4.81494140625, 7.13427734375]}] | 1443.8828 |  |
+| ('a', 'A', 48, 16, 2, 33, 1, 'lu', None, 'aij', False) | [{'time': 1796467881.4081612, 'available_bytes': 9482448896, 'required_bytes': 6111384371.2, 'load_average': [4.87451171875, 4.78173828125, 7.048828125]}] | 1443.7109 |  |
+| ('a', 'A', 48, 16, 2, 33, 1, 'lu', None, 'aij', False) | [{'time': 1796467914.0576336, 'available_bytes': 9606926336, 'required_bytes': 6111197593.6, 'load_average': [3.7177734375, 4.5166015625, 6.8759765625]}] | 1443.418 |  |
+| ('a', 'A', 48, 16, 2, 33, 1, 'lu', None, 'aij', False) | [{'time': 1796467948.1214583, 'available_bytes': 9090465792, 'required_bytes': 6110981324.8, 'load_average': [4.01953125, 4.50537109375, 6.78369140625]}] | 1446.1914 |  |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg', None, 'aij', False) | [{'time': 1796467984.2694776, 'available_bytes': 8488779776, 'required_bytes': 6113596211.2, 'load_average': [4.33447265625, 4.52880859375, 6.70556640625]}] | 1487.8242 | reference invalid: LU failed R1; R1=0.000074 |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg', None, 'aij', False) | [] | N/A | Recovered after network interruption: raw JSON and logged exit preserved; wrapper-only load/MemAvailable and sampled RSS were not checkpointed. |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg', None, 'aij', False) | [] | N/A | Recovered after network interruption: raw JSON and logged exit preserved; wrapper-only load/MemAvailable and sampled RSS were not checkpointed. |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg', None, 'aij', False) | [] | N/A | Recovered after network interruption: raw JSON and logged exit preserved; wrapper-only load/MemAvailable and sampled RSS were not checkpointed. |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01', 'aij', False) | [] | N/A | Recovered after network interruption: raw JSON and logged exit preserved; wrapper-only load/MemAvailable and sampled RSS were not checkpointed. |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01', 'aij', False) | [] | N/A | Recovered after network interruption: raw JSON and logged exit preserved; wrapper-only load/MemAvailable and sampled RSS were not checkpointed. |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01', 'aij', False) | [] | N/A | Recovered after network interruption: raw JSON and logged exit preserved; wrapper-only load/MemAvailable and sampled RSS were not checkpointed. |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01', 'aij', False) | [] | N/A | Recovered after network interruption: raw JSON and logged exit preserved; wrapper-only load/MemAvailable and sampled RSS were not checkpointed. |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't05', 'aij', False) | [] | N/A | Recovered after network interruption: raw JSON and logged exit preserved; wrapper-only load/MemAvailable and sampled RSS were not checkpointed. |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't05', 'aij', False) | [] | N/A | Recovered after network interruption: raw JSON and logged exit preserved; wrapper-only load/MemAvailable and sampled RSS were not checkpointed. |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't05', 'aij', False) | [] | N/A | Recovered after network interruption: raw JSON and logged exit preserved; wrapper-only load/MemAvailable and sampled RSS were not checkpointed. |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't05', 'aij', False) | [] | N/A | Recovered after network interruption: raw JSON and logged exit preserved; wrapper-only load/MemAvailable and sampled RSS were not checkpointed. |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | [] | N/A | Recovered after network interruption: raw JSON and logged exit preserved; wrapper-only load/MemAvailable and sampled RSS were not checkpointed. |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | [] | N/A | Recovered after network interruption: raw JSON and logged exit preserved; wrapper-only load/MemAvailable and sampled RSS were not checkpointed. |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | [] | N/A | Recovered after network interruption: raw JSON and logged exit preserved; wrapper-only load/MemAvailable and sampled RSS were not checkpointed. |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't01l1', 'aij', False)（实测，根因待确认） | [] | N/A | Recovered after network interruption: raw JSON and logged exit preserved; wrapper-only load/MemAvailable and sampled RSS were not checkpointed. |
+| ('a', 'A', 48, 16, 2, 33, 1, 'gamg_tuned', 't05l1', 'aij', False)（实测，根因待确认） | [{'time': 1796483288.605831, 'available_bytes': 9900118016, 'required_bytes': 6322246451.2, 'load_average': [2.87890625, 2.3671875, 2.69873046875]}] | N/A | 600-second/4096-MiB run limit exceeded: elapsed=600.02 s, observed_peak_rss=954.45 MiB; report M3-LS |
+
 <!-- LS-B2 CURRENT MEASUREMENTS END -->
 
 ## Reproduction
@@ -1551,7 +2054,8 @@ three-level p-MG Q2→Q1→column/layer aggregates with pbj/sj smoothers. Iterat
 solves use CG, an unpreconditioned norm, zero initial guess, rtol=1e-12, atol=0,
 and a total budget of 1000. Every completed solve is checked with an explicit
 `b-Ax`; positive recursive convergence alone cannot pass. Residual-guard restarts
-retain x and the remaining budget, with zero-progress/stagnation protection.
+retain x and the remaining budget; a solve returning zero iterations ends the
+guard without introducing a stagnation-based restart limit.
 External PETSc solver options are cleared; only `-log_view` is retained.
 
 The l1 measurement variants use exactly the prescribed threshold, no aggressive

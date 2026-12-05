@@ -96,6 +96,7 @@ def schedule(mode, previous):
         run = Run(**row["run"])
         config = (run.method, run.variant)
         if (run.suite == "a" and run.ar == 167 and run.ratio == 1 and run.fmt == "aij"
+                and row.get("valid", False)
                 and all(gates(row, aggregates)[k] is True for k in ("a1", "a2", "a3", "b", "c"))
                 and config not in chosen and run.method != "lu"):
             chosen.append(config)
@@ -440,8 +441,10 @@ def launch(command, directory, stem):
         try:
             while child.poll() is None:
                 peak = max(peak, process_rss(child.pid))
-                if time.monotonic() - started > 600 or peak > 4096 * MIB:
-                    raise StopRound("600-second/4096-MiB run limit exceeded; report M3-LS")
+                elapsed = time.monotonic() - started
+                if elapsed > 600 or peak > 4096 * MIB:
+                    raise StopRound("600-second/4096-MiB run limit exceeded: "
+                                    f"elapsed={elapsed:.2f} s, observed_peak_rss={peak / MIB:.2f} MiB; report M3-LS")
                 time.sleep(0.05)
             return child.returncode, peak / MIB
         finally:
@@ -452,6 +455,8 @@ def launch(command, directory, stem):
 
 def classify(code, data, run):
     if code == 2 and run.fmt == "baij":
+        if isinstance(data, dict) and data.get("error") == "BAIJ block size is not 3":
+            raise StopRound("BAIJ block size contract error; report M3-LS")
         return "实测：PETSc 不支持"
     if code in (2, 3, 4):
         raise StopRound(f"driver returned {code}; implementation/build error; report M3-LS")
@@ -511,25 +516,38 @@ def gates(row, rows):
     result = {k: None for k in ("a1", "a2", "a3", "b", "c")}
     if run.method == "lu":
         return result
-    if not data or not row.get("valid", False):
-        return {k: False for k in result}
+    if not data:
+        result["a1"] = False
+        return result
     result.update(a1=data["converged"] and data["true_rel_residual"] <= 1e-12,
-                  b=data["peak_rss_mib"] <= 15360, c=data["wu_per_digit"] is not None and data["wu_per_digit"] <= 15)
+                  b=data["peak_rss_mib"] <= 15360,
+                  c=(data["wu_per_digit"] <= 15
+                     if data["converged"] and data["wu_per_digit"] is not None else None))
     if run.suite != "a" or run.fmt != "aij":
         return result
     peers = {r["run"]["ar"]: r for r in rows if r["run"]["suite"] == "a"
              and r["run"]["method"] == run.method and r["run"]["variant"] == run.variant
              and r["run"]["ratio"] == 1 and r["run"]["fmt"] == "aij"}
     if run.ratio == 1:
-        result["a2"] = all(ar in peers and peers[ar].get("valid", False) for ar in (3.3, 33, 167))
-        if result["a2"]:
-            baseline = peers[3.3]["data"]["iterations"]
-            result["a2"] = all(peers[ar]["data"]["iterations"] <= 1.5 * baseline for ar in (33, 167))
+        base = peers.get(3.3)
+        if base and not base.get("valid", False):
+            result["a2"] = False
+        elif base:
+            baseline = base["data"]["iterations"]
+            measured = [peers[ar] for ar in (33, 167) if ar in peers]
+            if any(not r.get("valid", False) or r["data"]["iterations"] > 1.5 * baseline
+                   for r in measured):
+                result["a2"] = False
+            elif len(measured) == 2:
+                result["a2"] = True
     high = next((r for r in rows if r["run"]["suite"] == "a" and r["run"]["ar"] == 33
                  and r["run"]["ratio"] == 47000 and r["run"]["fmt"] == "aij"
                  and r["run"]["method"] == run.method and r["run"]["variant"] == run.variant), None)
-    result["a3"] = bool(high and high.get("valid", False) and 33 in peers and peers[33].get("valid", False)
-                         and high["data"]["iterations"] <= 1.5 * peers[33]["data"]["iterations"])
+    base = peers.get(33)
+    if (high and not high.get("valid", False)) or (base and not base.get("valid", False)):
+        result["a3"] = False
+    elif high and base:
+        result["a3"] = high["data"]["iterations"] <= 1.5 * base["data"]["iterations"]
     return result
 
 
@@ -563,7 +581,7 @@ def report(records, notes):
     rows = aggregate(records)
     lines = ["# LS-B2 synthetic benchmark", "", "实测: raw child results and timing medians; missing runs remain failures.",
              "", *notes, "", "## Runs"]
-    metrics = "gate_role record_only_reason n_dof nnz iterations restarts true_rel_residual omega_inf digits setup_seconds solve_seconds wu_seconds wu_per_digit setup_wu peak_rss_mib operator_complexity energy_err_exact energy_err_hs_estimate r1_max_rel_err pv_rel_err_exact r2_max_rel_diff r2_pv_rel_diff".split()
+    metrics = "gate_role record_only_reason converged correct ksp_reason n_dof nnz iterations restarts true_rel_residual omega_inf digits setup_seconds solve_seconds wu_seconds wu_per_digit setup_wu peak_rss_mib operator_complexity energy_err_exact energy_err_hs_estimate r1_max_rel_err pv_rel_err_exact r2_max_rel_diff r2_pv_rel_diff error".split()
     table(lines, ["suite/case/config", "status", "exits", *metrics, "repeatability"],
           [[str(identity(Run(**r["run"]))), r["status"], r["returncodes"],
             *[(r["data"] or {}).get(k) for k in metrics], r["repeatability"]] for r in rows])
@@ -600,7 +618,8 @@ def report(records, notes):
     gate_rows = []
     for row in rows:
         values = gates(row, rows)
-        total = (False if any(v is False for v in values.values()) else
+        total = (False if (row["run"]["method"] != "lu" and not row.get("valid", False))
+                 or any(v is False for v in values.values()) else
                  True if all(v is True for v in values.values()) else None)
         gate_rows.append([str(identity(Run(**row["run"]))), *values.values(),
                           total])
@@ -785,6 +804,17 @@ def main(argv=None):
         return 1
     # Replace only the selected round; keep A results available to B and C.
     records = [r for r in records if r["run"]["suite"] not in (selected, "b_reference" if selected == "b" else selected)]
+
+    def checkpoint():
+        # A dropped session must not erase completed children or leave a
+        # truncated journal. These writes are outside every child measurement.
+        outputs = ((results_path, "".join(json.dumps(r, allow_nan=False) + "\n" for r in records)),
+                   (args.out / "table.md", report(records, notes)))
+        for path, content in outputs:
+            pending = path.with_name(path.name + ".tmp")
+            pending.write_text(content)
+            pending.replace(path)
+
     failure = False
     code = 0
     last_peak, last_dofs = 0, 1
@@ -797,9 +827,11 @@ def main(argv=None):
             record = {"run": dict(run.__dict__), "status": "缺失", "data": None,
                       "conditions": conditions, "returncode": None, "error": None}
             records.append(record)
+            checkpoint()
             wait_memory(1.2 * last_peak * MIB * run.dofs() / last_dofs + 4096 * MIB, conditions)
             command = [str(args.executable.resolve()), *run.args(output.resolve())]
             record["command"] = command
+            checkpoint()
             print(f"{stem}: {' '.join(command)}", flush=True)
             child_code, observed = launch(command, raw, stem)
             record.update(returncode=child_code, observed_rss_mib=observed)
@@ -820,6 +852,8 @@ def main(argv=None):
                 record["status"] = "FAIL: invalid JSON/acceptance"
                 record["error"] = str(error)
                 failure = True
+                if run.variant == "colgmg_highar_ir":
+                    raise StopRound(f"colgmg_highar_ir invalid JSON/acceptance: {error}; report M3-LS")
             if record["status"] == "实测":
                 record["data"] = data
                 last_peak, last_dofs = data["peak_rss_mib"], data["n_dof"]
@@ -838,6 +872,7 @@ def main(argv=None):
                 failure = True
                 record["error"] = record["error"] or f"undefined driver exit {child_code} or missing JSON"
             print(f"{stem}: {record['status']} (driver exit {child_code})", flush=True)
+            checkpoint()
         if selected == "small":
             invalid_cli_checks(args.executable.resolve(), raw)
     except StopRound as error:
@@ -849,8 +884,7 @@ def main(argv=None):
         notes.append(str(error))
         code = 1
     finally:
-        results_path.write_text("".join(json.dumps(r, allow_nan=False) + "\n" for r in records))
-        (args.out / "table.md").write_text(report(records, notes))
+        checkpoint()
     return code or int(failure)
 
 
@@ -1210,6 +1244,71 @@ class RunnerAcceptance(unittest.TestCase):
         gate_row = next(line for line in gate_section.splitlines() if line.startswith("| ('small'"))
         self.assertEqual(gate_row.split("|")[-2].strip(), "N/A")
 
+    def test_run_table_retains_failed_setup_reason_and_error(self):
+        run = replace(self.run, method="gamg_tuned", variant="t01")
+        data = dict(acceptance_record(), converged=False, correct=False,
+                    ksp_reason=-11, iterations=0,
+                    error="PETSc preconditioner setup failed; level=2 PCFailedReason=FACTOR_NUMERIC_ZEROPIVOT")
+        rendered = report([{"run": dict(run.__dict__), "status": "实测", "data": data,
+                            "returncode": 6}], [])
+        run_section = rendered.split("## Runs", 1)[1].split("## B 组", 1)[0]
+        header = next(line for line in run_section.splitlines() if line.startswith("| suite/"))
+        for field in ("converged", "correct", "ksp_reason", "error"):
+            self.assertIn(f"| {field} |", header)
+        self.assertIn("| -11 |", run_section)
+        self.assertIn("FACTOR_NUMERIC_ZEROPIVOT", run_section)
+
+    def test_baij_block_size_contract_error_is_fatal(self):
+        run = replace(self.run, fmt="baij")
+        with self.assertRaisesRegex(StopRound, "BAIJ block size"):
+            classify(2, {"error": "BAIJ block size is not 3"}, run)
+
+    def test_nonconvergence_preserves_memory_gate_and_marks_effort_not_applicable(self):
+        run = Run("b", group="B", nx=4, ny=3, kz=1, ar=167, ratio=47,
+                  method="pmg_colagg", variant="pbj")
+        data = dict(acceptance_record(), converged=False, correct=None,
+                    true_rel_residual=2e-7, wu_per_digit=None, peak_rss_mib=64)
+        rows = aggregate([{"run": dict(run.__dict__), "status": "实测", "data": data}])
+        self.assertEqual(gates(rows[0], rows),
+                         {"a1": False, "a2": None, "a3": None, "b": True, "c": None})
+
+    def test_unmeasured_a_robustness_cases_are_not_reported_as_measured_failures(self):
+        run = replace(self.run, suite="a")
+        records = [{"run": dict(run.__dict__), "status": "实测", "data": acceptance_record()}]
+        rows = aggregate(records)
+        self.assertIsNone(gates(rows[0], rows)["a2"])
+        self.assertIsNone(gates(rows[0], rows)["a3"])
+        # A known failed baseline is already enough to fail robustness, even
+        # before the remaining aspect ratios have been measured.
+        records[0]["data"]["converged"] = False
+        rows = aggregate(records)
+        self.assertFalse(gates(rows[0], rows)["a2"])
+
+    def test_missing_result_fails_total_without_inventing_resource_measurements(self):
+        record = {"run": dict(self.run.__dict__), "status": "缺失", "data": None}
+        rows = aggregate([record])
+        self.assertEqual(gates(rows[0], rows),
+                         {"a1": False, "a2": None, "a3": None, "b": None, "c": None})
+        section = report([record], []).split("## Three gates", 1)[1].split("## A iteration", 1)[0]
+        row = next(line for line in section.splitlines() if line.startswith("| ('small'"))
+        self.assertEqual(row.split("|")[-2].strip(), "FAIL")
+
+    def test_correctness_failure_retains_measured_gates_but_fails_total_and_selection(self):
+        records = []
+        for ar, ratio in ((3.3, 1), (33, 1), (167, 1), (33, 47000)):
+            run = Run("a", ar=ar, ratio=ratio, method="gamg_tuned", variant="t05l1")
+            data = dict(acceptance_record(), iterations=10, correct=ar != 167)
+            records.append({"run": dict(run.__dict__), "status": "实测", "data": data})
+        rows = aggregate(records)
+        self.assertTrue(gates(rows[2], rows)["a1"])
+        self.assertTrue(gates(rows[2], rows)["b"])
+        self.assertTrue(gates(rows[2], rows)["c"])
+        self.assertFalse(any(r.variant == "t05l1" for r in schedule("b", records)))
+        gate_section = report(records, []).split("## Three gates", 1)[1].split("## A iteration", 1)[0]
+        gate_row = next(line for line in gate_section.splitlines()
+                        if line.startswith("| ('a'") and ", 167," in line)
+        self.assertEqual(gate_row.split("|")[-2].strip(), "FAIL")
+
     def test_stub_round_records_all_eleven_missing_results(self):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
@@ -1229,6 +1328,35 @@ class RunnerAcceptance(unittest.TestCase):
             self.assertEqual(len(records), 11)
             self.assertTrue(all(r["status"] == "缺失" and r["returncode"] == 1 for r in records))
             self.assertIn("缺失", (directory / "results/table.md").read_text())
+
+    def test_completed_child_is_checkpointed_before_the_next_child_starts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            driver = directory / "checkpoint-reader"
+            data = json.dumps(acceptance_record())
+            driver.write_text(
+                "#!/usr/bin/env python3\nimport sys, json\nfrom pathlib import Path\n"
+                "out = Path(sys.argv[sys.argv.index('--json')+1])\n"
+                "if out.stem.endswith('001'):\n"
+                "    journal = out.parent.parent / 'results.jsonl'\n"
+                "    if not journal.exists():\n"
+                "        sys.exit(2)\n"
+                "    first = json.loads(journal.read_text().splitlines()[0])\n"
+                "    if first['status'] != '实测' or first['data'] is None:\n"
+                "        sys.exit(2)\n"
+                f"out.write_text({data!r})\n")
+            driver.chmod(0o755)
+            original_wait, original_schedule = globals()["wait_memory"], globals()["schedule"]
+            try:
+                globals()["wait_memory"] = lambda required, history: None
+                globals()["schedule"] = lambda mode, previous: [self.run, replace(self.run, repeat=1)]
+                result = main([str(driver), "--out", str(directory / "out"), "--group-c"])
+            finally:
+                globals()["wait_memory"], globals()["schedule"] = original_wait, original_schedule
+            self.assertEqual(result, 0)
+            records = [json.loads(line) for line in (directory / "out/results.jsonl").read_text().splitlines()]
+            self.assertEqual(len(records), 2)
+            self.assertTrue(all(r["status"] == "实测" for r in records))
 
     def test_colgmg_highar_fatal_exit_stops_round_and_retains_prior_results(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1288,6 +1416,30 @@ class RunnerAcceptance(unittest.TestCase):
                 self.assertEqual(result, 1)
                 self.assertEqual(len(records), expected_count)
                 self.assertIn("reference invalid", records[0]["data"]["error"])
+
+    def test_invalid_ir_record_stops_before_the_next_child(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            run, data = highar_record(ir=True)
+            data["r2_max_rel_diff"] = 2e-6
+            # A reported success with a failed R2 must neither pass nor allow
+            # another research child to run, even if schema validation fails.
+            driver = directory / "bad-ir"
+            driver.write_text("#!/usr/bin/env python3\nimport sys, json\n"
+                              "with open(sys.argv[sys.argv.index('--json')+1], 'w') as f:\n"
+                              f"    json.dump(json.loads({json.dumps(data)!r}), f)\n")
+            driver.chmod(0o755)
+            original_wait, original_schedule = globals()["wait_memory"], globals()["schedule"]
+            try:
+                globals()["wait_memory"] = lambda required, history: None
+                globals()["schedule"] = lambda mode, previous: [run, replace(run, method="gamg", variant=None)]
+                result = main([str(driver), "--out", str(directory / "out"), "--group-b"])
+            finally:
+                globals()["wait_memory"], globals()["schedule"] = original_wait, original_schedule
+            records = [json.loads(line) for line in (directory / "out/results.jsonl").read_text().splitlines()]
+            self.assertEqual(result, 1)
+            self.assertEqual(len(records), 1)
+            self.assertIn("invalid JSON/acceptance", records[0]["status"])
 
     def test_linear_fit_known_independent_points(self):
         intercept, slope = linear_fit([1, 2, 4], [5, 8, 14])

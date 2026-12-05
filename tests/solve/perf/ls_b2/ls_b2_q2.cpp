@@ -661,6 +661,7 @@ std::vector<std::vector<double>> rigid_modes(const Geometry& g) {
     }
     return modes;
 }
+void selftest_restart_budget();
 int selftest(const Config& c) {
     Geometry g(c);
     if (c.selftest == "transfer") {
@@ -710,6 +711,7 @@ int selftest(const Config& c) {
     }
     auto a = assemble(g, c, false);
     if (c.selftest == "lineartemp-rhs") {
+        selftest_restart_budget();
         auto action = duplicate(a.b);
         check(MatMult(a.a, a.analytic, action));
         const PetscScalar *f = nullptr, *ku = nullptr;
@@ -1266,8 +1268,6 @@ RunResult guarded_solve(Hierarchy& h, AssembledSystem& s, Vec x, const Config& c
     auto r = duplicate(s.b);
     check(VecSet(x, 0.));
     h.counts.clear();
-    double best = std::numeric_limits<double>::infinity();
-    int stagnant = 0;
     do {
         const auto start = Clock::now();
         h.counts.active = !c.untimed();
@@ -1287,18 +1287,50 @@ RunResult guarded_solve(Hierarchy& h, AssembledSystem& s, Vec x, const Config& c
         if (result.converged || reason <= 0 || c.method == "lu" || result.iterations >= budget ||
             !std::isfinite(result.relative) || its == 0)
             break;
-        if (result.relative < best * (1 - 1e-3))
-            stagnant = 0;
-        else
-            ++stagnant;
-        best = std::min(best, result.relative);
-        if (stagnant >= 3)
-            break;
         ++result.restarts;
         check(KSPSetInitialGuessNonzero(h.ksp, PETSC_TRUE));
         check(KSPSetTolerances(h.ksp, tolerance, 0., PETSC_DEFAULT, budget - result.iterations));
     } while (true);
     return result;
+}
+
+void selftest_restart_budget() {
+    // Force a positive KSP reason after each single CG step. This models a
+    // recursive residual accepting an iterate whose explicit residual fails.
+    // The ill-conditioned SPD diagonal converges slowly under these restarts;
+    // the guard must consume the specified budget rather than stop on stagnation.
+    mfem::SparseMatrix diagonal(2);
+    diagonal.Add(0, 0, 1.);
+    diagonal.Add(1, 1, 1e-6);
+    diagonal.Finalize();
+    AssembledSystem system;
+    system.a = copy_csr(diagonal);
+    system.b = from_values({1., 1.});
+    auto x = duplicate(system.b);
+    Hierarchy hierarchy;
+    check(KSPCreate(PETSC_COMM_SELF, hierarchy.ksp.out()));
+    check(KSPSetOperators(hierarchy.ksp, system.a, system.a));
+    check(KSPSetType(hierarchy.ksp, KSPCG));
+    check(KSPSetNormType(hierarchy.ksp, KSP_NORM_UNPRECONDITIONED));
+    check(KSPSetTolerances(hierarchy.ksp, tolerance, 0., PETSC_DEFAULT, budget));
+    PC pc = nullptr;
+    check(KSPGetPC(hierarchy.ksp, &pc));
+    check(PCSetType(pc, PCNONE));
+    check(KSPSetConvergenceTest(
+        hierarchy.ksp,
+        [](KSP, Index it, PetscReal, KSPConvergedReason* reason, void*) -> PetscErrorCode {
+            *reason = it > 0 ? KSP_CONVERGED_ITS : KSP_CONVERGED_ITERATING;
+            return PETSC_SUCCESS;
+        },
+        nullptr,
+        nullptr));
+    const auto result = guarded_solve(hierarchy, system, x, Config{});
+    std::cout << "restart_guard iterations=" << result.iterations << " restarts=" << result.restarts
+              << " true_rel=" << result.relative << '\n';
+    require(!result.converged && result.relative > tolerance && result.iterations == budget &&
+                result.restarts == budget - 1,
+            "true-residual restart guard stopped before exhausting its budget",
+            5);
 }
 
 double relative_difference(Vec x, Vec reference) {
@@ -2042,8 +2074,11 @@ int run(const Config& c) {
             lu = reference;
             const double reference_r1 = relative_difference(ref_x, system.analytic);
             if (!std::isfinite(reference_r1) || reference_r1 > 1e-6) {
-                out["error"] =
-                    "reference invalid: LU failed R1; R1=" + std::to_string(reference_r1);
+                // Keep the original preconditioner failure when no solution
+                // was accepted; R2 is only compared for converged runs.
+                if (result.converged)
+                    out["error"] =
+                        "reference invalid: LU failed R1; R1=" + std::to_string(reference_r1);
                 correct = false;
             } else if (result.converged) {
                 const double r2 = relative_difference(x, ref_x);
