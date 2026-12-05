@@ -4,6 +4,9 @@ Catches missing union coverage/early return, accidental cutting of other bodies,
 loss of physical cut volume, winding dependence and MPI partition dependence.
 
 FEM checks temperature and warpage; FVM reads exported cell volumes and summaries.
+Region FVM cases require void cells; off-grid l/v/r fixtures require cut cells.
+No-region/outline-only FVM baselines enable mechanics on both executables.
+Thermal-only FVM permits absent warpage or the explicit disabled method marker.
 Baselines retain exact inputs and summary bits for convex, no-region and
 outline-only cases. Use --convex-reference and --comparison-base to compare
 against a saved run on the same main base (convex requires main plus R1).
@@ -93,7 +96,14 @@ def bits(value):
 def exact_convex(actual, reference):
     assert actual['inputs'] == reference['inputs'], 'convex comparison inputs changed'
     assert actual['family'] == reference['family'], 'comparison physics changed'
-    names = ('T_max', 'warpage_pv')
+
+    def mechanical(snapshot):
+        return snapshot.get('mechanical', any(
+            physics.get('solver') in ('fem.solid', 'fvm.solid')
+            for physics in snapshot['inputs']['case'].get('physics', [])))
+
+    assert mechanical(actual) == mechanical(reference), 'comparison mechanics changed'
+    names = ('T_max', 'warpage_pv') if mechanical(actual) else ('T_max',)
     for name in names:
         reference_bits = reference['summary_bits'].get(name)
         if reference_bits is None:
@@ -111,10 +121,20 @@ def exact_convex(actual, reference):
         print('FVM exported cell fields unchanged bitwise', flush=True)
 
 
-def read_output(out, family, require_cut=True, region_bodies=True, expect_uncut=False):
+def read_output(out, family, require_cut=True, region_bodies=True, expect_uncut=False,
+                *, mechanical=False):
     manifest = json.loads((out / 'manifest.json').read_text())
-    summary = {entry['name']: entry['value'] for entry in manifest['summary']}
-    names = ('T_max', 'warpage_pv')
+    entries = {entry['name']: entry for entry in manifest['summary']}
+    summary = {name: entry['value'] for name, entry in entries.items()}
+    mechanical = mechanical or family == 'fem'
+    if family == 'fvm':
+        if region_bodies:
+            assert manifest['mesh']['void_cells'] > 0, 'FVM region has no void cells'
+        if not mechanical:
+            assert ('warpage_pv' not in entries or
+                    entries['warpage_pv'].get('method') ==
+                    'mechanical physics disabled; zero displacement'), entries
+    names = ('T_max', 'warpage_pv') if mechanical else ('T_max',)
     for name in names:
         assert math.isfinite(summary[name]), (name, summary)
     if family == 'fem':
@@ -173,7 +193,7 @@ def read_output(out, family, require_cut=True, region_bodies=True, expect_uncut=
                   for mat, rows in cells.items()}
     print(json.dumps(dict(family=family, summary=summary, volumes=totals,
                           mesh=manifest.get('mesh', {})), sort_keys=True), flush=True)
-    snapshot = dict(family=family, summary=summary,
+    snapshot = dict(family=family, mechanical=mechanical, summary=summary,
                     summary_bits={name: bits(summary[name]).hex() for name in names},
                     mesh_sha256=manifest.get('mesh', {}).get('mesh_sha256'), volumes=totals)
     if family == 'fvm':
@@ -207,13 +227,16 @@ class Acceptance:
 
     def run(self, name, ring, ranks=1, other=False, thickness=.0005, negative=False,
             target_box=None, material_layer=False, family='fem', outline_only=False,
-            cut_as_hex=False):
+            cut_as_hex=False, *, require_cut=False, mechanical=False):
         assert family in ('fem', 'fvm'), family
         folder = self.root / name
         folder.mkdir()
         case = copy.deepcopy(self.case)
         if family == 'fvm':
             case['physics'] = [dict(id='thermal', solver='fvm.conduction', mode='steady')]
+            if mechanical:
+                case['physics'].append(
+                    dict(id='mech', solver='fvm.solid', temp_from='thermal', T_ref=300))
             case['solver']['linear']['preconditioner'] = 'jacobi'
             case['output']['fields'] = ['T', 'layer_id', 'material_id', 'cell_kind',
                                          'elem_gid', 'volume']
@@ -280,9 +303,10 @@ class Acceptance:
         if family == 'fvm':
             assert 'map::at' not in result.stderr, (name, tail)
         assert result.returncode == 0, (name, result.returncode, tail)
-        output = read_output(out, family, require_cut=ring is not None or outline_only,
+        output = read_output(out, family, require_cut=require_cut or outline_only,
                              region_bodies=ring is not None,
-                             expect_uncut=ring is None and not outline_only)
+                             expect_uncut=ring is None and not outline_only,
+                             mechanical=mechanical or family == 'fem')
         output[3]['wall_seconds'] = elapsed
         self.results[family][name] = output[3]
         return output
@@ -344,8 +368,9 @@ def main():
 
         def baseline(name, ring, outline_only=False, family='fem'):
             key = name if family == 'fem' else 'fvm-' + name
+            mechanical = family == 'fvm' and name in ('no-region', 'outline-only')
             actual = t.run(name + '-baseline-' + family, ring,
-                           outline_only=outline_only, family=family)
+                           outline_only=outline_only, family=family, mechanical=mechanical)
             baselines['cases'][key] = actual[3]
             # Save successful cases immediately, even when another case fails.
             args.baseline_output.parent.mkdir(parents=True, exist_ok=True)
@@ -354,10 +379,10 @@ def main():
             if events.is_file():
                 args.baseline_output.with_name(key + '.events.bin').write_bytes(events.read_bytes())
             repeat = t.run(name + '-repeat-' + family, ring,
-                           outline_only=outline_only, family=family)
+                           outline_only=outline_only, family=family, mechanical=mechanical)
             exact_convex(repeat[3], actual[3])
             third = t.run(name + '-third-' + family, ring,
-                          outline_only=outline_only, family=family)
+                          outline_only=outline_only, family=family, mechanical=mechanical)
             exact_convex(third[3], actual[3])
             walls = sorted(run[3]['wall_seconds'] for run in (actual, repeat, third))
             baselines['cases'][key]['wall_seconds_median'] = walls[1]
@@ -367,7 +392,8 @@ def main():
                     main_t = Acceptance(Path(tmp), args.main_executable, args.mpiexec)
                     main_t.evidence = t.evidence
                     main_run = main_t.run(name + '-main-' + family, ring,
-                                          outline_only=outline_only, family=family)
+                                          outline_only=outline_only, family=family,
+                                          mechanical=mechanical)
                     exact_convex(actual[3], main_run[3])
                 else:
                     assert reference is not None, (
@@ -462,7 +488,8 @@ def main():
                 expected = json.loads((fixture / 'expected.json').read_text())
                 ring = [[float(v) for v in p] for p in data['outline']]
                 thickness = float(data['mesh_box'][1][2]) - float(data['mesh_box'][0][2])
-                output = t.run('fixture-' + name, ring, thickness=thickness, family='fvm')
+                output = t.run('fixture-' + name, ring, thickness=thickness, family='fvm',
+                               require_cut=name in ('l_shape', 'v_shape', 'r_shape'))
                 errors[name] = near(output[1][3], float(expected['volume']), 1e-12,
                                     name + ' CLI fixture volume')
 
