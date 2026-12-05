@@ -1122,6 +1122,7 @@ using KspHandle = Handle<KSP, KSPDestroy>;
 using PcHandle = Handle<PC, PCDestroy>;
 using NullHandle = Handle<MatNullSpace, MatNullSpaceDestroy>;
 using ScatterHandle = Handle<VecScatter, VecScatterDestroy>;
+// The process-global PETSc options table assumes one active solve per rank.
 struct ScopedDefaultOption {
     const char* name;
     PetscBool present = PETSC_FALSE;
@@ -1142,7 +1143,7 @@ void validate_elastic_options() {
     petsc(PetscOptionsGetAll(nullptr, &all));
     const auto free_options = [](char* value) { PetscFree(value); };
     const std::unique_ptr<char, decltype(free_options)> owned(all, free_options);
-    std::istringstream options(all);
+    std::istringstream options(all ? all : "");
     std::string name;
     while (options >> name) {
         if (!name.starts_with("-fvm_elastic_"))
