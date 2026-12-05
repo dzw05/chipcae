@@ -1166,7 +1166,7 @@ int main(int argc, char** argv) {
                    ->addLoad(Json::parse(
                        R"({"type":"convection","target":"face:zmax","h":2,"T_inf":298.15})"))
                    .isEmpty(),
-              "add menu-equivalent convection load");
+              "add explicit convection submission fixture");
         const auto document = w.document()->toJson();
         check(document.contains("loads") && document.at("loads").is_array(), "case has loads");
         bool convection = false;
