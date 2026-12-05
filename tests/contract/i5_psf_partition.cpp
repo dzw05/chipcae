@@ -101,6 +101,7 @@ void run(const chipcae::Communicator& comm) {
     const auto empty = value(adapter.local_cut(cleared));
     psf_shape(empty, 0);
     cut_owner(empty, np, rank);
+    no_gp(empty);
 }
 } // namespace
 
