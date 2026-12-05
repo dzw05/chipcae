@@ -1,6 +1,7 @@
 #include "chipcae/mesh/background/thickness_levels.hpp"
 
 #include "support.hpp"
+#include "thickness_levels_detail.hpp"
 
 #ifdef CHIPCAE_TEST_JSONCONS
 #include "chipcae/mesh/cut/cut_stats.hpp"
@@ -22,13 +23,6 @@
 #include <string>
 #include <utility>
 #include <vector>
-
-// Implementation-only seam: exercise the reporter with malformed arrays that
-// build_tensor_grid does not normally produce, without adding a public API.
-namespace chipcae::mesh::detail {
-Expected<ThicknessLevelReport>
-thickness_level_report(const StackModel&, const HexMeshArrays&, int, Index);
-}
 
 namespace {
 using namespace chipcae::mesh;
