@@ -1,7 +1,9 @@
 These acceptance tests cover both cards of I7-jobs-local/1.0. They use explicit
 `require` checks in Release builds. `test_paths` always runs; `test_outcome_scan`
-fails when the optional local target is absent. The other manager tests skip
-with code 77 only when that target is absent.
+requires the local target. When `CHIPCAE_JOBMGR_LOCAL=0`, it prints
+`FAIL: LocalJobManager not built` to stderr and returns `EXIT_FAILURE`, so CTest
+reports Failed. The other manager tests skip with code 77 only when that target
+is absent.
 
 The launch card exercises the default POSIX launcher and blocking `wait` with
 real child processes. Existing state tests inject FakeSpawner explicitly. Launch

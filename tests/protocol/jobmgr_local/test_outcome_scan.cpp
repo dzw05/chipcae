@@ -1,5 +1,8 @@
 #include "test_support.hpp"
 
+#include <cstdlib>
+#include <iostream>
+
 #if CHIPCAE_JOBMGR_LOCAL
 #include "manager_support.hpp"
 #include "outcome.hpp"
@@ -11,8 +14,10 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <iomanip>
 #include <optional>
 #include <spawn.h>
+#include <sstream>
 #include <sys/resource.h>
 #include <sys/wait.h>
 
@@ -521,7 +526,7 @@ int main(int argc, char** argv) {
 }
 #else
 int main() {
-    std::cout << "SKIP: LocalJobManager not built\n";
-    return 77;
+    std::cerr << "FAIL: LocalJobManager not built\n";
+    return EXIT_FAILURE;
 }
 #endif
