@@ -109,3 +109,13 @@ Nonfinite axes, numeric attributes (including nested values) and copper fraction
 must produce `INPUT_INVALID`; in-memory NaN/±Inf mutations check this directly.
 `manifest_fvm_solid/prepublication.json` has empty steps, partitions and summary;
 it is accepted before output publication and rejected as completed output.
+
+I5 v0.3.3 shared-face contracts use a synthetic seven-cell mesh. P5 localization
+checks literal side sequences for np=1/2/4, either-side ownership, excluded sides,
+global GIDs, bitwise copies, and empty psf records. It requires MFEM; MPI builds
+register three rank counts, while non-MPI builds run the serial case. P6 always
+checks that HostSpace/DeviceSpace views omit psf and that changing only psf leaves
+all other cut data and statistics unchanged. With HDF5 it also compares grid and
+embedded-boundary exports bytewise; complete dataset comparison is permitted only
+after repeated identical-baseline writes demonstrate byte instability. Without
+HDF5 only export checks are omitted. Both executables report measured runtime.
