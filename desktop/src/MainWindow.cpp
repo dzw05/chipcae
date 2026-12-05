@@ -291,7 +291,7 @@ MainWindow::MainWindow(const QStringList& args,
     edits->addAction(tr("Thermal"), model, [model] { model->setThermalMode(true); });
     edits->addAction(tr("Add convection load (zmax)"), model, [model] {
         model->addLoad(chipcae::desktop::Json::parse(
-            R"({"type":"convection","target":"face:zmax","h":2,"T_inf":298.15})"));
+            R"({"type":"convection","target":"face:zmax","h":10,"T_inf":298.15})"));
     });
     edits->addAction(
         tr("Add fixed face (zmin)"), model, [model] { model->addFixedFace("face:zmin"); });

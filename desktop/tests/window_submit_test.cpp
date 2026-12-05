@@ -1161,11 +1161,12 @@ int main(int argc, char** argv) {
         checkAssembly(w, QString("近似材料"));
         // Convection is a thermal load; use the same mode switch as the Case menu.
         assemblyTree(w)->setThermalMode(true);
+        // Explicit submission fixture: h:2 is a valid input, not the menu default.
         check(!assemblyTree(w)
                    ->addLoad(Json::parse(
                        R"({"type":"convection","target":"face:zmax","h":2,"T_inf":298.15})"))
                    .isEmpty(),
-              "add menu-equivalent convection load");
+              "add explicit convection submission fixture");
         const auto document = w.document()->toJson();
         check(document.contains("loads") && document.at("loads").is_array(), "case has loads");
         bool convection = false;

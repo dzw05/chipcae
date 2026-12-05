@@ -2452,7 +2452,18 @@ int warpageOverlayAcceptance(const QDir& root) {
                 "U_mag_max not_solved with solved warpage_pv",
                 {solved,
                  QJsonObject{
-                     {"step", 0}, {"name", "U_mag_max"}, {"value", 0}, {"method", "not_solved"}}}}};
+                     {"step", 0}, {"name", "U_mag_max"}, {"value", 0}, {"method", "not_solved"}}}},
+            UnavailableCase{"warpage_pv not solved: fvm thermal-only stage with PointData U",
+                            {QJsonObject{{"step", 0},
+                                         {"name", "warpage_pv"},
+                                         {"value", 0},
+                                         {"method", "not solved: fvm thermal-only stage"}}}},
+            UnavailableCase{"U_mag_max not solved: fvm thermal-only stage with solved warpage_pv",
+                            {solved,
+                             QJsonObject{{"step", 0},
+                                         {"name", "U_mag_max"},
+                                         {"value", 0},
+                                         {"method", "not solved: fvm thermal-only stage"}}}}};
         for (const auto& item : cases) {
             context = item.name;
             QTemporaryDir temp;
