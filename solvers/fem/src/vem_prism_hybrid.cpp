@@ -468,7 +468,7 @@ Expected<Prepared> prepare(const HybridPrismInput& input) {
         out.constrained_rhs[d] = out.u_essential[d];
 
     out.assembly_seconds = std::chrono::duration<double>(Clock::now() - started).count();
-    return std::move(out);
+    return out;
 }
 
 struct SolveOutcome {
