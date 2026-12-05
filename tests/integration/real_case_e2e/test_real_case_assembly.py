@@ -4,6 +4,9 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
 
 from test_real_case_thermal import (driver, read_json, run_synthetic, solve_runs,
                                     source_root, write_json)
@@ -74,5 +77,112 @@ def inspect_assembly(record, folder):
                     assert np.all(output["VTKHDF/" + block + "/PointData/U"][...] == 0)
 
 
+class AssemblyMaterialAcceptance(unittest.TestCase):
+    def setUp(self):
+        self.source = Path(__file__).resolve().parents[3]
+        self.library = read_json(self.source / "schema/examples/fcbga_demo.materials.json")
+
+    def assemble(self, library):
+        """Exercise the real fixture and JSON I/O; replace only the external CLIs."""
+        written = {}
+        real_write_json = write_json
+
+        def capture(path, value):
+            real_write_json(path, value)
+            written[path.name] = value
+
+        with tempfile.TemporaryDirectory(prefix="chipcae-assembly-materials-") as tmp:
+            root = Path(tmp)
+            source = root / "source"
+            demo = source / "schema/examples/fcbga_demo.materials.json"
+            demo.parent.mkdir(parents=True)
+            write_json(demo, library)
+            board = source / "tests/integration/ecad/data/board_2layer.xml"
+            board.parent.mkdir(parents=True)
+            shutil.copyfile(self.source / "tests/integration/ecad/data/board_2layer.xml", board)
+            # The importer supplies this layer name; STEP geometry is unused here.
+            write_json(root / "board.stack.json", {"layers": [{"name": "top"}]})
+            with patch.dict(os.environ, {"SP4_FIXTURE_GENERATOR": __file__,
+                                         "CHIPCAE_IMPORT_EXE": "fixture-importer"}), \
+                    patch.object(subprocess, "run"), \
+                    patch(__name__ + ".write_json", side_effect=capture):
+                params = assembly_params(root, source)
+            self.assertIsNotNone(params)
+            self.assertEqual(read_json(root / "materials.json"), written["materials.json"])
+        # Retain the pre-serialization object to check nested copy independence.
+        return written["materials.json"]
+
+    @staticmethod
+    def constant_library(library):
+        """Expected pre-existing temperature truncation, independent of append rules."""
+        expected = copy.deepcopy(library)
+        for material in expected["materials"]:
+            for section in ("elastic", "thermal_expansion"):
+                table = material[section]["table"]
+                table["temperatures"] = [table["temperatures"][0]]
+                table["columns"] = {key: [values[0]] for key, values in table["columns"].items()}
+                table.update(interpolation="constant", extrapolation="clamp")
+        return expected
+
+    def test_demo_adds_only_fr4_eq_and_preserves_existing_copper(self):
+        original_ids = [material["id"] for material in self.library["materials"]]
+        self.assertEqual(original_ids.count("copper"), 1)
+        self.assertNotIn("fr4_eq", original_ids)
+        expected = self.constant_library(self.library)
+        actual = self.assemble(self.library)
+        ids = [material["id"] for material in actual["materials"]]
+        with self.subTest(rule="length"):
+            self.assertEqual(len(actual["materials"]), len(self.library["materials"]) + 1)
+        with self.subTest(rule="order"):
+            self.assertEqual(ids, original_ids + ["fr4_eq"])
+        with self.subTest(rule="copper preservation"):
+            self.assertEqual([material for material in actual["materials"]
+                              if material["id"] == "copper"],
+                             [material for material in expected["materials"]
+                              if material["id"] == "copper"])
+        with self.subTest(rule="fr4_eq copy"):
+            self.assertEqual([material for material in actual["materials"]
+                              if material["id"] == "fr4_eq"],
+                             [dict(copy.deepcopy(expected["materials"][0]), id="fr4_eq")])
+
+    def test_both_existing_candidates_leave_library_unchanged(self):
+        self.library["materials"].insert(
+            1, dict(copy.deepcopy(self.library["materials"][-1]), id="fr4_eq"))
+        self.assertEqual(self.assemble(self.library), self.constant_library(self.library))
+
+    def test_both_missing_candidates_append_in_candidate_order(self):
+        self.library["materials"] = [material for material in self.library["materials"]
+                                     if material["id"] not in ("fr4_eq", "copper")]
+        expected = self.constant_library(self.library)
+        first = expected["materials"][0]
+        expected["materials"] += [dict(copy.deepcopy(first), id="fr4_eq"),
+                                  dict(copy.deepcopy(first), id="copper")]
+        self.assertEqual(self.assemble(self.library), expected)
+
+    def test_candidate_ids_are_case_sensitive(self):
+        next(material for material in self.library["materials"]
+             if material["id"] == "copper")["id"] = "Copper"
+        expected = self.constant_library(self.library)
+        first = expected["materials"][0]
+        expected["materials"] += [dict(copy.deepcopy(first), id="fr4_eq"),
+                                  dict(copy.deepcopy(first), id="copper")]
+        self.assertEqual(self.assemble(self.library), expected)
+
+    def test_new_material_is_a_deep_copy(self):
+        actual = self.assemble(self.library)
+        first = copy.deepcopy(actual["materials"][0])
+        added = next(material for material in actual["materials"] if material["id"] == "fr4_eq")
+        added["elastic"]["table"]["columns"]["E"].append(1)
+        self.assertEqual(actual["materials"][0], first)
+
+    def test_driver_still_rejects_duplicate_material_ids(self):
+        self.library["materials"].append(copy.deepcopy(self.library["materials"][-1]))
+        with self.assertRaisesRegex(driver._UsageError, "^invalid or duplicate material id$"):
+            driver._material_content(self.library)
+
+
 if __name__ == "__main__":
-    raise SystemExit(run_synthetic("assembly", source_root(), assembly_params, inspect_assembly))
+    fixture_tests = unittest.TextTestRunner(verbosity=2).run(
+        unittest.defaultTestLoader.loadTestsFromTestCase(AssemblyMaterialAcceptance))
+    e2e_rc = run_synthetic("assembly", source_root(), assembly_params, inspect_assembly)
+    raise SystemExit(e2e_rc if fixture_tests.wasSuccessful() else 1)
