@@ -550,8 +550,13 @@ void package_floor_plateau(bool distributed) {
                                "rtol=([^ ]+) norm_type=([a-z]+)")),
                 "failure must match the unchanged complete diagnostic format");
         const int reason = std::stoi(fields[1].str());
-        require(reason >= KSP_DIVERGED_INNER_SOLVE_FAILED &&
-                    reason <= KSP_CONVERGED_ATOL_NORMAL_EQUATIONS && reason != 0,
+#if PETSC_VERSION_GE(3, 26, 0)
+        constexpr auto minimum_reason = KSP_DIVERGED_INNER_SOLVE_FAILED;
+#else
+        constexpr auto minimum_reason = KSP_DIVERGED_USER;
+#endif
+        require(reason >= minimum_reason && reason <= KSP_CONVERGED_ATOL_NORMAL_EQUATIONS &&
+                    reason != 0,
                 "failure must report a valid completed KSP reason");
         require(history.reasons.back() == KSPConvergedReasons[reason], "failure final reason");
         require(std::stoi(fields[2].str()) == history.total,
