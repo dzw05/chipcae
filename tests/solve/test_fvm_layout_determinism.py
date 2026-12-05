@@ -181,14 +181,20 @@ def diagnostics(root, data, executable, env, pc):
 
 
 def failure_diagnostics(root, data, executable, env):
+    # The shared linear budget applies to both fields. Prescribe temperature
+    # directly so a one-iteration thermal failure cannot hide elastic logging.
+    data['case']['physics'] = [dict(id='mech', solver='fvm.solid')]
+    data['case']['loads'] = [dict(type='uniform_temperature', T_ref=300, T_target=350)]
     data['case']['solver']['linear']['max_iter'] = 1
     out, process = run(root, 'nonconvergence', data, executable, env,
                        '-info -fvm_elastic_ksp_converged_reason '
                        '-fvm_elastic_ksp_max_it 20000 -fvm_elastic_ksp_rtol 0.5 '
                        '-fvm_elastic_ksp_atol 1e10')
     assert process.returncode != 0, 'one-iteration elastic solve unexpectedly succeeded'
-    assert 'chipcae-solve: fvm.elastic: FVM elastic nonconvergence: Krylov residual=' in process.stderr
-    assert re.search(r'KSP failure reason=-\d+ iterations=1 physical residual=', process.stderr)
+    assert ('chipcae-solve: fvm.elastic: FVM elastic nonconvergence: Krylov residual='
+            in process.stderr), process.stderr
+    assert re.search(r'KSP failure reason=-\d+ iterations=1 physical residual=',
+                     process.stderr), process.stderr
     no_published_step(out)
     assert exit_record(process, 'red', 'jacobi') == 1, 'options changed the one-iteration budget'
 
