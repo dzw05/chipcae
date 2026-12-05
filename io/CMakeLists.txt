@@ -5,6 +5,7 @@ add_library(chipcae_io
     src/result_writer.cpp
     src/event_log.cpp
     src/io_stats_export.cpp
+    src/vtkhdf_results_reader.cpp
 )
 add_library(chipcae::io ALIAS chipcae_io)
 
