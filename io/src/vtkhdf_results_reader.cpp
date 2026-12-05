@@ -32,6 +32,27 @@ void validate_type(hid_t group, const char (&expected)[N]) {
         throw std::runtime_error("unexpected VTKHDF Type");
 }
 
+void validate_version(hid_t group) {
+    try {
+        H5 attribute(H5Aopen(group, "Version", H5P_DEFAULT), H5Aclose);
+        H5 type(H5Aget_type(attribute), H5Tclose);
+        H5 space(H5Aget_space(attribute), H5Sclose);
+        if (H5Tget_class(type) != H5T_INTEGER || H5Sget_simple_extent_ndims(space) != 1)
+            throw std::runtime_error("expected an integer pair");
+        hsize_t count = 0;
+        check(H5Sget_simple_extent_dims(space, &count, nullptr));
+        if (count != 2)
+            throw std::runtime_error("expected two components");
+        std::array<int, 2> version{};
+        check(H5Aread(attribute, H5T_NATIVE_INT, version.data()));
+        if (version != std::array<int, 2>{2, 8})
+            throw std::runtime_error("only ResultsWriter version 2.8 is supported");
+    } catch (const std::runtime_error& error) {
+        throw std::runtime_error(std::string("invalid or unsupported VTKHDF Version: ") +
+                                 error.what());
+    }
+}
+
 std::vector<std::string> dataset_names(hid_t hex) {
     std::vector<std::string> result;
     for (const auto* group_name : {"PointData", "CellData"}) {
@@ -153,8 +174,10 @@ ResultsReader::ResultsReader(std::filesystem::path step_file) : step_file_(std::
         H5 file(H5Fopen(step_file_.string().c_str(), H5F_ACC_RDONLY, H5P_DEFAULT), H5Fclose);
         H5 root(H5Gopen2(file, "/VTKHDF", H5P_DEFAULT), H5Gclose);
         validate_type(root, "PartitionedDataSetCollection");
+        validate_version(root);
         H5 hex(H5Gopen2(root, "hex", H5P_DEFAULT), H5Gclose);
         validate_type(hex, "UnstructuredGrid");
+        validate_version(hex);
     } catch (const std::runtime_error& error) {
         throw std::runtime_error(step_file_.string() + ": " + error.what());
     }

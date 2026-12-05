@@ -600,6 +600,58 @@ void boundaries(Checks& tests, const fs::path& path, const fs::path& root) {
         value[0] = 'x';
         check(H5Awrite(attr, type, value.data()));
     }));
+    // A different VTKHDF version cannot safely inherit the fixed ResultsWriter field mapping.
+    struct BadVersion {
+        const char* name;
+        std::vector<hsize_t> dims;
+        std::array<int, 3> value;
+        bool floating = false;
+    };
+    const std::vector<BadVersion> versions = {{"older-major", {2}, {1, 8}},
+                                              {"newer-major", {2}, {3, 8}},
+                                              {"older-minor", {2}, {2, 7}},
+                                              {"newer-minor", {2}, {2, 9}},
+                                              {"scalar", {}, {2}},
+                                              {"rank-two", {1, 2}, {2, 8}},
+                                              {"short", {1}, {2}},
+                                              {"long", {3}, {2, 8, 0}},
+                                              {"non-integer", {2}, {2, 8}, true},
+                                              {"missing", {}, {}}};
+    for (const auto* group_path : {"/VTKHDF", "/VTKHDF/hex"}) {
+        for (const auto& version : versions) {
+            tests.run(std::string("unsupported Version ") + group_path + " " + version.name, [&] {
+                const auto malformed = variant(
+                    path,
+                    std::string(group_path == std::string("/VTKHDF") ? "root-" : "hex-") +
+                        version.name,
+                    [&](hid_t file) {
+                        H5 group(H5Gopen2(file, group_path, H5P_DEFAULT), H5Gclose);
+                        check(H5Adelete(group, "Version"));
+                        if (std::string(version.name) == "missing")
+                            return;
+                        H5 space(version.dims.empty()
+                                     ? H5Screate(H5S_SCALAR)
+                                     : H5Screate_simple(static_cast<int>(version.dims.size()),
+                                                        version.dims.data(),
+                                                        nullptr),
+                                 H5Sclose);
+                        H5 attr(H5Acreate2(group,
+                                           "Version",
+                                           version.floating ? H5T_NATIVE_DOUBLE : H5T_NATIVE_INT,
+                                           space,
+                                           H5P_DEFAULT,
+                                           H5P_DEFAULT),
+                                H5Aclose);
+                        check(H5Awrite(attr, H5T_NATIVE_INT, version.value.data()));
+                    });
+                const auto baseline = H5Fget_obj_count(H5F_OBJ_ALL, H5F_OBJ_ALL);
+                runtime_error_with([&] { ResultsReader reader(malformed); }, "Version");
+                runtime_error_with([&] { ResultsReader reader(malformed); }, malformed.string());
+                require(H5Fget_obj_count(H5F_OBJ_ALL, H5F_OBJ_ALL) == baseline,
+                        "unsupported Version failure leaks HDF5 handles");
+            });
+        }
+    }
     // Reject malformed shapes before allocating or reading; these variants start from writer
     // output.
     struct BadShape {
