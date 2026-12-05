@@ -2,7 +2,7 @@ find_package(Python3 COMPONENTS Interpreter REQUIRED)
 add_test(NAME contract_output_desktop COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/test_outputs.py desktop ${PROJECT_SOURCE_DIR})
 set_tests_properties(contract_output_desktop PROPERTIES LABELS "contract" TIMEOUT 600)
-if(TARGET chipcae-solve)
+if(TARGET chipcae_solve_backend)
     add_test(NAME contract_output_solver COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/test_outputs.py solver ${PROJECT_SOURCE_DIR} $<TARGET_FILE:chipcae-solve>)
     set_tests_properties(contract_output_solver PROPERTIES LABELS "contract" TIMEOUT 600)
@@ -38,6 +38,6 @@ endif()
 add_test(NAME contract_noskip_stage2_skip77 COMMAND ${Python3_EXECUTABLE}
     ${PROJECT_SOURCE_DIR}/tests/solve/test_noskip_stage2_skip77.py
     ${PROJECT_SOURCE_DIR} ${PROJECT_BINARY_DIR} --config $<CONFIG>
-    --mode contract --solver-target $<TARGET_EXISTS:chipcae-solve>)
+    --mode contract --solver-target $<TARGET_EXISTS:chipcae_solve_backend>)
 set_tests_properties(contract_noskip_stage2_skip77 PROPERTIES
     TIMEOUT 60 LABELS "contract;configuration;unit;owner:M3")

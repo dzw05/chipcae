@@ -237,8 +237,8 @@ class NoSkipAcceptance(unittest.TestCase):
             self.assertEqual(names.count('contract_noskip_stage2_skip77'), 1)
             with self.subTest(registration='desktop'):
                 self.assertEqual(names.count('contract_output_desktop'), 1)
-            with self.subTest(registration='solver target'):
-                self.assertEqual(names.count('contract_output_solver'), OPTIONS.solver_target)
+            with self.subTest(registration='solver backend target'):
+                self.assertEqual(names.count('contract_output_solver'), OPTIONS.solver_backend_target)
             schema = run([sys.executable, '-c', 'import jsonschema, referencing'])
             with self.subTest(registration='schema dependencies'):
                 self.assertEqual(names.count('contract_assembly_schema'),
@@ -275,7 +275,9 @@ if __name__ == '__main__':
     parser.add_argument('build', type=Path)
     parser.add_argument('--config', default='Release')
     parser.add_argument('--mode', choices=('solve', 'contract'), default='solve')
-    parser.add_argument('--solver-target', type=int, choices=(0, 1), default=0)
+    parser.add_argument('--solver-target', dest='solver_backend_target', type=int,
+                        choices=(0, 1), default=0,
+                        help='whether the chipcae_solve_backend target exists')
     parser.add_argument('--thermal-ksp-guard', type=Path)
     parser.add_argument('--ecad', type=int, choices=(0, 1), default=0)
     OPTIONS = parser.parse_args()
