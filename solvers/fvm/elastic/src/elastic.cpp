@@ -6,11 +6,13 @@
 #include <cmath>
 #include <iomanip>
 #include <limits>
+#include <memory>
 #include <numeric>
 #include <petscksp.h>
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 
 namespace chipcae::solvers::fvm {
@@ -1120,6 +1122,49 @@ using KspHandle = Handle<KSP, KSPDestroy>;
 using PcHandle = Handle<PC, PCDestroy>;
 using NullHandle = Handle<MatNullSpace, MatNullSpaceDestroy>;
 using ScatterHandle = Handle<VecScatter, VecScatterDestroy>;
+struct ScopedDefaultOption {
+    const char* name;
+    PetscBool present = PETSC_FALSE;
+    ScopedDefaultOption(const char* option, const char* value) : name(option) {
+        petsc(PetscOptionsHasName(nullptr, nullptr, name, &present));
+        if (!present)
+            petsc(PetscOptionsSetValue(nullptr, name, value));
+    }
+    ScopedDefaultOption(const ScopedDefaultOption&) = delete;
+    ScopedDefaultOption& operator=(const ScopedDefaultOption&) = delete;
+    ~ScopedDefaultOption() {
+        if (!present)
+            PetscOptionsClearValue(nullptr, name);
+    }
+};
+void validate_elastic_options() {
+    char* all = nullptr;
+    petsc(PetscOptionsGetAll(nullptr, &all));
+    const auto free_options = [](char* value) { PetscFree(value); };
+    const std::unique_ptr<char, decltype(free_options)> owned(all, free_options);
+    std::istringstream options(all);
+    std::string name;
+    while (options >> name) {
+        if (!name.starts_with("-fvm_elastic_"))
+            continue;
+        // GetAll also serializes values; only inspect actual database keys.
+        PetscBool present = PETSC_FALSE;
+        petsc(PetscOptionsHasName(nullptr, nullptr, name.c_str(), &present));
+        if (!present)
+            continue;
+        const std::string_view option = std::string_view(name).substr(13);
+        // Structural settings are checked after parsing. Refinement owns the
+        // tolerances and budget. All other numerical options (restart, guesses,
+        // orthogonalization, convergence callbacks, etc.) must remain unchanged.
+        if (option == "pc_type" || option == "ksp_type" || option == "ksp_pc_side" ||
+            option == "ksp_norm_type" || option == "ksp_rtol" || option == "ksp_atol" ||
+            option == "ksp_max_it" || option == "ksp_converged_reason" ||
+            option.starts_with("ksp_monitor") || option.starts_with("ksp_view") ||
+            option.starts_with("inner_pc_"))
+            continue;
+        throw std::runtime_error("unsupported FVM elastic diagnostic option: " + name);
+    }
+}
 std::vector<std::vector<V>> rigid_basis(const ElasticMesh& m, bool& full_body) {
     const auto n = m.volume.size();
     std::vector<Index> component(n);
@@ -1689,6 +1734,7 @@ ElasticResult solve_system(const ElasticMesh& m,
     PetscReal bnorm = 0;
     petsc(VecNorm(physical, NORM_2, &bnorm));
     petsc(KSPCreate(comm, &ksp.value));
+    petsc(KSPSetOptionsPrefix(ksp, "fvm_elastic_"));
     petsc(KSPSetOperators(ksp, a, a));
     petsc(KSPSetType(ksp, p.preconditioner == "gamg" ? KSPFGMRES : KSPCG));
     petsc(KSPSetInitialGuessNonzero(ksp, PETSC_TRUE));
@@ -1718,22 +1764,43 @@ ElasticResult solve_system(const ElasticMesh& m,
     petsc(PCCreate(comm, &base.value));
     petsc(PCSetOperators(base, a, a));
     petsc(PCSetType(base, p.preconditioner == "gamg" ? PCGAMG : PCJACOBI));
+    petsc(PCSetOptionsPrefix(base, "fvm_elastic_inner_"));
+    petsc(PCSetFromOptions(base));
     // GAMG reads the normalized Mat near-nullspace made from centroid
     // coordinates above. Raw PCSetCoordinates would override that basis.
     correction.base = base;
-    correction.amg = p.preconditioner == "gamg";
+    PetscBool base_gamg = PETSC_FALSE;
+    petsc(PetscObjectTypeCompare(reinterpret_cast<PetscObject>(base.value), PCGAMG, &base_gamg));
+    correction.amg = base_gamg;
     PC pc = nullptr;
     petsc(KSPGetPC(ksp, &pc));
     petsc(PCSetType(pc, PCSHELL));
     petsc(PCShellSetContext(pc, &correction));
     petsc(PCShellSetApply(pc, CoarseCorrection::apply));
     petsc(PCShellSetName(pc, p.preconditioner == "gamg" ? "Ritz + GAMG" : "Ritz + Jacobi"));
+    validate_elastic_options();
+    petsc(KSPSetFromOptions(ksp));
+    PCType pc_type = nullptr;
+    KSPType ksp_type = nullptr;
+    PCSide side;
+    KSPNormType norm_type;
+    petsc(KSPGetPC(ksp, &pc));
+    petsc(PCGetType(pc, &pc_type));
+    petsc(KSPGetType(ksp, &ksp_type));
+    petsc(KSPGetPCSide(ksp, &side));
+    petsc(KSPGetNormType(ksp, &norm_type));
+    if (std::string_view(pc_type) != PCSHELL ||
+        std::string_view(ksp_type) != (p.preconditioner == "gamg" ? KSPFGMRES : KSPCG) ||
+        side != (p.preconditioner == "gamg" ? PC_RIGHT : PC_LEFT) ||
+        norm_type != KSP_NORM_UNPRECONDITIONED)
+        throw std::runtime_error("FVM elastic options cannot change outer PC, KSP, side or norm");
     KSPConvergedReason reason{};
-    PetscInt its = 0;
+    PetscInt its = 0, refinements = 0;
     VecHandle residual;
     petsc(VecDuplicate(b, &residual.value));
     PetscReal norm = 0;
     bool converged = false;
+    double attainable = 0;
     // Reliable restarts prevent an estimated Krylov residual from being
     // mistaken for convergence after cancellation in a two-level PC.
     for (int refinement = 0; refinement < 6 && its < p.max_iter; ++refinement) {
@@ -1752,8 +1819,9 @@ ElasticResult solve_system(const ElasticMesh& m,
         petsc(VecAXPY(residual, -1, physical));
         petsc(VecNorm(residual, NORM_2, &norm));
         petsc(VecNorm(x, NORM_2, &xnorm));
-        const double attainable = std::max(
+        attainable = std::max(
             {1e-30, p.rtol * bnorm, 8 * std::numeric_limits<double>::epsilon() * anorm * xnorm});
+        ++refinements;
         if (reason > 0 && std::isfinite(norm) && std::isfinite(xnorm) && norm <= attainable) {
             converged = true;
             break;
@@ -1761,13 +1829,23 @@ ElasticResult solve_system(const ElasticMesh& m,
         if (reason <= 0 || count_this == 0)
             break;
     }
+    petsc(PetscInfo(
+        ksp.value,
+        "FVM_ELASTIC_EXIT rtol=%.17g residual=%.17g attainable=%.17g refinements=%" PetscInt_FMT
+        " iterations=%" PetscInt_FMT " pc=%s verdict=%s\n",
+        p.rtol,
+        static_cast<double>(norm),
+        attainable,
+        refinements,
+        its,
+        p.preconditioner.c_str(),
+        converged ? "pass" : "red"));
     if (!converged) {
         PetscReal krylov = 0;
         petsc(KSPGetResidualNorm(ksp, &krylov));
         std::ostringstream why;
-        why << "FVM elastic nonconvergence: Krylov residual=" << krylov
-            << " KSP failure reason=" << static_cast<int>(reason) << " iterations=" << its
-            << " physical residual=" << norm;
+        why << "Krylov residual=" << krylov << " KSP failure reason=" << static_cast<int>(reason)
+            << " iterations=" << its << " physical residual=" << norm;
         throw std::runtime_error(why.str());
     }
     VecHandle gathered;
@@ -1794,6 +1872,13 @@ ElasticResult solve_system(const ElasticMesh& m,
 Expected<ElasticResult>
 solve_elastic(const ElasticMesh& m, const ElasticProblem& p, MPI_Comm comm) {
     try {
+        // PETSc 3.26 dvec2.c selects GEMV by equal array-address strides, changing
+        // summation order with heap layout. Grouping our rigid modes alone did
+        // not stabilize GAMG. Disable these GEMV paths as a conditional fallback
+        // for deterministic reductions during this solve. Restore absent options
+        // on every exit so later solves keep their defaults; leave user values intact.
+        const ScopedDefaultOption mdot("-vec_mdot_use_gemv", "0");
+        const ScopedDefaultOption maxpy("-vec_maxpy_use_gemv", "0");
         detail::ElasticGeometry measured;
         const auto bc = detail::validate(m, p, comm, &measured);
         const auto g = detail::reconstruction(m, p, bc);
