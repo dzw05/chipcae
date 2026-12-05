@@ -138,8 +138,13 @@ class WorkflowAcceptance(unittest.TestCase):
         self.assertEqual(len(patches), 1, "Main reference needs the ruled warning fix")
         prefix = "// independent main reference\n    out.assembly_seconds = elapsed;\n"
         suffix = "}\n// retain all other main code\n"
-        for statement, success in (("return std::move(out);", True),
-                                   ("return out;", True), ("return other;", False)):
+        cases = (
+            ("return std::move(out);", "return out;"),
+            ("return out;", "return out;"),
+            ("return std::move(out);\n    return out;", "return out;\n    return out;"),
+            ("return other;", None),
+        )
+        for statement, expected_statement in cases:
             with self.subTest(statement=statement):
                 with tempfile.TemporaryDirectory(prefix="ci-reference-warning-") as directory:
                     source = Path(directory) / (
@@ -151,8 +156,9 @@ class WorkflowAcceptance(unittest.TestCase):
                         ["python3", "-c", patches[0]], cwd=directory,
                         capture_output=True, text=True, timeout=10,
                     )
-                    self.assertEqual(proc.returncode == 0, success, proc.stderr)
-                    expected = prefix + "    return out;\n" + suffix if success else original
+                    self.assertEqual(proc.returncode == 0, expected_statement is not None, proc.stderr)
+                    expected = (prefix + "    " + expected_statement + "\n" + suffix
+                                if expected_statement is not None else original)
                     self.assertEqual(source.read_text(), expected)
 
     def test_gate_has_identical_trigger_policy_and_hosted_cpu_budget(self):

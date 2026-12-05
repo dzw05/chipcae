@@ -65,12 +65,20 @@ MFEM 4.10, METIS, HYPRE, HDF5 and jsoncons. CI uses the separate worktree prefix
 `build-pr-petsc/prefix`; the CPU builder requires a worktree-local prefix.
 Installed PETSc uses `PETSC_DIR=<prefix>` and an empty `PETSC_ARCH` in both the
 environment and CMake arguments. Only MFEM's `FindPETSc.cmake`,
-`FindPackageMultipass.cmake` and `ResolveCompilerPaths.cmake` are exposed through
+`FindPackageMultipass.cmake`, `ResolveCompilerPaths.cmake` and
+`CorrectWindowsPaths.cmake` are exposed through
 `<prefix>/share/pr-petsc/cmake`, so its FindHDF5 cannot shadow CMake's module.
 Every cold or restored prefix runs the existing manifest/capability checks and
 a fresh Release configure/link smoke check that discovers HDF5 and PETSc before
 MFEM, matching the root project. Missing headers, libraries, finders or MFEM
 PETSc support fail verification.
+
+The shared CPU lock's `SYSTEM_MPI_VERSION=5.0.10-1` records the PR gate's
+`ubuntu-latest` image, observed as Ubuntu 26.04. The `mesh-full` nightly runner
+remains pinned to `ubuntu-24.04`, as listed above, and reads the same lock.
+Its exact MPI package-version check will fail if that image's package differs
+from the shared pin. Aligning the nightly runner and lock requires a separate
+authorized change; this PR retains both version checks.
 
 The prefix cache key includes ImageOS, the GCC version/target, the wrapper,
 CPU builder, verifier, manifest writer, smoke sources and CPU lock hashes.
