@@ -818,8 +818,8 @@ int main(int argc, char** argv) {
     MPI_Comm_size(PETSC_COMM_WORLD, &ranks);
     if (mpi_only && ranks != 2) {
         if (rank() == 0)
-            std::cout << "SKIP: MPI acceptance requires exactly two ranks\n";
-        return 77;
+            std::cerr << "NOSKIP77 MPI acceptance requires exactly two ranks\n";
+        return 1;
     }
     auto run = [&](const std::string& name, auto&& body) {
         suite.run(name, [&] {
@@ -857,5 +857,10 @@ int main(int argc, char** argv) {
         run("all Dirichlet bypasses KSP and exports", all_dirichlet);
     }
     const int status = suite.finish();
-    return unsupported > 0 && unsupported == suite.failed ? 77 : status;
+    if (unsupported > 0 && unsupported == suite.failed) {
+        std::cerr << "FAIL: UnsupportedFormat: PETSc binary oracle format is unsupported; "
+                     "see individual failure reasons above\n";
+        return 1;
+    }
+    return status;
 }

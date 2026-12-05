@@ -1,9 +1,8 @@
 #include "stack_writer.hpp"
 
-#include "../../schema/src/sha256.hpp"
+#include "file_sha256.hpp"
 
 #include <fstream>
-#include <iterator>
 #include <set>
 #if defined(CHIPCAE_ENABLE_JSONCONS)
 #include <jsoncons/json.hpp>
@@ -66,14 +65,17 @@ mesh::Expected<bool> write_stack(const mesh::StackModel& model, const std::files
                     c["polygons"]["layer"] = p.layer;
                     if (seen.insert(p.file).second) {
                         const auto resolved = path.parent_path() / std::filesystem::path(p.file);
-                        std::ifstream in(resolved, std::ios::binary);
-                        if (!in)
+                        detail::FileDigestError error{};
+                        const auto digest = detail::file_sha256(resolved, &error);
+                        if (!digest)
                             return mesh::Error{"$/external_refs",
-                                               "INPUT_INVALID: missing sidecar " + p.file};
-                        std::string bytes{std::istreambuf_iterator<char>(in), {}};
+                                               (error == detail::FileDigestError::open_failed
+                                                    ? "INPUT_INVALID: missing sidecar "
+                                                    : "INPUT_INVALID: cannot read sidecar ") +
+                                                   p.file};
                         J ref;
                         ref["path"] = p.file;
-                        ref["sha256"] = mesh::sha256(bytes);
+                        ref["sha256"] = digest->sha256;
                         refs.push_back(ref);
                     }
                 }

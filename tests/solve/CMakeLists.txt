@@ -357,7 +357,7 @@ if(TARGET chipcae_solve_inputs AND _solve_backend)
         ${CMAKE_CURRENT_SOURCE_DIR}/test_fvm_elastic_convergence.py
         $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE})
     set_tests_properties(solve_fvm_elastic_convergence PROPERTIES
-        TIMEOUT 600 SKIP_RETURN_CODE 77 LABELS "solve;fvm;numerical"
+        TIMEOUT 600 LABELS "solve;fvm;numerical"
         ENVIRONMENT "OMP_NUM_THREADS=2;OPENBLAS_NUM_THREADS=1")
 endif()
 
@@ -366,7 +366,7 @@ if(_solve_backend AND TARGET chipcae-solve AND MFEM_USE_PETSC)
         ${CMAKE_CURRENT_SOURCE_DIR}/test_fvm_cut_vertex_recon.py $<TARGET_FILE:chipcae-solve>
         ${PROJECT_SOURCE_DIR} --with-fem)
     set_tests_properties(solve_fvm_cut_vertex_recon PROPERTIES
-        TIMEOUT 1200 LABELS "solve;numerical;cut" SKIP_RETURN_CODE 77)
+        TIMEOUT 1200 LABELS "solve;numerical;cut")
 endif()
 
 if(_solve_backend)
@@ -459,14 +459,14 @@ if(_solve_backend AND MFEM_USE_PETSC)
     chipcae_set_warnings(chipcae_test_fvm_thermal_ksp_guard)
     add_test(NAME solve_fvm_thermal_ksp_guard COMMAND chipcae_test_fvm_thermal_ksp_guard)
     set_tests_properties(solve_fvm_thermal_ksp_guard PROPERTIES
-        LABELS "solve;numerical;fvm" TIMEOUT 900 SKIP_RETURN_CODE 77
+        LABELS "solve;numerical;fvm" TIMEOUT 900
         ENVIRONMENT "OMP_NUM_THREADS=2;OPENBLAS_NUM_THREADS=1")
     if(CHIPCAE_ENABLE_MPI)
         add_test(NAME solve_fvm_thermal_ksp_guard_np2
             COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS}
                 $<TARGET_FILE:chipcae_test_fvm_thermal_ksp_guard> --mpi-only ${MPIEXEC_POSTFLAGS})
         set_tests_properties(solve_fvm_thermal_ksp_guard_np2 PROPERTIES
-            LABELS "solve;numerical;fvm" TIMEOUT 900 SKIP_RETURN_CODE 77 PROCESSORS 2
+            LABELS "solve;numerical;fvm" TIMEOUT 900 PROCESSORS 2
             ENVIRONMENT "OMP_NUM_THREADS=2;OPENBLAS_NUM_THREADS=1;OMPI_ALLOW_RUN_AS_ROOT=1;OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1")
     endif()
 endif()
@@ -520,7 +520,7 @@ if(_solve_backend)
         ${CMAKE_CURRENT_SOURCE_DIR}/test_region_piece_union.py
         $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE} ${PROJECT_SOURCE_DIR})
     set_tests_properties(solve_region_piece_union PROPERTIES
-        TIMEOUT 900 LABELS "cut;numerical;parts" SKIP_RETURN_CODE 77)
+        TIMEOUT 900 LABELS "cut;numerical;parts")
     set_tests_properties(solve_region_piece_union PROPERTIES RESOURCE_LOCK chipcae_highmem)
     set_property(TEST solve_region_piece_union APPEND PROPERTY LABELS highmem)
 
@@ -558,7 +558,7 @@ if(_solve_backend)
         --fvm-baselines-only
         --baseline-output ${CMAKE_CURRENT_BINARY_DIR}/region-union-fvm-baselines/baselines.json)
     set_tests_properties(solve_region_piece_union_fvm_baselines PROPERTIES
-        TIMEOUT 900 LABELS "cut;numerical;parts" SKIP_RETURN_CODE 77)
+        TIMEOUT 900 LABELS "cut;numerical;parts")
     set_tests_properties(solve_region_piece_union_fvm_baselines PROPERTIES RESOURCE_LOCK chipcae_highmem)
     set_property(TEST solve_region_piece_union_fvm_baselines APPEND PROPERTY LABELS highmem)
 endif()
@@ -594,3 +594,17 @@ if(_solve_backend)
             "CHIPCAE_REGION_UNION_COMPARISON_BASE=${CHIPCAE_REGION_UNION_COMPARISON_BASE}")
     endforeach()
 endif()
+
+# Stage 2 acceptance is independent of the optional numerical backend.
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+set(_noskip_thermal_ksp_args)
+if(TARGET chipcae_test_fvm_thermal_ksp_guard)
+    list(APPEND _noskip_thermal_ksp_args
+        --thermal-ksp-guard $<TARGET_FILE:chipcae_test_fvm_thermal_ksp_guard>)
+endif()
+add_test(NAME solve_noskip_stage2_skip77 COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_noskip_stage2_skip77.py
+    ${PROJECT_SOURCE_DIR} ${PROJECT_BINARY_DIR} --config $<CONFIG>
+    --mode solve --ecad $<BOOL:${CHIPCAE_ENABLE_ECAD}> ${_noskip_thermal_ksp_args})
+set_tests_properties(solve_noskip_stage2_skip77 PROPERTIES
+    TIMEOUT 60 LABELS "solve;configuration;unit;owner:M3")

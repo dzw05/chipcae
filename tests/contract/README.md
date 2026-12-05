@@ -25,7 +25,12 @@ same files, enumerates feasible hierarchy levels, and builds a grid. The grid
 API does not take a material library, so the harness checks all base and metal
 material references against that library before invoking the consumer.
 
-Output tests return 77 if h5py/numpy or the required solver backend is absent.
+Output tests fail with exit code 1 and a `NOSKIP77 missing <module>` stderr
+message when h5py/numpy is absent.
+The solver output test is registered only when the `chipcae-solve` target exists;
+direct calls with a disabled solver fail with `NOSKIP77 missing chipcae-solve`.
+The assembly schema test is registered only when jsonschema/referencing import
+successfully; missing schema packages produce a configuration status message.
 The ECAD test is registered when ECAD and JSON schema support are enabled.
 
 The `fixtures/fvm-io-1.0/check.py` acceptance checker runs without arguments

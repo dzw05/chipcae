@@ -645,6 +645,11 @@ Expected<ThermalResult> detail::solve_thermal_on_comm(const FvGrid& g,
         }
         for (std::size_t f = 0; f < nf; ++f) {
             result.face_flux[f] = static_cast<double>(flux[f][0]);
+            // The Robin formula equals the row flux at convergence and avoids amplification
+            // of face-temperature error by local conductance.
+            if (bc[f].kind == 1 && bc[f].h > 0 && g.faces[f].hi < 0)
+                result.face_flux[f] =
+                    static_cast<double>(bc[f].h * g.faces[f].area * (lambda[f] - bc[f].value));
             if (g.faces[f].hi < 0)
                 ledger(-flux[f][0]);
             else {

@@ -1,8 +1,10 @@
 """Local simulator: CAELOG1 supported payloads plus explicit mock RunEvent JSONL."""
 import argparse
+from datetime import datetime, timedelta
 import json
 import math
 from pathlib import Path
+import re
 import struct
 import time
 import warnings
@@ -62,6 +64,32 @@ def read_log(path, event_log_format=1, from_seq=0):
     return events,offset
 
 
+def _validate_control_timestamp(value):
+    """Validate RFC 3339 syntax and the protobuf timestamp's UTC year range."""
+    if not isinstance(value, str):
+        raise ValueError('issued_at must be a timestamp string')
+    match = re.fullmatch(
+        r'([0-9]{4})-([0-9]{2})-([0-9]{2})[Tt]'
+        r'([0-9]{2}):([0-9]{2}):([0-9]{2})'
+        r'(?:\.[0-9]{1,9})?([Zz]|[+-][0-9]{2}:[0-9]{2})', value)
+    if match is None:
+        raise ValueError('invalid issued_at timestamp')
+    local = datetime(*(int(match.group(i)) for i in range(1, 7)))
+    zone = match.group(7)
+    offset_minutes = 0
+    if zone not in ('Z', 'z'):
+        hours, minutes = int(zone[1:3]), int(zone[4:6])
+        if hours > 23 or minutes > 59:
+            raise ValueError('invalid issued_at timezone offset')
+        offset_minutes = (hours * 60 + minutes) * (1 if zone[0] == '+' else -1)
+    # Offsets change whole minutes, so fractional digits cannot affect year bounds.
+    # Validate their precision above without rounding nanoseconds to microseconds.
+    try:
+        local - timedelta(minutes=offset_minutes)
+    except OverflowError as exc:
+        raise ValueError('issued_at UTC value is outside years 1-9999') from exc
+
+
 class ControlReader:
     def __init__(self,path):
         self.path = Path(path); self.offset = 0; self.seq = 0
@@ -89,8 +117,7 @@ class ControlReader:
                     normalized[name] = value
                 c = normalized
                 if 'issued_at' in c:
-                    from google.protobuf.timestamp_pb2 import Timestamp
-                    Timestamp().FromJsonString(c['issued_at'])
+                    _validate_control_timestamp(c['issued_at'])
                 if 'output_interval_time' in c and 'output_interval_steps' in c:
                     raise ValueError('multiple oneof arguments')
                 if 'output_interval_time' in c:

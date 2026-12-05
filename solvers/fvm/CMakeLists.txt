@@ -27,6 +27,19 @@ if(CHIPCAE_ENABLE_MFEM AND MFEM_USE_PETSC)
             target_link_libraries(${_target} PRIVATE chipcae::fvm)
             chipcae_set_warnings(${_target})
         endforeach()
+        add_executable(chipcae_test_fvm_grid_partial_shared_face
+            tests/test_fvm_grid_partial_shared_face.cpp)
+        target_include_directories(chipcae_test_fvm_grid_partial_shared_face
+            PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+        target_link_libraries(chipcae_test_fvm_grid_partial_shared_face PRIVATE chipcae::fvm)
+        target_compile_definitions(chipcae_test_fvm_grid_partial_shared_face PRIVATE
+            CHIPCAE_PSF_FIXTURE_ROOT="${PROJECT_SOURCE_DIR}/tests/contract/fixtures/cutgeom-nc-1.0")
+        chipcae_set_warnings(chipcae_test_fvm_grid_partial_shared_face)
+        add_test(NAME solve_fvm_grid_partial_shared_face
+            COMMAND chipcae_test_fvm_grid_partial_shared_face)
+        set_tests_properties(solve_fvm_grid_partial_shared_face PROPERTIES
+            LABELS "solve;numerical;fvm" TIMEOUT 600
+            ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1")
         # Manual pressure scan: buildable, but deliberately outside CTest/CI.
         add_executable(chipcae_fvm_thermal_stress tests/test_fvm_thermal_stress.cpp)
         target_include_directories(chipcae_fvm_thermal_stress

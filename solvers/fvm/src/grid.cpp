@@ -13,6 +13,7 @@
 namespace chipcae::solvers::fvm {
 namespace {
 using V = std::array<double, 3>;
+using LocalPoint = std::array<long double, 3>;
 using I = std::array<std::size_t, 3>;
 mesh::Error bad(const std::string& s) {
     return {"fvm/grid", "INTERNAL: " + s};
@@ -119,6 +120,26 @@ void csr(FvGrid& g) {
         g.cv_face_off.push_back(static_cast<std::int64_t>(g.cv_faces.size()));
     }
 }
+// Both positions stay relative to their original parent until this final
+// subtraction. Pairing uses the retained face piece's parent; merging changes
+// only the CV origin and centre, never the face geometry.
+void face_offsets(FvGrid& g,
+                  const std::vector<Box>& bs,
+                  const std::vector<LocalPoint>& centers,
+                  const std::vector<LocalPoint>& faces) {
+    g.r_f.resize(g.cv_faces.size());
+    for (std::size_t c = 0; c < g.cv_volume.size(); ++c) {
+        const auto& origin = bs[static_cast<std::size_t>(g.cv_elem[c])].lo;
+        for (auto j = g.cv_face_off[c]; j < g.cv_face_off[c + 1]; ++j) {
+            const auto id = g.cv_faces[j];
+            const auto& parent = bs[static_cast<std::size_t>(g.faces[id].parent_elem)].lo;
+            for (int d = 0; d < 3; ++d)
+                g.r_f[j][d] = static_cast<double>(
+                    faces[id][d] + (static_cast<long double>(parent[d]) - origin[d]) -
+                    centers[c][d]);
+        }
+    }
+}
 struct Plane {
     V n{}, point{};
 };
@@ -147,7 +168,10 @@ Expected<bool> validate_cut(const mesh::HexMeshArrays& m, const mesh::cut::CutLa
     if (!offsets(c.sub_off, n, c.sub_attribute.size()) ||
         c.sub_attribute.size() != c.sub_volfrac.size() || !offsets(c.vq_off, n, c.vq_w.size()) ||
         !offsets(c.sq_off, n, c.sq_w.size()) || c.sq_side.size() != c.sq_w.size() ||
-        c.cut_elem_gid.size() != n || c.exterior_area_vector.size() != n)
+        c.cut_elem_gid.size() != n || c.exterior_area_vector.size() != n ||
+        c.psf_elem_gid[0].size() != c.psf_area.size() ||
+        c.psf_elem_gid[1].size() != c.psf_area.size() || c.psf_side.size() != c.psf_area.size() ||
+        c.psf_centroid.size() != c.psf_area.size())
         return bad("inconsistent cut arrays/offsets");
     for (int d = 0; d < 3; ++d)
         if (c.vq_xi[d].size() != c.vq_w.size() || c.sq_xi[d].size() != c.sq_w.size())
@@ -217,7 +241,9 @@ Expected<std::vector<FvFace>> cut_faces(const mesh::cut::CutLayerArrays& cut,
                                         const Box& b,
                                         std::size_t element,
                                         double& volume,
-                                        V& center) {
+                                        V& center,
+                                        LocalPoint& local_center,
+                                        std::vector<LocalPoint>& local_faces) {
     const auto jac = static_cast<long double>(b.h[0]) * b.h[1] * b.h[2];
     long double vol = 0, first[3]{};
     for (auto q = cut.vq_off[record]; q < cut.vq_off[record + 1]; ++q) {
@@ -231,8 +257,10 @@ Expected<std::vector<FvFace>> cut_faces(const mesh::cut::CutLayerArrays& cut,
     if (!(vol > 0) || !std::isfinite(vol) || std::abs(vol - expected) > 1e-12L * expected)
         return bad(prefix + "volume mismatch");
     volume = static_cast<double>(vol);
-    for (int d = 0; d < 3; ++d)
+    for (int d = 0; d < 3; ++d) {
+        local_center[d] = first[d] / vol;
         center[d] = b.lo[d] + static_cast<double>(first[d] / vol);
+    }
     const auto tolerance = 1e-12L * std::min({b.h[0], b.h[1], b.h[2]});
     std::vector<Plane> planes;
     for (std::size_t i = 0; i < cut.eb_parent_elem.size(); ++i)
@@ -257,6 +285,7 @@ Expected<std::vector<FvFace>> cut_faces(const mesh::cut::CutLayerArrays& cut,
         }
     std::vector<long double> area(6 + planes.size());
     std::vector<std::array<long double, 3>> moment(area.size());
+    std::vector<LocalPoint> local_moment(area.size());
     for (auto q = cut.sq_off[record]; q < cut.sq_off[record + 1]; ++q) {
         if (cut.sq_w[q] == 0)
             continue;
@@ -285,8 +314,11 @@ Expected<std::vector<FvFace>> cut_faces(const mesh::cut::CutLayerArrays& cut,
                 return bad(prefix + "embedded point has no triangle plane");
         }
         area[group] += cut.sq_w[q];
-        for (int d = 0; d < 3; ++d)
+        for (int d = 0; d < 3; ++d) {
             moment[group][d] += static_cast<long double>(cut.sq_w[q]) * offset[d];
+            local_moment[group][d] +=
+                static_cast<long double>(cut.sq_w[q]) * b.h[d] * cut.sq_xi[d][q];
+        }
     }
     std::vector<FvFace> out;
     V exterior{};
@@ -298,6 +330,10 @@ Expected<std::vector<FvFace>> cut_faces(const mesh::cut::CutLayerArrays& cut,
             f.side = i < 6 ? static_cast<int>(i) : 6;
             for (int d = 0; d < 3; ++d)
                 f.centroid[d] = b.lo[d] + static_cast<double>(moment[i][d] / area[i]);
+            LocalPoint position{};
+            for (int d = 0; d < 3; ++d)
+                position[d] = local_moment[i][d] / area[i];
+            local_faces.push_back(position);
             if (i < 6) {
                 f.area_vector[i / 2] = (i % 2 ? 1 : -1) * f.area;
                 exterior[i / 2] += f.area_vector[i / 2];
@@ -336,11 +372,62 @@ Expected<FvGrid> build_grid(const mesh::HexMeshArrays& m, const mesh::cut::CutLa
         for (std::size_t i = 0; i < cut->cut_elem.size(); ++i)
             cut_record[cut->cut_elem[i]] = static_cast<std::int64_t>(i);
     }
+    struct PartialFace {
+        std::array<std::size_t, 2> elem{};
+        std::array<bool, 2> seen{};
+        bool paired = false;
+    };
+    std::vector<PartialFace> partial(cut ? cut->psf_area.size() : 0);
+    std::map<std::pair<std::int64_t, int>, std::size_t> partial_side;
+    auto psf_prefix = [&](std::size_t r) {
+        return "psf mismatch gid=" + std::to_string(cut->psf_elem_gid[0][r]) +
+               " side=" + std::to_string(cut->psf_side[r]) + " ";
+    };
+    if (!partial.empty()) {
+        std::map<std::int64_t, std::size_t> element;
+        for (std::size_t e = 0; e < bs.size(); ++e)
+            element.emplace(m.elem_gid[e], e);
+        for (std::size_t r = 0; r < partial.size(); ++r) {
+            const auto side = cut->psf_side[r];
+            const auto a = element.find(cut->psf_elem_gid[0][r]),
+                       b = element.find(cut->psf_elem_gid[1][r]);
+            if (side < 0 || side > 5 || a == element.end() || b == element.end() || a == b)
+                return bad(psf_prefix(r) + "invalid side or gids");
+            const auto ce = a->second, ue = b->second;
+            if (cut_record[ce] < 0 || cut_record[ue] >= 0 || is_void[ue])
+                return bad(psf_prefix(r) + "expected cut and nonvoid uncut parents");
+            auto neighbor = bs[ce].ijk;
+            const int axis = side / 2;
+            if (side % 2)
+                ++neighbor[axis];
+            else {
+                if (neighbor[axis] == 0)
+                    return bad(psf_prefix(r) + "nonadjacent parents");
+                --neighbor[axis];
+            }
+            if (neighbor != bs[ue].ijk)
+                return bad(psf_prefix(r) + "nonadjacent parents");
+            if (!(cut->psf_area[r] > 0) || !std::isfinite(cut->psf_area[r]))
+                return bad(psf_prefix(r) + "invalid area");
+            for (auto x : cut->psf_centroid[r])
+                if (!std::isfinite(x))
+                    return bad(psf_prefix(r) + "nonfinite centroid");
+            const auto& h = bs[ue].h;
+            const double full = h[(axis + 1) % 3] * h[(axis + 2) % 3];
+            if (full - cut->psf_area[r] <= 1e-12 * full)
+                return bad(psf_prefix(r) + "nonpositive or too small remainder");
+            if (!partial_side.emplace(std::pair{a->first, side}, r).second ||
+                !partial_side.emplace(std::pair{b->first, side ^ 1}, r).second)
+                return bad(psf_prefix(r) + "duplicate parent side");
+            partial[r].elem = {ce, ue};
+        }
+    }
     std::vector<std::size_t> order(bs.size());
     std::iota(order.begin(), order.end(), 0);
     std::sort(
         order.begin(), order.end(), [&](auto a, auto b) { return m.elem_gid[a] < m.elem_gid[b]; });
     std::map<std::array<std::size_t, 4>, std::size_t> pending;
+    std::vector<LocalPoint> local_centers, local_faces;
     for (auto e : order) {
         if (is_void[e])
             continue;
@@ -362,12 +449,23 @@ Expected<FvGrid> build_grid(const mesh::HexMeshArrays& m, const mesh::cut::CutLa
         g.constituent_off.push_back(c + 1);
         double volume = b.h[0] * b.h[1] * b.h[2];
         V center{};
-        for (int d = 0; d < 3; ++d)
+        LocalPoint local_center{};
+        for (int d = 0; d < 3; ++d) {
+            local_center[d] = static_cast<long double>(b.h[d]) / 2;
             center[d] = b.lo[d] + b.h[d] / 2;
+        }
         const double fraction = record >= 0 ? cut->sub_volfrac[cut->sub_off[record]] : 1;
         std::vector<FvFace> faces;
+        std::vector<LocalPoint> positions;
         if (record >= 0) {
-            auto created = cut_faces(*cut, static_cast<std::size_t>(record), b, e, volume, center);
+            auto created = cut_faces(*cut,
+                                     static_cast<std::size_t>(record),
+                                     b,
+                                     e,
+                                     volume,
+                                     center,
+                                     local_center,
+                                     positions);
             if (!created)
                 return created.error();
             faces = std::move(created.value());
@@ -383,10 +481,14 @@ Expected<FvGrid> build_grid(const mesh::HexMeshArrays& m, const mesh::cut::CutLa
                 f.centroid[d] = m.axes[d][b.ijk[d] + s % 2];
                 f.area_vector[d] = (s % 2 ? 1 : -1) * f.area;
                 faces.push_back(f);
+                auto position = local_center;
+                position[d] = s % 2 ? b.h[d] : 0;
+                positions.push_back(position);
             }
         g.cv_volume.push_back(volume);
         g.cv_volfrac.push_back(fraction);
         g.cv_centroid.push_back(center);
+        local_centers.push_back(local_center);
         auto layer = static_cast<std::size_t>(g.cv_layer.back() - 1);
         auto cl = m.copper_layer_of_layer[layer];
         const auto ncol = (m.axes[0].size() - 1) * (m.axes[1].size() - 1);
@@ -394,19 +496,81 @@ Expected<FvGrid> build_grid(const mesh::HexMeshArrays& m, const mesh::cut::CutLa
                             : m.copper_phi[static_cast<std::size_t>(cl) * ncol +
                                            static_cast<std::size_t>(m.elem_gid[e]) / g.nz];
         g.cv_copper_fraction.push_back(std::min(1., phi / fraction));
-        for (auto f : faces) {
+        for (std::size_t face = 0; face < faces.size(); ++face) {
+            auto f = faces[face];
+            auto position = positions[face];
             f.lo = c;
             f.parent_elem = static_cast<std::int64_t>(e);
             if (f.axis < 0) {
                 g.faces.push_back(f);
+                local_faces.push_back(position);
                 continue;
             }
             const int d = f.axis, t1 = (d + 1) % 3, t2 = (d + 2) % 3;
+            auto psf = partial_side.find({m.elem_gid[e], f.side});
+            if (psf != partial_side.end()) {
+                const auto r = psf->second;
+                auto& state = partial[r];
+                const auto branch = e == state.elem[0] ? 0 : 1;
+                if (state.seen[branch])
+                    return bad(psf_prefix(r) + "duplicate opening");
+                state.seen[branch] = true;
+                const auto area = cut->psf_area[r];
+                const auto& centroid = cut->psf_centroid[r];
+                LocalPoint shared{};
+                for (int a = 0; a < 3; ++a)
+                    shared[a] = static_cast<long double>(centroid[a]) - b.lo[a];
+                if (branch == 0) {
+                    const auto prefix = "opening mismatch gids=" + std::to_string(m.elem_gid[e]) +
+                                        "," + std::to_string(cut->psf_elem_gid[1][r]) + " ";
+                    if (std::abs(f.area - area) > 1e-12 * std::max(f.area, area))
+                        return bad(prefix + "area");
+                    for (int a = 0; a < 3; ++a)
+                        if (std::abs(f.centroid[a] - centroid[a]) >
+                            1e-12 * std::min(b.h[a], bs[state.elem[1]].h[a]))
+                            return bad(prefix + "centroid axis=" + std::to_string(a));
+                } else {
+                    // Preserve the full face's first moment in wider arithmetic;
+                    // small legal remainders amplify subtraction roundoff.
+                    auto remainder = f;
+                    remainder.area = f.area - area;
+                    remainder.axis = -1;
+                    // FvGrid's thermal embedded marker. The solve pipeline's
+                    // to_elastic_mesh converts it to side=-1/is_embedded=1,
+                    // keeping this remainder a free face with zero elastic force.
+                    remainder.side = 6;
+                    remainder.area_vector[d] = (f.side % 2 ? 1 : -1) * remainder.area;
+                    for (int a = 0; a < 3; ++a)
+                        remainder.centroid[a] =
+                            static_cast<double>((static_cast<long double>(f.area) * f.centroid[a] -
+                                                 static_cast<long double>(area) * centroid[a]) /
+                                                remainder.area);
+                    LocalPoint remaining{};
+                    for (int a = 0; a < 3; ++a)
+                        remaining[a] = (static_cast<long double>(f.area) * position[a] -
+                                        static_cast<long double>(area) * shared[a]) /
+                                       remainder.area;
+                    // Appended faces use the same embedded-face insertion path above.
+                    faces.push_back(remainder);
+                    positions.push_back(remaining);
+                }
+                f.area = area;
+                f.centroid = centroid;
+                f.area_vector[d] = (f.side % 2 ? 1 : -1) * area;
+                position = shared;
+            }
             std::array<std::size_t, 4> key{
                 static_cast<std::size_t>(d), b.ijk[d] + f.side % 2, b.ijk[t1], b.ijk[t2]};
             auto found = pending.find(key);
             if (found != pending.end()) {
                 auto& old = g.faces[found->second];
+                if (psf != partial_side.end()) {
+                    const auto r = psf->second;
+                    const auto other_gid = cut->psf_elem_gid[e == partial[r].elem[0] ? 1 : 0][r];
+                    if (g.cv_elem_gid[old.lo] != other_gid || partial[r].paired)
+                        return bad(psf_prefix(r) + "unexpected paired parent");
+                    partial[r].paired = true;
+                }
                 const auto& other = bs[static_cast<std::size_t>(g.cv_elem[old.lo])];
                 const auto prefix =
                     "opening mismatch gids=" + std::to_string(g.cv_elem_gid[old.lo]) + "," +
@@ -429,10 +593,15 @@ Expected<FvGrid> build_grid(const mesh::HexMeshArrays& m, const mesh::cut::CutLa
             } else {
                 pending.emplace(key, g.faces.size());
                 g.faces.push_back(f);
+                local_faces.push_back(position);
             }
         }
     }
+    for (std::size_t r = 0; r < partial.size(); ++r)
+        if (!partial[r].seen[0] || !partial[r].seen[1] || !partial[r].paired)
+            return bad(psf_prefix(r) + "unconsumed or unpaired opening");
     csr(g);
+    face_offsets(g, bs, local_centers, local_faces);
     for (std::size_t c = 0; c < g.cv_volume.size(); ++c) {
         auto gate = detail::geometry_defect(g, c);
         if (!gate)
@@ -498,10 +667,12 @@ Expected<FvGrid> build_grid(const mesh::HexMeshArrays& m, const mesh::cut::CutLa
         merged.axes = g.axes;
         merged.nz = g.nz;
         std::vector<std::int64_t> renumber(nc);
+        std::vector<LocalPoint> merged_centers, merged_faces;
         for (const auto& [rep, members] : groups) {
             auto id = static_cast<std::int64_t>(merged.cv_volume.size());
             long double vol = 0, phi = 0, pvol = 0;
             std::array<long double, 3> first{};
+            LocalPoint local_first{};
             for (auto c : members) {
                 renumber[c] = id;
                 vol += g.cv_volume[c];
@@ -509,6 +680,11 @@ Expected<FvGrid> build_grid(const mesh::HexMeshArrays& m, const mesh::cut::CutLa
                 for (int d = 0; d < 3; ++d)
                     first[d] += static_cast<long double>(g.cv_volume[c]) * g.cv_centroid[c][d];
                 const auto& b = bs[static_cast<std::size_t>(g.cv_elem[c])];
+                const auto& origin = bs[static_cast<std::size_t>(g.cv_elem[rep])].lo;
+                for (int d = 0; d < 3; ++d)
+                    local_first[d] +=
+                        static_cast<long double>(g.cv_volume[c]) *
+                        (local_centers[c][d] + (static_cast<long double>(b.lo[d]) - origin[d]));
                 pvol += static_cast<long double>(b.h[0]) * b.h[1] * b.h[2];
                 merged.constituent_elem.push_back(g.cv_elem[c]);
                 merged.constituent_gid.push_back(g.cv_elem_gid[c]);
@@ -530,16 +706,22 @@ Expected<FvGrid> build_grid(const mesh::HexMeshArrays& m, const mesh::cut::CutLa
             for (int d = 0; d < 3; ++d)
                 center[d] = static_cast<double>(first[d] / vol);
             merged.cv_centroid.push_back(center);
+            for (auto& x : local_first)
+                x /= vol;
+            merged_centers.push_back(local_first);
         }
-        for (auto f : g.faces) {
+        for (std::size_t id = 0; id < g.faces.size(); ++id) {
+            auto f = g.faces[id];
             if (f.hi >= 0 && renumber[f.lo] == renumber[f.hi])
                 continue;
             f.lo = renumber[f.lo];
             if (f.hi >= 0)
                 f.hi = renumber[f.hi];
             merged.faces.push_back(f);
+            merged_faces.push_back(local_faces[id]);
         }
         csr(merged);
+        face_offsets(merged, bs, merged_centers, merged_faces);
         g = std::move(merged);
         for (std::size_t c = 0; c < g.cv_volume.size(); ++c) {
             auto gate = detail::geometry_defect(g, c);

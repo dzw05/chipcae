@@ -20,10 +20,17 @@ import time
 
 try:
     import h5py
+except ImportError as error:
+    missing = (error.name or 'h5py').split('.')[0]
+    print(f'NOSKIP77 missing {missing}: {error}', file=sys.stderr, flush=True)
+    sys.exit(1)
+
+try:
     import numpy as np
 except ImportError as error:
-    print(f'未执行: {error}', flush=True)
-    sys.exit(77)
+    missing = (error.name or 'numpy').split('.')[0]
+    print(f'NOSKIP77 missing {missing}: {error}', file=sys.stderr, flush=True)
+    sys.exit(1)
 
 L, H = 1.0, 0.1
 METHOD = 'Q2 top nodes; least-squares plane removal'

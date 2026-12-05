@@ -6,10 +6,17 @@ import sys
 
 try:
     from jsonschema import Draft202012Validator
+except ImportError as error:
+    missing = (error.name or 'jsonschema').split('.')[0]
+    print(f'NOSKIP77 missing {missing}: {error}', file=sys.stderr, flush=True)
+    sys.exit(1)
+
+try:
     from referencing import Registry, Resource
-except ImportError:
-    print('SKIP: jsonschema and referencing are required')
-    sys.exit(77)
+except ImportError as error:
+    missing = (error.name or 'referencing').split('.')[0]
+    print(f'NOSKIP77 missing {missing}: {error}', file=sys.stderr, flush=True)
+    sys.exit(1)
 
 
 def pointer(path):
