@@ -80,7 +80,10 @@ def fixture(folder):
                        dict(type='convection', target='face:zmax', h=50, T_inf=400),
                        dict(type='heat_source', target='layer:sig', q_vol=2e8)],
                 constraints=dict(rigid='3-2-1'),
-                solver=dict(linear=dict(preconditioner='jacobi', rtol=1e-14, max_iter=2000)),
+                # This case's measured Dot2 residual floor is ~3.62e-13; its estimated
+                # floor bound is ~2.327e-12. Use 1e-11 for headroom while retaining
+                # all accuracy checks; see solve-fvm-trace-map-ksp-floor.md.
+                solver=dict(linear=dict(preconditioner='jacobi', rtol=1e-11, max_iter=2000)),
                 output=dict(format='vtkhdf', fields=list(FIELDS)))
 
 
