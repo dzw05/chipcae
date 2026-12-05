@@ -21,10 +21,17 @@ import zlib
 
 try:
     import h5py
+except ImportError as error:
+    missing = (error.name or 'h5py').split('.')[0]
+    print(f'NOSKIP77 missing {missing}: {error}', file=sys.stderr, flush=True)
+    sys.exit(1)
+
+try:
     import numpy as np
 except ImportError as error:
-    print(f'SKIP: NumPy/h5py unavailable: {error}', flush=True)
-    sys.exit(77)
+    missing = (error.name or 'numpy').split('.')[0]
+    print(f'NOSKIP77 missing {missing}: {error}', file=sys.stderr, flush=True)
+    sys.exit(1)
 
 RINGS = (((300, 400), (2700, 400), (2700, 1600), (300, 1600)),
          ((3500, 2300), (5200, 2300), (5200, 5900), (3500, 5900)),
@@ -80,7 +87,10 @@ def fixture(folder):
                        dict(type='convection', target='face:zmax', h=50, T_inf=400),
                        dict(type='heat_source', target='layer:sig', q_vol=2e8)],
                 constraints=dict(rigid='3-2-1'),
-                solver=dict(linear=dict(preconditioner='jacobi', rtol=1e-14, max_iter=2000)),
+                # This case's measured Dot2 residual floor is ~3.62e-13; its estimated
+                # floor bound is ~2.327e-12. Use 1e-11 for headroom while retaining
+                # all accuracy checks; see solve-fvm-trace-map-ksp-floor.md.
+                solver=dict(linear=dict(preconditioner='jacobi', rtol=1e-11, max_iter=2000)),
                 output=dict(format='vtkhdf', fields=list(FIELDS)))
 
 
