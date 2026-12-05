@@ -42,6 +42,17 @@ struct Via {
     std::array<std::int64_t, 2> position{};
     double outer_radius_dbu = 0, inner_radius_dbu = 0;
     std::vector<std::size_t> dielectric_layers;
+    std::string plating_source{};
+    std::string plating_reference{};
+    std::size_t parse_index = 0;
+    // Preserve the selected binary64 input; radius subtraction loses source precision.
+    double plating_thickness_m = 0;
+};
+struct PendingVia {
+    std::string id, start_layer, end_layer;
+    std::array<std::int64_t, 2> position{};
+    double diameter_dbu = 0;
+    std::size_t parse_index = 0;
 };
 struct ComponentPad {
     std::string id;
@@ -73,6 +84,7 @@ struct EcadModel {
     // Import initializes one bounding cell per crossed dielectric layer.
     std::vector<ViaFraction> via_fractions;
     std::vector<OmittedMask> omitted_masks;
+    std::vector<PendingVia> vias_missing_plating;
 };
 struct ImportResult {
     EcadModel model;

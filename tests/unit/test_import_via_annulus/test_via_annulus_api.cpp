@@ -1,0 +1,210 @@
+#include "chipcae/geometry/ecad/ipc2581.hpp"
+#include "chipcae/mesh/background/copper_map.hpp"
+#if __has_include("via_rings.hpp")
+#include "via_rings.hpp"
+#define HAS_VIA_RINGS 1
+#endif
+#include <algorithm>
+#include <cmath>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <limits>
+#include <locale>
+#include <sstream>
+#include <stdexcept>
+
+namespace ecad = chipcae::geometry::ecad;
+void require(bool value, const char* message) {
+    if (!value)
+        throw std::runtime_error(message);
+}
+void write(const std::string& text) {
+    std::ofstream("api-map.json") << text;
+}
+const std::string base =
+    R"("copper":"copper","FR4":"fr4_eq","fr4_eq":"fr4_eq","layer:F.Cu":"copper","layer:B.Cu":"copper","layer:DIELECTRIC_1":"fr4_eq")";
+std::vector<std::string> diagnostics(const ecad::EcadModel& model) {
+    std::vector<std::string> result;
+    for (const auto& entry : model.report.unsupported)
+        result.push_back(entry.element);
+    return result;
+}
+template <class Model>
+void state(Model model) {
+    if constexpr (requires {
+                      model.vias_missing_plating;
+                      model.vias[0].parse_index;
+                  }) {
+        require(model.vias.size() == 3 && model.vias_missing_plating.size() == 2,
+                "reader must retain pending vias separately");
+        require(model.vias[0].id == "#0" && model.vias_missing_plating[0].id == "#3",
+                "reader normalizes IDs at source encounter");
+        require(model.vias[2].parse_index == 2 && model.vias_missing_plating[1].parse_index == 4,
+                "source encounter order spans both collections");
+        auto before = diagnostics(model);
+        write("{" + base + "}");
+        std::string error;
+        require(ecad::apply_material_map(model, "api-map.json", &error), error.c_str());
+        require(model.vias_missing_plating.size() == 2 && diagnostics(model) == before,
+                "no mapping must preserve missing diagnostics");
+        require(ecad::to_stack(model, "api-stack.json", "api-polyset.json", &error), error.c_str());
+        require(model.vias_missing_plating.size() == 2 && diagnostics(model) == before,
+                "to_stack must leave pending and diagnostics unchanged");
+        // Give the second pending hole a different directed pair: only one is replenished.
+        model.vias_missing_plating[1].start_layer = "B.Cu";
+        model.vias_missing_plating[1].end_layer = "F.Cu";
+        ecad::UnsupportedElement other{};
+        other.element = "preserve:unrelated";
+        model.report.unsupported.insert(model.report.unsupported.begin(), other);
+        write(
+            "{" + base +
+            R"(,"via_plating_thickness_m@F.Cu|B.Cu":0.000025,"via_plating_thickness_source":"API fixture"})");
+        require(ecad::apply_material_map(model, "api-map.json", &error), error.c_str());
+        require(model.vias.size() == 4 && model.vias_missing_plating.size() == 1,
+                "pair map must replenish only matching pending holes");
+        require(model.vias.back().id == "#3" && model.vias.back().parse_index == 3,
+                "replenishment must preserve source ID and order");
+        require(diagnostics(model) ==
+                    std::vector<std::string>{"preserve:unrelated", "ViaPlatingMissing:B.Cu:F.Cu:1"},
+                "partial replenishment must rebuild only missing summaries");
+        auto once = diagnostics(model);
+        require(ecad::apply_material_map(model, "api-map.json", nullptr), "repeat pair map");
+        require(model.vias.size() == 4 && diagnostics(model) == once, "mapping must be idempotent");
+        write(
+            "{" + base +
+            R"(,"via_plating_thickness_m":0.00002,"via_plating_thickness_source":"API fixture"})");
+        require(ecad::apply_material_map(model, "api-map.json", &error), error.c_str());
+        require(model.vias.size() == 5 && model.vias_missing_plating.empty(),
+                "global map replenishes remainder");
+        require(diagnostics(model) == std::vector<std::string>{"preserve:unrelated"},
+                "fully replenished diagnostics");
+        require(ecad::apply_material_map(model, "api-map.json", &error), error.c_str());
+        require(model.vias.size() == 5 && model.vias_missing_plating.empty(), "repeat global map");
+    } else {
+        require(false, "pending via state and source indices are missing");
+    }
+}
+struct CommaDecimal : std::numpunct<char> {
+    char do_decimal_point() const override { return ','; }
+};
+template <class Model>
+void boundaries(Model model) {
+    if constexpr (requires { model.vias_missing_plating; }) {
+        const auto previous_locale = std::locale();
+        std::locale::global(std::locale(previous_locale, new CommaDecimal));
+        model.vias.clear();
+        model.vias_missing_plating.resize(1);
+        auto& pending = model.vias_missing_plating[0];
+        model.dbu_m = 1.0 / 1024;
+        pending.diameter_dbu = 64; // D=1/16, endpoints exactly representable.
+        const double lower = 1.0 / 16 - 1.0 / 2048, upper = 1.0 / 16 + 1.0 / 2048;
+        for (double value : {lower, upper, std::nextafter(lower, 0.), std::nextafter(upper, 1.)}) {
+            auto copy = model;
+            std::ostringstream key;
+            key.imbue(std::locale::classic());
+            key << std::setprecision(17) << value;
+            write("{" + base + ",\"via_plating_thickness_m@F.Cu|B.Cu#" + key.str() +
+                  R"(":0.00002,"via_plating_thickness_source":"API fixture"})");
+            std::string error;
+            const bool accepted = ecad::apply_material_map(copy, "api-map.json", &error);
+            const bool endpoint = value >= lower && value <= upper;
+            require(accepted == endpoint,
+                    "half-DBU interval endpoints and adjacent binary64 values");
+            require(endpoint ? copy.vias.size() == 1 : error.starts_with("invalid material map:"),
+                    "boundary result");
+        }
+        // The accepted 493um hole retains the unquantized 0.55um inner radius.
+        model.dbu_m = 1e-6;
+        pending.diameter_dbu = 493;
+        write(
+            "{" + base +
+            R"(,"via_plating_thickness_m@F.Cu|B.Cu":0.00024595,"via_plating_thickness_source":"API fixture"})");
+        std::string error;
+        require(ecad::apply_material_map(model, "api-map.json", &error), error.c_str());
+        require(std::abs(model.vias[0].inner_radius_dbu * model.dbu_m - 5.5e-7) <= 5.5e-11,
+                "493um hole must retain 0.55um inner radius");
+        std::locale::global(previous_locale);
+    } else {
+        require(false, "pending via boundary API missing");
+    }
+}
+int main() {
+    try {
+        const auto input = std::filesystem::path(CHIPCAE_SOURCE_DIR) /
+                           "tests/integration/ecad/data/kicad_like/via_plating_mixed.xml";
+        auto imported = ecad::read_ipc2581(input);
+        require(static_cast<bool>(imported), imported.error.c_str());
+        state(imported.model);
+        boundaries(imported.model);
+#ifdef HAS_VIA_RINGS
+        ecad::Polygon outer, hole;
+        outer.points = {{{0, 0}}, {{10, 0}}, {{10, 10}}, {{0, 10}}};
+        hole.points = {{{2, 2}}, {{8, 2}}, {{8, 8}}, {{2, 8}}}; // deliberately wrong winding
+        auto paths = [&](const ecad::Polygon& inner) {
+            std::vector<chipcae::mesh::CopperPath> result;
+            for (const auto* polygon : std::array<const ecad::Polygon*, 2>{&outer, &inner}) {
+                result.emplace_back();
+                for (const auto& p : polygon->points)
+                    result.back().push_back({p[0] * 1e-4, p[1] * 1e-4});
+            }
+            return result;
+        };
+        const auto wrong = chipcae::mesh::rasterize_copper({0, .001}, {0, .001}, paths(hole))[0];
+        ecad::detail::normalize_via_ring(hole, true);
+        require(hole.points[1][1] > hole.points[2][1] || hole.points[1][0] > hole.points[2][0],
+                "hole reversed");
+        const auto corrected =
+            chipcae::mesh::rasterize_copper({0, .001}, {0, .001}, paths(hole))[0];
+        require(std::abs(corrected - .64) < 1e-10 && std::abs(wrong - 1) < 1e-10,
+                "NonZero winding repair must recover hole area");
+        auto correct = hole;
+        std::reverse(hole.points.begin(), hole.points.end());
+        ecad::detail::normalize_via_ring(hole, true);
+        require(hole.points == correct.points, "normalization stable after artificial reversal");
+        auto mapped = imported.model;
+        write("{" + base + "}");
+        std::string error;
+        require(ecad::apply_material_map(mapped, "api-map.json", &error), error.c_str());
+        const auto generated = ecad::detail::build_via_rings(mapped);
+        outer = generated[1].polygons[0];
+        hole = generated[1].polygons[1];
+        // Reuse paths at 0.1um instead of the square example's scale.
+        auto circular_paths = [&] {
+            auto result = paths(hole);
+            for (auto& ring : result)
+                for (auto& p : ring)
+                    for (auto& coordinate : p)
+                        coordinate *= .001;
+            return result;
+        };
+        const auto original =
+            chipcae::mesh::rasterize_copper({-.001, .001}, {0, .002}, circular_paths())[0];
+        std::reverse(hole.points.begin(), hole.points.end());
+        const auto filled =
+            chipcae::mesh::rasterize_copper({-.001, .001}, {0, .002}, circular_paths())[0];
+        long double hole_area = 0;
+        for (std::size_t i = 0; i < hole.points.size(); ++i) {
+            const auto& a = hole.points[i];
+            const auto& b = hole.points[(i + 1) % hole.points.size()];
+            hole_area +=
+                static_cast<long double>(a[0]) * b[1] - static_cast<long double>(b[0]) * a[1];
+        }
+        require(hole_area > 0, "artificially reversed generated hole must be positive");
+        require(std::abs((filled - original) - static_cast<double>(hole_area) * .5e-14 / 4e-6) <
+                    1e-10,
+                "wrong generated winding fills the entire hole");
+        ecad::detail::normalize_via_ring(hole, true);
+        const auto repaired =
+            chipcae::mesh::rasterize_copper({-.001, .001}, {0, .002}, circular_paths())[0];
+        require(std::abs(repaired - original) < 1e-10,
+                "normalization restores generated annulus raster area");
+
+#else
+        require(false, "production ring normalization missing");
+#endif
+    } catch (const std::exception& e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
+}

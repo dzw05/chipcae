@@ -2,6 +2,7 @@
 #include "chipcae/geometry/ecad/ipc2581.hpp"
 #include "chipcae/schema/stack.hpp"
 #include "soldermask_opening_internal.hpp"
+#include "via_rings.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -46,12 +47,20 @@ bool to_stack_impl(const EcadModel& model,
     if (!(context ? detail::validate_mapped_targets_openings(model, *context, error)
                   : validate_mapped_targets(model, error)))
         return false;
+    const auto rings = detail::build_via_rings(model);
+    for (const auto& layer : rings)
+        if (layer.mixed_metal)
+            return fail("mixed via metals in dielectric layer");
+    const bool has_rings =
+        std::any_of(rings.begin(), rings.end(), [](const auto& layer) { return layer.count != 0; });
     chipcae::mesh::Polyset ps;
     ps.dbu_m = model.dbu_m;
     if (std::any_of(model.layers.begin(), model.layers.end(), [&](const auto& layer) {
             return detail::enabled_opening(context, layer.name);
         }))
         ps.dbu_m = context->dbu_m;
+    if (has_rings)
+        ps.dbu_m = 1e-7;
     if (!(ps.dbu_m > 0) || !std::isfinite(ps.dbu_m))
         return fail("polyset DBU must be finite and positive");
     // Enabled openings put the whole polyset on the fine grid. Reject a model DBU
@@ -83,9 +92,19 @@ bool to_stack_impl(const EcadModel& model,
         target.layers.push_back(std::move(pl));
         return true;
     };
-    for (const auto& layer : model.layers) {
+    for (std::size_t i = 0; i < model.layers.size(); ++i) {
+        const auto& layer = model.layers[i];
         if (!append(ps, layer.name, layer.polygons, scale))
             return fail("polyset coordinate conversion exceeds int64 range");
+        if (rings[i].count) {
+            auto& target = ps.layers.back();
+            for (const auto& polygon : rings[i].polygons) {
+                for (const auto& p : polygon.points)
+                    target.coordinates.insert(target.coordinates.end(), p.begin(), p.end());
+                target.ring_offsets.push_back(
+                    static_cast<std::int64_t>(target.coordinates.size() / 2));
+            }
+        }
         if (const auto* opening = detail::enabled_opening(context, layer.name))
             if (!append(ps, layer.name + "#opening", opening->openings, 1))
                 return fail("polyset opening coordinates exceed int64 range");
@@ -148,12 +167,17 @@ bool to_stack_impl(const EcadModel& model,
         if (i)
             out << ',';
         out << "{\"name\":\"" << l.name << "\",\"thickness\":" << l.thickness_m << ",\"kind\":\""
-            << (l.copper || opening ? "Patterned" : "Homogenized")
+            << (l.copper || opening || rings[i].count ? "Patterned" : "Homogenized")
             << "\",\"n_elem_min\":1,\"grading\":1,\"material\":\""
             << (l.material.empty() ? "dielectric" : l.material) << '"';
-        if (l.copper || opening) {
-            out << ",\"copper\":{\"metal\":\"" << (opening ? opening->fill_material : l.metal)
+        if (l.copper || opening || rings[i].count) {
+            out << ",\"copper\":{\"metal\":\""
+                << (opening          ? opening->fill_material
+                    : rings[i].count ? rings[i].metal
+                                     : l.metal)
                 << '"';
+            if (rings[i].count)
+                out << ",\"orientation\":\"vertical\"";
             if (opening)
                 out << ",\"role\":\"opening\"";
             out << ",\"polygons\":{\"file\":\"" << polyset_file.filename().string()
