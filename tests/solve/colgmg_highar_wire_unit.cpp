@@ -662,6 +662,42 @@ void contract(Checks& checks) {
     const auto invalid_call = [&](const std::string& name, auto&& action) {
         checks.attempt([&] { throws_with<std::invalid_argument>(checks, name, invalid, action); });
     };
+    for (double value : {0.0, 1.0}) {
+        checks.attempt([&] {
+            const int n = f->b.Size();
+            mfem::Vector storage(2 * n);
+            storage = value;
+            const mfem::Vector before(storage);
+            mfem::Vector rhs(storage.GetData(), n);
+            const std::string prefix = "colgmg_highar adapter: RHS and solution";
+            throws_with<std::invalid_argument>(checks, "same vector object", prefix, [&] {
+                (void)call(f->space, *f->matrix, f->essential, rhs, rhs, 1e-8, 500);
+            });
+            for (int offset : {0, 1}) {
+                mfem::Vector solution(storage.GetData() + offset, n);
+                throws_with<std::invalid_argument>(
+                    checks, "shared/overlapping buffers", prefix, [&] {
+                        (void)call(f->space, *f->matrix, f->essential, rhs, solution, 1e-8, 500);
+                    });
+                throws_with<std::invalid_argument>(
+                    checks, "reversed overlapping buffers", prefix, [&] {
+                        (void)call(f->space, *f->matrix, f->essential, solution, rhs, 1e-8, 500);
+                    });
+            }
+            storage -= before;
+            checks.upper("alias rejection preserves buffers", storage.Normlinf(), 0);
+        });
+    }
+    checks.attempt([&] {
+        const int n = f->b.Size();
+        mfem::Vector storage(2 * n);
+        storage = 0.0;
+        mfem::Vector rhs(storage.GetData(), n), solution(storage.GetData() + n, n);
+        solution = 7.0;
+        const auto result = call(f->space, *f->matrix, f->essential, rhs, solution, 1e-8, 500);
+        checks.upper("adjacent disjoint buffers accepted", solution.Normlinf(), 0);
+        check_zero_record(checks, result);
+    });
     checks.attempt([&] {
         f->x = 0.0;
         throws_with<std::runtime_error>(

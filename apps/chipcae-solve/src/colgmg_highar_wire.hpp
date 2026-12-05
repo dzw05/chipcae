@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <limits>
 #include <mfem.hpp>
 #include <numeric>
@@ -175,6 +176,10 @@ solve_colgmg_highar_product(const mfem::FiniteElementSpace& vector_q2,
     require(A.Height() == A.Width() && A.Height() == vector_q2.GetVSize() &&
                 A.Height() == b.Size() && A.Height() == x.Size(),
             "matrix, space and vector sizes must match and matrix must be square");
+    const std::less<const double*> before;
+    require(&b != &x && (b.Size() == 0 || !before(b.GetData(), x.GetData() + x.Size()) ||
+                         !before(x.GetData(), b.GetData() + b.Size())),
+            "RHS and solution must be distinct vectors with nonoverlapping buffers");
     require(essential.Size() == 6, "requires exactly six essential DOFs");
     require(rtol >= 1e-12, "rtol must be at least 1e-12");
     require(max_iter >= 1, "max_iter must be positive");
