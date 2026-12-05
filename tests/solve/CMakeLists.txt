@@ -230,6 +230,7 @@ if(_solve_backend AND TARGET chipcae-solve AND MFEM_USE_PETSC)
     target_link_libraries(chipcae_ls_b2_q2 PRIVATE mfem MPI::MPI_CXX)
     target_link_libraries(chipcae_ls_b2_q2 PRIVATE chipcae::fem)
     target_include_directories(chipcae_ls_b2_q2 PRIVATE ${CMAKE_SOURCE_DIR}/solvers/fem/src)
+    target_include_directories(chipcae_ls_b2_q2 PRIVATE ${CMAKE_SOURCE_DIR}/solvers/fvm/src)
     chipcae_set_warnings(chipcae_ls_b2_q2)
     add_test(NAME solve_ls_b2_selftest_transfer COMMAND chipcae_ls_b2_q2 --selftest transfer)
     add_test(NAME solve_ls_b2_selftest_rbm COMMAND chipcae_ls_b2_q2 --selftest rbm)
@@ -245,6 +246,8 @@ if(_solve_backend AND TARGET chipcae-solve AND MFEM_USE_PETSC)
         $<TARGET_FILE:chipcae_ls_b2_q2> --out ${CMAKE_CURRENT_BINARY_DIR}/ls_b2_gamg_diag --check)
     set_tests_properties(solve_ls_b2_gamg_zeropivot_diag PROPERTIES
         TIMEOUT 300 LABELS "numerical")
+    set_tests_properties(solve_ls_b2_small solve_ls_b2_gamg_zeropivot_diag PROPERTIES
+        RUN_SERIAL TRUE)
 endif()
 
 if(_solve_backend)

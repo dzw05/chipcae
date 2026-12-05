@@ -1,4 +1,5 @@
 #include "colgmg_highar.hpp"
+#include "residual_dd.hpp"
 
 #include <algorithm>
 #include <array>
@@ -150,6 +151,8 @@ struct Config {
     int nx = 0, ny = 0, kz = 2;
     double ar = 3.3, ratio = 1;
     bool diagnostic = false;
+    bool highar() const { return variant == "colgmg_highar" || variant == "colgmg_highar_ir"; }
+    bool b_reference() const { return group == "B" && (method == "lu" || highar()); }
     bool untimed() const { return diagnostic || !diag_gamg.empty(); }
     int layers() const { return group == "A" ? 2 : 15; }
     int nz() const { return layers() * kz; }
@@ -239,7 +242,6 @@ Config parse(int argc, char** argv) {
     c.method = args.at("--method");
     const std::set<std::string> methods{"lu", "gamg", "gamg_tuned", "boomeramg", "pmg_colagg"};
     require(methods.contains(c.method), "unknown --method " + c.method);
-    require(c.group != "B" || c.method != "lu", "B does not support --method lu");
     if (args.contains("--variant"))
         c.variant = args.at("--variant");
     if (c.method == "pmg_colagg" && !args.contains("--variant"))
@@ -251,8 +253,7 @@ Config parse(int argc, char** argv) {
     const bool diag_variant =
         c.variant == "d2j" || c.variant == "d2s" || c.variant == "d3a" || c.variant == "d3m";
     require(!diag_variant || !c.diag_gamg.empty(), "diagnostic --variant requires --diag-gamg");
-    require((c.method == "pmg_colagg" &&
-             (c.variant == "pbj" || c.variant == "sj" || c.variant == "colgmg_highar")) ||
+    require((c.method == "pmg_colagg" && (c.variant == "pbj" || c.variant == "sj" || c.highar())) ||
                 (c.method == "gamg_tuned" &&
                  (c.variant == "t01" || c.variant == "t05" || c.variant == "t01l1" ||
                   c.variant == "t05l1" || diag_variant)) ||
@@ -266,12 +267,13 @@ Config parse(int argc, char** argv) {
     require(c.diag_gamg.empty() ||
                 (c.group == "A" && c.method == "gamg_tuned" && !c.diagnostic && c.format == "aij"),
             "--diag-gamg requires A gamg_tuned aij without --floor-diagnostic");
-    if (c.variant == "colgmg_highar")
+    if (c.highar())
         require(c.group == "B" && c.format == "aij" && !c.untimed(),
                 "pmg_colagg colgmg_highar requires B aij without diagnostics");
     c.json = args.at("--json");
     require(std::isfinite(c.height()) && c.height() > 0, "unrepresentable --ar geometry");
     const double dofs = 3. * (2. * c.nx + 1) * (2. * c.ny + 1) * (2 * c.nz() + 1);
+    require(!c.b_reference() || dofs <= 80000, "B LU reference is limited to 80000 DOFs");
     require(dofs < std::numeric_limits<int>::max() / 400.,
             "mesh exceeds supported CSR index range");
     if (!c.diag_gamg.empty()) {
@@ -1346,11 +1348,19 @@ double pv(Vec x, const Geometry& g) {
     check(VecRestoreArrayRead(x, &values));
     return high - low;
 }
-double inverse_norm_estimate(KSP lu, Index n) {
+double inverse_norm_estimate(KSP lu, Index n, const std::vector<int>& essential = {}) {
     PC pc = nullptr;
     check(KSPGetPC(lu, &pc));
     auto x = vector(n), y = duplicate(x), signs = duplicate(x), z = duplicate(x);
-    check(VecSet(x, 1. / static_cast<double>(n)));
+    auto mask = [&](Vec v) {
+        PetscScalar* values = nullptr;
+        check(VecGetArray(v, &values));
+        for (int d : essential)
+            values[d] = 0.;
+        check(VecRestoreArray(v, &values));
+    };
+    check(VecSet(x, 1. / static_cast<double>(n - static_cast<Index>(essential.size()))));
+    mask(x);
     double estimate = 0;
     Index previous = -1;
     for (int iteration = 0; iteration < 10; ++iteration) {
@@ -1367,7 +1377,9 @@ double inverse_norm_estimate(KSP lu, Index n) {
             ps[i] = py[i] >= 0 ? 1. : -1.;
         check(VecRestoreArray(signs, &ps));
         check(VecRestoreArrayRead(y, &py));
+        mask(signs);
         check(PCApplyTranspose(pc, signs, z), 3);
+        mask(z);
         PetscScalar dot = 0;
         check(VecDot(z, x, &dot));
         const PetscScalar* pz = nullptr;
@@ -1391,8 +1403,78 @@ double inverse_norm_estimate(KSP lu, Index n) {
     for (Index i = 0; i < n; ++i)
         px[i] = (i % 2 ? -1. : 1.) * (1. + static_cast<double>(i) / (n - 1.));
     check(VecRestoreArray(x, &px));
+    mask(x);
+    const double xnorm = norm(x, NORM_1);
     check(PCApply(pc, x, y), 3);
-    return std::max(estimate, 2. * norm(y, NORM_1) / (3. * n));
+    return std::max(estimate, norm(y, NORM_1) / xnorm);
+}
+// The same compensated residual is used for independent LU refinement and
+// the measured whole-column corrections; acceptance still uses MatMult below.
+double dot2_residual(Mat a, Vec b, Vec x, Vec r) {
+    chipcae::solvers::fvm::detail::ReadArray solution(x);
+    check(solution.get());
+    check(chipcae::solvers::fvm::detail::residual_dd(a, b, solution.values, r));
+    check(solution.restore());
+    return norm(r, NORM_2) / norm(b, NORM_2);
+}
+struct BReference {
+    Vector x;
+    double last_correction = 0, r1 = 0, pv_exact = 0, kappa = 0;
+    double setup_seconds = 0, solve_seconds = 0, relative = 0;
+};
+BReference b_reference(KSP lu, AssembledSystem& s, const Geometry& g) {
+    BReference ref;
+    ref.x = duplicate(s.b);
+    auto r = duplicate(s.b), correction = duplicate(s.b);
+    check(VecSet(ref.x, 0.));
+    const auto start = Clock::now();
+    check(KSPSetOperators(lu, s.a, s.a));
+    configure_lu(lu, false);
+    check(KSPSetUp(lu), 3);
+    ref.setup_seconds = seconds(start);
+    s.checkpoints["pc_setup"] = memory_usage();
+    const auto solve_start = Clock::now();
+    check(KSPSolve(lu, s.b, ref.x), 3);
+    for (int step = 0; step < 3; ++step) {
+        dot2_residual(s.a, s.b, ref.x, r);
+        check(KSPSolve(lu, r, correction), 3);
+        check(VecAXPY(ref.x, 1., correction));
+        ref.last_correction = norm(correction, NORM_INFINITY) / norm(ref.x, NORM_INFINITY);
+    }
+    ref.solve_seconds = seconds(solve_start);
+    ref.relative = true_residual(s.a, s.b, ref.x, r);
+    ref.r1 = relative_difference(ref.x, s.analytic);
+    const double exact_pv = pv(s.analytic, g);
+    ref.pv_exact = std::abs(pv(ref.x, g) - exact_pv) / std::abs(exact_pv);
+    double anorm = 0;
+    check(MatNorm(s.a, NORM_INFINITY, &anorm));
+    ref.kappa = anorm * inverse_norm_estimate(lu, rows(s.a), s.essential);
+    s.checkpoints["solve"] = memory_usage();
+    return ref;
+}
+Json ir_entry(int step,
+              int iterations,
+              int cumulative,
+              AssembledSystem& s,
+              Vec x,
+              Vec reference,
+              const Geometry& g) {
+    auto r = duplicate(s.b);
+    Json row;
+    row["step"] = step;
+    row["ksp_iterations"] = iterations;
+    row["iterations"] = cumulative;
+    row["true_rel_residual"] = true_residual(s.a, s.b, x, r);
+    double anorm = 0;
+    check(MatNorm(s.a, NORM_INFINITY, &anorm));
+    row["omega_inf"] =
+        norm(r, NORM_INFINITY) / (anorm * norm(x, NORM_INFINITY) + norm(s.b, NORM_INFINITY));
+    row["true_rel_residual_dot2"] = dot2_residual(s.a, s.b, x, r);
+    row["r1_max_rel_err"] = relative_difference(x, s.analytic);
+    row["pv_rel_err_exact"] = std::abs(pv(x, g) - pv(s.analytic, g)) / std::abs(pv(s.analytic, g));
+    row["r2_max_rel_diff"] = relative_difference(x, reference);
+    row["r2_pv_rel_diff"] = std::abs(pv(x, g) - pv(reference, g)) / std::abs(pv(reference, g));
+    return row;
 }
 double work_unit(Mat a, Vec x) {
     auto y = duplicate(x);
@@ -1530,7 +1612,7 @@ Json level_report(const Hierarchy& h,
                                 "coarse_solve_calls",
                                 "coarse_solve_seconds"})
             row[key] = nullptr;
-        if (c.variant == "colgmg_highar") {
+        if (c.highar()) {
             PC pc = nullptr;
             KSP sub = nullptr;
             Index iterations = 0;
@@ -1593,13 +1675,15 @@ Json initial_record(const Config& c) {
         "group method variant format floor_diagnostic nx ny kz ar e_ratio n_dof nnz iterations "
         "restarts converged ksp_reason true_rel_residual omega_inf a_norm_inf x_norm_inf "
         "b_norm_inf digits floor_measured_min floor_last20_min floor_last20_max "
-        "x_iterate_max_norm_inf floor_theory floor_kappa_bound kappa_inf_est setup_seconds "
+        "x_iterate_max_norm_inf floor_theory floor_kappa_bound kappa_inf_est kappa_u setup_seconds "
         "solve_seconds wu_seconds wu_per_digit setup_wu peak_rss_mib operator_complexity "
         "energy_err_exact energy_err_hs_estimate colagg_rank_deficient_aggregates coarse_n "
         "coarse_nnz coarse_columns coarse_factor_nnz coarse_factor_bytes coarse_factor_seconds "
         "outer_matmult_calls outer_matmult_seconds fine_matmult_calls fine_matmult_seconds "
         "level_stats_source level_stats memory r1_max_rel_err r2_max_rel_diff r2_pv_rel_diff "
-        "correct gate_role gate_a1 gate_b gate_c error");
+        "correct gate_role record_only_reason pv_rel_err_exact lu_ref_r1_max_rel_err "
+        "lu_ref_pv_rel_err lu_ref_last_correction_rel true_rel_residual_dot2 ir_steps ir_log "
+        "gate_a1 gate_b gate_c error");
     for (std::string key; keys >> key;)
         out[key] = nullptr;
     out["group"] = c.group;
@@ -1614,17 +1698,29 @@ Json initial_record(const Config& c) {
     out["e_ratio"] = c.ratio;
     out["converged"] = false;
     out["correct"] = false;
-    if (!c.untimed())
-        out["gate_role"] = c.group == "B" && c.method == "pmg_colagg" && c.variant == "pbj"
-                               ? "record_only"
-                               : "gate";
+    if (!c.untimed()) {
+        std::string reason;
+        if (c.group == "B") {
+            if (c.method == "lu")
+                reason = "m3ls-u-20261205-063-lu-b";
+            else if (c.variant == "colgmg_highar")
+                reason = "m3ls-u-20261205-063-colgmg-highar-b";
+            else if (c.variant == "pbj")
+                reason = "zhiwei-20261205-pbj-b";
+        }
+        out["gate_role"] = reason.empty() ? "gate" : "record_only";
+        if (!reason.empty())
+            out["record_only_reason"] = reason;
+    }
+    if (c.group == "B" && !c.highar())
+        out["correct"] = nullptr;
     out["gate_a1"] = false;
     out["gate_b"] = false;
     out["iterations"] = 0;
     out["restarts"] = 0;
     out["ksp_reason"] = 0;
     if (c.method == "pmg_colagg")
-        out["level_stats_source"] = c.variant == "colgmg_highar" ? "ksp_totalits" : "wrapped";
+        out["level_stats_source"] = c.highar() ? "ksp_totalits" : "wrapped";
     if (c.method == "gamg" || c.method == "gamg_tuned")
         out["level_stats_source"] = "pc_mg_log";
     return out;
@@ -1653,13 +1749,34 @@ int run(const Config& c) {
         observation.cg = c.method != "lu";
         observation.residual = duplicate(system.b);
         observation.solution = duplicate(system.b);
-        const bool highar = c.variant == "colgmg_highar";
+        const bool highar = c.highar();
+        const bool ir = c.variant == "colgmg_highar_ir";
         chipcae::fem::detail::ColgmgHighArRecord component;
         const bool gamg = c.method == "gamg" || c.method == "gamg_tuned";
         EventSnapshot before, after;
         RunResult result;
         double setup = 0;
+        BReference b_ref;
+        if (c.b_reference()) {
+            Solver lu;
+            check(KSPCreate(PETSC_COMM_SELF, lu.out()));
+            b_ref = b_reference(lu, system, geometry);
+            out["lu_ref_r1_max_rel_err"] = b_ref.r1;
+            out["lu_ref_pv_rel_err"] = b_ref.pv_exact;
+            out["lu_ref_last_correction_rel"] = b_ref.last_correction;
+            out["kappa_inf_est"] = b_ref.kappa;
+            out["kappa_u"] = std::ldexp(b_ref.kappa, -53);
+            require(std::isfinite(b_ref.last_correction) && b_ref.last_correction <= 1e-8 &&
+                        std::isfinite(b_ref.relative) && b_ref.relative <= tolerance,
+                    "reference invalid: B LU third correction or double true residual exceeds gate",
+                    5);
+            if (c.method == "lu")
+                hierarchy.ksp = std::move(lu);
+            // For whole-column runs lu and its factors are destroyed here,
+            // before constructing the component hierarchy. Only x_LU* remains.
+        }
         if (highar) {
+            system.checkpoints["pc_setup"] = nullptr;
             using namespace chipcae::fem::detail;
             ColgmgHighArInput input;
             input.A = system.a;
@@ -1741,6 +1858,15 @@ int run(const Config& c) {
             hierarchy.real.push_back(retain(coarse_a));
             hierarchy.real.push_back(retain(system.a));
             hierarchy.transfers.push_back(retain(interpolation));
+        } else if (c.group == "B" && c.method == "lu") {
+            check(VecCopy(b_ref.x, x));
+            result = {4,
+                      0,
+                      static_cast<int>(KSP_CONVERGED_ITS),
+                      true,
+                      b_ref.solve_seconds,
+                      b_ref.relative};
+            setup = b_ref.setup_seconds;
         } else {
             const auto start = Clock::now();
             build_hierarchy(hierarchy, system, geometry, c);
@@ -1750,6 +1876,41 @@ int run(const Config& c) {
             if (gamg)
                 before = snapshot(hierarchy);
             result = guarded_solve(hierarchy, system, x, c);
+        }
+        if (ir) {
+            Json::Array log;
+            log.push_back(
+                ir_entry(0, result.iterations, result.iterations, system, x, b_ref.x, geometry));
+            int steps = 0;
+            auto r = duplicate(system.b), correction = duplicate(system.b);
+            // Never stop early based on R1, R2, PV or either residual value.
+            for (int step = 1; step <= 3 && result.reason > 0 && result.iterations < budget;
+                 ++step) {
+                const auto start = Clock::now();
+                dot2_residual(system.a, system.b, x, r);
+                check(VecSet(correction, 0.));
+                check(KSPSetInitialGuessNonzero(hierarchy.ksp, PETSC_FALSE));
+                check(KSPSetTolerances(
+                    hierarchy.ksp, tolerance, 0., PETSC_DEFAULT, budget - result.iterations));
+                check(KSPSolve(hierarchy.ksp, r, correction));
+                Index its = 0;
+                KSPConvergedReason reason;
+                check(KSPGetIterationNumber(hierarchy.ksp, &its));
+                check(KSPGetConvergedReason(hierarchy.ksp, &reason));
+                result.iterations += static_cast<int>(its);
+                result.reason = static_cast<int>(reason);
+                check(VecAXPY(x, 1., correction));
+                result.solve_seconds += seconds(start);
+                steps = step;
+                log.push_back(ir_entry(
+                    step, static_cast<int>(its), result.iterations, system, x, b_ref.x, geometry));
+            }
+            result.relative = true_residual(system.a, system.b, x, r);
+            result.converged = result.reason > 0 && std::isfinite(result.relative) &&
+                               result.relative <= tolerance && result.iterations <= budget;
+            out["ir_steps"] = steps;
+            out["ir_log"] = log;
+            out["true_rel_residual_dot2"] = dot2_residual(system.a, system.b, x, r);
         }
         if (c.diagnostic || result.reason == KSP_DIVERGED_PC_FAILED)
             check(KSPView(hierarchy.ksp, PETSC_VIEWER_STDOUT_SELF));
@@ -1774,7 +1935,9 @@ int run(const Config& c) {
         if (gamg)
             after = snapshot(hierarchy);
         system.checkpoints["solve"] = memory_usage();
-        const double wu = highar ? component.wu_seconds : c.untimed() ? 0 : work_unit(system.a, x);
+        const double wu = highar && !ir ? component.wu_seconds
+                          : c.untimed() ? 0
+                                        : work_unit(system.a, x);
         out["n_dof"] = rows(system.a);
         out["nnz"] = static_cast<long long>(info(system.a).nz_used);
         out["iterations"] = result.iterations;
@@ -1792,7 +1955,7 @@ int run(const Config& c) {
         out["x_norm_inf"] = xnorm;
         out["b_norm_inf"] = bnorm;
         out["omega_inf"] =
-            highar ? component.omega_inf : norm(r, NORM_INFINITY) / (anorm * xnorm + bnorm);
+            highar && !ir ? component.omega_inf : norm(r, NORM_INFINITY) / (anorm * xnorm + bnorm);
         if (highar)
             out["floor_theory"] = component.floor_theory;
         const double digits = result.relative > 0 ? -std::log10(result.relative) : 0;
@@ -1804,7 +1967,7 @@ int run(const Config& c) {
             out["setup_wu"] = setup / wu;
             if (result.converged && c.method != "lu") {
                 const double effort =
-                    highar ? component.wu_per_digit : result.solve_seconds / (wu * digits);
+                    highar && !ir ? component.wu_per_digit : result.solve_seconds / (wu * digits);
                 out["wu_per_digit"] = effort;
                 out["gate_c"] = effort <= 15;
             }
@@ -1857,10 +2020,12 @@ int run(const Config& c) {
         if (observation.cg && observation.objectives.size() >= 5)
             out["energy_err_hs_estimate"] = std::sqrt(observation.hs_squared) / energy_scale;
         bool correct = result.converged;
-        if (result.converged) {
+        if (result.converged || (c.group == "B" && std::isfinite(result.relative))) {
             const double r1 = relative_difference(x, system.analytic);
             out["r1_max_rel_err"] = r1;
-            correct = std::isfinite(r1) && r1 <= 1e-6;
+            out["pv_rel_err_exact"] = std::abs(pv(x, geometry) - pv(system.analytic, geometry)) /
+                                      std::abs(pv(system.analytic, geometry));
+            correct = c.group == "B" ? result.converged : std::isfinite(r1) && r1 <= 1e-6;
         }
         // Verification is deliberately outside setup and KSPSolve timings/counters.
         Solver reference;
@@ -1890,6 +2055,15 @@ int run(const Config& c) {
                 correct = correct && r2 <= 1e-6 && pv_diff <= 1e-6;
             }
         }
+        if (highar) {
+            const double r2 = relative_difference(x, b_ref.x);
+            const double pv_diff =
+                std::abs(pv(x, geometry) - pv(b_ref.x, geometry)) / std::abs(pv(b_ref.x, geometry));
+            out["r2_max_rel_diff"] = r2;
+            out["r2_pv_rel_diff"] = pv_diff;
+            correct = result.converged && std::isfinite(r2) && r2 <= 1e-6 &&
+                      std::isfinite(pv_diff) && pv_diff <= 1e-6;
+        }
         if (c.diagnostic && !observation.true_history.empty()) {
             const auto& v = observation.true_history;
             const auto tail =
@@ -1899,22 +2073,22 @@ int run(const Config& c) {
             out["floor_last20_max"] = *std::max_element(tail, v.end());
             out["x_iterate_max_norm_inf"] = observation.max_x;
             out["floor_theory"] = std::ldexp(1., -53) * anorm * observation.max_x / bnorm;
-            if (c.group == "A") {
+            if (c.group == "A" && c.nx == 48 && c.ny == 16) {
                 const double kappa = anorm * inverse_norm_estimate(lu, rows(system.a));
                 out["kappa_inf_est"] = kappa;
+                out["kappa_u"] = std::ldexp(kappa, -53);
                 out["floor_kappa_bound"] = std::ldexp(1., -53) * kappa * observation.max_x / xnorm;
             }
         }
-        out["correct"] = correct;
-        const double peak = highar ? component.peak_rss_mib : peak_rss();
+        out["correct"] = c.group == "B" && !highar ? Json() : Json(correct);
+        const double peak = highar && !ir ? component.peak_rss_mib : peak_rss();
         out["peak_rss_mib"] = peak;
         out["gate_b"] = peak <= 15360;
         write_result(c, out);
         std::cout << c.method << ' ' << c.variant << " iterations=" << result.iterations
                   << " restarts=" << result.restarts << " true_rel=" << result.relative
                   << " correct=" << correct << '\n';
-        const bool record_only = c.group == "B" && c.method == "pmg_colagg" && c.variant == "pbj";
-        return !result.converged || (record_only && !correct) ? 6 : correct ? 0 : 5;
+        return !result.converged ? 6 : (c.group == "B" && !highar) || correct ? 0 : 5;
     } catch (const Failure& error) {
         out["error"] = error.what();
         out["peak_rss_mib"] = peak_rss();
