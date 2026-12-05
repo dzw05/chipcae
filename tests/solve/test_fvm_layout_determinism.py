@@ -216,17 +216,42 @@ def reject(root, data, executable, env, option):
 def inner_override(root, data, executable, env):
     data['case']['solver']['linear']['preconditioner'] = 'gamg'
     # A bogus inner type must be diagnosed: a successful solve means the prefix
-    # was ignored. Then exercise a valid GAMG -> Jacobi override to catch dispatch
-    # that still calls PCMGGetCoarseSolve on the effective non-MG base PC.
+    # was ignored. Then exercise the permitted GAMG -> hypre override to catch
+    # dispatch that still calls PCMGGetCoarseSolve on the effective non-MG base.
+    # Jacobi with FGMRES exhausts this case's existing 500-iteration budget;
+    # hypre exercises the same dispatch without changing that budget or rtol.
     _, invalid = run(root, 'invalid-inner', data, executable, env,
                      '-fvm_elastic_inner_pc_type chipcae_nonexistent_pc')
     text = invalid.stdout + '\n' + invalid.stderr
     assert invalid.returncode != 0 and 'chipcae_nonexistent_pc' in text, text
-    out, process = run(root, 'inner-jacobi', data, executable, env,
-                       '-info -fvm_elastic_inner_pc_type jacobi')
+    out, process = run(root, 'inner-hypre', data, executable, env,
+                       '-info -fvm_elastic_inner_pc_type hypre')
     require_success(process)
     signatures(out)
     exit_record(process, 'pass', 'gamg')
+
+
+def reject_numerical_options(root, data, executable, env):
+    # SetFromOptions must not turn a diagnostic prefix into an alternate solver.
+    # Exercise options beyond the four structural guards, including ones without
+    # a getter that could be compared after parsing (e.g. convergence callbacks).
+    data['case']['solver']['linear']['preconditioner'] = 'gamg'
+    for option, value in [('ksp_gmres_restart', '12'),
+                          ('ksp_gmres_modifiedgramschmidt', ''),
+                          ('ksp_gmres_cgs_refinement_type', 'never'),
+                          ('ksp_divtol', '1e8'),
+                          ('ksp_initial_guess_nonzero', 'false'),
+                          ('ksp_convergence_test', 'skip'),
+                          ('ksp_reuse_preconditioner', 'true'),
+                          ('ksp_error_if_not_converged', 'true')]:
+        out, process = run(root, option, data, executable, env,
+                           f'-fvm_elastic_{option} {value} -info')
+        text = process.stdout + '\n' + process.stderr
+        assert process.returncode != 0, f'numerical option silently accepted: {option}\n{text}'
+        assert 'chipcae-solve: fvm.elastic:' in process.stderr, text
+        assert option in process.stderr, text
+        assert 'FVM_ELASTIC_EXIT' not in text, 'numerical override reached the solve loop'
+        no_published_step(out)
 
 
 def main():
@@ -235,7 +260,7 @@ def main():
     parser.add_argument('mpiexec')
     parser.add_argument('--check', default='layout', choices=[
         'layout', 'diagnostics-jacobi', 'diagnostics-gamg', 'failure', 'inner',
-        'pc_type', 'ksp_type', 'ksp_pc_side', 'ksp_norm_type'])
+        'pc_type', 'ksp_type', 'ksp_pc_side', 'ksp_norm_type', 'numerical'])
     args = parser.parse_args()
     env = child_environment()
     with tempfile.TemporaryDirectory(prefix='fvm-layout-') as temporary:
@@ -249,6 +274,8 @@ def main():
             failure_diagnostics(root, data, args.exe, env)
         elif args.check == 'inner':
             inner_override(root, data, args.exe, env)
+        elif args.check == 'numerical':
+            reject_numerical_options(root, data, args.exe, env)
         else:
             reject(root, data, args.exe, env, args.check)
 
