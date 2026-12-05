@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 
@@ -106,6 +107,10 @@ class CliAcceptance(unittest.TestCase):
         # the malformed-input tests. Fail an assertion before invoking Python.
         self.assertTrue(SCRIPT.is_file(), f"Missing feature: public CLI {SCRIPT.name}")
         env = dict(os.environ, GITHUB_STEP_SUMMARY=str(self.root / "env-summary.md"))
+        # Seven-only fixtures exercise the metadata-free CLI independently of
+        # the host CI run. Expanded-artifact tests supply their own identity.
+        for key in ("GITHUB_SHA", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"):
+            env.pop(key, None)
         proc = subprocess.run(
             [sys.executable, str(SCRIPT), *map(str, args)],
             cwd=self.root,
@@ -156,6 +161,12 @@ class CliAcceptance(unittest.TestCase):
             self.assertIn(value, serialized)
         for name in FVM:
             self.assertIn(name, self.summary.read_text(encoding="utf-8"))
+
+    def test_seven_only_fixtures_do_not_inherit_host_run_identity(self):
+        with patch.dict(os.environ, GITHUB_SHA="a" * 40, GITHUB_RUN_ID="123",
+                        GITHUB_RUN_ATTEMPT="1"):
+            self.compare()
+        self.assertEqual(section_names(self.report(), "covered"), set(FVM))
 
     def test_no_gate_execution_is_input_error(self):
         self.acceptance.unlink()

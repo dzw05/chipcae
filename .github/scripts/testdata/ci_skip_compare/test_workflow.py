@@ -13,6 +13,7 @@ import unittest
 import yaml
 
 from test_cli import FVM
+from acceptance_data import GROUPS
 
 
 REPO = Path(__file__).resolve().parents[4]
@@ -41,6 +42,7 @@ class WorkflowAcceptance(unittest.TestCase):
             "lint": "success", "build-test": build, "petsc-fvm-gate": gate,
             "build-clang-werror": "success", "mesh": "success", "desktop": "success",
         }
+        results.update({job: build for job in GROUPS if job != "petsc-fvm-gate"})
         env = dict(os.environ)
         for key, value in step.get("env", {}).items():
             env[key] = RESULT.sub(lambda match: results[match[1]], str(value))
@@ -216,7 +218,11 @@ class WorkflowAcceptance(unittest.TestCase):
 
     def test_gate_ctest_selection_matches_exactly_seven_names(self):
         self.assertTrue("petsc-fvm-gate" in self.jobs, "Missing seven-test CTest invocation")
-        commands = "\n".join(step.get("run", "") for step in self.jobs["petsc-fvm-gate"]["steps"])
+        selections = [step.get("run", "") for step in self.jobs["petsc-fvm-gate"]["steps"]
+                      if "--output-junit" in step.get("run", "")
+                      and "junit-fvm-acceptance.xml" in step.get("run", "")]
+        self.assertEqual(len(selections), 1, "Keep the dedicated seven-test acceptance step")
+        commands = selections[0]
         # Inspect arguments at the workflow/CTest boundary; do not run the
         # numerical product tests in this infrastructure-only acceptance suite.
         matches = re.findall(r"-R\s+(['\"])(.*?)\1", commands, re.DOTALL)

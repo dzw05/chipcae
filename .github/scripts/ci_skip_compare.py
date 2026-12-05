@@ -43,7 +43,10 @@ def read_job(inputs, job):
     for path in junit_files(inputs):
         root = ET.parse(path).getroot()
         roots[path] = root
-        for case in root.iter("testcase"):
+        cases = list(root.iter("testcase"))
+        if not cases:
+            raise InputError(f"Empty testcase collection in {path} for {job}")
+        for case in cases:
             name = case.get("name")
             if not name:
                 raise InputError(f"Testcase without a name: {path}")
@@ -59,6 +62,14 @@ def read_job(inputs, job):
                             "state": state, "has_failure": failed,
                             "message": "\n".join(messages),
                             "time": case.get("time", "unknown")})
+        case_failures = {id(child) for case in cases for child in case.iter()
+                         if child.tag in {"failure", "error"}}
+        for tag in ("failure", "error"):
+            if any(id(node) not in case_failures for node in root.iter(tag)):
+                records.append({"name": "<suite " + tag + ">", "job": job,
+                                "source": str(path), "state": "F", "has_failure": True,
+                                "message": "JUnit suite contains " + tag,
+                                "time": "unknown"})
     if not records:
         raise InputError(f"Empty testcase collection for {job}")
     records.sort(key=lambda row: (row["name"], row["source"], row["state"]))
@@ -141,6 +152,13 @@ def summary(report):
         lines.append(f"- {error}")
     for job, data in report.get("jobs", {}).items():
         lines.append(f"\n{job}:")
+        if "metadata" in data:
+            lines.append(f"- identity: {json.dumps(data['metadata'], sort_keys=True)}")
+        for key, value in data.get("evidence", {}).items():
+            fence = "```"
+            while fence in value:
+                fence += "`"
+            lines.extend((f"- {key}:", "", fence + "text", value, fence, ""))
         for key in ("S", "R", "U", "failures", "inconsistent"):
             lines.append(f"- {key}: {', '.join(data[key]) or '(none)'}")
         for row in data["records"]:
@@ -150,37 +168,151 @@ def summary(report):
                 while fence in row["message"]:
                     fence += "`"
                 lines.extend(("", fence + "text", row["message"], fence, ""))
-    for key in ("C", "covered", "uncovered"):
+    for key in ("C", "covered", "uncovered", "pending_baseline"):
         lines.append(f"\n{key}: {', '.join(report.get(key, [])) or '(none)'}")
     return "\n".join(lines) + "\n"
+
+
+def artifact_file(directory, name):
+    matches = list(Path(directory).rglob(name))
+    if len(matches) != 1 or not matches[0].is_file():
+        raise InputError(f"Expected one {name} in {directory}")
+    return matches[0]
+
+
+def verify_metadata(directory, job):
+    path = artifact_file(directory, "metadata.json")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (ValueError, OSError) as exc:
+        raise InputError(f"Invalid metadata {path}: {exc}") from exc
+    expected = {"job_id": job, "sha": os.environ.get("GITHUB_SHA"),
+                "run_id": os.environ.get("GITHUB_RUN_ID"),
+                "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT")}
+    for key, value in expected.items():
+        if not isinstance(data, dict) or not isinstance(data.get(key), str) or not data[key]:
+            raise InputError(f"Missing or invalid metadata {key}: {path}")
+        if not value or data[key] != value:
+            raise InputError(f"Mismatched metadata {key}: {path}; expected={value!r}")
+    return data
+
+
+def read_registry(path):
+    registry = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(registry, dict) or not isinstance(registry.get("tests"), list):
+        raise InputError(f"Invalid registry test collection: {path}")
+    seen = set()
+    for row in registry["tests"]:
+        if (not isinstance(row, dict) or not isinstance(row.get("name"), str)
+                or not row["name"] or not isinstance(row.get("job"), str)
+                or not row["job"] or not isinstance(row.get("wired"), bool)):
+            raise InputError(f"Invalid registry row: {path}")
+        if row["name"] in seen:
+            raise InputError(f"Duplicate registry name {row['name']}: {path}")
+        seen.add(row["name"])
+    if not seen:
+        raise InputError(f"Empty registry: {path}")
+    return registry
 
 
 def compare(args):
     report = {"result": "input error", "errors": [], "jobs": {}}
     status = 2
     try:
-        for directory in (args.default_junit, args.gate_junit):
+        specs = [("petsc-fvm-gate", args.gate_junit, args.coverage_names, args.required_names)]
+        specs.extend(args.required_job)
+        ids = ["build-test", *(spec[0] for spec in specs)]
+        if len(ids) != len(set(ids)):
+            raise InputError(f"Duplicate required job IDs: {ids}")
+        if {spec[0] for spec in args.required_job} & {"default", "gate"}:
+            raise InputError("Required job ID collides with reserved default/gate report IDs")
+        for directory in (args.default_junit, *(spec[1] for spec in specs)):
             if not Path(directory).is_dir():
                 raise InputError(f"Expected JUnit job directory: {directory}")
         default, _ = read_job([args.default_junit], "default")
         report["jobs"]["default"] = default
-        gate, roots = read_job([args.gate_junit], "gate")
-        report["jobs"]["gate"] = gate
         skipped = set(default["S"]) | set(default["U"])
-        passed = set(gate["R"])
-        required = FVM | (passed & skipped)
-        report.update(C=sorted(required), covered=sorted(required & passed),
-                      uncovered=sorted(skipped - passed))
+        passed, assigned = set(), set()
         errors = report["errors"]
-        errors.extend(acceptance_errors(roots))
-        coverage = read_names(args.coverage_names, "passed")
-        if coverage != passed:
-            errors.append(f"coverage-names differs from gate R: missing={sorted(passed - coverage)}, "
-                          f"extra={sorted(coverage - passed)}")
+        # Legacy seven-only CLI fixtures need no run identity. Expanded artifacts
+        # and every hosted comparison require it, including the default job.
+        identity = bool(args.registry or args.required_names or args.required_job
+                        or os.environ.get("GITHUB_SHA") or
+                        list(Path(args.gate_junit).rglob("required-names.txt")))
+        if identity:
+            default["metadata"] = verify_metadata(args.default_junit, "build-test")
+        expected_jobs = None
+        if args.registry:
+            registry = read_registry(args.registry)
+            expected_jobs = {}
+            for row in registry["tests"]:
+                if row["wired"]:
+                    expected_jobs.setdefault(row["job"], set()).add(row["name"])
+            if set(expected_jobs) != set(ids) - {"build-test"}:
+                raise InputError(f"Registry expected jobs {sorted(expected_jobs)}, got {ids[1:]}")
+            default_copy = artifact_file(args.default_junit, "coverage-names.txt")
+            if read_names(default_copy, "passed") != set(default["R"]):
+                errors.append("build-test coverage-names differs from default R")
+            for directory in (args.default_junit, *(spec[1] for spec in specs)):
+                for filename in ("timings.txt", "cache.txt", "required-names.txt"):
+                    artifact_file(directory, filename)
+            default["evidence"] = {
+                name: artifact_file(args.default_junit, name).read_text(encoding="utf-8")
+                for name in ("timings.txt", "cache.txt")}
+        for index, (job_id, directory, coverage_file, required_file) in enumerate(specs):
+            label = "gate" if index == 0 else job_id
+            data, roots = read_job([directory], label)
+            report["jobs"][label] = data
+            if identity:
+                data["metadata"] = verify_metadata(directory, job_id)
+            if expected_jobs is not None:
+                data["evidence"] = {
+                    name: artifact_file(directory, name).read_text(encoding="utf-8")
+                    for name in ("timings.txt", "cache.txt")}
+            if required_file is None:
+                requirements = (read_names(artifact_file(directory, "required-names.txt"), "passed")
+                                if identity else set(FVM))
+            else:
+                requirements = read_names(required_file, "passed")
+            if not requirements:
+                raise InputError(f"Empty required-names for {job_id}")
+            if index == 0:
+                errors.extend(acceptance_errors(roots))
+                if identity and not FVM <= requirements:
+                    errors.append(f"{job_id} missing assigned FVM names: {sorted(FVM - requirements)}")
+            if expected_jobs is not None:
+                expected = expected_jobs[job_id] | (FVM if index == 0 else set())
+                if requirements != expected:
+                    raise InputError(f"{job_id} required-names differs from registry: "
+                                     f"missing={sorted(expected - requirements)}, "
+                                     f"extra={sorted(requirements - expected)}")
+            own_passed = set(data["R"])
+            coverage = read_names(coverage_file, "passed")
+            if coverage != own_passed:
+                errors.append(f"{job_id} coverage-names differs from R: "
+                              f"missing={sorted(own_passed - coverage)}, "
+                              f"extra={sorted(coverage - own_passed)}")
+            missing = requirements - own_passed
+            if missing:
+                errors.append(f"{job_id} missing required execution: {sorted(missing)}")
+            data["required"] = sorted(requirements)
+            # Failures outside testcase elements must not vanish from evidence.
+            for path, root in roots.items():
+                if any(list(root.iter(tag)) for tag in ("failure", "error")):
+                    errors.append(f"{job_id} failure/error elements in {path}")
+            passed |= own_passed
+            assigned |= requirements
+        required = FVM | assigned | (passed & skipped)
+        report.update(mode=args.mode, C=sorted(required), covered=sorted(required & passed),
+                      uncovered=sorted((skipped | required) - passed))
+        baseline = read_registry(Path(__file__).with_name("ci_skip_jobs.json"))
+        report["pending_baseline"] = sorted({row["name"] for row in baseline["tests"]} - passed)
         if args.skips_default:
             verify_written(args.skips_default, skipped, "skips")
         if required - passed:
             errors.append(f"Missing required execution: {sorted(required - passed)}")
+        if args.mode == "full-b" and skipped - passed:
+            errors.append(f"Full B missing default S/U execution: {sorted(skipped - passed)}")
         for job, data in report["jobs"].items():
             for key in ("failures", "inconsistent"):
                 if data[key]:
@@ -212,6 +344,11 @@ def main():
         check.add_argument("--" + option, required=True)
     check.add_argument("--skips-default")
     check.add_argument("--summary-out")
+    check.add_argument("--mode", choices=("conditional-c", "full-b"), default="conditional-c")
+    check.add_argument("--required-job", nargs=4, action="append", default=[],
+                       metavar=("ID", "JUNIT_DIR", "COVERAGE_FILE", "REQUIRED_NAMES_FILE"))
+    check.add_argument("--required-names", help="Primary PETSc required-name copy")
+    check.add_argument("--registry", help="Require every wired registry job and its exact assigned names")
     args = parser.parse_args()
     try:
         return extract(args) if args.command == "extract" else compare(args)
