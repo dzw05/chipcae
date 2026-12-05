@@ -315,7 +315,6 @@ static void heatSourceMalformedLoadsAcceptance() {
     struct LoadsCase {
         const char* name;
         const char* json;
-        bool accepted = false;
     };
     const LoadsCase cases[] = {
         {"missing", nullptr},
@@ -327,7 +326,8 @@ static void heatSourceMalformedLoadsAcceptance() {
         {"null element", "[null]"},
         {"duplicate followed by non-object",
          R"([{"type":"heat_source","target":"layer:die_layer","power":1.0},1])"},
-        {"empty array", "[]", true}};
+        {"boundary followed by non-object",
+         R"([{"type":"fixed_temperature","target":"face:zmin","T":298.15},1])"}};
     const auto convection =
         Json::parse(R"({"type":"convection","target":"face:zmax","h":2,"T_inf":300})");
     int failures = 0;
@@ -345,6 +345,14 @@ static void heatSourceMalformedLoadsAcceptance() {
                 tree.setThermalMode(true);
                 require(doc.validate().empty(), "malformed loads fixture starts valid and thermal");
                 auto injected = doc.toJson();
+                auto withoutBoundary = injected;
+                withoutBoundary["loads"] = Json::array();
+                doc.applyJson(withoutBoundary);
+                require(doc.toJson() == withoutBoundary, "error seed injection is exact");
+                requireHeatSourceRejected(tree, "die_layer", 1.0);
+                require(tree.lastError() ==
+                            QStringLiteral("须先设置固定温度或对流边界，才能添加热源"),
+                        "seed boundary error before malformed loads rejection");
                 if (item.json)
                     injected["loads"] = Json::parse(item.json);
                 else
@@ -357,17 +365,10 @@ static void heatSourceMalformedLoadsAcceptance() {
                             "rejected convection load returns empty identity");
                     require(doc.toJson() == before,
                             "rejected convection load leaves document unchanged");
-                } else if (item.accepted) {
-                    const auto identity = tree.addHeatSource("die_layer", 1.0);
-                    requireHeatSourceAdded(
-                        doc,
-                        identity,
-                        0,
-                        Json::parse(
-                            R"({"type":"heat_source","target":"layer:die_layer","power":1.0})"));
                 } else {
                     requireHeatSourceRejected(tree, "die_layer", 1.0);
                 }
+                require(tree.lastError().isEmpty(), "malformed loads clear any boundary error");
                 std::cout << "PASS D14o-1 " << api << " loads " << item.name << '\n';
             } catch (const std::exception& error) {
                 ++failures;
@@ -382,6 +383,145 @@ static void heatSourceMalformedLoadsAcceptance() {
     }
 
     require(failures == 0, "D14o-1 malformed loads acceptance failures");
+}
+
+static void heatSourceBoundaryAcceptance() {
+    const char* withoutBoundary[] = {
+        "[]",
+        R"([{"type":"heat_source","target":"layer:substrate","power":1.0}])",
+        R"([{"type":"heat_source","target":"layer:die_layer","power":1.0}])",
+        R"([{"type":"uniform_temperature","T_ref":298.15,"T_target":398.15}])",
+        R"([{"type":"Fixed_temperature","target":"face:zmin","T":298.15}])",
+        R"([{"type":"Convection","target":"face:zmax","h":10,"T_inf":298.15}])",
+        R"([{"type":1}])",
+        "[{}]"};
+    for (const auto* loads : withoutBoundary) {
+        CaseDocument doc;
+        loadHeatSourceFixture(doc);
+        CaseTreeModel tree(&doc);
+        require(tree.lastError().isEmpty(), "new model has no boundary error");
+        tree.setThermalMode(true);
+        require(doc.validate().empty(), "boundary rejection fixture starts valid and thermal");
+        auto injected = doc.toJson();
+        injected["loads"] = Json::parse(loads);
+        doc.applyJson(injected);
+        require(doc.toJson() == injected, "boundary rejection injection is exact");
+        requireHeatSourceRejected(tree, "die_layer", 1.0);
+        require(tree.lastError() == QStringLiteral("须先设置固定温度或对流边界，才能添加热源"),
+                "object arrays without thermal boundary report exact readable error");
+    }
+
+    const char* boundaries[] = {
+        R"([{"type":"fixed_temperature","target":"face:zmin","T":298.15}])",
+        R"([{"type":"convection","target":"face:zmax","h":10,"T_inf":298.15}])"};
+    for (const auto* loads : boundaries) {
+        CaseDocument doc;
+        loadHeatSourceFixture(doc);
+        CaseTreeModel tree(&doc);
+        tree.setThermalMode(true);
+        require(doc.validate().empty(), "boundary success fixture starts valid and thermal");
+        auto injected = doc.toJson();
+        injected["loads"] = Json::array();
+        doc.applyJson(injected);
+        require(doc.toJson() == injected, "empty loads injection is exact");
+        requireHeatSourceRejected(tree, "die_layer", 1.0);
+        require(tree.lastError() == QStringLiteral("须先设置固定温度或对流边界，才能添加热源"),
+                "empty loads report boundary error before success");
+
+        injected["loads"] = Json::parse(loads);
+        doc.applyJson(injected);
+        require(doc.toJson() == injected, "thermal boundary injection is exact");
+        require(doc.validate().empty(), "literal thermal boundary fixture is valid");
+        const auto identity = tree.addHeatSource("die_layer", 1.0);
+        requireHeatSourceAdded(
+            doc,
+            identity,
+            1,
+            Json::parse(R"({"type":"heat_source","target":"layer:die_layer","power":1.0})"));
+        require(doc.toJson().at("loads").at(0) == injected.at("loads").at(0),
+                "heat source addition preserves existing thermal boundary");
+        require(tree.lastError().isEmpty(), "successful heat source clears boundary error");
+        requireHeatSourceRejected(tree, "die_layer", 1.0);
+        require(tree.lastError().isEmpty(), "duplicate with thermal boundary has no error text");
+    }
+}
+
+static void heatSourceLastErrorResetAcceptance() {
+    struct ResetCase {
+        const char* name;
+        void (*call)(CaseTreeModel&);
+    };
+    const ResetCase cases[] = {
+        {"unknown layer",
+         [](auto& tree) { requireHeatSourceRejected(tree, "unknown_layer", 1.0); }},
+        {"case-sensitive layer",
+         [](auto& tree) { requireHeatSourceRejected(tree, "Die_layer", 1.0); }},
+        {"empty layer", [](auto& tree) { requireHeatSourceRejected(tree, "", 1.0); }},
+        {"NaN power",
+         [](auto& tree) {
+             requireHeatSourceRejected(tree, "die_layer", std::numeric_limits<double>::quiet_NaN());
+         }},
+        {"infinite power",
+         [](auto& tree) {
+             requireHeatSourceRejected(tree, "die_layer", std::numeric_limits<double>::infinity());
+         }},
+        {"addLoad rejection",
+         [](auto& tree) {
+             const auto before = tree.document()->toJson();
+             require(tree.addLoad(Json::object()).isEmpty(), "invalid load is rejected");
+             require(tree.document()->toJson() == before, "invalid load leaves document unchanged");
+         }},
+        {"addLoad success",
+         [](auto& tree) {
+             require(
+                 !tree
+                      .addLoad(Json::parse(
+                          R"({"type":"convection","target":"face:zmax","h":10,"T_inf":298.15})"))
+                      .isEmpty(),
+                 "direct convection load succeeds after boundary error");
+         }},
+        {"addFixedFace",
+         [](auto& tree) {
+             require(!tree.addFixedFace("face:zmin").isEmpty(), "fixed face succeeds");
+         }},
+        {"remove",
+         [](auto& tree) {
+             require(!tree.remove("case:missing"), "unknown identity cannot be removed");
+         }},
+        {"edit",
+         [](auto& tree) {
+             require(!tree.edit("case:missing", Json::object()),
+                     "unknown identity cannot be edited");
+         }},
+        {"setThermalMode no-op", [](auto& tree) { tree.setThermalMode(true); }},
+        {"setThermalMode change", [](auto& tree) { tree.setThermalMode(false); }},
+        {"nonthermal heat source", [](auto& tree) {
+             const auto before = tree.document()->toJson();
+             auto nonthermal = before;
+             nonthermal["physics"] = Json::parse(R"([{"id":"mech","solver":"fem.solid"}])");
+             tree.document()->applyJson(nonthermal);
+             require(tree.document()->toJson() == nonthermal, "nonthermal injection is exact");
+             requireHeatSourceRejected(tree, "die_layer", 1.0);
+         }}};
+    for (const auto& item : cases) {
+        CaseDocument doc;
+        loadHeatSourceFixture(doc);
+        CaseTreeModel tree(&doc);
+        tree.setThermalMode(true);
+        const auto thermal = doc.toJson();
+        require(doc.validate().empty(), "error reset fixture starts valid and thermal");
+        auto injected = thermal;
+        injected["loads"] = Json::array();
+        doc.applyJson(injected);
+        require(doc.toJson() == injected, "error reset seed injection is exact");
+        requireHeatSourceRejected(tree, "die_layer", 1.0);
+        require(tree.lastError() == QStringLiteral("须先设置固定温度或对流边界，才能添加热源"),
+                "seed boundary error before each reset operation");
+        doc.applyJson(thermal);
+        require(doc.toJson() == thermal, "error reset restores exact valid thermal fixture");
+        item.call(tree);
+        require(tree.lastError().isEmpty(), item.name);
+    }
 }
 
 static void heatSourceEdgeCasesAcceptance() {
@@ -591,6 +731,8 @@ static void heatSourceAcceptance() {
         {"heat source rejected outside thermal mode", heatSourceOutsideThermalAcceptance},
         {"heat source added on layer", heatSourceAddedAcceptance},
         {"heat source malformed loads", heatSourceMalformedLoadsAcceptance},
+        {"heat source thermal boundary", heatSourceBoundaryAcceptance},
+        {"heat source error reset", heatSourceLastErrorResetAcceptance},
         {"heat source edge cases", heatSourceEdgeCasesAcceptance},
         {"heat source volumetric duplicate", heatSourceVolumetricDuplicateAcceptance},
         {"heat source missing layers", heatSourceMissingLayersAcceptance},

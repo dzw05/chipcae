@@ -23,6 +23,9 @@ void CaseTreeModel::setCaseSchemaPath(const QString& path) {
 QString CaseTreeModel::caseSchemaPath() const {
     return caseSchemaPath_;
 }
+QString CaseTreeModel::lastError() const {
+    return lastError_;
+}
 void CaseTreeModel::append(QStandardItem* parent,
                            const Json& value,
                            const QString& pointer,
@@ -184,6 +187,7 @@ QString CaseTreeModel::freshId() const {
     return QUuid::createUuid().toString(QUuid::WithoutBraces);
 }
 QString CaseTreeModel::addLoad(Json load) {
+    lastError_.clear();
     auto copy = document_->toJson();
     if (!copy.contains("physics") || !copy.contains("loads") || !copy.at("loads").is_array())
         return {};
@@ -203,6 +207,7 @@ QString CaseTreeModel::addLoad(Json load) {
     return apply(copy) ? "case:" + id : QString();
 }
 QString CaseTreeModel::addHeatSource(const QString& layerName, double power) {
+    lastError_.clear();
     const auto data = document_->toJson();
     bool thermal = false;
     if (data.contains("physics") && data.at("physics").is_array())
@@ -228,9 +233,18 @@ QString CaseTreeModel::addHeatSource(const QString& layerName, double power) {
         return {};
     if (!data.contains("loads") || !data.at("loads").is_array())
         return {};
-    for (const auto& load : data.at("loads").array_range())
+    bool hasThermalBoundary = false;
+    for (const auto& load : data.at("loads").array_range()) {
         if (!load.is_object())
             return {};
+        if (load.contains("type") && load.at("type").is_string() &&
+            (load.at("type") == "fixed_temperature" || load.at("type") == "convection"))
+            hasThermalBoundary = true;
+    }
+    if (!hasThermalBoundary) {
+        lastError_ = QStringLiteral("须先设置固定温度或对流边界，才能添加热源");
+        return {};
+    }
     const auto target = "layer:" + name;
     for (const auto& load : data.at("loads").array_range())
         if (load.contains("type") && load.at("type") == "heat_source" && load.contains("target") &&
@@ -243,6 +257,7 @@ QString CaseTreeModel::addHeatSource(const QString& layerName, double power) {
     return addLoad(load);
 }
 QString CaseTreeModel::addFixedFace(const QString& target) {
+    lastError_.clear();
     auto copy = document_->toJson();
     if (!copy.contains("constraints"))
         return {};
@@ -287,12 +302,15 @@ bool CaseTreeModel::mutate(const QString& identity, const Json* value) {
     return apply(copy);
 }
 bool CaseTreeModel::remove(const QString& identity) {
+    lastError_.clear();
     return mutate(identity, nullptr);
 }
 bool CaseTreeModel::edit(const QString& identity, Json value) {
+    lastError_.clear();
     return mutate(identity, &value);
 }
 void CaseTreeModel::setThermalMode(bool thermal) {
+    lastError_.clear();
     auto copy = document_->toJson();
     if (!copy.contains("physics"))
         return;

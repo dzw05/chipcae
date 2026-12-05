@@ -19,6 +19,7 @@ public:
     CaseDocument* document() const { return document_; }
     void setCaseSchemaPath(const QString& path);
     QString caseSchemaPath() const;
+    QString lastError() const;
     QModelIndex locate(const QString& pointer, const QString& source = "case") const;
     QString addLoad(Json load);
     QString addHeatSource(const QString& layerName, double power);
@@ -32,6 +33,7 @@ public:
 private:
     CaseDocument* document_;
     QString caseSchemaPath_;
+    QString lastError_;
     void append(QStandardItem* parent,
                 const Json& value,
                 const QString& pointer,
