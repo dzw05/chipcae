@@ -21,35 +21,35 @@ A lightweight dispatch process launches each measured child from a fresh address
 so fixture generation's inherited RSS high-water mark cannot mask the measured read.
 The parent generates fixtures. Each fresh child measures before construction and retains
 all returned vectors through the second RSS sample. The reference uses public HDF5 APIs
-and retains Points plus all nine field vectors simultaneously, excluding Connectivity.
+and retains Points, Connectivity and all nine field vectors simultaneously.
 Three children per size/mode provide minimum deltas and signed slopes. macOS RSS bytes
 are converted to KiB. Warm timing samples alternate reference/new three times, extended
 to five when both medians are below 0.002 seconds. Output includes the four JSON metrics
-from the brief. M2 must be at least 8192 KiB; M1 must be at most 8192 KiB and 0.45×M2;
-the new median must not exceed the reference median. There are no skip paths.
+from the brief. There are no skip paths.
 
-The original M1 accounting remains unresolved: the required Points+T+hex payload grows
-by 14,632.5 KiB between the grids, while the baseline benchmark omitted hex connectivity.
-This test preserves the specified thresholds and complete topology assertions. A ruling
-is needed before interpreting an eventual correct reader's M1 result; no topology may be
-silently omitted and no threshold is relaxed here.
+Ruling U-20261205-073 corrects the original benchmark's omission of mandatory
+Connectivity. The independent payload growth is 14,632.5 KiB for Points+T+hex and
+27,406.875 KiB for topology+all fields. M1 must be at most 16,384 KiB and 0.70×M2;
+M2 must be at least 20,480 KiB. The timing median must not exceed the reference median.
+Only these explicitly ruled efficiency assertions changed; all original accuracy
+and topology assertions remain intact. Malformed dataset ranks, component counts,
+and tuple counts also throw without leaking HDF5 objects.
 
-The TEST-FIRST acceptance is committed; the reader definitions remain empty linkage
-stubs, with no HDF5 reads or validation. Correctness and boundary assertions fail.
-The implementation pass stopped at plan item 1: no topology-accounting ruling was found
-in the supplied rulings. The frozen I6 1.2 contract does not resolve this benchmark issue.
-The naive-reader/selective-reader commits await that ruling; assertions remain unchanged.
+Development evidence (Release, Linux):
 
-The required payload difference is independently determined by the two grid sizes:
-161,040 additional points times 32 bytes for xyz plus T, and 153,600 additional hexes
-times 64 bytes for eight int64 indices. This totals 14,983,680 bytes (14,632.5 KiB),
-before allocation or HDF5 overhead. RSS deltas depend on the measurement environment;
-this payload calculation is not a measured RSS result. The unchanged reference's measured
-slope is 17,792 KiB, yielding a relative M1 limit of 8,006.4 KiB.
+- The existing failing-acceptance commit is preserved. With revised efficiency
+  accounting and seven malformed-shape cases, the empty reader fails 36 checks.
+- The first implementation deliberately reads every field and then filters.
+  Correctness and boundary checks all pass; both M1 checks fail, as required:
 
-An architect ruling is required on how mandatory connectivity is charged to M1 and
-whether the reference workload or efficiency criteria must change. The implementer
-cannot omit required topology or alter benchmark assertions without that ruling.
+```json
+{"m1_slope_kib":27428,"m2_slope_kib":27392,"t_ref_s":0.016114125,"t_new_s":0.015421053}
+```
+
+External development logs retain the original test-first output, the revised red
+run (`io-vtkhdf-subset-read-impl-red.txt`), and the naive run
+(`io-vtkhdf-subset-read-naive-acceptance.txt`). Selective implementation follows in
+its own commit.
 
 Configure Release with `CHIPCAE_ENABLE_HDF5=ON` and build `chipcae_io` plus
 `chipcae_autotest_tests_io_vtkhdf_subset_read_vtsr_subset_read`. Run:

@@ -261,7 +261,7 @@ std::vector<T> reference_dataset(hid_t group, const char* name) {
     return values;
 }
 
-// The specified reference retains Points and every field simultaneously, excluding Connectivity.
+// U-20261205-073: the reference retains mandatory topology and every field simultaneously.
 ResultsPartition reference_all(const fs::path& path) {
     H5 file(H5Fopen(path.c_str(), H5F_ACC_RDONLY, H5P_DEFAULT), H5Fclose);
     H5 hex(H5Gopen2(file, "/VTKHDF/hex", H5P_DEFAULT), H5Gclose);
@@ -269,6 +269,7 @@ ResultsPartition reference_all(const fs::path& path) {
     H5 cd(H5Gopen2(hex, "CellData", H5P_DEFAULT), H5Gclose);
     ResultsPartition p;
     p.points = reference_dataset<double>(hex, "Points");
+    p.hex = reference_dataset<Index>(hex, "Connectivity");
     p.T = reference_dataset<double>(pd, "T");
     p.U = reference_dataset<double>(pd, "U");
     p.layer_id = reference_dataset<std::int32_t>(cd, "layer_id");
@@ -409,13 +410,13 @@ void efficiency(Checks& tests,
         slopes[mode] = minima[1] - minima[0]; // Signed slopes; do not clamp negative noise.
     }
     tests.run("M2 reference slope", [&] {
-        require(slopes[1] >= 8192, "M2 slope must be >=8192 KiB; measurement invalid");
+        require(slopes[1] >= 20480, "M2 slope must be >=20480 KiB; measurement invalid");
     });
     tests.run("M1 absolute slope",
-              [&] { require(slopes[0] <= 8192, "M1 slope must be <=8192 KiB"); });
+              [&] { require(slopes[0] <= 16384, "M1 slope must be <=16384 KiB"); });
     tests.run("M1 relative slope", [&] {
-        require(static_cast<double>(slopes[0]) <= 0.45 * static_cast<double>(slopes[1]),
-                "M1 slope must be <=0.45*M2");
+        require(static_cast<double>(slopes[0]) <= 0.70 * static_cast<double>(slopes[1]),
+                "M1 slope must be <=0.70*M2");
     });
 
     std::vector<double> ref_times, new_times;
@@ -576,6 +577,47 @@ void boundaries(Checks& tests, const fs::path& path, const fs::path& root) {
         value[0] = 'x';
         check(H5Awrite(attr, type, value.data()));
     }));
+    // Reject malformed shapes before allocating or reading; these variants start from writer
+    // output.
+    struct BadShape {
+        const char* dataset;
+        std::vector<hsize_t> dims;
+        const char* request;
+    };
+    const std::vector<BadShape> shapes = {{"Points", {166419}, "T"},
+                                          {"Points", {55473, 2}, "T"},
+                                          {"Connectivity", {51200, 8}, "T"},
+                                          {"Connectivity", {7}, "T"},
+                                          {"PointData/T", {55472}, "T"},
+                                          {"PointData/U", {55473, 2}, "U"},
+                                          {"CellData/volume", {}, "volume"}};
+    for (std::size_t i = 0; i < shapes.size(); ++i) {
+        const auto& shape = shapes[i];
+        tests.run("malformed shape " + std::to_string(i), [&] {
+            const auto malformed = variant(path, "shape-" + std::to_string(i), [&](hid_t file) {
+                H5 hex(H5Gopen2(file, "/VTKHDF/hex", H5P_DEFAULT), H5Gclose);
+                check(H5Ldelete(hex, shape.dataset, H5P_DEFAULT));
+                H5 space(shape.dims.empty() ? H5Screate(H5S_SCALAR)
+                                            : H5Screate_simple(static_cast<int>(shape.dims.size()),
+                                                               shape.dims.data(),
+                                                               nullptr),
+                         H5Sclose);
+                H5 data(H5Dcreate2(hex,
+                                   shape.dataset,
+                                   H5T_NATIVE_DOUBLE,
+                                   space,
+                                   H5P_DEFAULT,
+                                   H5P_DEFAULT,
+                                   H5P_DEFAULT),
+                        H5Dclose);
+            });
+            const auto baseline = H5Fget_obj_count(H5F_OBJ_ALL, H5F_OBJ_ALL);
+            runtime_error_with([&] { (void)ResultsReader(malformed).read_hex({shape.request}); },
+                               shape.dataset);
+            require(H5Fget_obj_count(H5F_OBJ_ALL, H5F_OBJ_ALL) == baseline,
+                    "malformed dataset failure leaks HDF5 handles");
+        });
+    }
     for (const auto& bad : invalid)
         tests.run("invalid path " + bad.filename().string(), [&] {
             const auto baseline = H5Fget_obj_count(H5F_OBJ_ALL, H5F_OBJ_ALL);
