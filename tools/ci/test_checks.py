@@ -427,7 +427,7 @@ class CiYmlClangWerrorJobTests(unittest.TestCase):
     def test_ci_ok_needs_and_check(self):
         gate = self.jobs["ci-ok"]
         self.assertEqual(set(gate["needs"]),
-                         {"lint", "build-test", "build-clang-werror", "mesh", "desktop"})
+                         {"lint", "build-test", "petsc-fvm-gate", "build-clang-werror", "mesh", "desktop"})
         check = self._steps(gate)["Check results"]
         self.assertEqual(check["env"]["CLANG"], "${{ needs.build-clang-werror.result }}")
         self.assertIn('"$CLANG" = success', check["run"])
@@ -440,7 +440,7 @@ class CiYmlClangWerrorJobTests(unittest.TestCase):
             with self.subTest(CLANG=status):
                 env = os.environ.copy()
                 env.pop("BASH_ENV", None)
-                env.update(LINT="success", BUILD="success", MESH="success",
+                env.update(LINT="success", BUILD="success", PETSC="success", MESH="success",
                            DESKTOP="success", CLANG=status)
                 result = subprocess.run(
                     ["bash", "--noprofile", "--norc", "-euo", "pipefail", "-c", script],

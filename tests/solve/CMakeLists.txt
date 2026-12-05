@@ -184,6 +184,19 @@ if(TARGET chipcae_cut_bilayer)
 endif()
 
 if(_solve_backend AND TARGET chipcae-solve AND MFEM_USE_PETSC)
+    add_executable(chipcae_test_colgmg_highar_wire colgmg_highar_wire_unit.cpp)
+    target_include_directories(chipcae_test_colgmg_highar_wire PRIVATE
+        ${PROJECT_SOURCE_DIR}/solvers/fem/src ${PROJECT_SOURCE_DIR}/apps/chipcae-solve/src)
+    target_link_libraries(chipcae_test_colgmg_highar_wire PRIVATE chipcae::fem mfem MPI::MPI_CXX)
+    chipcae_set_warnings(chipcae_test_colgmg_highar_wire)
+    foreach(_highar_wire_sub IN ITEMS classify eligibility adapter contract stack)
+        add_test(NAME solve_colgmg_highar_wire_${_highar_wire_sub}
+            COMMAND chipcae_test_colgmg_highar_wire ${_highar_wire_sub})
+        set_tests_properties(solve_colgmg_highar_wire_${_highar_wire_sub} PROPERTIES
+            TIMEOUT 900 LABELS "solve;numerical"
+            ENVIRONMENT "OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1")
+    endforeach()
+
     add_executable(chipcae_test_column_gmg column_gmg_unit.cpp)
     target_include_directories(chipcae_test_column_gmg PRIVATE
         ${PROJECT_SOURCE_DIR}/solvers/fem/src ${PROJECT_SOURCE_DIR}/apps/chipcae-solve/src)
@@ -297,9 +310,16 @@ if(TARGET chipcae_solve_inputs)
         endforeach()
     endif()
 
-    # B is written today and remains disabled until region cutting is integrated.
-    foreach(_parts_case IN ITEMS solve_ring_rotated_c pending_covered pending_missing
-            pending_missing_reverse region_cut_receiver)
+    # SP6-B stage 1: coverage-gate cases run independently of region polygon support.
+    foreach(_parts_case IN ITEMS pending_missing pending_missing_reverse)
+        _parts_test(${_parts_case})
+        set_tests_properties(solve_parts_${_parts_case} PROPERTIES
+            LABELS "solve;parts;cut;sp6-b")
+    endforeach()
+    # Void-layer polygon support from solve-region-piece-union-finish is integrated.
+    # Keep the remaining eight B cases disabled until the architect freezes the
+    # solve_ring_rotated_c exit code and diagnostic for parts-disabled-restore stage 2.
+    foreach(_parts_case IN ITEMS solve_ring_rotated_c pending_covered region_cut_receiver)
         _parts_test(${_parts_case})
         set_tests_properties(solve_parts_${_parts_case} PROPERTIES
             DISABLED TRUE LABELS "solve;parts;cut;sp6-b")
