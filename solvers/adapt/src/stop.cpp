@@ -107,6 +107,7 @@ Result<GciResult> gci(std::span<const double> q,
     const long double log_rf =
         std::log(static_cast<long double>(n[last]) / n[last - 1]) / kEffectiveDimension;
     long double p = *policy.theoretical_order;
+    long double fine_difference = std::expm1(p * log_rf);
     double fs = kConservativeSafetyFactor;
     const bool observed = q.size() >= 3;
     if (observed) {
@@ -119,31 +120,64 @@ Result<GciResult> gci(std::span<const double> q,
         // p_obs<=0, even when the refinement ratios differ.
         if (!(target > std::log(log_rc / log_rf)))
             return stern();
-        const auto log_ratio = [&](long double order) {
-            return order * log_rf + std::log(std::expm1(order * log_rc)) -
-                   std::log(std::expm1(order * log_rf));
-        };
-        long double lower = 0, upper = *policy.maximum_observed_order;
-        if (!std::isfinite(log_ratio(upper)) || log_ratio(upper) < target)
-            return stern();
-        bool solved = false;
-        for (unsigned iteration = 0; iteration < kMaximumRootIterations; ++iteration) {
-            p = (lower + upper) / 2;
-            if (log_ratio(p) > target)
-                upper = p;
-            else
-                lower = p;
-            if (upper - lower <= *policy.root_relative_tolerance * p) {
-                solved = true;
-                break;
+        if (log_rf == log_rc) {
+            // Equal ratios: dc/df = rf^p. Avoid inserting an approximate
+            // observed order into expm1(p*log_rf), which amplifies root error.
+            p = target / log_rf;
+            if (!std::isfinite(p) || p > *policy.maximum_observed_order)
+                return stern();
+            fine_difference = (dc - df) / df;
+        } else {
+            // Solve the same Richardson equation directly for x = rf^p - 1:
+            // dc/df = (1+x) * ((1+x)^(log_rc/log_rf) - 1) / x.
+            // GCI then uses x itself, without recomputing it from rounded p.
+            const auto log_ratio = [&](long double x) {
+                const long double t = std::log1p(x);
+                return t + std::log(std::expm1(t * (log_rc / log_rf)) / x);
+            };
+            long double lower = 0;
+            long double upper = std::expm1(*policy.maximum_observed_order * log_rf);
+            if (!std::isfinite(upper) || !std::isfinite(log_ratio(upper)) ||
+                log_ratio(upper) < target)
+                return stern();
+            // A policy tolerance on p does not bound the relative GCI error.
+            // Resolve its denominator to arithmetic precision even for a loose policy.
+            const long double tolerance =
+                std::min(static_cast<long double>(*policy.root_relative_tolerance),
+                         8 * std::numeric_limits<long double>::epsilon());
+            bool solved = false;
+            for (unsigned iteration = 0; iteration < kMaximumRootIterations; ++iteration) {
+                // Bisect log(1+x) for a wide bracket so even a large maximum
+                // order fits the iteration budget; finish directly in x.
+                fine_difference = upper > 1 && lower < upper / 2
+                                      ? std::expm1((std::log1p(lower) + std::log1p(upper)) / 2)
+                                      : lower + (upper - lower) / 2;
+                if (fine_difference == lower || fine_difference == upper) {
+                    solved = true;
+                    break;
+                }
+                const long double ratio = log_ratio(fine_difference);
+                if (ratio == target) {
+                    solved = true;
+                    break;
+                }
+                if (ratio > target)
+                    upper = fine_difference;
+                else
+                    lower = fine_difference;
+                if (upper - lower <= tolerance * fine_difference) {
+                    solved = true;
+                    break;
+                }
             }
+            p = std::log1p(fine_difference) / log_rf;
+            if (!solved || !(p > 0) || !std::isfinite(p))
+                return stern();
         }
-        if (!solved || !(p > 0) || !std::isfinite(p))
-            return stern();
         if (std::abs(p - *policy.theoretical_order) <= *policy.order_neighborhood)
             fs = kObservedSafetyFactor;
     }
-    const long double denominator = scale * std::expm1(p * log_rf);
+    const long double denominator = scale * fine_difference;
     const long double value =
         fs * std::abs(static_cast<long double>(q[last - 1]) - q[last]) / denominator;
     if (!(denominator > 0) || !std::isfinite(value))
