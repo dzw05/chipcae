@@ -358,7 +358,11 @@ int main(int argc, char** argv) {
             {"--thickness-levels 2 --thickness-levels 3", "duplicate option: --thickness-levels"},
             {"--Thickness-Levels 2", "unexpected argument: --Thickness-Levels"},
             {"--thickness-levels 2 --surface custom.eb.vtkhdf",
-             "--surface cannot be combined with --thickness-levels"}};
+             "--surface cannot be combined with --thickness-levels"},
+            {"--kz-min 2 --thickness-levels 2",
+             "--kz-min cannot be combined with --thickness-levels"},
+            {"--thickness-levels 2 --kz-min 2",
+             "--kz-min cannot be combined with --thickness-levels"}};
         for (std::size_t i = 0; i < option_errors.size(); ++i)
             test("option_errors/" + option_errors[i].first, [&] {
                 const auto run = invoke(executable,
@@ -382,6 +386,8 @@ int main(int argc, char** argv) {
         });
         test("budget_stops_before_production", [&] {
             const auto event = Json::parse(baseline.success());
+            expect(event.at("padded_cells").as<int>() == 0,
+                   "explicit levels=1 baseline has no hierarchy padding");
             const auto dense = event.at("cell_count").as<int>() + event.at("void_cells").as<int>();
             expect(dense > 1 && dense % 2 == 0, "positive even dense production count");
             const auto run = invoke(executable,
