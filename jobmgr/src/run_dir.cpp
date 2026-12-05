@@ -158,6 +158,8 @@ std::string issued_at() {
 void persist(const chipcae::jobs::v1::Job& job) {
     write_file_atomic(std::filesystem::path(job.result_dir()) / "job.pb", job.SerializeAsString());
 }
+// Test-first stub: failure injection is intentionally not implemented yet.
+void set_append_control_force_write_error(bool) {}
 void append_control(const std::filesystem::path& path, const std::string& line) {
     const int fd = ::open(path.c_str(), O_WRONLY | O_APPEND | O_CLOEXEC);
     if (fd < 0)

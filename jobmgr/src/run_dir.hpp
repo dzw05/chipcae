@@ -21,4 +21,5 @@ void stamp(google::protobuf::Timestamp* timestamp);
 std::string issued_at();
 void persist(const chipcae::jobs::v1::Job& job);
 void append_control(const std::filesystem::path& path, const std::string& line);
+void set_append_control_force_write_error(bool enable);
 } // namespace chipcae::jobmgr::detail
