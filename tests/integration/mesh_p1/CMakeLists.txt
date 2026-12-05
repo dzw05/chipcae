@@ -214,6 +214,7 @@ if(CHIPCAE_ENABLE_JSONCONS)
 endif()
 
 add_executable(k1_thickness_levels thickness_levels.cpp)
+target_include_directories(k1_thickness_levels PRIVATE ${PROJECT_SOURCE_DIR}/mesh/background/src)
 target_link_libraries(k1_thickness_levels PRIVATE chipcae_mesh_background chipcae_mesh_cut)
 target_compile_definitions(k1_thickness_levels PRIVATE K1_ROOT="${PROJECT_SOURCE_DIR}")
 chipcae_set_warnings(k1_thickness_levels)
