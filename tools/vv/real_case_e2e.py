@@ -1051,7 +1051,11 @@ def _expected_materials(stack, parts):
     materials = {p["material"] for p in parts}
     for layer in stack["layers"]:
         if layer.get("body", "board") == "board":
-            materials.add(layer["material"])
+            if "material" in layer:
+                materials.add(layer["material"])
+            else:
+                for region in layer["regions"]:
+                    materials.add(region["material"])
     return materials
 
 
