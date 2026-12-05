@@ -809,6 +809,22 @@ int main(int argc, char** argv) {
                 },
                 "mesh.axes[0] needs at least 2 grid lines");
         });
+        run("malformed_axes/first_invalid_axis1", [] {
+            malformed_report(
+                [](auto& mesh) {
+                    mesh.axes[1].clear();
+                    mesh.axes[2].clear();
+                },
+                "mesh.axes[1] needs at least 2 grid lines");
+        });
+        run("malformed_axes/one_line_before_empty", [] {
+            malformed_report(
+                [](auto& mesh) {
+                    mesh.axes[0].resize(1);
+                    mesh.axes[2].clear();
+                },
+                "mesh.axes[0] needs at least 2 grid lines");
+        });
         run("malformed_axes/connectivity_first", [] {
             malformed_report(
                 [](auto& mesh) {
