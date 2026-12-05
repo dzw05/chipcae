@@ -1446,10 +1446,11 @@ void rebuild_faces(const HexMeshArrays& mesh, HexMeshArrays& m, CutLayerArrays& 
         c.gp_owner_rank.push_back(m.partitioning[p.a]);
     }
 }
-// Only changed fields are populated; large immutable mesh fields stay in mesh.
+// Preparation owns output metadata and index maps, never a second set of cells/nodes.
 struct PreparedCut {
     HexMeshArrays mesh;
     CutLayerArrays cut;
+    std::vector<Local> element_map, node_map;
 };
 void fill_partial_shared_faces(const HexMeshArrays& mesh, CutLayerArrays& cut) {
     for (auto& gids : cut.psf_elem_gid)
@@ -1611,12 +1612,10 @@ Expected<PreparedCut> prepare_finalize(const HexMeshArrays& mesh,
     m.preparation_report = mesh.preparation_report;
     register_embedded(m, c);
     std::set<Local> empty(c.void_elem.begin(), c.void_elem.end());
-    std::vector<Local> map(mesh.attribute.size(), -1);
+    auto& map = prepared.element_map;
+    map.assign(mesh.attribute.size(), -1);
     const auto kept = mesh.attribute.size() - (o.keep_void ? 0 : empty.size());
-    m.hex.reserve(8 * kept);
     m.attribute.reserve(kept);
-    m.elem_gid.reserve(kept);
-    m.partitioning.reserve(kept);
     m.pending_cut.reserve(mesh.pending_cut.size());
     if (o.keep_void && !empty.empty()) {
         c.void_attribute = static_cast<Local>(m.attr_table.entries.size() + 1);
@@ -1625,17 +1624,12 @@ Expected<PreparedCut> prepare_finalize(const HexMeshArrays& mesh,
     for (std::size_t e = 0; e < mesh.attribute.size(); ++e)
         if (o.keep_void || !empty.contains(static_cast<Local>(e))) {
             map[e] = static_cast<Local>(m.attribute.size());
-            m.hex.insert(m.hex.end(), mesh.hex.begin() + 8 * e, mesh.hex.begin() + 8 * (e + 1));
             m.attribute.push_back(empty.contains(static_cast<Local>(e)) ? c.void_attribute
                                                                         : mesh.attribute[e]);
-            m.elem_gid.push_back(mesh.elem_gid[e]);
-            m.partitioning.push_back(mesh.partitioning[e]);
         }
     if (c.polyhedra)
         for (auto& e : c.polyhedra->point_parent_elem)
             e = map[e];
-    for (auto& e : c.cut_elem)
-        e = map[e];
     for (auto& e : c.eb_parent_elem)
         e = map[e];
     if (o.keep_void) {
@@ -1668,47 +1662,102 @@ Expected<PreparedCut> prepare_finalize(const HexMeshArrays& mesh,
         list = std::move(kept);
     }
     m.attr_table.entries = std::move(records);
-    rebuild_faces(mesh, m, c);
-    // Compact vertices transactionally, preserving their original global identities.
-    std::vector<Local> remap(mesh.node_gid.size(), -1);
-    for (auto v : m.hex)
-        remap[v] = 0;
-    HexMeshArrays nodes;
-    const auto kept_nodes = static_cast<std::size_t>(std::count(remap.begin(), remap.end(), 0));
-    nodes.vertices.reserve(3 * kept_nodes);
-    nodes.node_gid.reserve(kept_nodes);
-    nodes.node_layer.reserve(kept_nodes);
-    nodes.node_column.reserve(kept_nodes);
+    // Plan compaction against the immutable input; commit reuses its large buffers.
+    auto& remap = prepared.node_map;
+    remap.assign(mesh.node_gid.size(), -1);
+    for (std::size_t e = 0; e < map.size(); ++e)
+        if (map[e] >= 0)
+            for (int j = 0; j < 8; ++j)
+                remap[mesh.hex[8 * e + j]] = 0;
+    std::size_t kept_nodes = 0;
     for (std::size_t v = 0; v < remap.size(); ++v)
-        if (remap[v] == 0) {
-            remap[v] = static_cast<Local>(nodes.node_gid.size());
-            nodes.vertices.insert(nodes.vertices.end(),
-                                  mesh.vertices.begin() + 3 * v,
-                                  mesh.vertices.begin() + 3 * v + 3);
-            nodes.node_gid.push_back(mesh.node_gid[v]);
-            nodes.node_layer.push_back(mesh.node_layer[v]);
-            nodes.node_column.push_back(mesh.node_column[v]);
-        }
-    for (auto& v : m.hex)
-        v = remap[v];
-    for (auto& v : m.bdr_quad)
-        v = remap[v];
+        if (remap[v] == 0)
+            remap[v] = static_cast<Local>(kept_nodes++);
     for (auto& ls : c.level_sets) {
-        std::vector<Real> phi;
-        phi.reserve(kept_nodes);
         for (std::size_t v = 0; v < remap.size(); ++v)
             if (remap[v] >= 0)
-                phi.push_back(ls.phi[v]);
-        ls.phi = std::move(phi);
+                ls.phi[remap[v]] = ls.phi[v];
+        ls.phi.resize(kept_nodes);
     }
-    m.vertices = std::move(nodes.vertices);
-    m.node_gid = std::move(nodes.node_gid);
-    m.node_layer = std::move(nodes.node_layer);
-    m.node_column = std::move(nodes.node_column);
     m.attr_frame.assign(9 * m.attr_table.entries.size(), 0);
     for (std::size_t a = 0; a < m.attr_table.entries.size(); ++a)
         for (int d = 0; d < 3; ++d)
             m.attr_frame[9 * a + 4 * d] = 1;
+    if (union_call) {
+        if (c.sub_off.size() != c.cut_elem.size() + 1 ||
+            c.cut_elem_gid.size() != c.cut_elem.size() ||
+            c.exterior_area_vector.size() != c.cut_elem.size() ||
+            c.sub_attribute.size() != c.cut_elem.size() ||
+            c.sub_volfrac.size() != c.cut_elem.size() || c.vq_off.size() != c.cut_elem.size() + 1 ||
+            c.bq_off.size() != c.cut_elem.size() + 1 || c.sq_off.size() != c.cut_elem.size() + 1 ||
+            static_cast<std::size_t>(c.vq_off.back()) != c.vq_w.size() ||
+            static_cast<std::size_t>(c.bq_off.back()) != c.bq_w.size() ||
+            static_cast<std::size_t>(c.sq_off.back()) != c.sq_w.size())
+            return Error{"cut/union", "invalid remapped quadrature"};
+        for (const auto& ls : c.level_sets)
+            if (ls.phi.size() != kept_nodes)
+                return Error{"cut/union", "invalid remapped level set"};
+        for (std::size_t row = 0; row < c.cut_elem.size(); ++row) {
+            auto e = c.cut_elem[row];
+            if (e < 0 || static_cast<std::size_t>(e) >= map.size() || map[e] < 0 ||
+                static_cast<std::size_t>(map[e]) >= m.attribute.size() ||
+                c.cut_elem_gid[row] != mesh.elem_gid[e])
+                return Error{"cut/union", "invalid remapped element"};
+        }
+        for (auto sub : c.small_subs)
+            if (sub < 0 || static_cast<std::size_t>(sub) >= c.sub_attribute.size())
+                return Error{"cut/union", "invalid remapped small subcell"};
+        if (auto fault = union_fault("final_validation", true, pending_void))
+            return *fault;
+    }
+    for (auto& e : c.cut_elem)
+        e = map[e];
+    return prepared;
+}
+CutLayerArrays commit_finalize(HexMeshArrays& mesh, PreparedCut&& prepared) {
+    auto& m = prepared.mesh;
+    auto& c = prepared.cut;
+    // All error returns, including outline's empty-domain check, precede mutation.
+    // Compact forward: every destination is at or below its source index.
+    m.hex.swap(mesh.hex);
+    m.elem_gid.swap(mesh.elem_gid);
+    m.partitioning.swap(mesh.partitioning);
+    for (std::size_t e = 0; e < prepared.element_map.size(); ++e)
+        if (const auto target = prepared.element_map[e]; target >= 0) {
+            const auto offset = static_cast<std::size_t>(target);
+            std::copy_n(m.hex.begin() + 8 * e, 8, m.hex.begin() + 8 * offset);
+            m.elem_gid[target] = m.elem_gid[e];
+            m.partitioning[target] = m.partitioning[e];
+        }
+    m.hex.resize(8 * m.attribute.size());
+    m.elem_gid.resize(m.attribute.size());
+    m.partitioning.resize(m.attribute.size());
+    std::vector<Local>().swap(prepared.element_map);
+    // The input still owns its original boundary and coordinates for this scan.
+    rebuild_faces(mesh, m, c);
+    m.vertices.swap(mesh.vertices);
+    m.node_gid.swap(mesh.node_gid);
+    m.node_layer.swap(mesh.node_layer);
+    m.node_column.swap(mesh.node_column);
+    std::size_t kept_nodes = 0;
+    for (std::size_t v = 0; v < prepared.node_map.size(); ++v)
+        if (const auto target = prepared.node_map[v]; target >= 0) {
+            const auto offset = static_cast<std::size_t>(target);
+            std::copy_n(m.vertices.begin() + 3 * v, 3, m.vertices.begin() + 3 * offset);
+            m.node_gid[target] = m.node_gid[v];
+            m.node_layer[target] = m.node_layer[v];
+            m.node_column[target] = m.node_column[v];
+            ++kept_nodes;
+        }
+    m.vertices.resize(3 * kept_nodes);
+    m.node_gid.resize(kept_nodes);
+    m.node_layer.resize(kept_nodes);
+    m.node_column.resize(kept_nodes);
+    for (auto& v : m.hex)
+        v = prepared.node_map[v];
+    for (auto& v : m.bdr_quad)
+        v = prepared.node_map[v];
+    std::vector<Local>().swap(prepared.node_map);
     for (const auto& [name, list] : c.face_sets) {
         HexMeshArrays::InterfaceReport* report = nullptr;
         for (auto& r : m.preparation_report)
@@ -1729,37 +1778,7 @@ Expected<PreparedCut> prepare_finalize(const HexMeshArrays& mesh,
                 std::find(list.begin(), list.end(), c.bq_bdr_attr[c.bq_off[sub]]) != list.end())
                 ++report->cut_faces;
     }
-    if (union_call) {
-        if (c.sub_off.size() != c.cut_elem.size() + 1 ||
-            c.cut_elem_gid.size() != c.cut_elem.size() ||
-            c.exterior_area_vector.size() != c.cut_elem.size() ||
-            c.sub_attribute.size() != c.cut_elem.size() ||
-            c.sub_volfrac.size() != c.cut_elem.size() || c.vq_off.size() != c.cut_elem.size() + 1 ||
-            c.bq_off.size() != c.cut_elem.size() + 1 || c.sq_off.size() != c.cut_elem.size() + 1 ||
-            static_cast<std::size_t>(c.vq_off.back()) != c.vq_w.size() ||
-            static_cast<std::size_t>(c.bq_off.back()) != c.bq_w.size() ||
-            static_cast<std::size_t>(c.sq_off.back()) != c.sq_w.size())
-            return Error{"cut/union", "invalid remapped quadrature"};
-        for (const auto& ls : c.level_sets)
-            if (ls.phi.size() != m.node_gid.size())
-                return Error{"cut/union", "invalid remapped level set"};
-        for (std::size_t row = 0; row < c.cut_elem.size(); ++row) {
-            auto e = c.cut_elem[row];
-            if (e < 0 || static_cast<std::size_t>(e) >= m.attribute.size() ||
-                c.cut_elem_gid[row] != m.elem_gid[e])
-                return Error{"cut/union", "invalid remapped element"};
-        }
-        for (auto sub : c.small_subs)
-            if (sub < 0 || static_cast<std::size_t>(sub) >= c.sub_attribute.size())
-                return Error{"cut/union", "invalid remapped small subcell"};
-        if (auto fault = union_fault("final_validation", true, pending_void))
-            return *fault;
-    }
     fill_partial_shared_faces(m, c);
-    return prepared;
-}
-CutLayerArrays commit_finalize(HexMeshArrays& mesh, PreparedCut&& prepared) {
-    auto& m = prepared.mesh;
     mesh.vertices.swap(m.vertices);
     mesh.hex.swap(m.hex);
     mesh.attribute.swap(m.attribute);
@@ -1856,7 +1875,7 @@ Expected<std::optional<CutLayerArrays>> apply_outline_cut(HexMeshArrays& mesh,
             return clipped.error();
         return Error{"outline", clipped.error().path + ": " + clipped.error().reason};
     }
-    if (clipped.value().mesh.elem_gid.empty())
+    if (clipped.value().mesh.attribute.empty())
         return Error{"outline", "empty cut domain"};
     return std::optional<CutLayerArrays>{commit_finalize(mesh, std::move(clipped.value()))};
 }
