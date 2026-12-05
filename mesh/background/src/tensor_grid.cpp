@@ -950,6 +950,13 @@ build_tensor_grid(const StackModel& s, const GridOptions& o, const Polyset* poly
         return part.error();
     for (auto e : retained)
         m.partitioning.push_back(part.value()[e]);
+    // Column numbering and expanded ranks are no longer needed. Release their
+    // storage before shared-face discovery builds its large temporary map.
+    std::vector<std::size_t>().swap(columns);
+    std::vector<std::size_t>().swap(node_columns);
+    std::vector<Local>().swap(node_index);
+    std::vector<std::size_t>().swap(retained);
+    std::vector<Local>().swap(part.value());
     // Prune unused nodes while preserving their original global IDs.
     if (std::any_of(s.layers.begin(), s.layers.end(), [](const auto& layer) {
             return layer.material.empty();
