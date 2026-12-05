@@ -184,7 +184,7 @@ build() {
 fetch "metis-$METIS_VERSION" "$METIS_URL"
 build metis "$work/src/metis-$METIS_VERSION" -DGKLIB_PATH="$work/src/metis-$METIS_VERSION/GKlib" -DSHARED=ON
 fetch "hypre-$HYPRE_VERSION" "$HYPRE_URL"
-build hypre "$work/src/hypre-$HYPRE_VERSION/src" -DHYPRE_ENABLE_MPI=ON -DHYPRE_BUILD_TESTS=OFF -DHYPRE_ENABLE_SHARED=ON
+build hypre "$work/src/hypre-$HYPRE_VERSION/src" -DHYPRE_ENABLE_MPI=ON -DHYPRE_BUILD_TESTS=OFF -DHYPRE_ENABLE_SHARED=ON -DBUILD_SHARED_LIBS=ON -DCMAKE_POSITION_INDEPENDENT_CODE=ON
 fetch "hdf5-$HDF5_VERSION" "$HDF5_URL"
 build hdf5 "$work/src/hdf5-$HDF5_VERSION" -DHDF5_ENABLE_PARALLEL=ON -DBUILD_STATIC_LIBS=OFF \
   -DHDF5_BUILD_TOOLS=OFF -DHDF5_BUILD_HL_LIB=OFF -DHDF5_BUILD_CPP_LIB=OFF \
@@ -204,13 +204,13 @@ tar -xzf "$work/petsc-$PETSC_VERSION.tar.gz" -C "$petsc_source" --strip-componen
   python3 ./configure --prefix="$prefix" PETSC_ARCH=arch-ci-cpu \
     --with-cc=mpicc --with-cxx=mpicxx --with-mpi=1 \
     --with-blaslapack-lib=-lopenblas --with-cuda=0 --with-fortran-bindings=0 \
-    --with-fc=0 --with-debugging=0 --with-shared-libraries=1 --with-make-np=2
+    --with-fc=0 --with-debugging=0 --with-hypre-dir="$prefix" --with-shared-libraries=1 --with-make-np=2
   make -j2 PETSC_DIR="$petsc_source" PETSC_ARCH=arch-ci-cpu all
   make -j2 PETSC_DIR="$petsc_source" PETSC_ARCH=arch-ci-cpu install
 )
 fetch "mfem-$MFEM_VERSION" "$MFEM_URL"
 build mfem "$work/src/mfem-$MFEM_VERSION" -DMFEM_USE_MPI=ON -DMFEM_USE_METIS=ON \
-  -DMFEM_USE_PETSC=ON -DPETSC_DIR="$prefix" \
+  -DMFEM_USE_PETSC=ON -DPETSC_DIR="$prefix" -DPETSC_ARCH:STRING="${PETSC_ARCH:-}" \
   -DHYPRE_DIR="$prefix" -DMETIS_DIR="$prefix" -DMFEM_ENABLE_TESTING=OFF \
   -DMFEM_ENABLE_EXAMPLES=OFF -DMFEM_ENABLE_MINIAPPS=OFF -DMFEM_USE_CUDA=OFF
 # Validate the install before publishing metadata or success. The legacy verifier

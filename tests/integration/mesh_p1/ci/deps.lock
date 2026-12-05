@@ -15,9 +15,9 @@ EXPAT_VERSION=2.10.0
 EXPAT_URL=https://github.com/libexpat/libexpat/archive/refs/tags/R_2_10_0.tar.gz
 MFEM_VERSION=4.10
 MFEM_URL=https://github.com/mfem/mfem/archive/refs/tags/v4.10.tar.gz
-# System MPI (apt). Bump this when the ubuntu-24.04 OpenMPI package changes, so the cache key changes.
+# System MPI (apt) on ubuntu-26.04 (current ubuntu-latest). Bump on package changes to invalidate the cache.
 SYSTEM_MPI_PACKAGE=libopenmpi-dev
-SYSTEM_MPI_VERSION=4.1.6-7ubuntu2
+SYSTEM_MPI_VERSION=5.0.10-1
 
 # Ubuntu 24.04 shared OCCT 7.6.3; observed in the noble archive. The cache key
 # already hashes this lock. Apt resolves only the distro runtime dependencies.
