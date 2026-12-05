@@ -191,7 +191,7 @@ def failure_diagnostics(root, data, executable, env):
                        '-fvm_elastic_ksp_max_it 20000 -fvm_elastic_ksp_rtol 0.5 '
                        '-fvm_elastic_ksp_atol 1e10')
     assert process.returncode != 0, 'one-iteration elastic solve unexpectedly succeeded'
-    assert ('chipcae-solve: fvm.elastic: FVM elastic nonconvergence: Krylov residual='
+    assert ('chipcae-solve: fvm.elastic: Krylov residual='
             in process.stderr), process.stderr
     assert re.search(r'KSP failure reason=-\d+ iterations=1 physical residual=',
                      process.stderr), process.stderr

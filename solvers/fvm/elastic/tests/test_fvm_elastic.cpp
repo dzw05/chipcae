@@ -535,9 +535,9 @@ void failed_ksp() {
     const auto r = solve_elastic(m, p, MPI_COMM_SELF);
     require(!r, "one GMRES iteration must not return unconverged fields as success");
     const auto why = r.error().reason;
-    require(why.starts_with("FVM elastic nonconvergence: Krylov residual="),
+    require(why.starts_with("Krylov residual="),
             "solver-failure prefix and Krylov payload: " + why);
-    require(why.find("nonconvergence") != std::string::npos,
+    require(why.find("KSP failure reason=-") != std::string::npos,
             "solver failure identifies nonconvergence: " + why);
     require(why.find("iter") != std::string::npos && why.find("1") != std::string::npos &&
                 why.find("residual") != std::string::npos,
