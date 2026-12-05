@@ -119,3 +119,9 @@ all other cut data and statistics unchanged. With HDF5 it also compares grid and
 embedded-boundary exports bytewise; complete dataset comparison is permitted only
 after repeated identical-baseline writes demonstrate byte instability. Without
 HDF5 only export checks are omitted. Both executables report measured runtime.
+
+The partition test clears every `gp_*` array populated by mutable cut finalization
+to isolate psf localization without GP preparation or backfill. It also localizes
+the empty-psf variant, keeping that MFEM check outside the hostonly target.
+Host/device member checks use dependent concepts so absent members produce the
+eight intended negative compile-time assertions in both Kokkos and bare builds.
