@@ -754,6 +754,7 @@ int main(int argc, char** argv) {
         auto g = hand_grid(m, {box_poly({0, 0, 0}, {1, 1, 1})});
         g.cv_elem_gid[0] = 731;
         g.faces[0].centroid[0] += .1;
+        g.r_f[0][0] += .1;
         auto r = fv::detail::build_local_mfd(g, 0, {1, 2, 3}, "diag");
         rejected(r, "broken geometric identity", "731");
         require(r.error().reason.find("defect") != std::string::npos,
