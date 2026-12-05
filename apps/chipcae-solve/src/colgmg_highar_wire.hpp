@@ -183,11 +183,11 @@ solve_colgmg_highar_product(const mfem::FiniteElementSpace& vector_q2,
     require(essential.Size() == 6, "requires exactly six essential DOFs");
     require(rtol >= 1e-12, "rtol must be at least 1e-12");
     require(max_iter >= 1, "max_iter must be positive");
-    const double rhs_norm = b.Norml2();
-    if (rhs_norm == 0) {
+    if (b.Normlinf() == 0.0) {
         x = 0.0;
         return {};
     }
+    const double rhs_norm = b.Norml2();
 
     // MFEM's projection API is non-const; projection only reads the supplied space.
     mfem::GridFunction coordinates(const_cast<mfem::FiniteElementSpace*>(&vector_q2));

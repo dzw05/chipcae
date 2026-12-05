@@ -658,6 +658,27 @@ void contract(Checks& checks) {
         checks.upper("zero RHS overwrites nonzero x", f->x.Normlinf(), 0);
         check_zero_record(checks, result);
     });
+    checks.attempt([&] {
+        mfem::Vector tiny(f->b.Size());
+        tiny = 0.0;
+        tiny[0] = 1e-200;
+        tiny[1] = -1e-200;
+        checks.yes("tiny RHS is nonzero", tiny.Normlinf() > 0);
+        checks.upper(
+            "tiny RHS squared magnitude underflows", tiny[0] * tiny[0] + tiny[1] * tiny[1], 0);
+        // Duplicate constraints make component entry observable before its numeric solve.
+        // A nonzero RHS must reach that validation even when its L2 norm underflows.
+        mfem::Array<int> duplicate(f->essential);
+        duplicate[1] = duplicate[0];
+        f->x = 7.0;
+        throws_with<chipcae::fem::detail::ColgmgHighArUnsupported>(
+            checks, "tiny nonzero RHS reaches component validation", "colgmg_highar:", [&] {
+                (void)call(f->space, *f->matrix, duplicate, tiny, f->x, 1e-8, 500);
+            });
+        mfem::Vector change(f->x);
+        change -= 7.0;
+        checks.upper("tiny RHS validation preserves nonzero x", change.Normlinf(), 0);
+    });
     const std::string invalid = "colgmg_highar adapter: ";
     const auto invalid_call = [&](const std::string& name, auto&& action) {
         checks.attempt([&] { throws_with<std::invalid_argument>(checks, name, invalid, action); });
