@@ -22,16 +22,16 @@ if [[ $verify_only == true || -f "$prefix/.k1-ready" ]]; then
   bash "$cpu/build_deps_cpu.sh" --verify-only "$prefix"
 else
   bash "$cpu/build_deps_cpu.sh" "$prefix"
-  # Only these three modules are exposed: MFEM's FindHDF5 must not shadow
+  # Only these four modules are exposed: MFEM's FindHDF5 must not shadow
   # CMake's own FindHDF5 when the root project discovers HDF5 before MFEM.
   source "$cpu/deps.lock"
   modules="$repo/build-k1-deps/src/mfem-$MFEM_VERSION/config/cmake/modules"
   mkdir -p "$prefix/share/pr-petsc/cmake"
-  for module in FindPETSc.cmake FindPackageMultipass.cmake ResolveCompilerPaths.cmake; do
+  for module in FindPETSc.cmake FindPackageMultipass.cmake ResolveCompilerPaths.cmake CorrectWindowsPaths.cmake; do
     install -m 644 "$modules/$module" "$prefix/share/pr-petsc/cmake/$module"
   done
 fi
-for module in FindPETSc.cmake FindPackageMultipass.cmake ResolveCompilerPaths.cmake; do
+for module in FindPETSc.cmake FindPackageMultipass.cmake ResolveCompilerPaths.cmake CorrectWindowsPaths.cmake; do
   test -s "$prefix/share/pr-petsc/cmake/$module"
 done
 # The CPU builder runs full manifest and capability verification after a cold
