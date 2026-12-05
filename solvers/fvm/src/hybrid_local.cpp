@@ -79,7 +79,7 @@ build_local_hybrid(const FvGrid& grid, std::size_t c, const std::array<double, 3
         const auto sign = face.lo == static_cast<std::int64_t>(c) ? 1 : -1;
         for (int d = 0; d < 3; ++d) {
             area_vector[i][d] = sign * static_cast<long double>(face.area_vector[d]);
-            r[i][d] = static_cast<long double>(face.centroid[d]) - grid.cv_centroid[c][d];
+            r[i][d] = grid.r_f[grid.cv_face_off[c] + static_cast<std::int64_t>(i)][d];
             closure[d] += area_vector[i][d];
         }
         area[i] = std::sqrt(dot(area_vector[i], area_vector[i]));
