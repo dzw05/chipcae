@@ -12,7 +12,7 @@ Repository settings (branch protection, variables, secrets) are not changed by t
 
 | Workflow | When | Runner | Blocks a merge? |
 | --- | --- | --- | --- |
-| `CI / ci-ok` | After `Lint`, `Build and test`, `PETSc FVM gate`, `Build clang -Werror`, `mesh`, and `desktop` (including skipped builds) | `ubuntu-latest` | Yes. This is the only hard gate (ADR-0006); successful default/PETSc jobs also require a same-run JUnit comparison |
+| `CI / ci-ok` | After lint, default, all seven mandatory coverage gates, clang, mesh and desktop (including skipped builds) | `ubuntu-latest` | Yes. This is the only hard gate (ADR-0006); successful execution requires a same-run/attempt JUnit comparison across all eight jobs |
 | `CI / Lint` | Pull request (`opened`, `synchronize`, `reopened`, `ready_for_review`), including drafts, and push to `main` | Always `ubuntu-latest` | Yes, through `ci-ok`; only success passes |
 | `CI / Build and test` | Non-draft code pull request from this repository, and a push to `main` that changes code | `vars.TIER_A_RUNNER` or `ubuntu-latest` | Yes, through `ci-ok`; must succeed or skip together with `PETSc FVM gate` |
 | `CI / PETSc FVM gate` | Same condition as `Build and test`, including successful lint and the non-fork restriction | Literal `ubuntu-latest`, CPU only, 90-minute timeout | Yes, through `ci-ok`; exactly seven FVM tests must run and pass |
@@ -93,12 +93,12 @@ reported with measured timings for an architect decision.
 
 Default CTest selection and configuration are unchanged. After its two CTest
 steps, `extract` writes `build/skips-default.json` and uploads it with
-`tier-a-results-<run_id>`. The PETSc assertion is followed by `extract --set
+`tier-a-results-<run_id>-<run_attempt>`. The PETSc assertion is followed by `extract --set
 passed`, which writes `coverage-names.txt` into
-`petsc-fvm-results-<run_id>`. Both extraction modes immediately read their own
+`petsc-fvm-results-<run_id>-<run_attempt>`. Both extraction modes immediately read their own
 output back. Diagnostics and available reports are uploaded even on failure.
 
-When both jobs succeed, `ci-ok` downloads these two named artifacts from the
+When the default and all seven gates succeed, `ci-ok` downloads all eight named artifacts from the
 current run into separate directories. JUnit is authoritative; console text such
 as “100% tests passed” is insufficient. Missing artifacts or reports fail the
 comparison. The CLI keys each testcase strictly by `name`, ignoring `classname`,
@@ -111,20 +111,43 @@ and retains job, source file and message. Within each job's whole JUnit collecti
   and these inconsistencies fail comparison. Repeated records with the same
   state merge by name; default skip plus gate pass is coverage.
 
-Let F be the seven fixed FVM names. Coverage is
-`C = F ∪ (gate R ∩ (default S ∪ default U))`.
-Every name in C must appear in gate R, and the acceptance report independently
-must pass its exact-seven assertion. `coverage-names.txt` must equal all gate R;
-the supplied default JSON must equal default S∪U. Remaining default S∪U is
-listed completely as **uncovered**, including the five existing `solve_parts_*`
-Disabled cases. These names are not passes; being outside C alone does not fail
-this gate. There is no built-in skip exemption table. Additional mandatory jobs
-can extend coverage later.
+Let F be the seven fixed FVM names, D = default S∪U, P the union of
+**effective R from mandatory jobs**, and A the explicitly assigned required
+names. The persistent coverage requirement is `C = F ∪ A ∪ (P ∩ D)`.
+Every assigned name must pass in its assigned job; a pass elsewhere cannot
+rescue that job's skipped, Disabled, failed or absent required case. Jobs are
+parsed separately, so skip/pass records in different jobs are valid coverage.
+The dedicated PETSc acceptance report retains its exact-seven check.
 
-The JSON and step summary list S/R/U, failures, inconsistencies, C, covered and
-uncovered names with their records. Exit codes are 0 for passing, 1 for an
-unsatisfied gate and 2 for input/parsing/copy consistency errors. `ci-ok` prints
-the JSON and propagates the comparison's status without alteration.
+`compare --mode conditional-c` (also the default) requires C⊆P. It prints all
+D−P as uncovered and every historical baseline name absent from P as
+`pending_baseline`, without failing solely for pending names outside C.
+`--mode full-b` additionally requires D⊆P. Production explicitly uses
+conditional-c; full-B activation requires the evidence and decisions below.
+`coverage-names.txt` is the exported effective R, separate from the immutable
+assignment copy `required-names.txt`. Each coverage copy must equal that job's own XML R;
+production checks required names against the current registry.
+The supplied default skip JSON must equal default S∪U.
+
+Additional gates use repeatable
+`--required-job ID JUNIT_DIR COVERAGE_FILE REQUIRED_NAMES_FILE`. The original
+single-PETSc arguments and `extract` interface remain supported. Production
+passes `--registry .github/scripts/ci_skip_jobs.json` to require every wired
+job and its exact assignment. The registry tracks exactly 60 historical names,
+with baseline dispositions 25/30/5, owners, intended jobs and wiring state; it
+never authorizes an exemption. Historical dispositions stay unchanged when a
+current execution assignment changes.
+
+Artifact names include both run ID and attempt. Each artifact carries JUnit,
+coverage and required-name copies, timings/cache evidence, and one
+`metadata.json` with `job_id`, `sha`, `run_id`, `run_attempt`. The comparator
+checks identity against GITHUB_SHA/GITHUB_RUN_ID/GITHUB_RUN_ATTEMPT, rejects
+missing/duplicate jobs, missing files, malformed XML and empty collections,
+and reports per-job sources, states, times and failures. Exit codes remain 0
+(pass), 1 (test/coverage failure), 2 (invalid input). The result guard accepts
+uniform success or uniform skipped across the default and all seven gates;
+mixed results, failure and cancellation fail. Comparison diagnostics upload
+on failure while the comparison shell preserves its original exit status.
 
 Local commands use the same public CLI as CI (directories collect all
 `junit*.xml` recursively; extract also accepts explicit files):
@@ -137,6 +160,7 @@ python3 .github/scripts/ci_skip_compare.py compare \
   --default-junit ci-compare/default --gate-junit ci-compare/gate \
   --coverage-names ci-compare/gate/app/coverage-names.txt \
   --skips-default ci-compare/default/skips-default.json \
+  --mode conditional-c \
   --json-out compare-result.json --summary-out compare-summary.md
 python3 -m unittest discover -s .github/scripts/testdata/ci_skip_compare -p 'test_*.py' -v
 ```
@@ -152,6 +176,98 @@ numerical runs: PR acceptance must record gate and `ci-ok` success URLs from the
 same run, actual cache state, phase times and all seven test times. PR metadata
 must name different author/reviewer models; notification to Zhiwei remains the
 designated owner's responsibility.
+
+### Skip-cleanup rollout and remaining prerequisites
+
+The 2026-12-05 16:17 OCCT ruling, acknowledged by the chief at 16:20 after
+Zhiwei's direct approval, moves `import_assembly_accept`,
+`import_assembly_accept_default`, `import_assembly_exit6` and
+`import_assembly_split_report` into `occt-step-gate`. Their fixture generator
+requires OCCT. `assembly_no_occt` stays in the OCCT-OFF PETSc job. This updates
+the current assignment, preserving every product assertion and the historical
+25/30/5 inventory. The prior assignment blocker is resolved by this ruling.
+
+| Mandatory gate | Exact baseline assignment | Configuration |
+| --- | --- | --- |
+| petsc-fvm-gate | 21 baseline names plus six other original FVM names (27 unique) | Original seven invocation plus separate 20-name cleanup XML; PETSc/MPI/MFEM/ECAD/HDF5/JSONCONS/Open MPI; OCCT OFF; 90 minutes |
+| occt-step-gate | Four synthetic STEP E2Es, fixture_recording, reportfields_step_box_a1, and four reassigned import cases (10) | Locked shared OCCT, cadquery-ocp, assembly geometry ON, ECAD and numerical dependencies; 180 minutes |
+| jobmgr-protobuf-gate | Rows 33–47 (15 jobmgr names) | Protobuf compiler/library, locked discoverable jsoncons, Qt6 Core, offscreen; 60 minutes |
+| vtk-cut-results-gate | cut_results_serial | vtk==9.7.2, h5py/numpy, existing s2_cut_minimal target; 60 minutes |
+| vvccx-ccx-gate | vvccx_regen_l1 | CalculiX 2.23, exact reference package build, numpy/scipy; 60 minutes |
+| realcase-synthetic-gate | Three realcase_real_case_* names | Synthetic repository fixtures, PETSc-class dependencies, shared OCCT fixture generator and geometry ON; 180 minutes |
+| ecad-odbpp-negative-gate | import_assembly_odbpp_unavailable | ECAD/JSONCONS ON; ODB++ assembly capability OFF, checked after configure; 60 minutes |
+
+All seven use literal ubuntu-latest, needs: lint and the build-test trigger.
+All selected CTests use anchored exact names, --no-tests=error and explicit
+JUnit outputs. Builds use at most two workers. Selection JSON and final JUnit
+must equal the assigned sets; skipped, Disabled, failure and error are fatal.
+The negative gate stops if target-advertised capabilities override cached OFF;
+changing CMake to hide that conflict is outside this card. Geometry ON is
+verified by executing geometry-dependent cases, not merely reading a flag.
+
+CI-only dependency glue reuses build_pr_petsc_deps.sh for numerical jobs and
+reads the existing CPU lock for jsoncons and OCCT. Shared OCCT's source release
+is derived from SYSTEM_OCCT_VERSION, avoiding the lock's distro-specific binary
+packages on a newer ubuntu-latest. The CalculiX package is the exact build
+already recorded in tools/vv/calculix_demo_gate/README.md:
+`calculix=2.23=pl5321h92dc11e_8`, available from the
+[conda-forge file index](https://anaconda.org/conda-forge/calculix/files).
+These source/package identities were checked during implementation; remote
+availability alone is not execution or compatibility evidence. Caches hash the
+lock, dependency/build scripts, runner image, compiler/platform and job config.
+Each job records phase seconds, cache hit/size and total wall seconds. Keep the
+PETSc limit at 90 minutes; exceeding it requires the chief's approved split or
+timeout change below 360 minutes.
+
+Wiring declares 52 historical names (58 including the six FVM additions).
+This declaration does not establish same-SHA execution coverage. The eight
+remaining historical names stay pending: material_T24,
+unit_assembly_placeholder, integration_step_parts_e2e_placeholder, material_T25,
+material_cu_mix_cuda, material_tableview_single_point_cuda,
+e2e_derived_chamfer_lid and e2e_real_bulk_parts. The first three require owner
+rewrites; material_T25 additionally needs real implementation before GPU wiring.
+
+GPU options remain a free existing CUDA-capable self-hosted Linux machine,
+a paid hosted GPU runner, or an explicitly approved rule change. Private STEP
+options remain an approved available self-hosted machine with local inputs,
+an owner rewrite to synthetic fixtures, or an explicitly approved rule change.
+No runner is provisioned here. Any paid proposal must first recheck current
+[GitHub runner pricing](https://docs.github.com/en/billing/reference/actions-runner-pricing),
+account eligibility and the USD 100/month ceiling; historical prices are not a
+current quote. Neither pending decisions nor local-only inputs count as passes.
+
+Full B stays blocked until 55 category-①/② names have same-SHA mandatory-job
+execution evidence, all five category-③ written decisions have been executed,
+and Disabled handling has written confirmation. Main's #417 restoration now
+registers pending_missing and pending_missing_reverse as enabled; the other
+three historical Disabled cases remain disabled, with five additional backend
+cases still disabled. Do not infer a disposition from that restoration.
+
+Local implementation checks on 2026-12-05 executed the following cases with
+zero skipped/Disabled/failure/error elements in their JUnit reports. These are
+local measurements, not hosted cold-build or same-run coverage evidence:
+
+| Local configuration/selection | Passed | Measured CTest wall seconds |
+| --- | ---: | ---: |
+| ECAD/JSONCONS ON, OCCT/ODB++ capability OFF: assembly_no_occt and import_assembly_odbpp_unavailable | 2 | 0.10 |
+| Shared OCCT 7.6.3, geometry ON: four reassigned import cases | 4 | 1.37 |
+| Protobuf compiler/library and Qt6 Core: exact jobmgr group | 15 | 5.26 |
+| vtk==9.7.2: cut_results_serial | 1 | 0.99 |
+| CalculiX 2.23 reference package: vvccx_regen_l1 | 1 | 46.79 |
+| PETSc/MPI/MFEM/ECAD/HDF5/JSONCONS, OCCT OFF: exact 20-name cleanup selection | 20 | 629.13 |
+
+The local expanded PETSc Release build (warnings-as-errors, two workers) also
+passed. Fresh Ninja logs measure an 803.837-second application command span and
+a 76.496-second independent-main command span. These used existing local
+PETSc/MFEM/HDF5 prefixes and cached source archives; they exclude dependency
+acquisition and build-slot waiting and do not establish hosted total wall time.
+
+No push or PR is part of this implementation pass. Hosted job URLs, green
+ci-ok, expanded PETSc wall time and OCCT cold-build measurements must be added
+to each incremental PR when run; local fixture results cannot replace them.
+The chief's post-PR notification, PR deadline and deferred owner-card dates
+remain open. Product failures belong to the owning module: stop, report, and
+resume after its fix merges; never change assertions, tolerances or skip rules.
 
 ### Moving the build off GitHub-hosted runners
 
