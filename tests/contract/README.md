@@ -125,3 +125,8 @@ to isolate psf localization without GP preparation or backfill. It also localize
 the empty-psf variant, keeping that MFEM check outside the hostonly target.
 Host/device member checks use dependent concepts so absent members produce the
 eight intended negative compile-time assertions in both Kokkos and bare builds.
+
+To verify P5 discrimination, test each one-sided psf ownership predicate
+separately: the np=2 and np=4 cases must fail at R2(a) or R2(c). Restore the
+original predicate, rebuild, and rerun those cases after each experiment;
+temporary product mutations must never be committed.
