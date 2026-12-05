@@ -193,6 +193,7 @@ void append_control(const std::filesystem::path& path, const std::string& line) 
     if (ok)
         ok = ::fsync(fd) == 0;
     if (!ok && end >= 0) {
+        // Check truncation's result while preserving the original append failure.
         if (::ftruncate(fd, end) != 0)
             ok = false;
     }

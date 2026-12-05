@@ -63,6 +63,6 @@ int main() {
 #else
 int main() {
     std::cerr << "control append rollback requires CHIPCAE_JOBMGR_LOCAL=1\n";
-    return 77;
+    return EXIT_FAILURE;
 }
 #endif
