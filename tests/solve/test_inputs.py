@@ -188,4 +188,31 @@ output: {format: vtkhdf}
                  ['--case', 'a', '--case', 'b', '--out', 'c']):
         assert subprocess.run([exe, *args], capture_output=True).returncode == 14
     assert subprocess.run([exe, '--help'], capture_output=True).returncode == 0
+
+    # small_sub_vf has the same numeric contract for FEM and FVM, including zero.
+    threshold_library = copy.deepcopy(library)
+    threshold_library['materials'][0]['conductivity'] = 1.0
+    (root / 'material.json').write_text(json.dumps(threshold_library))
+    for family in ('fem', 'fvm'):
+        threshold_case = copy.deepcopy(case)
+        threshold_case['mesh'].update(nx=2, ny=2)
+        threshold_case['mesh']['cut'] = dict(stabilization='ghost_penalty')
+        threshold_case['physics'] = [dict(id='thermal', solver=family + '.conduction',
+                                        mode='steady')]
+        threshold_case['loads'] = [dict(type='fixed_temperature', target='face:zmin', T=300),
+                                   dict(type='fixed_temperature', target='face:zmax', T=400)]
+        for value in (-1, 1, 1.5):
+            invalid = copy.deepcopy(threshold_case)
+            invalid['mesh']['cut']['small_sub_vf'] = value
+            run(invalid, profile, 14, 'small_sub_vf must be in [0,1)')
+        for value in ('0.001', True, False, None):
+            invalid = copy.deepcopy(threshold_case)
+            invalid['mesh']['cut']['small_sub_vf'] = value
+            run(invalid, profile, 14, 'number required: small_sub_vf')
+        if backend:
+            run(threshold_case, profile, 0)
+            for value in (0, 1e-8, 1e-3):
+                valid = copy.deepcopy(threshold_case)
+                valid['mesh']['cut']['small_sub_vf'] = value
+                run(valid, profile, 0)
 print(f'Input and CLI assertions passed; wall_seconds={time.perf_counter() - start:.6f}')
