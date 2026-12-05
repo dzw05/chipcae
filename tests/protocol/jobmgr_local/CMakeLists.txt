@@ -16,7 +16,7 @@ else()
 endif()
 
 # Preserve existing target names, while keeping the custom desktop target out of discovery.
-foreach(name paths layout state_machine profile calls recovery poll launch_e2e cancel stop_roundtrip snapshot_stream)
+foreach(name paths layout state_machine profile calls recovery poll launch_e2e cancel stop_roundtrip snapshot_stream control_append_rollback)
     set(target chipcae_autotest_tests_protocol_jobmgr_local_jobmgr_local_${name})
     add_executable(${target} test_${name}.cpp)
     if(name STREQUAL "paths")
@@ -31,7 +31,7 @@ foreach(name paths layout state_machine profile calls recovery poll launch_e2e c
     add_test(NAME jobmgr_local_${name} COMMAND ${target})
     set_tests_properties(jobmgr_local_${name} PROPERTIES TIMEOUT 60 LABELS tierA
         ENVIRONMENT "CHIPCAE_SOURCE_DIR=${PROJECT_SOURCE_DIR};CHIPCAE_BINARY_DIR=${PROJECT_BINARY_DIR}")
-    if(NOT name STREQUAL "paths")
+    if(NOT name STREQUAL "paths" AND NOT name STREQUAL "control_append_rollback")
         set_tests_properties(jobmgr_local_${name} PROPERTIES SKIP_RETURN_CODE 77)
     endif()
     if(jobmgr_local_enabled AND (name STREQUAL "launch_e2e" OR name STREQUAL "cancel" OR name STREQUAL "stop_roundtrip" OR name STREQUAL "snapshot_stream"))
@@ -46,6 +46,9 @@ foreach(name paths layout state_machine profile calls recovery poll launch_e2e c
         target_compile_definitions(${target} PRIVATE
             CHIPCAE_JOBMGR_CLI="$<TARGET_FILE:chipcae-jobmgr>")
         add_dependencies(${target} chipcae-jobmgr)
+    endif()
+    if(jobmgr_local_enabled AND name STREQUAL "control_append_rollback")
+        target_include_directories(${target} PRIVATE "${PROJECT_SOURCE_DIR}/jobmgr/src")
     endif()
 endforeach()
 
