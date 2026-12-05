@@ -69,15 +69,15 @@ def _validate_control_timestamp(value):
     if not isinstance(value, str):
         raise ValueError('issued_at must be a timestamp string')
     match = re.fullmatch(
-        r'([0-9]{4})-([0-9]{2})-([0-9]{2})T'
+        r'([0-9]{4})-([0-9]{2})-([0-9]{2})[Tt]'
         r'([0-9]{2}):([0-9]{2}):([0-9]{2})'
-        r'(?:\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})', value)
+        r'(?:\.[0-9]{1,9})?([Zz]|[+-][0-9]{2}:[0-9]{2})', value)
     if match is None:
         raise ValueError('invalid issued_at timestamp')
     local = datetime(*(int(match.group(i)) for i in range(1, 7)))
     zone = match.group(7)
     offset_minutes = 0
-    if zone != 'Z':
+    if zone not in ('Z', 'z'):
         hours, minutes = int(zone[1:3]), int(zone[4:6])
         if hours > 23 or minutes > 59:
             raise ValueError('invalid issued_at timezone offset')

@@ -38,10 +38,15 @@ class TimestampControlReaderTest(unittest.TestCase):
     def test_valid_timestamp_stop_preserves_command(self):
         timestamps = (
             '2026-12-05T04:06:00.123Z',
+            '2026-12-05t04:06:00.123Z',
+            '2026-12-05T04:06:00.123z',
+            '2026-12-05t04:06:00.123z',
             '2026-12-05T04:06:00Z',
             '2026-12-05T04:06:00.123456789Z',
             '2026-12-05T12:06:00.123+08:00',
+            '2026-12-05t12:06:00.123+08:00',
             '2026-12-04T23:06:00.123-05:00',
+            '2026-12-04t23:06:00.123-05:00',
             '2024-02-29T04:06:00Z',
             '0001-01-01T00:00:00Z',
             '9999-12-31T23:59:59.999999999Z',
@@ -98,6 +103,7 @@ class TimestampControlReaderTest(unittest.TestCase):
     def test_invalid_timestamp_does_not_advance_sequence(self):
         timestamps = (
             '2026-12-05T04:06:00.123',  # Missing timezone.
+            '2026-12-05t04:06:00.123',  # Missing timezone with lowercase separator.
             123,
             None,
             'not-a-timestamp',
