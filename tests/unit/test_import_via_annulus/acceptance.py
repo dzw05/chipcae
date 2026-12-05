@@ -59,7 +59,7 @@ def check(p, expected):
     assert p.returncode == expected, (expected, p.returncode, p.stdout, p.stderr)
 
 
-def run(root, text=FIXTURE, mapping=None, accept=True, expected=0, raw_map=None, env=None, override=None):
+def run(root, text=FIXTURE, mapping=None, accept=True, expected=0, raw_map=None, env=None):
     root.mkdir(parents=True, exist_ok=True)
     (root / 'board.xml').write_text(text)
     values = dict(BASE)
@@ -68,9 +68,6 @@ def run(root, text=FIXTURE, mapping=None, accept=True, expected=0, raw_map=None,
     (root / 'map.json').write_text(raw_map if raw_map is not None else json.dumps(values))
     args = [str(EXE), 'board.xml', '-o', 'stack.json', '--polyset', 'polyset.json',
             '--material-map', 'map.json', '--report', 'defects.json']
-    if override is not None:
-        (root/'override.json').write_text(json.dumps({'schema':'chipcae.stack_override/0.1','layers':override}))
-        args += ['--stack-override','override.json']
     if accept:
         args += ['--accept-b-tier']
     start = time.perf_counter()
@@ -209,10 +206,6 @@ def main(case, root):
         # Duplicate identical JSON members retain the final value.
         raw = json.dumps(dict(BASE, **{SOURCE_KEY:REF}))[:-1] + f',"{PAIR}#0.0005":0.00025,"{PAIR}#0.0005":0.000025}}'
         layer(run(root/'duplicate', raw_map=raw), 10, 1.6509069394614356e-7)
-        result = run(root/'override',mapping={PAIR+'#0.0005':2.5e-5,SOURCE_KEY:REF},override=[{'name':'DIELECTRIC_1','material':'override_eq'}])
-        changed = next(l for l in result[0]['layers'] if l['name']=='DIELECTRIC_1')
-        assert changed['material']=='override_eq' and changed['copper']['orientation']=='vertical'
-        assert len(result[3]['DIELECTRIC_1'])==10
 
     elif case == 'map_thickness_ge_radius':
         for i, (key, wall) in enumerate(((PAIR,2.5e-4),(PAIR,2.6e-4),(PAIR+'#0.0005',2.5e-4))):

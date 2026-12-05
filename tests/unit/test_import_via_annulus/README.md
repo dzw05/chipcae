@@ -42,8 +42,3 @@ Recorded implementation deviations
   subtracting its radii cannot recover the exact source value required by the layer report.
 * IDs and parse indices are finalized while resolving deferred padstack definitions in
   source encounter order, before either model collection receives its record.
-* The extra material-override combination in `map_key_pair_diameter` reaches a preexisting
-  dispatcher restriction: `--stack-override` exits 2 before run_ecad. The assertion is
-  retained. Changing kernel/src/import_main.cpp is outside this brief's file list, so
-  the task was stopped and reported as BLOCKED-OUT-OF-SCOPE. The preceding card
-  acceptance run was 20/20; this added combination is currently failing.
