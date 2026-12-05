@@ -11,6 +11,10 @@
 // excluded from array_bytes. No MPI or optional I/O initialization is used.
 #include "chipcae/mesh/background/tensor_grid.hpp"
 
+#ifdef CHIPCAE_ENABLE_KOKKOS
+#include <Kokkos_Core.hpp>
+#endif
+
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -333,6 +337,11 @@ void child(Local nx, Local ny, const std::string& mode) {
     Fd protocol(dup(STDOUT_FILENO));
     require(protocol.get() >= 0, "dup protocol failed");
     require(duplicate_to(STDERR_FILENO, STDOUT_FILENO) >= 0, "redirect diagnostics failed");
+    // Each exec child owns its runtime, including idle children so startup RSS
+    // is subtracted on the same basis as the measured builds.
+#ifdef CHIPCAE_ENABLE_KOKKOS
+    Kokkos::ScopeGuard guard;
+#endif
     const auto result = measure(nx, ny, mode);
     std::cout.flush();
     require(static_cast<bool>(std::cout), "diagnostic flush failed");
