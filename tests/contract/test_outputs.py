@@ -10,10 +10,23 @@ from output_contract import validate_manifest, validate_output
 
 try:
     import h5py
+except ImportError as error:
+    missing = (error.name or 'h5py').split('.')[0]
+    print(f'NOSKIP77 missing {missing}: {error}', file=sys.stderr, flush=True)
+    sys.exit(1)
+
+try:
     import numpy
 except ImportError as error:
-    print(f'SKIP: {error}')
-    sys.exit(77)
+    missing = (error.name or 'numpy').split('.')[0]
+    print(f'NOSKIP77 missing {missing}: {error}', file=sys.stderr, flush=True)
+    sys.exit(1)
+
+if (len(sys.argv) < 3 or sys.argv[1] not in ('desktop', 'solver')
+        or len(sys.argv) != (3 if sys.argv[1] == 'desktop' else 4)):
+    print('NOSKIP77 missing chipcae-solve: expected desktop <source> or solver <source> <executable>',
+          file=sys.stderr)
+    sys.exit(1)
 
 mode, source, *args = sys.argv[1:]
 source = Path(source)
@@ -27,9 +40,9 @@ with tempfile.TemporaryDirectory(prefix='c1-output-') as tmp:
         golden = source / 'desktop/tests/fixtures/s1b/manifest.json'
         validate_manifest(source, json.loads(golden.read_text()))
     else:
-        if not args or args[0] == 'disabled':
-            print('SKIP: MPI/numerical backend unavailable')
-            sys.exit(77)
+        if args[0] == 'disabled' or shutil.which(args[0]) is None:
+            print('NOSKIP77 missing chipcae-solve: solver unavailable', file=sys.stderr)
+            sys.exit(1)
         for kind in ('case', 'stack', 'materials'):
             name = f'fcbga_demo.{kind}.json'
             shutil.copyfile(source / 'schema/examples' / name, directory / name)

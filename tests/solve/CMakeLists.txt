@@ -184,6 +184,19 @@ if(TARGET chipcae_cut_bilayer)
 endif()
 
 if(_solve_backend AND TARGET chipcae-solve AND MFEM_USE_PETSC)
+    add_executable(chipcae_test_colgmg_highar_wire colgmg_highar_wire_unit.cpp)
+    target_include_directories(chipcae_test_colgmg_highar_wire PRIVATE
+        ${PROJECT_SOURCE_DIR}/solvers/fem/src ${PROJECT_SOURCE_DIR}/apps/chipcae-solve/src)
+    target_link_libraries(chipcae_test_colgmg_highar_wire PRIVATE chipcae::fem mfem MPI::MPI_CXX)
+    chipcae_set_warnings(chipcae_test_colgmg_highar_wire)
+    foreach(_highar_wire_sub IN ITEMS classify eligibility adapter contract stack)
+        add_test(NAME solve_colgmg_highar_wire_${_highar_wire_sub}
+            COMMAND chipcae_test_colgmg_highar_wire ${_highar_wire_sub})
+        set_tests_properties(solve_colgmg_highar_wire_${_highar_wire_sub} PROPERTIES
+            TIMEOUT 900 LABELS "solve;numerical"
+            ENVIRONMENT "OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1")
+    endforeach()
+
     add_executable(chipcae_test_column_gmg column_gmg_unit.cpp)
     target_include_directories(chipcae_test_column_gmg PRIVATE
         ${PROJECT_SOURCE_DIR}/solvers/fem/src ${PROJECT_SOURCE_DIR}/apps/chipcae-solve/src)
@@ -297,9 +310,16 @@ if(TARGET chipcae_solve_inputs)
         endforeach()
     endif()
 
-    # B is written today and remains disabled until region cutting is integrated.
-    foreach(_parts_case IN ITEMS solve_ring_rotated_c pending_covered pending_missing
-            pending_missing_reverse region_cut_receiver)
+    # SP6-B stage 1: coverage-gate cases run independently of region polygon support.
+    foreach(_parts_case IN ITEMS pending_missing pending_missing_reverse)
+        _parts_test(${_parts_case})
+        set_tests_properties(solve_parts_${_parts_case} PROPERTIES
+            LABELS "solve;parts;cut;sp6-b")
+    endforeach()
+    # Void-layer polygon support from solve-region-piece-union-finish is integrated.
+    # Keep the remaining eight B cases disabled until the architect freezes the
+    # solve_ring_rotated_c exit code and diagnostic for parts-disabled-restore stage 2.
+    foreach(_parts_case IN ITEMS solve_ring_rotated_c pending_covered region_cut_receiver)
         _parts_test(${_parts_case})
         set_tests_properties(solve_parts_${_parts_case} PROPERTIES
             DISABLED TRUE LABELS "solve;parts;cut;sp6-b")
@@ -357,7 +377,7 @@ if(TARGET chipcae_solve_inputs AND _solve_backend)
         ${CMAKE_CURRENT_SOURCE_DIR}/test_fvm_elastic_convergence.py
         $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE})
     set_tests_properties(solve_fvm_elastic_convergence PROPERTIES
-        TIMEOUT 600 SKIP_RETURN_CODE 77 LABELS "solve;fvm;numerical"
+        TIMEOUT 600 LABELS "solve;fvm;numerical"
         ENVIRONMENT "OMP_NUM_THREADS=2;OPENBLAS_NUM_THREADS=1")
 endif()
 
@@ -366,7 +386,7 @@ if(_solve_backend AND TARGET chipcae-solve AND MFEM_USE_PETSC)
         ${CMAKE_CURRENT_SOURCE_DIR}/test_fvm_cut_vertex_recon.py $<TARGET_FILE:chipcae-solve>
         ${PROJECT_SOURCE_DIR} --with-fem)
     set_tests_properties(solve_fvm_cut_vertex_recon PROPERTIES
-        TIMEOUT 1200 LABELS "solve;numerical;cut" SKIP_RETURN_CODE 77)
+        TIMEOUT 1200 LABELS "solve;numerical;cut")
 endif()
 
 if(_solve_backend)
@@ -459,14 +479,14 @@ if(_solve_backend AND MFEM_USE_PETSC)
     chipcae_set_warnings(chipcae_test_fvm_thermal_ksp_guard)
     add_test(NAME solve_fvm_thermal_ksp_guard COMMAND chipcae_test_fvm_thermal_ksp_guard)
     set_tests_properties(solve_fvm_thermal_ksp_guard PROPERTIES
-        LABELS "solve;numerical;fvm" TIMEOUT 900 SKIP_RETURN_CODE 77
+        LABELS "solve;numerical;fvm" TIMEOUT 900
         ENVIRONMENT "OMP_NUM_THREADS=2;OPENBLAS_NUM_THREADS=1")
     if(CHIPCAE_ENABLE_MPI)
         add_test(NAME solve_fvm_thermal_ksp_guard_np2
             COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS}
                 $<TARGET_FILE:chipcae_test_fvm_thermal_ksp_guard> --mpi-only ${MPIEXEC_POSTFLAGS})
         set_tests_properties(solve_fvm_thermal_ksp_guard_np2 PROPERTIES
-            LABELS "solve;numerical;fvm" TIMEOUT 900 SKIP_RETURN_CODE 77 PROCESSORS 2
+            LABELS "solve;numerical;fvm" TIMEOUT 900 PROCESSORS 2
             ENVIRONMENT "OMP_NUM_THREADS=2;OPENBLAS_NUM_THREADS=1;OMPI_ALLOW_RUN_AS_ROOT=1;OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1")
     endif()
 endif()
@@ -520,7 +540,7 @@ if(_solve_backend)
         ${CMAKE_CURRENT_SOURCE_DIR}/test_region_piece_union.py
         $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE} ${PROJECT_SOURCE_DIR})
     set_tests_properties(solve_region_piece_union PROPERTIES
-        TIMEOUT 900 LABELS "cut;numerical;parts" SKIP_RETURN_CODE 77)
+        TIMEOUT 900 LABELS "cut;numerical;parts")
     set_tests_properties(solve_region_piece_union PROPERTIES RESOURCE_LOCK chipcae_highmem)
     set_property(TEST solve_region_piece_union APPEND PROPERTY LABELS highmem)
 
@@ -558,7 +578,7 @@ if(_solve_backend)
         --fvm-baselines-only
         --baseline-output ${CMAKE_CURRENT_BINARY_DIR}/region-union-fvm-baselines/baselines.json)
     set_tests_properties(solve_region_piece_union_fvm_baselines PROPERTIES
-        TIMEOUT 900 LABELS "cut;numerical;parts" SKIP_RETURN_CODE 77)
+        TIMEOUT 900 LABELS "cut;numerical;parts")
     set_tests_properties(solve_region_piece_union_fvm_baselines PROPERTIES RESOURCE_LOCK chipcae_highmem)
     set_property(TEST solve_region_piece_union_fvm_baselines APPEND PROPERTY LABELS highmem)
 endif()
@@ -594,3 +614,17 @@ if(_solve_backend)
             "CHIPCAE_REGION_UNION_COMPARISON_BASE=${CHIPCAE_REGION_UNION_COMPARISON_BASE}")
     endforeach()
 endif()
+
+# Stage 2 acceptance is independent of the optional numerical backend.
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+set(_noskip_thermal_ksp_args)
+if(TARGET chipcae_test_fvm_thermal_ksp_guard)
+    list(APPEND _noskip_thermal_ksp_args
+        --thermal-ksp-guard $<TARGET_FILE:chipcae_test_fvm_thermal_ksp_guard>)
+endif()
+add_test(NAME solve_noskip_stage2_skip77 COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_noskip_stage2_skip77.py
+    ${PROJECT_SOURCE_DIR} ${PROJECT_BINARY_DIR} --config $<CONFIG>
+    --mode solve --ecad $<BOOL:${CHIPCAE_ENABLE_ECAD}> ${_noskip_thermal_ksp_args})
+set_tests_properties(solve_noskip_stage2_skip77 PROPERTIES
+    TIMEOUT 60 LABELS "solve;configuration;unit;owner:M3")

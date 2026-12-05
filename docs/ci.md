@@ -12,9 +12,10 @@ Repository settings (branch protection, variables, secrets) are not changed by t
 
 | Workflow | When | Runner | Blocks a merge? |
 | --- | --- | --- | --- |
-| `CI / ci-ok` | After `Lint`, `Build and test`, `Build clang -Werror`, `mesh`, and `desktop` (including skipped builds) | `ubuntu-latest` | Yes. This is the only hard gate (ADR-0006) |
+| `CI / ci-ok` | After `Lint`, `Build and test`, `PETSc FVM gate`, `Build clang -Werror`, `mesh`, and `desktop` (including skipped builds) | `ubuntu-latest` | Yes. This is the only hard gate (ADR-0006); successful default/PETSc jobs also require a same-run JUnit comparison |
 | `CI / Lint` | Pull request (`opened`, `synchronize`, `reopened`, `ready_for_review`), including drafts, and push to `main` | Always `ubuntu-latest` | Yes, through `ci-ok`; only success passes |
-| `CI / Build and test` | Non-draft pull request that changes something other than docs, and a push to `main` that changes code | `vars.TIER_A_RUNNER` or `ubuntu-latest` | Yes, through `ci-ok`; success or skipped passes, failure or cancellation fails |
+| `CI / Build and test` | Non-draft code pull request from this repository, and a push to `main` that changes code | `vars.TIER_A_RUNNER` or `ubuntu-latest` | Yes, through `ci-ok`; must succeed or skip together with `PETSc FVM gate` |
+| `CI / PETSc FVM gate` | Same condition as `Build and test`, including successful lint and the non-fork restriction | Literal `ubuntu-latest`, CPU only, 90-minute timeout | Yes, through `ci-ok`; exactly seven FVM tests must run and pass |
 | `CI / Build clang -Werror` | Non-draft code pull request from the same repository, and a push to `main` that changes code | Same as `Build and test`: `vars.TIER_A_RUNNER` or `ubuntu-latest` | Yes, through `ci-ok`; success or skipped passes, failure or cancellation fails |
 | `Tier B and nightly / Nightly clang build` | 18:00 UTC daily, or manual dispatch; skipped if main had no commits in 24h | `ubuntu-latest` | No |
 | `Tier B and nightly / Nightly CUDA compile` | Same nightly schedule; skipped if main had no commits in 24h. `nvcc -c` only, the object is not run. Kept until the Kokkos CUDA job's first green run | `ubuntu-latest` | No |
@@ -24,15 +25,15 @@ Repository settings (branch protection, variables, secrets) are not changed by t
 | `Tier B and nightly / Hosted minutes` is a different workflow | See usage alert | `ubuntu-latest` | No |
 | Tier B MPI, GPU, perf | Nightly, manual dispatch, or a pull request labeled `run-heavy`, and only when `TIER_B_ENABLED` is `true` | Self-hosted labels below | Only after runners exist |
 
-Pushes to `main` that change code run both `Build and test` and `Build clang -Werror`, so the squash-merged tree is built and later pull requests can reuse the Kokkos and ccache entries on the default branch. Docs-only pushes (`docs/**`, `*.md`, `LICENSE`, `CODEOWNERS`) are ignored by `paths-ignore` and do not start the workflow. `cancel-in-progress` is on for main as well, so a burst of merges keeps only the latest build.
+Pushes to `main` that change code run `Build and test`, `PETSc FVM gate`, and `Build clang -Werror`, so the squash-merged tree is built and later pull requests can reuse dependency and ccache entries on the default branch. Docs-only pushes (`docs/**`, `*.md`, `LICENSE`, `CODEOWNERS`) are ignored by `paths-ignore` and do not start the workflow. `cancel-in-progress` is on for main as well, so a burst of merges keeps only the latest build.
 
-Draft pull requests run lint and `ci-ok`. Both build jobs stay skipped until the pull request is marked ready (`ready_for_review`), which then runs the full check for same-repository code changes. Fork pull requests skip both build jobs. `ci-ok` still requires lint to succeed; skipped builds count as passing, while a failed or cancelled clang build fails the gate.
+Draft pull requests run lint and `ci-ok`. The default, PETSc and clang jobs stay skipped until the pull request is marked ready (`ready_for_review`), which then runs the full check for same-repository code changes. Fork pull requests skip these jobs. `ci-ok` requires successful lint and accepts only `(success, success)` or `(skipped, skipped)` for `(build-test, petsc-fvm-gate)`. Every other pair fails. A failed or cancelled clang, mesh or desktop job also fails the gate.
 
 Concurrency group `ci-<workflow>-<ref>` uses `cancel-in-progress`. A newer push cancels the older run on the same ref.
 
 ### Docs-only pulls
 
-`CI / Lint` still runs on docs-only pull requests. `CI / Build and test` and `CI / Build clang -Werror` are skipped when every changed file is `docs/**`, a `*.md` file, `LICENSE`, or `CODEOWNERS`. A docs-only push to `main` does not start the workflow. `CI / ci-ok` still passes on a docs-only pull because skipped builds are treated as success. That is why individual jobs are not required checks: GitHub treats a skipped required check as not passed.
+`CI / Lint` still runs on docs-only pull requests. `CI / Build and test`, `CI / PETSc FVM gate` and `CI / Build clang -Werror` are skipped when every changed file is `docs/**`, a `*.md` file, `LICENSE`, or `CODEOWNERS`. A docs-only push to `main` does not start the workflow. For the paired default/PETSc skip, `ci-ok` does not download artifacts or compare JUnit. That is why individual jobs are not required checks: GitHub treats a skipped required check as not passed.
 
 ### PR build configurations
 
@@ -41,6 +42,116 @@ The pull-request build-and-test configuration is GCC, `Release`, with no OS matr
 The PR clang job pins major version 19 by installing `clang-19` and selecting `clang++-19` and `clang-19` explicitly in CMake. Ubuntu 24.04 provides [the `clang-19` package](https://packages.ubuntu.com/en/noble-updates/clang-19) in its updated Universe repositories. Both C and C++ compiler launchers are explicitly set to `ccache`. Its compiled targets do not import NumPy, SciPy, or h5py; those Python test dependencies remain in GCC `Build and test`.
 
 The PR clang job does not install or enable Kokkos: the GCC Kokkos cache uses OpenMP/libgomp and is unsuitable for reuse with clang. Code requiring Kokkos, including the enabled material targets, remains covered by GCC `Build and test`; clang coverage with Kokkos requires a follow-up change.
+
+### PR PETSc FVM coverage
+
+The PETSc job builds all default targets in Release with MPI, PETSc, MFEM, ECAD,
+HDF5 and jsoncons enabled. Kokkos remains optional and CUDA is off. It uses the
+existing test registration, numerical assertions and TIMEOUT properties. CTest
+runs serially with `--no-tests=error` and the anchored seven-name expression
+shown in the Mac FVM section below. `junit-fvm-acceptance.xml` must contain
+exactly those seven names, exactly seven records, no Disabled records and no
+`skipped`, `failure` or `error` elements anywhere. Missing or malformed reports
+fail. A failed CTest command keeps its nonzero status even when the report exists.
+
+The independent comparison solver comes from the PR base (or previous push
+commit). Its archived source receives the ruled `return std::move(out);`
+to `return out;` warning fix in `vem_prism_hybrid.cpp` and the FEM target's direct
+`LAPACK::LAPACK` dependency, if still needed. The latter supports MFEM prefixes
+that do not export LAPACK. The archive also receives LAPACK's approved allowlist
+entry. Both repairs preserve the main solver implementation;
+the reference build keeps warnings as errors and rejects unexpected repair layouts.
+
+`.github/scripts/build_pr_petsc_deps.sh [--verify-only] <prefix>` reuses the CPU
+builder and pins in `tests/integration/mesh_p1/ci/deps.lock`: PETSc 3.26.1,
+MFEM 4.10, METIS, HYPRE, HDF5 and jsoncons. CI uses the separate worktree prefix
+`build-pr-petsc/prefix`; the CPU builder requires a worktree-local prefix.
+Installed PETSc uses `PETSC_DIR=<prefix>` and an empty `PETSC_ARCH` in both the
+environment and CMake arguments. Only MFEM's `FindPETSc.cmake`,
+`FindPackageMultipass.cmake`, `ResolveCompilerPaths.cmake` and
+`CorrectWindowsPaths.cmake` are exposed through
+`<prefix>/share/pr-petsc/cmake`, so its FindHDF5 cannot shadow CMake's module.
+Every cold or restored prefix runs the existing manifest/capability checks and
+a fresh Release configure/link smoke check that discovers HDF5 and PETSc before
+MFEM, matching the root project. Missing headers, libraries, finders or MFEM
+PETSc support fail verification.
+
+The shared CPU lock's `SYSTEM_MPI_VERSION=5.0.10-1` records the PR gate's
+`ubuntu-latest` image, observed as Ubuntu 26.04. The `mesh-full` nightly runner
+remains pinned to `ubuntu-24.04`, as listed above, and reads the same lock.
+Its exact MPI package-version check will fail if that image's package differs
+from the shared pin. Aligning the nightly runner and lock requires a separate
+authorized change; this PR retains both version checks.
+
+The prefix cache key includes ImageOS, the GCC version/target, the wrapper,
+CPU builder, verifier, manifest writer, smoke sources and CPU lock hashes.
+There is no fallback to a different prefix key. Compiler outputs use a separate
+PETSc ccache namespace. Dependency, configure/build and test wall seconds and
+cache-hit status go to `timings.txt`; the JUnit assertion prints individual
+test seconds. Builds use two jobs. A cold build exceeding 90 minutes must be
+reported with measured timings for an architect decision.
+
+Default CTest selection and configuration are unchanged. After its two CTest
+steps, `extract` writes `build/skips-default.json` and uploads it with
+`tier-a-results-<run_id>`. The PETSc assertion is followed by `extract --set
+passed`, which writes `coverage-names.txt` into
+`petsc-fvm-results-<run_id>`. Both extraction modes immediately read their own
+output back. Diagnostics and available reports are uploaded even on failure.
+
+When both jobs succeed, `ci-ok` downloads these two named artifacts from the
+current run into separate directories. JUnit is authoritative; console text such
+as “100% tests passed” is insufficient. Missing artifacts or reports fail the
+comparison. The CLI keys each testcase strictly by `name`, ignoring `classname`,
+and retains job, source file and message. Within each job's whole JUnit collection:
+
+- S contains records with a `skipped` child.
+- U contains `status="disabled"` records without `skipped` (case sensitive).
+- R contains real passes without skipped/failure/error or Disabled status.
+- Failed names and names in S∩R or U∩R are excluded from effective R. Failures
+  and these inconsistencies fail comparison. Repeated records with the same
+  state merge by name; default skip plus gate pass is coverage.
+
+Let F be the seven fixed FVM names. Coverage is
+`C = F ∪ (gate R ∩ (default S ∪ default U))`.
+Every name in C must appear in gate R, and the acceptance report independently
+must pass its exact-seven assertion. `coverage-names.txt` must equal all gate R;
+the supplied default JSON must equal default S∪U. Remaining default S∪U is
+listed completely as **uncovered**, including the five existing `solve_parts_*`
+Disabled cases. These names are not passes; being outside C alone does not fail
+this gate. There is no built-in skip exemption table. Additional mandatory jobs
+can extend coverage later.
+
+The JSON and step summary list S/R/U, failures, inconsistencies, C, covered and
+uncovered names with their records. Exit codes are 0 for passing, 1 for an
+unsatisfied gate and 2 for input/parsing/copy consistency errors. `ci-ok` prints
+the JSON and propagates the comparison's status without alteration.
+
+Local commands use the same public CLI as CI (directories collect all
+`junit*.xml` recursively; extract also accepts explicit files):
+
+```sh
+python3 .github/scripts/ci_skip_compare.py extract --junit build --out build/skips-default.json
+python3 .github/scripts/ci_skip_compare.py extract --verify-only --junit build --out build/skips-default.json
+python3 .github/scripts/ci_skip_compare.py extract --set passed --junit build-pr-petsc/app --out build-pr-petsc/app/coverage-names.txt
+python3 .github/scripts/ci_skip_compare.py compare \
+  --default-junit ci-compare/default --gate-junit ci-compare/gate \
+  --coverage-names ci-compare/gate/app/coverage-names.txt \
+  --skips-default ci-compare/default/skips-default.json \
+  --json-out compare-result.json --summary-out compare-summary.md
+python3 -m unittest discover -s .github/scripts/testdata/ci_skip_compare -p 'test_*.py' -v
+```
+
+`extract --verify-only` never repairs or rewrites an existing copy. To diagnose
+a red job, inspect uploaded dependency/configure/CTest logs, timings, CMakeCache
+and JUnit; check the prefix with the wrapper's `--verify-only` mode. Invalid
+cached capabilities fail rather than falling back silently. ECAD static-miniz,
+dependency link failures and real FVM numerical failures must be escalated to
+the responsible module; do not change product code, tolerances or skip rules
+to make this infrastructure gate green. A fixture pass is not evidence of seven
+numerical runs: PR acceptance must record gate and `ci-ok` success URLs from the
+same run, actual cache state, phase times and all seven test times. PR metadata
+must name different author/reviewer models; notification to Zhiwei remains the
+designated owner's responsibility.
 
 ### Moving the build off GitHub-hosted runners
 
@@ -67,7 +178,7 @@ The Mac self-hosted runner convention from the pending PR #64 draft is `CCACHE_D
 
 ### Nightly mesh full-dependency cache
 
-File: `.github/workflows/nightly-mesh-fulldep.yml`. The job caches only `build-k1-deps/prefix` (METIS, hypre, HDF5, jsoncons, MFEM; about 95 MiB uncompressed). It does not cache `src` or `*-build`. OpenMPI stays an apt package, pinned in `tests/integration/mesh_p1/ci/deps.lock` as `libopenmpi-dev` 4.1.6-7ubuntu2. The prefix key is `k1-deps-` plus the runner `ImageOS`, the compiler identity (`g++ -dumpmachine`-gcc-`-dumpfullversion`), and `hashFiles` of `deps.lock` and `build_deps_cpu.sh`. It does not include repository sources, and it has no `restore-keys`. A separate `ccache` entry uses the key prefix `ccache-k1-fulldep-` and `CCACHE_MAXSIZE=500M`. Do not share `ccache-gcc-release-`, `ccache-gcc-mpi-`, `ccache-clang-release-`, or `ccache-cuda-kokkos-` with this job.
+File: `.github/workflows/nightly-mesh-fulldep.yml`. The job caches only `build-k1-deps/prefix` (METIS, hypre, HDF5, jsoncons, MFEM; about 95 MiB uncompressed). It does not cache `src` or `*-build`. OpenMPI stays an apt package, pinned in `tests/integration/mesh_p1/ci/deps.lock` as `libopenmpi-dev` 5.0.10-1 on ubuntu-26.04 (current ubuntu-latest). The prefix key is `k1-deps-` plus the runner `ImageOS`, the compiler identity (`g++ -dumpmachine`-gcc-`-dumpfullversion`), and `hashFiles` of `deps.lock` and `build_deps_cpu.sh`. It does not include repository sources, and it has no `restore-keys`. A separate `ccache` entry uses the key prefix `ccache-k1-fulldep-` and `CCACHE_MAXSIZE=500M`. Do not share `ccache-gcc-release-`, `ccache-gcc-mpi-`, `ccache-clang-release-`, or `ccache-cuda-kokkos-` with this job.
 
 On an exact prefix hit the job verifies `.k1-manifest` (compiler, ImageOS, MPI pin, dependency versions, and sha256 of the listed libraries and CMake configs) and runs a small `find_package(HYPRE/HDF5/MFEM)` link self-test. A failed check discards the prefix, deletes that cache key, and rebuilds. `workflow_dispatch` has `rebuild_deps` to force that path. The prefix is saved only after a complete build on a run whose tests passed. The job still restores the prefix when tests are skipped, so GitHub's 7-day unused eviction does not drop a warm cache after a quiet week.
 
