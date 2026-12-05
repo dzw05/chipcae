@@ -53,12 +53,28 @@ if(CHIPCAE_ENABLE_MFEM AND MFEM_USE_PETSC)
     target_link_libraries(chipcae_fem PUBLIC chipcae::fvm)
     target_compile_definitions(chipcae_fem PUBLIC CHIPCAE_FEM_COLUMN_GMG=1)
     target_sources(chipcae_fem PRIVATE src/batched_dense_lu.cpp)
+    target_sources(chipcae_fem PRIVATE src/colgmg_highar.cpp)
     find_package(OpenMP COMPONENTS CXX)
     if(OpenMP_CXX_FOUND)
         target_link_libraries(chipcae_fem PRIVATE OpenMP::OpenMP_CXX)
     endif()
 
     if(CHIPCAE_BUILD_TESTS)
+        add_executable(chipcae_test_colgmg_highar tests/colgmg_highar.cpp)
+        target_include_directories(chipcae_test_colgmg_highar PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+        target_link_libraries(chipcae_test_colgmg_highar PRIVATE chipcae::fem mfem MPI::MPI_CXX)
+        chipcae_set_warnings(chipcae_test_colgmg_highar)
+        add_test(NAME solve_colgmg_highar_maps COMMAND chipcae_test_colgmg_highar maps)
+        add_test(NAME solve_colgmg_highar_rbm COMMAND chipcae_test_colgmg_highar rbm)
+        add_test(NAME solve_colgmg_highar_rap_spd COMMAND chipcae_test_colgmg_highar rap-spd)
+        add_test(NAME solve_colgmg_highar_analytic COMMAND chipcae_test_colgmg_highar analytic)
+        add_test(NAME solve_colgmg_highar_ar_scan
+            COMMAND chipcae_test_colgmg_highar ar-scan --out ${CMAKE_CURRENT_BINARY_DIR}/colgmg-highar-ar-scan)
+        set_tests_properties(
+            solve_colgmg_highar_maps solve_colgmg_highar_rbm solve_colgmg_highar_rap_spd
+            solve_colgmg_highar_analytic solve_colgmg_highar_ar_scan PROPERTIES
+            TIMEOUT 900 LABELS "numerical" ENVIRONMENT "OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1")
+
         add_executable(chipcae_test_gmg_batched_lu tests/batched_dense_lu.cpp)
         target_include_directories(chipcae_test_gmg_batched_lu PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
         target_link_libraries(chipcae_test_gmg_batched_lu PRIVATE chipcae::fem)

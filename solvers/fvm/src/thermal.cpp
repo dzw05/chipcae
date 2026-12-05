@@ -2,6 +2,7 @@
 
 #include "hybrid_local.hpp"
 #include "petsc_util.hpp"
+#include "residual_dd.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -345,13 +346,43 @@ Expected<ThermalResult> detail::solve_thermal_on_comm(const FvGrid& g,
             PetscReal bnorm = 0;
             check(VecNorm(rhs.value, NORM_2, &bnorm), "RHS norm");
             if (bnorm != 0) {
-                detail::Vector residual;
+                detail::Vector residual, dd_work, all;
+                detail::Scatter gather;
                 check(VecDuplicate(rhs.value, &residual.value), "residual vector");
+                check(VecDuplicate(rhs.value, &dd_work.value), "Dot2 residual vector");
+                check(VecScatterCreateToAll(x.value, &gather.value, &all.value),
+                      "Dot2 gather create");
+                PetscReal rho_double = std::numeric_limits<PetscReal>::infinity();
+                PetscReal rnorm = std::numeric_limits<PetscReal>::infinity();
+                auto measure = [&] {
+                    check(MatMult(matrix.value, x.value, residual.value), "true residual MatMult");
+                    check(VecAYPX(residual.value, -1, rhs.value), "true residual b-Ax");
+                    check(VecNorm(residual.value, NORM_2, &rnorm), "true residual norm");
+                    rho_double = rnorm / bnorm;
+                    check(VecScatterBegin(
+                              gather.value, x.value, all.value, INSERT_VALUES, SCATTER_FORWARD),
+                          "Dot2 gather begin");
+                    check(VecScatterEnd(
+                              gather.value, x.value, all.value, INSERT_VALUES, SCATTER_FORWARD),
+                          "Dot2 gather end");
+                    detail::ReadArray values(all.value);
+                    check(values.get(), "Dot2 gathered solution");
+                    check(
+                        detail::residual_dd(matrix.value, rhs.value, values.values, dd_work.value),
+                        "Dot2 residual");
+                    check(VecNorm(dd_work.value, NORM_2, &rnorm), "Dot2 residual norm");
+                    check(values.restore(), "restore Dot2 solution");
+                    return rnorm / bnorm;
+                };
                 KSPConvergedReason reason = KSP_CONVERGED_ITERATING;
                 PetscInt its_cumulative = 0;
                 PetscReal solve_rtol = configured_rtol;
                 PetscReal rho = std::numeric_limits<PetscReal>::infinity();
-                bool converged = false;
+                bool converged = false, stagnated = false;
+                PetscInt restarts = 0, refinement_steps = 0;
+                PetscReal previous_rho = 0, rho_first = 0;
+                PetscReal rho_min = std::numeric_limits<PetscReal>::infinity();
+                bool first = true;
                 while (its_cumulative < max_total) {
                     const PetscInt remaining = max_total - its_cumulative;
                     check(KSPSetTolerances(solver.value, solve_rtol, atol, divtol, remaining),
@@ -363,18 +394,25 @@ Expected<ThermalResult> detail::solve_thermal_on_comm(const FvGrid& g,
                     assert(count >= 0 && count <= remaining);
                     its_cumulative += count;
                     assert(its_cumulative <= max_total);
-                    check(MatMult(matrix.value, x.value, residual.value), "true residual MatMult");
-                    check(VecAYPX(residual.value, -1, rhs.value), "true residual b-Ax");
-                    PetscReal rnorm = 0;
-                    check(VecNorm(residual.value, NORM_2, &rnorm), "true residual norm");
-                    rho = rnorm / bnorm;
-                    if (reason > 0 && std::isfinite(rho) && rho <= configured_rtol) {
+                    rho = measure();
+                    if (first)
+                        rho_first = rho;
+                    else
+                        ++restarts;
+                    rho_min = std::min(rho_min, rho);
+                    if (reason > 0 && std::isfinite(rho) && rnorm <= configured_rtol * bnorm) {
                         converged = true;
                         break;
                     }
                     if (reason <= 0 || !std::isfinite(rho) || count == 0 ||
                         max_total - its_cumulative <= 0)
                         break;
+                    if (!first && rho >= previous_rho) {
+                        stagnated = true;
+                        break;
+                    }
+                    first = false;
+                    previous_rho = rho;
                     check(KSPSetInitialGuessNonzero(solver.value, PETSC_TRUE), "restart guess");
                     // rho uses the true residual: its norm must also be PETSc's restart
                     // reference so solve_rtol*||r_initial|| = configured_rtol*||b||.
@@ -387,8 +425,108 @@ Expected<ThermalResult> detail::solve_thermal_on_comm(const FvGrid& g,
                           "restart initial residual norm");
                     solve_rtol = configured_rtol / rho;
                 }
+                if (stagnated) {
+                    detail::Vector correction;
+                    check(VecDuplicate(x.value, &correction.value), "correction vector");
+                    int slow_steps = 0;
+                    while (refinement_steps < 10 && its_cumulative < max_total) {
+                        // measure() left the current Dot2 residual in dd_work. The same
+                        // KSP/PC hierarchy solves each zero-guess correction equation.
+                        const PetscReal old_rho = rho;
+                        const PetscInt remaining = max_total - its_cumulative;
+                        check(KSPSetInitialGuessNonzero(solver.value, PETSC_FALSE),
+                              "correction zero guess");
+                        check(KSPSetNormType(solver.value, KSP_NORM_UNPRECONDITIONED),
+                              "correction norm");
+                        check(KSPGetNormType(solver.value, &norm_type),
+                              "correction effective norm");
+                        check(KSPSetTolerances(solver.value, 1e-6, 1e-50, divtol, remaining),
+                              "correction tolerances");
+                        check(KSPSolve(solver.value, dd_work.value, correction.value),
+                              "correction solve");
+                        PetscInt count = 0;
+                        check(KSPGetConvergedReason(solver.value, &reason), "correction reason");
+                        check(KSPGetIterationNumber(solver.value, &count), "correction iterations");
+                        assert(count >= 0 && count <= remaining);
+                        its_cumulative += count;
+                        ++refinement_steps;
+                        int finite = 1, all_finite = 0;
+                        {
+                            detail::ReadArray values(correction.value);
+                            check(values.get(), "read correction");
+                            PetscInt local_size = 0;
+                            check(VecGetLocalSize(correction.value, &local_size),
+                                  "correction local size");
+                            for (PetscInt i = 0; i < local_size; ++i)
+                                if (!std::isfinite(values.values[i]))
+                                    finite = 0;
+                            check(values.restore(), "restore correction");
+                        }
+                        check(MPI_Allreduce(&finite, &all_finite, 1, MPI_INT, MPI_MIN, comm) ==
+                                      MPI_SUCCESS
+                                  ? PETSC_SUCCESS
+                                  : PETSC_ERR_MPI,
+                              "collective correction finiteness");
+                        PetscReal correction_norm = 0;
+                        check(VecNorm(correction.value, NORM_INFINITY, &correction_norm),
+                              "correction finiteness");
+                        // A nonpositive solve does not apply its partial correction.
+                        if (reason <= 0 || !all_finite || !std::isfinite(correction_norm) ||
+                            count == 0)
+                            break;
+                        check(VecAXPY(x.value, 1, correction.value), "apply correction");
+                        rho = measure();
+                        rho_min = std::min(rho_min, rho);
+                        if (std::isfinite(rho) && rnorm <= configured_rtol * bnorm) {
+                            converged = true;
+                            break;
+                        }
+                        if (!std::isfinite(rho) || correction_norm == 0)
+                            break;
+                        slow_steps = rho > old_rho / 2 ? slow_steps + 1 : 0;
+                        if (slow_steps == 2)
+                            break;
+                    }
+                }
+                // Logging never supplies an acceptance input. The expensive floor scan
+                // is collective and only needed when this PETSc class has info enabled.
+                PetscBool info = PETSC_FALSE;
+                check(PetscInfoEnabled(KSP_CLASSID, &info), "exit info enabled");
+                int local_info = info ? 1 : 0, any_info = 0;
+                check(MPI_Allreduce(&local_info, &any_info, 1, MPI_INT, MPI_MAX, comm) ==
+                              MPI_SUCCESS
+                          ? PETSC_SUCCESS
+                          : PETSC_ERR_MPI,
+                      "exit info collective");
+                if (any_info) {
+                    PetscReal floor = 0;
+                    detail::ReadArray values(all.value);
+                    check(values.get(), "floor gathered solution");
+                    check(detail::floor_rel(matrix.value, values.values, bnorm, &floor),
+                          "exit floor");
+                    check(values.restore(), "restore floor solution");
+                    check(PetscInfo(solver.value,
+                                    "FVM_THERMAL_EXIT rho=%.17g rho_double=%.17g rtol=%.17g "
+                                    "floor_rel=%.17g restarts=%" PetscInt_FMT
+                                    " stagnated=%d refinement_steps=%" PetscInt_FMT
+                                    " rho_first=%.17g rho_min=%.17g iterations=%" PetscInt_FMT
+                                    " verdict=%s\n",
+                                    static_cast<double>(rho),
+                                    static_cast<double>(rho_double),
+                                    static_cast<double>(configured_rtol),
+                                    static_cast<double>(floor),
+                                    restarts,
+                                    stagnated ? 1 : 0,
+                                    refinement_steps,
+                                    static_cast<double>(rho_first),
+                                    static_cast<double>(rho_min),
+                                    its_cumulative,
+                                    converged ? "pass" : "red"),
+                          "exit info");
+                }
                 result.iterations = static_cast<int>(its_cumulative);
-                result.residual = rho;
+                result.residual = rho_double;
+                result.residual_dot2 = rho;
                 if (!converged) {
                     const char* norm_name = "unknown";
                     switch (norm_type) {
@@ -411,10 +549,17 @@ Expected<ThermalResult> detail::solve_thermal_on_comm(const FvGrid& g,
                     s.precision(std::numeric_limits<PetscReal>::max_digits10);
                     s << "INTERNAL: SOLVER_NOT_CONVERGED (KSP nonconvergence) field=T reason="
                       << static_cast<int>(reason) << " iterations=" << its_cumulative
-                      << " true_residual=" << rho << " rtol=" << configured_rtol
+                      << " true_residual=" << rho_double << " rtol=" << configured_rtol
                       << " norm_type=" << norm_name;
                     return mesh::Error{"fvm/thermal", s.str()};
                 }
+            } else {
+                check(PetscInfo(solver.value,
+                                "FVM_THERMAL_EXIT rho=0 rho_double=0 rtol=%.17g "
+                                "floor_rel=0 restarts=0 stagnated=0 refinement_steps=0 "
+                                "rho_first=0 rho_min=0 iterations=0 verdict=pass\n",
+                                static_cast<double>(configured_rtol)),
+                      "zero RHS exit info");
             }
         }
         Dense lambda(nf);
@@ -500,6 +645,11 @@ Expected<ThermalResult> detail::solve_thermal_on_comm(const FvGrid& g,
         }
         for (std::size_t f = 0; f < nf; ++f) {
             result.face_flux[f] = static_cast<double>(flux[f][0]);
+            // The Robin formula equals the row flux at convergence and avoids amplification
+            // of face-temperature error by local conductance.
+            if (bc[f].kind == 1 && bc[f].h > 0 && g.faces[f].hi < 0)
+                result.face_flux[f] =
+                    static_cast<double>(bc[f].h * g.faces[f].area * (lambda[f] - bc[f].value));
             if (g.faces[f].hi < 0)
                 ledger(-flux[f][0]);
             else {

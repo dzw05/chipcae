@@ -428,39 +428,77 @@ void EventLogWriter::close() {
 }
 EventLogReader::EventLogReader(std::filesystem::path p) : path_(std::move(p)) {}
 std::vector<Event> EventLogReader::read_from(std::uint64_t seq, std::uint64_t* next_offset) const {
+    std::vector<Event> result;
+    // Preserve the caller's cursor if traversal or event collection throws.
+    auto offset = next_offset ? *next_offset : 0;
+    for_each(seq, &offset, [&](const Event& event) {
+        result.push_back(event);
+        return true;
+    });
+    if (next_offset)
+        *next_offset = offset;
+    return result;
+}
+void EventLogReader::for_each(std::uint64_t seq,
+                              std::uint64_t* next_offset,
+                              const std::function<bool(const Event&)>& fn) const {
+    traverse(seq, next_offset, fn, CursorCache::retain);
+}
+std::optional<KernelExit> EventLogReader::last_kernel_exit() const {
+    std::optional<KernelExit> result;
+    traverse(
+        0,
+        nullptr,
+        [&](const Event& event) {
+            if (const auto* exit = std::get_if<KernelExit>(&event.payload))
+                result = *exit;
+            return true;
+        },
+        CursorCache::bypass);
+    return result;
+}
+void EventLogReader::traverse(std::uint64_t seq,
+                              std::uint64_t* next_offset,
+                              const std::function<bool(const Event&)>& fn,
+                              CursorCache cache) const {
     std::ifstream in(path_, std::ios::binary);
     if (!in) {
         if (!std::filesystem::exists(path_)) {
             if (next_offset)
                 *next_offset = 0;
-            return {};
+            return;
         }
         throw std::runtime_error("cannot open event log");
     }
-    const auto file_size = std::filesystem::file_size(path_);
-    if (!boundaries_.empty() && file_size < *boundaries_.rbegin())
-        boundaries_ = {0};
     std::uint64_t offset = 0;
-    const auto requested = next_offset ? *next_offset : 0;
-    if (requested != 0 && !boundaries_.contains(requested)) {
-        Event event;
-        while (offset < requested && read_record(in, event, offset))
-            boundaries_.insert(offset);
-        in.clear();
+    // Completion scans always start at zero. They neither validate a supplied
+    // cursor nor grow the per-record boundary cache, keeping scan storage bounded.
+    if (cache == CursorCache::retain) {
+        const auto file_size = std::filesystem::file_size(path_);
+        if (!boundaries_.empty() && file_size < *boundaries_.rbegin())
+            boundaries_ = {0};
+        const auto requested = next_offset ? *next_offset : 0;
+        if (requested != 0 && !boundaries_.contains(requested)) {
+            Event event;
+            while (offset < requested && read_record(in, event, offset))
+                boundaries_.insert(offset);
+            in.clear();
+        }
+        offset = boundaries_.contains(requested) && requested <= std::filesystem::file_size(path_)
+                     ? requested
+                     : 0;
     }
-    offset = boundaries_.contains(requested) && requested <= std::filesystem::file_size(path_)
-                 ? requested
-                 : 0;
     in.seekg(static_cast<std::streamoff>(offset));
-    std::vector<Event> result;
     Event event;
     while (read_record(in, event, offset)) {
-        boundaries_.insert(offset);
-        if (event.seq >= seq)
-            result.push_back(std::move(event));
+        if (cache == CursorCache::retain)
+            boundaries_.insert(offset);
+        if (next_offset)
+            *next_offset = offset;
+        if (event.seq >= seq && !fn(event))
+            return;
     }
     if (next_offset)
         *next_offset = offset;
-    return result;
 }
 } // namespace chipcae::io

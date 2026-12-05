@@ -35,8 +35,16 @@ if(CHIPCAE_ENABLE_JSONCONS AND CHIPCAE_ENABLE_MFEM AND CHIPCAE_ENABLE_MPI AND CH
     if(NOT MFEM_USE_PETSC)
         message(FATAL_ERROR "chipcae-solve requires MFEM built with PETSc support")
     endif()
+    add_library(chipcae_solve_k1_stop STATIC src/k1_stop.cpp)
+    target_include_directories(chipcae_solve_k1_stop PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_compile_options(chipcae_solve_k1_stop PRIVATE
+        $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-ffp-contract=off>
+        $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-fno-fast-math>)
+    set_target_properties(chipcae_solve_k1_stop PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
+    chipcae_set_warnings(chipcae_solve_k1_stop)
     add_library(chipcae_solve_backend STATIC src/pipeline.cpp src/fvm_pipeline.cpp)
     target_link_libraries(chipcae_solve_backend PUBLIC chipcae_solve_inputs chipcae::fvm chipcae::io chipcae::fem)
+    target_link_libraries(chipcae_solve_backend PRIVATE chipcae_solve_k1_stop)
     if(TARGET chipcae::fvm_elastic)
         target_link_libraries(chipcae_solve_backend PUBLIC chipcae::fvm_elastic)
     endif()

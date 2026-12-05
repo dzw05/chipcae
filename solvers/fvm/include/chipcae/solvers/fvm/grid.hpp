@@ -28,6 +28,8 @@ struct FvGrid {
     std::vector<std::array<double, 3>> cv_centroid;
     std::vector<FvFace> faces;
     std::vector<std::int64_t> cv_face_off{0}, cv_faces;
+    // Face offsets from the incident CV centre, aligned with cv_faces.
+    std::vector<std::array<double, 3>> r_f;
     // Stable ordinal within the original parent. Merges use the smallest
     // (gid, ordinal) representative and retain every constituent in CSR order.
     std::vector<int> cv_subcell;

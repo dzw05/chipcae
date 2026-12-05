@@ -1451,6 +1451,150 @@ struct PreparedCut {
     HexMeshArrays mesh;
     CutLayerArrays cut;
 };
+void fill_partial_shared_faces(const HexMeshArrays& mesh, CutLayerArrays& cut) {
+    for (auto& gids : cut.psf_elem_gid)
+        gids.clear();
+    cut.psf_side.clear();
+    cut.psf_area.clear();
+    cut.psf_centroid.clear();
+    if (cut.cut_elem.empty())
+        return;
+
+    struct Cell {
+        V lo{}, hi{}, h{};
+    };
+    const auto cell_bounds = [&](std::size_t e) {
+        Cell cell;
+        cell.lo.fill(std::numeric_limits<Real>::infinity());
+        cell.hi.fill(-std::numeric_limits<Real>::infinity());
+        for (int j = 0; j < 8; ++j) {
+            const auto v = mesh.hex[8 * e + j];
+            for (int d = 0; d < 3; ++d) {
+                cell.lo[d] = std::min(cell.lo[d], mesh.vertices[3 * v + d]);
+                cell.hi[d] = std::max(cell.hi[d], mesh.vertices[3 * v + d]);
+            }
+        }
+        for (int d = 0; d < 3; ++d)
+            cell.h[d] = cell.hi[d] - cell.lo[d];
+        return cell;
+    };
+    std::vector<Cell> cells;
+    cells.reserve(cut.cut_elem.size());
+    // A side's quadrature describes its entire opening, so pair only opposite
+    // faces whose plane and both full tangential intervals coincide. Coordinates
+    // come directly from shared Cartesian bounds, independent of axis metadata.
+    using FaceExtent = std::array<Real, 5>;
+    const auto face_extent = [](const Cell& cell, Local side) -> FaceExtent {
+        const auto axis = side / 2, t1 = (axis + 1) % 3, t2 = (axis + 2) % 3;
+        return {side % 2 ? cell.hi[axis] : cell.lo[axis],
+                cell.lo[t1],
+                cell.hi[t1],
+                cell.lo[t2],
+                cell.hi[t2]};
+    };
+    struct Neighbor {
+        std::size_t elem = 0, count = 0;
+        Real full = 0;
+    };
+    struct RequestedFace {
+        std::size_t row;
+        Local side;
+    };
+    // Across a maximum cut face the neighbor's lower corner is known; across
+    // a minimum face its upper corner is known. Two corner lookups per retained
+    // cell replace six plane/extent searches. Full extents still decide matches.
+    std::array<std::map<V, std::vector<RequestedFace>>, 2> requested_corners;
+    std::vector<std::array<Neighbor, 6>> neighbors(cut.cut_elem.size());
+    // Finalization has validated these local indices. Tensor-grid cells have
+    // conforming Cartesian faces; a shared extent must identify one neighbor.
+    std::vector<bool> is_cut(mesh.attribute.size()), is_void(mesh.attribute.size());
+    for (auto e : cut.cut_elem)
+        is_cut[e] = true;
+    for (auto e : cut.void_elem)
+        is_void[e] = true;
+    for (std::size_t r = 0; r < cut.cut_elem.size(); ++r) {
+        const auto& cell = cells.emplace_back(cell_bounds(cut.cut_elem[r]));
+        for (Local side = 0; side < 6; ++side) {
+            auto corner = side % 2 ? cell.lo : cell.hi;
+            corner[side / 2] = side % 2 ? cell.hi[side / 2] : cell.lo[side / 2];
+            requested_corners[side % 2][corner].push_back({r, side});
+        }
+    }
+    for (std::size_t e = 0; e < mesh.attribute.size(); ++e) {
+        if (is_cut[e] || is_void[e] || mesh.attribute[e] == cut.void_attribute)
+            continue;
+        const auto cell = cell_bounds(e);
+        for (Local parity = 0; parity < 2; ++parity) {
+            const auto& corners = requested_corners[parity];
+            const auto found = corners.find(parity ? cell.lo : cell.hi);
+            if (found == corners.end())
+                continue;
+            for (const auto& request : found->second) {
+                const auto side = request.side, axis = side / 2;
+                if (face_extent(cell, side ^ 1) != face_extent(cells[request.row], side))
+                    continue;
+                auto& neighbor = neighbors[request.row][side];
+                neighbor.elem = e;
+                ++neighbor.count;
+                neighbor.full = cell.h[(axis + 1) % 3] * cell.h[(axis + 2) % 3];
+            }
+        }
+    }
+    struct Record {
+        Index cut_gid, neighbor_gid;
+        Local side;
+        Real area;
+        V centroid;
+    };
+    std::vector<Record> records;
+    for (std::size_t r = 0; r < cut.cut_elem.size(); ++r) {
+        const auto e = cut.cut_elem[r];
+        const auto& cell = cells[r];
+        std::array<long double, 6> area{};
+        std::array<std::array<long double, 3>, 6> moment{};
+        // Scan once, preserving each side's original quadrature order and the
+        // Real multiplication used by FVM before accumulating in long double.
+        for (auto q = cut.sq_off[r]; q < cut.sq_off[r + 1]; ++q) {
+            const auto side = cut.sq_side[q];
+            const auto w = cut.sq_w[q];
+            if (side < 0 || w == 0)
+                continue;
+            area[side] += w;
+            for (int d = 0; d < 3; ++d) {
+                const Real offset = cell.h[d] * cut.sq_xi[d][q];
+                moment[side][d] += static_cast<long double>(w) * offset;
+            }
+        }
+        for (Local side = 0; side < 6; ++side) {
+            if (area[side] == 0)
+                continue;
+            const auto& neighbor = neighbors[r][side];
+            // Count all occurrences of an extent; overlapping duplicate cells
+            // do not define a unique neighbor for the one-record-per-side contract.
+            if (neighbor.count != 1)
+                continue;
+            const auto n = neighbor.elem;
+            const Real full = neighbor.full;
+            const Real opening = static_cast<Real>(area[side]);
+            if (!(std::abs(full - opening) > 1e-12 * std::max(full, opening)))
+                continue;
+            Record record{mesh.elem_gid[e], mesh.elem_gid[n], side, opening, {}};
+            for (int d = 0; d < 3; ++d)
+                record.centroid[d] = cell.lo[d] + static_cast<Real>(moment[side][d] / area[side]);
+            records.push_back(record);
+        }
+    }
+    std::sort(records.begin(), records.end(), [](const Record& a, const Record& b) {
+        return std::tie(a.cut_gid, a.side) < std::tie(b.cut_gid, b.side);
+    });
+    for (const auto& record : records) {
+        cut.psf_elem_gid[0].push_back(record.cut_gid);
+        cut.psf_elem_gid[1].push_back(record.neighbor_gid);
+        cut.psf_side.push_back(record.side);
+        cut.psf_area.push_back(record.area);
+        cut.psf_centroid.push_back(record.centroid);
+    }
+}
 Expected<PreparedCut> prepare_finalize(const HexMeshArrays& mesh,
                                        const CutOptions& o,
                                        Expected<CutLayerArrays> result,
@@ -1611,6 +1755,7 @@ Expected<PreparedCut> prepare_finalize(const HexMeshArrays& mesh,
         if (auto fault = union_fault("final_validation", true, pending_void))
             return *fault;
     }
+    fill_partial_shared_faces(m, c);
     return prepared;
 }
 CutLayerArrays commit_finalize(HexMeshArrays& mesh, PreparedCut&& prepared) {

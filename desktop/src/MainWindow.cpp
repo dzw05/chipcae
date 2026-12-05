@@ -392,11 +392,19 @@ void MainWindow::monitorRun(const QString& directory,
          stop,
          opened] {
             model->poll();
+            QString reason;
             if (guardedBroker) {
                 chipcae::desktop::jobs::JobRef ref;
                 ref.set_run_id(runId.toStdString());
                 try {
                     auto job = guardedBroker->Get(ref);
+                    if (job.state() == chipcae::desktop::jobs::JOB_STATE_FAILED) {
+                        reason = QString::fromStdString(job.failure().message()) +
+                                 QString(" (exit %1)").arg(job.failure().exit_code());
+                        const auto line = guardedBroker->lastStderrLine(runId.toStdString());
+                        if (!line.isEmpty())
+                            reason += ": " + line;
+                    }
                     if (chipcae::desktop::terminal(job.state())) {
                         stop->setEnabled(false);
                         cancel->hide();
@@ -441,6 +449,8 @@ void MainWindow::monitorRun(const QString& directory,
                             .arg(model->ack->effective_step)
                             .arg(model->ack->effective_time);
             text += " | " + eventFile + " | " + sourceBadgeText();
+            if (!reason.isEmpty())
+                text += " | 失败原因: " + reason;
             monitorStatus_ = text;
             status->setText(text);
             logs->setEntries(model->logEntries());

@@ -56,6 +56,8 @@ mesh::HexMeshArrays build_mesh(const RunInputs& inputs,
     std::set<BodyId> covered;
     for (const auto& plane : region_planes.value().planes)
         covered.insert(plane.body);
+    for (const auto& u : region_planes.value().unions)
+        covered.insert(u.body);
     std::map<BodyId, std::string> body_names;
     for (const auto& [name, id] : mesh.attr_table.bodies)
         body_names.emplace(id, name);
@@ -72,7 +74,8 @@ mesh::HexMeshArrays build_mesh(const RunInputs& inputs,
     validate_column_partition(mesh, nz);
     if (cut)
         cut->reset();
-    if (inputs.stack.outline.polygon.empty() && region_planes.value().planes.empty())
+    if (inputs.stack.outline.polygon.empty() && region_planes.value().planes.empty() &&
+        region_planes.value().unions.empty())
         return mesh;
     if (!cut)
         throw InputError(ErrorCode::CUT_UNSUPPORTED, "cut data receiver is required");

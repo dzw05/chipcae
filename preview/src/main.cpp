@@ -172,6 +172,7 @@ int run(int argc, char** argv, std::ostream* events) {
     GridOptions options;
     std::optional<int> min_elems_per_layer;
     bool nonconvex_outline = false;
+    bool report_layer_kz = false;
 #ifdef CHIPCAE_ENABLE_MPI
     int world_size = 1;
     MPI_Comm_size(MPI_COMM_WORLD, &world_size);
@@ -182,7 +183,8 @@ int run(int argc, char** argv, std::ostream* events) {
         std::string arg = argv[i];
         if (arg == "-o" || arg == "--surface" || arg == "--polyset" || arg == "--nx" ||
             arg == "--ny" || arg == "--levels" || arg == "--max-ratio" || arg == "--cell-budget" ||
-            arg == "--min-elems-per-layer" || arg == "--events-file") {
+            arg == "--min-elems-per-layer" || arg == "--kz-min" || arg == "--coarse-eq-cap" ||
+            arg == "--events-file") {
             if (!seen.insert(arg).second)
                 throw std::runtime_error("duplicate option: " + arg);
             if (++i == argc || std::string(argv[i]).empty())
@@ -202,9 +204,14 @@ int run(int argc, char** argv, std::ostream* events) {
                 options.ny = integer(value, false);
             else if (arg == "--cell-budget")
                 options.cell_budget = integer(value, false);
+            else if (arg == "--coarse-eq-cap")
+                options.coarse_eq_cap = integer(value, false);
             else if (arg == "--min-elems-per-layer")
                 min_elems_per_layer = integer(value, false);
-            else if (arg == "--max-ratio") {
+            else if (arg == "--kz-min") {
+                options.kz_min = integer(value, false);
+                report_layer_kz = true;
+            } else if (arg == "--max-ratio") {
                 double ratio = 0;
                 if (!chipcae::parse_floating(value, ratio) || !std::isfinite(ratio) || ratio < 1)
                     throw std::runtime_error("invalid max ratio: " + value);
@@ -271,18 +278,34 @@ int run(int argc, char** argv, std::ostream* events) {
     event("mesh", 0.3, "Building tensor grid", events);
     auto mesh = sidecars.empty() ? checked(build_tensor_grid(bounding_stack, options))
                                  : checked(build_tensor_grid(bounding_stack, options, polygons));
+    std::vector<Local> divisions;
+    if (report_layer_kz)
+        divisions = checked(layer_divisions(stack, mesh));
     auto region_planes = checked(cut::region_cut_planes(stack, mesh));
     auto cut =
         checked(nonconvex_outline
                     ? cut::detail::apply_outline_cut_general(mesh, stack.outline, {}, region_planes)
                     : cut::apply_outline_cut(mesh, stack.outline, {}, region_planes));
-    event("write", 0.8, "Writing VTKHDF", events);
-    auto files =
-        checked_io(write_vtkhdf(stem, mesh, cut ? &*cut : nullptr, chipcae::Communicator::world()));
     int rank = 0;
 #ifdef CHIPCAE_ENABLE_MPI
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
 #endif
+    if (report_layer_kz && rank == 0) {
+        std::ostringstream diagnostic;
+        // The launcher can insert this write after another rank's partial log line.
+        // Keep the separator and the complete diagnostic in the same write.
+        if (options.ranks > 1)
+            diagnostic << '\n';
+        diagnostic << "layer_kz kz_min=" << options.kz_min << " nz=" << mesh.axes[2].size() - 1
+                   << " cell_count=" << mesh.hex.size() / 8;
+        for (std::size_t i = 0; i < divisions.size(); ++i)
+            diagnostic << ' ' << stack.layers[i].name << '=' << divisions[i];
+        diagnostic << '\n';
+        std::cerr << diagnostic.str();
+    }
+    event("write", 0.8, "Writing VTKHDF", events);
+    auto files =
+        checked_io(write_vtkhdf(stem, mesh, cut ? &*cut : nullptr, chipcae::Communicator::world()));
     int rename_failed = 0;
     if (rank == 0 && !surface.empty()) {
         try {
@@ -313,8 +336,17 @@ int run(int argc, char** argv, std::ostream* events) {
               << ",\"cut_cell_count\":" << (cut ? cut->cut_elem.size() : 0)
               << ",\"mesh_sha256\":" << quote(summary.sha256)
               << ",\"cell_budget\":" << options.cell_budget << ",\"min_elems_per_layer\":"
-              << (min_elems_per_layer ? std::to_string(*min_elems_per_layer) : "null")
-              << ",\"copper_area_m2\":{";
+              << (min_elems_per_layer ? std::to_string(*min_elems_per_layer) : "null");
+    if (report_layer_kz) {
+        effective << ",\"kz_min\":" << options.kz_min << ",\"layer_kz\":{";
+        for (std::size_t i = 0; i < divisions.size(); ++i) {
+            if (i)
+                effective << ',';
+            effective << quote(stack.layers[i].name) << ':' << divisions[i];
+        }
+        effective << '}';
+    }
+    effective << ",\"copper_area_m2\":{";
     std::ostringstream copper_areas, opening_areas;
     copper_areas << std::setprecision(17);
     opening_areas << std::setprecision(17);
@@ -360,8 +392,8 @@ int main(int argc, char** argv) {
             event("help",
                   1,
                   "chipcae-preview <stack.json> [--polyset f] [--nx N --ny N] "
-                  "[--levels N] [--max-ratio R] [--cell-budget B] [--min-elems-per-layer M] "
-                  "[--nonconvex-outline] "
+                  "[--levels N] [--max-ratio R] [--cell-budget B] [--coarse-eq-cap N] "
+                  "[--min-elems-per-layer M] [--kz-min N] [--nonconvex-outline] "
                   "-o <stem|out.vtkhdf> [--surface <exact-eb-file>] [--events-file <path>] "
                   "(--polyset overrides meshing sidecars; levels=0 is automatic)");
             return 0;
@@ -403,7 +435,7 @@ int main(int argc, char** argv) {
                         ++i;
                 } else if (arg == "--nx" || arg == "--ny" || arg == "--levels" ||
                            arg == "--max-ratio" || arg == "--cell-budget" ||
-                           arg == "--min-elems-per-layer") {
+                           arg == "--min-elems-per-layer" || arg == "--coarse-eq-cap") {
                     if (i + 1 < argc && argv[i + 1][0] != '\0' && argv[i + 1][0] != '-')
                         ++i;
                 }

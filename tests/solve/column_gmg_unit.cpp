@@ -11,6 +11,7 @@
 #include <functional>
 #include <iostream>
 #include <limits>
+#include <memory>
 #include <numeric>
 #include <petscksp.h>
 #include <stdexcept>
@@ -421,6 +422,48 @@ void check_divergence() {
     throw std::runtime_error("max_iter=1 must throw an ordinary solver runtime_error");
 }
 
+void check_vector_requested_tolerance() {
+    Fixture f(2, 3);
+    mfem::FunctionCoefficient conductivity(
+        [](const mfem::Vector& p) { return 1 + 20 * p[0] * p[0] + 7 * p[1] * p[2]; });
+    mfem::ConstantCoefficient mass(1.);
+    mfem::BilinearForm form(&f.space);
+    form.SetDiagonalPolicy(mfem::Operator::DIAG_ONE);
+    form.AddDomainIntegrator(new mfem::VectorDiffusionIntegrator(conductivity));
+    form.AddDomainIntegrator(new mfem::VectorMassIntegrator(mass));
+    form.Assemble();
+    form.Finalize();
+    mfem::GridFunction initial(&f.space);
+    initial = 0.;
+    mfem::Vector load(f.space.GetVSize()), x, b;
+    load = 0.;
+    mfem::SparseMatrix a;
+    form.FormLinearSystem(f.essential, initial, load, a, x, b);
+    mfem::Vector exact(a.Width());
+    for (int i = 0; i < exact.Size(); ++i)
+        exact[i] = std::sin(.37 * (i + 1)) + .4 * std::cos(.13 * (i + 1));
+    for (int tdof : f.essential)
+        exact[tdof] = 0.;
+    a.Mult(exact, b);
+
+    fem::ColumnGmgOptions options;
+    // One step meets this tolerance; a silently tightened tolerance exhausts the iteration budget.
+    options.rtol = .5;
+    options.max_iter = 1;
+    options.chebyshev_degree = 1;
+    const auto stats =
+        fem::solve_column_gmg(f.arrays, false, 1, f.space, a, f.essential, b, x, options);
+    mfem::Vector residual(b.Size());
+    a.Mult(x, residual);
+    residual -= b;
+    const double relative_residual = residual.Norml2() / b.Norml2();
+    std::cout << "vector requested tolerance=" << options.rtol
+              << " actual relative residual=" << relative_residual << '\n';
+    require(stats.iterations == 1 && std::isfinite(relative_residual) &&
+                relative_residual <= options.rtol,
+            "vector CG must accept the requested tolerance within max_iter");
+}
+
 void check_setup_error(bool singular_block) {
     Fixture f(2, 1);
     mfem::Vector diagonal(f.space.GetTrueVSize());
@@ -568,6 +611,606 @@ void check_gmg_assembly(int levels, bool has_cut, int np, bool nonregular = fals
     }
 }
 
+// These checks use physical rigid fields and closed-form free expansion, independently of
+// the solver. A missing constraint guard must fail even for a compatible or zero load.
+std::array<double, 3> rigid_field(int mode, const std::array<double, 3>& p) {
+    switch (mode) {
+    case 0:
+        return {1., 0., 0.};
+    case 1:
+        return {0., 1., 0.};
+    case 2:
+        return {0., 0., 1.};
+    case 3:
+        return {0., -p[2], p[1]};
+    case 4:
+        return {p[2], 0., -p[0]};
+    default:
+        return {-p[1], p[0], 0.};
+    }
+}
+
+int vertex_dof(Fixture& f, const std::array<double, 3>& point) {
+    int found = -1;
+    for (int v = 0; v < f.grid.GetNV(); ++v) {
+        const auto* p = f.grid.GetVertex(v);
+        if (std::abs(p[0] - point[0]) < 1e-13 && std::abs(p[1] - point[1]) < 1e-13 &&
+            std::abs(p[2] - point[2]) < 1e-13) {
+            require(found < 0, "pin vertex must be unique");
+            mfem::Array<int> dofs;
+            f.space.GetVertexDofs(v, dofs);
+            require(dofs.Size() == 1, "Q2 vertex must have exactly one scalar DOF");
+            found = dofs[0];
+        }
+    }
+    require(found >= 0, "pin vertex must exist");
+    return found;
+}
+
+void set_321(Fixture& f) {
+    f.essential.SetSize(0);
+    const int anchor = vertex_dof(f, {0., 0., 0.});
+    const int xpoint = vertex_dof(f, {1., 0., 0.});
+    const int ypoint = vertex_dof(f, {0., 1., 0.});
+    for (int c = 0; c < 3; ++c)
+        f.essential.Append(f.space.DofToVDof(anchor, c));
+    for (int c : {1, 2})
+        f.essential.Append(f.space.DofToVDof(xpoint, c));
+    f.essential.Append(f.space.DofToVDof(ypoint, 2));
+    std::vector<int> unique(f.essential.begin(), f.essential.end());
+    std::sort(unique.begin(), unique.end());
+    require(unique.size() == 6 && std::adjacent_find(unique.begin(), unique.end()) == unique.end(),
+            "3-2-1 must constrain exactly six distinct DOFs");
+}
+
+mfem::Vector level_rigid_field(Fixture& f, const fem::ColumnGmgHierarchy& h, int k, int mode) {
+    const auto& level = h.levels[k];
+    mfem::Vector r(size_as_int(level.col_dof.size()));
+    if (k == h.L) {
+        mfem::GridFunction nodal(&f.space);
+        for (int s = 0; s < f.space.GetNDofs(); ++s) {
+            const auto value = rigid_field(mode, f.point(s));
+            for (int c = 0; c < 3; ++c)
+                nodal[f.space.DofToVDof(s, c)] = value[c];
+        }
+        // DofToVDof indexes the local field, while col_dof indexes true DOFs.
+        mfem::Vector true_dofs;
+        nodal.GetTrueDofs(true_dofs);
+        for (int row = 0; row < r.Size(); ++row)
+            r[row] = true_dofs[static_cast<int>(level.col_dof[row])];
+    } else {
+        const auto xy = columns(size_as_int(level.x.size()), size_as_int(level.y.size()));
+        const auto z = q2_axis(f.arrays.axes[2]);
+        const int slots = h.nz_nodes * h.ncomp;
+        for (int row = 0; row < r.Size(); ++row) {
+            const auto full = level.col_dof[row];
+            const auto [ix, iy] = xy[static_cast<std::size_t>(full / slots)];
+            const auto iz = static_cast<std::size_t>((full % slots) / h.ncomp);
+            r[row] = rigid_field(mode, {level.x[ix], level.y[iy], z[iz]})[full % h.ncomp];
+        }
+    }
+    return r;
+}
+
+std::unique_ptr<mfem::SparseMatrix> permuted_matrix(const mfem::SparseMatrix& a,
+                                                    const std::vector<std::int64_t>& order) {
+    const int n = a.Height();
+    require(a.Width() == n && size_as_int(order.size()) == n, "permutation dimensions");
+    std::vector<int> inverse(n, -1);
+    for (int row = 0; row < n; ++row) {
+        require(order[row] >= 0 && order[row] < n && inverse[order[row]] < 0,
+                "finest col_dof must be a bijection");
+        inverse[order[row]] = row;
+    }
+    auto result = std::make_unique<mfem::SparseMatrix>(n);
+    for (int row = 0; row < n; ++row) {
+        const auto source = order[row];
+        for (int j = a.GetI()[source]; j < a.GetI()[source + 1]; ++j)
+            result->Add(row, inverse[a.GetJ()[j]], a.GetData()[j]);
+    }
+    result->Finalize(0);
+    return result;
+}
+
+std::vector<std::unique_ptr<mfem::SparseMatrix>>
+galerkin_matrices(const mfem::SparseMatrix& a, const fem::ColumnGmgHierarchy& h) {
+    std::vector<std::unique_ptr<mfem::SparseMatrix>> matrices(h.levels.size());
+    matrices.back() = permuted_matrix(a, h.levels.back().col_dof);
+    for (int k = h.L - 1; k >= 0; --k) {
+        const std::unique_ptr<mfem::SparseMatrix> ap(mfem::Mult(*matrices[k + 1], h.P[k]));
+        const std::unique_ptr<mfem::SparseMatrix> pt(mfem::Transpose(h.P[k]));
+        matrices[k].reset(mfem::Mult(*pt, *ap));
+    }
+    return matrices;
+}
+
+double normalized_mode_residual(const mfem::SparseMatrix& a, mfem::Vector r) {
+    double frobenius = 0.;
+    for (int j = 0; j < a.NumNonZeroElems(); ++j) {
+        require(std::isfinite(a.GetData()[j]), "finite matrix entries");
+        frobenius = std::hypot(frobenius, a.GetData()[j]);
+    }
+    require(frobenius > 0. && r.Norml2() > 0., "nonzero matrix and physical mode");
+    r /= r.Norml2();
+    mfem::Vector ar(a.Height());
+    a.Mult(r, ar);
+    const double result = ar.Norml2() / (frobenius * r.Norml2());
+    require(std::isfinite(result), "finite normalized mode residual");
+    return result;
+}
+
+constexpr double young = 1., poisson = .3, alpha = 1e-5;
+constexpr double lambda = young * poisson / ((1. + poisson) * (1. - 2. * poisson));
+constexpr double mu = young / (2. * (1. + poisson));
+
+void check_rbm_kernel(mfem::Ordering::Type ordering) {
+    Fixture f(2, 3, ordering);
+    f.essential.SetSize(0);
+    mfem::ConstantCoefficient l(lambda), m(mu);
+    mfem::BilinearForm form(&f.space);
+    form.AddDomainIntegrator(new mfem::ElasticityIntegrator(l, m));
+    form.Assemble();
+    form.Finalize();
+    const auto h = fem::build_column_gmg_hierarchy(f.arrays, false, 1, f.space, f.essential);
+    const auto matrices = galerkin_matrices(form.SpMat(), h);
+    for (int mode = 0; mode < 6; ++mode) {
+        for (int k = 0; k <= h.L; ++k) {
+            const auto r = level_rigid_field(f, h, k, mode);
+            const double residual = normalized_mode_residual(*matrices[k], r);
+            std::cout << "rbm mode=" << mode << " level=" << k << " residual=" << residual << '\n';
+            require(residual <= 1e-12, "unconstrained stiffness/RAP must annihilate rigid fields");
+            if (k < h.L) {
+                auto expected = level_rigid_field(f, h, k + 1, mode);
+                mfem::Vector interpolated(expected.Size());
+                h.P[k].Mult(r, interpolated);
+                interpolated -= expected;
+                require(interpolated.Normlinf() <= 1e-12 * expected.Normlinf(),
+                        "P must reproduce each independently evaluated physical rigid field");
+            }
+        }
+    }
+}
+
+struct Expansion {
+    std::array<double, 3> g;
+
+    double temperature(const mfem::Vector& p) const {
+        return 100. + g[0] * p[0] + g[1] * p[1] + g[2] * p[2];
+    }
+
+    void displacement(const mfem::Vector& p, mfem::Vector& u) const {
+        const double norm2 = p[0] * p[0] + p[1] * p[1] + p[2] * p[2];
+        u.SetSize(3);
+        for (int c = 0; c < 3; ++c)
+            u[c] = alpha * (temperature(p) * p[c] - .5 * norm2 * g[c]);
+    }
+};
+
+// Assemble int (3 lambda + 2 mu) alpha DeltaT div(v) directly; no product thermal helper.
+class ExpansionLoad : public mfem::LinearFormIntegrator {
+    Expansion expansion;
+
+public:
+    explicit ExpansionLoad(Expansion field) : expansion(field) {}
+
+    void AssembleRHSElementVect(const mfem::FiniteElement& element,
+                                mfem::ElementTransformation& transformation,
+                                mfem::Vector& load) override {
+        const int n = element.GetDof();
+        mfem::DenseMatrix gradient(n, 3);
+        mfem::Vector point(3);
+        load.SetSize(3 * n);
+        load = 0.;
+        const auto& rule = mfem::IntRules.Get(element.GetGeomType(), 2 * element.GetOrder() + 2);
+        for (int q = 0; q < rule.GetNPoints(); ++q) {
+            const auto& ip = rule.IntPoint(q);
+            transformation.SetIntPoint(&ip);
+            transformation.Transform(ip, point);
+            element.CalcPhysDShape(transformation, gradient);
+            const double weight = ip.weight * transformation.Weight() * (3. * lambda + 2. * mu) *
+                                  alpha * expansion.temperature(point);
+            for (int c = 0; c < 3; ++c)
+                for (int i = 0; i < n; ++i)
+                    load[c * n + i] += weight * gradient(i, c);
+        }
+    }
+};
+
+double maximum_stress(Fixture& f, const mfem::GridFunction& u, const Expansion& expansion) {
+    double maximum = 0.;
+    mfem::DenseMatrix gradient(3), strain(3);
+    mfem::Vector point(3);
+    for (int e = 0; e < f.grid.GetNE(); ++e) {
+        auto& transformation = *f.space.GetElementTransformation(e);
+        const auto& element = *f.space.GetFE(e);
+        const auto& rule = mfem::IntRules.Get(element.GetGeomType(), 2 * element.GetOrder() + 2);
+        for (int q = 0; q < rule.GetNPoints(); ++q) {
+            const auto& ip = rule.IntPoint(q);
+            transformation.SetIntPoint(&ip);
+            transformation.Transform(ip, point);
+            u.GetVectorGradient(transformation, gradient);
+            double trace = 0.;
+            for (int i = 0; i < 3; ++i)
+                for (int j = 0; j < 3; ++j) {
+                    strain(i, j) = .5 * (gradient(i, j) + gradient(j, i));
+                    if (i == j) {
+                        strain(i, j) -= alpha * expansion.temperature(point);
+                        trace += strain(i, j);
+                    }
+                }
+            for (int i = 0; i < 3; ++i)
+                for (int j = 0; j < 3; ++j) {
+                    const double stress = 2. * mu * strain(i, j) + (i == j ? lambda * trace : 0.);
+                    require(std::isfinite(stress), "finite stress at every quadrature point");
+                    maximum = std::max(maximum, std::abs(stress));
+                }
+        }
+    }
+    return maximum;
+}
+
+mfem::Vector rigid_projection(const Fixture& f, const mfem::Vector& difference) {
+    mfem::DenseMatrix gram(6);
+    mfem::Vector rhs(6), coefficients(6);
+    gram = 0.;
+    rhs = 0.;
+    for (int s = 0; s < f.space.GetNDofs(); ++s) {
+        std::array<std::array<double, 3>, 6> modes;
+        for (int k = 0; k < 6; ++k)
+            modes[k] = rigid_field(k, f.point(s));
+        for (int i = 0; i < 6; ++i)
+            for (int c = 0; c < 3; ++c) {
+                rhs[i] += modes[i][c] * difference[f.space.DofToVDof(s, c)];
+                for (int j = 0; j < 6; ++j)
+                    gram(i, j) += modes[i][c] * modes[j][c];
+            }
+    }
+    mfem::DenseMatrixInverse inverse(gram);
+    inverse.Mult(rhs, coefficients);
+    return coefficients;
+}
+
+void check_finite_solution_and_residual(const mfem::SparseMatrix& a,
+                                        const mfem::Vector& b,
+                                        const mfem::Vector& x,
+                                        double rtol) {
+    for (int i = 0; i < x.Size(); ++i)
+        require(std::isfinite(x[i]), "finite solution entries");
+    mfem::Vector residual(b.Size());
+    a.Mult(x, residual);
+    residual -= b;
+    const double norm = residual.Norml2();
+    std::cout << "actual relative residual=" << norm / b.Norml2() << '\n';
+    require(std::isfinite(norm) && norm <= rtol * b.Norml2(),
+            "actual unpreconditioned residual must satisfy rtol*||b||");
+}
+
+void check_expansion(bool linear, bool duplicates = false) {
+    Fixture f(2, 3, linear ? mfem::Ordering::byNODES : mfem::Ordering::byVDIM);
+    set_321(f);
+    const Expansion expansion{linear ? std::array<double, 3>{20., 30., 40.}
+                                     : std::array<double, 3>{0., 0., 0.}};
+    mfem::VectorFunctionCoefficient exact_coefficient(
+        3, [&](const mfem::Vector& p, mfem::Vector& value) { expansion.displacement(p, value); });
+    mfem::GridFunction u(&f.space), exact(&f.space);
+    exact.ProjectCoefficient(exact_coefficient);
+    u = exact;
+    mfem::ConstantCoefficient l(lambda), m(mu);
+    mfem::BilinearForm form(&f.space);
+    form.SetDiagonalPolicy(mfem::Operator::DIAG_ONE);
+    form.AddDomainIntegrator(new mfem::ElasticityIntegrator(l, m));
+    form.Assemble();
+    form.Finalize();
+    mfem::LinearForm load(&f.space);
+    load.AddDomainIntegrator(new ExpansionLoad(expansion));
+    load.Assemble();
+    mfem::SparseMatrix a;
+    mfem::Vector x, b;
+    form.FormLinearSystem(f.essential, u, load, a, x, b);
+    mfem::Vector analytic_residual(b.Size());
+    a.Mult(exact, analytic_residual);
+    analytic_residual -= b;
+    const double analytic_relative_residual = analytic_residual.Norml2() / b.Norml2();
+    std::cout << "analytic load relative residual=" << analytic_relative_residual << '\n';
+    require(std::isfinite(analytic_relative_residual) && analytic_relative_residual <= 1e-12,
+            "independent thermal load must agree with the closed-form Q2 displacement");
+    fem::ColumnGmgOptions options;
+    // Resolve residual amplification before checking the tighter rigid-projection error bound.
+    options.rtol = 1e-12;
+    const auto stats =
+        fem::solve_column_gmg(f.arrays, false, 1, f.space, a, f.essential, b, x, options);
+    check_finite_solution_and_residual(a, b, x, options.rtol);
+    if (duplicates) {
+        const mfem::Vector reference(x);
+        const auto original = f.essential;
+        for (int tdof : original)
+            f.essential.Append(tdof);
+        x = 7.;
+        const auto again =
+            fem::solve_column_gmg(f.arrays, false, 1, f.space, a, f.essential, b, x, options);
+        check_finite_solution_and_residual(a, b, x, options.rtol);
+        x -= reference;
+        std::cout << "duplicate six-DOF relative solution difference="
+                  << x.Normlinf() / reference.Normlinf() << '\n';
+        require(x.Normlinf() <= 1e-10 * reference.Normlinf(),
+                "duplicate six-DOF constraints must preserve the expansion solution");
+        require(again.level_rows == stats.level_rows && again.level_blocks == stats.level_blocks,
+                "duplicate six-DOF constraints must preserve hierarchy dimensions");
+        return;
+    }
+    form.RecoverFEMSolution(x, load, u);
+
+    // A linear temperature reaches its extrema at the eight box corners.
+    double length = 0., temperature_scale = 0.;
+    for (const auto& axis : f.arrays.axes)
+        length = std::max(length, axis.back() - axis.front());
+    mfem::Vector corner(3);
+    for (int mask = 0; mask < 8; ++mask) {
+        for (int c = 0; c < 3; ++c)
+            corner[c] = (mask & (1 << c)) ? f.arrays.axes[c].back() : f.arrays.axes[c].front();
+        temperature_scale = std::max(temperature_scale, std::abs(expansion.temperature(corner)));
+    }
+    const double u_scale = alpha * temperature_scale * length;
+    mfem::Vector difference(u);
+    difference -= exact;
+    const double displacement_error = difference.Normlinf() / u_scale;
+    const double stress_error =
+        maximum_stress(f, u, expansion) / (young * alpha * temperature_scale);
+    const auto projection = rigid_projection(f, difference);
+    double essential_error = 0.;
+    for (int tdof : f.essential)
+        essential_error = std::max(essential_error, std::abs(u[tdof] - exact[tdof]) / u_scale);
+    std::cout << "expansion linear=" << linear << " displacement=" << displacement_error
+              << " stress=" << stress_error << " essential=" << essential_error
+              << " rigid coefficients/u_scale=";
+    for (int k = 0; k < 6; ++k)
+        std::cout << ' ' << projection[k] / u_scale;
+    std::cout << '\n';
+    require(std::isfinite(displacement_error) && displacement_error <= 1e-8,
+            "free-expansion displacement relative error must be <=1e-8");
+    require(std::isfinite(stress_error) && stress_error <= 1e-8,
+            "free-expansion stress relative error must be <=1e-8");
+    for (int k = 0; k < 6; ++k)
+        require(std::isfinite(projection[k]) && std::abs(projection[k]) <= 1e-10 * u_scale,
+                "free-expansion rigid projection coefficient " + std::to_string(k) +
+                    " must be <=1e-10*u_scale");
+    require(std::isfinite(essential_error) && essential_error <= 1e-12,
+            "all six prescribed essential values must be satisfied to 1e-12*u_scale");
+}
+
+bool mentions_constraint_count(std::string message, int count) {
+    // The "1" in the name "3-2-1" is not a reported singleton count.
+    for (auto pos = message.find("3-2-1"); pos != std::string::npos; pos = message.find("3-2-1"))
+        message.erase(pos, 5);
+    const auto number = std::to_string(count);
+    const auto digit = [](char c) { return c >= '0' && c <= '9'; };
+    for (auto pos = message.find(number); pos != std::string::npos;
+         pos = message.find(number, pos + 1)) {
+        const auto end = pos + number.size();
+        if ((pos == 0 || !digit(message[pos - 1])) &&
+            (end == message.size() || !digit(message[end])))
+            return true;
+    }
+    return false;
+}
+
+void check_underconstrained(int unique_count, bool duplicates, bool zero_rhs) {
+    Fixture f(2, 3);
+    set_321(f);
+    f.essential.SetSize(unique_count);
+    if (duplicates) {
+        const auto original = f.essential;
+        for (int repeat = 0; repeat < 7; ++repeat)
+            for (int tdof : original)
+                f.essential.Append(tdof);
+        require(f.essential.Size() > 6, "duplicate input must have raw length greater than six");
+    }
+    mfem::ConstantCoefficient l(lambda), m(mu);
+    mfem::BilinearForm form(&f.space);
+    form.SetDiagonalPolicy(mfem::Operator::DIAG_ONE);
+    form.AddDomainIntegrator(new mfem::ElasticityIntegrator(l, m));
+    form.Assemble();
+    form.Finalize();
+    mfem::GridFunction u(&f.space);
+    u = 0.;
+    mfem::Vector load(f.space.GetVSize());
+    load = 0.;
+    mfem::SparseMatrix a;
+    mfem::Vector x, b;
+    form.FormLinearSystem(f.essential, u, load, a, x, b);
+    if (!zero_rhs) {
+        // A compatible nonzero load avoids requiring convergence of a free-body solve.
+        mfem::Vector probe(a.Width());
+        for (int i = 0; i < probe.Size(); ++i)
+            probe[i] = std::sin(.17 * (i + 1));
+        for (int tdof : f.essential)
+            probe[tdof] = 0.;
+        a.Mult(probe, b);
+        require(b.Norml2() > 0., "underconstrained nonzero-load fixture");
+    }
+    try {
+        (void)fem::solve_column_gmg(f.arrays, false, 1, f.space, a, f.essential, b, x);
+    } catch (const fem::ColumnGmgUnsupported& e) {
+        throw std::runtime_error(std::string("underconstraint must not trigger fallback: ") +
+                                 e.what());
+    } catch (const std::runtime_error& e) {
+        const std::string message = e.what();
+        std::cout << "underconstrained unique=" << unique_count << " diagnostic=" << message
+                  << '\n';
+        require((message.find("essential") != std::string::npos ||
+                 message.find("3-2-1") != std::string::npos) &&
+                    mentions_constraint_count(message, unique_count),
+                "underconstraint diagnostic must identify essential/3-2-1 and unique count " +
+                    std::to_string(unique_count) + "; got: " + message);
+        return;
+    }
+    throw std::runtime_error("missing essential/3-2-1 rejection for " +
+                             std::to_string(unique_count) +
+                             " unique constraints (raw=" + std::to_string(f.essential.Size()) +
+                             ", zero_rhs=" + std::to_string(zero_rhs) + ")");
+}
+
+void check_321_zero_rhs() {
+    Fixture f(2, 3);
+    set_321(f);
+    mfem::ConstantCoefficient l(lambda), m(mu);
+    mfem::BilinearForm form(&f.space);
+    form.SetDiagonalPolicy(mfem::Operator::DIAG_ONE);
+    form.AddDomainIntegrator(new mfem::ElasticityIntegrator(l, m));
+    form.Assemble();
+    form.Finalize();
+    mfem::GridFunction u(&f.space);
+    u = 0.;
+    mfem::Vector load(f.space.GetVSize());
+    load = 0.;
+    mfem::SparseMatrix a;
+    mfem::Vector x, b;
+    form.FormLinearSystem(f.essential, u, load, a, x, b);
+    x = 7.;
+    const auto stats = fem::solve_column_gmg(f.arrays, false, 1, f.space, a, f.essential, b, x);
+    require(stats.iterations == 0, "valid 3-2-1 zero RHS must take zero iterations");
+    require(stats.relative_residual == 0. && x.Normlinf() == 0.,
+            "valid 3-2-1 zero RHS must return exact zero solution and residual");
+}
+
+void check_scalar_dirichlet() {
+    Fixture f(2, 1);
+    f.essential.SetSize(0);
+    f.essential.Append(f.space.DofToVDof(vertex_dof(f, {0., 0., 0.}), 0));
+    mfem::ConstantCoefficient conductivity(1.);
+    mfem::BilinearForm form(&f.space);
+    form.SetDiagonalPolicy(mfem::Operator::DIAG_ONE);
+    form.AddDomainIntegrator(new mfem::DiffusionIntegrator(conductivity));
+    form.Assemble();
+    form.Finalize();
+    mfem::GridFunction u(&f.space);
+    u = 0.;
+    u[f.essential[0]] = 1.;
+    mfem::Vector load(f.space.GetVSize());
+    load = 0.;
+    mfem::SparseMatrix a;
+    mfem::Vector x, b;
+    form.FormLinearSystem(f.essential, u, load, a, x, b);
+    {
+        const auto h = fem::build_column_gmg_hierarchy(f.arrays, false, 1, f.space, f.essential);
+        const auto matrices = galerkin_matrices(a, h);
+        for (int k = 0; k <= h.L; ++k) {
+            mfem::Vector constant(matrices[k]->Width());
+            constant = 1.;
+            const double residual = normalized_mode_residual(*matrices[k], constant);
+            std::cout << "scalar constant level=" << k << " residual=" << residual << '\n';
+            require(residual > 1e-12,
+                    "Dirichlet fine operator and RAP must remove constant kernel");
+        }
+    }
+    fem::ColumnGmgOptions options;
+    options.rtol = 1e-10;
+    (void)fem::solve_column_gmg(f.arrays, false, 1, f.space, a, f.essential, b, x, options);
+    check_finite_solution_and_residual(a, b, x, options.rtol);
+    form.RecoverFEMSolution(x, load, u);
+    u -= 1.;
+    std::cout << "scalar constant solution error=" << u.Normlinf() << '\n';
+    require(u.Normlinf() <= 1e-8,
+            "one Dirichlet value and homogeneous Neumann data give constant 1");
+}
+
+PetscErrorCode create_factor_with_immediate_errors(Mat a, MatFactorType type, Mat* factor) {
+    PetscFunctionBeginUser;
+    PetscCall(MatSetErrorIfFailure(a, PETSC_TRUE));
+    PetscCall(MatGetFactor(a, "chipcae_test_petsc", type, factor));
+    PetscFunctionReturn(PETSC_SUCCESS);
+}
+
+struct ImmediateFactorErrors {
+    PetscErrorCode (*original)(Mat, MatFactorType, Mat*) = nullptr;
+
+    ImmediateFactorErrors() {
+        require(MatSolverTypeGet(
+                    MATSOLVERPETSC, MATSEQAIJ, MAT_FACTOR_LU, nullptr, nullptr, &original) ==
+                        PETSC_SUCCESS &&
+                    original,
+                "PETSc LU factory must be registered");
+        require(MatSolverTypeRegister("chipcae_test_petsc", MATSEQAIJ, MAT_FACTOR_LU, original) ==
+                    PETSC_SUCCESS,
+                "save the real PETSc LU factory");
+        require(PetscPushErrorHandler(PetscReturnErrorHandler, nullptr) == PETSC_SUCCESS,
+                "install returning PETSc error handler");
+        require(MatSolverTypeRegister(MATSOLVERPETSC,
+                                      MATSEQAIJ,
+                                      MAT_FACTOR_LU,
+                                      create_factor_with_immediate_errors) == PETSC_SUCCESS,
+                "enable immediate errors from the real PETSc LU factorization");
+    }
+
+    ~ImmediateFactorErrors() {
+        MatSolverTypeRegister(MATSOLVERPETSC, MATSEQAIJ, MAT_FACTOR_LU, original);
+        PetscPopErrorHandler();
+    }
+};
+
+void check_coarse_zero_pivot() {
+    Fixture f(2, 1);
+    f.essential.SetSize(0);
+    const auto h = fem::build_column_gmg_hierarchy(f.arrays, false, 1, f.space, f.essential);
+    const auto& p = h.P[0];
+    const auto& order = h.levels.back().col_dof;
+    std::vector<int> injection(static_cast<std::size_t>(p.Width()), -1);
+    for (int row = 0; row < p.Height(); ++row)
+        if (p.GetI()[row + 1] - p.GetI()[row] == 1 &&
+            std::abs(p.GetData()[p.GetI()[row]] - 1.) < 1e-13)
+            injection[p.GetJ()[p.GetI()[row]]] = static_cast<int>(order[row]);
+    require(std::find(injection.begin(), injection.end(), -1) == injection.end(),
+            "each coarse node must have a finest injection row");
+    // C measures interpolation surplus, so C*P=0. With R extracting coarse nodes,
+    // R*P=I and A=C^T*C+R^T*B*R has RAP=B. Dyadic weights make this identity exact.
+    // B is identity except for one singular [[1,-1],[-1,1]] block spanning columns;
+    // the fine column blocks remain positive and the coarse diagonal check passes.
+    mfem::SparseMatrix a(f.space.GetVSize());
+    for (int row = 0; row < p.Height(); ++row) {
+        std::vector<std::pair<int, double>> surplus{{static_cast<int>(order[row]), 1.}};
+        for (int j = p.GetI()[row]; j < p.GetI()[row + 1]; ++j)
+            surplus.emplace_back(injection[p.GetJ()[j]], -p.GetData()[j]);
+        for (const auto& [i, wi] : surplus)
+            for (const auto& [j, wj] : surplus)
+                a.Add(i, j, wi * wj);
+    }
+    for (int node : injection)
+        a.Add(node, node, 1.);
+    a.Add(injection.front(), injection.back(), -1.);
+    a.Add(injection.back(), injection.front(), -1.);
+    a.Finalize();
+    const auto matrices = galerkin_matrices(a, h);
+    const auto& coarse = *matrices[0];
+    double rap_error = 0.;
+    for (int row = 0; row < coarse.Height(); ++row)
+        for (int j = coarse.GetI()[row]; j < coarse.GetI()[row + 1]; ++j) {
+            const int col = coarse.GetJ()[j];
+            const bool pair =
+                (row == 0 && col == coarse.Width() - 1) || (col == 0 && row == coarse.Height() - 1);
+            const double expected = row == col ? 1. : (pair ? -1. : 0.);
+            rap_error = std::max(rap_error, std::abs(coarse.GetData()[j] - expected));
+        }
+    std::cout << "controlled singular RAP error=" << rap_error << '\n';
+    require(rap_error <= 1e-13, "controlled singular RAP must match B");
+    mfem::Vector b(a.Height()), x;
+    b = 1.;
+    try {
+        (void)fem::solve_column_gmg(f.arrays, false, 1, f.space, a, f.essential, b, x);
+    } catch (const fem::ColumnGmgUnsupported& e) {
+        throw std::runtime_error("coarse zero pivot must not be unsupported: " +
+                                 std::string(e.what()));
+    } catch (const std::runtime_error& e) {
+        const std::string message = e.what();
+        std::cout << "coarse zero-pivot diagnostic=" << message << '\n';
+        require(message.find("coarse") != std::string::npos &&
+                    message.find("level 0") != std::string::npos &&
+                    message.find("failed") != std::string::npos,
+                "singular coarse factorization must be explicitly rejected; got: " + message);
+        return;
+    }
+    throw std::runtime_error("singular coarse factorization must be rejected");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -593,6 +1236,57 @@ int main(int argc, char** argv) {
                         " levels=" + std::to_string(levels),
                     [=] { check_prolongation(levels, 3, ordering); });
         }
+    } else if (mode == "coarse_321") {
+        // Red baseline record, measured on Linux Release with PETSc 3.26.1, 2026-12-02.
+        // Tests: cc831b33629dccb61d617766f6e65c4f0562a1ad, unchanged during the replay.
+        // In an isolated checkout of that commit, replace only the production source:
+        // baseline=fda5947de1359b0d5f4d30bf921691af5c86eaca
+        // baseline_source=solvers/fem/src/column_gmg.cpp
+        // git show "$baseline:$baseline_source" > "$baseline_source"
+        // cmake --build "$build" --target chipcae_test_column_gmg -j2
+        // ctest --test-dir "$build" -R '^solve_column_gmg_coarse_321$' --output-on-failure -V -j1
+        // Result: CTest exit 8; 7 passing / 12 failing subtests (12.85 s total).
+        // The unchanged baseline still has MAT_SHIFT_NONZERO and no essential-count guard.
+        // Failed checks, each for zero_rhs=0 and zero_rhs=1:
+        //   reject-underconstrained unique=0
+        //   reject-underconstrained unique=1
+        //   reject-underconstrained-duplicates unique=1
+        //   reject-underconstrained unique=5
+        //   reject-underconstrained-duplicates unique=5
+        // All ten reported "missing essential/3-2-1 rejection" with their unique count
+        // and raw count (0, 1, 8, 5, 40 respectively). For example:
+        // FAIL reject-underconstrained unique=0 zero_rhs=0:
+        // missing essential/3-2-1 rejection for 0 unique constraints (raw=0, zero_rhs=0)
+        // The other two failures were coarse-numeric-zero-pivot and
+        // coarse-immediate-numeric-zero-pivot: both expected a coarse level-0 zero-pivot
+        // diagnostic but got "column_gmg diverged: reason=DIVERGED_INDEFINITE_MAT
+        // iterations=6 relative_residual=0.018999887919299137" after shifted setup.
+        // Already passing: rbm-kernel-before-pin (both orderings), uniform-T-free-expansion,
+        // linear-T-free-expansion, six-essential-duplicates, valid-3-2-1-zero-RHS,
+        // scalar-dirichlet-spd. No expectation or tolerance was changed for this replay.
+        for (auto ordering : {mfem::Ordering::byVDIM, mfem::Ordering::byNODES})
+            run("rbm-kernel-before-pin ordering=" + std::to_string(ordering),
+                [=] { check_rbm_kernel(ordering); });
+        run("uniform-T-free-expansion", [] { check_expansion(false); });
+        run("linear-T-free-expansion", [] { check_expansion(true); });
+        run("six-essential-duplicates", [] { check_expansion(false, true); });
+        for (int count : {0, 1, 5})
+            for (bool zero_rhs : {false, true}) {
+                const std::string suffix =
+                    " unique=" + std::to_string(count) + " zero_rhs=" + std::to_string(zero_rhs);
+                run("reject-underconstrained" + suffix,
+                    [=] { check_underconstrained(count, false, zero_rhs); });
+                if (count > 0)
+                    run("reject-underconstrained-duplicates" + suffix,
+                        [=] { check_underconstrained(count, true, zero_rhs); });
+            }
+        run("valid-3-2-1-zero-RHS", check_321_zero_rhs);
+        run("scalar-dirichlet-spd", check_scalar_dirichlet);
+        run("coarse-numeric-zero-pivot", check_coarse_zero_pivot);
+        run("coarse-immediate-numeric-zero-pivot", [] {
+            ImmediateFactorErrors errors;
+            check_coarse_zero_pivot();
+        });
     } else if (mode == "unsupported") {
         run("diagonal-only positive operator", [] { check_diagonal_only_operator(2.); });
         for (double diagonal : {0.,
@@ -656,10 +1350,11 @@ int main(int argc, char** argv) {
         run("zero RHS", check_zero_rhs);
         run("SPD solve and duplicate essential indices", check_solve_and_duplicates);
         run("max_iter divergence is not unsupported", check_divergence);
+        run("vector requested tolerance", check_vector_requested_tolerance);
         run("coarse nonpositive diagonal", [] { check_setup_error(false); });
         run("singular column callback diagnostic", [] { check_setup_error(true); });
     } else {
-        std::cerr << "expected prolongation or unsupported\n";
+        std::cerr << "expected prolongation, unsupported or coarse_321\n";
         ++failures;
     }
     if (PetscFinalize())
