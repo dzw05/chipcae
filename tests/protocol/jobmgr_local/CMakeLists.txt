@@ -16,7 +16,7 @@ else()
 endif()
 
 # Preserve existing target names, while keeping the custom desktop target out of discovery.
-foreach(name paths layout state_machine profile calls recovery poll launch_e2e cancel stop_roundtrip snapshot_stream)
+foreach(name paths layout state_machine profile calls recovery poll launch_e2e cancel stop_roundtrip snapshot_stream outcome_scan)
     set(target chipcae_autotest_tests_protocol_jobmgr_local_jobmgr_local_${name})
     add_executable(${target} test_${name}.cpp)
     if(name STREQUAL "paths")
@@ -46,6 +46,9 @@ foreach(name paths layout state_machine profile calls recovery poll launch_e2e c
         target_compile_definitions(${target} PRIVATE
             CHIPCAE_JOBMGR_CLI="$<TARGET_FILE:chipcae-jobmgr>")
         add_dependencies(${target} chipcae-jobmgr)
+    endif()
+    if(jobmgr_local_enabled AND name STREQUAL "outcome_scan")
+        target_include_directories(${target} PRIVATE "${PROJECT_SOURCE_DIR}/jobmgr/src")
     endif()
 endforeach()
 
