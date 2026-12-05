@@ -1,4 +1,4 @@
-add_library(chipcae_mesh_background src/tensor_grid.cpp src/activation.cpp src/copper_map.cpp)
+add_library(chipcae_mesh_background src/tensor_grid.cpp src/activation.cpp src/copper_map.cpp src/thickness_levels.cpp)
 target_include_directories(chipcae_mesh_background PUBLIC include ${PROJECT_SOURCE_DIR}/schema/include)
 target_link_libraries(chipcae_mesh_background PUBLIC chipcae::core)
 chipcae_set_warnings(chipcae_mesh_background)

@@ -754,6 +754,7 @@ int main(int argc, char** argv) {
         auto g = hand_grid(m, {box_poly({0, 0, 0}, {1, 1, 1})});
         g.cv_elem_gid[0] = 731;
         g.faces[0].centroid[0] += .1;
+        g.r_f[0][0] += .1;
         auto r = fv::detail::build_local_mfd(g, 0, {1, 2, 3}, "diag");
         rejected(r, "broken geometric identity", "731");
         require(r.error().reason.find("defect") != std::string::npos,
@@ -766,5 +767,39 @@ int main(int argc, char** argv) {
         rejected(
             fv::detail::build_local_mfd(g, 0, {0, 1, 1}, "diag"), "singular local tensor", "719");
     });
+    for (const std::string pc : {"jacobi", "gamg"}) {
+        suite.run("Robin boundary face flux is the boundary-condition flux " + pc, [&] {
+            auto m = cube(3);
+            auto g = take(fv::build_grid(m), "build_grid Robin boundary flux");
+            auto p = problem(g, {1, 2, 3}, pc);
+            p.rtol = 1e-6;
+            for (std::size_t c = 0; c < p.q_vol.size(); ++c)
+                p.q_vol[c] = .2 + .03 * static_cast<double>(c % 7);
+            fv::ThermalBc robin{};
+            robin.kind = fv::ThermalBc::Kind::Robin;
+            robin.target = "face:zmax";
+            robin.h = 3;
+            robin.T_inf = .5;
+            p.bcs = {dirichlet("face:xmin", 2), dirichlet("face:xmax", 1), robin};
+            auto r = solve(g, m, p);
+            std::size_t checked = 0;
+            for (std::size_t f = 0; f < g.faces.size(); ++f) {
+                const auto& face = g.faces[f];
+                if (face.hi >= 0 || target(face) != "face:zmax")
+                    continue;
+                const double ha = 3 * face.area;
+                const double expected = ha * (r.T_face[f] - .5);
+                const double abs_tol = 8 * std::numeric_limits<double>::epsilon() * ha *
+                                       std::max(std::abs(r.T_face[f]), .5);
+                near(r.face_flux[f],
+                     expected,
+                     abs_tol,
+                     1e-12,
+                     "Robin boundary-condition flux face " + std::to_string(f));
+                ++checked;
+            }
+            require(checked == 9, "checked all nine zmax Robin boundary faces");
+        });
+    }
     return suite.finish();
 }
