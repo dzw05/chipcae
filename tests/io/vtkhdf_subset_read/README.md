@@ -35,6 +35,13 @@ Only these explicitly ruled efficiency assertions changed; all original accuracy
 and topology assertions remain intact. Malformed dataset ranks, component counts,
 and tuple counts also throw without leaking HDF5 objects.
 
+The reader reopens the supplied step path read-only per operation and stores no HDF5
+handles. It reads Points and Connectivity directly into the returned members, then
+reads each requested field once, in first-request order. Unrequested fields are never
+opened or allocated. Enumeration includes future dataset names; requesting one without
+a corresponding ResultsPartition member throws an error containing that name.
+Malformed unrequested fields do not affect reading supported fields.
+
 Development evidence (Release, Linux):
 
 - The existing failing-acceptance commit is preserved. With revised efficiency
@@ -48,8 +55,22 @@ Development evidence (Release, Linux):
 
 External development logs retain the original test-first output, the revised red
 run (`io-vtkhdf-subset-read-impl-red.txt`), and the naive run
-(`io-vtkhdf-subset-read-naive-acceptance.txt`). Selective implementation follows in
-its own commit.
+(`io-vtkhdf-subset-read-naive-acceptance.txt`). The naive implementation is committed
+separately from selective reads. A further test first fails on naive reads when an
+unrequested U dataset is malformed; it passes with selective reads.
+
+Final selective Release regression: all seven related tests Passed, none Skipped.
+The measured T-only minima were 6,360 / 20,932 KiB; reference minima were
+10,556 / 37,948 KiB. The resulting JSON was:
+
+```json
+{"m1_slope_kib":14572,"m2_slope_kib":27392,"t_ref_s":0.011897343,"t_new_s":0.007548122}
+```
+
+Full output is retained externally as `io-vtkhdf-subset-read-final-regression.txt`.
+HDF5 OFF compiles io and registers no vtsr tests. Linux compilation is verified;
+a macOS SDK/toolchain was unavailable, so macOS compilation remains unverified.
+The test retains POSIX spawning/reaping and the explicit macOS RSS unit conversion.
 
 Configure Release with `CHIPCAE_ENABLE_HDF5=ON` and build `chipcae_io` plus
 `chipcae_autotest_tests_io_vtkhdf_subset_read_vtsr_subset_read`. Run:

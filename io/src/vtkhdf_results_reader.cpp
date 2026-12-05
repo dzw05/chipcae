@@ -10,7 +10,6 @@
 #include <array>
 #include <limits>
 #include <optional>
-#include <string_view>
 #include <unordered_set>
 
 namespace {
@@ -144,14 +143,6 @@ bool read_field(hid_t hex,
     return false;
 }
 
-template <class T, std::size_t N>
-void clear_unrequested(ResultsPartition& result,
-                       const std::unordered_set<std::string>& requested,
-                       const Field<T> (&fields)[N]) {
-    for (const auto& field : fields)
-        if (!requested.contains(field.name))
-            (result.*field.member).clear();
-}
 } // namespace
 #endif
 
@@ -192,21 +183,15 @@ ResultsPartition ResultsReader::read_hex(const std::vector<std::string>& fields)
     result.poly_off.clear();
     read_dataset(hex, "Points", result.points, 3);
     read_dataset(hex, "Connectivity", result.hex, 1, std::nullopt, 8);
-    const auto available = dataset_names(hex);
-    const std::unordered_set<std::string> requested(fields.begin(), fields.end());
-    for (const auto& name : requested)
-        if (std::find(available.begin(), available.end(), name) == available.end())
-            throw std::runtime_error("missing field: " + name);
-    // Deliberately naive first implementation: retain all fields, then filter by request.
-    for (const auto& name : available) {
+    std::unordered_set<std::string> seen;
+    for (const auto& name : fields) {
+        if (!seen.insert(name).second)
+            continue;
         if (!read_field(hex, name, result, real_fields) &&
             !read_field(hex, name, result, int_fields) &&
             !read_field(hex, name, result, index_fields))
-            throw std::runtime_error("unsupported ResultsPartition field: " + name);
+            throw std::runtime_error("unsupported or missing ResultsPartition field: " + name);
     }
-    clear_unrequested(result, requested, real_fields);
-    clear_unrequested(result, requested, int_fields);
-    clear_unrequested(result, requested, index_fields);
     return result;
 #else
     (void)fields;

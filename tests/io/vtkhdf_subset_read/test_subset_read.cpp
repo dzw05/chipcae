@@ -532,6 +532,29 @@ void correctness(Checks& tests,
         require(ResultsReader(extra).field_names() == expected,
                 "enumerate datasets, exclude groups, unsigned-byte sorting");
     });
+    tests.run("unrequested datasets are never read", [&] {
+        const auto unrelated = variant(path, "unrelated-fields", [&](hid_t file) {
+            H5 pd(H5Gopen2(file, "/VTKHDF/hex/PointData", H5P_DEFAULT), H5Gclose);
+            check(H5Ldelete(pd, "U", H5P_DEFAULT));
+            const hsize_t dims[] = {55473, 2};
+            H5 space(H5Screate_simple(2, dims, nullptr), H5Sclose);
+            H5 malformed(
+                H5Dcreate2(
+                    pd, "U", H5T_NATIVE_DOUBLE, space, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT),
+                H5Dclose);
+            check(H5Lcreate_hard(pd, "T", pd, "future_field", H5P_DEFAULT, H5P_DEFAULT));
+        });
+        const ResultsReader reader(unrelated);
+        const auto actual = reader.field_names();
+        require(std::find(actual.begin(), actual.end(), "future_field") != actual.end(),
+                "enumerate future datasets without assuming a ResultsPartition member");
+        const auto p = reader.read_hex({"T", "T"});
+        check_topology(p);
+        check_fields(p, {"T"});
+        check_fields(reader.read_hex({}), {});
+        runtime_error_with([&] { (void)reader.read_hex({"U"}); }, "U");
+        runtime_error_with([&] { (void)reader.read_hex({"future_field"}); }, "future_field");
+    });
     tests.run("no HDF5 file/group/dataset leaks", [&] {
         const auto count = [] { return H5Fget_obj_count(H5F_OBJ_ALL, H5F_OBJ_ALL); };
         const auto baseline = count();
