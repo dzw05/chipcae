@@ -535,6 +535,9 @@ Expected<FvGrid> build_grid(const mesh::HexMeshArrays& m, const mesh::cut::CutLa
                     auto remainder = f;
                     remainder.area = f.area - area;
                     remainder.axis = -1;
+                    // FvGrid's thermal embedded marker. The solve pipeline's
+                    // to_elastic_mesh converts it to side=-1/is_embedded=1,
+                    // keeping this remainder a free face with zero elastic force.
                     remainder.side = 6;
                     remainder.area_vector[d] = (f.side % 2 ? 1 : -1) * remainder.area;
                     for (int a = 0; a < 3; ++a)
