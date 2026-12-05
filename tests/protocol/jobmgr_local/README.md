@@ -256,3 +256,37 @@ with no skips or timeouts; only `jobmgr_local_outcome_scan` fails. In that secon
 run, M1 is 67,536 KiB and M2 is 67,556 KiB; T1 also fails narrowly
 (0.189877295 s production vs 0.188835322 s reference). Both runs and all samples
 are retained in the external red/regression logs; no gate or timeout was changed.
+
+The production implementation now uses `for_each(0, &offset, callback)`, copies
+only KernelExit payloads into the last-exit optional, and always continues the
+callback. An incomplete final offset clears the optional, as does the existing
+exception handler. Terminal/abnormal branches, outcome mapping, failure fields,
+timestamps and persistence remain byte-for-byte unchanged. The acceptance test
+and its registration are unchanged from test-first commit `35fc767f`.
+
+Implementation validation (实测, Release, protobuf/jsoncons/Qt Core enabled):
+discovery lists exactly one `jobmgr_local_outcome_scan`; its verbose run passes
+in 2.93 s. All functional checks and M1/M2/T1 pass with these complete samples:
+
+```json
+{"m1_slope_kib":0,"m2_slope_kib":67628,"t_ref_s":0.201676423,"t_new_s":0.129918478,"new50k_kib":[0,0,0],"new200k_kib":[0,0,0],"ref50k_kib":[5388,5412,5348],"ref200k_kib":[73020,72980,72976],"ref_samples_s":[0.237850502,0.201676423,0.191298919],"new_samples_s":[0.135242738,0.129918478,0.126122322]}
+```
+
+Zero production deltas mean the scan did not exceed the process's pre-scan RSS
+high-water mark; they do not imply zero allocation or constant storage. The
+reader's cursor-boundary set still grows with the log. The reference slope is
+67,628 KiB (above 32,768); production satisfies both the 16,384 KiB and quarter-
+reference limits. Production's median is 0.129918478 s versus 0.201676423 s.
+The full output and JSON are retained externally as
+`jobmgr-outcome-scan-impl-green.log` and `jobmgr-outcome-scan-impl-release.json`,
+alongside the preserved test-first red evidence.
+
+The prescribed related regression reports **19 Passed, zero Skipped, zero
+timeouts** in 11.25 s. Its independent acceptance measurements also pass (实测):
+M1 = 0 KiB, M2 = 67,708 KiB, production median 0.132515938 s, reference median
+0.203689662 s. All individual samples remain in
+`jobmgr-outcome-scan-impl-regression-release.json`; the summary and complete
+output remain in `jobmgr-outcome-scan-impl-regression.log` and
+`jobmgr-outcome-scan-impl-regression-details.log`. No gate or timeout was changed,
+and no retry was needed. Only the prescribed acceptance/regression selection
+was run. Pinned clang-format 23.1.5 and whitespace checks pass.
