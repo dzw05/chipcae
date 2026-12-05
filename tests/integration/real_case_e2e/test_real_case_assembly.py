@@ -29,6 +29,8 @@ def assembly_params(root, source):
             table["columns"] = {key: values[:1] for key, values in table["columns"].items()}
             table.update(interpolation="constant", extrapolation="clamp")
     for name in ("fr4_eq", "copper"):
+        if any(material["id"] == name for material in library["materials"]):
+            continue
         library["materials"].append(dict(copy.deepcopy(library["materials"][0]), id=name))
     write_json(root / "materials.json", library)
     subprocess.run([importer, str(root / "board.xml"), "-o", str(root / "board.stack.json"),
