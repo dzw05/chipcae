@@ -1,0 +1,426 @@
+{
+  "version": 1,
+  "note": "Historical dispositions are immutable; current job assignments follow the 2026-12-05 OCCT ruling. Tracking and required execution, never exemptions.",
+  "tests": [
+    {
+      "name": "assembly_confirmation_cli",
+      "disposition": "①",
+      "owner": "INT／芯仿·验证与测试（vv）",
+      "job": "petsc-fvm-gate",
+      "wired": true
+    },
+    {
+      "name": "assembly_no_occt",
+      "disposition": "①",
+      "owner": "INT／芯仿·验证与测试（vv）",
+      "job": "petsc-fvm-gate",
+      "wired": true
+    },
+    {
+      "name": "chain_ipc_uncut_chain",
+      "disposition": "①",
+      "owner": "INT／芯仿·验证与测试（vv）",
+      "job": "petsc-fvm-gate",
+      "wired": true
+    },
+    {
+      "name": "contract_output_solver",
+      "disposition": "①",
+      "owner": "ARCH／芯仿·架构师（architect）",
+      "job": "petsc-fvm-gate",
+      "wired": true
+    },
+    {
+      "name": "cpack_tgz",
+      "disposition": "①",
+      "owner": "INFRA／首席助理（lead）",
+      "job": "petsc-fvm-gate",
+      "wired": true
+    },
+    {
+      "name": "cutbim_cut_bimetal",
+      "disposition": "①",
+      "owner": "INT／芯仿·验证与测试（vv）",
+      "job": "petsc-fvm-gate",
+      "wired": true
+    },
+    {
+      "name": "e2e_cut_unsupported_material_layer",
+      "disposition": "①",
+      "owner": "INT／芯仿·验证与测试（vv）",
+      "job": "petsc-fvm-gate",
+      "wired": true
+    },
+    {
+      "name": "ecaddiff_import_pair",
+      "disposition": "①",
+      "owner": "M1 导入／芯仿·导入与材料（particle）",
+      "job": "petsc-fvm-gate",
+      "wired": true
+    },
+    {
+      "name": "f1130_uncut_cli_e2e",
+      "disposition": "①",
+      "owner": "INT／芯仿·验证与测试（vv）",
+      "job": "petsc-fvm-gate",
+      "wired": true
+    },
+    {
+      "name": "fvm_fvm_case_e2e",
+      "disposition": "①",
+      "owner": "INT／芯仿·验证与测试（vv）",
+      "job": "petsc-fvm-gate",
+      "wired": true
+    },
+    {
+      "name": "import_assembly_accept",
+      "disposition": "①",
+      "owner": "INT／芯仿·验证与测试（vv）",
+      "job": "occt-step-gate",
+      "wired": true
+    },
+    {
+      "name": "import_assembly_accept_default",
+      "disposition": "①",
+      "owner": "INT／芯仿·验证与测试（vv）",
+      "job": "occt-step-gate",
+      "wired": true
+    },
+    {
+      "name": "import_assembly_cf_chain",
+      "disposition": "①",
+      "owner": "INT／芯仿·验证与测试（vv）",
+      "job": "petsc-fvm-gate",
+      "wired": true
+    },
+    {
+      "name": "import_assembly_display_only",
+      "disposition": "①",
+      "owner": "INT／芯仿·验证与测试（vv）",
+      "job": "petsc-fvm-gate",
+      "wired": true
+    },
+    {
+      "name": "import_assembly_exit6",
+      "disposition": "①",
+      "owner": "INT／芯仿·验证与测试（vv）",
+      "job": "occt-step-gate",
+      "wired": true
+    },
+    {
+      "name": "import_assembly_polyset_dir",
+      "disposition": "①",
+      "owner": "INT／芯仿·验证与测试（vv）",
+      "job": "petsc-fvm-gate",
+      "wired": true
+    },
+    {
+      "name": "import_assembly_reject",
+      "disposition": "①",
+      "owner": "INT／芯仿·验证与测试（vv）",
+      "job": "petsc-fvm-gate",
+      "wired": true
+    },
+    {
+      "name": "import_assembly_runtime_assets",
+      "disposition": "①",
+      "owner": "INT／芯仿·验证与测试（vv）",
+      "job": "petsc-fvm-gate",
+      "wired": true
+    },
+    {
+      "name": "import_assembly_split_report",
+      "disposition": "①",
+      "owner": "INT／芯仿·验证与测试（vv）",
+      "job": "occt-step-gate",
+      "wired": true
+    },
+    {
+      "name": "import_assembly_usage",
+      "disposition": "①",
+      "owner": "INT／芯仿·验证与测试（vv）",
+      "job": "petsc-fvm-gate",
+      "wired": true
+    },
+    {
+      "name": "infra_ompi_singleton_startup",
+      "disposition": "①",
+      "owner": "INFRA／首席助理（lead）",
+      "job": "petsc-fvm-gate",
+      "wired": true
+    },
+    {
+      "name": "install_smoke",
+      "disposition": "①",
+      "owner": "INFRA／首席助理（lead）",
+      "job": "petsc-fvm-gate",
+      "wired": true
+    },
+    {
+      "name": "mesh_hash_preview_np",
+      "disposition": "①",
+      "owner": "M2 网格／芯仿·网格与几何（mesh）",
+      "job": "petsc-fvm-gate",
+      "wired": true
+    },
+    {
+      "name": "odbcli_odbpp_cli_e2e",
+      "disposition": "①",
+      "owner": "INT／芯仿·验证与测试（vv）",
+      "job": "petsc-fvm-gate",
+      "wired": true
+    },
+    {
+      "name": "solve_stack_material_aliases",
+      "disposition": "①",
+      "owner": "INT／芯仿·验证与测试（vv）",
+      "job": "petsc-fvm-gate",
+      "wired": true
+    },
+    {
+      "name": "cut_results_serial",
+      "disposition": "②",
+      "owner": "M5 结果／芯仿·耦合与并行（coupling）",
+      "job": "vtk-cut-results-gate",
+      "wired": true
+    },
+    {
+      "name": "e2e_cylinder_volume",
+      "disposition": "②",
+      "owner": "INT／芯仿·验证与测试（vv）",
+      "job": "occt-step-gate",
+      "wired": true
+    },
+    {
+      "name": "e2e_step_box_parts",
+      "disposition": "②",
+      "owner": "INT／芯仿·验证与测试（vv）",
+      "job": "occt-step-gate",
+      "wired": true
+    },
+    {
+      "name": "e2e_step_ring_chamfer_lid",
+      "disposition": "②",
+      "owner": "INT／芯仿·验证与测试（vv）",
+      "job": "occt-step-gate",
+      "wired": true
+    },
+    {
+      "name": "e2e_step_tier_c_parts",
+      "disposition": "②",
+      "owner": "INT／芯仿·验证与测试（vv）",
+      "job": "occt-step-gate",
+      "wired": true
+    },
+    {
+      "name": "fixture_recording",
+      "disposition": "②",
+      "owner": "INT／芯仿·验证与测试（vv）",
+      "job": "occt-step-gate",
+      "wired": true
+    },
+    {
+      "name": "import_assembly_odbpp_unavailable",
+      "disposition": "②",
+      "owner": "INT／芯仿·验证与测试（vv）",
+      "job": "ecad-odbpp-negative-gate",
+      "wired": true
+    },
+    {
+      "name": "integration_step_parts_e2e_placeholder",
+      "disposition": "②",
+      "owner": "INT／芯仿·验证与测试（vv）",
+      "job": "owner-fix-gate",
+      "wired": false
+    },
+    {
+      "name": "jobmgr_cli_errors",
+      "disposition": "②",
+      "owner": "M6 运行与作业／芯仿·耦合与并行（coupling）",
+      "job": "jobmgr-protobuf-gate",
+      "wired": true
+    },
+    {
+      "name": "jobmgr_cli_help_version",
+      "disposition": "②",
+      "owner": "M6 运行与作业／芯仿·耦合与并行（coupling）",
+      "job": "jobmgr-protobuf-gate",
+      "wired": true
+    },
+    {
+      "name": "jobmgr_cli_submit_get_list",
+      "disposition": "②",
+      "owner": "M6 运行与作业／芯仿·耦合与并行（coupling）",
+      "job": "jobmgr-protobuf-gate",
+      "wired": true
+    },
+    {
+      "name": "jobmgr_cli_wait_terminal",
+      "disposition": "②",
+      "owner": "M6 运行与作业／芯仿·耦合与并行（coupling）",
+      "job": "jobmgr-protobuf-gate",
+      "wired": true
+    },
+    {
+      "name": "jobmgr_local_calls",
+      "disposition": "②",
+      "owner": "M6 运行与作业／芯仿·耦合与并行（coupling）",
+      "job": "jobmgr-protobuf-gate",
+      "wired": true
+    },
+    {
+      "name": "jobmgr_local_cancel",
+      "disposition": "②",
+      "owner": "M6 运行与作业／芯仿·耦合与并行（coupling）",
+      "job": "jobmgr-protobuf-gate",
+      "wired": true
+    },
+    {
+      "name": "jobmgr_local_desktop_parity",
+      "disposition": "②",
+      "owner": "M6 运行与作业／芯仿·耦合与并行（coupling）",
+      "job": "jobmgr-protobuf-gate",
+      "wired": true
+    },
+    {
+      "name": "jobmgr_local_launch_e2e",
+      "disposition": "②",
+      "owner": "M6 运行与作业／芯仿·耦合与并行（coupling）",
+      "job": "jobmgr-protobuf-gate",
+      "wired": true
+    },
+    {
+      "name": "jobmgr_local_layout",
+      "disposition": "②",
+      "owner": "M6 运行与作业／芯仿·耦合与并行（coupling）",
+      "job": "jobmgr-protobuf-gate",
+      "wired": true
+    },
+    {
+      "name": "jobmgr_local_poll",
+      "disposition": "②",
+      "owner": "M6 运行与作业／芯仿·耦合与并行（coupling）",
+      "job": "jobmgr-protobuf-gate",
+      "wired": true
+    },
+    {
+      "name": "jobmgr_local_profile",
+      "disposition": "②",
+      "owner": "M6 运行与作业／芯仿·耦合与并行（coupling）",
+      "job": "jobmgr-protobuf-gate",
+      "wired": true
+    },
+    {
+      "name": "jobmgr_local_recovery",
+      "disposition": "②",
+      "owner": "M6 运行与作业／芯仿·耦合与并行（coupling）",
+      "job": "jobmgr-protobuf-gate",
+      "wired": true
+    },
+    {
+      "name": "jobmgr_local_snapshot_stream",
+      "disposition": "②",
+      "owner": "M6 运行与作业／芯仿·耦合与并行（coupling）",
+      "job": "jobmgr-protobuf-gate",
+      "wired": true
+    },
+    {
+      "name": "jobmgr_local_state_machine",
+      "disposition": "②",
+      "owner": "M6 运行与作业／芯仿·耦合与并行（coupling）",
+      "job": "jobmgr-protobuf-gate",
+      "wired": true
+    },
+    {
+      "name": "jobmgr_local_stop_roundtrip",
+      "disposition": "②",
+      "owner": "M6 运行与作业／芯仿·耦合与并行（coupling）",
+      "job": "jobmgr-protobuf-gate",
+      "wired": true
+    },
+    {
+      "name": "material_T24",
+      "disposition": "②",
+      "owner": "M4 材料／芯仿·导入与材料（particle）",
+      "job": "owner-fix-gate",
+      "wired": false
+    },
+    {
+      "name": "realcase_real_case_assembly",
+      "disposition": "②",
+      "owner": "INT／芯仿·验证与测试（vv）",
+      "job": "realcase-synthetic-gate",
+      "wired": true
+    },
+    {
+      "name": "realcase_real_case_thermal",
+      "disposition": "②",
+      "owner": "INT／芯仿·验证与测试（vv）",
+      "job": "realcase-synthetic-gate",
+      "wired": true
+    },
+    {
+      "name": "realcase_real_case_warpage",
+      "disposition": "②",
+      "owner": "INT／芯仿·验证与测试（vv）",
+      "job": "realcase-synthetic-gate",
+      "wired": true
+    },
+    {
+      "name": "reportfields_step_box_a1",
+      "disposition": "②",
+      "owner": "M5 结果／芯仿·耦合与并行（coupling）",
+      "job": "occt-step-gate",
+      "wired": true
+    },
+    {
+      "name": "unit_assembly_placeholder",
+      "disposition": "②",
+      "owner": "M1 导入／芯仿·导入与材料（particle）",
+      "job": "owner-fix-gate",
+      "wired": false
+    },
+    {
+      "name": "vvccx_regen_l1",
+      "disposition": "②",
+      "owner": "INT／芯仿·验证与测试（vv）",
+      "job": "vvccx-ccx-gate",
+      "wired": true
+    },
+    {
+      "name": "e2e_derived_chamfer_lid",
+      "disposition": "③",
+      "owner": "INT／芯仿·验证与测试（vv）",
+      "job": "pending-decision",
+      "wired": false
+    },
+    {
+      "name": "e2e_real_bulk_parts",
+      "disposition": "③",
+      "owner": "INT／芯仿·验证与测试（vv）",
+      "job": "pending-decision",
+      "wired": false
+    },
+    {
+      "name": "material_T25",
+      "disposition": "③",
+      "owner": "M4 材料／芯仿·导入与材料（particle）",
+      "job": "pending-decision",
+      "wired": false
+    },
+    {
+      "name": "material_cu_mix_cuda",
+      "disposition": "③",
+      "owner": "M4 材料／芯仿·导入与材料（particle）",
+      "job": "pending-decision",
+      "wired": false
+    },
+    {
+      "name": "material_tableview_single_point_cuda",
+      "disposition": "③",
+      "owner": "M4 材料／芯仿·导入与材料（particle）",
+      "job": "pending-decision",
+      "wired": false
+    }
+  ]
+}
