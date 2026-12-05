@@ -371,6 +371,42 @@ int main(int argc, char** argv) {
                 error_event(run, 1, option_errors[i].second);
                 no_outputs(run);
             });
+        test("events_file_after_missing_numeric_value", [&] {
+            const auto run = invoke(executable,
+                                    temporary.path / "missing-with-events",
+                                    args + " --thickness-levels --events-file events.jsonl");
+            error_event(run, 1, "invalid integer: --events-file");
+            expect(read(run.dir / "events.jsonl") == run.output,
+                   "pre-scan mirrors numeric argument error to later events file");
+            no_outputs(run);
+        });
+        for (const auto* stem : {"grid", "grid-lv0", "grid-lv2"})
+            for (const auto* suffix : {".vtkhdf", ".eb.vtkhdf"})
+                test("events_path_alias/" + std::string(stem) + suffix, [&] {
+                    const auto dir = temporary.path / (std::string(stem) + suffix);
+                    fs::create_directories(dir);
+                    fs::create_symlink("events.jsonl", dir / (std::string(stem) + suffix));
+                    const auto run = invoke(
+                        executable, dir, args + " --thickness-levels 2 --events-file events.jsonl");
+                    error_event(run, 1, "events file must differ from grid and surface paths");
+                    expect(run.lines.size() == 1, "path conflict rejected before loading");
+                    expect(read(dir / "events.jsonl") == run.output,
+                           "canonical alias error mirrored to events file");
+                    for (const auto& entry : fs::directory_iterator(dir))
+                        if (entry.path().extension() == ".vtkhdf")
+                            expect(entry.is_symlink(), "no grid written over event alias");
+                });
+        test("auxiliary_output_path_alias", [&] {
+            const auto dir = temporary.path / "output-alias";
+            fs::create_directories(dir);
+            std::ofstream(dir / "grid-lv0.vtkhdf") << "existing grid";
+            fs::create_symlink("grid-lv0.vtkhdf", dir / "grid-lv2.eb.vtkhdf");
+            const auto run = invoke(executable, dir, args + " --thickness-levels 2");
+            error_event(run, 1, "surface and grid paths must differ");
+            expect(run.lines.size() == 1, "output aliases rejected before loading");
+            expect(read(dir / "grid-lv0.vtkhdf") == "existing grid", "existing grid preserved");
+            expect(fs::is_symlink(dir / "grid-lv2.eb.vtkhdf"), "existing alias preserved");
+        });
         test("invalid_levels/odd_production", [&] {
             const auto run = invoke(executable,
                                     temporary.path / "odd",
@@ -393,7 +429,12 @@ int main(int argc, char** argv) {
             const auto run = invoke(executable,
                                     temporary.path / "budget",
                                     parameters(fixture, 4, dense - 1) + " --thickness-levels 2");
-            error_event(run, 14, "cell_budget:");
+            // The fixture's region-refined XY bypasses the requested-XY precheck;
+            // the dense-grid budget guard uses the existing hierarchy error mapping.
+            error_event(run, 4, "HIERARCHY_INVALID: ");
+            const auto message = Json::parse(run.lines.back()).at("message").as<std::string>();
+            expect(message.starts_with("HIERARCHY_INVALID: "), "hierarchy error path prefix");
+            expect(message.find("budget") != std::string::npos, "dense grid budget diagnostic");
             for (const auto* suffix : {".vtkhdf", ".eb.vtkhdf"}) {
                 expect(fs::is_regular_file(run.dir / (std::string("grid-lv0") + suffix)),
                        "coarse grid and EB retained with odd budget ceil");

@@ -122,3 +122,8 @@ GCI formulas, and apps integration belong to downstream work.
 `k1_preview_thickness_levels` (HDF5 + JSONCONS) checks default event bytes and
 key order, three thickness outputs and counts, opening-key placement, CLI errors,
 invalid levels, and budget failure before production output.
+It also checks both argument orders of the `--kz-min` conflict, canonical output
+and event aliases, and event mirroring after a missing numeric argument. Its
+explicit-level budget case requires zero padding, retains lv0 and its EB, and
+expects the region-refined dense-grid guard's `HIERARCHY_INVALID` exit 4 before
+lv2 or production output, following the revised preview brief.

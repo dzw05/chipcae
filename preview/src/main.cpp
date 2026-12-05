@@ -238,6 +238,8 @@ int run(int argc, char** argv, std::ostream* events) {
         throw std::runtime_error("--nx and --ny must be supplied together");
     if (thickness_levels_min && !surface.empty())
         throw std::runtime_error("--surface cannot be combined with --thickness-levels");
+    if (thickness_levels_min && report_layer_kz)
+        throw std::runtime_error("--kz-min cannot be combined with --thickness-levels");
     if (thickness_levels_min && options.ranks > 1)
         throw std::runtime_error("--thickness-levels requires a single rank");
     auto stem = output;
