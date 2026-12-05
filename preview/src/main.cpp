@@ -172,6 +172,7 @@ int run(int argc, char** argv, std::ostream* events) {
     GridOptions options;
     std::optional<int> min_elems_per_layer;
     bool nonconvex_outline = false;
+    bool report_layer_kz = false;
 #ifdef CHIPCAE_ENABLE_MPI
     int world_size = 1;
     MPI_Comm_size(MPI_COMM_WORLD, &world_size);
@@ -182,7 +183,8 @@ int run(int argc, char** argv, std::ostream* events) {
         std::string arg = argv[i];
         if (arg == "-o" || arg == "--surface" || arg == "--polyset" || arg == "--nx" ||
             arg == "--ny" || arg == "--levels" || arg == "--max-ratio" || arg == "--cell-budget" ||
-            arg == "--min-elems-per-layer" || arg == "--events-file") {
+            arg == "--min-elems-per-layer" || arg == "--kz-min" || arg == "--coarse-eq-cap" ||
+            arg == "--events-file") {
             if (!seen.insert(arg).second)
                 throw std::runtime_error("duplicate option: " + arg);
             if (++i == argc || std::string(argv[i]).empty())
@@ -202,9 +204,14 @@ int run(int argc, char** argv, std::ostream* events) {
                 options.ny = integer(value, false);
             else if (arg == "--cell-budget")
                 options.cell_budget = integer(value, false);
+            else if (arg == "--coarse-eq-cap")
+                options.coarse_eq_cap = integer(value, false);
             else if (arg == "--min-elems-per-layer")
                 min_elems_per_layer = integer(value, false);
-            else if (arg == "--max-ratio") {
+            else if (arg == "--kz-min") {
+                options.kz_min = integer(value, false);
+                report_layer_kz = true;
+            } else if (arg == "--max-ratio") {
                 double ratio = 0;
                 if (!chipcae::parse_floating(value, ratio) || !std::isfinite(ratio) || ratio < 1)
                     throw std::runtime_error("invalid max ratio: " + value);
@@ -271,18 +278,34 @@ int run(int argc, char** argv, std::ostream* events) {
     event("mesh", 0.3, "Building tensor grid", events);
     auto mesh = sidecars.empty() ? checked(build_tensor_grid(bounding_stack, options))
                                  : checked(build_tensor_grid(bounding_stack, options, polygons));
+    std::vector<Local> divisions;
+    if (report_layer_kz)
+        divisions = checked(layer_divisions(stack, mesh));
     auto region_planes = checked(cut::region_cut_planes(stack, mesh));
     auto cut =
         checked(nonconvex_outline
                     ? cut::detail::apply_outline_cut_general(mesh, stack.outline, {}, region_planes)
                     : cut::apply_outline_cut(mesh, stack.outline, {}, region_planes));
-    event("write", 0.8, "Writing VTKHDF", events);
-    auto files =
-        checked_io(write_vtkhdf(stem, mesh, cut ? &*cut : nullptr, chipcae::Communicator::world()));
     int rank = 0;
 #ifdef CHIPCAE_ENABLE_MPI
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
 #endif
+    if (report_layer_kz && rank == 0) {
+        std::ostringstream diagnostic;
+        // The launcher can insert this write after another rank's partial log line.
+        // Keep the separator and the complete diagnostic in the same write.
+        if (options.ranks > 1)
+            diagnostic << '\n';
+        diagnostic << "layer_kz kz_min=" << options.kz_min << " nz=" << mesh.axes[2].size() - 1
+                   << " cell_count=" << mesh.hex.size() / 8;
+        for (std::size_t i = 0; i < divisions.size(); ++i)
+            diagnostic << ' ' << stack.layers[i].name << '=' << divisions[i];
+        diagnostic << '\n';
+        std::cerr << diagnostic.str();
+    }
+    event("write", 0.8, "Writing VTKHDF", events);
+    auto files =
+        checked_io(write_vtkhdf(stem, mesh, cut ? &*cut : nullptr, chipcae::Communicator::world()));
     int rename_failed = 0;
     if (rank == 0 && !surface.empty()) {
         try {
@@ -313,9 +336,21 @@ int run(int argc, char** argv, std::ostream* events) {
               << ",\"cut_cell_count\":" << (cut ? cut->cut_elem.size() : 0)
               << ",\"mesh_sha256\":" << quote(summary.sha256)
               << ",\"cell_budget\":" << options.cell_budget << ",\"min_elems_per_layer\":"
-              << (min_elems_per_layer ? std::to_string(*min_elems_per_layer) : "null")
-              << ",\"copper_area_m2\":{";
-    bool first_copper = true;
+              << (min_elems_per_layer ? std::to_string(*min_elems_per_layer) : "null");
+    if (report_layer_kz) {
+        effective << ",\"kz_min\":" << options.kz_min << ",\"layer_kz\":{";
+        for (std::size_t i = 0; i < divisions.size(); ++i) {
+            if (i)
+                effective << ',';
+            effective << quote(stack.layers[i].name) << ':' << divisions[i];
+        }
+        effective << '}';
+    }
+    effective << ",\"copper_area_m2\":{";
+    std::ostringstream copper_areas, opening_areas;
+    copper_areas << std::setprecision(17);
+    opening_areas << std::setprecision(17);
+    bool first_copper = true, first_opening = true;
     for (std::size_t li = 0; li < stack.layers.size(); ++li) {
         const auto& layer = stack.layers[li];
         if (!layer.copper)
@@ -332,13 +367,19 @@ int run(int argc, char** argv, std::ostream* events) {
                 });
             polygon_area = copper_union_area_m2(*source, polygons.dbu_m);
         }
-        if (!first_copper)
-            effective << ',';
-        first_copper = false;
-        effective << quote(layer.name) << ":{\"polygons\":" << polygon_area
-                  << ",\"raster\":" << raster_area << '}';
+        const bool opening = layer.copper->role == "opening";
+        auto& areas = opening ? opening_areas : copper_areas;
+        auto& first = opening ? first_opening : first_copper;
+        if (!first)
+            areas << ',';
+        first = false;
+        areas << quote(layer.name) << ":{\"polygons\":" << polygon_area
+              << ",\"raster\":" << raster_area << '}';
     }
-    effective << "}}";
+    effective << copper_areas.str() << '}';
+    if (!first_opening)
+        effective << ",\"opening_area_m2\":{" << opening_areas.str() << '}';
+    effective << '}';
     event("success", 1, effective.str(), events);
     return 0;
 }
@@ -351,8 +392,8 @@ int main(int argc, char** argv) {
             event("help",
                   1,
                   "chipcae-preview <stack.json> [--polyset f] [--nx N --ny N] "
-                  "[--levels N] [--max-ratio R] [--cell-budget B] [--min-elems-per-layer M] "
-                  "[--nonconvex-outline] "
+                  "[--levels N] [--max-ratio R] [--cell-budget B] [--coarse-eq-cap N] "
+                  "[--min-elems-per-layer M] [--kz-min N] [--nonconvex-outline] "
                   "-o <stem|out.vtkhdf> [--surface <exact-eb-file>] [--events-file <path>] "
                   "(--polyset overrides meshing sidecars; levels=0 is automatic)");
             return 0;
@@ -375,9 +416,11 @@ int main(int argc, char** argv) {
     std::ostream* events = nullptr;
     try {
         std::string initialization_error;
+        int events_open_failed = 0;
         try {
             std::optional<std::string> events_path;
-            // Follow run()'s value boundaries, including tokens that look like options.
+            // Path values may look like options, but a missing numeric value must not
+            // hide a later event option. Leave argument errors to run() for mirroring.
             // Validate the whole event option before opening (and truncating) anything.
             for (int i = 1; i < argc; ++i) {
                 const std::string arg = argv[i];
@@ -387,19 +430,24 @@ int main(int argc, char** argv) {
                     if (++i == argc || std::string(argv[i]).empty())
                         throw std::runtime_error("missing value for --events-file");
                     events_path = argv[i];
-                } else if (arg == "-o" || arg == "--surface" || arg == "--polyset" ||
-                           arg == "--nx" || arg == "--ny" || arg == "--levels" ||
+                } else if (arg == "-o" || arg == "--surface" || arg == "--polyset") {
+                    if (i + 1 < argc)
+                        ++i;
+                } else if (arg == "--nx" || arg == "--ny" || arg == "--levels" ||
                            arg == "--max-ratio" || arg == "--cell-budget" ||
-                           arg == "--min-elems-per-layer") {
-                    ++i;
+                           arg == "--min-elems-per-layer" || arg == "--coarse-eq-cap") {
+                    if (i + 1 < argc && argv[i + 1][0] != '\0' && argv[i + 1][0] != '-')
+                        ++i;
                 }
             }
             if (rank == 0 && events_path) {
                 events_file.open(*events_path, std::ios::binary | std::ios::trunc);
-                if (!events_file)
+                if (!events_file) {
+                    events_open_failed = 1;
                     throw std::runtime_error(
                         "events file: " +
                         std::error_code(errno, std::generic_category()).message());
+                }
                 events = &events_file;
             }
         } catch (const std::exception& error) {
@@ -407,17 +455,23 @@ int main(int argc, char** argv) {
         }
 #ifdef CHIPCAE_ENABLE_MPI
         // A rank-zero open failure must reach every rank before run()'s collectives.
+        MPI_Bcast(&events_open_failed, 1, MPI_INT, 0, MPI_COMM_WORLD);
         int error_size = static_cast<int>(initialization_error.size());
         MPI_Bcast(&error_size, 1, MPI_INT, 0, MPI_COMM_WORLD);
         initialization_error.resize(static_cast<std::size_t>(error_size));
         MPI_Bcast(initialization_error.data(), error_size, MPI_CHAR, 0, MPI_COMM_WORLD);
 #endif
-        if (!initialization_error.empty())
+        if (!initialization_error.empty() && (!events_open_failed || rank == 0))
             throw std::runtime_error(initialization_error);
+        if (events_open_failed) {
+            // Only rank zero reports its open failure; peers still close and finalize.
+            code = chipcae::ErrorCode::INTERNAL;
+        } else {
 #ifdef CHIPCAE_ENABLE_KOKKOS
-        Kokkos::ScopeGuard guard;
+            Kokkos::ScopeGuard guard;
 #endif
-        code = run(argc, argv, events);
+            code = run(argc, argv, events);
+        }
     } catch (const MeshFailure& error) {
         std::cerr << error.what() << '\n';
         event("error", 1, error.what(), events);

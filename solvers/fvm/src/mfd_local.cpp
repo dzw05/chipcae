@@ -46,7 +46,7 @@ Expected<double> geometry_defect(const FvGrid& g, std::size_t c) {
     for (int a = 0; a < 3; ++a)
         for (int b = 0; b < 3; ++b)
             defect = std::max(defect, std::abs(nr[a][b] - (a == b ? v : 0)) / v);
-    if (defect > 1e-10L) {
+    if (defect > kGeometryIdentityTolerance) {
         std::ostringstream s;
         s << std::setprecision(17) << "geometry defect=" << defect;
         return failure(g, c, s.str());

@@ -10,7 +10,10 @@
 #include "cut_convection.hpp"
 #include "cut_output.hpp"
 #include "direct_refine.hpp"
+#include "fvm_pipeline.hpp"
+#include "k1_stop.hpp"
 #include "outline_contains.hpp"
+#include "q2_export.hpp"
 #include "sha256.hpp"
 
 #include <algorithm>
@@ -18,6 +21,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <jsoncons/json.hpp>
 #include <limits>
@@ -50,6 +54,29 @@ struct Direct {
     std::uint32_t iterations = 0;
     double assembly_seconds = 0, factor_seconds = 0, refine_seconds = 0;
     RefineResult refinement;
+    // Only structured (non-clipped) meshes opt in; ir stays disabled by default.
+    bool k1_eligible = false;
+    bool k1_ir = false;
+    k1::StopStats k1_stats{};
+    static bool k1_stop_mode() {
+        const char* mode = std::getenv("CHIPCAE_K1_STOP");
+        if (!mode || std::string(mode) == "legacy")
+            return false;
+        if (std::string(mode) == "ir")
+            return true;
+        throw std::runtime_error("CHIPCAE_K1_STOP must be unset, legacy or ir");
+    }
+    std::string timing_suffix() const {
+        if (!k1_ir)
+            return {};
+        return " k1_stop=ir rel_d=" + scientific(k1_stats.rel_d) +
+               " rel_e=" + scientific(k1_stats.rel_e) + " est_inf=" + scientific(k1_stats.est_inf) +
+               " est_abs=" + scientific(k1_stats.est_abs) +
+               " ir_corrections=" + std::to_string(k1_stats.corrections) +
+               " gate=1.000e-12 atol=0 gate_precision=" + k1::kGatePrecision +
+               " gate_order=csr_row residual_precision=" + k1::kResidualPrecision +
+               " k1_ir_seconds=" + scientific(refine_seconds);
+    }
     static std::string scientific(double value) {
         char buffer[64];
         std::snprintf(buffer, sizeof(buffer), "%.3e", value);
@@ -67,6 +94,8 @@ struct Direct {
                  Vector& x,
                  const LinearOptions& options,
                  const std::string& name) {
+        const bool ir_mode = k1_stop_mode();
+        k1_ir = ir_mode && k1_eligible && name == "U" && options.preconditioner == "direct";
         const int n = a.Height();
         const auto begin = std::chrono::steady_clock::now();
         // Copy indices explicitly: MFEM int and PetscInt need not have the same width.
@@ -120,33 +149,65 @@ struct Direct {
         for (int i = 0; i < n; ++i)
             x[i] = scaled_solution[i] / diagonal[i];
         const auto refine_begin = std::chrono::steady_clock::now();
-        refinement = refine(
-            a,
-            b,
-            x,
-            [&](const Vector& residual, Vector& correction) {
-                for (int j = 0; j < n; ++j)
-                    scaled_rhs[j] = residual[j] / diagonal[j];
-                check(KSPSolve(ksp, rhs, solution));
-                check(KSPGetConvergedReason(ksp, &reason));
-                if (reason < 0)
-                    throw std::runtime_error("PETSc LU failed");
-                for (int j = 0; j < n; ++j)
-                    correction[j] = scaled_solution[j] / diagonal[j];
-            },
-            options.rtol,
-            std::min(options.max_iter, 8));
+        if (k1_ir) {
+            k1_stats = k1::refine_mixed({n, a.GetI(), a.GetJ(), a.GetData()},
+                                        b.GetData(),
+                                        x.GetData(),
+                                        [&](const double* residual, double* correction) {
+                                            PetscScalar* rhs_data = nullptr;
+                                            check(VecGetArray(rhs, &rhs_data));
+                                            for (int j = 0; j < n; ++j)
+                                                rhs_data[j] = residual[j] / diagonal[j];
+                                            check(VecRestoreArray(rhs, &rhs_data));
+                                            check(KSPSolve(ksp, rhs, solution));
+                                            check(KSPGetConvergedReason(ksp, &reason));
+                                            if (reason < 0)
+                                                throw std::runtime_error("PETSc LU failed");
+                                            for (int j = 0; j < n; ++j)
+                                                correction[j] = scaled_solution[j] / diagonal[j];
+                                        });
+            refinement = {k1_stats.omega_inf,
+                          k1_stats.eta_inf,
+                          k1_stats.rel_d,
+                          k1_stats.corrections + 1,
+                          k1_stats.accepted};
+        } else {
+            refinement = refine(
+                a,
+                b,
+                x,
+                [&](const Vector& residual, Vector& correction) {
+                    for (int j = 0; j < n; ++j)
+                        scaled_rhs[j] = residual[j] / diagonal[j];
+                    check(KSPSolve(ksp, rhs, solution));
+                    check(KSPGetConvergedReason(ksp, &reason));
+                    if (reason < 0)
+                        throw std::runtime_error("PETSc LU failed");
+                    for (int j = 0; j < n; ++j)
+                        correction[j] = scaled_solution[j] / diagonal[j];
+                },
+                options.rtol,
+                std::min(options.max_iter, 8));
+        }
         refine_seconds =
             std::chrono::duration<double>(std::chrono::steady_clock::now() - refine_begin).count();
         iterations = static_cast<std::uint32_t>(refinement.iterations);
         if (refinement.accepted) {
             // Keep the structured Residual event's existing normwise definition.
-            // Acceptance uses omega; report the residual of the restored best x.
+            // Acceptance uses rel_d in IR mode and omega in legacy mode.
+            // Report the residual of the restored best x.
             Vector residual(n);
             a.Mult(x, residual);
             residual -= b;
             return residual.Norml2() / std::max(b.Norml2(), 1.0);
         }
+        if (k1_ir)
+            throw std::runtime_error(
+                "K1 stop measure failed: rel_d=" + scientific(k1_stats.rel_d) +
+                " (gate=1.000e-12, atol=0) rel_e=" + scientific(k1_stats.rel_e) + " omega=" +
+                scientific(k1_stats.omega_inf) + " est_abs=" + scientific(k1_stats.est_abs) +
+                " ir_corrections=" + std::to_string(k1_stats.corrections) +
+                " residual_precision=" + k1::kResidualPrecision + " field=U");
         throw std::runtime_error(
             "LU refinement failed residual tolerance: omega=" + scientific(refinement.omega) +
             " (rtol=" + scientific(options.rtol) + ", eta=" + scientific(refinement.eta) +
@@ -371,6 +432,8 @@ std::string file_bytes(const std::filesystem::path& path) {
 }
 } // namespace
 int run(const RunInputs& inputs, const std::filesystem::path& output) {
+    if (inputs.family == "fem_vem")
+        return run_fvm(inputs, output);
     PetscSession petsc;
     int rank = 0;
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
@@ -845,6 +908,7 @@ int run(const RunInputs& inputs, const std::filesystem::path& output) {
             }
             if (!solved) {
                 Direct direct;
+                direct.k1_eligible = !clipped.has_value();
                 std::string timing, failure;
                 try {
                     residual = direct.solve(*matrix, b, x, inputs.linear, name);
@@ -863,7 +927,8 @@ int run(const RunInputs& inputs, const std::filesystem::path& output) {
                         " eta=" + Direct::scientific(direct.refinement.eta) +
                         " rel=" + Direct::scientific(direct.refinement.rel) +
                         " refine_iterations=" + std::to_string(direct.iterations) +
-                        " refine_seconds=" + Direct::scientific(direct.refine_seconds);
+                        " refine_seconds=" + Direct::scientific(direct.refine_seconds) +
+                        direct.timing_suffix();
                 } catch (const std::exception& error) {
                     failure = error.what();
                 }
@@ -1158,6 +1223,21 @@ int run(const RunInputs& inputs, const std::filesystem::path& output) {
                                  [&](const auto& layer) { return layer.name == record.layer; });
                 part.layer_id.push_back(static_cast<int>(it - inputs.stack.layers.begin()) + 1);
             }
+        if (detail::q2_export_requested()) {
+            const auto stats = detail::write_q2_export(
+                output / ("accuracy-q2-rank" + std::to_string(rank) + ".json"),
+                mesh,
+                scalar,
+                displacement,
+                temperature,
+                arrays.elem_gid,
+                arrays.partitioning,
+                rank);
+            std::ostringstream line;
+            line << "q2_export elements=" << stats.elements << " nodes=" << stats.nodes
+                 << " bytes=" << stats.bytes << " seconds=" << stats.seconds;
+            emit(io::LogLine{1, rank, line.str(), "", 0});
+        }
         writer.write_step(0, 0, result);
         // Thermal-only runs retain the zero displacement field. Publish its zero
         // summaries explicitly to satisfy the unchanged ResultsWriter contract.

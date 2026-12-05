@@ -64,6 +64,7 @@ struct RunInputs {
     bool thermal = false;
     double T_ref = 0;
     std::string family = "fem";
+    int vem_order = 2;
 };
 RunInputs load_inputs(const std::filesystem::path& case_path,
                       const std::filesystem::path& profile_path,

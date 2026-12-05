@@ -2,6 +2,7 @@
 #include "import_common.hpp"
 #include "stack_override.hpp"
 #ifdef CHIPCAE_ENABLE_ECAD
+#include "../../geometry/ecad/src/soldermask_opening_internal.hpp"
 #include "chipcae/geometry/ecad/ipc2581.hpp"
 #include "chipcae/geometry/ecad/odbpp.hpp"
 #include "chipcae/geometry/import_accept.hpp"
@@ -197,8 +198,9 @@ int run_ecad(const ImportOptions& options) {
         }
         const bool odb = odb_input(options.input);
         std::vector<ecad::ThicknessRecord> records;
+        ecad::detail::SoldermaskOpeningContext openings;
         auto imported = odb ? ecad::read_odbpp(options.input, {overrides.thicknesses}, &records)
-                            : ecad::read_ipc2581(options.input);
+                            : ecad::detail::read_ipc2581_openings(options.input, openings);
         if (!imported)
             return reject(imported.error);
         auto& model = imported.model;
@@ -212,11 +214,13 @@ int run_ecad(const ImportOptions& options) {
                 original_names.insert(layer.name);
             // A failed map read leaves the model unchanged. Defer its rejection to
             // apply_material_map below, preserving the original thickness-error precedence.
-            if (ecad::restore_solder_masks(model, options.material_map))
+            if (ecad::detail::restore_solder_masks_openings(model, options.material_map, openings))
                 for (const auto& layer : model.layers)
                     if (!original_names.contains(layer.name))
                         mask_notices.push_back(
-                            "solder mask modeled as full-coverage homogenized layer: " +
+                            (ecad::detail::enabled_opening(&openings, layer.name)
+                                 ? "solder mask modeled as patterned layer with openings: "
+                                 : "solder mask modeled as full-coverage homogenized layer: ") +
                             layer.name);
         }
         std::vector<LayerSourceRow> rows;
@@ -326,7 +330,8 @@ int run_ecad(const ImportOptions& options) {
         std::string error;
         if (!ecad::apply_material_map(model, map_file, &error))
             return reject(error, error.find("MATERIAL_MAPPING_MISSING") != std::string::npos);
-        if (!ecad::validate_mapped_targets(model, &error))
+        if (!(odb ? ecad::validate_mapped_targets(model, &error)
+                  : ecad::detail::validate_mapped_targets_openings(model, openings, &error)))
             return reject(error);
         for (std::size_t i = 0; i < rows.size(); ++i)
             rows[i].material_id = rows[i].material_key.empty() && !material_overridden[i]
@@ -337,6 +342,9 @@ int run_ecad(const ImportOptions& options) {
 
         std::vector<SkippedRow> skipped;
         auto defects = classify_unsupported(model.report, skipped, odb);
+        // Keep surviving source identities stable before acceptance and report serialization.
+        if (!odb)
+            ecad::detail::restore_soldermask_opening_defect_ids(defects, openings);
         std::vector<std::string> accepted;
         if (!options.accept_file.empty()) {
             const auto list =
@@ -376,7 +384,8 @@ int run_ecad(const ImportOptions& options) {
         const auto stack = outputs.add(options.output);
         const auto layers =
             outputs.add(import_report_directory(options.output) / "import_layers.json");
-        if (!ecad::to_stack(model, stack, polyset, &error))
+        if (!(odb ? ecad::to_stack(model, stack, polyset, &error)
+                  : ecad::detail::to_stack_openings(model, openings, stack, polyset, &error)))
             return reject("IMPORT_REJECTED: " + error);
         if (!write_layers(
                 layers, model, rows, skipped, odb ? &records : nullptr, overrides.source, warnings))

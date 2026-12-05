@@ -17,9 +17,16 @@
 #if defined(CHIPCAE_ENABLE_JSONCONS)
 #include <jsoncons/json.hpp>
 #endif
+// 装配 CLI 在无 JSONCONS 时是桩（见文件末 #else），桩不调用下列辅助函数；
+// 测试 TU（tests/integration/import_assembly/assembly_seam_support.hpp 直接 #include 本文件，不定义
+// CHIPCAE_ASSEMBLY_CLI）仍需要它们。
+#if !defined(CHIPCAE_ASSEMBLY_CLI) || defined(CHIPCAE_ENABLE_JSONCONS)
+#define CHIPCAE_IMPORT_ASSEMBLY_HELPERS 1
+#endif
 namespace chipcae::importer {
 namespace {
 using namespace geometry;
+#if defined(CHIPCAE_IMPORT_ASSEMBLY_HELPERS)
 inline std::string defect_json_quote(const std::string& s) {
     std::ostringstream out;
     out << '"';
@@ -81,6 +88,7 @@ inline void write_assembly_defects(const std::filesystem::path& file,
         throw std::runtime_error("cannot write defects output");
 }
 
+#endif
 #if defined(CHIPCAE_ENABLE_JSONCONS)
 inline std::vector<std::string> read_acceptance_list(const ImportOptions& options,
                                                      const std::filesystem::path& directory) {
@@ -142,6 +150,7 @@ inline std::optional<int> protocol_error_code(const std::string& name, std::istr
     return lookup();
 }
 #endif
+#if defined(CHIPCAE_IMPORT_ASSEMBLY_HELPERS)
 inline std::string assembly_error_name(const std::string& message) {
     const auto name = message.substr(0, message.find(':'));
     return name == "outline.unsupported" ? "CUT_UNSUPPORTED" : name;
@@ -151,11 +160,13 @@ inline std::string import_failure_message(const std::string& code, const std::st
                ? message
                : code + ": " + message;
 }
+#endif
 #if defined(CHIPCAE_ENABLE_JSONCONS)
 inline int protocol_error_exit(const std::string& message, std::istream& in) {
     return protocol_error_code(assembly_error_name(message), in).value_or(1);
 }
 #endif
+#if defined(CHIPCAE_IMPORT_ASSEMBLY_HELPERS)
 // Private assembly report extension.
 struct ImportReportParts {
     std::map<std::string, std::vector<std::string>> split_layers;
@@ -225,6 +236,7 @@ inline bool write_assembly_report(const std::filesystem::path& dir,
                                   const ImportReportParts*) {
     return geometry::write_import_report(dir, h, ds, error);
 }
+#endif
 #endif
 
 #if defined(CHIPCAE_ENABLE_JSONCONS)
@@ -367,6 +379,8 @@ std::vector<std::string> interface_rewrite_targets(const std::vector<std::string
         return {};
     return {"interface:" + lower.back() + "|" + upper.front()};
 }
+#if !defined(CHIPCAE_ASSEMBLY_CLI) ||                                                              \
+    (defined(CHIPCAE_ENABLE_JSONCONS) && defined(CHIPCAE_ENABLE_ECAD))
 inline void summarize_assembly_parts(const mesh::StackModel& base,
                                      const mesh::StackModel& merged,
                                      ImportReportParts& parts) {
@@ -413,6 +427,7 @@ inline void summarize_assembly_parts(const mesh::StackModel& base,
             rewrite(from, targets);
     }
 }
+#endif
 
 namespace {
 // Merge preserves base layer identity (including split pieces) and part body IDs.

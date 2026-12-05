@@ -26,9 +26,13 @@ supply one ring in its `outline` layer. Clockwise and counterclockwise rings wor
 The solver constructs the complete bounding grid, clips it with mesh-owned plane
 half-spaces, removes exterior cells and their exclusive DOFs, and preserves
 surviving element/node GIDs. Layer interfaces remain aligned with z faces.
-Non-convex outlines, holes, general curved solids and internal material cuts
-are unsupported. A sphere in numerical tests is an explicitly faceted convex
-plane approximation, refined together with the background mesh.
+Non-convex stack outlines, holes and general curved solids are unsupported.
+Body region cross-sections in layers with no base material assigned may be simple
+non-convex polygons (without self-intersections or holes), cut by the mesh module's
+PieceUnion path.
+Polygon regions in material layers and other internal material cuts remain unsupported.
+A sphere in numerical tests is an explicitly faceted convex plane approximation,
+refined together with the background mesh.
 
 For example, `mesh.cut` accepts:
 
@@ -265,3 +269,88 @@ omega 不超过 `5.5e-16`，力学 rel 为 `2.48e-12`、omega 为 `8.6e-16`。
 - J. L. Rigal & J. Gaches, *J. ACM* 14 (1967), 543–548；Higham Thm 7.1（范数后向误差）。
 - M. Arioli, J. W. Demmel & I. S. Duff, *SIAM J. Matrix Anal. Appl.* 10(2) (1989),
   165–190；LAPACK xGERFS（精化停止规则）。
+
+## Q2 validation export
+
+Set `CHIPCAE_ACCURACY_Q2_EXPORT=1` to export the FEM solution's complete Q2 nodes for
+validation. Only the exact value `1` enables this output; it is off by default. Each rank
+writes `<out>/accuracy-q2-rank<rank>.json`, next to `manifest.json`, including an empty
+`{"elements":[]}` file when that rank owns no elements. A completed file replaces its
+same-directory `.tmp` file only after writing and closing successfully.
+
+The JSON has exactly one key, `elements`. Each element has `gid` (the existing integer
+GID), `points` (27 × 3 coordinates in m), `U` (27 × 3 displacements in m), and `T`
+(27 temperatures in K). Elements are strictly increasing by numeric GID and appear only
+on their owning rank. Matching indices in `points`, `U`, and `T` describe the same node.
+Nodes follow `q = i + 3*j + 9*k`, where `i,j,k = 0,1,2` select reference coordinates
+`ξ,η,ζ = 0,½,1`; x varies fastest on the Cartesian mesh. All 8 vertices, 12 edge
+midpoints, 6 face centers, and the cell center are included, with doubles serialized at
+17 significant digits for exact round trips. Thermal-only runs export zero `U`.
+
+Cut cells export all 27 nodes of the complete background hexahedron, including extension
+nodes outside the physical domain; their values are the background FE polynomial evaluated
+at those nodes. Deleted exterior cells are excluded. Tensor Q2 evaluation can therefore
+recover the FE solution anywhere within the retained physical part of a cut cell.
+
+This optional sidecar leaves the manifest and VTKHDF format unchanged. Expect roughly
+4–5 KB per cell, or approximately 0.5 GB for 100,000 cells. Export streams one cell at a
+time and logs local `q2_export elements=… nodes=… bytes=… seconds=…` metrics through the
+existing event logger (persisted on rank 0).
+
+## K1 stop measure (CHIPCAE_K1_STOP)
+
+`CHIPCAE_K1_STOP` is an internal switch, off by default. Unset or `legacy` keeps the
+existing direct solve and timing output. The exact value `ir` enables mixed precision
+iterative refinement for the displacement field U when the selected preconditioner is
+`direct` on a structured (non-clipped) mesh. Clipped meshes retain legacy refinement
+and timing output even when `ir` is selected. Other values, including an empty string
+or `IR`, fail with
+`CHIPCAE_K1_STOP must be unset, legacy or ir`.
+
+The acceptance gate is the explicitly recomputed binary64 residual
+`rel_d = ||b-Ax||₂ / ||b||₂ <= 1e-12`, with `atol=0` and no residual floor. Products
+and sums follow CSR row order without implicit FMA contraction. Correction residuals
+use portable double-double accumulation (Ogita–Rump–Oishi Dot2, Knuth TwoSum and explicit
+`std::fma` TwoProduct); the solution, factors and corrections remain binary64. No
+extended `long double` precision is required. Zero numerator and denominator give a
+zero ratio; a nonzero numerator over zero gives infinity, including for the diagnostic
+estimates.
+
+Refinement reuses the existing scaled PETSc LU factors. A zero Dot2 residual stops
+immediately; otherwise stagnation is checked after at least two corrections, using
+`rel_e > previous_rel_e/2`, with at most nine corrections. Satisfying the gate alone
+does not stop refinement. The smallest binary64 relative residual is retained, with
+later iterates winning ties. Nonfinite inputs, intermediates or statistics invalidate
+the solve. Invalid results or a retained residual above the gate fail with
+`K1 stop measure failed: ...`; there is no fallback to legacy.
+Continuing after the gate is met preserves that accepted iterate when later finite
+iterates have larger residuals, because the smallest `rel_d` is retained. A later
+nonfinite value still invalidates the solve, even if an earlier iterate met the gate.
+
+The existing U timing line gains `k1_stop`, `rel_d`, `rel_e`, `est_inf`, `est_abs`,
+`ir_corrections`, `gate`, `atol`, `gate_precision=binary64`, `gate_order=csr_row`,
+`residual_precision=double-double` and `k1_ir_seconds`. In IR mode, `k1_ir_seconds`
+reports the same refinement interval as `refine_seconds`. The estimates and backward
+errors are diagnostics only; nonfinite statistics invalidate the solve. Structured
+Residual events retain their existing norm and the result formats remain unchanged.
+T and column_gmg (including its direct fallback) retain their existing refinement.
+
+The intended scope is the structured Q2 direct solve on synthetic boxes with 2–16
+cells per layer (up to about 44,000 displacement DOFs), and manufactured unit systems
+up to 10,000 unknowns. No accuracy claim is made for kz >= 32 or iterative solvers.
+
+The `solve_region_piece_union` acceptance test requires a main reference for its
+no-region and outline-only FEM/FVM bitwise gates. Build main at the branch merge base
+with the same toolchain, then configure the test build with
+`-DCHIPCAE_REGION_UNION_MAIN_EXECUTABLE=<main-build>/apps/chipcae-solve/chipcae-solve`
+and `-DCHIPCAE_REGION_UNION_COMPARISON_BASE=<main-sha>`. Alternatively, configure
+`-DCHIPCAE_REGION_UNION_CONVEX_REFERENCE=<saved-main-baselines.json>` with the same
+comparison base. CMake passes these references to both `solve_region_piece_union`
+and `solve_region_piece_union_fvm_baselines`; the latter independently audits the
+two small FVM comparisons and saves their measured snapshots. Backend test builds
+require a reference at configuration time. The corresponding environment variables
+can initialize the CMake cache; CTest does not need them afterward. The Python
+driver also accepts `--main-executable`, `--convex-reference` and
+`--comparison-base` directly. Missing references fail these gates.
+L-case FEM/FVM temperature and warpage comparisons are recorded without imposing
+a cross-method accuracy threshold.
