@@ -82,6 +82,7 @@ def region_union_run_process(command, timeout, env):
                              text=True, env=env, start_new_session=True)
     peak_rss_kib = None
     timed_out = False
+    use_wait4 = hasattr(os, 'wait4')
 
     def kill_group():
         # Popen.kill/send_signal may poll and steal the wait4 rusage.
@@ -91,17 +92,23 @@ def region_union_run_process(command, timeout, env):
             pass
 
     def reap(options):
-        nonlocal peak_rss_kib
-        try:
-            pid, status, usage = os.wait4(child.pid, options)
-        except ChildProcessError:
-            # An external reaper may already have supplied Popen's status.
+        nonlocal peak_rss_kib, use_wait4
+        if use_wait4:
+            try:
+                pid, status, usage = os.wait4(child.pid, options)
+            except (OSError, NotImplementedError):
+                # RSS is optional; keep draining pipes and enforcing the timeout.
+                use_wait4 = False
+            else:
+                if pid:
+                    child.returncode = os.waitstatus_to_exitcode(status)
+                    if usage is not None:
+                        peak_rss_kib = region_union_rss_kib(usage.ru_maxrss)
+                return
+        if options == 0:
             child.wait()
-            return
-        if pid:
-            child.returncode = os.waitstatus_to_exitcode(status)
-            if usage is not None:
-                peak_rss_kib = region_union_rss_kib(usage.ru_maxrss)
+        else:
+            child.poll()
 
     try:
         if not hasattr(os, 'wait4'):

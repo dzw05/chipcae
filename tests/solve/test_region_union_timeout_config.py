@@ -200,6 +200,43 @@ class ProcessTests(UnionTestCase):
         self.assertEqual(result.stderr, 'e' * 1048576)
         self.check_metrics(result)
 
+    def test_wait4_failure_preserves_status_and_large_dual_pipe_output(self):
+        process = self.helper('region_union_run_process')
+        for failure in (InterruptedError, OSError, NotImplementedError):
+            for code in (0, 7):
+                with self.subTest(failure=failure, code=code), \
+                        patch.object(os, 'wait4', side_effect=failure, create=True):
+                    result = process([sys.executable, '-c',
+                                      'import sys\nfor i in range(256):\n'
+                                      ' sys.stdout.write("o" * 4096)\n'
+                                      ' sys.stderr.write("e" * 4096)\n'
+                                      f'sys.exit({code})'], 5.0, dict(os.environ))
+                    self.assertEqual(result.returncode, code)
+                    self.assertEqual(result.stdout, 'o' * 1048576)
+                    self.assertEqual(result.stderr, 'e' * 1048576)
+                    self.assertIsNone(result.peak_rss_kib)
+                    self.assertTrue(math.isfinite(result.wall_seconds))
+                    self.assertGreaterEqual(result.wall_seconds, 0)
+
+    def test_wait4_failure_preserves_timeout_and_partial_output(self):
+        process = self.helper('region_union_run_process')
+        command = [sys.executable, '-c',
+                   'import sys,time; print("ready", flush=True); '
+                   'print("error", file=sys.stderr, flush=True); time.sleep(10)']
+        for failure in (InterruptedError, OSError, NotImplementedError):
+            with self.subTest(failure=failure), \
+                    patch.object(os, 'wait4', side_effect=failure, create=True):
+                with self.assertRaises(subprocess.TimeoutExpired) as caught:
+                    process(command, 0.5, dict(os.environ))
+                error = caught.exception
+                self.assertEqual(error.cmd, command)
+                self.assertEqual(error.timeout, 0.5)
+                self.assertEqual(error.output, 'ready\n')
+                self.assertEqual(error.stderr, 'error\n')
+                self.assertIsNone(error.peak_rss_kib)
+                self.assertTrue(math.isfinite(error.wall_seconds))
+                self.assertGreaterEqual(error.wall_seconds, 0.5)
+
     def test_timeout_retains_partial_output_and_metrics(self):
         process = self.helper('region_union_run_process')
         command = [sys.executable, '-c',
