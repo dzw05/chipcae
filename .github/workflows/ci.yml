@@ -187,14 +187,18 @@ jobs:
       needs.lint.result == 'success' &&
       needs.lint.outputs.code == 'true' &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.TIER_A_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+      && 'ubuntu-latest' || vars.TIER_A_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 30
     permissions:
       contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
+      - name: Prepare required names and run metadata
+        run: python3 .github/scripts/ci_gate_evidence.py prepare build-test build
+      - name: Record default start
+        run: echo "DEFAULT_START=$(date +%s)" >> "$GITHUB_ENV"
       - name: Install toolchain
         run: |
           set -euo pipefail
@@ -204,7 +208,6 @@ jobs:
           ccache --version
           g++ --version
           cmake --version
-
       - name: Install jsoncons for preview golden hashes
         run: |
           set -euo pipefail
@@ -215,7 +218,6 @@ jobs:
           cmake -S "$RUNNER_TEMP/jsoncons" -B "$RUNNER_TEMP/jsoncons-build" \
             -DJSONCONS_BUILD_TESTS=OFF -DCMAKE_INSTALL_PREFIX="$HOME/deps/jsoncons"
           cmake --install "$RUNNER_TEMP/jsoncons-build"
-
       - name: Kokkos cache identity
         id: kokkos-key
         run: |
@@ -226,14 +228,12 @@ jobs:
           echo "key=$key" >> "$GITHUB_OUTPUT"
           echo "path=$prefix" >> "$GITHUB_OUTPUT"
           echo "Kokkos cache key: $key"
-
       - name: Cache Kokkos
         id: cache-kokkos
         uses: actions/cache@v4
         with:
           path: ${{ steps.kokkos-key.outputs.path }}
           key: ${{ steps.kokkos-key.outputs.key }}
-
       - name: Build Kokkos
         if: steps.cache-kokkos.outputs.cache-hit != 'true'
         run: |
@@ -265,7 +265,6 @@ jobs:
           echo "Build jobs: $jobs"
           cmake --build "$build" --parallel "$jobs"
           cmake --install "$build"
-
       - name: Cache ccache
         uses: actions/cache@v4
         with:
@@ -273,7 +272,6 @@ jobs:
           key: ccache-gcc-release-${{ hashFiles('**/*.cpp', '**/*.hpp', '**/*.h', '**/CMakeLists.txt', 'cmake/**') }}
           restore-keys: |
             ccache-gcc-release-
-
       - name: Configure
         env:
           CCACHE_DIR: ${{ github.workspace }}/.ccache
@@ -291,7 +289,6 @@ jobs:
             -DCHIPCAE_MATERIAL_ENABLE_PYTHON=OFF \
             -DCHIPCAE_ENABLE_HDF5=ON -DCHIPCAE_ENABLE_JSONCONS=ON \
             -Djsoncons_ROOT="$HOME/deps/jsoncons"
-
       - name: Build
         env:
           CCACHE_DIR: ${{ github.workspace }}/.ccache
@@ -309,27 +306,23 @@ jobs:
           echo "Build jobs: $jobs"
           cmake --build build --parallel "$jobs"
           ccache --show-stats
-
       - name: Test unit+module
         env:
           OMP_NUM_THREADS: 2
-          OMP_PROC_BIND: "false"
+          OMP_PROC_BIND: 'false'
         run: |
           set -euo pipefail
           ctest --test-dir build -L '^(unit|module)$' --output-on-failure --output-junit "$PWD/build/junit.xml"
-
       - name: Test remaining tiers (hosted-configured acceptance/perf/highmem)
         env:
           OMP_NUM_THREADS: 2
-          OMP_PROC_BIND: "false"
+          OMP_PROC_BIND: 'false'
         run: |
           set -euo pipefail
           ctest --test-dir build -LE '^(unit|module)$' --no-tests=ignore --output-on-failure --output-junit "$PWD/build/junit-rest.xml"
-
       - name: Export default skips and Disabled tests
         if: always()
         run: python3 .github/scripts/ci_skip_compare.py extract --junit build --out build/skips-default.json
-
       - name: Perf microbenchmark (informational timing)
         id: perf
         env:
@@ -354,7 +347,6 @@ jobs:
             --tier a \
             --output build/perf-compare.json \
             --github-output "$GITHUB_OUTPUT"
-
       - name: Record an inconclusive perf run
         if: steps.perf.outputs.inconclusive == 'true'
         run: |
@@ -364,12 +356,22 @@ jobs:
             echo "Hosted pull requests do not open an issue for this flag."
             echo "The Tier B nightly perf job is the step that should open one. See docs/ci.md."
           } >> "$GITHUB_STEP_SUMMARY"
-
+      - name: Install acceptance
+        run: ctest --test-dir build -L '^install$' --output-on-failure
+      - name: Export coverage, assert execution and record total timing
+        if: always()
+        run: python3 .github/scripts/ci_gate_evidence.py finish build-test build
+      - name: Default timing and cache evidence
+        if: always()
+        run: |
+          set -euo pipefail
+          echo "Total wall: seconds=$(( $(date +%s) - DEFAULT_START ))" >> build/timings.txt
+          ccache --show-stats > build/cache.txt
       - name: Upload test and perf results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: tier-a-results-${{ github.run_id }}
+          name: tier-a-results-${{ github.run_id }}-${{ github.run_attempt }}
           retention-days: 7
           if-no-files-found: warn
           path: |
@@ -378,9 +380,11 @@ jobs:
             build/skips-default.json
             build/perf-summary.json
             build/perf-compare.json
-
-      - name: Install acceptance
-        run: ctest --test-dir build -L '^install$' --output-on-failure
+            build/coverage-names.txt
+            build/required-names.txt
+            build/metadata.json
+            build/timings.txt
+            build/cache.txt
 
   petsc-fvm-gate:
     name: PETSc FVM gate
@@ -404,7 +408,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
+      - name: Prepare required names and run metadata
+        run: python3 .github/scripts/ci_gate_evidence.py prepare petsc-fvm-gate build-pr-petsc/app
       - name: Install CPU toolchain
         run: |
           set -euo pipefail
@@ -414,7 +419,6 @@ jobs:
             libopenblas-dev libhdf5-dev python3-numpy python3-scipy python3-h5py
           g++ --version
           python3 -c 'import numpy, scipy, h5py'
-
       - name: Dependency cache identity
         id: deps-key
         run: |
@@ -427,14 +431,12 @@ jobs:
             tests/integration/mesh_p1/ci/smoke_link/* \
             tests/integration/mesh_p1/ci/deps.lock | sha256sum | cut -d ' ' -f1)
           echo "key=pr-petsc-v1-${RUNNER_OS}-${ImageOS:-unknown}-$(g++ -dumpmachine)-gcc$(g++ -dumpfullversion)-$digest" >> "$GITHUB_OUTPUT"
-
       - name: Cache PETSc-enabled CPU prefix
         id: deps-cache
         uses: actions/cache@v4
         with:
           path: build-pr-petsc/prefix
           key: ${{ steps.deps-key.outputs.key }}
-
       - name: Cache PETSc compiler outputs
         uses: actions/cache@v4
         with:
@@ -442,11 +444,9 @@ jobs:
           key: ${{ steps.deps-key.outputs.key }}-ccache-${{ github.sha }}
           restore-keys: |
             ${{ steps.deps-key.outputs.key }}-ccache-
-
       - name: Build or verify PETSc CPU dependencies
         env:
           CACHE_HIT: ${{ steps.deps-cache.outputs.cache-hit }}
-          # Locked METIS still declares a pre-3.5 CMake policy version.
           CMAKE_POLICY_VERSION_MINIMUM: '3.5'
         run: |
           set -euo pipefail
@@ -460,7 +460,6 @@ jobs:
           fi
           echo "Dependencies: cache-hit=${CACHE_HIT:-false}, seconds=$(( $(date +%s) - start )), exit=$status" | tee -a build-pr-petsc/timings.txt
           exit "$status"
-
       - name: Select independent main comparison base
         env:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -473,10 +472,8 @@ jobs:
             exit 1
           fi
           printf 'COMPARISON_BASE=%s\n' "$base" >> "$GITHUB_ENV"
-
       - name: Build independent main solver for PieceUnion comparisons
         env:
-          # Locked yaml-cpp still declares a pre-3.5 CMake policy version.
           CMAKE_POLICY_VERSION_MINIMUM: '3.5'
         run: |
           set -euo pipefail
@@ -527,16 +524,15 @@ jobs:
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DCHIPCAE_WARNINGS_AS_ERRORS=ON -DCHIPCAE_MATERIAL_ENABLE_PYTHON=OFF \
             -DCHIPCAE_ENABLE_PETSC=ON -DCHIPCAE_ENABLE_MPI=ON -DCHIPCAE_ENABLE_MFEM=ON \
+            -DCHIPCAE_ENABLE_OCCT=OFF \
             -DCHIPCAE_ENABLE_ECAD=ON -DCHIPCAE_ENABLE_HDF5=ON -DCHIPCAE_ENABLE_JSONCONS=ON \
             -DCMAKE_PREFIX_PATH="$PETSC_DIR" \
             -DCMAKE_MODULE_PATH="$PETSC_DIR/share/pr-petsc/cmake" \
             -DPETSC_DIR="$PETSC_DIR" -DPETSC_ARCH:STRING=''
           cmake --build build-pr-petsc/reference-app --target chipcae-solve --parallel 2
           echo "Main reference: sha=$COMPARISON_BASE, seconds=$(( $(date +%s) - start ))" | tee -a build-pr-petsc/timings.txt
-
       - name: Configure and build all default targets
         env:
-          # Locked yaml-cpp still declares a pre-3.5 CMake policy version.
           CMAKE_POLICY_VERSION_MINIMUM: '3.5'
         run: |
           set -euo pipefail
@@ -548,7 +544,8 @@ jobs:
               -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
               -DCHIPCAE_WARNINGS_AS_ERRORS=ON -DCHIPCAE_MATERIAL_ENABLE_PYTHON=OFF \
               -DCHIPCAE_ENABLE_PETSC=ON -DCHIPCAE_ENABLE_MPI=ON -DCHIPCAE_ENABLE_MFEM=ON \
-              -DCHIPCAE_ENABLE_ECAD=ON -DCHIPCAE_ENABLE_HDF5=ON -DCHIPCAE_ENABLE_JSONCONS=ON \
+              -DCHIPCAE_ENABLE_OCCT=OFF \
+            -DCHIPCAE_ENABLE_ECAD=ON -DCHIPCAE_ENABLE_HDF5=ON -DCHIPCAE_ENABLE_JSONCONS=ON \
               -DCHIPCAE_REGION_UNION_MAIN_EXECUTABLE="$PWD/build-pr-petsc/reference-app/apps/chipcae-solve/chipcae-solve" \
               -DCHIPCAE_REGION_UNION_COMPARISON_BASE="$COMPARISON_BASE" \
               -DCMAKE_PREFIX_PATH="$PETSC_DIR" \
@@ -559,7 +556,6 @@ jobs:
           echo "Configure/build: seconds=$(( $(date +%s) - start )), exit=$status" | tee -a build-pr-petsc/timings.txt
           ccache --show-stats
           exit "$status"
-
       - name: Test FVM acceptance (mandatory)
         run: |
           set -euo pipefail
@@ -569,7 +565,15 @@ jobs:
           ctest --test-dir build-pr-petsc/app -R '^(fvm_fvm_case_e2e|solve_fvm_thermal|solve_fvm_thermal_cut|solve_fvm_thermal_np2|solve_fvm_elastic|solve_fvm_bimetal|solve_fvm_elastic_np2)$' --no-tests=error -j 1 --output-on-failure --output-junit "$PWD/build-pr-petsc/app/junit-fvm-acceptance.xml" || status=$?
           echo "FVM acceptance: seconds=$(( $(date +%s) - start )), exit=$status" | tee -a build-pr-petsc/timings.txt
           exit "$status"
-
+      - name: Test OCCT-off skip cleanup (mandatory)
+        run: |
+          set -euo pipefail
+          selection='^(assembly_confirmation_cli|assembly_no_occt|chain_ipc_uncut_chain|contract_output_solver|cpack_tgz|cutbim_cut_bimetal|e2e_cut_unsupported_material_layer|ecaddiff_import_pair|f1130_uncut_cli_e2e|import_assembly_cf_chain|import_assembly_display_only|import_assembly_polyset_dir|import_assembly_reject|import_assembly_runtime_assets|import_assembly_usage|infra_ompi_singleton_startup|install_smoke|mesh_hash_preview_np|odbcli_odbpp_cli_e2e|solve_stack_material_aliases)$'
+          ctest --test-dir build-pr-petsc/app --show-only=json-v1 --tests-regex="$selection" > build-pr-petsc/app/selection.json
+          python3 .github/scripts/ci_gate_evidence.py selection petsc-fvm-gate build-pr-petsc/app --exclude-fvm --selection build-pr-petsc/app/selection.json
+          export EVIDENCE="$PWD/build-pr-petsc"
+          source .github/scripts/ci_gate_common.sh
+          phase 'Skip cleanup' ctest --test-dir build-pr-petsc/app -R '^(assembly_confirmation_cli|assembly_no_occt|chain_ipc_uncut_chain|contract_output_solver|cpack_tgz|cutbim_cut_bimetal|e2e_cut_unsupported_material_layer|ecaddiff_import_pair|f1130_uncut_cli_e2e|import_assembly_cf_chain|import_assembly_display_only|import_assembly_polyset_dir|import_assembly_reject|import_assembly_runtime_assets|import_assembly_usage|infra_ompi_singleton_startup|install_smoke|mesh_hash_preview_np|odbcli_odbpp_cli_e2e|solve_stack_material_aliases)$' --no-tests=error -j 1 --output-on-failure --output-junit "$PWD/build-pr-petsc/app/junit-skip-cleanup.xml"
       - name: Assert FVM acceptance JUnit and export coverage
         if: always()
         run: |
@@ -596,19 +600,29 @@ jobs:
           PY
           python3 .github/scripts/ci_skip_compare.py extract --set passed \
             --junit build-pr-petsc/app --out build-pr-petsc/app/coverage-names.txt
-
       - name: Publish timing summary
         if: always()
         run: |
           if [ -f build-pr-petsc/timings.txt ]; then
             cat build-pr-petsc/timings.txt >> "$GITHUB_STEP_SUMMARY"
           fi
-
+      - name: Export coverage, assert execution and record total timing
+        if: always()
+        run: python3 .github/scripts/ci_gate_evidence.py finish petsc-fvm-gate build-pr-petsc/app --timings build-pr-petsc/timings.txt
+      - name: PETSc cache footprint and hit
+        if: always()
+        env:
+          CACHE_HIT: ${{ steps.deps-cache.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          echo "Dependency cache-hit=${CACHE_HIT:-false}" > build-pr-petsc/app/cache.txt
+          du -sk build-pr-petsc/prefix >> build-pr-petsc/app/cache.txt
+          ccache --show-stats >> build-pr-petsc/app/cache.txt
       - name: Upload PETSc FVM results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: petsc-fvm-results-${{ github.run_id }}
+          name: petsc-fvm-results-${{ github.run_id }}-${{ github.run_attempt }}
           retention-days: 7
           if-no-files-found: warn
           path: |
@@ -619,6 +633,841 @@ jobs:
             build-pr-petsc/app/Testing/Temporary/
             build-pr-petsc/logs/
             build-pr-petsc/timings.txt
+            build-pr-petsc/app/required-names.txt
+            build-pr-petsc/app/metadata.json
+            build-pr-petsc/app/cache.txt
+
+  occt-step-gate:
+    name: occt-step-gate
+    needs: lint
+    if: |
+      (github.event_name == 'push' || github.event.pull_request.draft == false) &&
+      needs.lint.result == 'success' &&
+      needs.lint.outputs.code == 'true' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    env:
+      EVIDENCE: ${{ github.workspace }}/build-cleanup/app
+      DEPS_PREFIX: ${{ github.workspace }}/build-pr-petsc/prefix
+      CCACHE_DIR: ${{ github.workspace }}/.ccache-cleanup
+      CCACHE_MAXSIZE: 500M
+      OMP_NUM_THREADS: 2
+      OMP_PROC_BIND: 'false'
+      QT_QPA_PLATFORM: offscreen
+      CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+      PETSC_DIR: ${{ github.workspace }}/build-pr-petsc/prefix
+      PETSC_ARCH: ''
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Prepare required names and run metadata
+        run: python3 .github/scripts/ci_gate_evidence.py prepare occt-step-gate build-cleanup/app
+      - name: Install CPU toolchain
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++ cmake ninja-build ccache curl ripgrep libhdf5-dev python3-numpy python3-scipy python3-h5py python3-jsonschema python3-venv bzip2
+          sudo apt-get install -y --no-install-recommends openmpi-bin libopenmpi-dev libopenblas-dev
+      - name: Dependency and configuration cache identity
+        id: deps-key
+        run: |
+          set -euo pipefail
+          mkdir -p build-pr-petsc/logs
+          digest=$(sha256sum .github/workflows/ci.yml .github/scripts/ci_gate_common.sh .github/scripts/build_ci_cleanup_deps.sh .github/scripts/build_pr_petsc_deps.sh tests/integration/mesh_p1/ci/*.sh tests/integration/mesh_p1/ci/smoke_link/* tests/integration/mesh_p1/ci/deps.lock | sha256sum | cut -d ' ' -f1)
+          echo "key=cleanup-v1-occt-step-gate-${RUNNER_OS}-${ImageOS:-unknown}-$(g++ -dumpmachine)-gcc$(g++ -dumpfullversion)-$digest" >> "$GITHUB_OUTPUT"
+          sudo apt-get install -y --no-install-recommends libgl1-mesa-dev libx11-dev libxext-dev libxmu-dev libxi-dev
+      - name: Cache dependencies
+        id: deps-cache
+        uses: actions/cache@v4
+        with:
+          path: build-pr-petsc/prefix
+          key: ${{ steps.deps-key.outputs.key }}
+      - name: Cache compiler outputs
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ steps.deps-key.outputs.key }}-ccache-${{ github.sha }}
+          restore-keys: |
+            ${{ steps.deps-key.outputs.key }}-ccache-
+      - name: Build or verify locked dependencies
+        env:
+          CACHE_HIT: ${{ steps.deps-cache.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          source .github/scripts/ci_gate_common.sh
+          phase Dependencies bash .github/scripts/build_ci_cleanup_deps.sh occt-step-gate "$DEPS_PREFIX"
+          echo "cache-hit=${CACHE_HIT:-false}" > "$EVIDENCE/cache.txt"
+          du -sk "$DEPS_PREFIX" >> "$EVIDENCE/cache.txt"
+          python3 -m venv --system-site-packages "$RUNNER_TEMP/cleanup-python"
+          phase Python_dependencies "$RUNNER_TEMP/cleanup-python/bin/python" -m pip install cadquery-ocp
+          echo "TEST_PYTHON=$RUNNER_TEMP/cleanup-python/bin/python" >> "$GITHUB_ENV"
+      - name: Select independent main comparison base
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          base=${PR_BASE_SHA:-$PUSH_BEFORE_SHA}
+          if [[ -z "$base" || "$base" == 0000000000000000000000000000000000000000 ]]; then
+            echo "An independent main comparison requires an existing base commit" >&2
+            exit 1
+          fi
+          printf 'COMPARISON_BASE=%s\n' "$base" >> "$GITHUB_ENV"
+      - name: Build independent main solver for PieceUnion comparisons
+        env:
+          CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+        run: |
+          set -euo pipefail
+          exec > >(tee build-pr-petsc/logs/reference-build.log) 2>&1
+          start=$(date +%s)
+          git fetch --no-tags --depth=1 origin "$COMPARISON_BASE"
+          mkdir -p build-pr-petsc/reference-source
+          git archive "$COMPARISON_BASE" | tar -x -C build-pr-petsc/reference-source
+          # Apply the same ruled, behavior-preserving warning fix as the PR.
+          # Keep the independent main implementation and all warning gates.
+          python3 - <<'PY'
+          from pathlib import Path
+          source = Path('build-pr-petsc/reference-source/solvers/fem/src/vem_prism_hybrid.cpp')
+          text = source.read_text()
+          old, new = '    return std::move(out);\n', '    return out;\n'
+          if text.count(old) == 1:
+              source.write_text(text.replace(old, new, 1))
+              print('Main reference: applied ruled redundant-move fix')
+          elif old not in text and text.count(new) == 1:
+              print('Main reference: redundant-move fix already present')
+          else:
+              raise SystemExit('Main reference: unexpected prepare return layout')
+          PY
+          # Declare the same ruled direct LAPACK dependency for older main bases.
+          python3 - <<'PY'
+          from pathlib import Path
+          source = Path('build-pr-petsc/reference-source/solvers/fem/CMakeLists.txt')
+          text = source.read_text()
+          old = '    target_sources(chipcae_fem PRIVATE src/colgmg_highar.cpp)\n'
+          new = (old + '    find_package(LAPACK REQUIRED)\n'
+                 '    target_link_libraries(chipcae_fem PRIVATE LAPACK::LAPACK)\n')
+          if text.count(old) == 1 and text.count(new) == 1:
+              print('Main reference: direct LAPACK dependency already present')
+          elif (text.count(old) == 1 and 'LAPACK::LAPACK' not in text
+                and 'find_package(LAPACK' not in text):
+              source.write_text(text.replace(old, new, 1))
+              print('Main reference: applied ruled direct LAPACK dependency')
+          else:
+              raise SystemExit('Main reference: unexpected LAPACK dependency layout')
+          policy = Path('build-pr-petsc/reference-source/cmake/dependencies.allowlist')
+          allowed = policy.read_text()
+          names = {line.split('#', 1)[0].strip().lower() for line in allowed.splitlines()}
+          if 'lapack' not in names:
+              policy.write_text(allowed.rstrip('\n') + '\nLAPACK\n')
+          PY
+          cmake -S build-pr-petsc/reference-source -B build-pr-petsc/reference-app -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCHIPCAE_BUILD_TESTS=OFF \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCHIPCAE_WARNINGS_AS_ERRORS=ON -DCHIPCAE_MATERIAL_ENABLE_PYTHON=OFF \
+            -DCHIPCAE_ENABLE_PETSC=ON -DCHIPCAE_ENABLE_MPI=ON -DCHIPCAE_ENABLE_MFEM=ON \
+            -DCHIPCAE_ENABLE_OCCT=OFF \
+            -DCHIPCAE_ENABLE_ECAD=ON -DCHIPCAE_ENABLE_HDF5=ON -DCHIPCAE_ENABLE_JSONCONS=ON \
+            -DCMAKE_PREFIX_PATH="$PETSC_DIR" \
+            -DCMAKE_MODULE_PATH="$PETSC_DIR/share/pr-petsc/cmake" \
+            -DPETSC_DIR="$PETSC_DIR" -DPETSC_ARCH:STRING=''
+          cmake --build build-pr-petsc/reference-app --target chipcae-solve --parallel 2
+          echo "Main reference: sha=$COMPARISON_BASE, seconds=$(( $(date +%s) - start ))" | tee -a build-pr-petsc/timings.txt
+      - name: Configure and build required executables
+        run: |
+          set -euo pipefail
+          source .github/scripts/ci_gate_common.sh
+          phase Configure cmake -S . -B build-cleanup/app -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCHIPCAE_REGION_UNION_MAIN_EXECUTABLE="$PWD/build-pr-petsc/reference-app/apps/chipcae-solve/chipcae-solve" \
+            -DCHIPCAE_REGION_UNION_COMPARISON_BASE="$COMPARISON_BASE" \
+            -DCHIPCAE_ENABLE_JSONCONS=ON \
+            -DCHIPCAE_ENABLE_HDF5=ON \
+            -DCHIPCAE_MATERIAL_ENABLE_PYTHON=OFF \
+            -DCHIPCAE_WARNINGS_AS_ERRORS=ON \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_PREFIX_PATH="$DEPS_PREFIX" \
+            -Djsoncons_ROOT="$DEPS_PREFIX" \
+            -DPython3_EXECUTABLE="${TEST_PYTHON:-/usr/bin/python3}" \
+            -DCHIPCAE_ENABLE_PETSC=ON \
+            -DCHIPCAE_ENABLE_MPI=ON \
+            -DCHIPCAE_ENABLE_MFEM=ON \
+            -DPETSC_DIR="$PETSC_DIR" \
+            -DPETSC_ARCH:STRING='' \
+            -DCMAKE_MODULE_PATH="$PETSC_DIR/share/pr-petsc/cmake" \
+            -DCHIPCAE_ENABLE_ECAD=ON \
+            -DCHIPCAE_ENABLE_OCCT=ON \
+            -DCHIPCAE_ASSEMBLY_GEOMETRY_AVAILABLE=ON
+          python3 -c 'import json; assert json.load(open("build-cleanup/app/import-assets/assembly-capabilities.json"))["geometry"] == "ON"'
+          phase Build cmake --build build-cleanup/app --parallel 2
+          ccache --show-stats >> "$EVIDENCE/cache.txt"
+      - name: Test exact required selection
+        run: |
+          set -euo pipefail
+          selection='^(e2e_cylinder_volume|e2e_step_box_parts|e2e_step_ring_chamfer_lid|e2e_step_tier_c_parts|fixture_recording|import_assembly_accept|import_assembly_accept_default|import_assembly_exit6|import_assembly_split_report|reportfields_step_box_a1)$'
+          ctest --test-dir build-cleanup/app --show-only=json-v1 --tests-regex="$selection" > "$EVIDENCE/selection.json"
+          python3 .github/scripts/ci_gate_evidence.py selection occt-step-gate build-cleanup/app --selection "$EVIDENCE/selection.json"
+          source .github/scripts/ci_gate_common.sh
+          phase Tests ctest --test-dir build-cleanup/app -R '^(e2e_cylinder_volume|e2e_step_box_parts|e2e_step_ring_chamfer_lid|e2e_step_tier_c_parts|fixture_recording|import_assembly_accept|import_assembly_accept_default|import_assembly_exit6|import_assembly_split_report|reportfields_step_box_a1)$' --no-tests=error -j 1 --output-on-failure --output-junit "$EVIDENCE/junit.xml"
+      - name: Export coverage, assert execution and record total timing
+        if: always()
+        run: |
+          set -euo pipefail
+          if [ -f build-pr-petsc/timings.txt ]; then cat build-pr-petsc/timings.txt >> "$EVIDENCE/timings.txt"; fi
+          python3 .github/scripts/ci_gate_evidence.py finish occt-step-gate build-cleanup/app
+      - name: Upload required execution evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: occt-step-gate-results-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            build-cleanup/app/junit*.xml
+            build-cleanup/app/coverage-names.txt
+            build-cleanup/app/required-names.txt
+            build-cleanup/app/metadata.json
+            build-cleanup/app/timings.txt
+            build-cleanup/app/cache.txt
+            build-cleanup/app/selection.json
+            build-cleanup/app/CMakeCache.txt
+            build-cleanup/app/Testing/Temporary/
+
+  jobmgr-protobuf-gate:
+    name: jobmgr-protobuf-gate
+    needs: lint
+    if: |
+      (github.event_name == 'push' || github.event.pull_request.draft == false) &&
+      needs.lint.result == 'success' &&
+      needs.lint.outputs.code == 'true' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      EVIDENCE: ${{ github.workspace }}/build-cleanup/app
+      DEPS_PREFIX: ${{ github.workspace }}/build-pr-petsc/prefix
+      CCACHE_DIR: ${{ github.workspace }}/.ccache-cleanup
+      CCACHE_MAXSIZE: 500M
+      OMP_NUM_THREADS: 2
+      OMP_PROC_BIND: 'false'
+      QT_QPA_PLATFORM: offscreen
+      CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Prepare required names and run metadata
+        run: python3 .github/scripts/ci_gate_evidence.py prepare jobmgr-protobuf-gate build-cleanup/app
+      - name: Install CPU toolchain
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++ cmake ninja-build ccache curl ripgrep libhdf5-dev python3-numpy python3-scipy python3-h5py python3-jsonschema python3-venv bzip2
+          sudo apt-get install -y --no-install-recommends protobuf-compiler libprotobuf-dev qt6-base-dev
+          protoc --version
+      - name: Dependency and configuration cache identity
+        id: deps-key
+        run: |
+          set -euo pipefail
+          digest=$(sha256sum .github/workflows/ci.yml .github/scripts/ci_gate_common.sh .github/scripts/build_ci_cleanup_deps.sh .github/scripts/build_pr_petsc_deps.sh tests/integration/mesh_p1/ci/*.sh tests/integration/mesh_p1/ci/smoke_link/* tests/integration/mesh_p1/ci/deps.lock | sha256sum | cut -d ' ' -f1)
+          echo "key=cleanup-v1-jobmgr-protobuf-gate-${RUNNER_OS}-${ImageOS:-unknown}-$(g++ -dumpmachine)-gcc$(g++ -dumpfullversion)-$digest" >> "$GITHUB_OUTPUT"
+      - name: Cache dependencies
+        id: deps-cache
+        uses: actions/cache@v4
+        with:
+          path: build-pr-petsc/prefix
+          key: ${{ steps.deps-key.outputs.key }}
+      - name: Cache compiler outputs
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ steps.deps-key.outputs.key }}-ccache-${{ github.sha }}
+          restore-keys: |
+            ${{ steps.deps-key.outputs.key }}-ccache-
+      - name: Build or verify locked dependencies
+        env:
+          CACHE_HIT: ${{ steps.deps-cache.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          source .github/scripts/ci_gate_common.sh
+          phase Dependencies bash .github/scripts/build_ci_cleanup_deps.sh jobmgr-protobuf-gate "$DEPS_PREFIX"
+          echo "cache-hit=${CACHE_HIT:-false}" > "$EVIDENCE/cache.txt"
+          du -sk "$DEPS_PREFIX" >> "$EVIDENCE/cache.txt"
+      - name: Configure and build required executables
+        run: |
+          set -euo pipefail
+          source .github/scripts/ci_gate_common.sh
+          phase Configure cmake -S . -B build-cleanup/app -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCHIPCAE_ENABLE_JSONCONS=ON \
+            -DCHIPCAE_ENABLE_HDF5=ON \
+            -DCHIPCAE_MATERIAL_ENABLE_PYTHON=OFF \
+            -DCHIPCAE_WARNINGS_AS_ERRORS=ON \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_PREFIX_PATH="$DEPS_PREFIX" \
+            -Djsoncons_ROOT="$DEPS_PREFIX" \
+            -DPython3_EXECUTABLE="${TEST_PYTHON:-/usr/bin/python3}" \
+            -DCHIPCAE_ENABLE_OCCT=OFF
+          phase Build cmake --build build-cleanup/app --parallel 2
+          ccache --show-stats >> "$EVIDENCE/cache.txt"
+      - name: Test exact required selection
+        run: |
+          set -euo pipefail
+          selection='^(jobmgr_cli_errors|jobmgr_cli_help_version|jobmgr_cli_submit_get_list|jobmgr_cli_wait_terminal|jobmgr_local_calls|jobmgr_local_cancel|jobmgr_local_desktop_parity|jobmgr_local_launch_e2e|jobmgr_local_layout|jobmgr_local_poll|jobmgr_local_profile|jobmgr_local_recovery|jobmgr_local_snapshot_stream|jobmgr_local_state_machine|jobmgr_local_stop_roundtrip)$'
+          ctest --test-dir build-cleanup/app --show-only=json-v1 --tests-regex="$selection" > "$EVIDENCE/selection.json"
+          python3 .github/scripts/ci_gate_evidence.py selection jobmgr-protobuf-gate build-cleanup/app --selection "$EVIDENCE/selection.json"
+          source .github/scripts/ci_gate_common.sh
+          phase Tests ctest --test-dir build-cleanup/app -R '^(jobmgr_cli_errors|jobmgr_cli_help_version|jobmgr_cli_submit_get_list|jobmgr_cli_wait_terminal|jobmgr_local_calls|jobmgr_local_cancel|jobmgr_local_desktop_parity|jobmgr_local_launch_e2e|jobmgr_local_layout|jobmgr_local_poll|jobmgr_local_profile|jobmgr_local_recovery|jobmgr_local_snapshot_stream|jobmgr_local_state_machine|jobmgr_local_stop_roundtrip)$' --no-tests=error -j 1 --output-on-failure --output-junit "$EVIDENCE/junit.xml"
+      - name: Export coverage, assert execution and record total timing
+        if: always()
+        run: python3 .github/scripts/ci_gate_evidence.py finish jobmgr-protobuf-gate build-cleanup/app
+      - name: Upload required execution evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jobmgr-protobuf-gate-results-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            build-cleanup/app/junit*.xml
+            build-cleanup/app/coverage-names.txt
+            build-cleanup/app/required-names.txt
+            build-cleanup/app/metadata.json
+            build-cleanup/app/timings.txt
+            build-cleanup/app/cache.txt
+            build-cleanup/app/selection.json
+            build-cleanup/app/CMakeCache.txt
+            build-cleanup/app/Testing/Temporary/
+
+  vtk-cut-results-gate:
+    name: vtk-cut-results-gate
+    needs: lint
+    if: |
+      (github.event_name == 'push' || github.event.pull_request.draft == false) &&
+      needs.lint.result == 'success' &&
+      needs.lint.outputs.code == 'true' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      EVIDENCE: ${{ github.workspace }}/build-cleanup/app
+      DEPS_PREFIX: ${{ github.workspace }}/build-pr-petsc/prefix
+      CCACHE_DIR: ${{ github.workspace }}/.ccache-cleanup
+      CCACHE_MAXSIZE: 500M
+      OMP_NUM_THREADS: 2
+      OMP_PROC_BIND: 'false'
+      QT_QPA_PLATFORM: offscreen
+      CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Prepare required names and run metadata
+        run: python3 .github/scripts/ci_gate_evidence.py prepare vtk-cut-results-gate build-cleanup/app
+      - name: Install CPU toolchain
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++ cmake ninja-build ccache curl ripgrep libhdf5-dev python3-numpy python3-scipy python3-h5py python3-jsonschema python3-venv bzip2
+      - name: Dependency and configuration cache identity
+        id: deps-key
+        run: |
+          set -euo pipefail
+          digest=$(sha256sum .github/workflows/ci.yml .github/scripts/ci_gate_common.sh .github/scripts/build_ci_cleanup_deps.sh .github/scripts/build_pr_petsc_deps.sh tests/integration/mesh_p1/ci/*.sh tests/integration/mesh_p1/ci/smoke_link/* tests/integration/mesh_p1/ci/deps.lock | sha256sum | cut -d ' ' -f1)
+          echo "key=cleanup-v1-vtk-cut-results-gate-${RUNNER_OS}-${ImageOS:-unknown}-$(g++ -dumpmachine)-gcc$(g++ -dumpfullversion)-$digest" >> "$GITHUB_OUTPUT"
+      - name: Cache dependencies
+        id: deps-cache
+        uses: actions/cache@v4
+        with:
+          path: build-pr-petsc/prefix
+          key: ${{ steps.deps-key.outputs.key }}
+      - name: Cache compiler outputs
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ steps.deps-key.outputs.key }}-ccache-${{ github.sha }}
+          restore-keys: |
+            ${{ steps.deps-key.outputs.key }}-ccache-
+      - name: Build or verify locked dependencies
+        env:
+          CACHE_HIT: ${{ steps.deps-cache.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          source .github/scripts/ci_gate_common.sh
+          phase Dependencies bash .github/scripts/build_ci_cleanup_deps.sh vtk-cut-results-gate "$DEPS_PREFIX"
+          echo "cache-hit=${CACHE_HIT:-false}" > "$EVIDENCE/cache.txt"
+          du -sk "$DEPS_PREFIX" >> "$EVIDENCE/cache.txt"
+          python3 -m venv --system-site-packages "$RUNNER_TEMP/cleanup-python"
+          phase Python_dependencies "$RUNNER_TEMP/cleanup-python/bin/python" -m pip install "vtk==9.7.2" h5py numpy
+          "$RUNNER_TEMP/cleanup-python/bin/python" -c 'import vtk; assert vtk.vtkVersion.GetVTKVersion() == "9.7.2"'
+          echo "TEST_PYTHON=$RUNNER_TEMP/cleanup-python/bin/python" >> "$GITHUB_ENV"
+      - name: Configure and build required executables
+        run: |
+          set -euo pipefail
+          source .github/scripts/ci_gate_common.sh
+          phase Configure cmake -S . -B build-cleanup/app -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCHIPCAE_ENABLE_JSONCONS=ON \
+            -DCHIPCAE_ENABLE_HDF5=ON \
+            -DCHIPCAE_MATERIAL_ENABLE_PYTHON=OFF \
+            -DCHIPCAE_WARNINGS_AS_ERRORS=ON \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_PREFIX_PATH="$DEPS_PREFIX" \
+            -Djsoncons_ROOT="$DEPS_PREFIX" \
+            -DPython3_EXECUTABLE="${TEST_PYTHON:-/usr/bin/python3}" \
+            -DCHIPCAE_ENABLE_OCCT=OFF
+          phase Build cmake --build build-cleanup/app --parallel 2
+          ccache --show-stats >> "$EVIDENCE/cache.txt"
+      - name: Test exact required selection
+        run: |
+          set -euo pipefail
+          selection='^(cut_results_serial)$'
+          ctest --test-dir build-cleanup/app --show-only=json-v1 --tests-regex="$selection" > "$EVIDENCE/selection.json"
+          python3 .github/scripts/ci_gate_evidence.py selection vtk-cut-results-gate build-cleanup/app --selection "$EVIDENCE/selection.json"
+          source .github/scripts/ci_gate_common.sh
+          phase Tests ctest --test-dir build-cleanup/app -R '^(cut_results_serial)$' --no-tests=error -j 1 --output-on-failure --output-junit "$EVIDENCE/junit.xml"
+      - name: Export coverage, assert execution and record total timing
+        if: always()
+        run: python3 .github/scripts/ci_gate_evidence.py finish vtk-cut-results-gate build-cleanup/app
+      - name: Upload required execution evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vtk-cut-results-gate-results-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            build-cleanup/app/junit*.xml
+            build-cleanup/app/coverage-names.txt
+            build-cleanup/app/required-names.txt
+            build-cleanup/app/metadata.json
+            build-cleanup/app/timings.txt
+            build-cleanup/app/cache.txt
+            build-cleanup/app/selection.json
+            build-cleanup/app/CMakeCache.txt
+            build-cleanup/app/Testing/Temporary/
+
+  vvccx-ccx-gate:
+    name: vvccx-ccx-gate
+    needs: lint
+    if: |
+      (github.event_name == 'push' || github.event.pull_request.draft == false) &&
+      needs.lint.result == 'success' &&
+      needs.lint.outputs.code == 'true' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      EVIDENCE: ${{ github.workspace }}/build-cleanup/app
+      DEPS_PREFIX: ${{ github.workspace }}/build-pr-petsc/prefix
+      CCACHE_DIR: ${{ github.workspace }}/.ccache-cleanup
+      CCACHE_MAXSIZE: 500M
+      OMP_NUM_THREADS: 2
+      OMP_PROC_BIND: 'false'
+      QT_QPA_PLATFORM: offscreen
+      CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Prepare required names and run metadata
+        run: python3 .github/scripts/ci_gate_evidence.py prepare vvccx-ccx-gate build-cleanup/app
+      - name: Install CPU toolchain
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++ cmake ninja-build ccache curl ripgrep libhdf5-dev python3-numpy python3-scipy python3-h5py python3-jsonschema python3-venv bzip2
+      - name: Dependency and configuration cache identity
+        id: deps-key
+        run: |
+          set -euo pipefail
+          digest=$(sha256sum .github/workflows/ci.yml .github/scripts/ci_gate_common.sh .github/scripts/build_ci_cleanup_deps.sh .github/scripts/build_pr_petsc_deps.sh tests/integration/mesh_p1/ci/*.sh tests/integration/mesh_p1/ci/smoke_link/* tests/integration/mesh_p1/ci/deps.lock | sha256sum | cut -d ' ' -f1)
+          echo "key=cleanup-v1-vvccx-ccx-gate-${RUNNER_OS}-${ImageOS:-unknown}-$(g++ -dumpmachine)-gcc$(g++ -dumpfullversion)-$digest" >> "$GITHUB_OUTPUT"
+      - name: Cache dependencies
+        id: deps-cache
+        uses: actions/cache@v4
+        with:
+          path: build-pr-petsc/prefix
+          key: ${{ steps.deps-key.outputs.key }}
+      - name: Cache compiler outputs
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ steps.deps-key.outputs.key }}-ccache-${{ github.sha }}
+          restore-keys: |
+            ${{ steps.deps-key.outputs.key }}-ccache-
+      - name: Build or verify locked dependencies
+        env:
+          CACHE_HIT: ${{ steps.deps-cache.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          source .github/scripts/ci_gate_common.sh
+          phase Dependencies bash .github/scripts/build_ci_cleanup_deps.sh vvccx-ccx-gate "$DEPS_PREFIX"
+          echo "cache-hit=${CACHE_HIT:-false}" > "$EVIDENCE/cache.txt"
+          du -sk "$DEPS_PREFIX" >> "$EVIDENCE/cache.txt"
+          # Same exact package build recorded in the existing CalculiX reference.
+          mkdir -p "$RUNNER_TEMP/ccx-bootstrap"
+          curl --fail --location --retry 3 https://micro.mamba.pm/api/micromamba/linux-64/2.0.5 -o "$RUNNER_TEMP/ccx-bootstrap/mamba.tar.bz2"
+          tar -xjf "$RUNNER_TEMP/ccx-bootstrap/mamba.tar.bz2" -C "$RUNNER_TEMP/ccx-bootstrap" bin/micromamba
+          phase CalculiX "$RUNNER_TEMP/ccx-bootstrap/bin/micromamba" create --yes -p "$RUNNER_TEMP/ccx-env" -c conda-forge 'calculix=2.23=pl5321h92dc11e_8'
+          echo "CHIPCAE_CCX=$RUNNER_TEMP/ccx-env/bin/ccx" >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/ccx-bootstrap/bin/micromamba" list -p "$RUNNER_TEMP/ccx-env" >> "$EVIDENCE/cache.txt"
+      - name: Configure and build required executables
+        run: |
+          set -euo pipefail
+          source .github/scripts/ci_gate_common.sh
+          phase Configure cmake -S . -B build-cleanup/app -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCHIPCAE_ENABLE_JSONCONS=ON \
+            -DCHIPCAE_ENABLE_HDF5=ON \
+            -DCHIPCAE_MATERIAL_ENABLE_PYTHON=OFF \
+            -DCHIPCAE_WARNINGS_AS_ERRORS=ON \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_PREFIX_PATH="$DEPS_PREFIX" \
+            -Djsoncons_ROOT="$DEPS_PREFIX" \
+            -DPython3_EXECUTABLE="${TEST_PYTHON:-/usr/bin/python3}" \
+            -DCHIPCAE_ENABLE_OCCT=OFF
+          phase Build cmake --build build-cleanup/app --parallel 2
+          ccache --show-stats >> "$EVIDENCE/cache.txt"
+      - name: Test exact required selection
+        run: |
+          set -euo pipefail
+          selection='^(vvccx_regen_l1)$'
+          ctest --test-dir build-cleanup/app --show-only=json-v1 --tests-regex="$selection" > "$EVIDENCE/selection.json"
+          python3 .github/scripts/ci_gate_evidence.py selection vvccx-ccx-gate build-cleanup/app --selection "$EVIDENCE/selection.json"
+          source .github/scripts/ci_gate_common.sh
+          phase Tests ctest --test-dir build-cleanup/app -R '^(vvccx_regen_l1)$' --no-tests=error -j 1 --output-on-failure --output-junit "$EVIDENCE/junit.xml"
+      - name: Export coverage, assert execution and record total timing
+        if: always()
+        run: python3 .github/scripts/ci_gate_evidence.py finish vvccx-ccx-gate build-cleanup/app
+      - name: Upload required execution evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vvccx-ccx-gate-results-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            build-cleanup/app/junit*.xml
+            build-cleanup/app/coverage-names.txt
+            build-cleanup/app/required-names.txt
+            build-cleanup/app/metadata.json
+            build-cleanup/app/timings.txt
+            build-cleanup/app/cache.txt
+            build-cleanup/app/selection.json
+            build-cleanup/app/CMakeCache.txt
+            build-cleanup/app/Testing/Temporary/
+
+  realcase-synthetic-gate:
+    name: realcase-synthetic-gate
+    needs: lint
+    if: |
+      (github.event_name == 'push' || github.event.pull_request.draft == false) &&
+      needs.lint.result == 'success' &&
+      needs.lint.outputs.code == 'true' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    env:
+      EVIDENCE: ${{ github.workspace }}/build-cleanup/app
+      DEPS_PREFIX: ${{ github.workspace }}/build-pr-petsc/prefix
+      CCACHE_DIR: ${{ github.workspace }}/.ccache-cleanup
+      CCACHE_MAXSIZE: 500M
+      OMP_NUM_THREADS: 2
+      OMP_PROC_BIND: 'false'
+      QT_QPA_PLATFORM: offscreen
+      CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+      PETSC_DIR: ${{ github.workspace }}/build-pr-petsc/prefix
+      PETSC_ARCH: ''
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Prepare required names and run metadata
+        run: python3 .github/scripts/ci_gate_evidence.py prepare realcase-synthetic-gate build-cleanup/app
+      - name: Install CPU toolchain
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++ cmake ninja-build ccache curl ripgrep libhdf5-dev python3-numpy python3-scipy python3-h5py python3-jsonschema python3-venv bzip2
+          sudo apt-get install -y --no-install-recommends openmpi-bin libopenmpi-dev libopenblas-dev
+      - name: Dependency and configuration cache identity
+        id: deps-key
+        run: |
+          set -euo pipefail
+          mkdir -p build-pr-petsc/logs
+          digest=$(sha256sum .github/workflows/ci.yml .github/scripts/ci_gate_common.sh .github/scripts/build_ci_cleanup_deps.sh .github/scripts/build_pr_petsc_deps.sh tests/integration/mesh_p1/ci/*.sh tests/integration/mesh_p1/ci/smoke_link/* tests/integration/mesh_p1/ci/deps.lock | sha256sum | cut -d ' ' -f1)
+          echo "key=cleanup-v1-realcase-synthetic-gate-${RUNNER_OS}-${ImageOS:-unknown}-$(g++ -dumpmachine)-gcc$(g++ -dumpfullversion)-$digest" >> "$GITHUB_OUTPUT"
+          sudo apt-get install -y --no-install-recommends libgl1-mesa-dev libx11-dev libxext-dev libxmu-dev libxi-dev
+      - name: Cache dependencies
+        id: deps-cache
+        uses: actions/cache@v4
+        with:
+          path: build-pr-petsc/prefix
+          key: ${{ steps.deps-key.outputs.key }}
+      - name: Cache compiler outputs
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ steps.deps-key.outputs.key }}-ccache-${{ github.sha }}
+          restore-keys: |
+            ${{ steps.deps-key.outputs.key }}-ccache-
+      - name: Build or verify locked dependencies
+        env:
+          CACHE_HIT: ${{ steps.deps-cache.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          source .github/scripts/ci_gate_common.sh
+          phase Dependencies bash .github/scripts/build_ci_cleanup_deps.sh realcase-synthetic-gate "$DEPS_PREFIX"
+          echo "cache-hit=${CACHE_HIT:-false}" > "$EVIDENCE/cache.txt"
+          du -sk "$DEPS_PREFIX" >> "$EVIDENCE/cache.txt"
+          python3 -m venv --system-site-packages "$RUNNER_TEMP/cleanup-python"
+          phase Python_dependencies "$RUNNER_TEMP/cleanup-python/bin/python" -m pip install cadquery-ocp
+          echo "TEST_PYTHON=$RUNNER_TEMP/cleanup-python/bin/python" >> "$GITHUB_ENV"
+      - name: Select independent main comparison base
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          base=${PR_BASE_SHA:-$PUSH_BEFORE_SHA}
+          if [[ -z "$base" || "$base" == 0000000000000000000000000000000000000000 ]]; then
+            echo "An independent main comparison requires an existing base commit" >&2
+            exit 1
+          fi
+          printf 'COMPARISON_BASE=%s\n' "$base" >> "$GITHUB_ENV"
+      - name: Build independent main solver for PieceUnion comparisons
+        env:
+          CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+        run: |
+          set -euo pipefail
+          exec > >(tee build-pr-petsc/logs/reference-build.log) 2>&1
+          start=$(date +%s)
+          git fetch --no-tags --depth=1 origin "$COMPARISON_BASE"
+          mkdir -p build-pr-petsc/reference-source
+          git archive "$COMPARISON_BASE" | tar -x -C build-pr-petsc/reference-source
+          # Apply the same ruled, behavior-preserving warning fix as the PR.
+          # Keep the independent main implementation and all warning gates.
+          python3 - <<'PY'
+          from pathlib import Path
+          source = Path('build-pr-petsc/reference-source/solvers/fem/src/vem_prism_hybrid.cpp')
+          text = source.read_text()
+          old, new = '    return std::move(out);\n', '    return out;\n'
+          if text.count(old) == 1:
+              source.write_text(text.replace(old, new, 1))
+              print('Main reference: applied ruled redundant-move fix')
+          elif old not in text and text.count(new) == 1:
+              print('Main reference: redundant-move fix already present')
+          else:
+              raise SystemExit('Main reference: unexpected prepare return layout')
+          PY
+          # Declare the same ruled direct LAPACK dependency for older main bases.
+          python3 - <<'PY'
+          from pathlib import Path
+          source = Path('build-pr-petsc/reference-source/solvers/fem/CMakeLists.txt')
+          text = source.read_text()
+          old = '    target_sources(chipcae_fem PRIVATE src/colgmg_highar.cpp)\n'
+          new = (old + '    find_package(LAPACK REQUIRED)\n'
+                 '    target_link_libraries(chipcae_fem PRIVATE LAPACK::LAPACK)\n')
+          if text.count(old) == 1 and text.count(new) == 1:
+              print('Main reference: direct LAPACK dependency already present')
+          elif (text.count(old) == 1 and 'LAPACK::LAPACK' not in text
+                and 'find_package(LAPACK' not in text):
+              source.write_text(text.replace(old, new, 1))
+              print('Main reference: applied ruled direct LAPACK dependency')
+          else:
+              raise SystemExit('Main reference: unexpected LAPACK dependency layout')
+          policy = Path('build-pr-petsc/reference-source/cmake/dependencies.allowlist')
+          allowed = policy.read_text()
+          names = {line.split('#', 1)[0].strip().lower() for line in allowed.splitlines()}
+          if 'lapack' not in names:
+              policy.write_text(allowed.rstrip('\n') + '\nLAPACK\n')
+          PY
+          cmake -S build-pr-petsc/reference-source -B build-pr-petsc/reference-app -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCHIPCAE_BUILD_TESTS=OFF \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCHIPCAE_WARNINGS_AS_ERRORS=ON -DCHIPCAE_MATERIAL_ENABLE_PYTHON=OFF \
+            -DCHIPCAE_ENABLE_PETSC=ON -DCHIPCAE_ENABLE_MPI=ON -DCHIPCAE_ENABLE_MFEM=ON \
+            -DCHIPCAE_ENABLE_OCCT=OFF \
+            -DCHIPCAE_ENABLE_ECAD=ON -DCHIPCAE_ENABLE_HDF5=ON -DCHIPCAE_ENABLE_JSONCONS=ON \
+            -DCMAKE_PREFIX_PATH="$PETSC_DIR" \
+            -DCMAKE_MODULE_PATH="$PETSC_DIR/share/pr-petsc/cmake" \
+            -DPETSC_DIR="$PETSC_DIR" -DPETSC_ARCH:STRING=''
+          cmake --build build-pr-petsc/reference-app --target chipcae-solve --parallel 2
+          echo "Main reference: sha=$COMPARISON_BASE, seconds=$(( $(date +%s) - start ))" | tee -a build-pr-petsc/timings.txt
+      - name: Configure and build required executables
+        run: |
+          set -euo pipefail
+          source .github/scripts/ci_gate_common.sh
+          phase Configure cmake -S . -B build-cleanup/app -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCHIPCAE_REGION_UNION_MAIN_EXECUTABLE="$PWD/build-pr-petsc/reference-app/apps/chipcae-solve/chipcae-solve" \
+            -DCHIPCAE_REGION_UNION_COMPARISON_BASE="$COMPARISON_BASE" \
+            -DCHIPCAE_ENABLE_JSONCONS=ON \
+            -DCHIPCAE_ENABLE_HDF5=ON \
+            -DCHIPCAE_MATERIAL_ENABLE_PYTHON=OFF \
+            -DCHIPCAE_WARNINGS_AS_ERRORS=ON \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_PREFIX_PATH="$DEPS_PREFIX" \
+            -Djsoncons_ROOT="$DEPS_PREFIX" \
+            -DPython3_EXECUTABLE="${TEST_PYTHON:-/usr/bin/python3}" \
+            -DCHIPCAE_ENABLE_PETSC=ON \
+            -DCHIPCAE_ENABLE_MPI=ON \
+            -DCHIPCAE_ENABLE_MFEM=ON \
+            -DPETSC_DIR="$PETSC_DIR" \
+            -DPETSC_ARCH:STRING='' \
+            -DCMAKE_MODULE_PATH="$PETSC_DIR/share/pr-petsc/cmake" \
+            -DCHIPCAE_ENABLE_ECAD=ON \
+            -DCHIPCAE_ENABLE_OCCT=ON \
+            -DCHIPCAE_ASSEMBLY_GEOMETRY_AVAILABLE=ON
+          python3 -c 'import json; assert json.load(open("build-cleanup/app/import-assets/assembly-capabilities.json"))["geometry"] == "ON"'
+          phase Build cmake --build build-cleanup/app --parallel 2
+          ccache --show-stats >> "$EVIDENCE/cache.txt"
+      - name: Test exact required selection
+        run: |
+          set -euo pipefail
+          selection='^(realcase_real_case_assembly|realcase_real_case_thermal|realcase_real_case_warpage)$'
+          ctest --test-dir build-cleanup/app --show-only=json-v1 --tests-regex="$selection" > "$EVIDENCE/selection.json"
+          python3 .github/scripts/ci_gate_evidence.py selection realcase-synthetic-gate build-cleanup/app --selection "$EVIDENCE/selection.json"
+          source .github/scripts/ci_gate_common.sh
+          phase Tests ctest --test-dir build-cleanup/app -R '^(realcase_real_case_assembly|realcase_real_case_thermal|realcase_real_case_warpage)$' --no-tests=error -j 1 --output-on-failure --output-junit "$EVIDENCE/junit.xml"
+      - name: Export coverage, assert execution and record total timing
+        if: always()
+        run: |
+          set -euo pipefail
+          if [ -f build-pr-petsc/timings.txt ]; then cat build-pr-petsc/timings.txt >> "$EVIDENCE/timings.txt"; fi
+          python3 .github/scripts/ci_gate_evidence.py finish realcase-synthetic-gate build-cleanup/app
+      - name: Upload required execution evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: realcase-synthetic-gate-results-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            build-cleanup/app/junit*.xml
+            build-cleanup/app/coverage-names.txt
+            build-cleanup/app/required-names.txt
+            build-cleanup/app/metadata.json
+            build-cleanup/app/timings.txt
+            build-cleanup/app/cache.txt
+            build-cleanup/app/selection.json
+            build-cleanup/app/CMakeCache.txt
+            build-cleanup/app/Testing/Temporary/
+
+  ecad-odbpp-negative-gate:
+    name: ecad-odbpp-negative-gate
+    needs: lint
+    if: |
+      (github.event_name == 'push' || github.event.pull_request.draft == false) &&
+      needs.lint.result == 'success' &&
+      needs.lint.outputs.code == 'true' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      EVIDENCE: ${{ github.workspace }}/build-cleanup/app
+      DEPS_PREFIX: ${{ github.workspace }}/build-pr-petsc/prefix
+      CCACHE_DIR: ${{ github.workspace }}/.ccache-cleanup
+      CCACHE_MAXSIZE: 500M
+      OMP_NUM_THREADS: 2
+      OMP_PROC_BIND: 'false'
+      QT_QPA_PLATFORM: offscreen
+      CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Prepare required names and run metadata
+        run: python3 .github/scripts/ci_gate_evidence.py prepare ecad-odbpp-negative-gate build-cleanup/app
+      - name: Install CPU toolchain
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++ cmake ninja-build ccache curl ripgrep libhdf5-dev python3-numpy python3-scipy python3-h5py python3-jsonschema python3-venv bzip2
+      - name: Dependency and configuration cache identity
+        id: deps-key
+        run: |
+          set -euo pipefail
+          digest=$(sha256sum .github/workflows/ci.yml .github/scripts/ci_gate_common.sh .github/scripts/build_ci_cleanup_deps.sh .github/scripts/build_pr_petsc_deps.sh tests/integration/mesh_p1/ci/*.sh tests/integration/mesh_p1/ci/smoke_link/* tests/integration/mesh_p1/ci/deps.lock | sha256sum | cut -d ' ' -f1)
+          echo "key=cleanup-v1-ecad-odbpp-negative-gate-${RUNNER_OS}-${ImageOS:-unknown}-$(g++ -dumpmachine)-gcc$(g++ -dumpfullversion)-$digest" >> "$GITHUB_OUTPUT"
+      - name: Cache dependencies
+        id: deps-cache
+        uses: actions/cache@v4
+        with:
+          path: build-pr-petsc/prefix
+          key: ${{ steps.deps-key.outputs.key }}
+      - name: Cache compiler outputs
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ steps.deps-key.outputs.key }}-ccache-${{ github.sha }}
+          restore-keys: |
+            ${{ steps.deps-key.outputs.key }}-ccache-
+      - name: Build or verify locked dependencies
+        env:
+          CACHE_HIT: ${{ steps.deps-cache.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          source .github/scripts/ci_gate_common.sh
+          phase Dependencies bash .github/scripts/build_ci_cleanup_deps.sh ecad-odbpp-negative-gate "$DEPS_PREFIX"
+          echo "cache-hit=${CACHE_HIT:-false}" > "$EVIDENCE/cache.txt"
+          du -sk "$DEPS_PREFIX" >> "$EVIDENCE/cache.txt"
+      - name: Configure and build required executables
+        run: |
+          set -euo pipefail
+          source .github/scripts/ci_gate_common.sh
+          phase Configure cmake -S . -B build-cleanup/app -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCHIPCAE_ENABLE_JSONCONS=ON \
+            -DCHIPCAE_ENABLE_HDF5=ON \
+            -DCHIPCAE_MATERIAL_ENABLE_PYTHON=OFF \
+            -DCHIPCAE_WARNINGS_AS_ERRORS=ON \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_PREFIX_PATH="$DEPS_PREFIX" \
+            -Djsoncons_ROOT="$DEPS_PREFIX" \
+            -DPython3_EXECUTABLE="${TEST_PYTHON:-/usr/bin/python3}" \
+            -DCHIPCAE_ENABLE_ECAD=ON \
+            -DCHIPCAE_ENABLE_OCCT=OFF \
+            -DCHIPCAE_ASSEMBLY_ODBPP_AVAILABLE=OFF
+          rg -q "^CHIPCAE_ASSEMBLY_ODBPP_AVAILABLE:BOOL=OFF$" build-cleanup/app/CMakeCache.txt
+          phase Build cmake --build build-cleanup/app --parallel 2
+          ccache --show-stats >> "$EVIDENCE/cache.txt"
+      - name: Test exact required selection
+        run: |
+          set -euo pipefail
+          selection='^(import_assembly_odbpp_unavailable)$'
+          ctest --test-dir build-cleanup/app --show-only=json-v1 --tests-regex="$selection" > "$EVIDENCE/selection.json"
+          python3 .github/scripts/ci_gate_evidence.py selection ecad-odbpp-negative-gate build-cleanup/app --selection "$EVIDENCE/selection.json"
+          source .github/scripts/ci_gate_common.sh
+          phase Tests ctest --test-dir build-cleanup/app -R '^(import_assembly_odbpp_unavailable)$' --no-tests=error -j 1 --output-on-failure --output-junit "$EVIDENCE/junit.xml"
+      - name: Export coverage, assert execution and record total timing
+        if: always()
+        run: python3 .github/scripts/ci_gate_evidence.py finish ecad-odbpp-negative-gate build-cleanup/app
+      - name: Upload required execution evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ecad-odbpp-negative-gate-results-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            build-cleanup/app/junit*.xml
+            build-cleanup/app/coverage-names.txt
+            build-cleanup/app/required-names.txt
+            build-cleanup/app/metadata.json
+            build-cleanup/app/timings.txt
+            build-cleanup/app/cache.txt
+            build-cleanup/app/selection.json
+            build-cleanup/app/CMakeCache.txt
+            build-cleanup/app/Testing/Temporary/
 
   build-clang-werror:
     name: Build clang -Werror
@@ -839,7 +1688,19 @@ jobs:
 
   ci-ok:
     if: always()
-    needs: [lint, build-test, petsc-fvm-gate, build-clang-werror, mesh, desktop]
+    needs:
+    - lint
+    - build-test
+    - petsc-fvm-gate
+    - build-clang-werror
+    - mesh
+    - desktop
+    - occt-step-gate
+    - jobmgr-protobuf-gate
+    - vtk-cut-results-gate
+    - vvccx-ccx-gate
+    - realcase-synthetic-gate
+    - ecad-odbpp-negative-gate
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -852,38 +1713,111 @@ jobs:
           CLANG: ${{ needs.build-clang-werror.result }}
           MESH: ${{ needs.mesh.result }}
           DESKTOP: ${{ needs.desktop.result }}
+          GATE_0: ${{ needs.occt-step-gate.result }}
+          GATE_1: ${{ needs.jobmgr-protobuf-gate.result }}
+          GATE_2: ${{ needs.vtk-cut-results-gate.result }}
+          GATE_3: ${{ needs.vvccx-ccx-gate.result }}
+          GATE_4: ${{ needs.realcase-synthetic-gate.result }}
+          GATE_5: ${{ needs.ecad-odbpp-negative-gate.result }}
         run: |
           set -euo pipefail
           test "$LINT" = success
           { test "$CLANG" = success || test "$CLANG" = skipped; }
           { test "$MESH" = success || test "$MESH" = skipped; }
           { test "$DESKTOP" = success || test "$DESKTOP" = skipped; }
-          case "$BUILD,$PETSC" in
-            success,success) echo 'Default and PETSc gate succeeded; comparing same-run artifacts.' ;;
-            skipped,skipped) echo 'Default and PETSc gate both intentionally skipped.' ;;
-            *) echo "Invalid default/PETSc result pair: $BUILD,$PETSC" >&2; exit 1 ;;
+          case "$BUILD" in
+            success|skipped) ;;
+            *) echo "Invalid default result: $BUILD" >&2; exit 1 ;;
           esac
-
+          for result in "$PETSC" "$GATE_0" "$GATE_1" "$GATE_2" "$GATE_3" "$GATE_4" "$GATE_5"; do
+            if [ "$result" != "$BUILD" ]; then
+              echo "Mandatory gates must all succeed or all intentionally skip: default=$BUILD gate=$result" >&2
+              exit 1
+            fi
+          done
       - name: Checkout for JUnit comparison
-        if: needs.build-test.result == 'success' && needs.petsc-fvm-gate.result == 'success'
+        if: needs.build-test.result == 'success' && needs.petsc-fvm-gate.result == 'success' && needs.occt-step-gate.result
+          == 'success' && needs.jobmgr-protobuf-gate.result == 'success' && needs.vtk-cut-results-gate.result == 'success'
+          && needs.vvccx-ccx-gate.result == 'success' && needs.realcase-synthetic-gate.result == 'success' && needs.ecad-odbpp-negative-gate.result
+          == 'success'
         uses: actions/checkout@v4
-
       - name: Download default results from this run
-        if: needs.build-test.result == 'success' && needs.petsc-fvm-gate.result == 'success'
+        if: needs.build-test.result == 'success' && needs.petsc-fvm-gate.result == 'success' && needs.occt-step-gate.result
+          == 'success' && needs.jobmgr-protobuf-gate.result == 'success' && needs.vtk-cut-results-gate.result == 'success'
+          && needs.vvccx-ccx-gate.result == 'success' && needs.realcase-synthetic-gate.result == 'success' && needs.ecad-odbpp-negative-gate.result
+          == 'success'
         uses: actions/download-artifact@v4
         with:
-          name: tier-a-results-${{ github.run_id }}
+          name: tier-a-results-${{ github.run_id }}-${{ github.run_attempt }}
           path: ci-compare/default
-
       - name: Download PETSc results from this run
-        if: needs.build-test.result == 'success' && needs.petsc-fvm-gate.result == 'success'
+        if: needs.build-test.result == 'success' && needs.petsc-fvm-gate.result == 'success' && needs.occt-step-gate.result
+          == 'success' && needs.jobmgr-protobuf-gate.result == 'success' && needs.vtk-cut-results-gate.result == 'success'
+          && needs.vvccx-ccx-gate.result == 'success' && needs.realcase-synthetic-gate.result == 'success' && needs.ecad-odbpp-negative-gate.result
+          == 'success'
         uses: actions/download-artifact@v4
         with:
-          name: petsc-fvm-results-${{ github.run_id }}
+          name: petsc-fvm-results-${{ github.run_id }}-${{ github.run_attempt }}
           path: ci-compare/gate
-
+      - name: Download occt-step-gate results from this run
+        if: needs.build-test.result == 'success' && needs.petsc-fvm-gate.result == 'success' && needs.occt-step-gate.result
+          == 'success' && needs.jobmgr-protobuf-gate.result == 'success' && needs.vtk-cut-results-gate.result == 'success'
+          && needs.vvccx-ccx-gate.result == 'success' && needs.realcase-synthetic-gate.result == 'success' && needs.ecad-odbpp-negative-gate.result
+          == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: occt-step-gate-results-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ci-compare/occt-step-gate
+      - name: Download jobmgr-protobuf-gate results from this run
+        if: needs.build-test.result == 'success' && needs.petsc-fvm-gate.result == 'success' && needs.occt-step-gate.result
+          == 'success' && needs.jobmgr-protobuf-gate.result == 'success' && needs.vtk-cut-results-gate.result == 'success'
+          && needs.vvccx-ccx-gate.result == 'success' && needs.realcase-synthetic-gate.result == 'success' && needs.ecad-odbpp-negative-gate.result
+          == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: jobmgr-protobuf-gate-results-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ci-compare/jobmgr-protobuf-gate
+      - name: Download vtk-cut-results-gate results from this run
+        if: needs.build-test.result == 'success' && needs.petsc-fvm-gate.result == 'success' && needs.occt-step-gate.result
+          == 'success' && needs.jobmgr-protobuf-gate.result == 'success' && needs.vtk-cut-results-gate.result == 'success'
+          && needs.vvccx-ccx-gate.result == 'success' && needs.realcase-synthetic-gate.result == 'success' && needs.ecad-odbpp-negative-gate.result
+          == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: vtk-cut-results-gate-results-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ci-compare/vtk-cut-results-gate
+      - name: Download vvccx-ccx-gate results from this run
+        if: needs.build-test.result == 'success' && needs.petsc-fvm-gate.result == 'success' && needs.occt-step-gate.result
+          == 'success' && needs.jobmgr-protobuf-gate.result == 'success' && needs.vtk-cut-results-gate.result == 'success'
+          && needs.vvccx-ccx-gate.result == 'success' && needs.realcase-synthetic-gate.result == 'success' && needs.ecad-odbpp-negative-gate.result
+          == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: vvccx-ccx-gate-results-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ci-compare/vvccx-ccx-gate
+      - name: Download realcase-synthetic-gate results from this run
+        if: needs.build-test.result == 'success' && needs.petsc-fvm-gate.result == 'success' && needs.occt-step-gate.result
+          == 'success' && needs.jobmgr-protobuf-gate.result == 'success' && needs.vtk-cut-results-gate.result == 'success'
+          && needs.vvccx-ccx-gate.result == 'success' && needs.realcase-synthetic-gate.result == 'success' && needs.ecad-odbpp-negative-gate.result
+          == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: realcase-synthetic-gate-results-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ci-compare/realcase-synthetic-gate
+      - name: Download ecad-odbpp-negative-gate results from this run
+        if: needs.build-test.result == 'success' && needs.petsc-fvm-gate.result == 'success' && needs.occt-step-gate.result
+          == 'success' && needs.jobmgr-protobuf-gate.result == 'success' && needs.vtk-cut-results-gate.result == 'success'
+          && needs.vvccx-ccx-gate.result == 'success' && needs.realcase-synthetic-gate.result == 'success' && needs.ecad-odbpp-negative-gate.result
+          == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: ecad-odbpp-negative-gate-results-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ci-compare/ecad-odbpp-negative-gate
       - name: Compare authoritative JUnit and copies
-        if: needs.build-test.result == 'success' && needs.petsc-fvm-gate.result == 'success'
+        if: needs.build-test.result == 'success' && needs.petsc-fvm-gate.result == 'success' && needs.occt-step-gate.result
+          == 'success' && needs.jobmgr-protobuf-gate.result == 'success' && needs.vtk-cut-results-gate.result == 'success'
+          && needs.vvccx-ccx-gate.result == 'success' && needs.realcase-synthetic-gate.result == 'success' && needs.ecad-odbpp-negative-gate.result
+          == 'success'
         run: |
           set -euo pipefail
           # Artifact paths retain their layout relative to the upload's common
@@ -893,9 +1827,23 @@ jobs:
             --default-junit ci-compare/default --gate-junit ci-compare/gate \
             --coverage-names ci-compare/gate/app/coverage-names.txt \
             --skips-default ci-compare/default/skips-default.json \
+            --mode conditional-c --registry .github/scripts/ci_skip_jobs.json \
+            --required-job occt-step-gate ci-compare/occt-step-gate ci-compare/occt-step-gate/coverage-names.txt ci-compare/occt-step-gate/required-names.txt \
+            --required-job jobmgr-protobuf-gate ci-compare/jobmgr-protobuf-gate ci-compare/jobmgr-protobuf-gate/coverage-names.txt ci-compare/jobmgr-protobuf-gate/required-names.txt \
+            --required-job vtk-cut-results-gate ci-compare/vtk-cut-results-gate ci-compare/vtk-cut-results-gate/coverage-names.txt ci-compare/vtk-cut-results-gate/required-names.txt \
+            --required-job vvccx-ccx-gate ci-compare/vvccx-ccx-gate ci-compare/vvccx-ccx-gate/coverage-names.txt ci-compare/vvccx-ccx-gate/required-names.txt \
+            --required-job realcase-synthetic-gate ci-compare/realcase-synthetic-gate ci-compare/realcase-synthetic-gate/coverage-names.txt ci-compare/realcase-synthetic-gate/required-names.txt \
+            --required-job ecad-odbpp-negative-gate ci-compare/ecad-odbpp-negative-gate ci-compare/ecad-odbpp-negative-gate/coverage-names.txt ci-compare/ecad-odbpp-negative-gate/required-names.txt \
             --json-out ci-compare/compare-result.json \
             --summary-out "$GITHUB_STEP_SUMMARY" || status=$?
           if [ -f ci-compare/compare-result.json ]; then
             cat ci-compare/compare-result.json
           fi
           exit "$status"
+      - name: Upload comparison diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-compare-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ci-compare/
+          retention-days: 7

@@ -306,6 +306,77 @@ class CleanupCliAcceptance(unittest.TestCase):
                 (directory / "metadata.json").write_text(content)
                 self.both(2, "metadata")
 
+    def production_layout(self):
+        """Actual current assignments, independently of the historical categories."""
+        primary = GROUPS['petsc-fvm-gate'] | set(FVM)
+        self.write_names(self.gate / 'required-names.txt', primary)
+        write_xml(self.gate / 'junit-skip-cleanup.xml',
+                  [case(n) for n in sorted(primary - set(FVM))])
+        self.write_names(self.coverage, primary)
+        write_xml(self.default / 'junit.xml', [case('default_pass')])
+        (self.default / 'junit-rest.xml').unlink()
+        for job, required in GROUPS.items():
+            if job != 'petsc-fvm-gate':
+                self.add_job(job, required)
+        for folder in (self.default, self.gate, *(self.root / j for j in GROUPS
+                                                if j != 'petsc-fvm-gate')):
+            (folder / 'timings.txt').write_text('Total wall: seconds=1.0\n')
+            (folder / 'cache.txt').write_text('cache-hit=false\n')
+        self.write_names(self.default / 'required-names.txt', set())
+        self.export(self.default)
+        self.extra.extend(('--registry', str(SCRIPT.with_name('ci_skip_jobs.json'))))
+
+    def test_production_registry_requires_exact_jobs_and_assigned_names(self):
+        self.production_layout()
+        self.both(0)
+        # Consistently tampering required/R copies cannot remove an assignment.
+        job = 'jobmgr-protobuf-gate'
+        name = 'jobmgr_cli_errors'
+        folder = self.root / job
+        self.write_names(folder / 'required-names.txt', GROUPS[job] - {name})
+        write_xml(folder / 'junit.xml', [case(n) for n in sorted(GROUPS[job] - {name})])
+        self.export(folder)
+        self.both(2, name)
+
+    def test_malformed_registry_has_structured_input_diagnostics(self):
+        self.production_layout()
+        path = self.root / 'bad-registry.json'
+        self.extra[-1] = str(path)
+        for value in ([], {}, {'tests': None}, {'tests': [{}]},
+                      {'tests': [{'name': 'x', 'job': 'gate', 'wired': 'yes'}]}):
+            with self.subTest(registry=value):
+                path.write_text(json.dumps(value))
+                self.both(2, 'registry')
+
+    def test_production_registry_rejects_omitted_job(self):
+        self.production_layout()
+        del self.extra[:5]
+        self.both(2, 'Registry expected jobs')
+
+    def test_production_evidence_files_and_default_R_copy_are_checked(self):
+        self.production_layout()
+        for name in ('timings.txt', 'cache.txt', 'required-names.txt'):
+            with self.subTest(name=name):
+                path = self.default / name
+                original = path.read_bytes()
+                path.unlink()
+                self.both(2, name)
+                path.write_bytes(original)
+        self.write_names(self.default / 'coverage-names.txt', set())
+        self.both(1, 'build-test coverage-names')
+
+    def test_default_suite_failure_outside_testcase_is_fatal(self):
+        self.complete_default_coverage()
+        xml = (self.default / 'junit.xml').read_text()
+        (self.default / 'junit.xml').write_text(xml.replace(
+            '</testsuite>', '<error message="suite failed"/></testsuite>'))
+        self.both(1, 'default')
+
+    def test_empty_XML_file_is_not_hidden_by_another_valid_file(self):
+        self.complete_default_coverage()
+        (self.gate / 'junit-empty.xml').write_text('<testsuite/>')
+        self.both(2, 'junit-empty.xml')
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -76,12 +76,27 @@ class CleanupWorkflowAcceptance(unittest.TestCase):
                             for near in (name.upper(), "prefix_" + name, name + "_extra", name + "0"):
                                 self.assertIsNone(re.search(pattern, near), near)
                 if job == "petsc-fvm-gate":
-                    self.assertEqual(len(selections), 2, "Keep seven plus a separate 24-case selection")
-                    self.assertCountEqual(selections, [set(FVM), CATEGORY_1 - set(FVM)])
-                    self.assertEqual(len(set().union(*selections)), 31)
+                    self.assertEqual(len(selections), 2, "Keep seven plus a separate 20-case selection after OCCT reassignment")
+                    self.assertCountEqual(selections, [set(FVM), GROUPS[job] - set(FVM)])
+                    self.assertEqual(len(set().union(*selections)), 27)
                     self.assertIn("junit-skip-cleanup.xml", "\n".join(steps))
                 else:
                     self.assertEqual(set().union(*selections), expected)
+
+    def test_evidence_upload_paths_are_literal_and_trimmed(self):
+        for job in MANDATORY:
+            for step in self.job(job)['steps']:
+                if step.get('uses', '').startswith('actions/upload-artifact@'):
+                    for path in step['with']['path'].splitlines():
+                        self.assertEqual(path, path.strip(), f'{job}: {path!r}')
+
+    def test_numerical_jobs_supply_independent_pieceunion_reference(self):
+        for job in ('petsc-fvm-gate', 'occt-step-gate', 'realcase-synthetic-gate'):
+            command = self.commands(job)
+            self.assertIn('git archive "$COMPARISON_BASE"', command)
+            self.assertIn('--target chipcae-solve --parallel 2', command)
+            self.assertIn('-DCHIPCAE_REGION_UNION_MAIN_EXECUTABLE=', command)
+            self.assertIn('-DCHIPCAE_REGION_UNION_COMPARISON_BASE=', command)
 
     def run_guard(self, results):
         guards = [step for step in self.jobs["ci-ok"]["steps"] if "run" in step

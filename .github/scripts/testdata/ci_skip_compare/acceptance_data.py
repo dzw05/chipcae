@@ -76,9 +76,14 @@ DEFERRED = frozenset((
     "material_T24", "unit_assembly_placeholder", "integration_step_parts_e2e_placeholder",
 ))
 
+OCCT_REASSIGNED = frozenset((
+    "import_assembly_accept", "import_assembly_accept_default",
+    "import_assembly_exit6", "import_assembly_split_report",
+))
+
 GROUPS = {
-    "petsc-fvm-gate": CATEGORY_1,
-    "occt-step-gate": frozenset((
+    "petsc-fvm-gate": CATEGORY_1 - OCCT_REASSIGNED,
+    "occt-step-gate": OCCT_REASSIGNED | frozenset((
         "e2e_cylinder_volume", "e2e_step_box_parts", "e2e_step_ring_chamfer_lid",
         "e2e_step_tier_c_parts", "fixture_recording", "reportfields_step_box_a1",
     )),
