@@ -636,7 +636,7 @@ if(TARGET chipcae_solve_inputs AND _solve_backend)
     set_tests_properties(solve_fvm_layout_determinism PROPERTIES
         TIMEOUT 600 LABELS "solve;fvm;numerical")
     foreach(_elastic_check IN ITEMS diagnostics-jacobi diagnostics-gamg failure inner
-            pc_type ksp_type ksp_pc_side ksp_norm_type numerical)
+            pc_type ksp_type ksp_pc_side ksp_norm_type numerical option-state)
         add_test(NAME solve_fvm_elastic_ksp_${_elastic_check} COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/test_fvm_layout_determinism.py
             $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE} --check ${_elastic_check})

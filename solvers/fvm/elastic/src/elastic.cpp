@@ -1122,6 +1122,21 @@ using KspHandle = Handle<KSP, KSPDestroy>;
 using PcHandle = Handle<PC, PCDestroy>;
 using NullHandle = Handle<MatNullSpace, MatNullSpaceDestroy>;
 using ScatterHandle = Handle<VecScatter, VecScatterDestroy>;
+struct ScopedDefaultOption {
+    const char* name;
+    PetscBool present = PETSC_FALSE;
+    ScopedDefaultOption(const char* option, const char* value) : name(option) {
+        petsc(PetscOptionsHasName(nullptr, nullptr, name, &present));
+        if (!present)
+            petsc(PetscOptionsSetValue(nullptr, name, value));
+    }
+    ScopedDefaultOption(const ScopedDefaultOption&) = delete;
+    ScopedDefaultOption& operator=(const ScopedDefaultOption&) = delete;
+    ~ScopedDefaultOption() {
+        if (!present)
+            PetscOptionsClearValue(nullptr, name);
+    }
+};
 void validate_elastic_options() {
     char* all = nullptr;
     petsc(PetscOptionsGetAll(nullptr, &all));
@@ -1860,13 +1875,10 @@ solve_elastic(const ElasticMesh& m, const ElasticProblem& p, MPI_Comm comm) {
         // PETSc 3.26 dvec2.c selects GEMV by equal array-address strides, changing
         // summation order with heap layout. Grouping our rigid modes alone did
         // not stabilize GAMG. Disable these GEMV paths as a conditional fallback
-        // for deterministic reductions; preserve explicit user options.
-        for (const auto* option : {"-vec_mdot_use_gemv", "-vec_maxpy_use_gemv"}) {
-            PetscBool present = PETSC_FALSE;
-            petsc(PetscOptionsHasName(nullptr, nullptr, option, &present));
-            if (!present)
-                petsc(PetscOptionsSetValue(nullptr, option, "0"));
-        }
+        // for deterministic reductions during this solve. Restore absent options
+        // on every exit so later solves keep their defaults; leave user values intact.
+        const ScopedDefaultOption mdot("-vec_mdot_use_gemv", "0");
+        const ScopedDefaultOption maxpy("-vec_maxpy_use_gemv", "0");
         detail::ElasticGeometry measured;
         const auto bc = detail::validate(m, p, comm, &measured);
         const auto g = detail::reconstruction(m, p, bc);

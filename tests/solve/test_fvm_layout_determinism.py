@@ -1,7 +1,7 @@
 """Catch heap-layout-dependent elastic projections and ignored PETSc diagnostics.
 
-All inputs are synthetic. No fixture runner is invoked and no GEMV options are set.
-The optional checks exercise the same solve through the public CLI.
+All inputs are synthetic. The layout sweep invokes no fixture runner or GEMV options.
+The optional checks exercise diagnostics and option isolation through the public CLI.
 """
 
 import argparse
@@ -253,13 +253,58 @@ def reject_numerical_options(root, data, executable, env):
         no_published_step(out)
 
 
+def option_state(root, data, executable, env):
+    # PetscFinalize prints this table after solve_elastic has returned. Leaving
+    # fallback defaults in it would change subsequent solves in the same process.
+    mdot, maxpy = '-vec_mdot_use_gemv', '-vec_maxpy_use_gemv'
+    for name, explicit, outcome in [
+            ('defaults', {}, 'pass'),
+            ('explicit-mdot', {mdot: 'true'}, 'pass'),
+            ('explicit-maxpy', {maxpy: 'false'}, 'pass'),
+            ('explicit-flags', {mdot: '', maxpy: ''}, 'pass'),
+            ('nonconvergence', {}, 'red'),
+            ('explicit-nonconvergence', {mdot: '0', maxpy: '1'}, 'red'),
+            ('rejected-options', {}, 'rejected')]:
+        case = copy.deepcopy(data)
+        options = '-options_view -options_left false'
+        options += ''.join(f' {key} {value}' for key, value in explicit.items())
+        if outcome == 'red':
+            case['case']['physics'] = [dict(id='mech', solver='fvm.solid')]
+            case['case']['loads'] = [dict(type='uniform_temperature', T_ref=300, T_target=350)]
+            case['case']['solver']['linear']['max_iter'] = 1
+        elif outcome == 'rejected':
+            options += ' -fvm_elastic_pc_type jacobi'
+        out, process = run(root, name, case, executable, env, options)
+        if outcome == 'pass':
+            require_success(process)
+            signatures(out)
+        else:
+            assert process.returncode != 0, f'{name} unexpectedly succeeded'
+            reason = ('Krylov residual=' if outcome == 'red' else
+                      'FVM elastic options cannot change outer PC, KSP, side or norm')
+            assert reason in process.stderr, process.stderr
+            no_published_step(out)
+        text = process.stdout + '\n' + process.stderr
+        tables = re.findall(r'#PETSc Option Table entries:\n(.*?)'
+                            r'#End of PETSc Option Table entries', text, re.DOTALL)
+        assert tables, f'missing final PETSc options table on {name}:\n{text}'
+        actual = {}
+        for line in tables[-1].splitlines():
+            entry = line.split(' #', 1)[0].split(maxsplit=1)
+            if entry and entry[0] in (mdot, maxpy):
+                actual[entry[0]] = entry[1] if len(entry) == 2 else ''
+        assert actual == explicit, (
+            f'elastic solve changed global GEMV options on {name}: '
+            f'expected {explicit}, got {actual}')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('exe')
     parser.add_argument('mpiexec')
     parser.add_argument('--check', default='layout', choices=[
         'layout', 'diagnostics-jacobi', 'diagnostics-gamg', 'failure', 'inner',
-        'pc_type', 'ksp_type', 'ksp_pc_side', 'ksp_norm_type', 'numerical'])
+        'pc_type', 'ksp_type', 'ksp_pc_side', 'ksp_norm_type', 'numerical', 'option-state'])
     args = parser.parse_args()
     env = child_environment()
     with tempfile.TemporaryDirectory(prefix='fvm-layout-') as temporary:
@@ -275,6 +320,8 @@ def main():
             inner_override(root, data, args.exe, env)
         elif args.check == 'numerical':
             reject_numerical_options(root, data, args.exe, env)
+        elif args.check == 'option-state':
+            option_state(root, data, args.exe, env)
         else:
             reject(root, data, args.exe, env, args.check)
 
