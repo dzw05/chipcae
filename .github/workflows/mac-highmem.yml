@@ -144,7 +144,7 @@ jobs:
           set -euo pipefail
           start=$(date +%s)
           status=0
-          cmake --build build --parallel 6 || status=$?
+          cmake --build build --parallel 6 -- -k 0 || status=$?
           echo "build seconds: $(( $(date +%s) - start )); exit status: $status"
           exit "$status"
 
