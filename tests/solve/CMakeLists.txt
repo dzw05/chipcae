@@ -297,9 +297,9 @@ if(TARGET chipcae_solve_inputs)
         endforeach()
     endif()
 
-    # The remaining eight B cases stay disabled until parts-disabled-restore stage 2,
-    # after solve-region-piece-union-finish merges case_loader void-layer polygon support.
-    # Stage 2 also requires a frozen exit code and diagnostic for solve_ring_rotated_c.
+    # Void-layer polygon support from solve-region-piece-union-finish is integrated.
+    # The remaining eight B cases await parts-disabled-restore stage 2 and a frozen
+    # exit code and diagnostic for solve_ring_rotated_c.
     foreach(_parts_case IN ITEMS pending_missing pending_missing_reverse)
         _parts_test(${_parts_case})
         set_tests_properties(solve_parts_${_parts_case} PROPERTIES
