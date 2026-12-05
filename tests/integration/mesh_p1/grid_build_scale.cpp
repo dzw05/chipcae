@@ -28,6 +28,7 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <locale>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -217,6 +218,16 @@ T number(std::string_view input) {
     const auto parsed = std::from_chars(input.data(), input.data() + input.size(), value);
     require(parsed.ec == std::errc{} && parsed.ptr == input.data() + input.size() && !input.empty(),
             "invalid result number: " + std::string(input));
+    return value;
+}
+
+template <>
+double number<double>(std::string_view input) {
+    std::istringstream stream{std::string(input)};
+    stream.imbue(std::locale::classic());
+    double value{};
+    stream >> std::noskipws >> value;
+    require(stream && stream.eof(), "invalid result number: " + std::string(input));
     return value;
 }
 
