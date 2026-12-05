@@ -1859,9 +1859,8 @@ solve_elastic(const ElasticMesh& m, const ElasticProblem& p, MPI_Comm comm) {
     try {
         // PETSc 3.26 dvec2.c selects GEMV by equal array-address strides, changing
         // summation order with heap layout. Grouping our rigid modes alone did
-        // not stabilize GAMG. Use the conditional fallback from
-        // /workspace/briefs/solve-fvm-elastic-ksp-hygiene.md and the investigation
-        // /workspace/handoff/drafts/fvm-iter-rootcause.md; preserve explicit options.
+        // not stabilize GAMG. Disable these GEMV paths as a conditional fallback
+        // for deterministic reductions; preserve explicit user options.
         for (const auto* option : {"-vec_mdot_use_gemv", "-vec_maxpy_use_gemv"}) {
             PetscBool present = PETSC_FALSE;
             petsc(PetscOptionsHasName(nullptr, nullptr, option, &present));

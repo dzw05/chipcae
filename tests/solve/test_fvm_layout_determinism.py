@@ -216,16 +216,15 @@ def reject(root, data, executable, env, option):
 def inner_override(root, data, executable, env):
     data['case']['solver']['linear']['preconditioner'] = 'gamg'
     # A bogus inner type must be diagnosed: a successful solve means the prefix
-    # was ignored. Then exercise the permitted GAMG -> hypre override to catch
+    # was ignored. Then exercise the permitted GAMG -> bjacobi override to catch
     # dispatch that still calls PCMGGetCoarseSolve on the effective non-MG base.
-    # Jacobi with FGMRES exhausts this case's existing 500-iteration budget;
-    # hypre exercises the same dispatch without changing that budget or rtol.
+    # Block Jacobi is built into PETSc and needs no optional HYPRE package.
     _, invalid = run(root, 'invalid-inner', data, executable, env,
                      '-fvm_elastic_inner_pc_type chipcae_nonexistent_pc')
     text = invalid.stdout + '\n' + invalid.stderr
     assert invalid.returncode != 0 and 'chipcae_nonexistent_pc' in text, text
-    out, process = run(root, 'inner-hypre', data, executable, env,
-                       '-info -fvm_elastic_inner_pc_type hypre')
+    out, process = run(root, 'inner-bjacobi', data, executable, env,
+                       '-info -fvm_elastic_inner_pc_type bjacobi')
     require_success(process)
     signatures(out)
     exit_record(process, 'pass', 'gamg')
