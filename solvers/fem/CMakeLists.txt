@@ -3,6 +3,23 @@ add_library(chipcae_fem
 )
 add_library(chipcae::fem ALIAS chipcae_fem)
 
+# Module-private k=2 assembly is independent of a particular linear solver.
+target_sources(chipcae_fem PRIVATE src/vem_prism_k2.cpp src/vem_k2_wire.cpp src/vem_k2_solve.cpp)
+target_include_directories(chipcae_fem PRIVATE ${PROJECT_SOURCE_DIR}/schema/include)
+
+if(CHIPCAE_BUILD_TESTS)
+    add_executable(chipcae_test_vem_k2 tests/vem_k2.cpp)
+    target_include_directories(chipcae_test_vem_k2 PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/schema/include)
+    target_link_libraries(chipcae_test_vem_k2 PRIVATE chipcae::fem)
+    chipcae_set_warnings(chipcae_test_vem_k2)
+    foreach(_mode patch trace traction hole_rate hole_solve kirsch solve errors)
+        add_test(NAME solve_vem_k2_${_mode} COMMAND chipcae_test_vem_k2 ${_mode})
+        set_tests_properties(solve_vem_k2_${_mode} PROPERTIES
+            TIMEOUT 120 LABELS "vem;k2;numerical;tierA")
+    endforeach()
+endif()
+
 target_include_directories(chipcae_fem
     PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -12,21 +29,52 @@ target_link_libraries(chipcae_fem PUBLIC chipcae::core chipcae::mesh)
 chipcae_set_warnings(chipcae_fem)
 
 if(CHIPCAE_ENABLE_MFEM)
-    target_sources(chipcae_fem PRIVATE src/cut_fem_assembly.cpp src/ghost_penalty.cpp)
+    target_sources(chipcae_fem PRIVATE src/cut_fem_assembly.cpp src/ghost_penalty.cpp
+        src/vem_prism.cpp)
     target_link_libraries(chipcae_fem PUBLIC mfem chipcae_mesh_cut)
     target_compile_definitions(chipcae_fem PUBLIC CHIPCAE_ENABLE_MFEM=1)
+
+    if(CHIPCAE_BUILD_TESTS)
+        add_executable(chipcae_test_vem_prism tests/vem_prism.cpp)
+        target_include_directories(chipcae_test_vem_prism PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+        target_link_libraries(chipcae_test_vem_prism PRIVATE chipcae::fem)
+        chipcae_set_warnings(chipcae_test_vem_prism)
+        foreach(_vem_case patch rigid spd thermal ordering trace invalid)
+            add_test(NAME solve_vem_prism_${_vem_case}
+                COMMAND chipcae_test_vem_prism ${_vem_case})
+            set_tests_properties(solve_vem_prism_${_vem_case} PROPERTIES
+                TIMEOUT 120 LABELS "solve;vem;numerical" ENVIRONMENT "OPENBLAS_NUM_THREADS=1")
+        endforeach()
+    endif()
 endif()
 
 if(CHIPCAE_ENABLE_MFEM AND MFEM_USE_PETSC)
-    target_sources(chipcae_fem PRIVATE src/column_gmg.cpp)
+    target_sources(chipcae_fem PRIVATE src/column_gmg.cpp src/vem_prism_hybrid.cpp src/product_thermoelastic.cpp)
+    target_link_libraries(chipcae_fem PUBLIC chipcae::fvm)
     target_compile_definitions(chipcae_fem PUBLIC CHIPCAE_FEM_COLUMN_GMG=1)
     target_sources(chipcae_fem PRIVATE src/batched_dense_lu.cpp)
+    target_sources(chipcae_fem PRIVATE src/colgmg_highar.cpp)
     find_package(OpenMP COMPONENTS CXX)
     if(OpenMP_CXX_FOUND)
         target_link_libraries(chipcae_fem PRIVATE OpenMP::OpenMP_CXX)
     endif()
 
     if(CHIPCAE_BUILD_TESTS)
+        add_executable(chipcae_test_colgmg_highar tests/colgmg_highar.cpp)
+        target_include_directories(chipcae_test_colgmg_highar PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+        target_link_libraries(chipcae_test_colgmg_highar PRIVATE chipcae::fem mfem MPI::MPI_CXX)
+        chipcae_set_warnings(chipcae_test_colgmg_highar)
+        add_test(NAME solve_colgmg_highar_maps COMMAND chipcae_test_colgmg_highar maps)
+        add_test(NAME solve_colgmg_highar_rbm COMMAND chipcae_test_colgmg_highar rbm)
+        add_test(NAME solve_colgmg_highar_rap_spd COMMAND chipcae_test_colgmg_highar rap-spd)
+        add_test(NAME solve_colgmg_highar_analytic COMMAND chipcae_test_colgmg_highar analytic)
+        add_test(NAME solve_colgmg_highar_ar_scan
+            COMMAND chipcae_test_colgmg_highar ar-scan --out ${CMAKE_CURRENT_BINARY_DIR}/colgmg-highar-ar-scan)
+        set_tests_properties(
+            solve_colgmg_highar_maps solve_colgmg_highar_rbm solve_colgmg_highar_rap_spd
+            solve_colgmg_highar_analytic solve_colgmg_highar_ar_scan PROPERTIES
+            TIMEOUT 900 LABELS "numerical" ENVIRONMENT "OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1")
+
         add_executable(chipcae_test_gmg_batched_lu tests/batched_dense_lu.cpp)
         target_include_directories(chipcae_test_gmg_batched_lu PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
         target_link_libraries(chipcae_test_gmg_batched_lu PRIVATE chipcae::fem)
@@ -38,5 +86,53 @@ if(CHIPCAE_ENABLE_MFEM AND MFEM_USE_PETSC)
         add_test(NAME solve_gmg_batched_lu COMMAND chipcae_test_gmg_batched_lu)
         set_tests_properties(solve_gmg_batched_lu PROPERTIES
             TIMEOUT 120 LABELS "gmg;numerical" ENVIRONMENT "OPENBLAS_NUM_THREADS=1")
+
+        # Only these cases call the PETSc hybrid solver path.
+        target_compile_definitions(chipcae_test_vem_prism PRIVATE CHIPCAE_TEST_VEM_PETSC=1)
+        foreach(_vem_case hex27_patch pcg_amg traction)
+            add_test(NAME solve_vem_prism_${_vem_case}
+                COMMAND chipcae_test_vem_prism ${_vem_case})
+            set_tests_properties(solve_vem_prism_${_vem_case} PROPERTIES
+                TIMEOUT 120 LABELS "solve;vem;numerical" ENVIRONMENT "OPENBLAS_NUM_THREADS=1")
+        endforeach()
     endif()
+endif()
+
+# Standalone adaptive estimators and private background/recut adapter.
+add_subdirectory(../adapt ${CMAKE_CURRENT_BINARY_DIR}/adapt)
+
+if(CHIPCAE_ENABLE_MFEM AND MFEM_USE_PETSC AND CHIPCAE_BUILD_TESTS)
+    add_executable(chipcae_test_product_thermoelastic ${PROJECT_SOURCE_DIR}/tests/solve/product/test_thermoelastic.cpp)
+    target_include_directories(chipcae_test_product_thermoelastic PRIVATE ${PROJECT_SOURCE_DIR}/solvers/fvm/tests ${PROJECT_SOURCE_DIR}/solvers/fvm/src)
+    target_link_libraries(chipcae_test_product_thermoelastic PRIVATE chipcae::fem chipcae::fvm chipcae::adapt)
+    chipcae_set_warnings(chipcae_test_product_thermoelastic)
+    add_test(NAME solve_product_thermoelastic COMMAND chipcae_test_product_thermoelastic)
+    set_tests_properties(solve_product_thermoelastic PROPERTIES TIMEOUT 120 LABELS "solve;numerical;tierA;module;owner:M3" ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1")
+endif()
+
+if(CHIPCAE_ENABLE_MFEM AND MFEM_USE_PETSC AND CHIPCAE_BUILD_TESTS)
+    add_executable(chipcae_test_product_closed_loop ${PROJECT_SOURCE_DIR}/tests/solve/product/test_closed_loop.cpp)
+    target_include_directories(chipcae_test_product_closed_loop PRIVATE ${PROJECT_SOURCE_DIR}/solvers/fvm/tests ${PROJECT_SOURCE_DIR}/solvers/fvm/src)
+    target_link_libraries(chipcae_test_product_closed_loop PRIVATE chipcae::fem chipcae::fvm chipcae::adapt)
+    chipcae_set_warnings(chipcae_test_product_closed_loop)
+    add_test(NAME solve_product_closed_loop COMMAND chipcae_test_product_closed_loop)
+    set_tests_properties(solve_product_closed_loop PROPERTIES TIMEOUT 180 LABELS "solve;numerical;tierA;module;owner:M3" ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1")
+    add_executable(chipcae_test_product_adapt_mms ${PROJECT_SOURCE_DIR}/tests/solve/product/test_adapt_mms.cpp)
+    target_include_directories(chipcae_test_product_adapt_mms PRIVATE ${PROJECT_SOURCE_DIR}/solvers/fvm/tests ${PROJECT_SOURCE_DIR}/solvers/fvm/src)
+    target_link_libraries(chipcae_test_product_adapt_mms PRIVATE chipcae::fem chipcae::fvm chipcae::adapt)
+    chipcae_set_warnings(chipcae_test_product_adapt_mms)
+    add_test(NAME solve_product_adapt_mms COMMAND chipcae_test_product_adapt_mms)
+    set_tests_properties(solve_product_adapt_mms PROPERTIES TIMEOUT 600 LABELS "solve;numerical;adapt;module;owner:M3" ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1")
+    add_executable(chipcae_test_product_adapt_mech3d ${PROJECT_SOURCE_DIR}/tests/solve/product/test_adapt_mech3d.cpp)
+    target_include_directories(chipcae_test_product_adapt_mech3d PRIVATE ${PROJECT_SOURCE_DIR}/solvers/fvm/tests ${PROJECT_SOURCE_DIR}/solvers/fvm/src ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_link_libraries(chipcae_test_product_adapt_mech3d PRIVATE chipcae::fem chipcae::fvm chipcae::adapt)
+    chipcae_set_warnings(chipcae_test_product_adapt_mech3d)
+    add_test(NAME solve_product_adapt_mech3d COMMAND chipcae_test_product_adapt_mech3d)
+    set_tests_properties(solve_product_adapt_mech3d PROPERTIES TIMEOUT 600 LABELS "solve;numerical;adapt;module;owner:M3" ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1")
+    add_executable(chipcae_test_product_adapt_thermal3d ${PROJECT_SOURCE_DIR}/tests/solve/product/test_adapt_thermal3d.cpp)
+    target_include_directories(chipcae_test_product_adapt_thermal3d PRIVATE ${PROJECT_SOURCE_DIR}/solvers/fvm/tests ${PROJECT_SOURCE_DIR}/solvers/fvm/src)
+    target_link_libraries(chipcae_test_product_adapt_thermal3d PRIVATE chipcae::fem chipcae::fvm chipcae::adapt)
+    chipcae_set_warnings(chipcae_test_product_adapt_thermal3d)
+    add_test(NAME solve_product_adapt_thermal3d COMMAND chipcae_test_product_adapt_thermal3d)
+    set_tests_properties(solve_product_adapt_thermal3d PROPERTIES TIMEOUT 600 LABELS "solve;numerical;tierA;adapt;module;owner:M3" ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1")
 endif()

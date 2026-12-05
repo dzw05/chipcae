@@ -1421,6 +1421,12 @@ elif name == 'fake-solve':
         stream.write(json.dumps({'case': case, 'profile': profile, 'out': str(arg('--out'))}) + '\n')
     if mode.startswith('rc'):
         sys.exit(int(mode[2:]))
+    if mode == 'leftover_i6_rc14':
+        out = arg('--out')
+        out.mkdir(parents=True, exist_ok=True)
+        (out / 'manifest.json').write_bytes(b'{"steps":[{"file":"step.vtkhdf"}]}')
+        (out / 'step.vtkhdf').write_bytes(b'12345678')
+        sys.exit(14)
     if mode == 'timeout':
         time.sleep(30)
     if mode == 'signal':
@@ -1786,6 +1792,54 @@ raise SystemExit(driver.main(sys.argv[2:]))
         self.assertGreaterEqual(solve["wall_s"], 0)
         self.assertIs(type(solve["peak_rss_kib"]), int)
         self.persisted(record)
+
+    @stage_runtime()
+    def test_failed_solve_with_leftover_i6_keeps_bytes_out_null(self):
+        # Specification: residual total is 42 bytes; it must not populate bytes_out.
+        # Timeout, signal termination and assembly exit 13 share _solve_run's
+        # failure early return with this nonzero solve exit.
+        os.environ["REALCASE_TEST_MODE"] = "leftover_i6_rc14"
+        with patch.object(driver, "_i6_bytes", wraps=driver._i6_bytes) as i6_bytes:
+            record = self.invoke(repeat=1)
+        self.assertEqual(record["exit_code"], 1)
+        solves = [(index, entry) for index, entry in enumerate(record["commands"])
+                  if entry["stage"] == "solve_np1_r1"]
+        self.assertEqual(len(solves), 1)
+        index, solve = solves[0]
+        self.assertEqual(solve["exit_code"], 14)
+        output = Path(solve["argv"][solve["argv"].index("--out") + 1])
+        calls = self.calls("solve")
+        self.assertEqual(len(calls), 1)
+        args = calls[0]["args"]
+        self.assertEqual(Path(args[args.index("--out") + 1]), output)
+        manifest, step = output / "manifest.json", output / "step.vtkhdf"
+        self.assertTrue(manifest.is_file())
+        self.assertTrue(step.is_file())
+        self.assertEqual(manifest.read_bytes(), b'{"steps":[{"file":"step.vtkhdf"}]}')
+        self.assertEqual(step.read_bytes(), b'12345678')
+        self.assertEqual(manifest.stat().st_size, 34)
+        self.assertEqual(step.stat().st_size, 8)
+        self.assertEqual(read_json(manifest), {"steps": [{"file": "step.vtkhdf"}]})
+        self.assertIn("bytes_out", solve)
+        self.assertIsNone(solve["bytes_out"])
+        self.assertNotEqual(solve["bytes_out"], 42)
+        self.assertIn(f"commands[{index}].bytes_out", record["missing"])
+        i6_bytes.assert_not_called()
+        self.assertFalse(any(entry["stage"] == "readback_np1_r1" for entry in record["commands"]))
+
+        folder = self.persisted(record)
+        persisted = read_json(folder / "run_record.json")
+        persisted_solves = [(i, entry) for i, entry in enumerate(persisted["commands"])
+                            if entry["stage"] == "solve_np1_r1"]
+        self.assertEqual(len(persisted_solves), 1)
+        persisted_index, persisted_solve = persisted_solves[0]
+        self.assertEqual(persisted_index, index)
+        self.assertEqual(persisted_solve["exit_code"], 14)
+        self.assertIn("bytes_out", persisted_solve)
+        self.assertIsNone(persisted_solve["bytes_out"])
+        self.assertNotEqual(persisted_solve["bytes_out"], 42)
+        self.assertFalse(any(entry["stage"] == "readback_np1_r1" for entry in persisted["commands"]))
+        self.assertIn(f"commands[{persisted_index}].bytes_out", persisted["missing"])
 
     @hdf5_fixture
     def test_success_bytes_pair_primary_repeat_parallel_and_auxiliary_outputs_without_modifying_i6(self):

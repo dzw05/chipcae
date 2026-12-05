@@ -17,6 +17,9 @@ struct GridOptions {
     Local levels = 0; // 0 selects automatically; otherwise L = levels - 1.
     // Deprecated compatibility field; par's compile-time choice controls partitioning.
     bool use_metis = false;
+    // Automatic coarse equation cap (select_levels' n_cap); ignored when levels != 0.
+    std::size_t coarse_eq_cap = 50000;
+    Local kz_min = 1; // Per-layer z cell floor (check only, never raises n_elem_min).
 };
 namespace detail {
 Expected<Real> column_partition_imbalance(const std::vector<std::vector<Local>>& column_ranks,
@@ -26,4 +29,5 @@ Expected<Real> column_partition_imbalance(const std::vector<std::vector<Local>>&
 Expected<std::vector<LevelCandidate>> hierarchy_candidates(const StackModel&, const GridOptions&);
 Expected<HexMeshArrays> build_tensor_grid(const StackModel&, const GridOptions&);
 Expected<HexMeshArrays> build_tensor_grid(const StackModel&, const GridOptions&, const Polyset&);
+Expected<std::vector<Local>> layer_divisions(const StackModel&, const HexMeshArrays&);
 } // namespace chipcae::mesh
