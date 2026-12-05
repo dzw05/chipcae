@@ -135,7 +135,7 @@ class WorkflowAcceptance(unittest.TestCase):
         build = next(step["run"] for step in steps
                      if "git archive" in step.get("run", ""))
         patches = re.findall(r"python3 - <<'PY'\n(.*?)\nPY", build, re.DOTALL)
-        self.assertEqual(len(patches), 1, "Main reference needs the ruled warning fix")
+        self.assertEqual(len(patches), 2, "Main reference needs both ruled build fixes")
         prefix = "// independent main reference\n    out.assembly_seconds = elapsed;\n"
         suffix = "}\n// retain all other main code\n"
         cases = (
@@ -160,6 +160,47 @@ class WorkflowAcceptance(unittest.TestCase):
                     expected = (prefix + "    " + expected_statement + "\n" + suffix
                                 if expected_statement is not None else original)
                     self.assertEqual(source.read_text(), expected)
+
+    def test_main_reference_applies_only_ruled_lapack_dependency(self):
+        steps = self.jobs["petsc-fvm-gate"]["steps"]
+        build = next(step["run"] for step in steps
+                     if "git archive" in step.get("run", ""))
+        patches = re.findall(r"python3 - <<'PY'\n(.*?)\nPY", build, re.DOTALL)
+        self.assertEqual(len(patches), 2, "Main reference needs the ruled LAPACK dependency")
+        anchor = "    target_sources(chipcae_fem PRIVATE src/colgmg_highar.cpp)\n"
+        linked = (anchor + "    find_package(LAPACK REQUIRED)\n"
+                  "    target_link_libraries(chipcae_fem PRIVATE LAPACK::LAPACK)\n")
+        prefix = "if(CHIPCAE_ENABLE_MFEM AND MFEM_USE_PETSC)\n"
+        suffix = "    find_package(OpenMP COMPONENTS CXX)\nendif()\n"
+        cases = (
+            (anchor, linked),
+            (linked, linked),
+            ("", None),
+            (anchor + anchor, None),
+        )
+        for original_block, expected_block in cases:
+            with self.subTest(original_block=original_block):
+                with tempfile.TemporaryDirectory(prefix="ci-reference-lapack-") as directory:
+                    source = Path(directory) / (
+                        "build-pr-petsc/reference-source/solvers/fem/CMakeLists.txt")
+                    source.parent.mkdir(parents=True)
+                    original = prefix + original_block + suffix
+                    source.write_text(original)
+                    policy = Path(directory) / (
+                        "build-pr-petsc/reference-source/cmake/dependencies.allowlist")
+                    policy.parent.mkdir(parents=True)
+                    allowed = "PETSc\nMFEM\n"
+                    policy.write_text(allowed)
+                    proc = subprocess.run(
+                        ["python3", "-c", patches[1]], cwd=directory,
+                        capture_output=True, text=True, timeout=10,
+                    )
+                    self.assertEqual(proc.returncode == 0, expected_block is not None, proc.stderr)
+                    expected = (prefix + expected_block + suffix
+                                if expected_block is not None else original)
+                    self.assertEqual(source.read_text(), expected)
+                    self.assertEqual(policy.read_text(),
+                                     allowed + "LAPACK\n" if expected_block is not None else allowed)
 
     def test_gate_has_identical_trigger_policy_and_hosted_cpu_budget(self):
         self.assertTrue("petsc-fvm-gate" in self.jobs, "Missing PR PETSc job")

@@ -500,6 +500,28 @@ jobs:
           else:
               raise SystemExit('Main reference: unexpected prepare return layout')
           PY
+          # Declare the same ruled direct LAPACK dependency for older main bases.
+          python3 - <<'PY'
+          from pathlib import Path
+          source = Path('build-pr-petsc/reference-source/solvers/fem/CMakeLists.txt')
+          text = source.read_text()
+          old = '    target_sources(chipcae_fem PRIVATE src/colgmg_highar.cpp)\n'
+          new = (old + '    find_package(LAPACK REQUIRED)\n'
+                 '    target_link_libraries(chipcae_fem PRIVATE LAPACK::LAPACK)\n')
+          if text.count(old) == 1 and text.count(new) == 1:
+              print('Main reference: direct LAPACK dependency already present')
+          elif (text.count(old) == 1 and 'LAPACK::LAPACK' not in text
+                and 'find_package(LAPACK' not in text):
+              source.write_text(text.replace(old, new, 1))
+              print('Main reference: applied ruled direct LAPACK dependency')
+          else:
+              raise SystemExit('Main reference: unexpected LAPACK dependency layout')
+          policy = Path('build-pr-petsc/reference-source/cmake/dependencies.allowlist')
+          allowed = policy.read_text()
+          names = {line.split('#', 1)[0].strip().lower() for line in allowed.splitlines()}
+          if 'lapack' not in names:
+              policy.write_text(allowed.rstrip('\n') + '\nLAPACK\n')
+          PY
           cmake -S build-pr-petsc/reference-source -B build-pr-petsc/reference-app -G Ninja \
             -DCMAKE_BUILD_TYPE=Release -DCHIPCAE_BUILD_TESTS=OFF \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
