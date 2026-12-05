@@ -8,6 +8,7 @@
 #include <bit>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <iomanip>
 #include <optional>
 #include <string_view>
@@ -831,6 +832,63 @@ void error_leaves_mesh() {
     const auto c = value(build_cut_layer(m, CutGeometry{{Plane{0, {1, 0, 0}, -1}}}, cut_options()));
     check(m.elem_gid.empty() && c.void_elem.empty(), "mutable build must accept empty results");
 }
+class FinalValidationFault {
+    std::optional<std::string> saved_;
+
+    static int set(const char* stage) {
+#ifdef _WIN32
+        return _putenv_s("CHIPCAE_TEST_CUT_UNION_FAIL", stage ? stage : "");
+#else
+        return stage ? setenv("CHIPCAE_TEST_CUT_UNION_FAIL", stage, 1)
+                     : unsetenv("CHIPCAE_TEST_CUT_UNION_FAIL");
+#endif
+    }
+
+public:
+    FinalValidationFault() {
+        if (const char* old = std::getenv("CHIPCAE_TEST_CUT_UNION_FAIL"))
+            saved_ = old;
+        check(set("final_validation") == 0, "set existing final-validation fault");
+    }
+    ~FinalValidationFault() { set(saved_ ? saved_->c_str() : nullptr); }
+};
+void final_validation_leaves_mesh() {
+    const auto s = stack(Lid::Notched);
+    for (const bool keep : {false, true}) {
+        auto m = grid(s, 8);
+        seed_mesh_metadata(m);
+        const auto extra = value(region_cut_planes(s, m));
+        auto geometry = outer_planes();
+        geometry.unions = extra.unions;
+        auto options = cut_options();
+        options.keep_void = keep;
+        options.export_polyhedra = true;
+        const auto pending = value(build_cut_layer(std::as_const(m), geometry, options));
+        check(!pending.cut_elem.empty() && !pending.void_elem.empty() && !pending.vq_w.empty(),
+              "rollback fixture must reach final validation with cut output and pending void");
+        const auto before = full_mesh_hash(m);
+        {
+            FinalValidationFault fault;
+            const auto failed = build_cut_layer(m, geometry, options);
+            check(!failed && failed.error().path == "cut/union/test" &&
+                      failed.error().reason ==
+                          "injected final_validation after output and pending void",
+                  "mutable cut must report the injected final-validation failure");
+            check(full_mesh_hash(m) == before,
+                  "final-validation failure must preserve every input mesh field");
+            const auto outlined = apply_outline_cut(m, s.outline, options, extra);
+            check(!outlined && outlined.error().path == "cut/union/test" &&
+                      outlined.error().reason ==
+                          "injected final_validation after output and pending void",
+                  "outline cut must report the injected final-validation failure");
+            check(full_mesh_hash(m) == before,
+                  "outline final-validation failure must preserve every input mesh field");
+        }
+        const auto completed = value(build_cut_layer(m, geometry, options));
+        check(!completed.cut_elem.empty(), "cut must succeed after clearing the validation fault");
+        check(full_mesh_hash(m) != before, "successful retry must commit the cut mesh");
+    }
+}
 void digest_scope() {
     auto m = grid(stack(), 4);
     const auto before = hash(m);
@@ -1135,6 +1193,7 @@ int main() {
         run("bitwise_union", [&] { bitwise_lid(volumes, Lid::Notched); });
         run("keep_void_both", [&] { keep_void_both(volumes); });
         run("error_leaves_mesh", error_leaves_mesh);
+        run("final_validation_leaves_mesh", final_validation_leaves_mesh);
         run("digest_scope", digest_scope);
         run("successful_mesh_state", [] { successful_mesh_state(); });
         run("attribute_frame_identity", attribute_frame_identity);
