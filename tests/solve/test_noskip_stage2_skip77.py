@@ -132,6 +132,26 @@ class NoSkipAcceptance(unittest.TestCase):
                            'solver', str(OPTIONS.source), 'disabled'])
             self.assert_missing(process, 'chipcae-solve')
 
+    def test_invalid_solver_arguments(self):
+        if OPTIONS.mode != 'contract':
+            return
+        script = OPTIONS.source / 'tests/contract/test_outputs.py'
+        with TemporaryDirectory(prefix='noskip-stage2-solver-') as directory:
+            root = Path(directory)
+            nonexecutable = root / 'nonexecutable'
+            nonexecutable.write_text('solver placeholder', encoding='utf-8')
+            nonexecutable.chmod(0o644)
+            cases = ([], ['solver'], ['solver', str(OPTIONS.source)])
+            cases += tuple(['solver', str(OPTIONS.source), executable] for executable in (
+                'disabled', '', str(root / 'missing'), str(root), str(nonexecutable)))
+            cases += (['solver', str(OPTIONS.source), sys.executable, 'extra'],)
+            for arguments in cases:
+                with self.subTest(arguments=arguments):
+                    process = run([sys.executable, '-c', IMPORT_RUNNER,
+                                   'unused_dependency', str(script), *arguments])
+                    self.assert_missing(process, 'chipcae-solve')
+                    self.assertNotIn('Traceback', process.stderr)
+
     def test_mpi_only_requires_two_ranks(self):
         if OPTIONS.mode != 'solve':
             return

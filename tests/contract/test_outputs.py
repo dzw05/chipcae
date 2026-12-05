@@ -22,6 +22,12 @@ except ImportError as error:
     print(f'NOSKIP77 missing {missing}: {error}', file=sys.stderr, flush=True)
     sys.exit(1)
 
+if (len(sys.argv) < 3 or sys.argv[1] not in ('desktop', 'solver')
+        or len(sys.argv) != (3 if sys.argv[1] == 'desktop' else 4)):
+    print('NOSKIP77 missing chipcae-solve: expected desktop <source> or solver <source> <executable>',
+          file=sys.stderr)
+    sys.exit(1)
+
 mode, source, *args = sys.argv[1:]
 source = Path(source)
 with tempfile.TemporaryDirectory(prefix='c1-output-') as tmp:
@@ -34,7 +40,7 @@ with tempfile.TemporaryDirectory(prefix='c1-output-') as tmp:
         golden = source / 'desktop/tests/fixtures/s1b/manifest.json'
         validate_manifest(source, json.loads(golden.read_text()))
     else:
-        if not args or args[0] == 'disabled':
+        if args[0] == 'disabled' or shutil.which(args[0]) is None:
             print('NOSKIP77 missing chipcae-solve: solver unavailable', file=sys.stderr)
             sys.exit(1)
         for kind in ('case', 'stack', 'materials'):
