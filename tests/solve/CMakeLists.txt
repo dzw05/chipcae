@@ -184,6 +184,19 @@ if(TARGET chipcae_cut_bilayer)
 endif()
 
 if(_solve_backend AND TARGET chipcae-solve AND MFEM_USE_PETSC)
+    add_executable(chipcae_test_colgmg_highar_wire colgmg_highar_wire_unit.cpp)
+    target_include_directories(chipcae_test_colgmg_highar_wire PRIVATE
+        ${PROJECT_SOURCE_DIR}/solvers/fem/src ${PROJECT_SOURCE_DIR}/apps/chipcae-solve/src)
+    target_link_libraries(chipcae_test_colgmg_highar_wire PRIVATE chipcae::fem mfem MPI::MPI_CXX)
+    chipcae_set_warnings(chipcae_test_colgmg_highar_wire)
+    foreach(_highar_wire_sub IN ITEMS classify eligibility adapter contract stack)
+        add_test(NAME solve_colgmg_highar_wire_${_highar_wire_sub}
+            COMMAND chipcae_test_colgmg_highar_wire ${_highar_wire_sub})
+        set_tests_properties(solve_colgmg_highar_wire_${_highar_wire_sub} PROPERTIES
+            TIMEOUT 900 LABELS "solve;numerical"
+            ENVIRONMENT "OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1")
+    endforeach()
+
     add_executable(chipcae_test_column_gmg column_gmg_unit.cpp)
     target_include_directories(chipcae_test_column_gmg PRIVATE
         ${PROJECT_SOURCE_DIR}/solvers/fem/src ${PROJECT_SOURCE_DIR}/apps/chipcae-solve/src)
