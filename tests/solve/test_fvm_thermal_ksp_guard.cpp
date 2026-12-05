@@ -13,6 +13,7 @@
 #include <petscksp.h>
 #include <random>
 #include <regex>
+#include <type_traits>
 
 namespace {
 namespace fs = std::filesystem;
@@ -416,8 +417,35 @@ int failure(const mesh::Expected<fv::ThermalResult>& result,
          0,
          expected > 0 ? 1e-6 : 0,
          "diagnostic true_residual must match independent final A/b/x residual");
-    require(reason >= KSP_DIVERGED_INNER_SOLVE_FAILED &&
-                reason <= KSP_CONVERGED_ATOL_NORMAL_EQUATIONS,
+#if PETSC_VERSION_GE(3, 26, 0)
+    constexpr auto minimum_reason = KSP_DIVERGED_INNER_SOLVE_FAILED;
+#else
+    // PETSc 3.24/3.25 petscksp.h declares USER as the lowest reason:
+    // https://github.com/petsc/petsc/blob/v3.25.0/include/petscksp.h
+    constexpr auto minimum_reason = KSP_DIVERGED_USER;
+#endif
+    constexpr auto in_reason_range = [](int value) {
+        return value >= minimum_reason && value <= KSP_CONVERGED_ATOL_NORMAL_EQUATIONS;
+    };
+    static_assert(in_reason_range(minimum_reason));
+    static_assert(in_reason_range(KSP_CONVERGED_ATOL_NORMAL_EQUATIONS));
+    static_assert(!in_reason_range(static_cast<int>(minimum_reason) - 1));
+    static_assert(!in_reason_range(static_cast<int>(KSP_CONVERGED_ATOL_NORMAL_EQUATIONS) + 1));
+#if PETSC_VERSION_GE(3, 26, 0)
+    static_assert([=] {
+        // Include every enum value and both immediate outside neighbours.
+        for (int value = static_cast<int>(minimum_reason) - 1;
+             value <= static_cast<int>(KSP_CONVERGED_ATOL_NORMAL_EQUATIONS) + 1;
+             ++value) {
+            const bool original = value >= KSP_DIVERGED_INNER_SOLVE_FAILED &&
+                                  value <= KSP_CONVERGED_ATOL_NORMAL_EQUATIONS;
+            if (in_reason_range(value) != original)
+                return false;
+        }
+        return true;
+    }());
+#endif
+    require(reason >= minimum_reason && reason <= KSP_CONVERGED_ATOL_NORMAL_EQUATIONS,
             "diagnostic must contain a valid PETSc convergence reason");
     solve_history(files, its, cap, KSPConvergedReasons[reason], minimum_solves);
     return reason;
@@ -571,13 +599,47 @@ void restart_budget() {
 struct RestartProbe {
     PetscViewer history = nullptr;
 };
-PetscErrorCode probe_destroy(void* context) {
-    auto** probe = static_cast<RestartProbe**>(context);
+template <class Context>
+PetscErrorCode probe_destroy(Context context) {
+    static_assert(std::is_same_v<Context, void*> || std::is_same_v<Context, void**>);
     PetscFunctionBeginUser;
-    PetscCall(PetscViewerDestroy(&(*probe)->history));
-    PetscCall(PetscFree(*probe));
+    if (!context)
+        PetscFunctionReturn(PETSC_SUCCESS);
+    // Both callback signatures receive the address of the context slot.
+    // PETSc 3.26 spells this indirect argument PetscCtxRt (void*); KSPDestroy passes &cnvP.
+    auto** slot = [&] {
+        if constexpr (std::is_same_v<Context, void**>)
+            return context;
+        else
+            return static_cast<void**>(context);
+    }();
+    auto* probe = static_cast<RestartProbe*>(*slot);
+    if (!probe)
+        PetscFunctionReturn(PETSC_SUCCESS);
+    PetscCall(PetscViewerDestroy(&probe->history));
+    PetscCall(PetscFree(probe));
+    *slot = nullptr;
     PetscFunctionReturn(PETSC_SUCCESS);
 }
+
+template <class>
+struct KspDestroyType;
+template <class Result, class SolverArg, class Test, class Context, class Destroy>
+struct KspDestroyType<Result (*)(SolverArg, Test, Context, Destroy)> {
+    using type = Destroy;
+};
+template <class>
+struct DestroyContextType;
+template <class Result, class Context>
+struct DestroyContextType<Result (*)(Context)> {
+    using type = Context;
+};
+using InstalledDestroy = KspDestroyType<decltype(&KSPSetConvergenceTest)>::type;
+using InstalledDestroyContext = DestroyContextType<InstalledDestroy>::type;
+static_assert(std::is_same_v<decltype(&probe_destroy<InstalledDestroyContext>), InstalledDestroy>);
+static_assert(std::is_same_v<decltype(&probe_destroy<void*>), PetscErrorCode (*)(void*)>);
+static_assert(std::is_same_v<decltype(&probe_destroy<void**>), PetscErrorCode (*)(void**)>);
+
 PetscErrorCode probe_convergence(
     KSP solver, PetscInt iteration, PetscReal, KSPConvergedReason* reason, void* context) {
     auto* probe = static_cast<RestartProbe*>(context);
@@ -603,7 +665,8 @@ PetscErrorCode probe_create(KSP solver) {
     PetscCall(KSPSetType(solver, KSPRICHARDSON));
     RestartProbe* probe = nullptr;
     PetscCall(PetscNew(&probe));
-    PetscCall(KSPSetConvergenceTest(solver, probe_convergence, probe, probe_destroy));
+    PetscCall(KSPSetConvergenceTest(
+        solver, probe_convergence, probe, probe_destroy<InstalledDestroyContext>));
     char path[PETSC_MAX_PATH_LEN]{};
     PetscCall(PetscOptionsGetString(
         nullptr, "fvm_thermal_", "-guard_history", path, sizeof(path), nullptr));

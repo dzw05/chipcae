@@ -6,7 +6,7 @@ they do not claim to validate the future P1 solver implementation.
 Default Ninja build needs no optional dependencies. `k1_background` and
 `k1_cut` are Tier A. Schema tests are registered only with JSONCONS. HDF5
 readback and MFEM tests are registered only with their existing switches.
-All numerical test tolerances come from `mesh/background/thresholds/k1.json`.
+Unless stated below, numerical test tolerances come from `mesh/background/thresholds/k1.json`.
 
 `k1_coarse_eq_cap` checks automatic cap selection, exact default compatibility,
 explicit levels, zero rejection, and direct selection. With HDF5 and JSONCONS,
@@ -68,3 +68,53 @@ serial HDF5 and JSONCONS to run this test. `mesh_digest_mpi` holds `--levels 1`
 fixed on a 6×1×1 mesh and compares direct execution with 2 and 3 MPI ranks.
 It carries the `mesh;mpi;preview` labels and is also required explicitly with
 `--no-tests=error` in the full-dependency workflow.
+
+`k1_synth_board_sweep` covers five synthetic boards: `bga4` (four layers,
+10×10 mm), `strip5to1` (six layers, 50×10 mm), `span100` (three layers,
+100×100 mm), `layers15` (15 layers, 20×20 mm), and `graded` (two layers,
+10×10 mm, reciprocal 1.5 grading). Each runs with (ranks, levels) of
+(1,0), (1,1), and (2,0), with a second build for exact vector/report replay.
+Both builds independently run the analytic checks and two-rank column ownership
+checks, for 30 validated table builds.
+Analytic input parameters determine total/per-layer volumes and cell thicknesses
+(relative tolerance 1e-12), layer boundaries (1e-14), and layer counts.
+Axes are strictly increasing with exact outline endpoints; GIDs and column
+ownership are checked. Negative cases reject an interface size ratio of 8 at
+limit 2 (and verify success at limit 10), and reject a 100-cell budget for
+`span100`. The test prints per-option cells and elapsed milliseconds, total
+time, and peak process RSS in MiB, with no RSS threshold. Its scope is the mesh
+stage from stack to arrays; copper coverage, openings, import, and solving
+belong to separate regression suites.
+
+The sweep parameters are fixed below (lengths in mm; unspecified grading is 1):
+
+| Board | Outline | Layer thicknesses | Minimum cells per layer | nx × ny |
+| --- | --- | --- | --- | --- |
+| `bga4` | 10 × 10 | .1, .4, .4, .1 | 1, 2, 2, 1 | 4 × 4 |
+| `strip5to1` | 50 × 10 | .05, .05, .2, .2, .05, .05 | 1, 1, 2, 2, 1, 1 | 8 × 2 |
+| `span100` | 100 × 100 | .8, .8, .4 | 4, 4, 2 | 4 × 4 |
+| `layers15` | 20 × 20 | count × .01 | odd layers 2; even layers 10 | 6 × 6 |
+| `graded` | 10 × 10 | 1, 1 | 4, 4 | 4 × 4 |
+
+`graded` uses grading factors 1.5 and 1/1.5. Expected cell thickness is
+`t/n` for uniform layers and `t*g^k*(g-1)/(g^n-1)` otherwise. The horizontal
+column count comes from the returned x/y axes because hierarchy selection can
+change it; the expected z count and per-layer counts use the input layer table.
+The sweep retains the default `coarse_eq_cap`. Building `k1_background` also
+builds `k1_synth_board_sweep`, so the explicit mesh CI target list supplies the
+executable before running mesh-labelled tests. The wall-clock requirement is
+at most 20 seconds; printed measurements include both builds and their checks.
+
+`k1_thickness_levels` validates analytic synthetic boards A/B for P/2, P, 2P:
+planning, the 0/2/1 visitor order, sorted reports, nested z nodes, fixed interfaces
+and in-plane axes, exact production compatibility, counts/cost, and total/per-layer
+volume conservation. It also checks automatic coarse-cap selection, both Polyset
+and plain overloads, error propagation, false visitors, grading flags, independent
+method/grid minima, checked count/budget arithmetic, and mutable visitor lifetime.
+All-void stacks exercise both overloads with automatic and explicit levels, checking
+zero retained cells, dense/void accounting, visitor order, and a finite zero cost ratio.
+`k1_thickness_levels_cut` (JSONCONS) loads the existing ring/lid fixture and checks
+analytic body volumes and exact cut-count ratios. Both use `mesh;tierA`, a
+120-second CTest timeout, and a 60-second performance target. Building
+`k1_background` builds the sequence executable as well. MPI sequence coverage,
+GCI formulas, and apps integration belong to downstream work.
