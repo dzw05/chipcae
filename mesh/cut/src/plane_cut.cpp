@@ -1205,6 +1205,8 @@ Expected<CutLayerArrays> generate(const HexMeshArrays& m,
 }
 // Face records are released on return, before allocating compact node arrays.
 void rebuild_faces(const HexMeshArrays& mesh, HexMeshArrays& m, CutLayerArrays& c) {
+    // Read only the original boundary and coordinates from mesh: commit_finalize
+    // has already transferred its cell arrays to m, whose connectivity drives the scan.
     // Rebuild exposed quadrilaterals; trimmed exterior pieces remain in cut quadrature.
     const auto original_key = [&](std::size_t source) {
         std::array<Local, 4> key;
