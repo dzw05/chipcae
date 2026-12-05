@@ -17,12 +17,15 @@ import json
 import math
 import os
 from pathlib import Path
+import selectors
 import shlex
+import signal
 import struct
 import subprocess
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
 
 try:
     import h5py
@@ -46,6 +49,119 @@ BOW_TIE = [[.002, .002], [.018, .018], [.018, .002], [.002, .018]]
 # Also cover a crossing with nonzero signed area. Revision R4 requires the
 # self-intersection diagnostic for both this ring and the equal-lobed bow tie.
 ASYMMETRIC_BOW_TIE = [[.002, .002], [.018, .018], [.018, .002], [.002, .014]]
+
+
+def region_union_run_timeout(name, environ=None):
+    environ = os.environ if environ is None else environ
+    prefix = 'CHIPCAE_REGION_UNION_RUN_TIMEOUT'
+    timeout = 240.0
+    for variable in (prefix, prefix + '_' + name.upper().replace('-', '_')):
+        if variable not in environ:
+            continue
+        raw = environ[variable]
+        try:
+            value = float(raw)
+        except (ValueError, TypeError):
+            raise ValueError(f'{variable}={raw!r}: expected a finite positive timeout') from None
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError(f'{variable}={raw!r}: expected a finite positive timeout')
+        timeout = value
+    return timeout
+
+
+def region_union_rss_kib(ru_maxrss, platform=None):
+    platform = sys.platform if platform is None else platform
+    value = int(ru_maxrss)
+    return -(-value // 1024) if platform == 'darwin' else value
+
+
+def region_union_run_process(command, timeout, env):
+    """Drain both pipes while reaping only this pid; RSS covers the direct child."""
+    start = time.monotonic()
+    child = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             text=True, env=env, start_new_session=True)
+    peak_rss_kib = None
+    timed_out = False
+
+    def kill_group():
+        # Popen.kill/send_signal may poll and steal the wait4 rusage.
+        try:
+            os.killpg(child.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+    def reap(options):
+        nonlocal peak_rss_kib
+        try:
+            pid, status, usage = os.wait4(child.pid, options)
+        except ChildProcessError:
+            # An external reaper may already have supplied Popen's status.
+            child.wait()
+            return
+        if pid:
+            child.returncode = os.waitstatus_to_exitcode(status)
+            if usage is not None:
+                peak_rss_kib = region_union_rss_kib(usage.ru_maxrss)
+
+    try:
+        if not hasattr(os, 'wait4'):
+            try:
+                stdout, stderr = child.communicate(timeout=max(
+                    0.0, timeout - (time.monotonic() - start)))
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                kill_group()
+                stdout, stderr = child.communicate()
+        else:
+            streams = {child.stdout: bytearray(), child.stderr: bytearray()}
+            with selectors.DefaultSelector() as selector:
+                for stream in streams:
+                    os.set_blocking(stream.fileno(), False)
+                    selector.register(stream, selectors.EVENT_READ)
+                while child.returncode is None or selector.get_map():
+                    if child.returncode is None:
+                        reap(os.WNOHANG)
+                    remaining = timeout - (time.monotonic() - start)
+                    if remaining <= 0 and not timed_out:
+                        timed_out = True
+                        kill_group()
+                    for key, _ in selector.select(
+                            0.01 if timed_out else max(0.0, min(0.01, remaining))):
+                        try:
+                            data = os.read(key.fd, 65536)
+                        except BlockingIOError:
+                            continue
+                        if data:
+                            streams[key.fileobj].extend(data)
+                        else:
+                            selector.unregister(key.fileobj)
+            # Match communicate(text=True), including universal newlines.
+            stdout, stderr = (
+                bytes(streams[stream]).decode(stream.encoding, stream.errors)
+                .replace('\r\n', '\n').replace('\r', '\n')
+                for stream in (child.stdout, child.stderr))
+        wall_seconds = time.monotonic() - start
+        if timed_out:
+            error = subprocess.TimeoutExpired(command, timeout, output=stdout, stderr=stderr)
+            error.wall_seconds = wall_seconds
+            error.peak_rss_kib = peak_rss_kib
+            raise error
+        return SimpleNamespace(returncode=child.returncode, stdout=stdout, stderr=stderr,
+                               wall_seconds=wall_seconds, peak_rss_kib=peak_rss_kib)
+    except BaseException:
+        kill_group()
+        raise
+    finally:
+        try:
+            if child.returncode is None:
+                kill_group()
+                if hasattr(os, 'wait4'):
+                    reap(0)
+                else:
+                    child.wait()
+        finally:
+            child.stdout.close()
+            child.stderr.close()
 
 
 def material(name, alpha):
@@ -209,6 +325,10 @@ class Acceptance:
             target_box=None, material_layer=False, family='fem', outline_only=False,
             cut_as_hex=False):
         assert family in ('fem', 'fvm'), family
+        try:
+            timeout = region_union_run_timeout(name)
+        except ValueError as error:
+            raise SystemExit(str(error)) from error
         folder = self.root / name
         folder.mkdir()
         case = copy.deepcopy(self.case)
@@ -251,10 +371,17 @@ class Acceptance:
         env = dict(os.environ, OMPI_ALLOW_RUN_AS_ROOT='1', OMPI_ALLOW_RUN_AS_ROOT_CONFIRM='1',
                    OMP_NUM_THREADS='2', OPENBLAS_NUM_THREADS='1', OMP_PROC_BIND='false')
         print('COMMAND ' + shlex.join(command), flush=True)
-        start = time.perf_counter()
-        result = subprocess.run(command, capture_output=True, text=True, timeout=240, env=env)
-        elapsed = time.perf_counter() - start
-        print(f'{name}: wall_seconds={elapsed:.9f}', flush=True)
+        try:
+            result = region_union_run_process(command, timeout, env)
+        except subprocess.TimeoutExpired as error:
+            rss = error.peak_rss_kib
+            print(f'{name}: wall_seconds={error.wall_seconds:.9f} '
+                  f'peak_rss_kib={rss if rss is not None else "unknown"}', flush=True)
+            raise
+        elapsed = result.wall_seconds
+        rss = result.peak_rss_kib
+        print(f'{name}: wall_seconds={elapsed:.9f} '
+              f'peak_rss_kib={rss if rss is not None else "unknown"}', flush=True)
         if hasattr(self, 'evidence'):
             saved = self.evidence / name
             saved.mkdir(parents=True, exist_ok=True)
