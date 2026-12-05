@@ -26,7 +26,7 @@ API does not take a material library, so the harness checks all base and metal
 material references against that library before invoking the consumer.
 
 Output tests fail with exit code 1 and a `NOSKIP77 missing <module>` stderr
-message when h5py/numpy is absent; configuration requires these packages.
+message when h5py/numpy is absent.
 The solver output test is registered only when the `chipcae-solve` target exists;
 direct calls with a disabled solver fail with `NOSKIP77 missing chipcae-solve`.
 The assembly schema test is registered only when jsonschema/referencing import

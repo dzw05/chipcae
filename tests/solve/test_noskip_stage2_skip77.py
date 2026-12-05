@@ -1,7 +1,7 @@
 """Stage 2 acceptance: unavailable dependencies fail instead of becoming skipped tests.
 
 Run isolated interpreters so installed packages cannot conceal missing-dependency paths.
-No solver is invoked and no fixture is changed.
+Only the early MPI rank rejection invokes a test executable; no fixture is changed.
 """
 import argparse
 import json
@@ -71,7 +71,7 @@ sys.exit(main())
 # Construct patterns in pieces so the guard cannot match its own source.
 FORBIDDEN = re.compile(
     r'\bSKIP_RETURN_CODE\s+' + r'77\b|\b(?:sys\s*\.\s*)?exit\s*\(\s*'
-    + r'77\s*\)|\breturn\s+' + r'77\b'
+    + r'77\s*\)|\b(?:return|exit)\s+' + r'77\b|\?\s*' + r'77\b'
 )
 PROPERTIES = {'SKIP_RETURN_CODE', 'WILL_FAIL', 'DISABLED'}
 ECAD_TESTS = ('solve_fem_thermal_bow', 'solve_lu_refine_floor',
@@ -79,7 +79,9 @@ ECAD_TESTS = ('solve_fem_thermal_bow', 'solve_lu_refine_floor',
 
 
 def run(command):
-    return subprocess.run(command, capture_output=True, text=True, timeout=40)
+    # Build-slot wrappers may queue CTest queries; do not terminate a queued tool.
+    timeout = None if command[0] == 'ctest' else 40
+    return subprocess.run(command, capture_output=True, text=True, timeout=timeout)
 
 
 class NoSkipAcceptance(unittest.TestCase):
@@ -128,12 +130,28 @@ class NoSkipAcceptance(unittest.TestCase):
                            'solver', str(OPTIONS.source), 'disabled'])
             self.assert_missing(process, 'chipcae-solve')
 
+    def test_mpi_only_requires_two_ranks(self):
+        if OPTIONS.mode != 'solve':
+            return
+        if OPTIONS.thermal_ksp_guard is None:
+            print('MPI rank rejection not run: thermal KSP target is not generated',
+                  file=sys.stderr)
+            return
+        process = run([str(OPTIONS.thermal_ksp_guard), '--mpi-only'])
+        self.assertEqual(process.returncode, 1, process.stdout + process.stderr)
+        self.assertIn('NOSKIP77 MPI acceptance requires exactly two ranks', process.stderr)
+        self.assertIsNone(re.search(r'^SKIP:', process.stdout + '\n' + process.stderr,
+                                    re.MULTILINE))
+
     def test_no_forbidden_skip_paths(self):
         # Multiline/whitespace variants must not evade the recursive guard.
         for sample in ('SKIP_RETURN_CODE\n  ' + '77', 'sys.exit( ' + '77 )',
-                       'exit(\n' + '77\n)', 'return\t' + '77'):
+                       'exit(\n' + '77\n)', 'return\t' + '77',
+                       'exit ' + '77', '?\n' + '77 : status'):
             self.assertIsNotNone(FORBIDDEN.search(sample), repr(sample))
-        self.assertIsNone(FORBIDDEN.search('sys.exit(1)'))
+        for sample in ('sys.exit(1)', 'returncode == 77', 'returns 77',
+                       'thermal_bow exits 77', '{.71, .77, .19}'):
+            self.assertIsNone(FORBIDDEN.search(sample), sample)
         directory = OPTIONS.source / 'tests' / OPTIONS.mode
         hits = []
         for path in sorted(directory.rglob('*')):
@@ -141,7 +159,7 @@ class NoSkipAcceptance(unittest.TestCase):
                 continue
             if OPTIONS.mode == 'contract' and path.relative_to(directory).parts[0] == 'fixtures':
                 continue
-            if path.name != 'CMakeLists.txt' and path.suffix not in ('.cmake', '.py'):
+            if path.name != 'CMakeLists.txt' and path.suffix not in ('.cmake', '.py', '.cpp', '.md'):
                 continue
             content = path.read_text(encoding='utf-8')
             for match in FORBIDDEN.finditer(content):
@@ -158,7 +176,9 @@ class NoSkipAcceptance(unittest.TestCase):
         names = [test['name'] for test in tests]
         if OPTIONS.mode == 'solve':
             guarded = ('solve_fvm_elastic_convergence', 'solve_fvm_cut_vertex_recon',
-                       'solve_region_piece_union', 'solve_noskip_stage2_skip77')
+                       'solve_fvm_thermal_ksp_guard', 'solve_fvm_thermal_ksp_guard_np2',
+                       'solve_region_piece_union', 'solve_region_piece_union_fvm_baselines',
+                       'solve_noskip_stage2_skip77')
             self.assertEqual(names.count('solve_noskip_stage2_skip77'), 1)
             if not OPTIONS.ecad:
                 for name in ECAD_TESTS:
@@ -194,7 +214,7 @@ class NoSkipAcceptance(unittest.TestCase):
             self.assertEqual(process.returncode, 0, process.stderr)
         # Schema dependencies are optional: their ordinary probe result controls
         # registration above. A failed schema probe means no registration + STATUS,
-        # while a failed numpy/h5py probe means FATAL_ERROR in CMake.
+        # while missing numpy/h5py fails when the numerical tests run.
         for module in modules:
             with self.subTest(probe=statement, hidden=module):
                 hidden = run([sys.executable, '-c', PROBE_RUNNER, module, statement])
@@ -209,6 +229,7 @@ if __name__ == '__main__':
     parser.add_argument('--config', default='Release')
     parser.add_argument('--mode', choices=('solve', 'contract'), default='solve')
     parser.add_argument('--solver-target', type=int, choices=(0, 1), default=0)
+    parser.add_argument('--thermal-ksp-guard', type=Path)
     parser.add_argument('--ecad', type=int, choices=(0, 1), default=0)
     OPTIONS = parser.parse_args()
     unittest.main(argv=[sys.argv[0]], verbosity=2)

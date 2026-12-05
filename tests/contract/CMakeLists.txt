@@ -1,11 +1,4 @@
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
-execute_process(COMMAND ${Python3_EXECUTABLE} -c "import numpy, h5py"
-    RESULT_VARIABLE _contract_numpy_result ERROR_VARIABLE _contract_numpy_error)
-if(NOT _contract_numpy_result EQUAL 0)
-    message(FATAL_ERROR "FATAL_ERROR: Python numpy/h5py required for contract_output_desktop and "
-        "contract_output_solver (when registered); install numpy h5py "
-        "(python3-numpy python3-h5py). ${_contract_numpy_error}")
-endif()
 add_test(NAME contract_output_desktop COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/test_outputs.py desktop ${PROJECT_SOURCE_DIR})
 set_tests_properties(contract_output_desktop PROPERTIES LABELS "contract" TIMEOUT 600)
