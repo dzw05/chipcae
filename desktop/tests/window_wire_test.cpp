@@ -278,11 +278,15 @@ int convectionDefaultAcceptance() {
                 "Thermal action removes uniform temperature");
         require(countLoads(thermalDocument, "fixed_temperature") > 0,
                 "Thermal action supplies a fixed-temperature boundary");
+        require(countLoads(thermalDocument, "convection") == 0,
+                "Thermal action does not create convection before the menu trigger");
         const auto beforeLoads = thermalDocument.at("loads");
         const auto count = beforeLoads.size();
         convection->trigger();
         const auto firstLoads = window.document()->toJson().at("loads");
         require(firstLoads.size() == count + 1, "first convection action appends exactly one load");
+        require(countLoads(window.document()->toJson(), "convection") == 1,
+                "first convection action creates exactly one convection load");
         for (std::size_t i = 0; i < count; ++i)
             require(firstLoads.at(i) == beforeLoads.at(i), "first insertion preserves prior loads");
         const auto first = firstLoads.at(count);
@@ -295,6 +299,8 @@ int convectionDefaultAcceptance() {
         const auto secondLoads = window.document()->toJson().at("loads");
         require(secondLoads.size() == count + 2,
                 "repeated convection action appends exactly one more load");
+        require(countLoads(window.document()->toJson(), "convection") == 2,
+                "repeated convection action leaves exactly two convection loads");
         for (std::size_t i = 0; i < firstLoads.size(); ++i)
             require(secondLoads.at(i) == firstLoads.at(i),
                     "repeated insertion preserves all previous loads");
