@@ -598,6 +598,73 @@ class WarpageChecks(ContractTest):
         self.assertIsNone(driver._check_w3(self.root / "unused", {"rigid": "3-2-1"}))
 
 
+class ExpectedMaterialsChecks(unittest.TestCase):
+    def test_region_only_layer_without_body_collects_region_material(self):
+        stack = {"layers": [{"name": "board", "regions": [
+            {"name": "r1", "material": "copper", "footprint": {"box": [0, 0, 1, 1]}},
+        ]}]}
+
+        result = driver._expected_materials(stack, [])
+
+        self.assertSetEqual(result, {"copper"})
+
+    def test_region_materials_are_deduplicated_and_combined_with_parts(self):
+        for body in (None, "board"):
+            with self.subTest(body=body):
+                layer = {"name": "board", "regions": [
+                    {"name": "r1", "material": "copper", "footprint": {"box": [0, 0, 1, 1]}},
+                    {"name": "r2", "material": "silicon", "footprint": {"box": [1, 0, 2, 1]}},
+                    {"name": "r3", "material": "copper", "footprint": {"box": [2, 0, 3, 1]}},
+                ]}
+                if body is not None:
+                    layer["body"] = body
+
+                result = driver._expected_materials(
+                    {"layers": [layer]}, [{"material": "underfill"}])
+
+                self.assertSetEqual(result, {"copper", "silicon", "underfill"})
+
+    def test_existing_board_layer_material_is_combined_with_parts(self):
+        stack = {"layers": [{"name": "board", "body": "board", "material": "fr4_eq"}]}
+
+        result = driver._expected_materials(stack, [{"material": "copper"}])
+
+        self.assertSetEqual(result, {"fr4_eq", "copper"})
+
+    def test_layer_material_is_retained_when_regions_are_also_present(self):
+        stack = {"layers": [{"name": "board", "body": "board", "material": "fr4_eq",
+                             "regions": [
+            {"name": "r1", "material": "copper", "footprint": {"box": [0, 0, 1, 1]}},
+        ]}]}
+
+        result = driver._expected_materials(stack, [])
+
+        self.assertIn("fr4_eq", result)
+
+    def test_non_board_bodies_are_excluded_for_material_and_region_layers(self):
+        for body in ("F.Cu", "Core", "B.Cu"):
+            for material_shape in (
+                    {"material": "fr4_eq"},
+                    {"regions": [
+                        {"name": "r1", "material": "silicon",
+                         "footprint": {"box": [0, 0, 1, 1]}},
+                    ]}):
+                with self.subTest(body=body, material_shape=material_shape):
+                    layer = {"name": body, "body": body, **material_shape}
+
+                    result = driver._expected_materials(
+                        {"layers": [layer]}, [{"material": "copper"}])
+
+                    self.assertSetEqual(result, {"copper"})
+
+    def test_part_materials_are_deduplicated_without_layers(self):
+        parts = [{"material": "copper"}, {"material": "copper"}, {"material": "silicon"}]
+
+        result = driver._expected_materials({"layers": []}, parts)
+
+        self.assertSetEqual(result, {"copper", "silicon"})
+
+
 class AssemblyChecks(ContractTest):
     def test_a1_bodies_weld_count_exit_code_and_b_tier_policy(self):
         report = {"welded_interfaces": 2, "defects": [], "parts": {"split_layers": {}}}
