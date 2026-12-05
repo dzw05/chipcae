@@ -347,3 +347,14 @@ if(CHIPCAE_MATERIAL_ENABLE_TESTS)
     set_tests_properties(material_library_sio2_eq PROPERTIES LABELS tierA TIMEOUT 60
         ENVIRONMENT "OMP_NUM_THREADS=2;OMP_PROC_BIND=false")
 endif()
+
+if(CHIPCAE_MATERIAL_ENABLE_TESTS)
+    add_executable(material_library_sac305 tests/library_sac305.cpp)
+    target_link_libraries(material_library_sac305 PRIVATE chipcae_material)
+    target_include_directories(material_library_sac305 SYSTEM PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../desktop/third_party/jsoncons/include)
+    add_test(NAME material_library_sac305 COMMAND material_library_sac305
+        ${CMAKE_CURRENT_SOURCE_DIR}/library/sac305.materials.json)
+    set_tests_properties(material_library_sac305 PROPERTIES LABELS tierA TIMEOUT 60
+        ENVIRONMENT "OMP_NUM_THREADS=2;OMP_PROC_BIND=false")
+endif()
