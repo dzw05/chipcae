@@ -9,7 +9,9 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 
 IMPORT_RUNNER = r'''
@@ -152,21 +154,46 @@ class NoSkipAcceptance(unittest.TestCase):
         for sample in ('sys.exit(1)', 'returncode == 77', 'returns 77',
                        'thermal_bow exits 77', '{.71, .77, .19}'):
             self.assertIsNone(FORBIDDEN.search(sample), sample)
-        directory = OPTIONS.source / 'tests' / OPTIONS.mode
         hits = []
-        for path in sorted(directory.rglob('*')):
-            if not path.is_file():
-                continue
-            if OPTIONS.mode == 'contract' and path.relative_to(directory).parts[0] == 'fixtures':
-                continue
-            if path.name != 'CMakeLists.txt' and path.suffix not in ('.cmake', '.py', '.cpp', '.md'):
-                continue
-            content = path.read_text(encoding='utf-8')
-            for match in FORBIDDEN.finditer(content):
-                line = content.count('\n', 0, match.start()) + 1
-                hits.append(f'{path.relative_to(OPTIONS.source)}:{line}: {match.group()}')
+        for tree in ('solve', 'contract'):
+            directory = OPTIONS.source / 'tests' / tree
+            for path in sorted(directory.rglob('*')):
+                if not path.is_file():
+                    continue
+                if tree == 'contract' and path.relative_to(directory).parts[0] == 'fixtures':
+                    continue
+                if path.name != 'CMakeLists.txt' and path.suffix not in ('.cmake', '.py', '.cpp', '.md'):
+                    continue
+                content = path.read_text(encoding='utf-8')
+                for match in FORBIDDEN.finditer(content):
+                    line = content.count('\n', 0, match.start()) + 1
+                    hits.append(f'{path.relative_to(OPTIONS.source)}:{line}: {match.group()}')
         # ECAD registration is already fixed at the starting HEAD: no allowlist.
         self.assertFalse(hits, 'forbidden skip paths:\n' + '\n'.join(hits))
+
+    def test_guard_scans_both_trees(self):
+        with TemporaryDirectory(prefix='noskip-stage2-guard-') as directory:
+            source = Path(directory)
+            solve = source / 'tests/solve'
+            contract = source / 'tests/contract'
+            fixtures = contract / 'fixtures/nested'
+            solve.mkdir(parents=True)
+            fixtures.mkdir(parents=True)
+            marker = 'sys.exit(' + '77)\n'
+            (fixtures / 'ignored.md').write_text(marker, encoding='utf-8')
+            with patch.object(OPTIONS, 'source', source):
+                for mode in ('solve', 'contract'):
+                    with self.subTest(mode=mode), patch.object(OPTIONS, 'mode', mode):
+                        self.test_no_forbidden_skip_paths()
+                        for tree in (solve, contract):
+                            path = tree / 'forbidden.py'
+                            path.write_text(marker, encoding='utf-8')
+                            try:
+                                with self.subTest(tree=tree.name), self.assertRaisesRegex(
+                                        AssertionError, re.escape(str(path.relative_to(source)))):
+                                    self.test_no_forbidden_skip_paths()
+                            finally:
+                                path.unlink()
 
     def test_ctest_properties_and_registration(self):
         process = run(['ctest', '--test-dir', str(OPTIONS.build), '-C', OPTIONS.config,
