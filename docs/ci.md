@@ -153,6 +153,38 @@ same run, actual cache state, phase times and all seven test times. PR metadata
 must name different author/reviewer models; notification to Zhiwei remains the
 designated owner's responsibility.
 
+### Skip-cleanup rollout prerequisite
+
+The proposed cleanup keeps production comparison conditional until the owner
+fixes, five GPU/private-STEP decisions, and written Disabled-test disposition
+are complete. The historical 60-name inventory is tracking, never permission
+to omit execution. Local comparator fixtures alone cannot establish same-SHA
+execution coverage.
+
+The proposed 31-case PETSc selection currently has a configuration conflict.
+`assembly_no_occt` explicitly skips when OCCT is enabled, whereas these proposed
+category-① cases require OCCT fixture generation:
+
+- `import_assembly_accept`: unconditionally calls `Assembly.boxes(thin=True)`.
+- `import_assembly_exit6`: unconditionally calls `Assembly.boxes(thin=True)`.
+- `import_assembly_split_report`: requires assembly geometry and calls
+  `Assembly.boxes()`.
+
+`tests/integration/import_assembly/assembly_test_support.py` requires OCCT in
+both `Assembly.boxes()` and `step_generator()`. Setting assembly geometry ON
+cannot satisfy that dependency in an OCCT-OFF build. Thus the proposed single
+configuration cannot execute every assigned case successfully. The cleanup
+acceptance tests also require the original category-① assignment, so changing
+only the workflow selection would violate their exact-set assertions.
+
+Before wiring that selection, the module architect must resolve the assignment:
+either approve moving the three OCCT-dependent names into the OCCT job and
+updating the acceptance expectations, or arrange an owner change to those
+product tests. Preserve their assertions and skip behavior until that decision.
+This prerequisite does not change the existing seven-case gate or declare the
+cleanup implemented. The chief must also confirm the brief's notification to
+Zhiwei before changes under `.github/`, and notify again after PR creation.
+
 ### Moving the build off GitHub-hosted runners
 
 Set the repository variable `TIER_A_RUNNER` to one runner label. Leave it unset to keep `ubuntu-latest`. The variable is a single label string, not a JSON array. `CI / Lint` stays on `ubuntu-latest` so the lint input to `ci-ok` does not depend on a self-hosted pool.
