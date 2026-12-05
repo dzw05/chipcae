@@ -159,6 +159,14 @@ Expected<cut::CutLayerArrays> MfemAdapter::local_cut(const cut::CutLayerArrays& 
             d.gp_face_plus.push_back(c.gp_face_plus[i]);
             d.gp_owner_rank.push_back(c.gp_owner_rank[i]);
         }
+    for (std::size_t i = 0; i < c.psf_area.size(); ++i)
+        if (owned.contains(c.psf_elem_gid[0][i]) || owned.contains(c.psf_elem_gid[1][i])) {
+            for (int k = 0; k < 2; ++k)
+                d.psf_elem_gid[k].push_back(c.psf_elem_gid[k][i]);
+            d.psf_side.push_back(c.psf_side[i]);
+            d.psf_area.push_back(c.psf_area[i]);
+            d.psf_centroid.push_back(c.psf_centroid[i]);
+        }
     const auto& arrays = impl_->arrays;
     for (auto e : c.void_elem)
         if (e >= 0 && static_cast<std::size_t>(e) < arrays.elem_gid.size() &&

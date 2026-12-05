@@ -54,6 +54,11 @@ exactly those seven names, exactly seven records, no Disabled records and no
 `skipped`, `failure` or `error` elements anywhere. Missing or malformed reports
 fail. A failed CTest command keeps its nonzero status even when the report exists.
 
+The independent comparison solver comes from the PR base (or previous push
+commit). Its archived source receives only the ruled `return std::move(out);`
+to `return out;` warning fix in `vem_prism_hybrid.cpp`, if still needed. The
+reference build keeps warnings as errors and rejects an unexpected return layout.
+
 `.github/scripts/build_pr_petsc_deps.sh [--verify-only] <prefix>` reuses the CPU
 builder and pins in `tests/integration/mesh_p1/ci/deps.lock`: PETSc 3.26.1,
 MFEM 4.10, METIS, HYPRE, HDF5 and jsoncons. CI uses the separate worktree prefix

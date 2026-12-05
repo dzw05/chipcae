@@ -130,6 +130,31 @@ class WorkflowAcceptance(unittest.TestCase):
                     else:
                         self.assertFalse(output.exists(), "Invalid base must not reach the build")
 
+    def test_main_reference_applies_only_ruled_redundant_move_fix(self):
+        steps = self.jobs["petsc-fvm-gate"]["steps"]
+        build = next(step["run"] for step in steps
+                     if "git archive" in step.get("run", ""))
+        patches = re.findall(r"python3 - <<'PY'\n(.*?)\nPY", build, re.DOTALL)
+        self.assertEqual(len(patches), 1, "Main reference needs the ruled warning fix")
+        prefix = "// independent main reference\n    out.assembly_seconds = elapsed;\n"
+        suffix = "}\n// retain all other main code\n"
+        for statement, success in (("return std::move(out);", True),
+                                   ("return out;", True), ("return other;", False)):
+            with self.subTest(statement=statement):
+                with tempfile.TemporaryDirectory(prefix="ci-reference-warning-") as directory:
+                    source = Path(directory) / (
+                        "build-pr-petsc/reference-source/solvers/fem/src/vem_prism_hybrid.cpp")
+                    source.parent.mkdir(parents=True)
+                    original = prefix + "    " + statement + "\n" + suffix
+                    source.write_text(original)
+                    proc = subprocess.run(
+                        ["python3", "-c", patches[0]], cwd=directory,
+                        capture_output=True, text=True, timeout=10,
+                    )
+                    self.assertEqual(proc.returncode == 0, success, proc.stderr)
+                    expected = prefix + "    return out;\n" + suffix if success else original
+                    self.assertEqual(source.read_text(), expected)
+
     def test_gate_has_identical_trigger_policy_and_hosted_cpu_budget(self):
         self.assertTrue("petsc-fvm-gate" in self.jobs, "Missing PR PETSc job")
         gate = self.jobs["petsc-fvm-gate"]

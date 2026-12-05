@@ -137,6 +137,7 @@ fields and missing-data rules stay the same.
 Inapplicable byte fields remain `null` and are exempt from `missing[]`.
 Applicable unavailable values remain `null` with their exact indexed paths in
 `missing[]`. A failed solve keeps `bytes_out=null` and starts no readback.
+Even when a failed solve leaves residual I6 artifacts in its output directory, `bytes_out` remains `null`; residual bytes are not recorded as measured.
 Each successful solve/readback pair samples I6 exactly once, before readback
 starts, and shares that integer or `null` between the two command records.
 The I6 total uses regular-file stat sizes for the manifest and unique resolved
