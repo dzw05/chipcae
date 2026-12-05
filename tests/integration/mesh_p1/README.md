@@ -118,3 +118,7 @@ analytic body volumes and exact cut-count ratios. Both use `mesh;tierA`, a
 120-second CTest timeout, and a 60-second performance target. Building
 `k1_background` builds the sequence executable as well. MPI sequence coverage,
 GCI formulas, and apps integration belong to downstream work.
+
+`k1_preview_thickness_levels` (HDF5 + JSONCONS) checks default event bytes and
+key order, three thickness outputs and counts, opening-key placement, CLI errors,
+invalid levels, and budget failure before production output.
