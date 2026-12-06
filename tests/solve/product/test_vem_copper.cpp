@@ -295,6 +295,107 @@ void kernel_equivalence() {
              c.condensed_stiffness.values,
              "Prism2 condensed stiffness equivalence");
 }
+void prism2_stability(bool laminate) {
+    auto input = prism2();
+    if (laminate) {
+        supply(input, app::mixture(base_material(), metal_material(), .5));
+    } else {
+        // SPD orthotropic witness: kappa=4/3, mu=9, hence Eeq=108/13.
+        input.C.emplace();
+        const std::array<double, 6> diagonal{2, 3, 7, 11, 13, 17};
+        for (std::size_t i = 0; i < diagonal.size(); ++i)
+            (*input.C)[7 * i] = diagonal[i];
+    }
+    const auto e = take(vk::prism_element_k2(input), "anisotropic Prism2 stability");
+    if (!laminate) {
+        // The cube's xyz hourglass has zero face/cell means. Its P2 and
+        // projected P1 gradients vanish by parity, isolating stabilization.
+        std::vector<double> hourglass(e.dof_points.size());
+        for (std::size_t a = 0; a < hourglass.size(); ++a) {
+            const auto& x = e.dof_points[a];
+            hourglass[a] = (x[0] - .5) * (x[1] - .5) * (x[2] - .5);
+        }
+        for (const auto* projection : {&e.displacement_projection,
+                                       &e.gradient_projection[0],
+                                       &e.gradient_projection[1],
+                                       &e.gradient_projection[2]})
+            for (std::size_t i = 0; i < projection->rows; ++i) {
+                double value = 0;
+                for (std::size_t a = 0; a < hourglass.size(); ++a)
+                    value += (*projection)(i, a) * hourglass[a];
+                near(value, 0, kRelativeDoor, 0, "hourglass lies in projector kernel");
+            }
+        const double norm2 =
+            std::inner_product(hourglass.begin(), hourglass.end(), hourglass.begin(), 0.);
+        require(norm2 > 0, "nonzero hourglass witness");
+        for (std::size_t d = 0; d < 3; ++d) {
+            double energy = 0;
+            for (std::size_t a = 0; a < hourglass.size(); ++a)
+                for (std::size_t b = 0; b < hourglass.size(); ++b)
+                    energy += hourglass[a] * e.stiffness(3 * a + d, 3 * b + d) * hourglass[b];
+            // Unit cube: volume=1, maximum extent h=1; analytic scale.
+            near(energy, (108. / 13) * norm2, 0, kRelativeDoor, "Voigt-scaled kernel energy");
+        }
+    }
+    for (const auto* matrix : {&e.stiffness, &e.condensed_stiffness}) {
+        const double scale = maximum(matrix->values);
+        require(std::isfinite(scale) && scale > 0, "finite nonzero anisotropic stiffness");
+        for (std::size_t i = 0; i < matrix->rows; ++i)
+            for (std::size_t j = 0; j < matrix->cols; ++j)
+                near((*matrix)(i, j), (*matrix)(j, i), kRelativeDoor * scale, 0, "symmetry");
+        // Affine means equal centroid values, so all six rigid motions can be
+        // sampled at dof_points for both full and statically condensed matrices.
+        for (std::size_t mode = 0; mode < 6; ++mode) {
+            std::vector<double> rigid(matrix->rows);
+            for (std::size_t a = 0; a < matrix->rows / 3; ++a) {
+                const auto& x = e.dof_points[a];
+                if (mode < 3) {
+                    rigid[3 * a + mode] = 1;
+                } else {
+                    const auto d = mode - 3;
+                    rigid[3 * a + (d + 1) % 3] = -x[(d + 2) % 3];
+                    rigid[3 * a + (d + 2) % 3] = x[(d + 1) % 3];
+                }
+            }
+            for (std::size_t i = 0; i < matrix->rows; ++i) {
+                double force = 0;
+                for (std::size_t j = 0; j < matrix->cols; ++j)
+                    force += (*matrix)(i, j) * rigid[j];
+                near(force, 0, kRelativeDoor * scale, 0, "six rigid modes remain null");
+            }
+        }
+        // 3-2-1 pins at bottom vertices (0,0), (1,0), (1,1) remove precisely
+        // the rigid motions. Independent Cholesky detects any other zero or
+        // negative mode, including virtual modes hidden by affine patch tests.
+        const std::array<std::size_t, 6> pins{0, 1, 2, 4, 5, 8};
+        std::vector<std::size_t> free;
+        for (std::size_t i = 0; i < matrix->rows; ++i)
+            if (std::find(pins.begin(), pins.end(), i) == pins.end())
+                free.push_back(i);
+        vk::K2Matrix lower(free.size(), free.size());
+        for (std::size_t i = 0; i < free.size(); ++i)
+            for (std::size_t j = 0; j <= i; ++j) {
+                double value = (*matrix)(free[i], free[j]);
+                for (std::size_t k = 0; k < j; ++k)
+                    value -= lower(i, k) * lower(j, k);
+                if (i == j) {
+                    require(std::isfinite(value) && value > kRelativeDoor * scale,
+                            "anisotropic element is positive definite after rigid-mode pins");
+                    lower(i, j) = std::sqrt(value);
+                } else {
+                    lower(i, j) = value / lower(j, j);
+                }
+            }
+    }
+}
+void prism2_invalid_scale(const std::array<double, 36>& C) {
+    auto input = prism2();
+    input.C = C;
+    const auto result = vk::prism_element_k2(input);
+    rejected(result, "invalid supplied-C stabilization");
+    require(result.error().path == "vem/k2/material",
+            "invalid stabilization must fail through the material error path");
+}
 // Pure affine engineering shear gamma=1: u_component=x_derivative. Its
 // integrated energy u^T K u is V*C_ss, without a factor of two. Unequal shear
 // moduli expose the (xy,yz,xz) versus (yz,xz,xy) permutation.
@@ -879,6 +980,29 @@ int main(int argc, char** argv) {
                     "no-C deterministic displacement/temperature");
         });
     timed(suite, "kernel isotropic full-C equivalence", kernel_equivalence);
+    timed(
+        suite, "Prism2 orthotropic stabilization and stability", [&] { prism2_stability(false); });
+    timed(suite, "Prism2 copper laminate stability", [&] { prism2_stability(true); });
+    for (const auto& [label, factor] : std::array<std::pair<const char*, double>, 6>{
+             {{"zero", 0.},
+              {"negative", -1.},
+              {"overflow", 1e200},
+              {"underflow", 1e-200},
+              {"infinite", std::numeric_limits<double>::infinity()},
+              {"NaN", std::numeric_limits<double>::quiet_NaN()}}})
+        timed(suite, "Prism2 rejects invalid Voigt scale " + std::string(label), [&] {
+            auto C = isotropic(2, .2);
+            C[0] += 1; // SPD anisotropic tensor before scaling.
+            for (auto& value : C)
+                value *= factor;
+            prism2_invalid_scale(C);
+        });
+    timed(suite, "Prism2 rejects zero Voigt denominator", [&] {
+        std::array<double, 36> C{};
+        for (std::size_t i = 0; i < 6; ++i)
+            C[7 * i] = i < 3 ? 3 : -6; // kappa=1, mu=-3.
+        prism2_invalid_scale(C);
+    });
     timed(suite, "raw parent-column copper lookup", lookup_raw);
     timed(suite, "raw missing-map lookup", lookup_missing);
     for (auto kind : {pf::Kind::Hex27, pf::Kind::Prism1, pf::Kind::Prism2}) {

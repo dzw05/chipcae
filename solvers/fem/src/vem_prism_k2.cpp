@@ -656,9 +656,22 @@ Expected<PrismK2Element> prism_element_k2(const PrismK2Input& cell) {
         const double coupling = C[1] + C[2] + C[8];
         const double kappa = (normal + 2 * coupling) / 9;
         const double shear = (normal - coupling + 3 * (C[21] + C[28] + C[35])) / 15;
-        young = 9 * kappa * shear / (3 * kappa + shear);
+        const double denominator = 3 * kappa + shear;
+        if (!std::isfinite(kappa) || !(kappa > 0) || !std::isfinite(shear) || !(shear > 0) ||
+            !std::isfinite(denominator) || !(denominator > 0)) {
+            return Error{"vem/k2/material", "require finite positive Voigt moduli and denominator"};
+        }
+        young = 9 * kappa * shear / denominator;
+        // Even positive finite averages can overflow or underflow in Eeq.
+        // Fail closed rather than lose coercivity on ker(Pi2).
+        if (!std::isfinite(young) || !(young > 0)) {
+            return Error{"vem/k2/material", "require finite positive Voigt stabilization modulus"};
+        }
     }
     const double stabilization = young * result.volume / (result.scale * result.scale);
+    if (cell.C && (!std::isfinite(stabilization) || !(stabilization > 0))) {
+        return Error{"vem/k2/material", "require finite positive supplied-C stabilization scale"};
+    }
     const auto penalty = multiply(transpose(residual), residual);
     for (std::size_t a = 0; a < count; ++a) {
         for (std::size_t b = 0; b < count; ++b) {
