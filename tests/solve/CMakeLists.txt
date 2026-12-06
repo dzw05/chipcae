@@ -351,6 +351,47 @@ chipcae_set_warnings(chipcae_test_solve_outline_contains)
 add_test(NAME solve_outline_contains COMMAND chipcae_test_solve_outline_contains)
 set_tests_properties(solve_outline_contains PROPERTIES TIMEOUT 30 LABELS "solve;cut")
 
+add_executable(chipcae_test_solve_fvm_thermal_pc_select test_fvm_thermal_pc_select.cpp)
+target_compile_features(chipcae_test_solve_fvm_thermal_pc_select PRIVATE cxx_std_20)
+target_include_directories(chipcae_test_solve_fvm_thermal_pc_select PRIVATE
+    ${PROJECT_SOURCE_DIR}/apps/chipcae-solve/src)
+chipcae_set_warnings(chipcae_test_solve_fvm_thermal_pc_select)
+add_test(NAME solve_fvm_thermal_pc_select COMMAND chipcae_test_solve_fvm_thermal_pc_select)
+set_tests_properties(solve_fvm_thermal_pc_select PROPERTIES TIMEOUT 30 LABELS "solve;fvm")
+
+# Test expectations come from the dependency headers, never the solver's PC log.
+# Keep this compile-only probe local to the test harness and optional backend.
+if(_solve_backend)
+    function(_solve_fvm_test_hypre_capability)
+        include(CMakePushCheckState)
+        include(CheckCXXSourceCompiles)
+        cmake_push_check_state(RESET)
+        set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+        set(CMAKE_REQUIRED_LIBRARIES mfem)
+        check_cxx_source_compiles("#include <petscconf.h>
+            #ifndef PETSC_HAVE_HYPRE
+            #error PETSc has no hypre
+            #endif
+            int main() { return 0; }" _solve_fvm_petsc_have_hypre)
+        cmake_pop_check_state()
+        set(_solve_fvm_effective_hypre 0)
+        if(_solve_fvm_petsc_have_hypre AND NOT CHIPCAE_FVM_FORCE_NO_HYPRE)
+            set(_solve_fvm_effective_hypre 1)
+        endif()
+        set(_solve_fvm_effective_hypre ${_solve_fvm_effective_hypre} PARENT_SCOPE)
+    endfunction()
+    _solve_fvm_test_hypre_capability()
+    add_test(NAME solve_fvm_default_amg COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_fvm_default_amg.py
+        $<TARGET_FILE:chipcae-solve> "${MPIEXEC_EXECUTABLE}"
+        --have-hypre ${_solve_fvm_effective_hypre}
+        --numproc-flag=${MPIEXEC_NUMPROC_FLAG}
+        "--mpi-preflags=${MPIEXEC_PREFLAGS}" "--mpi-postflags=${MPIEXEC_POSTFLAGS}")
+    set_tests_properties(solve_fvm_default_amg PROPERTIES
+        TIMEOUT 900 LABELS "solve;fvm;numerical;mpi"
+        ENVIRONMENT "OMP_NUM_THREADS=2;OPENBLAS_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+
 if(_solve_backend)
     add_executable(chipcae_test_solve_cutgeom_nc_consume_outline test_cutgeom_nc_consume_outline.cpp)
     target_link_libraries(chipcae_test_solve_cutgeom_nc_consume_outline PRIVATE
@@ -366,7 +407,8 @@ endif()
 if(TARGET chipcae_solve_inputs AND _solve_backend)
     add_test(NAME solve_fvm_solver_convergence COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/test_fvm_solver_convergence.py
-        $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE})
+        $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE}
+        --have-hypre ${_solve_fvm_effective_hypre})
     set_tests_properties(solve_fvm_solver_convergence PROPERTIES
         TIMEOUT 600 LABELS "solve;fvm;numerical;mpi"
         ENVIRONMENT "OMP_NUM_THREADS=2;OPENBLAS_NUM_THREADS=1")
