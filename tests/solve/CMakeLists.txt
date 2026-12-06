@@ -535,12 +535,19 @@ if(_solve_backend)
 endif()
 
 # Body PieceUnion acceptance through the public CLI and region consumer API.
+set(CHIPCAE_REGION_UNION_CTEST_TIMEOUT "900" CACHE STRING
+    "CTest timeout in seconds for region PieceUnion acceptance")
+if(NOT CHIPCAE_REGION_UNION_CTEST_TIMEOUT MATCHES "^[0-9]+$" OR
+   NOT CHIPCAE_REGION_UNION_CTEST_TIMEOUT MATCHES "[1-9]")
+    message(FATAL_ERROR
+        "CHIPCAE_REGION_UNION_CTEST_TIMEOUT='${CHIPCAE_REGION_UNION_CTEST_TIMEOUT}' must be a positive integer")
+endif()
 if(_solve_backend)
     add_test(NAME solve_region_piece_union COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/test_region_piece_union.py
         $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE} ${PROJECT_SOURCE_DIR})
     set_tests_properties(solve_region_piece_union PROPERTIES
-        TIMEOUT 900 LABELS "cut;numerical;parts")
+        TIMEOUT ${CHIPCAE_REGION_UNION_CTEST_TIMEOUT} LABELS "cut;numerical;parts")
     set_tests_properties(solve_region_piece_union PROPERTIES RESOURCE_LOCK chipcae_highmem)
     set_property(TEST solve_region_piece_union APPEND PROPERTY LABELS highmem)
 
@@ -578,7 +585,7 @@ if(_solve_backend)
         --fvm-baselines-only
         --baseline-output ${CMAKE_CURRENT_BINARY_DIR}/region-union-fvm-baselines/baselines.json)
     set_tests_properties(solve_region_piece_union_fvm_baselines PROPERTIES
-        TIMEOUT 900 LABELS "cut;numerical;parts")
+        TIMEOUT ${CHIPCAE_REGION_UNION_CTEST_TIMEOUT} LABELS "cut;numerical;parts")
     set_tests_properties(solve_region_piece_union_fvm_baselines PROPERTIES RESOURCE_LOCK chipcae_highmem)
     set_property(TEST solve_region_piece_union_fvm_baselines APPEND PROPERTY LABELS highmem)
 endif()
@@ -635,4 +642,25 @@ if(_solve_backend)
         $<TARGET_FILE:chipcae-solve> ${PROJECT_SOURCE_DIR})
     set_tests_properties(solve_fvm_psf_remainder_ring PROPERTIES
         TIMEOUT 300 LABELS "solve;numerical;cut")
+endif()
+
+add_test(NAME solve_region_union_timeout_config COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_region_union_timeout_config.py)
+set_tests_properties(solve_region_union_timeout_config PROPERTIES
+    TIMEOUT 60 LABELS "solve;configuration;unit;tierA;owner:M3")
+
+if(TARGET chipcae_solve_inputs AND _solve_backend)
+    add_test(NAME solve_fvm_layout_determinism COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_fvm_layout_determinism.py
+        $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE})
+    set_tests_properties(solve_fvm_layout_determinism PROPERTIES
+        TIMEOUT 600 LABELS "solve;fvm;numerical")
+    foreach(_elastic_check IN ITEMS diagnostics-jacobi diagnostics-gamg failure inner
+            pc_type ksp_type ksp_pc_side ksp_norm_type numerical option-state)
+        add_test(NAME solve_fvm_elastic_ksp_${_elastic_check} COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/test_fvm_layout_determinism.py
+            $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE} --check ${_elastic_check})
+        set_tests_properties(solve_fvm_elastic_ksp_${_elastic_check} PROPERTIES
+            TIMEOUT 600 LABELS "solve;fvm;numerical")
+    endforeach()
 endif()
