@@ -177,10 +177,9 @@ void append_control(const std::filesystem::path& path, const std::string& line) 
     }
     if (ok)
         ok = ::fsync(fd) == 0;
-    const bool rollback_failed = !ok && end >= 0 && ::ftruncate(fd, end) != 0;
+    if (!ok && end >= 0)
+        ::ftruncate(fd, end);
     const auto closed = ::close(fd);
-    if (rollback_failed)
-        throw std::runtime_error("Control append rollback failed");
     if (!ok || closed != 0)
         throw std::runtime_error("Control append failed");
 }
