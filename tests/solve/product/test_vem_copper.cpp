@@ -1,5 +1,6 @@
 #include "chipcae/solve/mixture.hpp"
 #include "fvm_test_util.hpp"
+#include "pre_copper/product_pipeline.hpp"
 #include "product_copper.hpp"
 #include "product_k2_stress.hpp"
 #include "product_pipeline.hpp"
@@ -84,7 +85,8 @@ void relative(std::span<const double> got,
     }
     near(error, 0, kRelativeDoor * scale, 0, context);
 }
-std::vector<std::uint64_t> bits(const pf::Result& r) {
+template <class Result>
+std::vector<std::uint64_t> bits(const Result& r) {
     std::vector<std::uint64_t> out{r.displacement.size(), r.temperature.size()};
     for (const auto* values : {&r.displacement, &r.temperature})
         for (double value : *values)
@@ -96,6 +98,21 @@ std::vector<std::uint64_t> no_c_bits(pf::Kind kind) {
     const auto grid = take(fv::build_grid(arrays), "baseline grid");
     const auto p = block(arrays, grid, kind);
     return bits(take(pf::solve(grid, heat(grid), p), "no-C baseline solve"));
+}
+void pre_change_baseline(pf::Kind kind) {
+    namespace old = chipcae::solvers::fem::pre_copper;
+    const auto arrays = cube(2);
+    const auto grid = take(fv::build_grid(arrays), "pre-change grid");
+    const auto p = block(arrays, grid, kind);
+    auto reference = app::pre_copper_product::problem(inputs(arrays, false), arrays, nullptr, grid);
+    for (auto& c : reference.cells)
+        c.kind = static_cast<old::Kind>(kind);
+    for (const auto& c : p.cells)
+        require(!c.material.C, "baseline exercises the absent-C path");
+    const auto want = take(old::solve(grid, heat(grid), reference), "pre-change scalar solve");
+    const auto got = take(pf::solve(grid, heat(grid), p), "current scalar solve");
+    require(bits(got) == bits(want),
+            "all no-C displacement/temperature bits and vector lengths match pre-change solver");
 }
 // Platform-specific baselines stay in the build directory. Capture before changing
 // production, then check with exactly the same compiler/options/dependencies.
@@ -577,6 +594,267 @@ void endpoint(pf::Kind kind, double fraction) {
     relative(got.displacement, want.displacement, "copper endpoint displacement");
 }
 
+// Reuse cut_bilayer.cpp:329,337's 1% relative cross-discretization gate for
+// maximum displacement and center warpage. Isotropic VEM stress-rate floors:
+// vem_prism.cpp:52 (k=1), vem_k2.cpp:21-25 (k=2). For fixed SPD C, stress and
+// energy norms have the same h order.
+constexpr double kLaminateDoor = .01, kFirstOrderDoor = .8, kSecondOrderDoor = 1.5;
+using Gradient = std::array<pf::Point, 3>;
+using Strain = std::array<double, 6>;
+Strain engineering(const Gradient& g) {
+    return {g[0][0], g[1][1], g[2][2], g[1][2] + g[2][1], g[0][2] + g[2][0], g[0][1] + g[1][0]};
+}
+Strain hex_strain(const pf::Cell& c, const pf::Result& r, std::size_t cell, const pf::Point& x) {
+    const pf::Point lo{c.footprint[0][0], c.footprint[0][1], c.z0};
+    const pf::Point hi{c.footprint[2][0], c.footprint[2][1], c.z1};
+    std::array<std::array<double, 3>, 3> value{}, derivative{};
+    for (std::size_t a = 0; a < 3; ++a) {
+        const double t = (x[a] - lo[a]) / (hi[a] - lo[a]);
+        value[a] = {2 * (t - .5) * (t - 1), 4 * t * (1 - t), 2 * t * (t - .5)};
+        derivative[a] = {(4 * t - 3) / (hi[a] - lo[a]),
+                         (4 - 8 * t) / (hi[a] - lo[a]),
+                         (4 * t - 1) / (hi[a] - lo[a])};
+    }
+    Gradient g{};
+    for (std::size_t k = 0; k < 3; ++k)
+        for (std::size_t j = 0; j < 3; ++j)
+            for (std::size_t i = 0; i < 3; ++i) {
+                const std::array<std::size_t, 3> index{i, j, k};
+                const auto node = r.cell_nodes[cell][i + 3 * j + 9 * k];
+                for (std::size_t a = 0; a < 3; ++a) {
+                    double weight = 1;
+                    for (std::size_t b = 0; b < 3; ++b)
+                        weight *= a == b ? derivative[b][index[b]] : value[b][index[b]];
+                    for (std::size_t d = 0; d < 3; ++d)
+                        g[d][a] += weight * r.displacement[3 * node + d];
+                }
+            }
+    return engineering(g);
+}
+constexpr pf::Point kAmplitude{.2, -.3, .4};
+double manufactured_value(const pf::Point& x, std::size_t d, const app::Constitutive& m) {
+    return kAmplitude[d] *
+               (x[0] * x[0] * x[0] + x[1] * x[1] * x[1] + x[2] * x[2] * x[2] + x[0] * x[1] * x[2]) +
+           kRise * m.alpha[static_cast<int>(d)] * x[d];
+}
+Strain manufactured_strain(const pf::Point& x, const app::Constitutive& m) {
+    Gradient g{};
+    for (std::size_t d = 0; d < 3; ++d)
+        for (std::size_t a = 0; a < 3; ++a)
+            g[d][a] = kAmplitude[d] * (3 * x[a] * x[a] + x[(a + 1) % 3] * x[(a + 2) % 3]) +
+                      (a == d ? kRise * m.alpha[static_cast<int>(d)] : 0);
+    return engineering(g);
+}
+pf::Point manufactured_body(const pf::Point& x, const app::Constitutive& m) {
+    // f_i = -sum_b d_b sigma_ib. Differentiate the analytic polynomial,
+    // not the discrete stiffness or a sampled/interpolated exact solution.
+    constexpr std::array<std::array<int, 3>, 3> slot{{{0, 5, 4}, {5, 1, 3}, {4, 3, 2}}};
+    pf::Point body{};
+    for (std::size_t b = 0; b < 3; ++b) {
+        Gradient hessian{};
+        for (std::size_t d = 0; d < 3; ++d)
+            for (std::size_t a = 0; a < 3; ++a)
+                hessian[d][a] = kAmplitude[d] * (a == b ? 6 * x[a] : x[3 - a - b]);
+        const auto derivative = engineering(hessian);
+        for (std::size_t i = 0; i < 3; ++i)
+            for (std::size_t j = 0; j < 6; ++j)
+                body[i] -= m.C(slot[i][b], static_cast<int>(j)) * derivative[j];
+    }
+    return body;
+}
+double energy_error(const pf::Problem& p, const pf::Result& r, const app::Constitutive& m) {
+    const auto kind = p.cells.front().kind;
+    std::vector<pf::internal::K2ProjectedGradient> projected;
+    if (kind == pf::Kind::Prism2)
+        projected = take(pf::internal::k2_projected_gradients(p, r), "MMS k2 recovery");
+    double error = 0, exact_energy = 0;
+    // Independent tensor Gauss integration; degree 8 exceeds the degree 4
+    // of the squared analytic strain error (including all mixed terms).
+    const auto& rule = mfem::IntRules.Get(mfem::Geometry::CUBE, 8);
+    for (std::size_t cell = 0; cell < p.cells.size(); ++cell) {
+        const auto& c = p.cells[cell];
+        Strain constant{};
+        if (kind == pf::Kind::Prism1) {
+            vk::PrismCellInput input{c.footprint,
+                                     c.z0,
+                                     c.z1,
+                                     {c.material.young, c.material.poisson, c.material.alpha},
+                                     c.eta,
+                                     kRise,
+                                     c.material.C,
+                                     c.material.alpha3};
+            const auto e = take(vk::prism_element(input), "MMS k1 strain projection");
+            constexpr std::array<int, 6> order{0, 1, 2, 4, 5, 3};
+            for (std::size_t a = 0; a < 6; ++a)
+                for (std::size_t n = 0; n < r.cell_nodes[cell].size(); ++n)
+                    for (std::size_t d = 0; d < 3; ++d)
+                        constant[a] += e.strain_projection(order[a], static_cast<int>(3 * n + d)) *
+                                       r.displacement[3 * r.cell_nodes[cell][n] + d];
+        }
+        const pf::Point lo{c.footprint[0][0], c.footprint[0][1], c.z0};
+        const pf::Point length{c.footprint[2][0] - lo[0], c.footprint[2][1] - lo[1], c.z1 - lo[2]};
+        for (int q = 0; q < rule.GetNPoints(); ++q) {
+            const auto& ip = rule.IntPoint(q);
+            const pf::Point x{
+                lo[0] + length[0] * ip.x, lo[1] + length[1] * ip.y, lo[2] + length[2] * ip.z};
+            Strain got = constant;
+            if (kind == pf::Kind::Hex27)
+                got = hex_strain(c, r, cell, x);
+            if (kind == pf::Kind::Prism2) {
+                const auto& projection = projected[cell];
+                Gradient g{};
+                for (std::size_t d = 0; d < 3; ++d)
+                    for (std::size_t a = 0; a < 3; ++a) {
+                        g[d][a] = projection.grad[d][a][0];
+                        for (std::size_t b = 0; b < 3; ++b)
+                            g[d][a] += projection.grad[d][a][b + 1] *
+                                       (x[b] - projection.center[b]) / projection.scale;
+                    }
+                got = engineering(g);
+            }
+            const auto want = manufactured_strain(x, m);
+            const double weight = ip.weight * length[0] * length[1] * length[2];
+            for (std::size_t a = 0; a < 6; ++a)
+                for (std::size_t b = 0; b < 6; ++b) {
+                    const auto C = m.C(static_cast<int>(a), static_cast<int>(b));
+                    error += weight * (got[a] - want[a]) * C * (got[b] - want[b]);
+                    exact_energy += weight * want[a] * C * want[b];
+                }
+        }
+    }
+    require(std::isfinite(error) && error > 1e-28 && exact_energy > 0,
+            "nonzero finite MMS energy norm");
+    return std::sqrt(error / exact_energy);
+}
+void manufactured_convergence(pf::Kind kind) {
+    const auto m = app::mixture(base_material(), metal_material(), .5);
+    constexpr std::array<int, 3> refinements{2, 3, 4};
+    std::array<double, 3> errors{};
+    std::size_t level = 0;
+    for (int n : refinements) {
+        auto arrays = cube(n);
+        arrays.copper_layer_of_layer = {0};
+        arrays.copper_phi.assign(static_cast<std::size_t>(n * n), .5);
+        const auto grid = take(fv::build_grid(arrays), "anisotropic MMS grid");
+        auto p = app::product::problem(inputs(arrays, true), arrays, nullptr, grid);
+        for (auto& c : p.cells)
+            c.kind = kind;
+        p.body = [m](const pf::Point& x) { return manufactured_body(x, m); };
+        p.essential = [m](const pf::Point& x, std::size_t d) -> std::optional<double> {
+            if (x[0] == 0 || x[0] == 1 || x[1] == 0 || x[1] == 1 || x[2] == 0 || x[2] == 1)
+                return manufactured_value(x, d, m);
+            return std::nullopt;
+        };
+        const auto r = take(pf::solve(grid, heat(grid), p), "anisotropic manufactured solve");
+        residual(r);
+        require(r.free_dofs > 0, "MMS solves free interior DOFs");
+        errors[level] = energy_error(p, r, m);
+        std::cout << "MMS kind=" << static_cast<int>(kind) << " n=" << n
+                  << " relative_energy_error=" << errors[level] << '\n';
+        ++level;
+    }
+    const double floor = kind == pf::Kind::Prism1 ? kFirstOrderDoor : kSecondOrderDoor;
+    for (std::size_t i = 1; i < errors.size(); ++i) {
+        require(errors[i] < errors[i - 1], "MMS error strictly decreases at each refinement");
+        const double rate = std::log(errors[i - 1] / errors[i]) /
+                            std::log(static_cast<double>(refinements[i]) / refinements[i - 1]);
+        std::cout << "MMS adjacent energy rate=" << rate << " floor=" << floor << '\n';
+        require(std::isfinite(rate) && rate >= floor, "existing per-order energy-rate floor");
+    }
+    // Least-squares log(error) vs log(h), using all three refinement levels.
+    double mean_h = 0, mean_error = 0;
+    for (std::size_t i = 0; i < errors.size(); ++i) {
+        mean_h += std::log(1.0 / refinements[i]) / 3;
+        mean_error += std::log(errors[i]) / 3;
+    }
+    double covariance = 0, variance = 0;
+    for (std::size_t i = 0; i < errors.size(); ++i) {
+        const double log_h = std::log(1.0 / refinements[i]) - mean_h;
+        covariance += log_h * (std::log(errors[i]) - mean_error);
+        variance += log_h * log_h;
+    }
+    const double slope = covariance / variance;
+    std::cout << "MMS least-squares energy slope=" << slope << " floor=" << floor << '\n';
+    require(std::isfinite(slope) && slope >= floor, "three-level MMS least-squares energy slope");
+}
+struct LaminateObservables {
+    double maximum_displacement{}, center_warpage{};
+};
+LaminateObservables laminate_observables(const pf::Result& r) {
+    LaminateObservables out;
+    double center = 0, corners = 0;
+    std::size_t center_count = 0, corner_count = 0;
+    for (std::size_t n = 0; n < r.nodes.size(); ++n) {
+        pf::Point u{};
+        for (std::size_t d = 0; d < 3; ++d)
+            u[d] = r.displacement[3 * n + d];
+        out.maximum_displacement = std::max(out.maximum_displacement, norm(u));
+        const auto& x = r.nodes[n];
+        if (x[2] != .3)
+            continue;
+        if (x[0] == .5 && x[1] == .5) {
+            center = u[2];
+            ++center_count;
+        }
+        if ((x[0] == 0 || x[0] == 1) && (x[1] == 0 || x[1] == 1)) {
+            corners += u[2] / 4;
+            ++corner_count;
+        }
+    }
+    require(center_count == 1 && corner_count == 4, "unique top center and corner point DOFs");
+    // The corner-plane value at the center is their average. Subtraction
+    // removes the arbitrary rigid translation/tilt of the 3-2-1 constraints.
+    out.center_warpage = center - corners;
+    require(out.maximum_displacement > 0 && std::abs(out.center_warpage) > kPatchDoor,
+            "nonzero laminate displacement and bending witness");
+    return out;
+}
+void laminate_comparison(pf::Kind kind, double fraction) {
+    constexpr int n = 8;
+    auto arrays = boxes({uniform(n), uniform(n), {0, .05, .1, .15, .2, .25, .3}}, true);
+    // Two cells through each of three physical layers; only the top layer
+    // contains copper, so uniform temperature produces a bending laminate.
+    for (std::size_t i = 0; i < arrays.attr_table.entries.size(); ++i)
+        arrays.attr_table.entries[i].layer = "L" + std::to_string(i / 2);
+    arrays.copper_layer_of_layer = {-1, -1, 0};
+    arrays.copper_phi.assign(n * n, fraction);
+    auto in = inputs(arrays, true);
+    in.stack.layers = {in.stack.layers[0], in.stack.layers[2], in.stack.layers[4]};
+    in.stack.layers[0].copper.reset();
+    in.stack.layers[1].copper.reset();
+    const auto grid = take(fv::build_grid(arrays), "three-layer laminate grid");
+    const auto fem = app::product::problem(in, arrays, nullptr, grid);
+    const auto q2 = take(pf::solve(grid, heat(grid), fem), "laminate FEM Q2 reference");
+    residual(q2);
+    const auto want = laminate_observables(q2);
+    auto vem = fem;
+    std::size_t prism_count = 0, copper_prism_count = 0;
+    for (auto& c : vem.cells)
+        if (c.footprint[0][0] == 0 && c.footprint[0][1] == 0) {
+            // The product discretization is Hex27 in regular cells and
+            // VEM in boundary columns. Keep a conforming VEM column in
+            // all three layers, including the copper layer.
+            c.kind = kind;
+            ++prism_count;
+            if (c.material.C)
+                ++copper_prism_count;
+        }
+    require(prism_count == 6 && copper_prism_count == 2,
+            "hybrid laminate exercises VEM in each layer and copper cells");
+    const auto r = take(pf::solve(grid, heat(grid), vem), "laminate VEM solve");
+    residual(r);
+    const auto got = laminate_observables(r);
+    std::cout << "laminate f=" << fraction << " kind=" << static_cast<int>(kind)
+              << " maximum=" << got.maximum_displacement << " Q2=" << want.maximum_displacement
+              << " center_warpage=" << got.center_warpage << " Q2=" << want.center_warpage << '\n';
+    near(got.maximum_displacement,
+         want.maximum_displacement,
+         0,
+         kLaminateDoor,
+         "VEM/FEM Q2 maximum displacement");
+    near(got.center_warpage, want.center_warpage, 0, kLaminateDoor, "VEM/FEM Q2 center warpage");
+}
+
 } // namespace
 int main(int argc, char** argv) {
     PetscSession petsc(argc, argv);
@@ -590,6 +868,10 @@ int main(int argc, char** argv) {
         });
         return suite.finish();
     }
+    for (auto kind : {pf::Kind::Hex27, pf::Kind::Prism1, pf::Kind::Prism2})
+        timed(suite,
+              "pre-change no-C bitwise baseline " + std::to_string(static_cast<int>(kind)),
+              [&] { pre_change_baseline(kind); });
     timed(suite, "planar copper adapter", adapter_accepts_copper);
     for (auto kind : {pf::Kind::Hex27, pf::Kind::Prism1, pf::Kind::Prism2})
         timed(suite, "no-C bitwise repeat " + std::to_string(static_cast<int>(kind)), [&] {
@@ -642,6 +924,16 @@ int main(int argc, char** argv) {
             coupled_energy(order);
         });
     timed(suite, "Hex27 normal/shear coupling", hex_coupling);
+    for (auto kind : {pf::Kind::Prism1, pf::Kind::Prism2})
+        for (double fraction : {.3, .7})
+            timed(suite,
+                  "three-layer VEM/FEM Q2 laminate " + std::to_string(static_cast<int>(kind)) +
+                      " f=" + std::to_string(fraction),
+                  [&] { laminate_comparison(kind, fraction); });
+    for (auto kind : {pf::Kind::Hex27, pf::Kind::Prism1, pf::Kind::Prism2})
+        timed(suite, "anisotropic three-level MMS " + std::to_string(static_cast<int>(kind)), [&] {
+            manufactured_convergence(kind);
+        });
     // These errors are inherited from FEM pipeline.cpp:731-753. Each case is
     // independent so one early copper rejection cannot hide the other failures.
     using Mutation = std::function<void(LookupFixture&)>;
