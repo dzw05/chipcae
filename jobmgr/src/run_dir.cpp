@@ -15,6 +15,7 @@
 #include <jsoncons_ext/jsonschema/jsonschema.hpp>
 #include <sstream>
 #include <stdexcept>
+#include <system_error>
 #include <unistd.h>
 
 namespace chipcae::jobmgr::detail {
@@ -177,9 +178,13 @@ void append_control(const std::filesystem::path& path, const std::string& line) 
     }
     if (ok)
         ok = ::fsync(fd) == 0;
-    if (!ok && end >= 0)
-        ::ftruncate(fd, end);
+    int truncate_error = 0;
+    if (!ok && end >= 0 && ftruncate(fd, end) != 0)
+        truncate_error = errno;
     const auto closed = ::close(fd);
+    if (truncate_error != 0)
+        throw std::system_error(
+            truncate_error, std::generic_category(), "Control append failed: truncate");
     if (!ok || closed != 0)
         throw std::runtime_error("Control append failed");
 }
