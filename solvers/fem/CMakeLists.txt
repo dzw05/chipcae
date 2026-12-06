@@ -122,7 +122,8 @@ if(CHIPCAE_ENABLE_MFEM AND MFEM_USE_PETSC AND CHIPCAE_BUILD_TESTS)
         ${PROJECT_SOURCE_DIR}/solvers/fvm/tests ${PROJECT_SOURCE_DIR}/solvers/fvm/src
         ${PROJECT_SOURCE_DIR}/apps/chipcae-solve/include ${PROJECT_SOURCE_DIR}/apps/chipcae-solve/src
         ${PROJECT_SOURCE_DIR}/io/include ${CMAKE_CURRENT_SOURCE_DIR}/src)
-    target_link_libraries(chipcae_test_product_vem_copper PRIVATE chipcae::fem chipcae::fvm chipcae::material)
+    # The laminate helper is header-only; chipcae::fvm supplies its include path.
+    target_link_libraries(chipcae_test_product_vem_copper PRIVATE chipcae::fem chipcae::fvm)
     chipcae_set_warnings(chipcae_test_product_vem_copper)
     add_test(NAME solve_product_vem_copper COMMAND chipcae_test_product_vem_copper)
     set_tests_properties(solve_product_vem_copper PROPERTIES TIMEOUT 120 LABELS "solve;vem;numerical;tierA;module;owner:M3" ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1")
