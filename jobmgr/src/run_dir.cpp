@@ -177,8 +177,10 @@ void append_control(const std::filesystem::path& path, const std::string& line) 
     }
     if (ok)
         ok = ::fsync(fd) == 0;
-    if (!ok && end >= 0)
-        ::ftruncate(fd, end);
+    if (!ok && end >= 0 && ::ftruncate(fd, end) != 0) {
+        ::close(fd);
+        throw std::runtime_error("Control append failed");
+    }
     const auto closed = ::close(fd);
     if (!ok || closed != 0)
         throw std::runtime_error("Control append failed");
