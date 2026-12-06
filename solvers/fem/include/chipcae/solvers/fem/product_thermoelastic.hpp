@@ -11,6 +11,10 @@ using Point = std::array<double, 3>;
 enum class Kind { Hex27, Prism1, Prism2 };
 struct Material {
     double young{}, poisson{}, alpha{};
+    // Passive test-first interface stub: row-major engineering C in
+    // (xx,yy,zz,yz,xz,xy) order; alpha3 is active only when C is supplied.
+    std::optional<std::array<double, 36>> C{};
+    std::array<double, 3> alpha3{};
 };
 struct Cell {
     Kind kind{};

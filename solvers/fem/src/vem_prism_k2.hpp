@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <functional>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -36,6 +37,10 @@ struct PrismK2Input {
         vertices; // Simple CCW footprint, metres (nonconvex allowed).
     double z0 = 0.0, z1 = 0.0;
     double young = 0.0, poisson = 0.0; // Isotropic, constant per cell, SI units.
+    // Passive test-first interface stub: row-major engineering C in
+    // (xx,yy,zz,yz,xz,xy) order; alpha3 is active only when C is supplied.
+    std::optional<std::array<double, 36>> C{};
+    std::array<double, 3> alpha3{};
 };
 struct K2QuadraturePoint {
     K2Point point;
