@@ -809,7 +809,15 @@ def normalize_paths(value, root):
         return {k: normalize_paths(v, root) for k, v in value.items()}
     if isinstance(value, list):
         return [normalize_paths(v, root) for v in value]
-    return value.replace(str(root.resolve()), '<fixture>') if isinstance(value, str) else value
+    if isinstance(value, str) and os.path.isabs(value):
+        path = os.path.realpath(value)
+        fixture = os.path.realpath(root)
+        if path == fixture:
+            return '<fixture>'
+        prefix = os.path.join(fixture, '')
+        if path.startswith(prefix):
+            return '<fixture>' + os.sep + path[len(prefix):]
+    return value
 
 
 class NormalizePathsAcceptance(unittest.TestCase):

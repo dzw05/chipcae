@@ -9,7 +9,8 @@ outline-only cases. Use --convex-reference and --comparison-base to compare
 against a saved run on the same main base (convex requires main plus R1).
 The convex FVM reference also needs R2's referenced-material lookup fix.
 No-region and outline-only FEM/FVM comparisons against main are mandatory: supply
---main-executable (or CHIPCAE_REGION_UNION_MAIN_EXECUTABLE) or a saved reference.
+--main-executable (or CHIPCAE_REGION_UNION_MAIN_EXECUTABLE). macOS requires an
+existing executable main reference; other platforms may also use a saved reference.
 """
 import argparse
 import copy
@@ -445,6 +446,11 @@ def main():
                         default=os.environ.get('CHIPCAE_REGION_UNION_COMPARISON_BASE') or None,
                         help='common main SHA for pre/post-change comparison')
     args = parser.parse_args()
+    if sys.platform == 'darwin' and (
+            not args.main_executable or not Path(args.main_executable).is_file()
+            or not os.access(args.main_executable, os.X_OK)):
+        parser.error('macOS requires --main-executable (or '
+                     'CHIPCAE_REGION_UNION_MAIN_EXECUTABLE) to be an existing executable file')
     if args.comparison_base is None:
         try:
             base = subprocess.run(['git', '-C', str(args.source), 'merge-base', 'HEAD', 'origin/main'],
