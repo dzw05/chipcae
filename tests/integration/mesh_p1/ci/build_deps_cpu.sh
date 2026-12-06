@@ -109,6 +109,7 @@ validate_capability() (
   cat > "$smoke_dir/CMakeLists.txt" <<'CMAKE' || return
 cmake_minimum_required(VERSION 3.20)
 project(k1_petsc_smoke LANGUAGES C CXX)
+find_package(MPI REQUIRED COMPONENTS CXX)
 find_package(MFEM CONFIG REQUIRED)
 message(STATUS "MFEM_CONFIG=${MFEM_CONFIG}")
 message(STATUS "MFEM_USE_PETSC=${MFEM_USE_PETSC}")
@@ -120,7 +121,7 @@ if(NOT MFEM_USE_PETSC)
     message(FATAL_ERROR "MFEM must export PETSc support")
 endif()
 add_executable(k1_petsc_smoke main.cpp)
-target_link_libraries(k1_petsc_smoke PRIVATE mfem)
+target_link_libraries(k1_petsc_smoke PRIVATE mfem MPI::MPI_CXX)
 CMAKE
   cat > "$smoke_dir/main.cpp" <<'CPP' || return
 #include <mfem.hpp>
