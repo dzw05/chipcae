@@ -15,6 +15,7 @@ import sys
 import tempfile
 import threading
 import time
+import unittest
 import zlib
 
 THERMAL_ONLY = 'not solved: fvm thermal-only stage'
@@ -809,6 +810,52 @@ def normalize_paths(value, root):
     if isinstance(value, list):
         return [normalize_paths(v, root) for v in value]
     return value.replace(str(root.resolve()), '<fixture>') if isinstance(value, str) else value
+
+
+class NormalizePathsAcceptance(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix='normalize-paths-')
+        self.addCleanup(temporary.cleanup)
+        self.parent = Path(temporary.name).resolve()
+        self.real = self.parent / 'private' / 'var' / 'fixture'
+        self.real.mkdir(parents=True)
+        self.alias = self.parent / 'var'
+        self.alias.symlink_to(self.real.parent, target_is_directory=True)
+        self.link = self.alias / 'fixture'
+
+    def test_real_and_symlink_paths_have_identical_placeholders(self):
+        for root in (self.real, self.link):
+            for path in (self.real, self.link):
+                with self.subTest(root=str(root), path=str(path)):
+                    self.assertEqual(normalize_paths(str(path / 'case.json'), root),
+                                     '<fixture>/case.json')
+                    self.assertEqual(normalize_paths(str(path), root), '<fixture>')
+
+    def test_nested_values_repeat_and_idempotence(self):
+        key = str(self.real / 'key.json')
+        value = {key: [str(self.link / 'case.json'),
+                       {'path': str(self.real / 'profile.json')}],
+                 'unchanged': ['direct', 'inf', 7, 1.5, True, False, None]}
+        expected = {key: ['<fixture>/case.json', {'path': '<fixture>/profile.json'}],
+                    'unchanged': ['direct', 'inf', 7, 1.5, True, False, None]}
+        first = normalize_paths(value, self.link)
+        second = normalize_paths(value, self.link)
+        self.assertEqual(first, expected)
+        self.assertEqual(second, expected)
+        self.assertEqual(normalize_paths(first, self.link), expected)
+        self.assertEqual(value[key][0], str(self.link / 'case.json'))
+
+    def test_sibling_prefix_and_embedded_text_stay_unchanged(self):
+        for value in (str(self.real) + '-sibling/case.json',
+                      'path=' + str(self.real / 'case.json'),
+                      'relative/' + str(self.real).lstrip('/') + '/case.json',
+                      str(self.parent / 'elsewhere' / 'case.json')):
+            with self.subTest(value=value):
+                self.assertEqual(normalize_paths(value, self.real), value)
+
+    def test_path_case_is_not_folded(self):
+        value = str(self.real / 'case.json').replace('/fixture/', '/Fixture/')
+        self.assertEqual(normalize_paths(value, self.real), value)
 
 
 def snapshot_fixture(root, name):

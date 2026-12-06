@@ -13,6 +13,8 @@ No-region and outline-only FEM/FVM comparisons against main are mandatory: suppl
 """
 import argparse
 import copy
+import importlib.util
+import io
 import json
 import math
 import os
@@ -25,6 +27,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import unittest
+from unittest.mock import patch
 from types import SimpleNamespace
 
 try:
@@ -481,6 +485,8 @@ def main():
             actual = t.run(name + '-baseline-' + family, ring,
                            outline_only=outline_only, family=family)
             baselines['cases'][key] = actual[3]
+            if family == 'fvm':
+                check_exact_convex_rejects_changes(actual[3])
             # Save successful cases immediately, even when another case fails.
             args.baseline_output.parent.mkdir(parents=True, exist_ok=True)
             args.baseline_output.write_text(json.dumps(baselines, sort_keys=True, indent=2) + '\n')
@@ -638,5 +644,203 @@ def main():
     assert not failures, '\n'.join(failures)
 
 
+class BaselinePolicyAcceptance(unittest.TestCase):
+    """Exercise the real argument parsing and baseline selection without a solver."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix='baseline-policy-')
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.current = self.root / 'current-solver'
+        self.reference_exe = self.root / 'main-solver'
+        for executable in (self.current, self.reference_exe):
+            executable.write_text('#!/bin/sh\nexit 0\n')
+            executable.chmod(0o755)
+        self.base = 'a' * 40
+        self.output = self.root / 'output' / 'baselines.json'
+        self.saved = self.root / 'saved.json'
+        self.calls = []
+        # Keep Acceptance.run's input writes and snapshot selection real. Only the
+        # external solver and its file readback are replaced for policy tests.
+        module = sys.modules[__name__]
+        for context in (patch.object(module, 'region_union_run_process', side_effect=self.process),
+                        patch.object(module, 'read_output', side_effect=self.readback),
+                        patch.dict(os.environ, {}, clear=True),
+                        patch('sys.stdout', new_callable=io.StringIO)):
+            context.start()
+            self.addCleanup(context.stop)
+        # Generate a valid saved reference with the real synthetic input builder.
+        acceptance = Acceptance(self.root, str(self.current), 'unused-mpiexec')
+        cases = {}
+        for name in ('no-region', 'outline-only'):
+            cases['fvm-' + name] = acceptance.run(
+                'saved-' + name, None, family='fvm', outline_only=name == 'outline-only')[3]
+        self.saved.write_text(json.dumps(dict(base=self.base, cases=cases)))
+        self.calls.clear()
+
+    def process(self, command, timeout, env):
+        self.calls.append(command)
+        return SimpleNamespace(returncode=0, stdout='', stderr='',
+                               wall_seconds=0.01, peak_rss_kib=1)
+
+    def readback(self, out, family, **kwargs):
+        summary = dict(T_max=300.0, warpage_pv=0.0)
+        snapshot = dict(family=family, summary=summary,
+                        summary_bits={key: bits(value).hex() for key, value in summary.items()},
+                        mesh_sha256='synthetic-mesh', volumes={3: 0.0, 4: 0.0},
+                        cell_bits={'hex': dict(layer_id=[1], material_id=[1], elem_gid=[0],
+                                               volume=[bits(1.0).hex()])},
+                        inputs={name: json.loads((out.parent / (name + '.json')).read_text())
+                                for name in ('case', 'stack', 'materials', 'profile')})
+        return summary, snapshot['volumes'], {3: {}, 4: {}}, snapshot
+
+    def invoke(self, platform, options=()):
+        argv = ['test_region_piece_union.py', str(self.current), 'unused-mpiexec',
+                str(self.root), '--comparison-base', self.base,
+                '--convex-reference', str(self.saved), '--baseline-output', str(self.output),
+                *options]
+        with patch.object(sys, 'argv', argv), patch.object(sys, 'platform', platform):
+            main()
+
+    def test_mac_requires_usable_main_before_output_or_solver(self):
+        for mode in ((), ('--fvm-baselines-only',)):
+            for source in ('environment', 'argument'):
+                invalid_references = (None, '', str(self.root / 'missing'), str(self.saved),
+                                      str(self.root))
+                for index, invalid in enumerate(invalid_references):
+                    with self.subTest(mode=mode, source=source, reference=invalid):
+                        options = list(mode)
+                        os.environ.pop('CHIPCAE_REGION_UNION_MAIN_EXECUTABLE', None)
+                        if invalid is not None:
+                            if source == 'environment':
+                                os.environ['CHIPCAE_REGION_UNION_MAIN_EXECUTABLE'] = invalid
+                            else:
+                                options += ['--main-executable', invalid]
+                        name = f'rejected-{bool(mode)}-{source}-{index}'
+                        self.output = self.root / name / 'baselines.json'
+                        self.calls.clear()
+                        # A sentinel prevents entering any expensive full-mode gate
+                        # when the missing preflight check incorrectly accepts input.
+                        with patch.object(sys.modules[__name__], 'region_union_run_process',
+                                          side_effect=RuntimeError('solver reached')) as solver:
+                            try:
+                                self.invoke('darwin', options)
+                            except (AssertionError, SystemExit) as error:
+                                if isinstance(error, SystemExit):
+                                    self.assertNotIn(error.code, (None, 0, 77))
+                            except RuntimeError:
+                                self.fail('macOS accepted an unusable main and reached the solver')
+                            else:
+                                self.fail('macOS accepted an unusable main')
+                            solver.assert_not_called()
+                        self.assertFalse(self.output.parent.exists(),
+                                         'invalid main must fail before creating output directories')
+
+    def test_main_output_takes_precedence_over_saved_reference(self):
+        stored = json.loads(self.saved.read_text())
+        for snapshot in stored['cases'].values():
+            snapshot['mesh_sha256'] += '-different-saved-mesh'
+        self.saved.write_text(json.dumps(stored))
+        for platform in ('darwin', 'linux'):
+            for source in ('argument', 'environment'):
+                with self.subTest(platform=platform, source=source):
+                    self.calls.clear()
+                    os.environ.pop('CHIPCAE_REGION_UNION_MAIN_EXECUTABLE', None)
+                    options = ['--fvm-baselines-only']
+                    if source == 'argument':
+                        options += ['--main-executable', str(self.reference_exe)]
+                    else:
+                        os.environ['CHIPCAE_REGION_UNION_MAIN_EXECUTABLE'] = str(self.reference_exe)
+                    self.invoke(platform, options)
+                    self.assertEqual([command[0] for command in self.calls],
+                                     [str(self.current)] * 3 + [str(self.reference_exe)] +
+                                     [str(self.current)] * 3 + [str(self.reference_exe)])
+
+    def test_different_main_output_fails_even_when_saved_reference_matches(self):
+        def different_main(out, family, **kwargs):
+            result = self.readback(out, family, **kwargs)
+            if '-main-' in out.parent.name:
+                result[3]['mesh_sha256'] += '-different-main-mesh'
+            return result
+
+        with patch.object(sys.modules[__name__], 'read_output', side_effect=different_main):
+            with self.assertRaisesRegex(AssertionError, 'convex mesh digest changed'):
+                self.invoke('darwin', ['--fvm-baselines-only', '--main-executable',
+                                       str(self.reference_exe)])
+        self.assertEqual([command[0] for command in self.calls].count(str(self.reference_exe)), 2)
+
+    def test_repeat_and_third_runs_are_compared_bitwise(self):
+        for stage in ('repeat', 'third'):
+            with self.subTest(stage=stage):
+                def changed_repeat(out, family, **kwargs):
+                    result = self.readback(out, family, **kwargs)
+                    if '-' + stage + '-' in out.parent.name:
+                        result[3]['cell_bits']['hex']['volume'][0] = bits(2.0).hex()
+                    return result
+
+                with patch.object(sys.modules[__name__], 'read_output', side_effect=changed_repeat):
+                    with self.assertRaisesRegex(AssertionError, 'FVM cell fields changed bitwise'):
+                        self.invoke('linux', ['--fvm-baselines-only'])
+
+    def test_same_executable_and_wrong_saved_base_are_rejected(self):
+        with self.assertRaisesRegex(AssertionError, 'separately built executable'):
+            self.invoke('darwin', ['--fvm-baselines-only', '--main-executable', str(self.current)])
+        self.assertFalse(self.calls)
+        stored = json.loads(self.saved.read_text())
+        stored['base'] = 'b' * 40
+        self.saved.write_text(json.dumps(stored))
+        with self.assertRaisesRegex(AssertionError, 'same main base'):
+            self.invoke('linux', ['--fvm-baselines-only'])
+        self.assertFalse(self.calls)
+
+    def test_linux_can_use_saved_reference_without_main(self):
+        self.invoke('linux', ['--fvm-baselines-only'])
+        self.assertEqual([command[0] for command in self.calls], [str(self.current)] * 6)
+        actual = json.loads(self.output.read_text())
+        saved = json.loads(self.saved.read_text())
+        for name in saved['cases']:
+            exact_convex(actual['cases'][name], saved['cases'][name])
+
+
+def check_exact_convex_rejects_changes(snapshot):
+    """Use measured snapshots, never hand-written expected floating-point bits."""
+    test = unittest.TestCase()
+    for field, replacement in (('inputs', {}), ('family', 'fem'),
+                               ('mesh_sha256', snapshot['mesh_sha256'] + '-changed'),
+                               ('cell_bits', {})):
+        changed = copy.deepcopy(snapshot)
+        changed[field] = replacement
+        with test.assertRaises(AssertionError, msg=field + ' must compare exactly'):
+            exact_convex(changed, snapshot)
+    for field in ('T_max', 'warpage_pv'):
+        changed = copy.deepcopy(snapshot)
+        original = float(snapshot['summary'][field])
+        before = int(snapshot['summary_bits'][field], 16)
+        adjacent = math.nextafter(original, math.inf)
+        if bin(before ^ int(struct.pack('>d', adjacent).hex(), 16)).count('1') != 1:
+            adjacent = math.nextafter(original, -math.inf)
+        changed['summary'][field] = adjacent
+        changed['summary_bits'][field] = struct.pack('>d', adjacent).hex()
+        after = int(changed['summary_bits'][field], 16)
+        test.assertEqual(bin(before ^ after).count('1'), 1,
+                         'measured fixture must allow a one-bit adjacent-value mutation')
+        with test.assertRaises(AssertionError, msg=field + ' must reject even one bit'):
+            exact_convex(changed, snapshot)
+
+
+def run_baseline_policy_acceptance():
+    # Reuse the existing CTest entry; no extra CLI, registration or full FEM run.
+    utility = Path(__file__).resolve().parents[1] / 'integration/fvm_case_e2e/fvm_case_util.py'
+    spec = importlib.util.spec_from_file_location('region_union_path_acceptance', utility)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    suite = unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromTestCase(cls)
+                               for cls in (BaselinePolicyAcceptance,
+                                           module.NormalizePathsAcceptance))
+    return unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful()
+
+
 if __name__ == '__main__':
+    if not run_baseline_policy_acceptance():
+        raise SystemExit(1)
     main()
