@@ -144,8 +144,8 @@ void adapter_accepts_copper() {
     const auto p = app::product::problem(inputs(arrays, true), arrays, nullptr, grid);
     require(p.cells.size() == 1, "planar metal copper produces a product cell");
 }
-// C/alpha3 are passive interface stubs in this test-first commit. These cases
-// catch dropped tensors in the adapter, each kernel and product recovery.
+// These cases catch dropped C/alpha3 tensors in the adapter, each kernel and
+// product recovery, including the differing internal engineering shear orders.
 using Tensor = std::array<double, 36>;
 Tensor isotropic(double young, double poisson) {
     Tensor C{};

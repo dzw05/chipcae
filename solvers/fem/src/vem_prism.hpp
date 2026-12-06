@@ -29,7 +29,7 @@ struct PrismCellInput {
     double z0, z1;
     PrismMaterial material;
     double eta, delta_temperature;
-    // Passive test-first interface stub: row-major engineering C in
+    // Optional row-major engineering C in
     // (xx,yy,zz,yz,xz,xy) order; alpha3 is active only when C is supplied.
     std::optional<std::array<double, 36>> C{};
     std::array<double, 3> alpha3{};
