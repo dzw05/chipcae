@@ -8,6 +8,7 @@
 #include "chipcae/solvers/fvm/elastic.hpp"
 #include "chipcae/solvers/fvm/thermal.hpp"
 #include "copper_guard.hpp"
+#include "fvm_thermal_pc.hpp"
 #include "product_pipeline.hpp"
 #include "sha256.hpp"
 
@@ -35,6 +36,11 @@ namespace {
 namespace fv = solvers::fvm;
 using Point = std::array<double, 3>;
 using CellKey = std::pair<Index, int>;
+#if defined(PETSC_HAVE_HYPRE) && !defined(CHIPCAE_FVM_FORCE_NO_HYPRE)
+constexpr bool kFvmHaveHypre = true;
+#else
+constexpr bool kFvmHaveHypre = false;
+#endif
 
 void check(PetscErrorCode code) {
     if (code)
@@ -102,7 +108,10 @@ fv::ThermalProblem thermal_problem(const RunInputs& inputs,
     fv::ThermalProblem problem;
     problem.rtol = inputs.linear.rtol;
     problem.max_iter = inputs.linear.max_iter;
-    problem.preconditioner = inputs.family == "fem_vem" ? "gamg" : inputs.linear.preconditioner;
+    problem.preconditioner =
+        inputs.family == "fem_vem"
+            ? "gamg"
+            : detail::fvm_thermal_pc_for(inputs.linear.preconditioner, kFvmHaveHypre).pc;
     problem.T_ref = inputs.T_ref;
     const auto nc = grid.cv_volume.size();
     problem.k.resize(nc);
@@ -1111,7 +1120,24 @@ int run_fvm(const RunInputs& inputs, const std::filesystem::path& output) {
                      << ",\"iterations\":" << thermal.iterations << '}';
                 emit(io::LogLine{1, 0, line.str(), "", 0});
                 line.str("");
-                line << "FVM_LINEAR {\"field\":\"thermal\",\"pc\":\"" << problem.preconditioner
+                // The solver applies prefixed PETSc options after its defaults.
+                // Its KSP is private, so mirror the PC-type override for diagnostics.
+                char pc_type[256] = {};
+                PetscBool pc_set = PETSC_FALSE;
+                check(PetscOptionsGetString(
+                    nullptr, "fvm_thermal_", "-pc_type", pc_type, sizeof(pc_type), &pc_set));
+                const std::string thermal_pc = pc_set ? pc_type : problem.preconditioner;
+                if (inputs.family != "fem_vem" &&
+                    detail::fvm_thermal_pc_for(inputs.linear.preconditioner, kFvmHaveHypre)
+                        .fallback)
+                    emit(io::LogLine{
+                        1,
+                        0,
+                        "FVM_LINEAR_FALLBACK {\"field\":\"thermal\",\"wanted\":\"hypre\","
+                        "\"used\":\"gamg\",\"reason\":\"PETSc built without hypre\"}",
+                        "",
+                        0});
+                line << "FVM_LINEAR {\"field\":\"thermal\",\"pc\":\"" << thermal_pc
                      << "\",\"its\":" << thermal.iterations << ",\"residual\":" << thermal.residual
                      << '}';
                 emit(io::LogLine{1, 0, line.str(), "", 0});

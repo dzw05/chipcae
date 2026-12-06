@@ -64,7 +64,12 @@ Expected<ThermalResult> detail::solve_thermal_on_comm(const FvGrid& g,
             if (!std::isfinite(axis[i]) || (i && !(axis[i] > axis[i - 1])))
                 return invalid("invalid grid axes");
     }
-    if ((p.preconditioner != "jacobi" && p.preconditioner != "gamg") ||
+#if !defined(PETSC_HAVE_HYPRE) || defined(CHIPCAE_FVM_FORCE_NO_HYPRE)
+    if (p.preconditioner == "hypre")
+        return invalid("hypre unavailable");
+#endif
+    if ((p.preconditioner != "jacobi" && p.preconditioner != "gamg" &&
+         p.preconditioner != "hypre") ||
         (p.stabilization != "diag" && p.stabilization != "scalar") || !(p.rtol > 0 && p.rtol < 1) ||
         !std::isfinite(p.rtol) || p.max_iter <= 0 || (p.T_ref && !std::isfinite(*p.T_ref)))
         return invalid("invalid solver options");
@@ -327,7 +332,13 @@ Expected<ThermalResult> detail::solve_thermal_on_comm(const FvGrid& g,
             check(KSPSetType(solver.value, KSPCG), "KSPCG");
             PC pc = nullptr;
             check(KSPGetPC(solver.value, &pc), "KSPGetPC");
-            check(PCSetType(pc, p.preconditioner == "jacobi" ? PCJACOBI : PCGAMG), "PCSetType");
+#if defined(PETSC_HAVE_HYPRE) && !defined(CHIPCAE_FVM_FORCE_NO_HYPRE)
+            if (p.preconditioner == "hypre") {
+                check(PCSetType(pc, PCHYPRE), "PCSetType");
+                check(PCHYPRESetType(pc, "boomeramg"), "PCHYPRESetType");
+            } else
+#endif
+                check(PCSetType(pc, p.preconditioner == "jacobi" ? PCJACOBI : PCGAMG), "PCSetType");
             check(KSPSetTolerances(solver.value, p.rtol, 1e-50, PETSC_DEFAULT, p.max_iter),
                   "tolerances");
             check(KSPSetNormType(solver.value, KSP_NORM_UNPRECONDITIONED), "norm type");

@@ -359,28 +359,9 @@ chipcae_set_warnings(chipcae_test_solve_fvm_thermal_pc_select)
 add_test(NAME solve_fvm_thermal_pc_select COMMAND chipcae_test_solve_fvm_thermal_pc_select)
 set_tests_properties(solve_fvm_thermal_pc_select PROPERTIES TIMEOUT 30 LABELS "solve;fvm")
 
-# Test expectations come from the dependency headers, never the solver's PC log.
-# Keep this compile-only probe local to the test harness and optional backend.
+# Expectations use the configured capability, independently of solver logs.
 if(_solve_backend)
-    function(_solve_fvm_test_hypre_capability)
-        include(CMakePushCheckState)
-        include(CheckCXXSourceCompiles)
-        cmake_push_check_state(RESET)
-        set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
-        set(CMAKE_REQUIRED_LIBRARIES mfem)
-        check_cxx_source_compiles("#include <petscconf.h>
-            #ifndef PETSC_HAVE_HYPRE
-            #error PETSc has no hypre
-            #endif
-            int main() { return 0; }" _solve_fvm_petsc_have_hypre)
-        cmake_pop_check_state()
-        set(_solve_fvm_effective_hypre 0)
-        if(_solve_fvm_petsc_have_hypre AND NOT CHIPCAE_FVM_FORCE_NO_HYPRE)
-            set(_solve_fvm_effective_hypre 1)
-        endif()
-        set(_solve_fvm_effective_hypre ${_solve_fvm_effective_hypre} PARENT_SCOPE)
-    endfunction()
-    _solve_fvm_test_hypre_capability()
+    get_target_property(_solve_fvm_effective_hypre chipcae_fvm CHIPCAE_FVM_HAVE_HYPRE)
     add_test(NAME solve_fvm_default_amg COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/test_fvm_default_amg.py
         $<TARGET_FILE:chipcae-solve> "${MPIEXEC_EXECUTABLE}"
