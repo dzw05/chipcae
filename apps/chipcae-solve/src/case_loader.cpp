@@ -316,13 +316,20 @@ RunInputs load_inputs(const std::filesystem::path& case_path,
                 invalid("mesh.cut must be an object");
             for (const auto& item : co.object_range())
                 if (item.key() != "quad_degree" && item.key() != "gamma_g" &&
-                    item.key() != "stabilization" && !item.key().starts_with("x-"))
+                    item.key() != "stabilization" && item.key() != "small_sub_vf" &&
+                    !item.key().starts_with("x-"))
                     invalid("unknown mesh.cut option");
             if (co.contains("quad_degree"))
                 out.cut_options.quad_degree = integer(co, "quad_degree", 2);
             if (out.cut_options.quad_degree != 2 && out.cut_options.quad_degree != 4 &&
                 out.cut_options.quad_degree != 6 && out.cut_options.quad_degree != 8)
                 invalid("cut quad_degree must be 2, 4, 6 or 8");
+            if (co.contains("small_sub_vf")) {
+                const auto value = finite(co, "small_sub_vf");
+                if (value < 0 || value >= 1)
+                    invalid("small_sub_vf must be in [0,1)");
+                out.cut_options.small_sub_vf = value;
+            }
             if (out.family == "fem" && co.contains("gamma_g")) {
                 out.ghost_penalty = finite(co, "gamma_g");
                 if (out.ghost_penalty < 0)
