@@ -1,6 +1,7 @@
 #include "chipcae/mesh/background/thickness_levels.hpp"
 
 #include "support.hpp"
+#include "thickness_levels_detail.hpp"
 
 #ifdef CHIPCAE_TEST_JSONCONS
 #include "chipcae/mesh/cut/cut_stats.hpp"
@@ -22,13 +23,6 @@
 #include <string>
 #include <utility>
 #include <vector>
-
-// Implementation-only seam: exercise the reporter with malformed arrays that
-// build_tensor_grid does not normally produce, without adding a public API.
-namespace chipcae::mesh::detail {
-Expected<ThicknessLevelReport>
-thickness_level_report(const StackModel&, const HexMeshArrays&, int, Index);
-}
 
 namespace {
 using namespace chipcae::mesh;
@@ -352,6 +346,35 @@ void inplane_and_production(const Board& b) {
                   "explicitly pinned sequence");
         }
     }
+}
+void accounted_invariant(const Board& b) {
+    const auto o = options();
+    const auto xy = analytic_xy(b.stack, o);
+    std::array<int, 3> visits{};
+    value(for_each_thickness_level(
+              b.stack,
+              o,
+              b.minimum,
+              [&](const ThicknessLevelReport& r, HexMeshArrays&) -> Expected<bool> {
+                  expect(r.level >= 0 && r.level < 3, "accounted invariant level range");
+                  const auto i = static_cast<std::size_t>(r.level);
+                  ++visits[i];
+                  const auto& kz = b.kz[i];
+                  const Index dense = xy.columns * (kz[0] + kz[1] + kz[2]);
+                  const Index retained = xy.columns * (kz[0] + kz[2]) + xy.region_columns * kz[1];
+                  expect(r.cells + r.void_cells <= r.dense_cells,
+                         "cells plus void cells do not exceed dense cells");
+                  expect(r.dense_cells == dense, "accounted invariant analytic dense count");
+                  expect(r.cells == retained, "accounted invariant analytic retained count");
+                  if (b.stack.layers[1].material.empty())
+                      expect(r.void_cells == (xy.columns - xy.region_columns) * kz[1],
+                             "board A void count equals outside-region columns times mid kz");
+                  else
+                      expect(r.void_cells == 0, "board B has no void cells");
+                  return true;
+              }),
+          "accounted_invariant: sequence succeeds");
+    expect(visits == std::array<int, 3>{1, 1, 1}, "accounted invariant visits all three levels");
 }
 void counts_and_cost(const Board& b) {
     const auto xy = analytic_xy(b.stack, options());
@@ -767,6 +790,66 @@ int main(int argc, char** argv) {
             malformed_report([](auto& mesh) { mesh.vertices.pop_back(); },
                              "vertex index out of range");
         });
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            const auto name = "malformed_axes/axis" + std::to_string(axis);
+            const auto reason =
+                "mesh.axes[" + std::to_string(axis) + "] needs at least 2 grid lines";
+            run(name + "/empty", [axis, &reason] {
+                malformed_report([axis](auto& mesh) { mesh.axes[axis].clear(); }, reason);
+            });
+            run(name + "/one_line", [axis, &reason] {
+                malformed_report([axis](auto& mesh) { mesh.axes[axis].resize(1); }, reason);
+            });
+        }
+        run("malformed_axes/first_invalid_axis", [] {
+            malformed_report(
+                [](auto& mesh) {
+                    mesh.axes[0].clear();
+                    mesh.axes[2].clear();
+                },
+                "mesh.axes[0] needs at least 2 grid lines");
+        });
+        run("malformed_axes/first_invalid_axis1", [] {
+            malformed_report(
+                [](auto& mesh) {
+                    mesh.axes[1].clear();
+                    mesh.axes[2].clear();
+                },
+                "mesh.axes[1] needs at least 2 grid lines");
+        });
+        run("malformed_axes/one_line_before_empty", [] {
+            malformed_report(
+                [](auto& mesh) {
+                    mesh.axes[0].resize(1);
+                    mesh.axes[2].clear();
+                },
+                "mesh.axes[0] needs at least 2 grid lines");
+        });
+        run("malformed_axes/connectivity_first", [] {
+            malformed_report(
+                [](auto& mesh) {
+                    mesh.hex.pop_back();
+                    mesh.axes[2].clear();
+                },
+                "invalid hex connectivity length");
+        });
+        run("accounted_invariant/exceeds_dense", [] {
+            malformed_report(
+                [](auto& mesh) {
+                    // Z-fast GIDs match the unit cube's existing vertex order.
+                    mesh.node_gid = {0, 2, 6, 4, 1, 3, 7, 5};
+                    mesh.grid_report.void_cells = 1;
+                },
+                "cells plus void cells exceed dense cells");
+        });
+        run("accounted_invariant/overflow", [] {
+            auto [stack, mesh] = report_fixture();
+            mesh.node_gid = {0, 2, 6, 4, 1, 3, 7, 5};
+            mesh.grid_report.void_cells = std::numeric_limits<Index>::max();
+            error(detail::thickness_level_report(stack, mesh, 0, 1),
+                  "cell_budget",
+                  "hierarchy padding exceeds capacity");
+        });
         for (const bool a : {true, false}) {
             const auto b = board(a);
             const auto suffix = a ? "/A" : "/B";
@@ -776,6 +859,7 @@ int main(int argc, char** argv) {
             run(std::string("inplane_unchanged_and_level1_is_production") + suffix,
                 [&] { inplane_and_production(b); });
             run(std::string("counts_and_cost") + suffix, [&] { counts_and_cost(b); });
+            run(std::string("accounted_invariant") + suffix, [&] { accounted_invariant(b); });
             run(std::string("volume_conserved") + suffix, [&] { volume_conserved(b); });
         }
         run("invalid_levels/odd_mid", [] { invalid_levels({4, 5, 8}, 2, "layer=1 P=5 min=2"); });
