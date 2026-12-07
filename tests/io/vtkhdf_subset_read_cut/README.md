@@ -1,0 +1,32 @@
+`vtsc_cut_read` covers selective cut-polyhedron reads using synthetic ResultsWriter
+fixtures at N=0, 4, 12800 and 51200. It is registered only with HDF5 enabled
+(tierA, timeout 240 seconds). Release checks throw instead of relying on assert.
+
+The test checks every coordinate and field value against independent formulas
+(absolute tolerance 1e-15), every topology index exactly, all selection variants,
+empty cuts, hex isolation, actual dataset enumeration and malformed metadata,
+counts, topology and field shapes. Successful and failing reads must preserve
+file_sha256 digest/byte count and return HDF5 objects exactly to baseline.
+
+The parent alone writes fixtures. Double posix_spawn starts clean RSS children;
+all returned arrays survive the second RSS sample. Each size/mode uses the
+minimum of three samples, with signed N1-N0 slopes in KiB (including macOS unit
+conversion). The reference retains seven topology members and all nine fields,
+validated against the same independent formulas before measurements.
+
+Frozen gates: M1 <= 26624 KiB, M2 >= 29250 KiB, M1 <= 0.80*M2 and
+median(new) <= median(reference). Warm-cache timing alternates three samples
+per mode, extended to five if both medians are below 0.002 seconds. One JSON
+line emits m1_slope_kib, m2_slope_kib, t_ref_s and t_new_s.
+
+Run in a Release HDF5 build:
+
+```sh
+ninja -C build-cut-on -j2 chipcae_autotest_tests_io_vtkhdf_subset_read_cut_vtsc_cut_read
+ctest --test-dir build-cut-on -j1 --output-on-failure -R '^vtsc_cut_read$'
+```
+
+This test-first commit intentionally leaves the two new reader methods as empty
+stubs. Accuracy, enumeration and rejection assertions are expected to fail until
+the feature is implemented. It does not claim the brief's later naive or
+requested-only implementation milestones.

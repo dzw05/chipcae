@@ -26,6 +26,11 @@ public:
     // absent requested fields throw. Unrequested fields are not read or validated.
     ResultsPartition read_hex(const std::vector<std::string>& fields) const;
 
+    // Enumerates cut PointData then CellData, with the same ordering/duplicate rules as hex.
+    std::vector<std::string> cut_field_names() const;
+    // Returns cut topology and requested fields; hex and unrequested fields remain empty.
+    ResultsPartition read_cut(const std::vector<std::string>& fields) const;
+
 private:
     std::filesystem::path step_file_;
 };

@@ -221,4 +221,13 @@ ResultsPartition ResultsReader::read_hex(const std::vector<std::string>& fields)
     throw std::runtime_error("ResultsReader::read_hex requires HDF5 support");
 #endif
 }
+// Test-first placeholders: acceptance assertions remain red until cut reading is implemented.
+std::vector<std::string> ResultsReader::cut_field_names() const {
+    return {};
+}
+
+ResultsPartition ResultsReader::read_cut(const std::vector<std::string>& fields) const {
+    (void)fields;
+    return {};
+}
 } // namespace chipcae::io
