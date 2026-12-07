@@ -29,7 +29,7 @@ import sys
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from types import SimpleNamespace
 
 try:
@@ -517,6 +517,24 @@ def main():
                     main_run = main_t.run(name + '-main-' + family, ring,
                                           outline_only=outline_only, family=family,
                                           preconditioner='jacobi')
+                    payload = dict(comparison_base=args.comparison_base or '')
+                    for side, executable, run, run_name in (
+                            ('current', args.executable, actual, name + '-baseline-' + family),
+                            ('main', args.main_executable, main_run, name + '-main-' + family)):
+                        manifest = json.loads((Path(tmp) / run_name / 'out/manifest.json').read_text())
+                        entries = {entry['name']: entry for entry in manifest['summary']}
+                        payload[side + '_executable'] = executable
+                        payload[side + '_summary'] = {
+                            entry['name']: entry['value'] for entry in manifest['summary']}
+                        payload[side + '_summary_bits'] = {
+                            field: bits(run[3]['summary'][field]).hex()
+                            for field in ('T_max', 'warpage_pv', 'U_mag_max')}
+                        payload[side + '_mesh_sha256'] = run[3]['mesh_sha256']
+                        payload[side + '_warpage_method'] = entries.get('warpage_pv', {}).get(
+                            'method', '')
+                        payload[side + '_U_mag_method'] = entries.get('U_mag_max', {}).get(
+                            'method', '')
+                    print('MAIN_REF_COMPARE ' + json.dumps(payload, sort_keys=True), flush=True)
                     exact_convex(actual[3], main_run[3])
                 else:
                     assert reference is not None, (
@@ -671,9 +689,9 @@ class BaselinePolicyAcceptance(unittest.TestCase):
         self.calls = []
         # Keep Acceptance.run's input writes and snapshot selection real. Only the
         # external solver and its file readback are replaced for policy tests.
-        module = sys.modules[__name__]
-        for context in (patch.object(module, 'region_union_run_process', side_effect=self.process),
-                        patch.object(module, 'read_output', side_effect=self.readback),
+        # Direct globals patches also work for unregistered importlib modules.
+        for context in (patch.dict(globals(), region_union_run_process=Mock(side_effect=self.process)),
+                        patch.dict(globals(), read_output=Mock(side_effect=self.readback)),
                         patch.dict(os.environ, {}, clear=True),
                         patch('sys.stdout', new_callable=io.StringIO)):
             context.start()
@@ -683,7 +701,8 @@ class BaselinePolicyAcceptance(unittest.TestCase):
         cases = {}
         for name in ('no-region', 'outline-only'):
             cases['fvm-' + name] = acceptance.run(
-                'saved-' + name, None, family='fvm', outline_only=name == 'outline-only')[3]
+                'saved-' + name, None, family='fvm', outline_only=name == 'outline-only',
+                preconditioner='jacobi')[3]
         self.saved.write_text(json.dumps(dict(base=self.base, cases=cases)))
         self.calls.clear()
 
@@ -733,8 +752,8 @@ class BaselinePolicyAcceptance(unittest.TestCase):
                         self.calls.clear()
                         # A sentinel prevents entering any expensive full-mode gate
                         # when the missing preflight check incorrectly accepts input.
-                        with patch.object(sys.modules[__name__], 'region_union_run_process',
-                                          side_effect=RuntimeError('solver reached')) as solver:
+                        solver = Mock(side_effect=RuntimeError('solver reached'))
+                        with patch.dict(globals(), region_union_run_process=solver):
                             try:
                                 self.invoke('darwin', options)
                             except (AssertionError, SystemExit) as error:
@@ -775,7 +794,7 @@ class BaselinePolicyAcceptance(unittest.TestCase):
                 result[3]['mesh_sha256'] += '-different-main-mesh'
             return result
 
-        with patch.object(sys.modules[__name__], 'read_output', side_effect=different_main):
+        with patch.dict(globals(), read_output=Mock(side_effect=different_main)):
             with self.assertRaisesRegex(AssertionError, 'convex mesh digest changed'):
                 self.invoke('darwin', ['--fvm-baselines-only', '--main-executable',
                                        str(self.reference_exe)])
@@ -853,8 +872,7 @@ class BaselinePolicyAcceptance(unittest.TestCase):
                 self.calls.clear()
                 self.output = self.root / platform / 'baselines.json'
                 with patch('sys.stdout', new_callable=io.StringIO) as stdout, \
-                        patch.object(sys.modules[__name__], 'read_output',
-                                     side_effect=different_main):
+                        patch.dict(globals(), read_output=Mock(side_effect=different_main)):
                     with self.assertRaisesRegex(AssertionError, 'convex summary differs bitwise'):
                         self.invoke(platform, ['--fvm-baselines-only', '--main-executable',
                                                str(self.reference_exe)])
@@ -912,7 +930,7 @@ class BaselinePolicyAcceptance(unittest.TestCase):
                         result[3]['cell_bits']['hex']['volume'][0] = bits(2.0).hex()
                     return result
 
-                with patch.object(sys.modules[__name__], 'read_output', side_effect=changed_repeat):
+                with patch.dict(globals(), read_output=Mock(side_effect=changed_repeat)):
                     with self.assertRaisesRegex(AssertionError, 'FVM cell fields changed bitwise'):
                         self.invoke('linux', ['--fvm-baselines-only'])
 
