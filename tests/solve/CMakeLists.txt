@@ -351,6 +351,28 @@ chipcae_set_warnings(chipcae_test_solve_outline_contains)
 add_test(NAME solve_outline_contains COMMAND chipcae_test_solve_outline_contains)
 set_tests_properties(solve_outline_contains PROPERTIES TIMEOUT 30 LABELS "solve;cut")
 
+add_executable(chipcae_test_solve_fvm_thermal_pc_select test_fvm_thermal_pc_select.cpp)
+target_compile_features(chipcae_test_solve_fvm_thermal_pc_select PRIVATE cxx_std_20)
+target_include_directories(chipcae_test_solve_fvm_thermal_pc_select PRIVATE
+    ${PROJECT_SOURCE_DIR}/apps/chipcae-solve/src)
+chipcae_set_warnings(chipcae_test_solve_fvm_thermal_pc_select)
+add_test(NAME solve_fvm_thermal_pc_select COMMAND chipcae_test_solve_fvm_thermal_pc_select)
+set_tests_properties(solve_fvm_thermal_pc_select PROPERTIES TIMEOUT 30 LABELS "solve;fvm")
+
+# Expectations use the configured capability, independently of solver logs.
+if(_solve_backend AND TARGET chipcae_fvm)
+    get_target_property(_solve_fvm_effective_hypre chipcae_fvm CHIPCAE_FVM_HAVE_HYPRE)
+    add_test(NAME solve_fvm_default_amg COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_fvm_default_amg.py
+        $<TARGET_FILE:chipcae-solve> "${MPIEXEC_EXECUTABLE}"
+        --have-hypre ${_solve_fvm_effective_hypre}
+        --numproc-flag=${MPIEXEC_NUMPROC_FLAG}
+        "--mpi-preflags=${MPIEXEC_PREFLAGS}" "--mpi-postflags=${MPIEXEC_POSTFLAGS}")
+    set_tests_properties(solve_fvm_default_amg PROPERTIES
+        TIMEOUT 900 LABELS "solve;fvm;numerical;mpi"
+        ENVIRONMENT "OMP_NUM_THREADS=2;OPENBLAS_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
+
 if(_solve_backend)
     add_executable(chipcae_test_solve_cutgeom_nc_consume_outline test_cutgeom_nc_consume_outline.cpp)
     target_link_libraries(chipcae_test_solve_cutgeom_nc_consume_outline PRIVATE
@@ -363,10 +385,11 @@ if(_solve_backend)
         TIMEOUT 180 LABELS "cut;contract")
 endif()
 
-if(TARGET chipcae_solve_inputs AND _solve_backend)
+if(TARGET chipcae_solve_inputs AND _solve_backend AND TARGET chipcae_fvm)
     add_test(NAME solve_fvm_solver_convergence COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/test_fvm_solver_convergence.py
-        $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE})
+        $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE}
+        --have-hypre ${_solve_fvm_effective_hypre})
     set_tests_properties(solve_fvm_solver_convergence PROPERTIES
         TIMEOUT 600 LABELS "solve;fvm;numerical;mpi"
         ENVIRONMENT "OMP_NUM_THREADS=2;OPENBLAS_NUM_THREADS=1")

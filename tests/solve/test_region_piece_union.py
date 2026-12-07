@@ -335,7 +335,7 @@ class Acceptance:
 
     def run(self, name, ring, ranks=1, other=False, thickness=.0005, negative=False,
             target_box=None, material_layer=False, family='fem', outline_only=False,
-            cut_as_hex=False):
+            cut_as_hex=False, preconditioner=None):
         assert family in ('fem', 'fvm'), family
         try:
             timeout = region_union_run_timeout(name)
@@ -346,7 +346,9 @@ class Acceptance:
         case = copy.deepcopy(self.case)
         if family == 'fvm':
             case['physics'] = [dict(id='thermal', solver='fvm.conduction', mode='steady')]
-            case['solver']['linear']['preconditioner'] = 'jacobi'
+            case['solver']['linear'].pop('preconditioner')
+            if preconditioner is not None:
+                case['solver']['linear']['preconditioner'] = preconditioner
             case['output']['fields'] = ['T', 'layer_id', 'material_id', 'cell_kind',
                                          'elem_gid', 'volume']
         if other:
@@ -489,7 +491,7 @@ def main():
         def baseline(name, ring, outline_only=False, family='fem'):
             key = name if family == 'fem' else 'fvm-' + name
             actual = t.run(name + '-baseline-' + family, ring,
-                           outline_only=outline_only, family=family)
+                           outline_only=outline_only, family=family, preconditioner='jacobi')
             baselines['cases'][key] = actual[3]
             if family == 'fvm':
                 check_exact_convex_rejects_changes(actual[3])
@@ -500,10 +502,10 @@ def main():
             if events.is_file():
                 args.baseline_output.with_name(key + '.events.bin').write_bytes(events.read_bytes())
             repeat = t.run(name + '-repeat-' + family, ring,
-                           outline_only=outline_only, family=family)
+                           outline_only=outline_only, family=family, preconditioner='jacobi')
             exact_convex(repeat[3], actual[3])
             third = t.run(name + '-third-' + family, ring,
-                          outline_only=outline_only, family=family)
+                          outline_only=outline_only, family=family, preconditioner='jacobi')
             exact_convex(third[3], actual[3])
             walls = sorted(run[3]['wall_seconds'] for run in (actual, repeat, third))
             baselines['cases'][key]['wall_seconds_median'] = walls[1]
@@ -513,7 +515,8 @@ def main():
                     main_t = Acceptance(Path(tmp), args.main_executable, args.mpiexec)
                     main_t.evidence = t.evidence
                     main_run = main_t.run(name + '-main-' + family, ring,
-                                          outline_only=outline_only, family=family)
+                                          outline_only=outline_only, family=family,
+                                          preconditioner='jacobi')
                     exact_convex(actual[3], main_run[3])
                 else:
                     assert reference is not None, (
