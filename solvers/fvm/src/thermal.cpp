@@ -424,6 +424,12 @@ Expected<ThermalResult> detail::solve_thermal_on_comm(const FvGrid& g,
                     }
                     first = false;
                     previous_rho = rho;
+                    check(PetscPrintf(comm,
+                                      "FVM_LINEAR_RESTART field=T k=%" PetscInt_FMT
+                                      " true_residual=%.17g\n",
+                                      restarts + 1,
+                                      static_cast<double>(rho_double)),
+                          "restart diagnostic");
                     check(KSPSetInitialGuessNonzero(solver.value, PETSC_TRUE), "restart guess");
                     // rho uses the true residual: its norm must also be PETSc's restart
                     // reference so solve_rtol*||r_initial|| = configured_rtol*||b||.
