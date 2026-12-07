@@ -2134,13 +2134,14 @@ int run_configured(const Config& c, Json& out) {
             // Never stop early based on R1, R2, PV or either residual value.
             for (int step = 1; step <= 3 && result.reason > 0 && result.iterations < budget;
                  ++step) {
-                const auto start = Clock::now();
                 dot2_residual(system.a, system.b, x, r);
                 check(VecSet(correction, 0.));
                 check(KSPSetInitialGuessNonzero(hierarchy.ksp, PETSC_FALSE));
                 check(KSPSetTolerances(
                     hierarchy.ksp, tolerance, 0., PETSC_DEFAULT, budget - result.iterations));
+                const auto start = Clock::now();
                 check(KSPSolve(hierarchy.ksp, r, correction));
+                result.solve_seconds += seconds(start);
                 Index its = 0;
                 KSPConvergedReason reason;
                 check(KSPGetIterationNumber(hierarchy.ksp, &its));
@@ -2148,7 +2149,6 @@ int run_configured(const Config& c, Json& out) {
                 result.iterations += static_cast<int>(its);
                 result.reason = static_cast<int>(reason);
                 check(VecAXPY(x, 1., correction));
-                result.solve_seconds += seconds(start);
                 steps = step;
                 log.push_back(ir_entry(
                     step, static_cast<int>(its), result.iterations, system, x, b_ref.x, geometry));
