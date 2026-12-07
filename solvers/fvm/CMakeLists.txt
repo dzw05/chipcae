@@ -24,6 +24,8 @@ if(CHIPCAE_ENABLE_MFEM AND MFEM_USE_PETSC)
         cmake_push_check_state(RESET)
         set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
         set(CMAKE_REQUIRED_LIBRARIES mfem)
+        # Reconfiguration may supply a different PETSc through the MFEM target.
+        unset(_chipcae_fvm_petsc_have_hypre CACHE)
         check_cxx_source_compiles("#include <petscconf.h>
             #ifndef PETSC_HAVE_HYPRE
             #error PETSc has no hypre

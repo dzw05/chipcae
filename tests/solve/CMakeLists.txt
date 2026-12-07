@@ -385,7 +385,7 @@ if(_solve_backend)
         TIMEOUT 180 LABELS "cut;contract")
 endif()
 
-if(TARGET chipcae_solve_inputs AND _solve_backend)
+if(TARGET chipcae_solve_inputs AND _solve_backend AND TARGET chipcae_fvm)
     add_test(NAME solve_fvm_solver_convergence COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/test_fvm_solver_convergence.py
         $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE}
