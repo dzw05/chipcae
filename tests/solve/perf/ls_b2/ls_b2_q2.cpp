@@ -22,6 +22,7 @@
 #include <stdexcept>
 #include <string>
 #include <sys/resource.h>
+#include <system_error>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -662,6 +663,7 @@ std::vector<std::vector<double>> rigid_modes(const Geometry& g) {
     return modes;
 }
 void selftest_restart_budget();
+void selftest_gamg_setup_export();
 int selftest(const Config& c) {
     Geometry g(c);
     if (c.selftest == "transfer") {
@@ -712,6 +714,7 @@ int selftest(const Config& c) {
     auto a = assemble(g, c, false);
     if (c.selftest == "lineartemp-rhs") {
         selftest_restart_budget();
+        selftest_gamg_setup_export();
         auto action = duplicate(a.b);
         check(MatMult(a.a, a.analytic, action));
         const PetscScalar *f = nullptr, *ku = nullptr;
@@ -1173,7 +1176,18 @@ void build_hierarchy(Hierarchy& h, AssembledSystem& s, Geometry& g, const Config
                 set_option("-pc_gamg_mis_k_minimum_degree_ordering", "true");
         }
         check(KSPSetFromOptions(h.ksp));
-        check(KSPSetUp(h.ksp), 6);
+        try {
+            check(KSPSetUp(h.ksp), 6);
+        } catch (const Failure&) {
+            // GAMG builds its matrices before setting up the smoothers. Keep
+            // those diagnostics even if a smoother returns a setup error.
+            try {
+                export_gamg_levels(pc, c);
+            } catch (const Failure& error) {
+                std::cerr << "GAMG level export failed: " << error.what() << '\n';
+            }
+            throw; // Preserve the original setup error and exit code 6.
+        }
         export_gamg_levels(pc, c);
         PCFailedReason setup_reason = PC_NOERROR;
         check(PCGetFailedReason(pc, &setup_reason));
@@ -1216,6 +1230,83 @@ void build_hierarchy(Hierarchy& h, AssembledSystem& s, Geometry& g, const Config
 #endif
     }
     h.counts.clear();
+}
+
+void selftest_gamg_setup_export() {
+    // PETSc normally records this zero pivot without returning an error from
+    // KSPSetUp. Force the error return to exercise export during unwinding.
+    Config c;
+    c.nx = 12;
+    c.ny = 4;
+    c.ar = 3.3;
+    c.ratio = 1.;
+    c.method = "gamg_tuned";
+    c.variant = "t01";
+    auto pattern = (std::filesystem::temp_directory_path() / "chipcae-ls-b2-XXXXXX").string();
+    check(PetscMkdtemp(pattern.data()));
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() {
+            std::error_code error;
+            std::filesystem::remove_all(path, error);
+        }
+    } cleanup{pattern};
+    c.diag_gamg = pattern;
+    set_option("-mg_levels_ksp_error_if_not_converged", "true");
+    Geometry geometry(c);
+    auto system = assemble(geometry, c);
+    Hierarchy hierarchy;
+    bool failed = false;
+    try {
+        build_hierarchy(hierarchy, system, geometry, c);
+    } catch (const Failure& error) {
+        require(error.code == 6 &&
+                    std::string(error.what()).find("Zero pivot") != std::string::npos,
+                "GAMG setup failure must retain its zero-pivot error and exit 6",
+                5);
+        failed = true;
+    }
+    require(failed, "GAMG fixture must return a setup error", 5);
+    PC pc = nullptr;
+    Index levels = 0;
+    check(KSPGetPC(hierarchy.ksp, &pc));
+    check(PCMGGetLevels(pc, &levels));
+    require(levels > 1, "GAMG fixture must construct coarse levels", 5);
+    for (Index l = 0; l < levels; ++l) {
+        const auto path = cleanup.path / ("A_level" + std::to_string(l) + ".bin");
+        require(std::filesystem::is_regular_file(path),
+                "GAMG setup failure lost level Pmat export: " + path.filename().string(),
+                5);
+        Viewer viewer;
+        Matrix loaded;
+        check(PetscViewerBinaryOpen(
+            PETSC_COMM_SELF, path.string().c_str(), FILE_MODE_READ, viewer.out()));
+        check(MatCreate(PETSC_COMM_SELF, loaded.out()));
+        check(MatLoad(loaded, viewer));
+        KSP sub = nullptr;
+        Mat pmat = nullptr;
+        PetscBool equal = PETSC_FALSE;
+        check(PCMGGetSmoother(pc, l, &sub));
+        check(KSPGetOperators(sub, nullptr, &pmat));
+        check(MatEqual(loaded, pmat, &equal));
+        require(equal, "GAMG setup failure exported the wrong Pmat", 5);
+    }
+    // A second failure in diagnostic I/O must not replace the setup failure.
+    c.diag_gamg = (cleanup.path / "missing-directory").string();
+    Hierarchy unavailable_export;
+    failed = false;
+    try {
+        build_hierarchy(unavailable_export, system, geometry, c);
+    } catch (const Failure& error) {
+        require(error.code == 6 &&
+                    std::string(error.what()).find("Zero pivot") != std::string::npos,
+                "GAMG export failure masked the setup error",
+                5);
+        failed = true;
+    }
+    require(failed, "GAMG fixture must still fail when export is unavailable", 5);
+    check(PetscOptionsClearValue(nullptr, "-mg_levels_ksp_error_if_not_converged"));
+    std::cout << "gamg_setup_failure exported_levels=" << levels << '\n';
 }
 
 struct Observation {
