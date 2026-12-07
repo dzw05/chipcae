@@ -11,6 +11,9 @@ Each of the nine fields is also deleted independently: requesting it must name
 it in the error, while enumerating and reading the remaining fields still work.
 Cut Type checks include missing, integer, rank-one, variable-length and truncated
 attributes, with valid hex headers so construction must still succeed.
+Wide integer Types cover valid 42, negative values, signed/unsigned overflow and
+values such as 298 that must never wrap to 42. Minimum signed references are
+also rejected in the middle of each point/face reference array.
 
 The parent alone writes fixtures. Double posix_spawn starts clean RSS children;
 all returned arrays survive the second RSS sample. Each size/mode uses the
@@ -33,7 +36,10 @@ ctest --test-dir build-cut-on -j1 --output-on-failure -R '^vtsc_cut_read$'
 The acceptance tests were committed first with empty reader stubs. The eager
 implementation milestone passed accuracy, enumeration and boundary checks while
 failing both M1 gates (and T1). The final implementation opens only requested
-field datasets after validating topology, releasing the temporary Types array
-before reading fields. Large point/face payloads are read before smaller topology
+field datasets after validating topology, releasing the temporary byte Types array
+before reading fields. Integer Types outside the byte range saturate to values
+other than 42 and are rejected; wide integer datasets containing 42 remain valid.
+Reference validation reduces unsigned sign bits for both bounds before throwing,
+allowing SIMD scans while still checking every point/face reference. Large point/face payloads are read before smaller topology
 arrays to reduce heap fragmentation. All acceptance assertions and thresholds
 remain unchanged.

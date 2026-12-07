@@ -969,6 +969,37 @@ void boundaries(Checks& tests, const fs::path& source) {
                      });
     rejected("non-polyhedron Types rejected",
              [](hid_t file) { replace<Index>(file, "Types", {4}, {42, 42, 12, 42}); });
+    // Narrowing Types must never wrap an invalid integer to the polyhedron code 42.
+    for (Index value : {std::numeric_limits<Index>::min(),
+                        Index(-214),
+                        Index(298),
+                        std::numeric_limits<Index>::max()})
+        rejected("wide integer Types rejected " + std::to_string(value),
+                 [=](hid_t file) { replace<Index>(file, "Types", {4}, {42, 42, value, 42}); });
+    rejected("unsigned overflow Types rejected", [](hid_t file) {
+        replace<Index>(file, "Types", {4}, {42, 42, 42, 42}, H5T_NATIVE_UINT64);
+        H5 dataset(H5Dopen2(file, "/VTKHDF/cut/Types", H5P_DEFAULT), H5Dclose);
+        const std::array<std::uint64_t, 4> values = {
+            42, 42, std::numeric_limits<std::uint64_t>::max(), 42};
+        check(H5Dwrite(dataset, H5T_NATIVE_UINT64, H5S_ALL, H5S_ALL, H5P_DEFAULT, values.data()));
+    });
+    for (const auto* name : {"Connectivity", "FaceConnectivity", "PolyhedronToFaces"})
+        rejected(std::string("minimum signed reference ") + name, [=](hid_t file) {
+            H5 cut(H5Gopen2(file, "/VTKHDF/cut", H5P_DEFAULT), H5Gclose);
+            auto values = reference_dataset<Index>(cut, name);
+            values[values.size() / 2] = std::numeric_limits<Index>::min();
+            replace<Index>(file, name, {static_cast<hsize_t>(values.size())}, values);
+        });
+    tests.run("wide integer polyhedron Types remain supported", [&] {
+        const auto wide = variant(source, "wide-valid-types", [](hid_t file) {
+            replace<Index>(file, "Types", {4}, {42, 42, 42, 42});
+        });
+        reading(wide, [&](const ResultsReader& reader) {
+            const auto p = reader.read_cut({"T"});
+            check_topology(p, 4);
+            check_fields(p, {"T"}, 4);
+        });
+    });
     rejected("floating Types rejected even when values equal 42",
              [](hid_t file) { replace<double>(file, "Types", {4}, {42, 42, 42, 42}); });
 }

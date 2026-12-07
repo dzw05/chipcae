@@ -301,9 +301,17 @@ ResultsPartition ResultsReader::read_cut(const std::vector<std::string>& fields)
         poly_faces != result.poly_faces.size())
         throw std::runtime_error("cut counts do not match topology");
     const auto validate_references = [&](const auto& indices, std::size_t limit) {
-        for (const auto index : indices)
-            if (as_size(index) >= limit)
-                throw std::runtime_error("cut topology reference out of range");
+        // Counts fit in Index, so valid indices and (limit - 1 - index) have no sign bit.
+        // Unsigned arithmetic makes underflow defined, including limit == 0. Reducing the
+        // sign bits checks negatives and upper bounds in one vectorizable scan.
+        const auto upper = static_cast<std::uint64_t>(limit) - 1;
+        std::uint64_t invalid_bits = 0;
+        for (const auto index : indices) {
+            const auto value = static_cast<std::uint64_t>(index);
+            invalid_bits |= value | (upper - value);
+        }
+        if (invalid_bits >> std::numeric_limits<Index>::digits)
+            throw std::runtime_error("cut topology reference out of range");
     };
     validate_references(result.connectivity, points);
     validate_references(result.face_conn, points);
@@ -313,9 +321,12 @@ ResultsPartition ResultsReader::read_cut(const std::vector<std::string>& fields)
         H5 type(H5Dget_type(dataset), H5Tclose);
         if (H5Tget_class(type) != H5T_INTEGER)
             throw std::runtime_error("cut Types must be integers");
-        std::vector<Index> types;
+        // Integer conversion preserves 42; values outside the byte range saturate to 0/255
+        // and are rejected. Keep the Writer's byte Types compact during validation.
+        std::vector<unsigned char> types;
         read_dataset(cut, "Types", types, 1, cells);
-        if (!std::all_of(types.begin(), types.end(), [](Index value) { return value == 42; }))
+        if (!std::all_of(
+                types.begin(), types.end(), [](unsigned char value) { return value == 42; }))
             throw std::runtime_error("cut Types must all be polyhedra (42)");
     }
     std::unordered_set<std::string> seen;
