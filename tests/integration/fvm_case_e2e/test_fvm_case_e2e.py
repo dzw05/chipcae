@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -46,6 +47,22 @@ def log_record(text, level=1, rank=0, seq=1):
 
 
 class DecoderAcceptance(unittest.TestCase):
+    def test_replay_json_rejects_empty_malformed_and_failed_command_output(self):
+        args = ['adapter_probe', 'snapshot', 'case.json', 'profile.json']
+        for code, stdout in ((0, ''), (0, ' \n'), (0, 'FVM_LINEAR_RESTART field=T k=1\n{}'),
+                             (0, '{} trailing'), (17, '{}')):
+            with self.subTest(code=code, stdout=stdout):
+                result = subprocess.CompletedProcess(args, code, stdout, 'probe diagnostic')
+                with self.assertRaises(AssertionError) as caught:
+                    u.json_output(result)
+                diagnostic = str(caught.exception)
+                self.assertIn('adapter_probe snapshot case.json profile.json', diagnostic)
+                self.assertIn(f'exit={code}', diagnostic)
+                self.assertIn(f'stdout:\n{stdout}', diagnostic)
+                self.assertIn('stderr:\nprobe diagnostic', diagnostic)
+        result = subprocess.CompletedProcess(args, 0, '{"ok": true}\n', 'solver diagnostic')
+        self.assertEqual(u.json_output(result), {'ok': True})
+
     def test_every_mechanical_residual_point_requires_solver_and_field(self):
         good = dict(solver='fvm.solid', field='U', iteration=1, norm=1e-9)
         thermal = dict(solver='fvm.conduction', field='T', iteration=1, norm=1e-10)

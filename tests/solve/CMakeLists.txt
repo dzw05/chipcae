@@ -360,7 +360,7 @@ add_test(NAME solve_fvm_thermal_pc_select COMMAND chipcae_test_solve_fvm_thermal
 set_tests_properties(solve_fvm_thermal_pc_select PROPERTIES TIMEOUT 30 LABELS "solve;fvm")
 
 # Expectations use the configured capability, independently of solver logs.
-if(_solve_backend)
+if(_solve_backend AND TARGET chipcae_fvm)
     get_target_property(_solve_fvm_effective_hypre chipcae_fvm CHIPCAE_FVM_HAVE_HYPRE)
     add_test(NAME solve_fvm_default_amg COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/test_fvm_default_amg.py
