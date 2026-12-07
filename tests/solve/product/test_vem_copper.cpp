@@ -6,6 +6,7 @@
 #include "vem_prism.hpp"
 #include "vem_prism_k2.hpp"
 
+#include <charconv>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -410,11 +411,61 @@ NoCBaseline captured_no_c_baseline(pf::Kind kind) {
     }
     throw std::runtime_error("unknown no-C baseline kind");
 }
+#if !(defined(__linux__) && defined(__x86_64__) && defined(__GNUC__) && !defined(__clang__))
+std::vector<std::uint64_t> read_pre_change_bits(const char* path, std::size_t expected_words) {
+    const std::string context = "same-machine pre-change baseline '" + std::string(path) + "': ";
+    const std::string guidance =
+        "; set CHIPCAE_VEM_COPPER_PRECHANGE_BITS to a same-machine pre-change capture";
+    std::ifstream in(path);
+    require(in.is_open(), context + "cannot open file" + guidance);
+    std::vector<std::uint64_t> words;
+    for (std::string token; in >> token;) {
+        std::uint64_t value = 0;
+        const auto [end, error] =
+            std::from_chars(token.data(), token.data() + token.size(), value, 10);
+        require(error != std::errc::result_out_of_range,
+                context + "overflow in decimal uint64 token '" + token + "'" + guidance);
+        require(error == std::errc{} && end == token.data() + token.size(),
+                context + "malformed decimal uint64 token '" + token + "'" + guidance);
+        words.push_back(value);
+        require(words.size() <= expected_words,
+                context + "extra values; expected exactly " + std::to_string(expected_words) +
+                    " words" + guidance);
+    }
+    require(!in.bad() && in.eof(), context + "file read error" + guidance);
+    require(words.size() == expected_words,
+            context + "missing values; expected exactly " + std::to_string(expected_words) +
+                " words, got " + std::to_string(words.size()) + guidance);
+    return words;
+}
+#endif
 void pre_change_baseline(pf::Kind kind) {
+#if defined(__linux__) && defined(__x86_64__) && defined(__GNUC__) && !defined(__clang__)
+    std::cout << "no-C baseline source: hardcoded Linux baseline\n";
     const auto reference = captured_no_c_baseline(kind);
     std::vector<std::uint64_t> want{reference.displacement.size(), reference.temperature_count};
     want.insert(want.end(), reference.displacement.begin(), reference.displacement.end());
     want.insert(want.end(), reference.temperature_count, reference.temperature_bits);
+#else
+    const auto* path = std::getenv("CHIPCAE_VEM_COPPER_PRECHANGE_BITS");
+    require(path && *path,
+            "CHIPCAE_VEM_COPPER_PRECHANGE_BITS is unset or empty; set "
+            "CHIPCAE_VEM_COPPER_PRECHANGE_BITS to a same-machine pre-change capture");
+    std::cout << "no-C baseline source: same-machine file " << path << '\n';
+    std::size_t offset = 0, count = 0, total = 0;
+    for (auto current : {pf::Kind::Hex27, pf::Kind::Prism1, pf::Kind::Prism2}) {
+        const auto reference = captured_no_c_baseline(current);
+        const auto words = 2 + reference.displacement.size() + reference.temperature_count;
+        if (current == kind) {
+            offset = total;
+            count = words;
+        }
+        total += words;
+    }
+    const auto stream = read_pre_change_bits(path, total);
+    const auto segment = std::span<const std::uint64_t>(stream).subspan(offset, count);
+    const std::vector<std::uint64_t> want(segment.begin(), segment.end());
+#endif
     require(no_c_bits(kind) == want,
             "all no-C displacement/temperature bits and vector lengths match pre-change solver");
 }
