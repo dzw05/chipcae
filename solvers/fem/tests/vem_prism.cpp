@@ -77,7 +77,7 @@ void expect_error(const Expected<T>& value, const char* path, const std::string&
 using Mat3 = std::array<std::array<double, 3>, 3>;
 using Vec3 = std::array<double, 3>;
 
-Mat3 identity_matrix() {
+[[maybe_unused]] Mat3 identity_matrix() {
     Mat3 m{};
     for (int i = 0; i < 3; ++i)
         m[i][i] = 1.0;
@@ -94,7 +94,7 @@ Vec3 affine_value(const Vec3& origin, const Mat3& gradient, const Vec3& x) {
     return result;
 }
 
-std::array<double, 6> engineering_strain(const Mat3& gradient) {
+[[maybe_unused]] std::array<double, 6> engineering_strain(const Mat3& gradient) {
     return {gradient[0][0],
             gradient[1][1],
             gradient[2][2],
@@ -842,8 +842,11 @@ std::vector<double> lagrange(int order, double t) {
 }
 
 // Independent tensor-product assembly of a Q1 (8-node) or Q2 (27-node) hex.
-mfem::DenseMatrix hex_element(
-    int order, const std::vector<int>& ids, const Vec3& lower, const Vec3& size, const CMatrix& c) {
+mfem::DenseMatrix hex_element(int order,
+                              const std::vector<int>& ids,
+                              const Vec3& /*lower*/,
+                              const Vec3& size,
+                              const CMatrix& c) {
     const int per_direction = (order == 2) ? 3 : 2;
     const int nn = per_direction * per_direction * per_direction;
     require(static_cast<int>(ids.size()) == nn, "hex element node count");
@@ -1203,9 +1206,9 @@ double energy_of_full(const HybridFixture& fixture, const mfem::Vector& u) {
     return energy;
 }
 
-double fitted_q2_energy(const Mat3& gradient, double E, double nu) {
+[[maybe_unused]] double fitted_q2_energy(const Mat3& gradient, double E, double nu) {
     const auto c = kernel_elasticity(E, nu);
-    const Vec3 lower{0.0, 0.0, 0.0};
+    [[maybe_unused]] const Vec3 lower{0.0, 0.0, 0.0};
     const Vec3 size{1.0, 1.0, 1.0};
     double energy = 0.0;
     for (int cell = 0; cell < 2; ++cell) {
@@ -1296,7 +1299,8 @@ std::vector<int> by_nodes_permutation(int node_count) {
     return perm;
 }
 
-mfem::SparseMatrix permute_matrix(const mfem::SparseMatrix& a, const std::vector<int>& perm) {
+[[maybe_unused]] mfem::SparseMatrix permute_matrix(const mfem::SparseMatrix& a,
+                                                   const std::vector<int>& perm) {
     const int n = a.Height();
     mfem::SparseMatrix result(n, n);
     for (int i = 0; i < n; ++i)
@@ -1885,7 +1889,7 @@ void test_interface_traction() {
     const double E_vem = 2.1e9, nu_vem = 0.28;
     const Vec3 target{6.0e5, 1.8e5, -1.2e5}; // Pa, analytic interface traction
     const double interface_x = 1.0;
-    const Vec3 interface_origin{interface_x, 0.0, 0.0};
+    [[maybe_unused]] const Vec3 interface_origin{interface_x, 0.0, 0.0};
     const Vec3 normal{1.0, 0.0, 0.0}; // one geometric normal for both sides
     const auto c_q2 = kernel_elasticity(E_q2, nu_q2);
     const auto c_vem = kernel_elasticity(E_vem, nu_vem);
@@ -2866,7 +2870,7 @@ void diagnose_kirsch() {
                 slaves.insert(node);
         }
         int iface_q2 = 0, iface_mid_master = 0, iface_mid_slave = 0;
-        int outer_exact = 0, outer_missing = 0;
+        [[maybe_unused]] int outer_exact = 0, outer_missing = 0;
         std::set<int> ess(f.essential.begin(), f.essential.end());
         std::map<int, int> master_index;
         for (int j = 0; j < f.n_master; ++j)
@@ -2936,7 +2940,8 @@ void diagnose_kirsch() {
         for (const auto& rc : iface_regular) {
             const int bx = rc.first, by = rc.second;
             // four possible faces; keep those whose outward neighbour is a cut cell
-            const std::array<std::array<int, 2>, 4> faces{{{0, 0}, {2, 0}, {0, 0}, {0, 2}}};
+            [[maybe_unused]] const std::array<std::array<int, 2>, 4> faces{
+                {{0, 0}, {2, 0}, {0, 0}, {0, 2}}};
             // For each face of the hex that coincides with a VEM q2_edge, inspect 9 face nodes.
             // Rebuild from q2_edges of VEM cells that point to this regular cell.
             for (const auto& cell : f.cells)
@@ -2949,7 +2954,7 @@ void diagnose_kirsch() {
                     const auto& q = cell.footprint[static_cast<std::size_t>((edge.first + 1) %
                                                                             cell.footprint.size())];
                     // 9 Q2 nodes: 3 along the 2D edge (corners+mid) times 3 in z.
-                    const Vec3 mid{0.5 * (p[0] + q[0]), 0.5 * (p[1] + q[1]), 0.0};
+                    [[maybe_unused]] const Vec3 mid{0.5 * (p[0] + q[0]), 0.5 * (p[1] + q[1]), 0.0};
                     for (int k = 0; k < 3; ++k)
                         for (int s = 0; s < 3; ++s) {
                             const double x = p[0] + 0.5 * s * (q[0] - p[0]);

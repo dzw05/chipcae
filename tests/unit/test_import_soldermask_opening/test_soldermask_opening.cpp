@@ -117,7 +117,7 @@ mesh::Polyset polyset(const fs::path& dir, const fs::path& filename = "board.pol
 }
 mesh::Polyset opening_polyset(const fs::path& dir) {
     const auto document = json(dir / "stack.json");
-    const auto& polygons = named(document.at("layers"), "F.Mask").at("copper").at("polygons");
+    const auto polygons = named(document.at("layers"), "F.Mask").at("copper").at("polygons");
     return polyset(dir, polygons.at("file").as<std::string>());
 }
 void successful(const fs::path& dir) {
@@ -251,7 +251,7 @@ void contract(const fs::path& products) {
     const auto dir = products / "single";
     successful(dir);
     const auto text = json(dir / "stack.json");
-    const auto& mask = named(text.at("layers"), "F.Mask");
+    const auto mask = named(text.at("layers"), "F.Mask");
     require(mask.at("kind").as<std::string>() == "Patterned",
             "F.Mask kind must be Patterned; baseline still exports Homogenized");
     require(mask.at("material").as<std::string>() == "mask_eq", "mask material");
@@ -314,7 +314,7 @@ void contract(const fs::path& products) {
     require(reference.file == "board.polyset" && reference.layer == "F.Mask#opening",
             "load_stack polygons reference");
     const auto roundtrip_text = json(dir / "roundtrip.json");
-    const auto& roundtrip_copper = named(roundtrip_text.at("layers"), "F.Mask").at("copper");
+    const auto roundtrip_copper = named(roundtrip_text.at("layers"), "F.Mask").at("copper");
     require(roundtrip_copper.at("role").as<std::string>() == "opening" &&
                 !roundtrip_copper.contains("orientation"),
             "write_stack must retain opening role and omit default orientation");

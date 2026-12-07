@@ -13,6 +13,7 @@
 #include <stdexcept>
 #include <stdlib.h>
 #include <string>
+#include <unistd.h>
 #include <utility>
 #include <vector>
 

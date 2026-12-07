@@ -33,7 +33,7 @@ def main():
               process.returncode)
         no_success(out, checks, 'elastic-failure')
         check(checks, 'elastic-failure nonconvergence prefix',
-              any(line.startswith('chipcae-solve: fvm.elastic: FVM elastic nonconvergence: ')
+              any(line.startswith('chipcae-solve: fvm.elastic: Krylov residual=')
                   for line in process.stderr.splitlines()),
               process.stderr)
         check(checks, 'elastic-failure PETSc reason retained',

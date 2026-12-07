@@ -1,8 +1,11 @@
 #pragma once
 #include "chipcae/io/vtkhdf_results.hpp"
 #include "chipcae/solve/case_loader.hpp"
+#include "chipcae/solve/mixture.hpp"
 #include "chipcae/solvers/fem/product_thermoelastic.hpp"
+#include "copper_guard.hpp"
 #include "footprint_area.hpp"
+#include "product_copper.hpp"
 
 #include <algorithm>
 #include <array>
@@ -23,6 +26,22 @@ inline pf::Problem problem(const RunInputs& inputs,
     // The current material carrier has no rho/cp. Unit volumetric capacity is
     // explicit for steady temperature transfer; it cancels within every CV.
     p.heat_capacity.assign(grid.cv_volume.size(), 1);
+    const auto nz = arrays.axes[2].empty() ? 0 : arrays.axes[2].size() - 1;
+    const auto nx = arrays.axes[0].empty() ? 0 : arrays.axes[0].size() - 1;
+    const auto ny = arrays.axes[1].empty() ? 0 : arrays.axes[1].size() - 1;
+    const auto columns = nx * ny;
+    const auto copper_layers = static_cast<std::size_t>(std::count_if(
+        inputs.stack.layers.begin(), inputs.stack.layers.end(), [](const auto& layer) {
+            return layer.copper.has_value();
+        }));
+    if (nz == 0 || columns == 0 ||
+        ((!arrays.copper_layer_of_layer.empty() || copper_layers != 0) &&
+         arrays.copper_layer_of_layer.size() != inputs.stack.layers.size()) ||
+        (!arrays.copper_phi.empty() && arrays.copper_phi.size() != copper_layers * columns))
+        throw InputError(ErrorCode::INPUT_INVALID, "invalid copper map dimensions");
+    for (double f : arrays.copper_phi)
+        if (!std::isfinite(f) || f < 0 || f > 1)
+            throw InputError(ErrorCode::INPUT_INVALID, "invalid copper fraction");
     std::map<Index, std::size_t> source;
     for (std::size_t cv = 0; cv < grid.cv_volume.size(); ++cv)
         for (auto j = grid.constituent_off[cv]; j < grid.constituent_off[cv + 1]; ++j)
@@ -56,13 +75,33 @@ inline pf::Problem problem(const RunInputs& inputs,
         const auto layer = std::find_if(inputs.stack.layers.begin(),
                                         inputs.stack.layers.end(),
                                         [&](const auto& l) { return l.name == attr.layer; });
-        if (layer == inputs.stack.layers.end() || layer->copper)
+        if (layer == inputs.stack.layers.end())
             throw InputError(ErrorCode::CUT_UNSUPPORTED,
                              "vem/material: isotropic layer material required");
         pf::Cell c;
         c.source_cv = source.at(gid);
         c.parent_elem_gid = gid;
         c.material = {m.E, m.nu, m.alpha};
+        const auto layer_index = static_cast<std::size_t>(layer - inputs.stack.layers.begin());
+        if (layer->copper)
+            detail::require_planar_metal_copper(*layer);
+        const auto copper =
+            arrays.copper_layer_of_layer.empty() ? -1 : arrays.copper_layer_of_layer[layer_index];
+        if (gid < 0 || (layer->copper && static_cast<std::size_t>(gid) / nz >= columns))
+            throw InputError(ErrorCode::INPUT_INVALID, "invalid element gid for copper map");
+        if ((layer->copper && (copper < 0 || static_cast<std::size_t>(copper) >= copper_layers)) ||
+            (!layer->copper && copper != -1))
+            throw InputError(ErrorCode::INPUT_INVALID, "invalid copper layer mapping");
+        if (layer->copper) {
+            const double f = product_copper_fraction(arrays, layer_index, gid, nz, columns);
+            const auto mixed = mixture(m, inputs.materials.at(layer->copper->metal), f);
+            c.material.C.emplace();
+            for (std::size_t i = 0; i < 6; ++i)
+                for (std::size_t j = 0; j < 6; ++j)
+                    (*c.material.C)[6 * i + j] = mixed.C(static_cast<int>(i), static_cast<int>(j));
+            for (std::size_t i = 0; i < 3; ++i)
+                c.material.alpha3[i] = mixed.alpha[static_cast<int>(i)];
+        }
         auto vertex = [&](std::size_t i) {
             const auto n = static_cast<std::size_t>(arrays.hex.at(8 * e + i));
             return pf::Point{

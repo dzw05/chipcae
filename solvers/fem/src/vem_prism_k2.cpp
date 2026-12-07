@@ -614,14 +614,29 @@ Expected<PrismK2Element> prism_element_k2(const PrismK2Input& cell) {
                                result.gradient_projection[e]);
         }
     }
-    // Isotropic elasticity: lambda*(div u,div v) + 2*mu*(eps u,eps v).
-    for (std::size_t a = 0; a < count; ++a) {
-        for (std::size_t b = 0; b < count; ++b) {
-            const double diagonal = mu * (h[0][0](a, b) + h[1][1](a, b) + h[2][2](a, b));
-            for (std::size_t d = 0; d < 3; ++d) {
-                for (std::size_t e = 0; e < 3; ++e) {
-                    result.stiffness(3 * a + d, 3 * b + e) =
-                        lambda * h[d][e](a, b) + mu * h[e][d](a, b) + (d == e ? diagonal : 0);
+    if (cell.C) {
+        // Each displacement derivative contributes once to engineering strain.
+        // Rows are displacement components, columns derivative directions;
+        // entries use the supplied (xx,yy,zz,yz,xz,xy) order.
+        constexpr std::array<std::array<std::size_t, 3>, 3> slot{{{0, 5, 4}, {5, 1, 3}, {4, 3, 2}}};
+        for (std::size_t a = 0; a < count; ++a)
+            for (std::size_t b = 0; b < count; ++b)
+                for (std::size_t d = 0; d < 3; ++d)
+                    for (std::size_t e = 0; e < 3; ++e)
+                        for (std::size_t k = 0; k < 3; ++k)
+                            for (std::size_t l = 0; l < 3; ++l)
+                                result.stiffness(3 * a + d, 3 * b + e) +=
+                                    (*cell.C)[6 * slot[d][k] + slot[e][l]] * h[k][l](a, b);
+    } else {
+        // Isotropic elasticity: lambda*(div u,div v) + 2*mu*(eps u,eps v).
+        for (std::size_t a = 0; a < count; ++a) {
+            for (std::size_t b = 0; b < count; ++b) {
+                const double diagonal = mu * (h[0][0](a, b) + h[1][1](a, b) + h[2][2](a, b));
+                for (std::size_t d = 0; d < 3; ++d) {
+                    for (std::size_t e = 0; e < 3; ++e) {
+                        result.stiffness(3 * a + d, 3 * b + e) =
+                            lambda * h[d][e](a, b) + mu * h[e][d](a, b) + (d == e ? diagonal : 0);
+                    }
                 }
             }
         }
@@ -634,7 +649,29 @@ Expected<PrismK2Element> prism_element_k2(const PrismK2Input& cell) {
     }
     // Dof means are normalized. E*|K|/h^2 has stiffness units in 3D and
     // stabilizes only ker(Pi2), so every quadratic and rigid mode is untouched.
-    const double stabilization = cell.young * result.volume / (result.scale * result.scale);
+    double young = cell.young;
+    if (cell.C) {
+        const auto& C = *cell.C;
+        const double normal = C[0] + C[7] + C[14];
+        const double coupling = C[1] + C[2] + C[8];
+        const double kappa = (normal + 2 * coupling) / 9;
+        const double shear = (normal - coupling + 3 * (C[21] + C[28] + C[35])) / 15;
+        const double denominator = 3 * kappa + shear;
+        if (!std::isfinite(kappa) || !(kappa > 0) || !std::isfinite(shear) || !(shear > 0) ||
+            !std::isfinite(denominator) || !(denominator > 0)) {
+            return Error{"vem/k2/material", "require finite positive Voigt moduli and denominator"};
+        }
+        young = 9 * kappa * shear / denominator;
+        // Even positive finite averages can overflow or underflow in Eeq.
+        // Fail closed rather than lose coercivity on ker(Pi2).
+        if (!std::isfinite(young) || !(young > 0)) {
+            return Error{"vem/k2/material", "require finite positive Voigt stabilization modulus"};
+        }
+    }
+    const double stabilization = young * result.volume / (result.scale * result.scale);
+    if (cell.C && (!std::isfinite(stabilization) || !(stabilization > 0))) {
+        return Error{"vem/k2/material", "require finite positive supplied-C stabilization scale"};
+    }
     const auto penalty = multiply(transpose(residual), residual);
     for (std::size_t a = 0; a < count; ++a) {
         for (std::size_t b = 0; b < count; ++b) {
