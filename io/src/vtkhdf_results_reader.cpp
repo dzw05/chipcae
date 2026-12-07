@@ -10,7 +10,6 @@
 #include <array>
 #include <limits>
 #include <optional>
-#include <type_traits>
 #include <unordered_set>
 
 namespace {
@@ -242,12 +241,13 @@ ResultsPartition ResultsReader::read_cut(const std::vector<std::string>& fields)
     validate_type(cut, "UnstructuredGrid");
     validate_version(cut);
     ResultsPartition result;
+    // Read the large point/face payloads before smaller arrays to reduce heap fragmentation.
     read_dataset(cut, "Points", result.points, 3);
-    read_dataset(cut, "Connectivity", result.connectivity, 1);
-    read_dataset(cut, "Offsets", result.offsets, 1);
     read_dataset(cut, "FaceConnectivity", result.face_conn, 1);
-    read_dataset(cut, "FaceOffsets", result.face_off, 1);
+    read_dataset(cut, "Connectivity", result.connectivity, 1);
     read_dataset(cut, "PolyhedronToFaces", result.poly_faces, 1);
+    read_dataset(cut, "FaceOffsets", result.face_off, 1);
+    read_dataset(cut, "Offsets", result.offsets, 1);
     read_dataset(cut, "PolyhedronOffsets", result.poly_off, 1);
 
     const auto as_size = [](Index value) {
@@ -327,31 +327,6 @@ ResultsPartition ResultsReader::read_cut(const std::vector<std::string>& fields)
             !read_field(cut, name, result, index_fields, cells))
             throw std::runtime_error("unsupported or missing ResultsPartition field: " + name);
     }
-    // Experimental eager milestone: retain all available fields before filtering.
-    // Malformed or unavailable unrequested payloads must not invalidate requested fields.
-    const auto eager = [&](const auto& table) {
-        for (const auto& field : table) {
-            if (seen.contains(field.name))
-                continue;
-            try {
-                read_field(cut, field.name, result, table, cells);
-            } catch (const std::runtime_error&) {
-            }
-        }
-    };
-    eager(real_fields);
-    eager(int_fields);
-    eager(index_fields);
-    const auto filter = [&](const auto& table) {
-        for (const auto& field : table)
-            if (!seen.contains(field.name)) {
-                auto& values = result.*field.member;
-                std::decay_t<decltype(values)>().swap(values);
-            }
-    };
-    filter(real_fields);
-    filter(int_fields);
-    filter(index_fields);
     return result;
 #else
     (void)fields;

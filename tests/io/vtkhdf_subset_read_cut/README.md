@@ -27,7 +27,9 @@ ctest --test-dir build-cut-on -j1 --output-on-failure -R '^vtsc_cut_read$'
 ```
 
 The acceptance tests were committed first with empty reader stubs. The eager
-implementation milestone now passes accuracy, enumeration and boundary checks,
-while retaining all available fields before filtering. Its M1 gates remain red;
-the next implementation milestone removes that eager pass. Unrequested payload
-errors are tolerated only by this experimental eager pass.
+implementation milestone passed accuracy, enumeration and boundary checks while
+failing both M1 gates (and T1). The final implementation opens only requested
+field datasets after validating topology, releasing the temporary Types array
+before reading fields. Large point/face payloads are read before smaller topology
+arrays to reduce heap fragmentation. All acceptance assertions and thresholds
+remain unchanged.
