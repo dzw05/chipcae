@@ -1173,9 +1173,8 @@ void build_hierarchy(Hierarchy& h, AssembledSystem& s, Geometry& g, const Config
                 set_option("-pc_gamg_mis_k_minimum_degree_ordering", "true");
         }
         check(KSPSetFromOptions(h.ksp));
-        const auto setup_code = KSPSetUp(h.ksp);
+        check(KSPSetUp(h.ksp), 6);
         export_gamg_levels(pc, c);
-        check(setup_code);
         PCFailedReason setup_reason = PC_NOERROR;
         check(PCGetFailedReason(pc, &setup_reason));
         if (setup_reason != PC_NOERROR)
@@ -1529,8 +1528,8 @@ double matrix_formula(Mat a) {
     check(PetscObjectTypeCompare(reinterpret_cast<PetscObject>(a), MATSEQBAIJ, &baij));
     const double n = rows(a), nnz = info(a).nz_used;
     // MatGetInfo(BAIJ).nz_used is scalar nonzeros, not the number of dense blocks.
-    return baij ? (nnz / 9) * (9 * 8 + sizeof(Index)) + (n / 3 + 1) * sizeof(Index)
-                : nnz * (8 + sizeof(Index)) + (n + 1) * sizeof(Index);
+    // The reporting formula fixes CSR indices at 4 bytes, regardless of PetscInt.
+    return baij ? (nnz / 9) * (9 * 8 + 4) + (n / 3 + 1) * 4 : nnz * (8 + 4) + (n + 1) * 4;
 }
 Json memory_report(Hierarchy& h, AssembledSystem& s, const Config& c) {
     const double n = rows(s.a);
