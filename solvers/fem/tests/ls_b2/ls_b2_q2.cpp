@@ -665,6 +665,8 @@ std::vector<std::vector<double>> rigid_modes(const Geometry& g) {
 void selftest_restart_budget();
 void selftest_gamg_setup_export();
 void selftest_dot2_residual();
+void selftest_a_reference();
+void selftest_failure_record(bool diagnostic);
 void selftest_petsc_error_classification() {
     for (const auto code : {PETSC_ERR_SUP, PETSC_ERR_ARG_OUTOFRANGE, PETSC_ERR_MEM}) {
         bool caught = false;
@@ -731,8 +733,11 @@ int selftest(const Config& c) {
     if (c.selftest == "lineartemp-rhs") {
         selftest_petsc_error_classification();
         selftest_dot2_residual();
+        selftest_a_reference();
         selftest_restart_budget();
         selftest_gamg_setup_export();
+        selftest_failure_record(true);
+        selftest_failure_record(false);
         auto action = duplicate(a.b);
         check(MatMult(a.a, a.analytic, action));
         const PetscScalar *f = nullptr, *ku = nullptr;
@@ -1081,6 +1086,22 @@ struct Hierarchy {
     // KSP/PC must die before shells, their callback contexts, and real matrices.
     Solver ksp;
 };
+void retain_gamg_levels(Hierarchy& h, PC pc) {
+    Index levels = 0;
+    check(PCMGGetLevels(pc, &levels));
+    for (Index l = 0; l < levels; ++l) {
+        KSP sub = nullptr;
+        Mat p = nullptr;
+        check(PCMGGetSmoother(pc, l, &sub));
+        check(KSPGetOperators(sub, nullptr, &p));
+        h.real.push_back(retain(p));
+        if (l > 0) {
+            Mat transfer = nullptr;
+            check(PCMGGetInterpolation(pc, l, &transfer));
+            h.transfers.push_back(retain(transfer));
+        }
+    }
+}
 void wrap_levels(Hierarchy& h, PC pc, bool pmg) {
     const int n = static_cast<int>(h.real.size());
     h.counts.fine_level = n - 1;
@@ -1211,20 +1232,7 @@ void build_hierarchy(Hierarchy& h, AssembledSystem& s, Geometry& g, const Config
         check(PCGetFailedReason(pc, &setup_reason));
         if (setup_reason != PC_NOERROR)
             std::cerr << "GAMG setup before wrapping: " << PCFailedReasons[setup_reason] << '\n';
-        Index levels = 0;
-        check(PCMGGetLevels(pc, &levels));
-        for (Index l = 0; l < levels; ++l) {
-            KSP sub = nullptr;
-            Mat a = nullptr, p = nullptr;
-            check(PCMGGetSmoother(pc, l, &sub));
-            check(KSPGetOperators(sub, &a, &p));
-            h.real.push_back(retain(p));
-            if (l > 0) {
-                Mat transfer = nullptr;
-                check(PCMGGetInterpolation(pc, l, &transfer));
-                h.transfers.push_back(retain(transfer));
-            }
-        }
+        retain_gamg_levels(h, pc);
         wrap_levels(h, pc, false);
     } else {
 #if defined(PETSC_HAVE_HYPRE)
@@ -1623,6 +1631,43 @@ void selftest_dot2_residual() {
             "Dot2 residual lost addition/product compensation or failed to write every row",
             5);
 }
+Vector a_reference(KSP lu, const AssembledSystem& s) {
+    check(KSPSetOperators(lu, s.a, s.a));
+    configure_lu(lu, false);
+    check(KSPSetUp(lu), 3);
+    auto x = duplicate(s.b);
+    check(VecSet(x, 0.));
+    check(KSPSolve(lu, s.b, x), 3);
+    auto r = duplicate(s.b), correction = duplicate(s.b);
+    // A rounded double residual can already pass while the LU reference still
+    // loses forward accuracy. Refine before using it for the R1/R2/PV checks.
+    for (int step = 0; step < 3; ++step) {
+        dot2_residual(s.a, s.b, x, r);
+        check(KSPSolve(lu, r, correction), 3);
+        check(VecAXPY(x, 1., correction));
+    }
+    return x;
+}
+void selftest_a_reference() {
+    // In exact arithmetic the second component is (3*b1-1)/(3*a11-1).
+    // A double residual can vanish although LU cancellation loses this component.
+    mfem::SparseMatrix a(2);
+    a.Add(0, 0, 3.);
+    a.Add(0, 1, 1.);
+    a.Add(1, 0, 1.);
+    a.Add(1, 1, 1. / 3. + std::ldexp(1., -26));
+    a.Finalize();
+    AssembledSystem system;
+    system.a = copy_csr(a);
+    system.b = from_values({1., 1. / 3.});
+    auto expected = from_values({0x1.5555555c71c72p-2, -0x1.5555555c71c72p-30});
+    Solver lu;
+    check(KSPCreate(PETSC_COMM_SELF, lu.out()));
+    auto x = a_reference(lu, system);
+    require(relative_difference(x, expected) <= 1e-14,
+            "A LU reference lost cancellation accuracy without refinement",
+            5);
+}
 struct BReference {
     Vector x;
     double last_correction = 0, r1 = 0, pv_exact = 0, kappa = 0;
@@ -1706,9 +1751,8 @@ double matrix_formula(Mat a) {
     // The reporting formula fixes CSR indices at 4 bytes, regardless of PetscInt.
     return baij ? (nnz / 9) * (9 * 8 + 4) + (n / 3 + 1) * 4 : nnz * (8 + 4) + (n + 1) * 4;
 }
-Json memory_report(Hierarchy& h, AssembledSystem& s, const Config& c) {
+void memory_report(Json& memory, Hierarchy& h, AssembledSystem& s, const Config& c) {
     const double n = rows(s.a);
-    Json memory;
     memory["mfem_sparse"] = bytes(s.mfem_bytes, n);
     memory["petsc_fine"] = bytes(info(s.a).memory, n);
     memory["petsc_fine"]["formula_bytes"] = matrix_formula(s.a);
@@ -1762,7 +1806,6 @@ Json memory_report(Hierarchy& h, AssembledSystem& s, const Config& c) {
         check(PCFactorGetMatrix(pc, &factor));
         memory["pc_coarse_factor"] = bytes(info(factor).memory, n);
     }
-    return memory;
 }
 struct EventData {
     double calls = 0, seconds = 0;
@@ -1849,7 +1892,7 @@ Json level_report(const Hierarchy& h,
                 row["coarse_solve_calls"] = count.coarse.calls;
                 row["coarse_solve_seconds"] = count.coarse.seconds;
             }
-        } else {
+        } else if (l < before.size() && l < after.size()) {
             const auto smooth_calls =
                 static_cast<long long>(after[l][0].calls - before[l][0].calls);
             const double smooth_time = after[l][0].seconds - before[l][0].seconds;
@@ -1938,16 +1981,15 @@ void write_result(const Config& c, const Json& out) {
     stream << '\n';
     require(stream.good(), "failed writing --json " + c.json);
 }
-int run(const Config& c) {
-    fixed_options();
-    Json out = initial_record(c);
+int run_configured(const Config& c, Json& out) {
+    AssembledSystem system;
+    Observation observation;
+    Hierarchy hierarchy;
     try {
         Geometry geometry(c);
-        auto system = assemble(geometry, c);
+        system = assemble(geometry, c);
         diagnostic_options(c, geometry, system.essential);
         auto x = duplicate(system.b);
-        Hierarchy hierarchy;
-        Observation observation;
         observation.a = system.a;
         observation.b = system.b;
         observation.bnorm = norm(system.b, NORM_2);
@@ -2210,7 +2252,7 @@ int run(const Config& c) {
             out["coarse_factor_bytes"] = info(factor).memory;
             out["coarse_factor_seconds"] = hierarchy.coarse_factor_seconds;
         }
-        out["memory"] = memory_report(hierarchy, system, c);
+        memory_report(out["memory"], hierarchy, system, c);
         auto diff = duplicate(x), adiff = duplicate(x), analytic_action = duplicate(x);
         check(VecWAXPY(diff, -1., system.analytic, x));
         check(MatMult(system.a, diff, adiff));
@@ -2239,12 +2281,7 @@ int run(const Config& c) {
         KSP lu = c.method == "lu" ? static_cast<KSP>(hierarchy.ksp) : nullptr;
         if (c.group == "A" && c.method != "lu") {
             check(KSPCreate(PETSC_COMM_SELF, reference.out()));
-            check(KSPSetOperators(reference, system.a, system.a));
-            configure_lu(reference, true);
-            check(KSPSetUp(reference), 3);
-            ref_x = duplicate(system.b);
-            check(VecSet(ref_x, 0.));
-            check(KSPSolve(reference, system.b, ref_x), 3);
+            ref_x = a_reference(reference, system);
             lu = reference;
             const double reference_r1 = relative_difference(ref_x, system.analytic);
             if (!std::isfinite(reference_r1) || reference_r1 > 1e-6) {
@@ -2301,9 +2338,130 @@ int run(const Config& c) {
     } catch (const Failure& error) {
         out["error"] = error.what();
         out["peak_rss_mib"] = peak_rss();
+        // Setup may have built useful operators before failing. Capture each
+        // available report independently without masking the original error.
+        auto capture = [](auto&& report) {
+            try {
+                report();
+            } catch (const Failure& detail) {
+                std::cerr << "Failure diagnostics unavailable: " << detail.what() << '\n';
+            }
+        };
+        if (system.a) {
+            capture([&] {
+                out["n_dof"] = rows(system.a);
+                out["nnz"] = static_cast<long long>(info(system.a).nz_used);
+                double anorm = 0;
+                check(MatNorm(system.a, NORM_INFINITY, &anorm));
+                out["a_norm_inf"] = anorm;
+                out["b_norm_inf"] = norm(system.b, NORM_INFINITY);
+            });
+            if ((c.method == "gamg" || c.method == "gamg_tuned") && hierarchy.ksp) {
+                if (hierarchy.real.empty())
+                    capture([&] {
+                        PC pc = nullptr;
+                        check(KSPGetPC(hierarchy.ksp, &pc));
+                        retain_gamg_levels(hierarchy, pc);
+                    });
+                if (std::holds_alternative<std::nullptr_t>(out["level_stats"].value))
+                    capture([&] { out["level_stats"] = level_report(hierarchy, c, {}, {}); });
+            }
+            if (!hierarchy.real.empty())
+                capture([&] {
+                    double total_nnz = 0;
+                    for (const auto& a : hierarchy.real)
+                        total_nnz += info(a).nz_used;
+                    out["operator_complexity"] = total_nnz / info(system.a).nz_used;
+                });
+            if (std::holds_alternative<std::nullptr_t>(out["memory"].value))
+                capture([&] { memory_report(out["memory"], hierarchy, system, c); });
+        }
         write_result(c, out);
         throw;
     }
+}
+int run(const Config& c) {
+    fixed_options();
+    Json out = initial_record(c);
+    return run_configured(c, out);
+}
+void selftest_failure_record(bool diagnostic) {
+    Config c;
+    c.nx = 12;
+    c.ny = 4;
+    c.method = "gamg_tuned";
+    c.variant = "t01";
+    auto pattern = (std::filesystem::temp_directory_path() / "chipcae-ls-b2-json-XXXXXX").string();
+    check(PetscMkdtemp(pattern.data()));
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() {
+            std::error_code error;
+            std::filesystem::remove_all(path, error);
+        }
+    } cleanup{pattern};
+    c.json = (cleanup.path / "result.json").string();
+    if (diagnostic)
+        c.diag_gamg = pattern;
+    fixed_options();
+    set_option("-mg_levels_ksp_error_if_not_converged", "true");
+    Json out = initial_record(c);
+    bool failed = false;
+    std::string original_error;
+    try {
+        run_configured(c, out);
+    } catch (const Failure& error) {
+        require(error.code == 6 &&
+                    std::string(error.what()).find("Zero pivot") != std::string::npos,
+                "failure JSON must preserve the GAMG setup error and exit 6",
+                5);
+        original_error = error.what();
+        failed = true;
+    }
+    check(PetscOptionsClearValue(nullptr, "-mg_levels_ksp_error_if_not_converged"));
+    check(PetscInfoAllow(PETSC_FALSE));
+    require(failed, "failure JSON fixture must return a GAMG setup error", 5);
+    auto number = [](const Json& value) {
+        const auto* result = std::get_if<double>(&value.value);
+        return result ? *result : 0.;
+    };
+    std::ostringstream diagnostics;
+    out.write(diagnostics);
+    require(std::llround(number(out["n_dof"])) == 6075 && number(out["nnz"]) > 0 &&
+                number(out["operator_complexity"]) > 1. && number(out["a_norm_inf"]) > 0 &&
+                number(out["b_norm_inf"]) > 0 &&
+                number(out["memory"]["petsc_fine"]["formula_bytes"]) > 0 &&
+                // MatGetInfo may report zero bytes; distinguish that from unavailable data.
+                std::holds_alternative<double>(out["memory"]["pc_levels"]["bytes"].value) &&
+                std::holds_alternative<double>(out["memory"]["pc_interp"]["bytes"].value),
+            "GAMG setup failure JSON lost hierarchy, size or operator diagnostics: " +
+                diagnostics.str(),
+            5);
+    require(std::holds_alternative<std::nullptr_t>(out["solve_seconds"].value) &&
+                !std::get<bool>(out["converged"].value) &&
+                std::get<std::string>(out["error"].value) == original_error,
+            "failed setup must retain null solve timing, failed convergence and its error",
+            5);
+    if (diagnostic) {
+        require(std::holds_alternative<std::nullptr_t>(out["level_stats"].value),
+                "untimed diagnostic must retain null level counters",
+                5);
+    } else {
+        const auto* levels = std::get_if<Json::Array>(&out["level_stats"].value);
+        require(levels && levels->size() > 1, "failed setup lost its level rows", 5);
+        for (auto row : *levels)
+            require(number(row["n_rows"]) > 0 && number(row["nnz"]) > 0 &&
+                        std::holds_alternative<std::nullptr_t>(row["smooth_calls"].value) &&
+                        std::holds_alternative<std::nullptr_t>(row["coarse_solve_calls"].value),
+                    "failed setup must report level sizes without inventing solve counters",
+                    5);
+    }
+    std::ifstream stream(c.json);
+    std::ostringstream written, expected;
+    written << stream.rdbuf();
+    out.write(expected);
+    expected << '\n';
+    require(written.str() == expected.str(), "failure JSON did not serialize its diagnostics", 5);
 }
 
 } // namespace
