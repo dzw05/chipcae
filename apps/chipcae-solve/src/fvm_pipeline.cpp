@@ -1138,7 +1138,7 @@ int run_fvm(const RunInputs& inputs, const std::filesystem::path& output) {
                 check(PetscOptionsGetString(
                     nullptr, "fvm_thermal_", "-pc_type", pc_type, sizeof(pc_type), &pc_set));
                 const std::string thermal_pc = pc_set ? pc_type : problem.preconditioner;
-                if (inputs.family != "fem_vem" &&
+                if (inputs.family != "fem_vem" && thermal_pc == "gamg" &&
                     detail::fvm_thermal_pc_for(inputs.linear.preconditioner, kFvmHaveHypre)
                         .fallback)
                     emit(io::LogLine{

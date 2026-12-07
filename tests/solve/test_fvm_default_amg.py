@@ -252,6 +252,11 @@ def main():
     with tempfile.TemporaryDirectory(prefix='fvm-default-amg-') as temporary:
         root = Path(temporary)
         data = cases(root, args.exe, args.mpiexec)
+        # A runtime override must suppress the default-AMG fallback diagnostic.
+        for ranks in (1, 2):
+            out, _ = run(root, f'jacobi-override-np{ranks}', data['outline_only'],
+                         ranks, args, env, '-fvm_thermal_pc_type jacobi')
+            linear_records(out, f'Jacobi override np{ranks}', 'jacobi', 'gamg', False)
         outline_results = {}
         for label, case in data.items():
             group = root / label
