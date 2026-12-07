@@ -6,16 +6,53 @@
 #include "vem_prism_k2.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <iomanip>
+#include <iostream>
 #include <limits>
+#include <locale>
 #include <map>
 #include <memory>
 #include <numeric>
 #include <petscksp.h>
 #include <set>
+#include <sstream>
 #include <stdexcept>
+#include <sys/resource.h>
 
 namespace chipcae::solvers::fem::product {
+namespace internal {
+std::string format_solver_diag(int reason,
+                               int iterations,
+                               double ksp_residual,
+                               double true_residual,
+                               const std::string& pc,
+                               int levels,
+                               double operator_complexity,
+                               double setup_s,
+                               double solve_s,
+                               double rss_assembly,
+                               double rss_setup,
+                               double rss_solve,
+                               double rhs_norm) {
+    // A zero RHS norm has no relative residual; retain the absolute values.
+    if (rhs_norm > 0) {
+        ksp_residual /= rhs_norm;
+        true_residual /= rhs_norm;
+    }
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out << std::setprecision(std::numeric_limits<double>::max_digits10)
+        << "KSP/PC failed explicit product solver contract reason=" << reason
+        << " iterations=" << iterations << " ksp_residual=" << ksp_residual
+        << " true_residual=" << true_residual << " pc=" << pc << " levels=" << levels
+        << " operator_complexity=" << operator_complexity << " setup_s=" << setup_s
+        << " solve_s=" << solve_s << " rss_after_assembly_mib=" << rss_assembly
+        << " rss_after_setup_mib=" << rss_setup << " rss_after_solve_mib=" << rss_solve;
+    return out.str();
+}
+} // namespace internal
 namespace {
 namespace vk = chipcae::fem::detail;
 using mesh::Error;
@@ -481,17 +518,19 @@ bool unsupported_overlap(const std::vector<Local>& cells) {
 }
 struct PetscObjects {
     Mat matrix{};
-    Vec rhs{}, solution{};
+    Vec rhs{}, solution{}, residual{};
     KSP ksp{};
     MatNullSpace modes{};
-    PetscOptions options{};
+    PetscOptions options{}, ksp_options{};
     ~PetscObjects() {
         KSPDestroy(&ksp);
         VecDestroy(&rhs);
         VecDestroy(&solution);
+        VecDestroy(&residual);
         MatDestroy(&matrix);
         MatNullSpaceDestroy(&modes);
         PetscOptionsDestroy(&options);
+        PetscOptionsDestroy(&ksp_options);
     }
 };
 double norm(std::span<const double> v) {
@@ -500,9 +539,86 @@ double norm(std::span<const double> v) {
         n = std::hypot(n, x);
     return n;
 }
-} // namespace
-mesh::Expected<Result>
-solve(const fvm::FvGrid& grid, const fvm::ThermalResult& thermal, const Problem& p) {
+using Observer = std::function<void(bool, Mat, Vec, Vec, KSP)>;
+using Clock = std::chrono::steady_clock;
+double elapsed(Clock::time_point start) {
+    return std::chrono::duration<double>(Clock::now() - start).count();
+}
+double peak_rss_mib() {
+    // ru_maxrss is the cumulative process high-water mark at each stage, not
+    // current resident storage or an allocation delta. Linux: KiB; macOS: bytes.
+    rusage usage{};
+    if (getrusage(RUSAGE_SELF, &usage) != 0)
+        return std::numeric_limits<double>::quiet_NaN();
+#if defined(__APPLE__)
+    return static_cast<double>(usage.ru_maxrss) / (1024 * 1024);
+#else
+    return static_cast<double>(usage.ru_maxrss) / 1024;
+#endif
+}
+constexpr std::array<const char*, 5> diagnostic_options{"-vem_ksp_monitor_true_residual",
+                                                        "-vem_ksp_view",
+                                                        "-vem_ksp_converged_reason",
+                                                        "-vem_ksp_compute_eigenvalues",
+                                                        "-vem_ksp_compute_singularvalues"};
+void validate_vem_options() {
+    char* all{};
+    check(PetscOptionsGetAll(nullptr, &all));
+    const auto release = [](char* value) { PetscFree(value); };
+    const std::unique_ptr<char, decltype(release)> owned(all, release);
+    std::istringstream options(all ? all : "");
+    std::string name;
+    while (options >> name) {
+        if (!name.starts_with("-vem_"))
+            continue;
+        // GetAll serializes values as well; inspect actual keys only.
+        PetscBool present{};
+        check(PetscOptionsHasName(nullptr, nullptr, name.c_str(), &present));
+        if (present && std::find(diagnostic_options.begin(), diagnostic_options.end(), name) ==
+                           diagnostic_options.end())
+            fail("diagnostic options may not change KSP/PC");
+    }
+}
+void copy_diagnostic_options(PetscOptions options) {
+    for (const auto* name : diagnostic_options) {
+        PetscBool present{};
+        const char* value{};
+        check(PetscOptionsFindPair(nullptr, nullptr, name, &value, &present));
+        if (present)
+            check(PetscOptionsSetValue(options, name, value));
+    }
+}
+void gamg_hierarchy(PC pc, Mat fine, int& levels, double& complexity) {
+    // PETSc 3.26 has no PCGAMGGetGrids. GAMG exposes its hierarchy through the
+    // public PCMG API; level 0 is coarse, level count-1 is the fine operator.
+    PetscInt count{};
+    check(PCMGGetLevels(pc, &count));
+    MatInfo info{};
+    check(MatGetInfo(fine, MAT_LOCAL, &info));
+    const double fine_nnz = info.nz_used;
+    double total = fine_nnz;
+    for (PetscInt level = 0; level + 1 < count; ++level) {
+        KSP smoother{};
+        if (level == 0)
+            check(PCMGGetCoarseSolve(pc, &smoother));
+        else
+            check(PCMGGetSmoother(pc, level, &smoother));
+        Mat coarse{};
+        check(KSPGetOperators(smoother, &coarse, nullptr));
+        check(MatGetInfo(coarse, MAT_LOCAL, &info));
+        total += info.nz_used;
+    }
+    levels = static_cast<int>(count);
+    complexity = total / fine_nnz;
+}
+struct ReturnPetscErrors {
+    ReturnPetscErrors() { check(PetscPushErrorHandler(PetscReturnErrorHandler, nullptr)); }
+    ~ReturnPetscErrors() { PetscPopErrorHandler(); }
+};
+mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
+                                  const fvm::ThermalResult& thermal,
+                                  const Problem& p,
+                                  const Observer& observe) {
     try {
         if (!p.preconditioner)
             return Error{"vem/solver",
@@ -515,6 +631,11 @@ solve(const fvm::FvGrid& grid, const fvm::ThermalResult& thermal, const Problem&
             return Error{"vem/solver", "pmg_colagg hierarchy is unavailable on this tree"};
         if (p.cells.empty() || !p.essential || !std::isfinite(p.reference_temperature))
             return Error{"vem/input", "missing cells, constraints or reference temperature"};
+        PetscBool initialized = PETSC_FALSE;
+        check(PetscInitialized(&initialized));
+        if (!initialized)
+            return Error{"vem/solver", "PETSc must be initialized by product runtime"};
+        validate_vem_options();
         std::vector<Local> local;
         std::vector<fvm::TemperaturePoint> points;
         std::vector<std::size_t> offsets{0};
@@ -763,10 +884,7 @@ solve(const fvm::FvGrid& grid, const fvm::ThermalResult& thermal, const Problem&
         result.rhs_norm = norm(reduced_rhs);
         std::vector<double> solution(static_cast<std::size_t>(dim));
         PetscObjects petsc;
-        PetscBool initialized = PETSC_FALSE;
-        check(PetscInitialized(&initialized));
-        if (!initialized)
-            return Error{"vem/solver", "PETSc must be initialized by product runtime"};
+        std::string solver_diag;
         // Rank of the prescribed rigid modes is checked before KSP, even on
         // an entry-wise zero RHS. Never accept an unconstrained free body.
         std::vector<std::size_t> parent(masters.size());
@@ -854,6 +972,7 @@ solve(const fvm::FvGrid& grid, const fvm::ThermalResult& thermal, const Problem&
             check(MatAssemblyBegin(petsc.matrix, MAT_FINAL_ASSEMBLY));
             check(MatAssemblyEnd(petsc.matrix, MAT_FINAL_ASSEMBLY));
             check(MatSetBlockSize(petsc.matrix, 3));
+            const double rss_assembly = peak_rss_mib();
             // Six physical rigid-body vectors, with essential components zero.
             std::vector<Vec> modes;
             struct ModeGuard {
@@ -907,11 +1026,20 @@ solve(const fvm::FvGrid& grid, const fvm::ThermalResult& thermal, const Problem&
             }
             check(VecCreateSeqWithArray(PETSC_COMM_SELF, 1, dim, reduced_rhs.data(), &petsc.rhs));
             check(VecCreateSeqWithArray(PETSC_COMM_SELF, 1, dim, solution.data(), &petsc.solution));
+            if (observe)
+                observe(true, petsc.matrix, petsc.rhs, petsc.solution, nullptr);
             check(KSPCreate(PETSC_COMM_SELF, &petsc.ksp));
+            check(PetscOptionsCreate(&petsc.ksp_options));
+            copy_diagnostic_options(petsc.ksp_options);
+            check(
+                PetscObjectSetOptions(reinterpret_cast<PetscObject>(petsc.ksp), petsc.ksp_options));
+            check(KSPSetOptionsPrefix(petsc.ksp, "vem_"));
             check(KSPSetType(petsc.ksp, KSPCG));
             check(KSPSetOperators(petsc.ksp, petsc.matrix, petsc.matrix));
             PC pc{};
             check(KSPGetPC(petsc.ksp, &pc));
+            check(PetscOptionsCreate(&petsc.options));
+            check(PetscObjectSetOptions(reinterpret_cast<PetscObject>(pc), petsc.options));
             if (*p.preconditioner == "gamg") {
                 check(PCSetType(pc, PCGAMG));
                 check(PCGAMGSetGraphSymmetrize(pc, PETSC_TRUE));
@@ -922,19 +1050,48 @@ solve(const fvm::FvGrid& grid, const fvm::ThermalResult& thermal, const Problem&
                 // rigid modes only with BOTH nodal coarsening and vector
                 // interpolation enabled. A private options database prevents
                 // any ambient options from changing the explicit product PC.
-                check(PetscOptionsCreate(&petsc.options));
-                check(
-                    PetscOptionsSetValue(petsc.options, "-pc_hypre_boomeramg_nodal_coarsen", "6"));
                 check(PetscOptionsSetValue(
-                    petsc.options, "-pc_hypre_boomeramg_vec_interp_variant", "3"));
-                check(PetscObjectSetOptions(reinterpret_cast<PetscObject>(pc), petsc.options));
+                    petsc.options, "-vem_pc_hypre_boomeramg_nodal_coarsen", "6"));
+                check(PetscOptionsSetValue(
+                    petsc.options, "-vem_pc_hypre_boomeramg_vec_interp_variant", "3"));
                 check(PCSetFromOptions(pc));
             }
             check(KSPSetTolerances(petsc.ksp, kRtol, 0, PETSC_DEFAULT, kMaxIterations));
-            check(KSPSetUp(petsc.ksp));
-            check(KSPSolve(petsc.ksp, petsc.rhs, petsc.solution));
+            // Preserve the explicit PC configuration and its original parsing
+            // order; only the KSP's approved observational options are parsed.
+            check(KSPSetSkipPCSetFromOptions(petsc.ksp, PETSC_TRUE));
+            check(KSPSetFromOptions(petsc.ksp));
+            int levels = 0;
+            double complexity = std::numeric_limits<double>::quiet_NaN();
+            double setup_s{}, solve_s{}, rss_setup{}, rss_solve{};
+            PetscErrorCode setup_error{}, solve_error{};
+            {
+                ReturnPetscErrors errors;
+                auto start = Clock::now();
+                setup_error = KSPSetUp(petsc.ksp);
+                setup_s = elapsed(start);
+                rss_setup = peak_rss_mib();
+                KSPConvergedReason setup_reason{};
+                check(KSPGetConvergedReason(petsc.ksp, &setup_reason));
+                // PETSc can report PC failure through the KSP reason while
+                // returning success from KSPSetUp. Keep 0/nan in that case too.
+                if (!setup_error && setup_reason >= 0) {
+                    if (*p.preconditioner == "gamg")
+                        gamg_hierarchy(pc, petsc.matrix, levels, complexity);
+                    else {
+                        levels = -1;
+                        complexity = -1;
+                    }
+                    start = Clock::now();
+                    solve_error = KSPSolve(petsc.ksp, petsc.rhs, petsc.solution);
+                    solve_s = elapsed(start);
+                }
+                rss_solve = peak_rss_mib();
+            }
             KSPConvergedReason reason{};
             check(KSPGetConvergedReason(petsc.ksp, &reason));
+            if ((setup_error || solve_error) && reason >= 0)
+                reason = KSP_DIVERGED_PC_FAILED;
             result.reason = static_cast<int>(reason);
             PetscInt iterations{};
             check(KSPGetIterationNumber(petsc.ksp, &iterations));
@@ -947,8 +1104,29 @@ solve(const fvm::FvGrid& grid, const fvm::ThermalResult& thermal, const Problem&
                 check(PCHYPREGetType(pc, &subtype));
                 result.pc_used = subtype ? subtype : "";
             }
-            if (reason <= 0 || result.pc_used != *p.preconditioner)
-                return Error{"vem/solver", "KSP/PC failed explicit product solver contract"};
+            PetscReal ksp_residual{}, true_residual{};
+            check(KSPGetResidualNorm(petsc.ksp, &ksp_residual));
+            check(VecDuplicate(petsc.rhs, &petsc.residual));
+            check(MatMult(petsc.matrix, petsc.solution, petsc.residual));
+            check(VecAXPY(petsc.residual, -1, petsc.rhs));
+            check(VecNorm(petsc.residual, NORM_2, &true_residual));
+            solver_diag = internal::format_solver_diag(result.reason,
+                                                       result.iterations,
+                                                       ksp_residual,
+                                                       true_residual,
+                                                       result.pc_used,
+                                                       levels,
+                                                       complexity,
+                                                       setup_s,
+                                                       solve_s,
+                                                       rss_assembly,
+                                                       rss_setup,
+                                                       rss_solve,
+                                                       result.rhs_norm);
+            if (observe)
+                observe(false, petsc.matrix, petsc.rhs, petsc.solution, petsc.ksp);
+            if (setup_error || solve_error || reason <= 0 || result.pc_used != *p.preconditioner)
+                return Error{"vem/solver", solver_diag};
         } else
             result.pc_used = "none";
         mfem::Vector ur(solution.data(), dim);
@@ -960,6 +1138,10 @@ solve(const fvm::FvGrid& grid, const fvm::ThermalResult& thermal, const Problem&
         if (!std::isfinite(result.residual_norm) || !std::isfinite(result.rhs_norm) ||
             !(result.residual_norm <= kResidualDoor * result.rhs_norm))
             return Error{"vem/solver", "true residual failed multiplicative R5 gate"};
+        if (!result.zero_rhs) {
+            const auto fields = solver_diag.find(" reason=");
+            std::clog << "vem/solver: diag" << solver_diag.substr(fields) << '\n';
+        }
         for (int i = 0; i < dim; ++i)
             solution[static_cast<std::size_t>(i)] += lift[static_cast<std::size_t>(i)];
         result.displacement.resize(static_cast<std::size_t>(full));
@@ -970,7 +1152,18 @@ solve(const fvm::FvGrid& grid, const fvm::ThermalResult& thermal, const Problem&
         return Error{"vem/solver", e.what()};
     }
 }
+} // namespace
+mesh::Expected<Result>
+solve(const fvm::FvGrid& grid, const fvm::ThermalResult& thermal, const Problem& p) {
+    return solve_impl(grid, thermal, p, {});
+}
 namespace internal {
+mesh::Expected<Result> solve_observed(const fvm::FvGrid& grid,
+                                      const fvm::ThermalResult& thermal,
+                                      const Problem& p,
+                                      const Observer& observe) {
+    return solve_impl(grid, thermal, p, observe);
+}
 mesh::Expected<std::vector<K2ProjectedGradient>> k2_projected_gradients(const Problem& p,
                                                                         const Result& r) {
     try {
