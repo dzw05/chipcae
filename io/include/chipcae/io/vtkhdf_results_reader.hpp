@@ -27,8 +27,13 @@ public:
     ResultsPartition read_hex(const std::vector<std::string>& fields) const;
 
     // Enumerates cut PointData then CellData, with the same ordering/duplicate rules as hex.
+    // Includes unmappable datasets without reading field payloads.
     std::vector<std::string> cut_field_names() const;
     // Returns cut topology and requested fields; hex and unrequested fields remain empty.
+    // Validates cut headers, integer counts, offsets, references and polyhedron Types (42).
+    // Preserves empty topology offsets {0}; Types and counts are not retained.
+    // Field names, components, duplicate requests and errors follow read_hex semantics,
+    // with tuple counts taken from cut points/cells. Unrequested fields are not validated.
     ResultsPartition read_cut(const std::vector<std::string>& fields) const;
 
 private:

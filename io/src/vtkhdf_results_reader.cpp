@@ -10,6 +10,7 @@
 #include <array>
 #include <limits>
 #include <optional>
+#include <type_traits>
 #include <unordered_set>
 
 namespace {
@@ -150,14 +151,16 @@ template <class T, std::size_t N>
 bool read_field(hid_t hex,
                 const std::string& name,
                 ResultsPartition& result,
-                const Field<T> (&fields)[N]) {
+                const Field<T> (&fields)[N],
+                std::optional<std::size_t> cells = std::nullopt) {
     for (const auto& field : fields) {
         if (name == field.name) {
             read_dataset(hex,
                          std::string(field.point ? "PointData/" : "CellData/") + name,
                          result.*field.member,
                          field.components,
-                         field.point ? result.points.size() / 3 : result.hex.size() / 8);
+                         field.point ? result.points.size() / 3
+                                     : cells.value_or(result.hex.size() / 8));
             return true;
         }
     }
@@ -221,13 +224,138 @@ ResultsPartition ResultsReader::read_hex(const std::vector<std::string>& fields)
     throw std::runtime_error("ResultsReader::read_hex requires HDF5 support");
 #endif
 }
-// Test-first placeholders: acceptance assertions remain red until cut reading is implemented.
+
 std::vector<std::string> ResultsReader::cut_field_names() const {
-    return {};
+#ifdef CHIPCAE_ENABLE_HDF5
+    H5 file(H5Fopen(step_file_.string().c_str(), H5F_ACC_RDONLY, H5P_DEFAULT), H5Fclose);
+    H5 cut(H5Gopen2(file, "/VTKHDF/cut", H5P_DEFAULT), H5Gclose);
+    return dataset_names(cut);
+#else
+    throw std::runtime_error("ResultsReader::cut_field_names requires HDF5 support");
+#endif
 }
 
 ResultsPartition ResultsReader::read_cut(const std::vector<std::string>& fields) const {
+#ifdef CHIPCAE_ENABLE_HDF5
+    H5 file(H5Fopen(step_file_.string().c_str(), H5F_ACC_RDONLY, H5P_DEFAULT), H5Fclose);
+    H5 cut(H5Gopen2(file, "/VTKHDF/cut", H5P_DEFAULT), H5Gclose);
+    validate_type(cut, "UnstructuredGrid");
+    validate_version(cut);
+    ResultsPartition result;
+    read_dataset(cut, "Points", result.points, 3);
+    read_dataset(cut, "Connectivity", result.connectivity, 1);
+    read_dataset(cut, "Offsets", result.offsets, 1);
+    read_dataset(cut, "FaceConnectivity", result.face_conn, 1);
+    read_dataset(cut, "FaceOffsets", result.face_off, 1);
+    read_dataset(cut, "PolyhedronToFaces", result.poly_faces, 1);
+    read_dataset(cut, "PolyhedronOffsets", result.poly_off, 1);
+
+    const auto as_size = [](Index value) {
+        if (!std::in_range<std::size_t>(value))
+            throw std::runtime_error("invalid cut index");
+        return static_cast<std::size_t>(value);
+    };
+    const auto read_count = [&](const char* name) {
+        H5 dataset(H5Dopen2(cut, name, H5P_DEFAULT), H5Dclose);
+        H5 type(H5Dget_type(dataset), H5Tclose);
+        H5 space(H5Dget_space(dataset), H5Sclose);
+        if (H5Tget_class(type) != H5T_INTEGER || H5Sget_simple_extent_ndims(space) != 1)
+            throw std::runtime_error(std::string(name) + ": expected rank-one integer count");
+        hsize_t length = 0;
+        check(H5Sget_simple_extent_dims(space, &length, nullptr));
+        if (length != 1)
+            throw std::runtime_error(std::string(name) + ": expected one count");
+        // Read unsigned counts without HDF5 saturating values above Index's signed maximum.
+        const auto sign = H5Tget_sign(type);
+        if (sign == H5T_SGN_NONE) {
+            unsigned long long value = 0;
+            check(H5Dread(dataset, H5T_NATIVE_ULLONG, H5S_ALL, H5S_ALL, H5P_DEFAULT, &value));
+            if (!std::in_range<Index>(value))
+                throw std::runtime_error(std::string(name) + ": count exceeds Index range");
+            return as_size(static_cast<Index>(value));
+        }
+        if (sign != H5T_SGN_2)
+            throw std::runtime_error(std::string(name) + ": invalid integer datatype");
+        Index value = 0;
+        check(H5Dread(
+            dataset, chipcae::hdf_detail::native<Index>(), H5S_ALL, H5S_ALL, H5P_DEFAULT, &value));
+        return as_size(value);
+    };
+    const auto validate_offsets = [&](const auto& offsets, std::size_t terminal) {
+        if (offsets.empty() || offsets.front() != 0 ||
+            !std::is_sorted(offsets.begin(), offsets.end()) || as_size(offsets.back()) != terminal)
+            throw std::runtime_error("invalid cut offsets");
+    };
+    validate_offsets(result.offsets, result.connectivity.size());
+    validate_offsets(result.face_off, result.face_conn.size());
+    validate_offsets(result.poly_off, result.poly_faces.size());
+    const auto points = read_count("NumberOfPoints");
+    const auto cells = read_count("NumberOfCells");
+    const auto connectivity = read_count("NumberOfConnectivityIds");
+    const auto faces = read_count("NumberOfFaces");
+    const auto face_connectivity = read_count("NumberOfFaceConnectivityIds");
+    const auto poly_faces = read_count("NumberOfPolyhedronToFaceIds");
+    if (points != result.points.size() / 3 || cells != result.offsets.size() - 1 ||
+        cells != result.poly_off.size() - 1 || connectivity != result.connectivity.size() ||
+        faces != result.face_off.size() - 1 || face_connectivity != result.face_conn.size() ||
+        poly_faces != result.poly_faces.size())
+        throw std::runtime_error("cut counts do not match topology");
+    const auto validate_references = [&](const auto& indices, std::size_t limit) {
+        for (const auto index : indices)
+            if (as_size(index) >= limit)
+                throw std::runtime_error("cut topology reference out of range");
+    };
+    validate_references(result.connectivity, points);
+    validate_references(result.face_conn, points);
+    validate_references(result.poly_faces, faces);
+    {
+        H5 dataset(H5Dopen2(cut, "Types", H5P_DEFAULT), H5Dclose);
+        H5 type(H5Dget_type(dataset), H5Tclose);
+        if (H5Tget_class(type) != H5T_INTEGER)
+            throw std::runtime_error("cut Types must be integers");
+        std::vector<Index> types;
+        read_dataset(cut, "Types", types, 1, cells);
+        if (!std::all_of(types.begin(), types.end(), [](Index value) { return value == 42; }))
+            throw std::runtime_error("cut Types must all be polyhedra (42)");
+    }
+    std::unordered_set<std::string> seen;
+    for (const auto& name : fields) {
+        if (!seen.insert(name).second)
+            continue;
+        if (!read_field(cut, name, result, real_fields, cells) &&
+            !read_field(cut, name, result, int_fields, cells) &&
+            !read_field(cut, name, result, index_fields, cells))
+            throw std::runtime_error("unsupported or missing ResultsPartition field: " + name);
+    }
+    // Experimental eager milestone: retain all available fields before filtering.
+    // Malformed or unavailable unrequested payloads must not invalidate requested fields.
+    const auto eager = [&](const auto& table) {
+        for (const auto& field : table) {
+            if (seen.contains(field.name))
+                continue;
+            try {
+                read_field(cut, field.name, result, table, cells);
+            } catch (const std::runtime_error&) {
+            }
+        }
+    };
+    eager(real_fields);
+    eager(int_fields);
+    eager(index_fields);
+    const auto filter = [&](const auto& table) {
+        for (const auto& field : table)
+            if (!seen.contains(field.name)) {
+                auto& values = result.*field.member;
+                std::decay_t<decltype(values)>().swap(values);
+            }
+    };
+    filter(real_fields);
+    filter(int_fields);
+    filter(index_fields);
+    return result;
+#else
     (void)fields;
-    return {};
+    throw std::runtime_error("ResultsReader::read_cut requires HDF5 support");
+#endif
 }
 } // namespace chipcae::io

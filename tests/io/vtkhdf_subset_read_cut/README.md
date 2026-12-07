@@ -26,7 +26,8 @@ ninja -C build-cut-on -j2 chipcae_autotest_tests_io_vtkhdf_subset_read_cut_vtsc_
 ctest --test-dir build-cut-on -j1 --output-on-failure -R '^vtsc_cut_read$'
 ```
 
-This test-first commit intentionally leaves the two new reader methods as empty
-stubs. Accuracy, enumeration and rejection assertions are expected to fail until
-the feature is implemented. It does not claim the brief's later naive or
-requested-only implementation milestones.
+The acceptance tests were committed first with empty reader stubs. The eager
+implementation milestone now passes accuracy, enumeration and boundary checks,
+while retaining all available fields before filtering. Its M1 gates remain red;
+the next implementation milestone removes that eager pass. Unrequested payload
+errors are tolerated only by this experimental eager pass.
