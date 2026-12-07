@@ -62,6 +62,14 @@ double distance(Point a, Point b) {
     return std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 }
 std::array<double, 36> elasticity(Material m) {
+    if (m.C) {
+        constexpr std::array<std::size_t, 6> order{0, 1, 2, 5, 3, 4};
+        std::array<double, 36> c{};
+        for (std::size_t i = 0; i < 6; ++i)
+            for (std::size_t j = 0; j < 6; ++j)
+                c[6 * i + j] = (*m.C)[6 * order[i] + order[j]];
+        return c;
+    }
     if (!std::isfinite(m.young) || !std::isfinite(m.poisson) || !std::isfinite(m.alpha) ||
         !(m.young > 0) || !(m.poisson > -1 && m.poisson < .5))
         fail("invalid isotropic material");
@@ -74,6 +82,15 @@ std::array<double, 36> elasticity(Material m) {
     for (std::size_t i = 3; i < 6; ++i)
         c[6 * i + i] = mu;
     return c;
+}
+// Stress in the internal engineering order (xx,yy,zz,xy,yz,xz).
+std::array<double, 6> thermal_stress(const std::array<double, 36>& C,
+                                     const std::array<double, 3>& alpha) {
+    std::array<double, 6> stress{};
+    for (std::size_t i = 0; i < 6; ++i)
+        for (std::size_t j = 0; j < 3; ++j)
+            stress[i] += C[6 * i + j] * alpha[j];
+    return stress;
 }
 // Engineering strain order xx,yy,zz,xy,yz,xz.
 std::array<double, 6> strain(Point grad, std::size_t d) {
@@ -126,8 +143,13 @@ Local geometry(const Cell& c) {
     if (c.kind != Kind::Hex27) {
         // This k=2 element supplies positive physical quadrature for both VEM
         // orders. It does not supply the k=1 stiffness or its temperature load.
-        auto e =
-            vk::prism_element_k2({c.footprint, c.z0, c.z1, c.material.young, c.material.poisson});
+        auto e = vk::prism_element_k2({c.footprint,
+                                       c.z0,
+                                       c.z1,
+                                       c.material.young,
+                                       c.material.poisson,
+                                       c.material.C,
+                                       c.material.alpha3});
         if (!e)
             fail(e.error().reason);
         l.quadrature = e.value().quadrature;
@@ -217,7 +239,9 @@ void assemble(Local& l, const Cell& c, std::span<const double> temperature, cons
                                     c.z1,
                                     {c.material.young, c.material.poisson, c.material.alpha},
                                     c.eta,
-                                    t / v - p.reference_temperature});
+                                    t / v - p.reference_temperature,
+                                    c.material.C,
+                                    c.material.alpha3});
         if (!e)
             fail(e.error().reason);
         l.stiffness = vk::K2Matrix(dim, dim);
@@ -281,6 +305,8 @@ void assemble(Local& l, const Cell& c, std::span<const double> temperature, cons
     std::vector<double> f(full_dim);
     if (l.k2)
         K = l.k2->stiffness;
+    const auto stress =
+        c.material.C ? thermal_stress(C, c.material.alpha3) : std::array<double, 6>{};
     for (std::size_t q = 0; q < temperature.size(); ++q) {
         const auto& qp = l.quadrature[q];
         std::vector<Point> gradients;
@@ -301,9 +327,17 @@ void assemble(Local& l, const Cell& c, std::span<const double> temperature, cons
                 B[i] = strain(grad, i % 3);
             } else
                 B[i] = strain(gradients[i / 3], i % 3);
-            const double beta = c.material.young * c.material.alpha / (1 - 2 * c.material.poisson);
-            f[i] += qp.weight * beta * (temperature[q] - p.reference_temperature) *
-                    (B[i][0] + B[i][1] + B[i][2]);
+            if (c.material.C) {
+                double value = 0;
+                for (std::size_t a = 0; a < 6; ++a)
+                    value += B[i][a] * stress[a];
+                f[i] += qp.weight * value * (temperature[q] - p.reference_temperature);
+            } else {
+                const double beta =
+                    c.material.young * c.material.alpha / (1 - 2 * c.material.poisson);
+                f[i] += qp.weight * beta * (temperature[q] - p.reference_temperature) *
+                        (B[i][0] + B[i][1] + B[i][2]);
+            }
         }
         if (!l.k2)
             for (std::size_t i = 0; i < full_dim; ++i)
@@ -958,6 +992,9 @@ mesh::Expected<std::vector<K2ProjectedGradient>> k2_projected_gradients(const Pr
             std::vector<double> f(full_dim, 0);
             const double beta =
                 cell.material.young * cell.material.alpha / (1 - 2 * cell.material.poisson);
+            const auto stress =
+                cell.material.C ? thermal_stress(elasticity(cell.material), cell.material.alpha3)
+                                : std::array<double, 6>{};
             for (std::size_t q = 0; q < nq; ++q) {
                 const auto& qp = l.quadrature[q];
                 std::array<double, 4> monomial{1, 0, 0, 0};
@@ -969,9 +1006,17 @@ mesh::Expected<std::vector<K2ProjectedGradient>> k2_projected_gradients(const Pr
                         for (std::size_t m = 0; m < 4; ++m)
                             grad[a] += e.gradient_projection[a](m, i / 3) * monomial[m];
                     const auto B = strain(grad, i % 3);
-                    f[i] += qp.weight * beta *
-                            (r.temperature[offset + q] - p.reference_temperature) *
-                            (B[0] + B[1] + B[2]);
+                    if (cell.material.C) {
+                        double value = 0;
+                        for (std::size_t a = 0; a < 6; ++a)
+                            value += B[a] * stress[a];
+                        f[i] += qp.weight * value *
+                                (r.temperature[offset + q] - p.reference_temperature);
+                    } else {
+                        f[i] += qp.weight * beta *
+                                (r.temperature[offset + q] - p.reference_temperature) *
+                                (B[0] + B[1] + B[2]);
+                    }
                 }
             }
             offset += nq;

@@ -279,6 +279,13 @@ Expected<PrismElement> prism_element(const PrismCellInput& cell) {
     }
     for (int i = 3; i < 6; ++i)
         C(i, i) = mu;
+    if (cell.C) {
+        constexpr std::array<std::size_t, 6> order{0, 1, 2, 5, 3, 4};
+        for (int i = 0; i < 6; ++i)
+            for (int j = 0; j < 6; ++j)
+                C(i, j) = (*cell.C)[6 * order[static_cast<std::size_t>(i)] +
+                                    order[static_cast<std::size_t>(j)]];
+    }
 
     mfem::DenseMatrix CB(6, dofs), BtCB(dofs, dofs);
     multiply(C, B, CB);
@@ -313,9 +320,17 @@ Expected<PrismElement> prism_element(const PrismCellInput& cell) {
 
     const double thermal_strain = material.alpha * cell.delta_temperature;
     double ce[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
-    for (int i = 0; i < 6; ++i)
-        for (int j = 0; j < 6; ++j)
-            ce[i] += C(i, j) * (j < 3 ? thermal_strain : 0.0);
+    if (cell.C) {
+        for (int i = 0; i < 6; ++i)
+            for (int j = 0; j < 3; ++j)
+                ce[i] += C(i, j) * cell.alpha3[static_cast<std::size_t>(j)];
+        for (double& value : ce)
+            value *= cell.delta_temperature;
+    } else {
+        for (int i = 0; i < 6; ++i)
+            for (int j = 0; j < 6; ++j)
+                ce[i] += C(i, j) * (j < 3 ? thermal_strain : 0.0);
+    }
     mfem::Vector thermal_load(dofs);
     thermal_load = 0.0;
     for (int i = 0; i < dofs; ++i) {
