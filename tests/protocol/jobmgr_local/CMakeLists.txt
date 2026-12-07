@@ -28,13 +28,11 @@ foreach(name paths layout state_machine profile calls recovery poll launch_e2e c
     target_compile_definitions(${target} PRIVATE CHIPCAE_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
         CHIPCAE_TEST_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
     chipcae_set_warnings(${target})
-    if(jobmgr_local_enabled OR NOT name STREQUAL "control_append_rollback")
-        add_test(NAME jobmgr_local_${name} COMMAND ${target})
-        set_tests_properties(jobmgr_local_${name} PROPERTIES TIMEOUT 60 LABELS tierA
-            ENVIRONMENT "CHIPCAE_SOURCE_DIR=${PROJECT_SOURCE_DIR};CHIPCAE_BINARY_DIR=${PROJECT_BINARY_DIR}")
-        if(NOT name STREQUAL "paths" AND NOT name STREQUAL "control_append_rollback")
-            set_tests_properties(jobmgr_local_${name} PROPERTIES SKIP_RETURN_CODE 77)
-        endif()
+    add_test(NAME jobmgr_local_${name} COMMAND ${target})
+    set_tests_properties(jobmgr_local_${name} PROPERTIES TIMEOUT 60 LABELS tierA
+        ENVIRONMENT "CHIPCAE_SOURCE_DIR=${PROJECT_SOURCE_DIR};CHIPCAE_BINARY_DIR=${PROJECT_BINARY_DIR}")
+    if(NOT name STREQUAL "paths")
+        set_tests_properties(jobmgr_local_${name} PROPERTIES SKIP_RETURN_CODE 77)
     endif()
     if(jobmgr_local_enabled AND (name STREQUAL "launch_e2e" OR name STREQUAL "cancel" OR name STREQUAL "stop_roundtrip" OR name STREQUAL "snapshot_stream"))
         target_include_directories(${target} PRIVATE "${PROJECT_SOURCE_DIR}/jobmgr/src")

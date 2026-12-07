@@ -17,7 +17,7 @@ public:
 
 int main() {
     Suite suite;
-    suite.test("partial append failure restores prior bytes and allows a later append", [] {
+    suite.test("failed append preserves prior bytes and allows a later append", [] {
         TempDirectory temp;
         const auto path = temp.path / "control.jsonl";
         const std::string prior = "{\"issuedAt\":\"2020-01-01T00:00:00Z\",\"cmd_seq\":\"1\","
@@ -49,9 +49,8 @@ int main() {
             }
             require(threw, "forced write failure must throw std::runtime_error");
         }
-        require(fs::file_size(path) == 127,
-                "partial append failure must restore the 127-byte file size");
-        require(read(path) == prior, "partial append failure must restore all prior bytes");
+        require(fs::file_size(path) == 127, "failed append must preserve the 127-byte file size");
+        require(read(path) == prior, "failed append must preserve all prior bytes");
 
         chipcae::jobmgr::detail::append_control(path, second);
         require(fs::file_size(path) == 253, "successful append must leave exactly 253 bytes");

@@ -174,21 +174,17 @@ void append_control(const std::filesystem::path& path, const std::string& line) 
     // Restore the prior end on any failed append; never expose a partial command to recovery.
     const auto end = ::lseek(fd, 0, SEEK_END);
     bool ok = end >= 0;
-    const bool force_write_error = append_control_force_write_error();
+    if (ok && append_control_force_write_error())
+        ok = false;
     std::size_t offset = 0;
     while (ok && offset < line.size()) {
-        // Exercise rollback with real appended bytes before injecting a write failure.
-        const auto count = force_write_error ? std::size_t{1} : line.size() - offset;
-        const auto written = ::write(fd, line.data() + offset, count);
+        const auto written = ::write(fd, line.data() + offset, line.size() - offset);
         if (written < 0 && errno == EINTR)
             continue;
         if (written <= 0)
             ok = false;
-        else {
+        else
             offset += static_cast<std::size_t>(written);
-            if (force_write_error)
-                ok = false;
-        }
     }
     if (ok)
         ok = ::fsync(fd) == 0;
