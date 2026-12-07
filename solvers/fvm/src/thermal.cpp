@@ -606,11 +606,19 @@ Expected<ThermalResult> solve_thermal_impl(const FvGrid& g,
         }
         if (actual_pc && solver.value) {
             PC pc = nullptr;
-            PCType pc_type = nullptr;
             check(KSPGetPC(solver.value, &pc), "diagnostic KSPGetPC");
-            check(PCGetType(pc, &pc_type), "diagnostic PCGetType");
-            check(pc_type ? PETSC_SUCCESS : PETSC_ERR_PLIB, "diagnostic PC type");
-            *actual_pc = pc_type;
+            // PCKSP wraps another solve; report its effective PC rather than "ksp".
+            for (;;) {
+                PCType pc_type = nullptr;
+                check(PCGetType(pc, &pc_type), "diagnostic PCGetType");
+                check(pc_type ? PETSC_SUCCESS : PETSC_ERR_PLIB, "diagnostic PC type");
+                *actual_pc = pc_type;
+                if (*actual_pc != PCKSP)
+                    break;
+                KSP inner = nullptr;
+                check(PCKSPGetKSP(pc, &inner), "diagnostic PCKSPGetKSP");
+                check(KSPGetPC(inner, &pc), "diagnostic inner KSPGetPC");
+            }
         }
         Dense lambda(nf);
         for (std::size_t f = 0; f < nf; ++f)

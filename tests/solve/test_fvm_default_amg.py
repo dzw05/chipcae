@@ -105,7 +105,8 @@ def linear_records(out, name, thermal_pc, elastic_pc, fallback):
     assert len(lines) == int(fallback), (
         f'{name}: expected {int(fallback)} rank-zero thermal fallback event, got {payloads}')
     if fallback:
-        assert lines[0]['kind'] == 20 and lines[0]['rank'] == 0, lines
+        assert (lines[0]['kind'] == 20 and lines[0]['rank'] == 0 and
+                lines[0]['level'] == 1), lines
         assert payloads == [FALLBACK], payloads
     return {r['field']: r['its'] for r in records}
 
@@ -252,16 +253,21 @@ def main():
     with tempfile.TemporaryDirectory(prefix='fvm-default-amg-') as temporary:
         root = Path(temporary)
         data = cases(root, args.exe, args.mpiexec)
-        # TSIRM installs PCKSP itself, without a -pc_type option. Diagnostics
-        # must query that PC rather than reconstruct it from options/defaults.
+        # TSIRM installs PCKSP itself. Report the inner PC, including runtime
+        # overrides, rather than the outer wrapper or the case-level default.
         for ranks in (1, 2):
-            out, process = run(root, f'ksp-selected-pc-np{ranks}', data['thermal_case'],
-                               ranks, args, env,
-                               '-fvm_thermal_ksp_type tsirm -fvm_thermal_ksp_view '
-                               '-fvm_thermal_ksp_ksp_rtol 1e-14')
-            text = process.stdout + '\n' + process.stderr
-            assert re.search(r'PC Object:[^\n]*\n\s+type: ksp\b', text), text
-            linear_records(out, f'KSP-selected PC np{ranks}', 'ksp', 'gamg', False)
+            for inner_pc in ('jacobi', 'gamg'):
+                out, process = run(root, f'ksp-selected-{inner_pc}-np{ranks}',
+                                   data['thermal_case'], ranks, args, env,
+                                   '-fvm_thermal_ksp_type tsirm -fvm_thermal_ksp_view '
+                                   '-fvm_thermal_ksp_ksp_rtol 1e-14 '
+                                   f'-fvm_thermal_ksp_pc_type {inner_pc}')
+                text = process.stdout + '\n' + process.stderr
+                assert re.search(r'PC Object:[^\n]*\n\s+type: ksp\b', text), text
+                assert re.search(r'PC Object:[^\n]*fvm_thermal_ksp_[^\n]*\n'
+                                 rf'\s+type: {inner_pc}\b', text), text
+                linear_records(out, f'KSP-selected {inner_pc} np{ranks}', inner_pc,
+                               'gamg', not args.have_hypre and inner_pc == 'gamg')
         # A runtime override must suppress the default-AMG fallback diagnostic.
         for ranks in (1, 2):
             out, _ = run(root, f'jacobi-override-np{ranks}', data['outline_only'],
