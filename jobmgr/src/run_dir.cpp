@@ -158,6 +158,15 @@ std::string issued_at() {
 void persist(const chipcae::jobs::v1::Job& job) {
     write_file_atomic(std::filesystem::path(job.result_dir()) / "job.pb", job.SerializeAsString());
 }
+namespace {
+bool& append_control_force_write_error() {
+    static thread_local bool enabled = false;
+    return enabled;
+}
+} // namespace
+void set_append_control_force_write_error(bool enable) {
+    append_control_force_write_error() = enable;
+}
 void append_control(const std::filesystem::path& path, const std::string& line) {
     const int fd = ::open(path.c_str(), O_WRONLY | O_APPEND | O_CLOEXEC);
     if (fd < 0)
@@ -165,6 +174,8 @@ void append_control(const std::filesystem::path& path, const std::string& line) 
     // Restore the prior end on any failed append; never expose a partial command to recovery.
     const auto end = ::lseek(fd, 0, SEEK_END);
     bool ok = end >= 0;
+    if (ok && append_control_force_write_error())
+        ok = false;
     std::size_t offset = 0;
     while (ok && offset < line.size()) {
         const auto written = ::write(fd, line.data() + offset, line.size() - offset);
@@ -177,8 +188,11 @@ void append_control(const std::filesystem::path& path, const std::string& line) 
     }
     if (ok)
         ok = ::fsync(fd) == 0;
-    if (!ok && end >= 0)
-        ::ftruncate(fd, end);
+    if (!ok && end >= 0) {
+        // ok is already false; this explicit check consumes ftruncate's required result.
+        if (::ftruncate(fd, end) != 0)
+            ok = false;
+    }
     const auto closed = ::close(fd);
     if (!ok || closed != 0)
         throw std::runtime_error("Control append failed");
