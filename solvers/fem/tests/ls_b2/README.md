@@ -2,7 +2,7 @@
 
 ## Current implementation: revised B reference and refinement (2026-12-05)
 
-实测状态：5 项 CTest 验收通过。研究测量在 A 组 AR=33、t05l1
+实测状态：6 项 CTest 验收通过（含第 6 项 `solve_ls_b2_runner_acceptance`）。研究测量在 A 组 AR=33、t05l1
 子运行耗时 600.02 秒时触发 brief 停手条件（观测峰值 RSS 954.45 MiB）。
 本轮保留 60 项完整 A 子运行；第 61 项未生成 JSON，记缺失，剩余 A/B/C
 不再开跑。完整三门结论、B 组内存斜率与 C 组填充拟合未完成。
@@ -68,7 +68,10 @@ as `实测：PETSc 不支持`. The driver emits this marker only for PETSc's
 `PETSC_ERR_SUP` error code and preserves the original error text after it.
 Other exit-2 failures, including missing JSON, stop the round.
 CTest also runs the runner's regression checks as `solve_ls_b2_runner_acceptance`,
-in addition to the five numerical acceptance tests.
+in addition to the five numerical acceptance tests, for six acceptance CTests in total.
+The benchmark and all six registrations live in the owning FEM module. Its
+module-private `colgmg_highar.hpp` access follows `tests/colgmg_highar.cpp`; no
+public interface is added. The runner and diagnostic scripts remain together.
 The runner writes an atomic journal before and after each child, preserving
 completed measurements if a session is interrupted. A resource-limit stop
 records the elapsed time and observed peak RSS before ending the round.
@@ -80,8 +83,8 @@ records the elapsed time and observed peak RSS before ending the round.
 ## 实测：本轮 small 与验证
 
 Release、PETSc 3.26.1、串行 MFEM、OMP_NUM_THREADS=1。small 每项一次，以下不是三次中位数。
-5 个 CTest 全过（串行配置，68.58 s）；small 57.02 s。RHS 自检另核对满 1000 步 / 999 次重启。
-Runner 自检 29/29；诊断分析自检 4/4；46 项非法 CLI 全过。clang-format 23.1.5 与空白检查通过。
+6 个 CTest 全过（原 5 项数值验收计时保留：串行配置，68.58 s）；small 57.02 s。RHS 自检另核对满 1000 步 / 999 次重启。
+第 6 项 `solve_ls_b2_runner_acceptance` 通过（30/30）；原测量时的 Runner 自检 29/29；诊断分析自检 4/4；46 项非法 CLI 全过。clang-format 23.1.5 与空白检查通过。
 protected residual=1e-12、R2/PV=1e-6、1000 步、RSS=15360 MiB、E_solve=15 均未改。
 B 精化运行的效率门仍如实判 FAIL，不把 small 正确性通过写成三门同过。
 
@@ -2028,8 +2031,8 @@ cmake -S . -B build-ls-b2 -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCHIPCAE_REGION_UNION_COMPARISON_BASE="$CHIPCAE_REGION_UNION_COMPARISON_BASE"
 cmake --build build-ls-b2 -j2 --target chipcae_ls_b2_q2
 ctest --test-dir build-ls-b2 -R '^solve_ls_b2_' --output-on-failure
-python3 tests/solve/perf/ls_b2/run_ls_b2.py --test-runner
-python3 tests/solve/perf/ls_b2/diag_gamg.py --test-analysis
+python3 solvers/fem/tests/ls_b2/run_ls_b2.py --test-runner
+python3 solvers/fem/tests/ls_b2/diag_gamg.py --test-analysis
 ```
 
 The test-first commit is `803197f28d72835a154dde71f6d63135450c9634`, based on
@@ -2235,12 +2238,12 @@ are superseded and are not used as final measurements.
 These commands are reproducible entry points, **not completed measurements**:
 
 ```sh
-python3 tests/solve/perf/ls_b2/run_ls_b2.py \
-  build-ls-b2/tests/solve/chipcae_ls_b2_q2 --out build-ls-b2/ls_b2 --group-a
-python3 tests/solve/perf/ls_b2/run_ls_b2.py \
-  build-ls-b2/tests/solve/chipcae_ls_b2_q2 --out build-ls-b2/ls_b2 --group-b
-python3 tests/solve/perf/ls_b2/run_ls_b2.py \
-  build-ls-b2/tests/solve/chipcae_ls_b2_q2 --out build-ls-b2/ls_b2 --group-c
+python3 solvers/fem/tests/ls_b2/run_ls_b2.py \
+  build-ls-b2/solvers/fem/chipcae_ls_b2_q2 --out build-ls-b2/ls_b2 --group-a
+python3 solvers/fem/tests/ls_b2/run_ls_b2.py \
+  build-ls-b2/solvers/fem/chipcae_ls_b2_q2 --out build-ls-b2/ls_b2 --group-b
+python3 solvers/fem/tests/ls_b2/run_ls_b2.py \
+  build-ls-b2/solvers/fem/chipcae_ls_b2_q2 --out build-ls-b2/ls_b2 --group-c
 ```
 
 A schedules 160 timed/diagnostic children plus the prescribed BAIJ solve. B uses
@@ -2260,10 +2263,10 @@ identities. Run the full E1–E4 diagnosis separately (it includes E2J/E2S/E3A/E
 and both l1 measurement variants):
 
 ```sh
-python3 tests/solve/perf/ls_b2/diag_gamg.py \
-  build-ls-b2/tests/solve/chipcae_ls_b2_q2 --out build-ls-b2/ls_b2_diag --check
-python3 tests/solve/perf/ls_b2/diag_gamg.py \
-  build-ls-b2/tests/solve/chipcae_ls_b2_q2 --out build-ls-b2/ls_b2_diag_full
+python3 solvers/fem/tests/ls_b2/diag_gamg.py \
+  build-ls-b2/solvers/fem/chipcae_ls_b2_q2 --out build-ls-b2/ls_b2_diag --check
+python3 solvers/fem/tests/ls_b2/diag_gamg.py \
+  build-ls-b2/solvers/fem/chipcae_ls_b2_q2 --out build-ls-b2/ls_b2_diag_full
 ```
 
 Diagnostics wait for load average ≤6 and MemAvailable ≥2 GiB. A child exceeding
