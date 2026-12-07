@@ -2,6 +2,7 @@
 #include "ImportController.hpp"
 #include "ImportSourceDialog.hpp"
 #include "MainWindow.hpp"
+#include "PreviewController.hpp"
 #include "ResultControls.hpp"
 #include "ResultView.hpp"
 #include "StackEditor.hpp"
@@ -18,6 +19,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
 #include <QPushButton>
@@ -144,7 +146,12 @@ void wiring(Window& w, const QString& samples) {
             "summary readable");
     require(w.openResultsPath(samples + "/hex_only/manifest.json"), "open uncut results again");
     require(w.resultView()->error().isEmpty(), "uncut result view");
+    auto* previousView = w.resultView();
     require(!w.openResultsPath(samples + "/missing/manifest.json"), "invalid results rejected");
+    require(w.resultView() == previousView, "failed open keeps the previous result view");
+    require(w.property("openResultsErrorText").toString() ==
+                QStringLiteral("无法打开结果：结果目录不存在"),
+            "missing directory has exact Chinese openResultsErrorText");
     require(w.centralWidget() == w.resultView(), "preserve results on failure");
 }
 void selectableEcadFilters(MainWindow& w) {
@@ -347,6 +354,184 @@ void copyResults(const QString& source, const QString& target) {
         require(QDir().mkpath(QFileInfo(destination).absolutePath()), "create result subdirectory");
         require(QFile::copy(path, destination), "copy synthetic result fixture");
     }
+}
+int resultsErrorAcceptance(const QString& samples) {
+    int failures = 0;
+    const auto run = [&](const QString& name, auto test) {
+        const int before = failures;
+        try {
+            test();
+            if (failures == before)
+                std::cout << "PASS results error: " << name.toStdString() << '\n';
+        } catch (const std::exception& e) {
+            ++failures;
+            std::cerr << "FAIL results error: " << name.toStdString() << ": " << e.what() << '\n';
+        }
+    };
+    const auto expectText = [&](MainWindow& window, const QString& expected) {
+        const auto actual = window.property("openResultsErrorText");
+        require(actual.metaType().id() == QMetaType::QString && actual.toString() == expected,
+                qPrintable(QString("openResultsErrorText: valid=%1, expected=[%2], actual=[%3]")
+                               .arg(actual.isValid())
+                               .arg(expected, actual.toString())));
+    };
+    QTemporaryDir temp;
+    require(temp.isValid(), "results error temporary directory");
+    const auto defaultManifest = samples + "/default/manifest.json";
+    const auto readManifest = [&](const QString& path) {
+        QFile file(path);
+        require(file.open(QIODevice::ReadOnly), "read error fixture manifest");
+        QJsonParseError error;
+        const auto document = QJsonDocument::fromJson(file.readAll(), &error);
+        require(error.error == QJsonParseError::NoError && document.isObject(),
+                "error fixture manifest parses as JSON object");
+        return document.object();
+    };
+    run("failure reasons, repeated failure and successful recovery", [&] {
+        MainWindow window;
+        require(window.openResultsPath(defaultManifest), "open results before error cases");
+        const auto checkFailure =
+            [&](const QString& name, const QString& path, const QString& expected) {
+                for (int attempt = 1; attempt <= 2; ++attempt) {
+                    auto* previousView = window.resultView();
+                    require(previousView != nullptr, "error case starts with an existing view");
+                    require(!window.openResultsPath(path), "invalid results return false");
+                    require(window.resultView() == previousView &&
+                                window.centralWidget() == previousView,
+                            "failed replacement preserves old result view and central widget");
+                    run(QString("%1 attempt %2").arg(name).arg(attempt),
+                        [&] { expectText(window, expected); });
+                }
+                run(name + " recovery", [&] {
+                    require(window.openResultsPath(defaultManifest),
+                            "valid results recover after error");
+                    expectText(window, QStringLiteral(""));
+                });
+            };
+        checkFailure("missing directory",
+                     temp.filePath("absent/manifest.json"),
+                     QStringLiteral("无法打开结果：结果目录不存在"));
+        const auto noManifest = temp.filePath("no-manifest");
+        require(QDir().mkpath(noManifest), "create directory without manifest");
+        checkFailure("missing manifest",
+                     noManifest + "/manifest.json",
+                     QStringLiteral("无法打开结果：目录中没有 manifest.json"));
+        const auto emptyManifest = temp.filePath("empty-manifest/manifest.json");
+        writeBytes(emptyManifest, {});
+        checkFailure("zero-byte manifest",
+                     emptyManifest,
+                     QStringLiteral("无法打开结果：manifest.json 不是合法 JSON"));
+        for (const auto& name : {"empty-steps", "missing-step", "incomplete-step"}) {
+            const auto pack = temp.filePath(name);
+            copyResults(samples + "/default", pack);
+            const auto path = pack + "/manifest.json";
+            auto manifest = readManifest(path);
+            auto steps = manifest["steps"].toArray();
+            require(!steps.isEmpty() && steps.first().isObject(), "default has a first step");
+            QString expected;
+            if (QString(name) == "empty-steps") {
+                steps = QJsonArray{};
+                expected = QStringLiteral("无法打开结果：清单中没有任何结果步（steps 为空），"
+                                          "求解可能未完成或已失败，请查看运行日志");
+            } else {
+                auto step = steps.first().toObject();
+                // Nonzero, wider-than-int n catches array-index and narrowing mistakes.
+                step["n"] = qint64{4294967313};
+                const auto n = step["n"].toInteger();
+                if (QString(name) == "missing-step") {
+                    step["file"] = "absent.vtkhdf";
+                    step.remove("checksum");
+                    expected = QStringLiteral("无法载入第 %1 步结果：该步的 VTKHDF 文件不存在，"
+                                              "求解可能未完成或已失败")
+                                   .arg(n);
+                } else {
+                    step["complete"] = false;
+                    expected =
+                        QStringLiteral("无法载入第 %1 步结果：该步尚未写完（complete=false），"
+                                       "请等求解结束后再打开")
+                            .arg(n);
+                }
+                steps[0] = step;
+            }
+            manifest["steps"] = steps;
+            writeBytes(path, QJsonDocument(manifest).toJson());
+            checkFailure(name, path, expected);
+        }
+        checkFailure(
+            "unmapped session error",
+            samples + "/unsupported/manifest.json",
+            QStringLiteral("无法打开结果：unsupported event_log_format (only 1 supported)"));
+        const auto badChecksum = samples + "/bad_checksum/manifest.json";
+        const auto n =
+            readManifest(badChecksum)["steps"].toArray().first().toObject()["n"].toInteger();
+        checkFailure("view error takes precedence over warnings",
+                     badChecksum,
+                     QStringLiteral("无法载入第 %1 步结果：step checksum mismatch").arg(n));
+    });
+    run("mesh digest Cancel clears a previous error and preserves results", [&] {
+        MainWindow window;
+        require(
+            window.openCase(QString(CHIPCAE_REPOSITORY) + "/schema/examples/fcbga_demo.case.json"),
+            "open case for digest cancellation");
+        const auto controllers = window.findChildren<PreviewController*>();
+        require(controllers.size() == 1, "window owns a preview controller");
+        auto* controller = controllers.first();
+        const auto input = temp.filePath("preview-input.json");
+        writeBytes(input,
+                   QJsonDocument(
+                       QJsonObject{{"mock", QJsonObject{{"fixture", samples + "/legacy.vtkhdf"}}}})
+                       .toJson());
+        QEventLoop loop;
+        bool finished = false, success = false;
+        QObject::connect(controller, &PreviewController::finished, &loop, [&](bool ok) {
+            finished = true;
+            success = ok;
+            loop.quit();
+        });
+        QTimer::singleShot(5000, &loop, &QEventLoop::quit);
+        // Exercise the window's real preview completion handler with the existing CLI mock.
+        require(controller->start(window.document(),
+                                  input,
+                                  temp.filePath("preview.vtkhdf"),
+                                  {},
+                                  PYTHON_EXECUTABLE,
+                                  {QString(CHIPCAE_REPOSITORY) + "/desktop/tools/mock_preview.py"}),
+                "start digest preview");
+        if (!finished)
+            loop.exec();
+        require(finished && success && controller->digest().has_value() && window.previewView(),
+                "real preview finishes successfully with mesh digest and displayed view");
+        window.setMeshDigestDialogChoice(MainWindow::MeshDigestDialogChoice::Accept);
+        require(window.openResultsPath(defaultManifest), "open old result after preview");
+        const auto pack = temp.filePath("digest-mismatch");
+        copyResults(samples + "/default", pack);
+        const auto path = pack + "/manifest.json";
+        auto manifest = readManifest(path);
+        auto hash = QString::fromStdString(controller->digest()->mesh_sha256);
+        require(!hash.isEmpty(), "preview digest is nonempty");
+        hash[0] = hash[0] == 'a' ? 'b' : 'a';
+        manifest.remove("mesh_sha256");
+        auto mesh = manifest["mesh"].toObject();
+        mesh["mesh_sha256"] = hash;
+        manifest["mesh"] = mesh;
+        writeBytes(path, QJsonDocument(manifest).toJson());
+        auto* previousView = window.resultView();
+        require(!window.openResultsPath(temp.filePath("before-cancel/manifest.json")),
+                "produce an ordinary error before digest cancellation");
+        require(window.resultView() == previousView && window.centralWidget() == previousView,
+                "ordinary failure before Cancel preserves old result view");
+        run("error before Cancel",
+            [&] { expectText(window, QStringLiteral("无法打开结果：结果目录不存在")); });
+        window.setMeshDigestDialogChoice(MainWindow::MeshDigestDialogChoice::Cancel);
+        require(!window.openResultsPath(path), "digest Cancel returns false");
+        require(window.lastMeshDigestCompare() == MeshSha256Compare::Mismatch &&
+                    window.lastOpenCancelledForMeshDigest(),
+                "Cancel is due to a real digest mismatch");
+        require(window.resultView() == previousView && window.centralWidget() == previousView,
+                "digest Cancel preserves old result view and central widget");
+        expectText(window, QStringLiteral(""));
+    });
+    return failures;
 }
 Json resultStack() {
     return Json::parse(R"({"id":"result_stack","unit":"m","outline":{"box":[0,0,0.02,0.02]},
@@ -796,7 +981,9 @@ int main(int argc, char** argv) {
         ++failures;
     }
     failures += convectionDefaultAcceptance();
-    if (argc > 1)
+    if (argc > 1) {
         failures += resultsStackAcceptance(QString::fromLocal8Bit(argv[1]));
+        failures += resultsErrorAcceptance(QString::fromLocal8Bit(argv[1]));
+    }
     return failures ? 1 : 0;
 }
