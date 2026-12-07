@@ -104,6 +104,15 @@ std::vector<std::uint64_t> no_c_bits(pf::Kind kind) {
 // GCC 14.2.0, Linux x86_64, Release (-O3 -DNDEBUG), single-threaded BLAS/PETSc.
 // Original decimal uint64 stream (lengths, displacement bits, temperature bits), SHA-256:
 // d4f51ad9be3d3051cf888ee8595b936ae21427fe14fabb3f82981f03d948e2b7.
+// Reproduce with test-first commit 24808586 (parent: scalar 396d7464), configured
+// as a Release build in "$build" with the toolchain above:
+//   cmake --build "$build" --target chipcae_test_product_vem_copper --parallel 2
+//   export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+//   export CHIPCAE_VEM_COPPER_BASELINE="$build/vem-copper-no-c.bits"
+//   export CHIPCAE_VEM_COPPER_BASELINE_MODE=write
+//   "$build/solvers/fem/chipcae_test_product_vem_copper"
+//   sha256sum "$CHIPCAE_VEM_COPPER_BASELINE"
+// The output path must not exist; use the historical commit, not the changed solver.
 // Temperature bits are constant per kind and stored losslessly as a value/count pair.
 // These are captured expectations, never regenerated from the solver under test.
 struct NoCBaseline {
