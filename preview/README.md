@@ -254,3 +254,29 @@ All four passed. Initial MemAvailable was 8555724–9122108 kB, load1 was
 4.685–4.919, and the maximum single-rank peak was 137.957 MiB. The historical
 configuration retained nz=15, cell_count=46080 and padded_cells=8460:
 1.721 s, 56.750 MiB, with initial MemAvailable=9012564 kB.
+
+`--thickness-levels KZMIN` accepts an integer in [1, INT_MAX] and calls the mesh
+library's three-level thickness sequence. First, `--min-elems-per-layer M`, if
+given, raises each production count P to `max(n_elem_min, M)`. Each P must be even
+and P/2 must meet KZMIN; this option neither changes `GridOptions::kz_min` nor
+raises P to satisfy the check. It is mutually exclusive with `--kz-min` and
+`--surface`, and requires a single MPI rank. Other grid, polygon, outline and
+event options remain available. `--cell-budget B` is the production budget;
+the library scales the three budgets to ceil(B/2), B and 2B without reducing
+resolution on failure.
+
+The sequence writes level 0 (P/2), level 2 (2P), then level 1 (P). Production
+uses the normalized `-o` stem; auxiliaries use `<stem>-lv0` and `<stem>-lv2`.
+Each writes `.vtkhdf` and `.eb.vtkhdf` companions. Output and event paths must
+differ, including canonical aliases. Failure emits no success event, preserves
+completed auxiliary files, and prevents production output if an auxiliary fails.
+Without the option, output is unchanged. With it, the success event describes
+production and appends only `thickness_levels`, then `cost_ratio`, after all
+existing business keys in both the message object and top-level object (before
+the top-level `message` key). An optional `opening_area_m2` keeps its position
+immediately after `copper_area_m2`. `thickness_levels` contains three integer
+arrays in level order 0, 1, 2, each in stack layer order. `cost_ratio` is a JSON
+number: total library cell counts divided by production cells, before clipping;
+the standard nonempty sequence writes `3.5`, and an all-void sequence writes `0`
+following the library's zero-cell convention. GCI calculations and solve
+orchestration are separate from this preview option.
