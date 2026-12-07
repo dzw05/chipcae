@@ -34,7 +34,13 @@ std::string format_solver_diag(int reason,
                                double solve_s,
                                double rss_assembly,
                                double rss_setup,
-                               double rss_solve) {
+                               double rss_solve,
+                               double rhs_norm) {
+    // A zero RHS norm has no relative residual; retain the absolute values.
+    if (rhs_norm > 0) {
+        ksp_residual /= rhs_norm;
+        true_residual /= rhs_norm;
+    }
     std::ostringstream out;
     out.imbue(std::locale::classic());
     out << std::setprecision(std::numeric_limits<double>::max_digits10)
@@ -1106,8 +1112,8 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
             check(VecNorm(petsc.residual, NORM_2, &true_residual));
             solver_diag = internal::format_solver_diag(result.reason,
                                                        result.iterations,
-                                                       ksp_residual / result.rhs_norm,
-                                                       true_residual / result.rhs_norm,
+                                                       ksp_residual,
+                                                       true_residual,
                                                        result.pc_used,
                                                        levels,
                                                        complexity,
@@ -1115,7 +1121,8 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
                                                        solve_s,
                                                        rss_assembly,
                                                        rss_setup,
-                                                       rss_solve);
+                                                       rss_solve,
+                                                       result.rhs_norm);
             if (observe)
                 observe(false, petsc.matrix, petsc.rhs, petsc.solution, petsc.ksp);
             if (setup_error || solve_error || reason <= 0 || result.pc_used != *p.preconditioner)

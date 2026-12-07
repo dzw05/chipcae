@@ -3,6 +3,7 @@
 #include "vem_prism.hpp"
 
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <locale>
@@ -29,7 +30,8 @@ std::string format_solver_diag(int reason,
                                double solve_s,
                                double rss_assembly,
                                double rss_setup,
-                               double rss_solve);
+                               double rss_solve,
+                               double rhs_norm);
 mesh::Expected<Result>
 solve_observed(const fvm::FvGrid&,
                const fvm::ThermalResult&,
@@ -223,8 +225,8 @@ void diag() {
         ~LocaleGuard() { std::locale::global(saved); }
     } guard;
     std::locale::global(std::locale(std::locale::classic(), new Comma));
-    const auto got =
-        pf::internal::format_solver_diag(-3, 1000, .125, .25, "gamg", 4, 1.5, .5, 2, 128, 256, 512);
+    const auto got = pf::internal::format_solver_diag(
+        -3, 1000, .25, .5, "gamg", 4, 1.5, .5, 2, 128, 256, 512, 2);
     // Handwritten full expectation; exact binary fractions avoid decimal roundoff
     // ambiguity. The formatter must use classic locale despite the comma above.
     const std::string want =
@@ -235,16 +237,24 @@ void diag() {
     require(got == want, "complete failure diagnostic: got [" + got + "], expected [" + want + "]");
     fields(got);
     const auto setup = pf::internal::format_solver_diag(
-        -11, 0, 1, 1, "gamg", 0, std::numeric_limits<double>::quiet_NaN(), 0, 0, 128, 128, 128);
+        -11, 0, 1, 1, "gamg", 0, std::numeric_limits<double>::quiet_NaN(), 0, 0, 128, 128, 128, 1);
     require(setup == "KSP/PC failed explicit product solver contract reason=-11 iterations=0 "
                      "ksp_residual=1 true_residual=1 pc=gamg levels=0 operator_complexity=nan "
                      "setup_s=0 solve_s=0 rss_after_assembly_mib=128 rss_after_setup_mib=128 "
                      "rss_after_solve_mib=128",
             "setup failure must retain diagnostic fields and 0/nan hierarchy sentinels");
     const auto hypre = fields(pf::internal::format_solver_diag(
-        2, 12, .125, .25, "boomeramg", -1, -1, .5, 2, 128, 256, 512));
+        2, 12, .125, .25, "boomeramg", -1, -1, .5, 2, 128, 256, 512, 1));
     require(hypre.at("levels") == "-1" && hypre.at("operator_complexity") == "-1",
             "BoomerAMG hierarchy sentinels");
+    const auto zero_rhs = fields(pf::internal::format_solver_diag(
+        -3, 1000, .125, .25, "gamg", 4, 1.5, .5, 2, 128, 256, 512, 0));
+    require(zero_rhs.at("ksp_residual") == "0.125" && zero_rhs.at("true_residual") == "0.25",
+            "zero RHS norm must report absolute residuals");
+    const auto zero_residuals = fields(
+        pf::internal::format_solver_diag(2, 0, 0, 0, "gamg", 4, 1.5, .5, 2, 128, 256, 512, 0));
+    require(zero_residuals.at("ksp_residual") == "0" && zero_residuals.at("true_residual") == "0",
+            "zero RHS norm and zero residuals must produce finite zeros");
 }
 
 // Keep reporting independent whitelist failures, but propagate a resource stop
