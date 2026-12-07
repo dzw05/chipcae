@@ -119,6 +119,40 @@ jobs:
             echo "CHIPCAE_REGION_UNION_COMPARISON_BASE=$base"
           } >> "$GITHUB_ENV"
 
+      - name: Capture VEM copper pre-change baseline
+        run: |
+          set -euo pipefail
+          base=24808586624b3a07f9cae931c2a9f7a1ad1d5c66
+          ref="$RUNNER_TEMP/vem-copper-ref"
+          bits="$RUNNER_TEMP/vem-copper-no-c.bits"
+          git fetch --no-tags origin "$base"
+          git cat-file -e "$base^{commit}"
+          git worktree remove --force "$ref" 2>/dev/null || true
+          rm -rf "$ref"
+          rm -f "$bits"
+          git worktree prune
+          git worktree add --detach "$ref" "$base"
+          start=$(date +%s)
+          cmake -S "$ref" -B "$ref/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCHIPCAE_ENABLE_MPI=ON -DCHIPCAE_ENABLE_HDF5=ON \
+            -DCHIPCAE_ENABLE_MFEM=ON -DCHIPCAE_ENABLE_JSONCONS=ON -DCHIPCAE_ENABLE_ECAD=ON \
+            -DCMAKE_PREFIX_PATH="$HOME/chipcae-env/env;$HOME/chipcae-mac/deps/mfem;$HOME/chipcae-mac/deps/jsoncons" \
+            -DHDF5_NO_FIND_PACKAGE_CONFIG_FILE=ON \
+            -DCMAKE_IGNORE_PREFIX_PATH="$HOME/chipcae-ci/env" \
+            -DCMAKE_EXE_LINKER_FLAGS="-L$HOME/chipcae-env/env/lib -llapack -lblas"
+          echo "VEM copper reference configure seconds: $(( $(date +%s) - start )); base=$base"
+          start=$(date +%s)
+          cmake --build "$ref/build" --target chipcae_test_product_vem_copper --parallel 2
+          echo "VEM copper reference build seconds: $(( $(date +%s) - start )); base=$base"
+          exe="$ref/build/solvers/fem/chipcae_test_product_vem_copper"
+          test -x "$exe"
+          test ! -e "$bits"
+          OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
+            CHIPCAE_VEM_COPPER_BASELINE="$bits" CHIPCAE_VEM_COPPER_BASELINE_MODE=write "$exe"
+          test -s "$bits"
+          shasum -a 256 "$bits"
+          echo "CHIPCAE_VEM_COPPER_PRECHANGE_BITS=$bits" >> "$GITHUB_ENV"
+
       - name: Configure
         run: |
           set -euo pipefail
@@ -147,6 +181,13 @@ jobs:
           cmake --build build --parallel 6 || status=$?
           echo "build seconds: $(( $(date +%s) - start )); exit status: $status"
           exit "$status"
+
+      - name: Test VEM copper same-machine baseline (mandatory)
+        if: ${{ inputs.only_region_union != true }}
+        run: |
+          set -euo pipefail
+          ctest --test-dir build -R '^solve_product_vem_copper$' \
+            --no-tests=error -j 1 -V
 
       # Audited at a56c5dc: expected b2 candidates on the full Mac configuration:
       # solve_pipeline, solve_preview_mesh_digest, solve_fem_thermal_bow,
