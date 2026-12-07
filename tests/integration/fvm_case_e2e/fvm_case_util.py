@@ -213,6 +213,8 @@ struct Fixture {
 
 int main(int argc, char** argv) {
     PetscSession session;
+    // Keep solver diagnostics separate from the JSON protocol on std::cout.
+    PETSC_STDOUT = PETSC_STDERR;
     try {
         const std::string mode = argv[1];
         Fixture f;
@@ -1398,16 +1400,26 @@ def check_replay_input(snapshot, inputs):
                                       if name == target[6:] or name.startswith(target[6:]+'#')]
 
 
+def json_output(result):
+    diagnostic = (f'{shlex.join(map(str, result.args))}\nexit={result.returncode}\n'
+                  f'stdout:\n{result.stdout}\nstderr:\n{result.stderr}')
+    assert result.returncode == 0 and result.stdout.strip(), diagnostic
+    try:
+        return json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        raise AssertionError(f'{diagnostic}\ninvalid JSON: {error}') from error
+
+
 def direct_elastic(root, case, name, adapter, replay, ranks=1):
     inputs, _ = probe(root, case, ranks=ranks)
     captured = command(mpi_command([adapter, 'snapshot', root / 'case.json',
                                     root / f'profile{ranks}.json'], ranks), root)
-    snapshot = json.loads(captured.stdout)
+    snapshot = json_output(captured)
     check_replay_input(snapshot, inputs)
     path = root / (name + '-elastic-input.json')
     write_json(path, snapshot)
     result = command(mpi_command([replay, path], ranks), root)
-    return json.loads(result.stdout)
+    return json_output(result)
 
 
 def compare_replay(manifest, direct):
