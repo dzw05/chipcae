@@ -778,14 +778,10 @@ void numerical(const std::string& mode) {
                     const auto estimates = spectrum(o.a);
                     require(std::isfinite(estimates.low) && estimates.low > 0,
                             "STOP operator gate: constrained signed lambda_min must be positive");
-                    if (mode == "sym_spd")
-                        break;
                     check(MatDuplicate(o.a, MAT_COPY_VALUES, &reference_a.value));
                     check(VecDuplicate(o.b, &reference_b.value));
                     check(VecCopy(o.b, reference_b));
                     lu_reference(o.a, o.b, lu);
-                    if (mode == "lu_ref")
-                        break;
                 } else {
                     PetscBool equal{};
                     check(MatEqual(reference_a, o.a, &equal));
