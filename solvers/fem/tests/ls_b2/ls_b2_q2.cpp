@@ -664,6 +664,7 @@ std::vector<std::vector<double>> rigid_modes(const Geometry& g) {
 }
 void selftest_restart_budget();
 void selftest_gamg_setup_export();
+void selftest_near_nullspace();
 void selftest_dot2_residual();
 void selftest_a_reference();
 void selftest_failure_record(bool diagnostic);
@@ -793,6 +794,7 @@ int selftest(const Config& c) {
     std::cout << "rbm relative_action=" << rbm_error << " trial_max_abs=" << trial_error
               << " mapping_nodes=" << g.l1.scalar.size() << '\n';
     require(rbm_error <= 1e-12 && trial_error <= 1e-14, "RBM/aggregate selftest failed", 5);
+    selftest_near_nullspace();
     return 0;
 }
 
@@ -1138,7 +1140,8 @@ void build_hierarchy(Hierarchy& h, AssembledSystem& s, Geometry& g, const Config
         check(KSPSetUp(h.ksp), 3);
         return;
     }
-    attach_rbm(s.a, g, s.essential);
+    if (c.method == "gamg" || c.method == "gamg_tuned" || c.method == "boomeramg")
+        attach_rbm(s.a, g, s.essential);
     check(KSPSetType(h.ksp, KSPCG));
     check(KSPSetNormType(h.ksp, KSP_NORM_UNPRECONDITIONED));
     check(KSPSetTolerances(h.ksp, tolerance, 0., PETSC_DEFAULT, budget));
@@ -1256,6 +1259,56 @@ void build_hierarchy(Hierarchy& h, AssembledSystem& s, Geometry& g, const Config
 #endif
     }
     h.counts.clear();
+}
+
+void selftest_near_nullspace() {
+    struct Case {
+        const char *method, *variant;
+        bool near_nullspace;
+    };
+    const Case cases[]{
+        {"pmg_colagg", "pbj", false},
+        {"pmg_colagg", "sj", false},
+        {"lu", "", false},
+        {"gamg", "", true},
+        {"gamg_tuned", "t01l1", true},
+#if defined(PETSC_HAVE_HYPRE)
+        {"boomeramg", "s08", true},
+#endif
+    };
+    for (const auto& test : cases) {
+        Config c;
+        c.nx = 4;
+        c.ny = 2;
+        c.method = test.method;
+        c.variant = test.variant;
+        fixed_options();
+        Geometry geometry(c);
+        auto system = assemble(geometry, c);
+        Hierarchy hierarchy;
+        build_hierarchy(hierarchy, system, geometry, c);
+        Mat amat = nullptr, pmat = nullptr;
+        check(KSPGetOperators(hierarchy.ksp, &amat, &pmat));
+        for (Mat matrix : {static_cast<Mat>(system.a), amat, pmat}) {
+            Index block_size = 0;
+            check(MatGetBlockSize(matrix, &block_size));
+            require(block_size == 3, "fine operator must retain block size 3", 5);
+            MatNullSpace ns = nullptr;
+            check(MatGetNearNullSpace(matrix, &ns));
+            require((ns != nullptr) == test.near_nullspace,
+                    c.method + "/" + c.variant + " near-nullspace must be AMG-only",
+                    5);
+            if (ns) {
+                PetscBool constant = PETSC_FALSE;
+                Index count = 0;
+                check(MatNullSpaceGetVecs(ns, &constant, &count, nullptr));
+                require(!constant && count == 6, "AMG must retain six rigid-body modes", 5);
+            }
+        }
+        std::cout << "near_nullspace method=" << c.method << " variant=" << c.variant
+                  << " attached=" << test.near_nullspace << '\n';
+    }
+    fixed_options();
 }
 
 void selftest_gamg_setup_export() {
