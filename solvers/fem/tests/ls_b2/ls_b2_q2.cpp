@@ -1,4 +1,4 @@
-#include "colgmg_highar.hpp"
+#include "chipcae/solvers/fem/colgmg_highar.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1999,7 +1999,7 @@ int run_configured(const Config& c, Json& out) {
         observation.solution = duplicate(system.b);
         const bool highar = c.highar();
         const bool ir = c.variant == "colgmg_highar_ir";
-        chipcae::fem::detail::ColgmgHighArRecord component;
+        chipcae::fem::ColgmgHighArRecord component;
         const bool gamg = c.method == "gamg" || c.method == "gamg_tuned";
         EventSnapshot before, after;
         RunResult result;
@@ -2025,7 +2025,7 @@ int run_configured(const Config& c, Json& out) {
         }
         if (highar) {
             system.checkpoints["pc_setup"] = nullptr;
-            using namespace chipcae::fem::detail;
+            using namespace chipcae::fem;
             ColgmgHighArInput input;
             input.A = system.a;
             const auto nodes = geometry.l2.scalar.size();

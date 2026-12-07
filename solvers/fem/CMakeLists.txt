@@ -78,7 +78,6 @@ if(CHIPCAE_ENABLE_MFEM AND MFEM_USE_PETSC)
             TIMEOUT 900 LABELS "numerical" ENVIRONMENT "OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1")
 
         add_executable(chipcae_ls_b2_q2 tests/ls_b2/ls_b2_q2.cpp)
-        target_include_directories(chipcae_ls_b2_q2 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
         target_link_libraries(chipcae_ls_b2_q2 PRIVATE chipcae::fem mfem MPI::MPI_CXX)
         chipcae_set_warnings(chipcae_ls_b2_q2)
         if(NOT Python3_EXECUTABLE)

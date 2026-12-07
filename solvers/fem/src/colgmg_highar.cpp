@@ -438,8 +438,13 @@ void setup_colgmg_highar_ksp(KSP ksp,
     configure(ksp, in, h, opt);
 }
 
+} // namespace chipcae::fem::detail
+
+namespace chipcae::fem {
+
 ColgmgHighArRecord solve_colgmg_highar(
     KSP ksp, Vec b, Vec x, const ColgmgHighArInput& in, const ColgmgHighArOptions& opt) {
+    using namespace detail;
     const auto setup_begin = Clock::now();
     auto h = build_colgmg_highar(in);
     ColgmgHighArRecord record;
@@ -547,4 +552,4 @@ ColgmgHighArRecord solve_colgmg_highar(
     return record;
 }
 
-} // namespace chipcae::fem::detail
+} // namespace chipcae::fem
