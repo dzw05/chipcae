@@ -1,5 +1,4 @@
 #include "colgmg_highar.hpp"
-#include "residual_dd.hpp"
 
 #include <algorithm>
 #include <array>
@@ -49,7 +48,8 @@ void check(PetscErrorCode code, int exit_code = 2) {
         const char* detail = nullptr;
         PetscErrorMessage(code, &message, &detail);
         throw Failure(exit_code,
-                      std::string(message ? message : "PETSc error") +
+                      std::string(code == PETSC_ERR_SUP ? "PETSC_ERR_SUP: " : "") +
+                          (message ? message : "PETSc error") +
                           (detail ? std::string(": ") + detail : ""));
     }
 }
@@ -664,6 +664,22 @@ std::vector<std::vector<double>> rigid_modes(const Geometry& g) {
 }
 void selftest_restart_budget();
 void selftest_gamg_setup_export();
+void selftest_dot2_residual();
+void selftest_petsc_error_classification() {
+    for (const auto code : {PETSC_ERR_SUP, PETSC_ERR_ARG_OUTOFRANGE, PETSC_ERR_MEM}) {
+        bool caught = false;
+        try {
+            check(code);
+        } catch (const Failure& error) {
+            const bool unsupported = std::string(error.what()).starts_with("PETSC_ERR_SUP: ");
+            require(error.code == 2 && unsupported == (code == PETSC_ERR_SUP),
+                    "only PETSC_ERR_SUP may identify an unsupported operation",
+                    5);
+            caught = true;
+        }
+        require(caught, "PETSc error must remain a driver failure", 5);
+    }
+}
 int selftest(const Config& c) {
     Geometry g(c);
     if (c.selftest == "transfer") {
@@ -713,6 +729,8 @@ int selftest(const Config& c) {
     }
     auto a = assemble(g, c, false);
     if (c.selftest == "lineartemp-rhs") {
+        selftest_petsc_error_classification();
+        selftest_dot2_residual();
         selftest_restart_budget();
         selftest_gamg_setup_export();
         auto action = duplicate(a.b);
@@ -1533,11 +1551,77 @@ double inverse_norm_estimate(KSP lu, Index n, const std::vector<int>& essential 
 // The same compensated residual is used for independent LU refinement and
 // the measured whole-column corrections; acceptance still uses MatMult below.
 double dot2_residual(Mat a, Vec b, Vec x, Vec r) {
-    chipcae::solvers::fvm::detail::ReadArray solution(x);
-    check(solution.get());
-    check(chipcae::solvers::fvm::detail::residual_dd(a, b, solution.values, r));
-    check(solution.restore());
+    // Test-local Ogita--Rump--Oishi Dot2, using only public PETSc APIs.
+    // TwoProd via FMA and Knuth TwoSum each contribute to the low accumulator.
+    {
+        struct Arrays {
+            Vec b, x, r;
+            const PetscScalar *loads = nullptr, *solution = nullptr;
+            PetscScalar* output = nullptr;
+            ~Arrays() {
+                if (output)
+                    VecRestoreArray(r, &output);
+                if (solution)
+                    VecRestoreArrayRead(x, &solution);
+                if (loads)
+                    VecRestoreArrayRead(b, &loads);
+            }
+        } arrays{b, x, r};
+        check(VecGetArrayRead(b, &arrays.loads));
+        check(VecGetArrayRead(x, &arrays.solution));
+        check(VecGetArray(r, &arrays.output));
+        Index lo = 0, hi = 0;
+        check(MatGetOwnershipRange(a, &lo, &hi));
+        for (Index row = lo; row < hi; ++row) {
+            Index n = 0;
+            const Index* columns = nullptr;
+            const PetscScalar* entries = nullptr;
+            check(MatGetRow(a, row, &n, &columns, &entries));
+            double high = arrays.loads[row - lo], low = 0;
+            for (Index j = 0; j < n; ++j) {
+                const double coefficient = -entries[j], value = arrays.solution[columns[j]];
+                const double product = coefficient * value;
+                const double product_error = std::fma(coefficient, value, -product);
+                const double sum = high + product;
+                const double part = sum - high;
+                const double addition_error = (high - (sum - part)) + (product - part);
+                low += addition_error + product_error;
+                high = sum;
+            }
+            arrays.output[row - lo] = high + low;
+            check(MatRestoreRow(a, row, &n, &columns, &entries));
+        }
+    }
     return norm(r, NORM_2) / norm(b, NORM_2);
+}
+void selftest_dot2_residual() {
+    Matrix a;
+    check(MatCreateSeqAIJ(PETSC_COMM_SELF, 4, 4, 3, nullptr, a.out()));
+    check(MatSetValue(a, 0, 0, 1e16, INSERT_VALUES));
+    check(MatSetValue(a, 0, 1, 1., INSERT_VALUES));
+    check(MatSetValue(a, 0, 2, -1e16, INSERT_VALUES));
+    check(MatSetValue(a, 1, 3, 1. + std::ldexp(1., -27), INSERT_VALUES));
+    check(MatSetValue(a, 2, 2, 1., INSERT_VALUES));
+    check(MatSetValue(a, 3, 3, 1., INSERT_VALUES));
+    check(MatAssemblyBegin(a, MAT_FINAL_ASSEMBLY));
+    check(MatAssemblyEnd(a, MAT_FINAL_ASSEMBLY));
+    const double last = 1. - std::ldexp(1., -27);
+    auto x = from_values({1., 1., 1., last});
+    auto b = from_values({0., 1., 1., last});
+    auto r = duplicate(b);
+    check(VecSet(r, 42.));
+    const double relative = dot2_residual(a, b, x, r);
+    const PetscScalar* values = nullptr;
+    check(VecGetArrayRead(r, &values));
+    // Exact rows: cancellation leaves -1; (1+2^-27)(1-2^-27)=1-2^-54.
+    // Absolute tolerances 1e-15 and 2^-100 retain both compensation terms.
+    const bool sums = std::abs(values[0] + 1.) <= 1e-15;
+    const bool products = std::abs(values[1] - std::ldexp(1., -54)) <= std::ldexp(1., -100);
+    const bool zeros = std::abs(values[2]) <= 1e-15 && std::abs(values[3]) <= 1e-15;
+    check(VecRestoreArrayRead(r, &values));
+    require(sums && products && zeros && std::isfinite(relative),
+            "Dot2 residual lost addition/product compensation or failed to write every row",
+            5);
 }
 struct BReference {
     Vector x;

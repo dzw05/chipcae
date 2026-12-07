@@ -457,7 +457,9 @@ def classify(code, data, run):
     if code == 2 and run.fmt == "baij":
         if isinstance(data, dict) and data.get("error") == "BAIJ block size is not 3":
             raise StopRound("BAIJ block size contract error; report M3-LS")
-        return "实测：PETSc 不支持"
+        error = data.get("error") if isinstance(data, dict) else None
+        if isinstance(error, str) and error.startswith("PETSC_ERR_SUP: "):
+            return "实测：PETSc 不支持"
     if code in (2, 3, 4):
         raise StopRound(f"driver returned {code}; implementation/build error; report M3-LS")
     if code not in (0, 5, 6) or data is None:
@@ -1042,8 +1044,7 @@ class RunnerAcceptance(unittest.TestCase):
         for code in (2, 3, 4):
             with self.assertRaises(StopRound):
                 classify(code, None, self.run)
-        self.assertEqual(classify(2, None, replace(self.run, fmt="baij")), "实测：PETSc 不支持")
-        for code in (3, 4):
+        for code in (2, 3, 4):
             with self.assertRaises(StopRound):
                 classify(code, None, replace(self.run, fmt="baij"))
         data = acceptance_record()
@@ -1262,6 +1263,20 @@ class RunnerAcceptance(unittest.TestCase):
         run = replace(self.run, fmt="baij")
         with self.assertRaisesRegex(StopRound, "BAIJ block size"):
             classify(2, {"error": "BAIJ block size is not 3"}, run)
+
+    def test_baij_only_verified_petsc_unsupported_error_can_continue(self):
+        run = replace(self.run, fmt="baij")
+        unsupported = {"error": "PETSC_ERR_SUP: No support for this operation for this object type: MatPtAP"}
+        self.assertEqual(classify(2, unsupported, run), "实测：PETSc 不支持")
+        with self.assertRaises(StopRound):
+            classify(2, unsupported, self.run)
+        for data in (None, [], {}, {"error": None}, {"error": 56},
+                     {"error": "invalid --nx"}, {"error": "cannot write --json"},
+                     {"error": "Argument out of range"}, {"error": "Out of memory"},
+                     {"error": "No support for this operation for this object type"},
+                     {"error": "other failure mentions PETSC_ERR_SUP: MatPtAP"}):
+            with self.subTest(data=data), self.assertRaises(StopRound):
+                classify(2, data, run)
 
     def test_nonconvergence_preserves_memory_gate_and_marks_effort_not_applicable(self):
         run = Run("b", group="B", nx=4, ny=3, kz=1, ar=167, ratio=47,

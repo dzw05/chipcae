@@ -24,8 +24,11 @@ checks, accept only exits 0/5/6, and are never skipped. B GAMG/pbj observations
 have `correct:null`; their residual, iteration, RSS and efficiency research
 gates are still reported.
 
-The driver includes the merged FVM `residual_dd.hpp` directly. Its Dot2
-TwoSum/TwoProd+FMA implementation is shared by the LU reference and whole-column
+The driver implements Dot2 locally using TwoSum/TwoProd+FMA and public PETSc
+APIs, as permitted by the brief, without private FVM headers. It follows the
+same Ogita--Rump--Oishi formula as FVM `residual_dd.hpp` and is checked against
+exact cancellation and product-roundoff fixtures in the RHS selftest.
+The local implementation is shared by the LU reference and whole-column
 corrections; it never replaces the protected double residual. LU starts from
 zero independently, uses PETSc ND ordering without shift and reuses one factor
 for exactly three corrections. Its third relative correction must be ≤1e-8
@@ -60,6 +63,12 @@ prevents total acceptance and selection for B. An invalid refinement record
 stops the round before the next child, retaining its raw evidence.
 The BAIJ block-size check is a fatal driver contract error, separate from
 PETSc operations that genuinely report an unsupported matrix format.
+Only a BAIJ exit 2 whose JSON error starts with `PETSC_ERR_SUP: ` is recorded
+as `实测：PETSc 不支持`. The driver emits this marker only for PETSc's
+`PETSC_ERR_SUP` error code and preserves the original error text after it.
+Other exit-2 failures, including missing JSON, stop the round.
+CTest also runs the runner's regression checks as `solve_ls_b2_runner_acceptance`,
+in addition to the five numerical acceptance tests.
 The runner writes an atomic journal before and after each child, preserving
 completed measurements if a session is interrupted. A resource-limit stop
 records the elapsed time and observed peak RSS before ending the round.
@@ -2244,7 +2253,7 @@ The monitor stops a round on a 600-second or 4096-MiB child limit.
 
 Exits 0/5/6 with valid records are retained; exit 5 from a gate run fails the round. Record-only runs are retained without failing correctness acceptance. Undefined exits or
 missing JSON are missing results and fail the round. Exits 2/3/4 stop the round,
-except BAIJ exit 2, labelled `实测：PETSc 不支持`. Small acceptance requires all eight gate/diagnostic children to return 0 and pass all specified schema/numerical assertions; the other three children must really run and pass record-integrity checks.
+except BAIJ exit 2 explicitly identified by the driver as `PETSC_ERR_SUP`, labelled `实测：PETSc 不支持`. Other exit-2 failures are fatal. Small acceptance requires all eight gate/diagnostic children to return 0 and pass all specified schema/numerical assertions; the other three children must really run and pass record-integrity checks.
 
 The fifth CTest runs the two diagnostic variants and the prior zero-column
 identities. Run the full E1–E4 diagnosis separately (it includes E2J/E2S/E3A/E3M
