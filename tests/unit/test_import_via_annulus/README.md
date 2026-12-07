@@ -32,6 +32,27 @@ winding normalization with the existing NonZero rasterizer.
 Run only `ctest --test-dir <build> -R '^import_via_annulus_' --output-on-failure` or the
 related-test selection required by the task. No full-suite box run is required.
 
+Build-directory and preview verification
+----------------------------------------
+
+Configure with the physical build-directory path when accessing the build through a
+symlink. The preview executable locates source schemas relative to its physical
+executable directory, so configuring through a symlink can produce an incorrect
+source-relative path. Reconfigure with `cmake -S <source> -B <physical-build>`, then
+rebuild `chipcae-preview` before running `odbpp_fixture_present`. Keep the configured
+OCCT shared libraries available to the test processes.
+
+For the MFEM/MPI numerical regression, use the MPI launcher from the same installation
+as the configured MPI compiler and runtime libraries. A system launcher combined with
+another installation's runtime can fail before completing the two-rank comparison.
+Keep any required build-slot shims first on PATH when adding the MPI tools directory.
+
+On 2026-12-07, all 20 via acceptance tests and all 89 selected import regression tests
+passed in Release. `odbpp_fixture_present` also passed against an independent build of
+origin/main `844cf2e3fafbcd2f3a7de9c347a01c4564e06254` with the same dependencies.
+With MFEM/MPI enabled, `odbcli_odbpp_cli_e2e` passed its one- and two-rank checks.
+No acceptance assertions or byte-regression assets changed during this verification.
+
 Recorded implementation deviations
 ----------------------------------
 
