@@ -552,6 +552,29 @@ void correctness(Checks& tests,
             runtime_error_with([&] { (void)reader.read_cut({"U"}); }, "U");
         });
     });
+    // Catch a field-table entry that silently accepts a missing dataset or opens every field.
+    for (const auto& name : names)
+        tests.run("missing requested cut field " + name, [&] {
+            const auto missing = variant(full, "missing-field-" + name, [&](hid_t file) {
+                const auto path = std::string("/VTKHDF/cut/") +
+                                  (name == "T" || name == "U" ? "PointData/" : "CellData/") + name;
+                check(H5Ldelete(file, path.c_str(), H5P_DEFAULT));
+            });
+            auto remaining = names;
+            remaining.erase(std::find(remaining.begin(), remaining.end(), name));
+            reading(missing, [&](const ResultsReader& reader) {
+                runtime_error_with([&] { (void)reader.read_cut({name}); }, name);
+                runtime_error_with([&] { (void)reader.read_cut({"T", name, name}); }, name);
+                runtime_error_with([&] { (void)reader.read_cut({name, "U"}); }, name);
+                require(reader.cut_field_names() == remaining,
+                        "enumeration must omit the missing dataset " + name);
+                for (const auto& selected : std::vector<std::vector<std::string>>{{}, remaining}) {
+                    const auto p = reader.read_cut(selected);
+                    check_topology(p, 4);
+                    check_fields(p, selected, 4);
+                }
+            });
+        });
     tests.run("empty Writer cut counts and preserved zero offsets", [&] {
         H5 file(H5Fopen(empty.c_str(), H5F_ACC_RDONLY, H5P_DEFAULT), H5Fclose);
         H5 cut(H5Gopen2(file, "/VTKHDF/cut", H5P_DEFAULT), H5Gclose);
@@ -739,6 +762,36 @@ void boundaries(Checks& tests, const fs::path& source) {
         value[0] = 'x';
         check(H5Awrite(attr, type, value.data()));
     });
+    // Valid hex headers must not hide missing, non-string or malformed cut Type metadata.
+    const std::array<std::string, 5> bad_types = {
+        "missing", "integer", "rank-one", "variable-length", "truncated"};
+    for (std::size_t mode = 0; mode < bad_types.size(); ++mode)
+        rejected("invalid cut Type " + bad_types[mode], [=](hid_t file) {
+            H5 group(H5Gopen2(file, "/VTKHDF/cut", H5P_DEFAULT), H5Gclose);
+            check(H5Adelete(group, "Type"));
+            if (mode == 0)
+                return;
+            const hsize_t one = 1;
+            H5 space(mode == 2 ? H5Screate_simple(1, &one, nullptr) : H5Screate(H5S_SCALAR),
+                     H5Sclose);
+            H5 type(H5Tcopy(mode == 1 ? H5T_NATIVE_INT : H5T_C_S1), H5Tclose);
+            constexpr char value[] = "UnstructuredGrid";
+            if (mode != 1)
+                check(H5Tset_size(type,
+                                  mode == 3   ? H5T_VARIABLE
+                                  : mode == 4 ? sizeof(value) - 1
+                                              : sizeof(value)));
+            H5 attr(H5Acreate2(group, "Type", type, space, H5P_DEFAULT, H5P_DEFAULT), H5Aclose);
+            if (mode == 1) {
+                const int number = 42;
+                check(H5Awrite(attr, type, &number));
+            } else if (mode == 3) {
+                const char* text = value;
+                check(H5Awrite(attr, type, &text));
+            } else {
+                check(H5Awrite(attr, type, value));
+            }
+        });
     for (int mode = 0; mode < 7; ++mode)
         rejected("invalid cut Version " + std::to_string(mode), [=](hid_t file) {
             H5 group(H5Gopen2(file, "/VTKHDF/cut", H5P_DEFAULT), H5Gclose);

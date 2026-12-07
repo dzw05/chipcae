@@ -7,6 +7,10 @@ The test checks every coordinate and field value against independent formulas
 empty cuts, hex isolation, actual dataset enumeration and malformed metadata,
 counts, topology and field shapes. Successful and failing reads must preserve
 file_sha256 digest/byte count and return HDF5 objects exactly to baseline.
+Each of the nine fields is also deleted independently: requesting it must name
+it in the error, while enumerating and reading the remaining fields still work.
+Cut Type checks include missing, integer, rank-one, variable-length and truncated
+attributes, with valid hex headers so construction must still succeed.
 
 The parent alone writes fixtures. Double posix_spawn starts clean RSS children;
 all returned arrays survive the second RSS sample. Each size/mode uses the
