@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <sys/resource.h>
 
 using namespace fvm_test;
@@ -1259,6 +1260,234 @@ void laminate_comparison(pf::Kind kind, double fraction) {
     near(got.center_warpage, want.center_warpage, 0, kLaminateDoor, "VEM/FEM Q2 center warpage");
 }
 
+// Acceptance probes call the existing entry point; they do not select or parse
+// its baseline for it. Restore the inherited environment even after an assertion.
+constexpr const char* kPrechangeBits = "CHIPCAE_VEM_COPPER_PRECHANGE_BITS";
+class PrechangeEnvironment {
+public:
+    explicit PrechangeEnvironment(const char* value) {
+        if (const auto* inherited = std::getenv(kPrechangeBits))
+            saved_ = inherited;
+        require((value ? setenv(kPrechangeBits, value, 1) : unsetenv(kPrechangeBits)) == 0,
+                "set up pre-change environment probe");
+    }
+    ~PrechangeEnvironment() {
+        if (saved_)
+            setenv(kPrechangeBits, saved_->c_str(), 1);
+        else
+            unsetenv(kPrechangeBits);
+    }
+    PrechangeEnvironment(const PrechangeEnvironment&) = delete;
+    PrechangeEnvironment& operator=(const PrechangeEnvironment&) = delete;
+
+private:
+    std::optional<std::string> saved_;
+};
+class BaselineOutput {
+public:
+    BaselineOutput() : cout_(std::cout.rdbuf(text.rdbuf())), cerr_(std::cerr.rdbuf(text.rdbuf())) {}
+    ~BaselineOutput() {
+        std::cout.rdbuf(cout_);
+        std::cerr.rdbuf(cerr_);
+    }
+    BaselineOutput(const BaselineOutput&) = delete;
+    BaselineOutput& operator=(const BaselineOutput&) = delete;
+    std::ostringstream text;
+
+private:
+    std::streambuf* cout_;
+    std::streambuf* cerr_;
+};
+struct BaselineTrial {
+    std::array<bool, 3> failed{};
+    std::array<std::string, 3> output;
+    bool adapter_passed = false;
+    int exit_status = -1;
+};
+BaselineTrial probe_prechange_baselines(const char* value) {
+    PrechangeEnvironment environment(value);
+    BaselineOutput output;
+    Suite probe;
+    BaselineTrial result;
+    std::size_t i = 0;
+    for (auto kind : {pf::Kind::Hex27, pf::Kind::Prism1, pf::Kind::Prism2}) {
+        const auto start = output.text.str().size();
+        const auto failed_before = probe.failed;
+        probe.run("pre-change no-C bitwise baseline " + std::to_string(static_cast<int>(kind)),
+                  [&] { pre_change_baseline(kind); });
+        result.failed[i] = probe.failed != failed_before;
+        result.output[i++] = output.text.str().substr(start);
+    }
+    const auto passed_before = probe.passed;
+    probe.run("planar copper adapter", adapter_accepts_copper);
+    result.adapter_passed = probe.passed == passed_before + 1;
+    result.exit_status = probe.finish();
+    return result;
+}
+void require_baseline_outcomes(const BaselineTrial& trial, std::array<bool, 3> failures) {
+    for (std::size_t i = 0; i < failures.size(); ++i)
+        require(trial.failed[i] == failures[i],
+                "baseline " + std::to_string(i) + (failures[i] ? " must fail: " : " must pass: ") +
+                    trial.output[i]);
+    require(trial.adapter_passed, "adapter still executes and passes after baseline cases");
+    const bool any_failure =
+        std::any_of(failures.begin(), failures.end(), [](bool x) { return x; });
+    require(trial.exit_status == (any_failure ? 1 : 0), "Suite propagates baseline failure status");
+}
+class BaselineFixture {
+public:
+    BaselineFixture() {
+        auto pattern =
+            (std::filesystem::temp_directory_path() / "chipcae-vem-copper-XXXXXX").string();
+        const auto* created = mkdtemp(pattern.data());
+        require(created != nullptr, "create temporary baseline fixture directory");
+        directory_ = created;
+        path = directory_ / "pre-change.bits";
+    }
+    ~BaselineFixture() {
+        std::error_code error;
+        std::filesystem::remove_all(directory_, error);
+    }
+    BaselineFixture(const BaselineFixture&) = delete;
+    BaselineFixture& operator=(const BaselineFixture&) = delete;
+    void write(const std::vector<std::string>& words) const {
+        std::ofstream out(path);
+        for (const auto& word : words)
+            out << word << '\n';
+        out.close();
+        require(out.good(), "write acceptance input fixture");
+    }
+    std::filesystem::path path;
+
+private:
+    std::filesystem::path directory_;
+};
+void prechange_source_acceptance(Suite& suite) {
+#if defined(__linux__) && defined(__x86_64__) && defined(__GNUC__) && !defined(__clang__)
+    BaselineFixture absent;
+    const auto missing = absent.path.string();
+    for (const auto* value : {static_cast<const char*>(nullptr), "", missing.c_str()})
+        suite.run("Linux hardcoded baseline ignores " +
+                      std::string(value == nullptr ? "unset variable"
+                                                   : (*value ? "missing file" : "empty variable")),
+                  [&] {
+                      const auto trial = probe_prechange_baselines(value);
+                      require_baseline_outcomes(trial, {false, false, false});
+                      for (const auto& log : trial.output)
+                          require(log.find("hardcoded") != std::string::npos &&
+                                      log.find("Linux") != std::string::npos,
+                                  "each baseline must log its hardcoded Linux source: " + log);
+                  });
+#else
+    const auto reject = [](const char* value, const std::string& problem = "") {
+        constexpr const char* guidance =
+            "set CHIPCAE_VEM_COPPER_PRECHANGE_BITS to a same-machine pre-change capture";
+        const auto trial = probe_prechange_baselines(value);
+        require_baseline_outcomes(trial, {true, true, true});
+        for (const auto& log : trial.output) {
+            require(log.find(guidance) != std::string::npos,
+                    "each baseline must give same-machine capture guidance: " + log);
+            if (value && *value)
+                require(log.find(value) != std::string::npos,
+                        "each baseline must identify the rejected path: " + log);
+            if (!problem.empty())
+                require(log.find(problem) != std::string::npos,
+                        "each baseline must identify " + problem + ": " + log);
+        }
+        return trial;
+    };
+    suite.run("same-machine baseline rejects unset variable", [&] { reject(nullptr); });
+    suite.run("same-machine baseline rejects empty variable", [&] { reject(""); });
+    suite.run("same-machine baseline rejects nonexistent file", [&] {
+        BaselineFixture fixture;
+        reject(fixture.path.c_str());
+    });
+    suite.run("same-machine baseline rejects read error", [&] {
+        BaselineFixture fixture;
+        std::filesystem::create_directory(fixture.path);
+        reject(fixture.path.c_str());
+    });
+    for (const std::size_t count : {0, 3076, 3078})
+        suite.run("same-machine baseline rejects " + std::to_string(count) + " words", [&] {
+            BaselineFixture fixture;
+            fixture.write(std::vector<std::string>(count, "0"));
+            reject(fixture.path.c_str(), "3077");
+        });
+    for (const auto* token : {"not-a-number", "18446744073709551616", "-1", "12x"})
+        for (const std::size_t position : {0, 1705, 3076})
+            suite.run("same-machine baseline rejects token " + std::string(token) + " at " +
+                          std::to_string(position),
+                      [&] {
+                          BaselineFixture fixture;
+                          std::vector<std::string> words(3077, "0");
+                          words[position] = token;
+                          fixture.write(words);
+                          // All three cases must validate the entire stream, including
+                          // an overflowing final token that also sets eofbit.
+                          const auto trial = reject(fixture.path.c_str());
+                          for (const auto& log : trial.output)
+                              require(log.find(token) != std::string::npos ||
+                                          log.find("token") != std::string::npos ||
+                                          log.find("uint64") != std::string::npos ||
+                                          log.find("decimal") != std::string::npos ||
+                                          log.find("overflow") != std::string::npos,
+                                      "malformed input needs an explicit parsing failure: " + log);
+                      });
+
+    // Value-mutation probes need an independent same-machine historical capture.
+    // Missing/invalid captures are covered above and by the three original cases.
+    // Never produce a valid expected fixture using no_c_bits or baseline(write).
+    const auto* value = std::getenv(kPrechangeBits);
+    const std::string inherited = value ? value : "";
+    std::ifstream in(inherited);
+    std::vector<std::string> captured;
+    for (std::string word; in >> word;)
+        captured.push_back(std::move(word));
+    if (!in.eof() || captured.size() != 3077)
+        return;
+    suite.run("same-machine baseline accepts historical capture and logs source", [&] {
+        const auto trial = probe_prechange_baselines(inherited.c_str());
+        require_baseline_outcomes(trial, {false, false, false});
+        for (const auto& log : trial.output)
+            require(log.find("same-machine") != std::string::npos &&
+                        log.find(inherited) != std::string::npos,
+                    "each baseline must log its same-machine file source: " + log);
+    });
+    // Hand-checked layout: Hex27=593, Prism1=1107, Prism2=1377 words.
+    // Fixed offsets expose a reader that trusts a corrupted length word.
+    constexpr std::array<std::size_t, 3> offsets{0, 593, 1700};
+    constexpr std::array<std::size_t, 3> lengths{593, 1107, 1377};
+    for (std::size_t kind = 0; kind < offsets.size(); ++kind) {
+        for (const auto word : std::array<std::size_t, 4>{0, 1, 5, lengths[kind] - 1})
+            suite.run("same-machine zero-bit gate kind " + std::to_string(kind) + " word " +
+                          std::to_string(word),
+                      [&] {
+                          auto changed = captured;
+                          const auto index = offsets[kind] + word;
+                          changed[index] = std::to_string(std::stoull(changed[index]) ^ 1ULL);
+                          BaselineFixture fixture;
+                          fixture.write(changed);
+                          std::array<bool, 3> failures{};
+                          failures[kind] = true;
+                          require_baseline_outcomes(probe_prechange_baselines(fixture.path.c_str()),
+                                                    failures);
+                      });
+        suite.run("same-machine displacement ordering kind " + std::to_string(kind), [&] {
+            auto changed = captured;
+            const auto first = offsets[kind] + 2;
+            const auto other = offsets[kind] + 5;
+            require(changed[first] != changed[other], "swap distinct captured displacement words");
+            std::swap(changed[first], changed[other]);
+            BaselineFixture fixture;
+            fixture.write(changed);
+            std::array<bool, 3> failures{};
+            failures[kind] = true;
+            require_baseline_outcomes(probe_prechange_baselines(fixture.path.c_str()), failures);
+        });
+    }
+#endif
+}
+
 } // namespace
 int main(int argc, char** argv) {
     PetscSession petsc(argc, argv);
@@ -1496,5 +1725,6 @@ int main(int argc, char** argv) {
                     chipcae::ErrorCode::INPUT_INVALID,
                     "invalid copper layer mapping");
     });
+    prechange_source_acceptance(suite);
     return suite.finish();
 }
