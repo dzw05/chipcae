@@ -78,6 +78,7 @@ if(CHIPCAE_ENABLE_MFEM AND MFEM_USE_PETSC)
             TIMEOUT 900 LABELS "numerical" ENVIRONMENT "OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1")
 
         add_executable(chipcae_ls_b2_q2 tests/ls_b2/ls_b2_q2.cpp)
+        target_include_directories(chipcae_ls_b2_q2 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
         target_link_libraries(chipcae_ls_b2_q2 PRIVATE chipcae::fem mfem MPI::MPI_CXX)
         chipcae_set_warnings(chipcae_ls_b2_q2)
         if(NOT Python3_EXECUTABLE)
@@ -95,8 +96,9 @@ if(CHIPCAE_ENABLE_MFEM AND MFEM_USE_PETSC)
         add_test(NAME solve_ls_b2_gamg_zeropivot_diag COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/ls_b2/diag_gamg.py
             $<TARGET_FILE:chipcae_ls_b2_q2> --out ${CMAKE_CURRENT_BINARY_DIR}/ls_b2_gamg_diag --check)
+        # Each of two runs may wait 1800s and execute for 600s; allow analysis and rejection checks.
         set_tests_properties(solve_ls_b2_gamg_zeropivot_diag PROPERTIES
-            TIMEOUT 300 LABELS "numerical")
+            TIMEOUT 5400 LABELS "numerical")
         set_tests_properties(solve_ls_b2_small solve_ls_b2_gamg_zeropivot_diag PROPERTIES
             RUN_SERIAL TRUE)
         add_test(NAME solve_ls_b2_runner_acceptance COMMAND ${Python3_EXECUTABLE}
