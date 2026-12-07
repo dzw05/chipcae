@@ -1,4 +1,4 @@
-#include "chipcae/mesh/background/thickness_levels.hpp"
+#include "thickness_levels_detail.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -40,6 +40,11 @@ Expected<ThicknessLevelReport> thickness_level_report(const StackModel& stack,
                                                       Index budget) {
     if (mesh.hex.size() % 8 != 0)
         return Error{"grid", "invalid hex connectivity length"};
+    for (std::size_t axis = 0; axis < mesh.axes.size(); ++axis) {
+        if (mesh.axes[axis].size() < 2)
+            return Error{"grid",
+                         "mesh.axes[" + std::to_string(axis) + "] needs at least 2 grid lines"};
+    }
     ThicknessLevelReport report;
     report.level = level;
     constexpr std::array<Real, 3> scales{0.5, 1, 2};
@@ -64,6 +69,8 @@ Expected<ThicknessLevelReport> thickness_level_report(const StackModel& stack,
     Index accounted = 0;
     if (!add_count(report.cells, report.void_cells, accounted))
         return count_capacity();
+    if (accounted > report.dense_cells)
+        return Error{"grid", "cells plus void cells exceed dense cells"};
     for (std::size_t axis = 0; axis < 2; ++axis) {
         const auto range = width_range(mesh.axes[axis], 0, mesh.axes[axis].size() - 1);
         report.h_xy_min[axis] = range[0];
