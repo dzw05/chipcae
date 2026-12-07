@@ -971,6 +971,28 @@ solve(const fvm::FvGrid& grid, const fvm::ThermalResult& thermal, const Problem&
     }
 }
 namespace internal {
+// Test-first link stubs. The public solve path is unchanged; the acceptance
+// tests deliberately fail until diagnostic formatting and observation exist.
+std::string format_solver_diag(int,
+                               int,
+                               double,
+                               double,
+                               const std::string&,
+                               int,
+                               double,
+                               double,
+                               double,
+                               double,
+                               double,
+                               double) {
+    return "KSP/PC failed explicit product solver contract";
+}
+mesh::Expected<Result> solve_observed(const fvm::FvGrid&,
+                                      const fvm::ThermalResult&,
+                                      const Problem&,
+                                      const std::function<void(bool, Mat, Vec, Vec, KSP)>&) {
+    return Error{"vem/solver", "test-first: product matrix observation is not implemented"};
+}
 mesh::Expected<std::vector<K2ProjectedGradient>> k2_projected_gradients(const Problem& p,
                                                                         const Result& r) {
     try {
