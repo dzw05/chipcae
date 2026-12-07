@@ -750,10 +750,21 @@ std::map<PointKey, Point> vertex_U(const mesh::HexMeshArrays& arrays,
                     on_ring(ring.front(), ring, face, tolerance))
                     rings[f].push_back(ring);
         } else {
-            if (face.side < 0 || face.side >= 6)
+            auto side = face.side;
+            if (side == 6) {
+                int axis = -1, nonzero = 0;
+                for (int d = 0; d < 3; ++d)
+                    if (face.area_vector[d] != 0) {
+                        axis = d;
+                        ++nonzero;
+                    }
+                if (nonzero == 1)
+                    side = 2 * axis + (face.area_vector[axis] > 0 ? 1 : 0);
+            }
+            if (side < 0 || side >= 6)
                 throw InputError(ErrorCode::INTERNAL, "missing embedded boundary ring");
             Ring ring;
-            for (const auto corner : corners[face.side]) {
+            for (const auto corner : corners[side]) {
                 const auto v = arrays.hex.at(8 * e + corner);
                 ring.push_back({arrays.vertices[3 * v],
                                 arrays.vertices[3 * v + 1],
