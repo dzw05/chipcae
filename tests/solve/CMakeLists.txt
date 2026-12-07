@@ -662,6 +662,14 @@ add_test(NAME solve_noskip_stage2_skip77 COMMAND ${Python3_EXECUTABLE}
 set_tests_properties(solve_noskip_stage2_skip77 PROPERTIES
     TIMEOUT 60 LABELS "solve;configuration;unit;owner:M3")
 
+if(_solve_backend)
+    add_test(NAME solve_fvm_psf_remainder_ring COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_fvm_psf_remainder_ring.py
+        $<TARGET_FILE:chipcae-solve> ${PROJECT_SOURCE_DIR})
+    set_tests_properties(solve_fvm_psf_remainder_ring PROPERTIES
+        TIMEOUT 300 LABELS "solve;numerical;cut")
+endif()
+
 add_test(NAME solve_region_union_timeout_config COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/test_region_union_timeout_config.py)
 set_tests_properties(solve_region_union_timeout_config PROPERTIES
