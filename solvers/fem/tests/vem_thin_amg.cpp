@@ -680,7 +680,11 @@ void unpinned_counterexample() {
     // A single unconstrained layer, assembled directly through the private VEM
     // kernel because the product entry must reject its six rigid modes.
     Fixture f(3.3, 1, 1, 1, 1);
-    f.problem.essential = {};
+    // Keep a valid boundary callback while prescribing no components, so the
+    // product reaches its rigid-mode check rather than rejecting missing input.
+    f.problem.essential = [](const pf::Point&, std::size_t) -> std::optional<double> {
+        return std::nullopt;
+    };
     const auto rejected = pf::solve(f.grid, f.heat, f.problem);
     require(!rejected && rejected.error().path == "vem/constraints" &&
                 rejected.error().reason ==
