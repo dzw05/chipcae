@@ -252,6 +252,16 @@ def main():
     with tempfile.TemporaryDirectory(prefix='fvm-default-amg-') as temporary:
         root = Path(temporary)
         data = cases(root, args.exe, args.mpiexec)
+        # TSIRM installs PCKSP itself, without a -pc_type option. Diagnostics
+        # must query that PC rather than reconstruct it from options/defaults.
+        for ranks in (1, 2):
+            out, process = run(root, f'ksp-selected-pc-np{ranks}', data['thermal_case'],
+                               ranks, args, env,
+                               '-fvm_thermal_ksp_type tsirm -fvm_thermal_ksp_view '
+                               '-fvm_thermal_ksp_ksp_rtol 1e-14')
+            text = process.stdout + '\n' + process.stderr
+            assert re.search(r'PC Object:[^\n]*\n\s+type: ksp\b', text), text
+            linear_records(out, f'KSP-selected PC np{ranks}', 'ksp', 'gamg', False)
         # A runtime override must suppress the default-AMG fallback diagnostic.
         for ranks in (1, 2):
             out, _ = run(root, f'jacobi-override-np{ranks}', data['outline_only'],

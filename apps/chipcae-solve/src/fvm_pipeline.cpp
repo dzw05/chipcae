@@ -31,6 +31,15 @@
 #include <utility>
 #include <yaml-cpp/yaml.h>
 
+namespace chipcae::solvers::fvm::detail {
+// Internal diagnostic entry point, intentionally outside the public solver headers.
+Expected<ThermalResult> solve_thermal_with_pc(const FvGrid&,
+                                              const mesh::HexMeshArrays&,
+                                              const ThermalProblem&,
+                                              const Communicator&,
+                                              std::string* actual_pc);
+} // namespace chipcae::solvers::fvm::detail
+
 namespace chipcae::solve {
 namespace {
 namespace fv = solvers::fvm;
@@ -1102,7 +1111,9 @@ int run_fvm(const RunInputs& inputs, const std::filesystem::path& output) {
         state(io::State::Value::running);
         fv::ThermalResult thermal;
         if (inputs.thermal) {
-            auto solved = fv::solve_thermal(grid, arrays, problem, world);
+            std::string thermal_pc;
+            auto solved =
+                fv::detail::solve_thermal_with_pc(grid, arrays, problem, world, &thermal_pc);
             if (!solved)
                 fail(solved.error());
             thermal = std::move(solved.value());
@@ -1131,13 +1142,6 @@ int run_fvm(const RunInputs& inputs, const std::filesystem::path& output) {
                      << ",\"iterations\":" << thermal.iterations << '}';
                 emit(io::LogLine{1, 0, line.str(), "", 0});
                 line.str("");
-                // The solver applies prefixed PETSc options after its defaults.
-                // Its KSP is private, so mirror the PC-type override for diagnostics.
-                char pc_type[256] = {};
-                PetscBool pc_set = PETSC_FALSE;
-                check(PetscOptionsGetString(
-                    nullptr, "fvm_thermal_", "-pc_type", pc_type, sizeof(pc_type), &pc_set));
-                const std::string thermal_pc = pc_set ? pc_type : problem.preconditioner;
                 if (inputs.family != "fem_vem" && thermal_pc == "gamg" &&
                     detail::fvm_thermal_pc_for(inputs.linear.preconditioner, kFvmHaveHypre)
                         .fallback)

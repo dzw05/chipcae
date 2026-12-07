@@ -13,16 +13,39 @@
 #include <set>
 #include <sstream>
 namespace chipcae::solvers::fvm {
-Expected<ThermalResult> solve_thermal(const FvGrid& g,
-                                      const mesh::HexMeshArrays& m,
-                                      const ThermalProblem& p,
-                                      const Communicator& world) {
+namespace {
+Expected<ThermalResult> solve_thermal_impl(const FvGrid&,
+                                           const mesh::HexMeshArrays&,
+                                           const ThermalProblem&,
+                                           MPI_Comm,
+                                           std::string* actual_pc);
+}
+namespace detail {
+// Internal diagnostic entry point; keep ThermalResult and the public API unchanged.
+Expected<ThermalResult> solve_thermal_with_pc(const FvGrid& g,
+                                              const mesh::HexMeshArrays& m,
+                                              const ThermalProblem& p,
+                                              const Communicator& world,
+                                              std::string* actual_pc) {
     int rank = 0, size = 0;
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
     MPI_Comm_size(MPI_COMM_WORLD, &size);
     if (world.rank() != rank || world.size() != size)
         return mesh::Error{"fvm/thermal", "INPUT_INVALID: stale world communicator snapshot"};
-    return detail::solve_thermal_on_comm(g, m, p, MPI_COMM_WORLD);
+    return solve_thermal_impl(g, m, p, MPI_COMM_WORLD, actual_pc);
+}
+} // namespace detail
+Expected<ThermalResult> solve_thermal(const FvGrid& g,
+                                      const mesh::HexMeshArrays& m,
+                                      const ThermalProblem& p,
+                                      const Communicator& world) {
+    return detail::solve_thermal_with_pc(g, m, p, world, nullptr);
+}
+Expected<ThermalResult> detail::solve_thermal_on_comm(const FvGrid& g,
+                                                      const mesh::HexMeshArrays& m,
+                                                      const ThermalProblem& p,
+                                                      MPI_Comm comm) {
+    return solve_thermal_impl(g, m, p, comm, nullptr);
 }
 namespace {
 using detail::Dense;
@@ -40,11 +63,13 @@ std::size_t root(std::vector<std::size_t>& parent, std::size_t a) {
     }
     return a;
 }
-} // namespace
-Expected<ThermalResult> detail::solve_thermal_on_comm(const FvGrid& g,
-                                                      const mesh::HexMeshArrays& m,
-                                                      const ThermalProblem& p,
-                                                      MPI_Comm comm) {
+Expected<ThermalResult> solve_thermal_impl(const FvGrid& g,
+                                           const mesh::HexMeshArrays& m,
+                                           const ThermalProblem& p,
+                                           MPI_Comm comm,
+                                           std::string* actual_pc) {
+    if (actual_pc)
+        *actual_pc = "none";
     const auto nc = g.cv_volume.size(), nf = g.faces.size();
     int rank = 0, ranks = 0;
     MPI_Comm_rank(comm, &rank);
@@ -579,6 +604,14 @@ Expected<ThermalResult> detail::solve_thermal_on_comm(const FvGrid& g,
                       "zero RHS exit info");
             }
         }
+        if (actual_pc && solver.value) {
+            PC pc = nullptr;
+            PCType pc_type = nullptr;
+            check(KSPGetPC(solver.value, &pc), "diagnostic KSPGetPC");
+            check(PCGetType(pc, &pc_type), "diagnostic PCGetType");
+            check(pc_type ? PETSC_SUCCESS : PETSC_ERR_PLIB, "diagnostic PC type");
+            *actual_pc = pc_type;
+        }
         Dense lambda(nf);
         for (std::size_t f = 0; f < nf; ++f)
             if (number[f] < 0)
@@ -736,4 +769,5 @@ Expected<ThermalResult> detail::solve_thermal_on_comm(const FvGrid& g,
         return mesh::Error{"fvm/thermal", e.what()};
     }
 }
+} // namespace
 } // namespace chipcae::solvers::fvm
