@@ -1679,6 +1679,8 @@ Expected<PreparedCut> prepare_finalize(const HexMeshArrays& mesh,
     for (auto e : mesh.pending_cut)
         if (map[e] >= 0)
             m.pending_cut.push_back(map[e]);
+    // All output indices are remapped. Source order alone suffices for commit.
+    std::vector<Local>().swap(map);
     std::vector<Local> attrmap(m.attr_table.entries.size() + 1);
     std::vector<AttributeRecord> records;
     for (std::size_t a = 1; a < attrmap.size(); ++a)
@@ -1777,14 +1779,13 @@ CutLayerArrays commit_finalize(HexMeshArrays& mesh, PreparedCut&& prepared) {
     auto& m = prepared.mesh;
     // Every destination is at or below its source. All allocating work and error
     // returns have finished; only scalar moves, shrinking and swaps remain.
-    for (std::size_t e = 0; e < prepared.element_map.size(); ++e)
-        if (const auto target = prepared.element_map[e]; target >= 0) {
-            const auto offset = static_cast<std::size_t>(target);
-            for (int j = 0; j < 8; ++j)
-                mesh.hex[8 * offset + j] = prepared.node_map[mesh.hex[8 * e + j]];
-            mesh.elem_gid[target] = mesh.elem_gid[e];
-            mesh.partitioning[target] = mesh.partitioning[e];
-        }
+    for (std::size_t target = 0; target < prepared.element_sources.size(); ++target) {
+        const auto e = static_cast<std::size_t>(prepared.element_sources[target]);
+        for (int j = 0; j < 8; ++j)
+            mesh.hex[8 * target + j] = prepared.node_map[mesh.hex[8 * e + j]];
+        mesh.elem_gid[target] = mesh.elem_gid[e];
+        mesh.partitioning[target] = mesh.partitioning[e];
+    }
     mesh.hex.resize(8 * m.attribute.size());
     mesh.elem_gid.resize(m.attribute.size());
     mesh.partitioning.resize(m.attribute.size());
