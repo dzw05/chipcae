@@ -89,7 +89,7 @@
       "grading": 1,
       "regions": [
         {
-          "name": "lid",
+          "name": "lid#0#0",
           "body": "lid",
           "material": "silicon",
           "footprint": {
