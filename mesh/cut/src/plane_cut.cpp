@@ -1415,6 +1415,7 @@ void rebuild_faces(const RetainedMesh& retained, HexMeshArrays& m, CutLayerArray
         activated[e] = std::binary_search(ids.begin(), ids.end(), retained.gid(e));
         cut_cell[e] = cut.contains(retained.gid(e));
     }
+    std::vector<Index>().swap(ids);
     // fi lists bottom, top, ymin, ymax, xmin, xmax; the cache traverses
     // MFEM faces as bottom, ymin, xmax, ymax, xmin, top.
     constexpr Local mfem_face[6] = {0, 5, 1, 3, 4, 2};
@@ -1447,6 +1448,11 @@ void rebuild_faces(const RetainedMesh& retained, HexMeshArrays& m, CutLayerArray
             pairs.push_back({a, b, fa, fb, encounter_elem, encounter_face});
         }
     });
+    // The scan has consumed the buckets and input-boundary permutation. Release
+    // them before appending the aligned patches can grow the boundary arrays.
+    std::vector<std::size_t>().swap(offsets);
+    std::vector<Local>().swap(cells);
+    std::vector<std::size_t>().swap(original_boundary);
     // Aligned internal patches follow all exposed faces, in the same key order.
     for (const auto& [rec, attribute] : aligned) {
         const auto v = quad(rec);
