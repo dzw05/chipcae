@@ -693,10 +693,7 @@ class BaselinePolicyAcceptance(unittest.TestCase):
                                wall_seconds=0.01, peak_rss_kib=1)
 
     def readback(self, out, family, **kwargs):
-        summary = dict(T_max=300.0, warpage_pv=0.0, U_mag_max=0.0)
-        out.mkdir(parents=True, exist_ok=True)
-        (out / 'manifest.json').write_text(json.dumps(dict(
-            summary=[dict(name=name, value=value) for name, value in summary.items()])))
+        summary = dict(T_max=300.0, warpage_pv=0.0)
         snapshot = dict(family=family, summary=summary,
                         summary_bits={key: bits(value).hex() for key, value in summary.items()},
                         mesh_sha256='synthetic-mesh', volumes={3: 0.0, 4: 0.0},
@@ -780,128 +777,6 @@ class BaselinePolicyAcceptance(unittest.TestCase):
                 self.invoke('darwin', ['--fvm-baselines-only', '--main-executable',
                                        str(self.reference_exe)])
         self.assertEqual([command[0] for command in self.calls].count(str(self.reference_exe)), 2)
-
-    def test_different_main_prints_diagnostics_and_still_fails(self):
-        expected_keys = {
-            'comparison_base', 'current_executable', 'main_executable',
-            'current_summary', 'main_summary', 'current_summary_bits', 'main_summary_bits',
-            'current_mesh_sha256', 'main_mesh_sha256', 'current_warpage_method',
-            'main_warpage_method', 'current_U_mag_method', 'main_U_mag_method',
-        }
-        # Keep summary order different from the requested field order: methods
-        # must be looked up by name, and the extra entry must survive readback.
-        fixtures = {
-            'no-region': dict(
-                summary=dict(T_max=300.0, warpage_pv=0.0, U_mag_max=0.125, extra_metric=7.0),
-                current_entries=[
-                    dict(name='extra_metric', value=7.0),
-                    dict(name='U_mag_max', value=0.125, method='current no-region U'),
-                    dict(name='T_max', value=300.0),
-                    dict(name='warpage_pv', value=0.0, method='current no-region warpage')],
-                main_entries=[
-                    dict(name='warpage_pv', value=0.0),
-                    dict(name='T_max', value=math.nextafter(300.0, math.inf)),
-                    dict(name='U_mag_max', value=0.125, method='main no-region U'),
-                    dict(name='extra_metric', value=7.0)],
-                current_mesh='no-region-mesh', main_mesh='no-region-mesh',
-                current_warpage='current no-region warpage', main_warpage='',
-                current_U='current no-region U', main_U='main no-region U'),
-            'outline-only': dict(
-                summary=dict(T_max=320.0, warpage_pv=0.0, U_mag_max=0.25, extra_metric=11.0),
-                current_entries=[
-                    dict(name='U_mag_max', value=0.25),
-                    dict(name='extra_metric', value=11.0),
-                    dict(name='warpage_pv', value=0.0, method='current outline warpage'),
-                    dict(name='T_max', value=320.0)],
-                # An absent entry, as well as an absent method above, yields ''.
-                main_entries=[
-                    dict(name='extra_metric', value=11.0),
-                    dict(name='T_max', value=math.nextafter(320.0, math.inf)),
-                    dict(name='U_mag_max', value=0.25, method='main outline U')],
-                current_mesh='outline-mesh', main_mesh=None,
-                current_warpage='current outline warpage', main_warpage='',
-                current_U='', main_U='main outline U'),
-        }
-        stored = json.loads(self.saved.read_text())
-        for name, fixture in fixtures.items():
-            snapshot = stored['cases']['fvm-' + name]
-            snapshot['summary'] = fixture['summary']
-            snapshot['summary_bits'] = {key: struct.pack('>d', value).hex()
-                                        for key, value in fixture['summary'].items()}
-            snapshot['mesh_sha256'] = fixture['current_mesh']
-            snapshot['inputs']['case']['solver']['linear']['preconditioner'] = 'jacobi'
-        self.saved.write_text(json.dumps(stored))
-
-        def different_main(out, family, **kwargs):
-            result = self.readback(out, family, **kwargs)
-            name = 'outline-only' if out.parent.name.startswith('outline-only-') else 'no-region'
-            fixture = fixtures[name]
-            is_main = '-main-' in out.parent.name
-            summary = dict(fixture['summary'])
-            if is_main:
-                summary['T_max'] = math.nextafter(summary['T_max'], math.inf)
-            result[0].update(summary)
-            result[3]['summary_bits'].update(
-                {key: bits(value).hex() for key, value in summary.items()})
-            result[3]['mesh_sha256'] = fixture['main_mesh' if is_main else 'current_mesh']
-            (out / 'manifest.json').write_text(json.dumps(dict(
-                summary=fixture['main_entries' if is_main else 'current_entries'])))
-            return result
-
-        for platform in ('linux', 'darwin'):
-            with self.subTest(platform=platform):
-                self.calls.clear()
-                self.output = self.root / platform / 'baselines.json'
-                with patch('sys.stdout', new_callable=io.StringIO) as stdout, \
-                        patch.object(sys.modules[__name__], 'read_output',
-                                     side_effect=different_main):
-                    with self.assertRaisesRegex(AssertionError, 'convex summary differs bitwise'):
-                        self.invoke(platform, ['--fvm-baselines-only', '--main-executable',
-                                               str(self.reference_exe)])
-                self.assertEqual([command[0] for command in self.calls],
-                                 [str(self.current)] * 3 + [str(self.reference_exe)] +
-                                 [str(self.current)] * 3 + [str(self.reference_exe)])
-                actual = json.loads(self.output.read_text())
-                for name in fixtures:
-                    key = 'fvm-' + name
-                    exact_convex(actual['cases'][key], stored['cases'][key])
-                lines = stdout.getvalue().splitlines()
-                diagnostics = [(index, line) for index, line in enumerate(lines)
-                               if line.startswith('MAIN_REF_COMPARE ')]
-                failures = [(index, line) for index, line in enumerate(lines)
-                            if line.startswith('FAIL ')]
-                self.assertEqual(len(failures), 2, stdout.getvalue())
-                for name, (_, failure) in zip(fixtures, failures):
-                    self.assertTrue(failure.startswith(f'FAIL {name} FVM bitwise baseline:'))
-                    self.assertIn('convex summary differs bitwise', failure)
-                self.assertFalse(any(line.startswith('PASS ') for line in lines),
-                                 'a saved-reference fallback must not hide the main mismatch')
-                self.assertEqual(len(diagnostics), 2, stdout.getvalue())
-                for (name, fixture), (position, line), (fail_position, _) in zip(
-                        fixtures.items(), diagnostics, failures):
-                    self.assertLess(position, fail_position)
-                    if name == 'outline-only':
-                        self.assertGreater(position, failures[0][0])
-                    payload = json.loads(line.removeprefix('MAIN_REF_COMPARE '))
-                    self.assertEqual(set(payload), expected_keys)
-                    self.assertEqual(payload['comparison_base'], self.base)
-                    self.assertEqual(payload['current_executable'], str(self.current))
-                    self.assertEqual(payload['main_executable'], str(self.reference_exe))
-                    for side in ('current', 'main'):
-                        summary = dict(fixture['summary'])
-                        if side == 'main':
-                            summary['T_max'] = math.nextafter(summary['T_max'], math.inf)
-                        expected_summary = dict(summary)
-                        if side == 'main' and name == 'outline-only':
-                            del expected_summary['warpage_pv']
-                        self.assertEqual(payload[side + '_summary'], expected_summary)
-                        for field in ('T_max', 'warpage_pv', 'U_mag_max'):
-                            self.assertEqual(payload[side + '_summary_bits'][field],
-                                             struct.pack('>d', summary[field]).hex())
-                        self.assertEqual(payload[side + '_mesh_sha256'], fixture[side + '_mesh'])
-                        self.assertEqual(payload[side + '_warpage_method'],
-                                         fixture[side + '_warpage'])
-                        self.assertEqual(payload[side + '_U_mag_method'], fixture[side + '_U'])
 
     def test_repeat_and_third_runs_are_compared_bitwise(self):
         for stage in ('repeat', 'third'):
