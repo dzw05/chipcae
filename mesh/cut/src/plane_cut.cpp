@@ -747,6 +747,15 @@ std::optional<Error> validate_options(const CutOptions& o) {
         return Error{"cut/options", "invalid thresholds"};
     return std::nullopt;
 }
+// Batch growth keeps quadrature capacity close to its geometric point count,
+// with amortized linear movement rather than an exact reserve for every cell.
+template <class T>
+void reserve_quadrature(std::vector<T>& values, std::size_t required) {
+    if (required > values.capacity()) {
+        const auto growth = std::min(values.capacity() / 4, values.max_size() - values.capacity());
+        values.reserve(std::max(required, values.capacity() + growth));
+    }
+}
 Expected<CutLayerArrays> generate(const HexMeshArrays& m,
                                   const CutGeometry& g,
                                   const CutOptions& o,
@@ -991,6 +1000,45 @@ Expected<CutLayerArrays> generate(const HexMeshArrays& m,
             embedded |= f.embedded;
         if (!embedded)
             continue;
+        // Clipping has fixed all point counts for this cell; reserve the parallel
+        // arrays before emitting any quadrature, preserving their arithmetic order.
+        const auto volume_rule_size = o.quad_degree == 2 ? std::size_t{4} : v_rule.size();
+        const auto boundary_rule_size = o.quad_degree == 2 ? std::size_t{3} : b_rule.size();
+        const auto surface_rule_size = all_surface_rule.value().size();
+        const auto capacity_limit = static_cast<std::size_t>(std::numeric_limits<Local>::max());
+        auto volume_points = c.vq_w.size(), boundary_points = c.bq_w.size(),
+             surface_points = c.sq_w.size();
+        for (const auto& cell : cells)
+            for (const auto& f : cell) {
+                const auto triangles = f.p.size() > 2 ? f.p.size() - 2 : 0;
+                if (triangles > (capacity_limit - volume_points) / volume_rule_size)
+                    return Error{"cut/capacity", "quadrature CSR exceeds signed 32-bit capacity"};
+                volume_points += triangles * volume_rule_size;
+                if (pieces && internal_face(f, *pieces))
+                    continue;
+                if (triangles > (capacity_limit - surface_points) / surface_rule_size)
+                    return Error{"cut/capacity", "quadrature CSR exceeds signed 32-bit capacity"};
+                surface_points += triangles * surface_rule_size;
+                if (f.embedded) {
+                    if (triangles > (capacity_limit - boundary_points) / boundary_rule_size)
+                        return Error{"cut/capacity",
+                                     "quadrature CSR exceeds signed 32-bit capacity"};
+                    boundary_points += triangles * boundary_rule_size;
+                }
+            }
+        for (auto& xi : c.vq_xi)
+            reserve_quadrature(xi, volume_points);
+        reserve_quadrature(c.vq_w, volume_points);
+        for (auto& xi : c.bq_xi)
+            reserve_quadrature(xi, boundary_points);
+        for (auto& n : c.bq_n)
+            reserve_quadrature(n, boundary_points);
+        reserve_quadrature(c.bq_w, boundary_points);
+        reserve_quadrature(c.bq_bdr_attr, boundary_points);
+        for (auto& xi : c.sq_xi)
+            reserve_quadrature(xi, surface_points);
+        reserve_quadrature(c.sq_w, surface_points);
+        reserve_quadrature(c.sq_side, surface_points);
         V center = face_center(cells.front());
         c.cut_elem.push_back(static_cast<Local>(e));
         c.cut_elem_gid.push_back(m.elem_gid[e]);
