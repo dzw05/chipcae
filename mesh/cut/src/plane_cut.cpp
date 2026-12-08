@@ -1398,12 +1398,12 @@ void rebuild_faces(const RetainedMesh& retained, HexMeshArrays& m, CutLayerArray
         for (auto a : list)
             next_attr = std::max(next_attr, a + 1);
     std::map<BodyId, Local> exposed_attr;
-    // Sorted keys are consumed by the scan. Aligned patches need only their
-    // source orientation and attribute when appended after the exposed faces.
-    struct AlignedFace {
+    // Keep only source orientation and attribute during the scan. Materialize
+    // quadrilaterals after releasing the buckets, exposed first then aligned.
+    struct BoundaryFace {
         Local elem, face, attribute;
     };
-    std::vector<AlignedFace> aligned;
+    std::vector<BoundaryFace> exposed, aligned;
     auto original = original_boundary.begin();
     auto input_key =
         original != original_boundary.end() ? original_key(*original) : std::array<Local, 4>{};
@@ -1421,9 +1421,8 @@ void rebuild_faces(const RetainedMesh& retained, HexMeshArrays& m, CutLayerArray
         const bool was_boundary = original != original_boundary.end() && input_key == key;
         if (end - begin == 1) {
             const auto v = quad(rec.elem, rec.face);
-            m.bdr_quad.insert(m.bdr_quad.end(), v.begin(), v.end());
             if (was_boundary) {
-                m.bdr_attribute.push_back(mesh.bdr_attribute[*original]);
+                exposed.push_back({rec.elem, rec.face, mesh.bdr_attribute[*original]});
                 return;
             }
             auto elem = rec.elem;
@@ -1439,7 +1438,7 @@ void rebuild_faces(const RetainedMesh& retained, HexMeshArrays& m, CutLayerArray
                 fill_interface_sides(report, m);
                 m.preparation_report.push_back(report);
             }
-            m.bdr_attribute.push_back(it->second);
+            exposed.push_back({rec.elem, rec.face, it->second});
             for (auto& r : m.preparation_report)
                 if (r.name == name) {
                     ++r.aligned_faces;
@@ -1507,8 +1506,13 @@ void rebuild_faces(const RetainedMesh& retained, HexMeshArrays& m, CutLayerArray
     std::vector<Local>().swap(cells);
     std::vector<std::size_t>().swap(original_boundary);
     // Aligned internal patches follow all exposed faces, in the same key order.
-    m.bdr_quad.reserve(m.bdr_quad.size() + 4 * aligned.size());
-    m.bdr_attribute.reserve(m.bdr_attribute.size() + aligned.size());
+    m.bdr_quad.reserve(4 * (exposed.size() + aligned.size()));
+    m.bdr_attribute.reserve(exposed.size() + aligned.size());
+    for (const auto& rec : exposed) {
+        const auto v = quad(rec.elem, rec.face);
+        m.bdr_quad.insert(m.bdr_quad.end(), v.begin(), v.end());
+        m.bdr_attribute.push_back(rec.attribute);
+    }
     for (const auto& rec : aligned) {
         const auto v = quad(rec.elem, rec.face);
         m.bdr_quad.insert(m.bdr_quad.end(), v.begin(), v.end());
