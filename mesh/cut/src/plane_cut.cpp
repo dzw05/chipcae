@@ -1283,10 +1283,10 @@ void rebuild_faces(const RetainedMesh& retained, HexMeshArrays& m, CutLayerArray
         visit_minima(e, [&](auto v) { cells[--offsets[v]] = static_cast<Local>(e); });
     // A group retains the first source and its full count, including nonmanifold
     // duplicates. Reconstruct orientation from connectivity, never the sorted key.
-    const auto quad = [&](const FaceRecord& record) {
+    const auto quad = [&](Local elem, Local face) {
         std::array<Local, 4> v;
         for (int j = 0; j < 4; ++j)
-            v[j] = retained.node(record.elem, fi[record.face][j]);
+            v[j] = retained.node(elem, fi[face][j]);
         return v;
     };
     const auto visit_groups = [&](auto visit) {
@@ -1299,7 +1299,7 @@ void rebuild_faces(const RetainedMesh& retained, HexMeshArrays& m, CutLayerArray
                     if (minimum_vertex(e, f) != v)
                         continue;
                     FaceRecord record{{}, e, f};
-                    record.key = quad(record);
+                    record.key = quad(record.elem, record.face);
                     std::sort(record.key.begin(), record.key.end());
                     boundary.push_back(record);
                 }
@@ -1350,7 +1350,12 @@ void rebuild_faces(const RetainedMesh& retained, HexMeshArrays& m, CutLayerArray
         for (auto a : list)
             next_attr = std::max(next_attr, a + 1);
     std::map<BodyId, Local> exposed_attr;
-    std::vector<std::pair<FaceRecord, Local>> aligned;
+    // Sorted keys are consumed by the scan. Aligned patches need only their
+    // source orientation and attribute when appended after the exposed faces.
+    struct AlignedFace {
+        Local elem, face, attribute;
+    };
+    std::vector<AlignedFace> aligned;
     auto original = original_boundary.begin();
     auto input_key =
         original != original_boundary.end() ? original_key(*original) : std::array<Local, 4>{};
@@ -1367,7 +1372,7 @@ void rebuild_faces(const RetainedMesh& retained, HexMeshArrays& m, CutLayerArray
         }
         const bool was_boundary = original != original_boundary.end() && input_key == key;
         if (end - begin == 1) {
-            const auto v = quad(rec);
+            const auto v = quad(rec.elem, rec.face);
             m.bdr_quad.insert(m.bdr_quad.end(), v.begin(), v.end());
             if (was_boundary) {
                 m.bdr_attribute.push_back(mesh.bdr_attribute[*original]);
@@ -1393,7 +1398,7 @@ void rebuild_faces(const RetainedMesh& retained, HexMeshArrays& m, CutLayerArray
                     r.aligned_area += quad_area(v);
                 }
         } else if (end - begin == 2 && was_boundary)
-            aligned.emplace_back(rec, mesh.bdr_attribute[*original]);
+            aligned.push_back({rec.elem, rec.face, mesh.bdr_attribute[*original]});
     };
 
     // Reuse these groups for finalize's single activation mask. The public cache
@@ -1456,10 +1461,10 @@ void rebuild_faces(const RetainedMesh& retained, HexMeshArrays& m, CutLayerArray
     // Aligned internal patches follow all exposed faces, in the same key order.
     m.bdr_quad.reserve(m.bdr_quad.size() + 4 * aligned.size());
     m.bdr_attribute.reserve(m.bdr_attribute.size() + aligned.size());
-    for (const auto& [rec, attribute] : aligned) {
-        const auto v = quad(rec);
+    for (const auto& rec : aligned) {
+        const auto v = quad(rec.elem, rec.face);
         m.bdr_quad.insert(m.bdr_quad.end(), v.begin(), v.end());
-        m.bdr_attribute.push_back(attribute);
+        m.bdr_attribute.push_back(rec.attribute);
     }
     // The cache emits a neighbor when its second face is encountered in MFEM
     // traversal order. Each occurrence has a unique (element, MFEM face), so
