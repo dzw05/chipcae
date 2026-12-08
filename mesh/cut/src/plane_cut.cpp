@@ -791,18 +791,23 @@ Expected<CutLayerArrays> generate(const HexMeshArrays& m,
         p.d /= length;
         if (pieces || body_pieces)
             continue;
-        BodyLevelSet ls;
-        ls.body = p.body;
-        for (std::size_t i = 0; i < m.vertices.size(); i += 3)
-            ls.phi.push_back(dot(p.n, {m.vertices[i], m.vertices[i + 1], m.vertices[i + 2]}) - p.d);
         auto existing = std::find_if(c.level_sets.begin(), c.level_sets.end(), [&](const auto& v) {
-            return v.body == ls.body;
+            return v.body == p.body;
         });
-        if (existing == c.level_sets.end())
+        if (existing == c.level_sets.end()) {
+            BodyLevelSet ls;
+            ls.body = p.body;
+            ls.phi.reserve(m.vertices.size() / 3);
+            for (std::size_t i = 0; i < m.vertices.size(); i += 3)
+                ls.phi.push_back(dot(p.n, {m.vertices[i], m.vertices[i + 1], m.vertices[i + 2]}) -
+                                 p.d);
             c.level_sets.push_back(std::move(ls));
-        else
-            for (std::size_t i = 0; i < ls.phi.size(); ++i)
-                existing->phi[i] = std::max(existing->phi[i], ls.phi[i]);
+        } else
+            for (std::size_t i = 0; i < existing->phi.size(); ++i)
+                existing->phi[i] = std::max(
+                    existing->phi[i],
+                    dot(p.n, {m.vertices[3 * i], m.vertices[3 * i + 1], m.vertices[3 * i + 2]}) -
+                        p.d);
     }
     std::vector<PieceBounds> bounds;
     std::map<BodyId, std::vector<PieceBounds>> body_bounds;
