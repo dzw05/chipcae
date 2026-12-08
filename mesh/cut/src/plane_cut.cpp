@@ -1454,6 +1454,8 @@ void rebuild_faces(const RetainedMesh& retained, HexMeshArrays& m, CutLayerArray
     std::vector<Local>().swap(cells);
     std::vector<std::size_t>().swap(original_boundary);
     // Aligned internal patches follow all exposed faces, in the same key order.
+    m.bdr_quad.reserve(m.bdr_quad.size() + 4 * aligned.size());
+    m.bdr_attribute.reserve(m.bdr_attribute.size() + aligned.size());
     for (const auto& [rec, attribute] : aligned) {
         const auto v = quad(rec);
         m.bdr_quad.insert(m.bdr_quad.end(), v.begin(), v.end());
