@@ -747,10 +747,9 @@ std::optional<Error> validate_options(const CutOptions& o) {
         return Error{"cut/options", "invalid thresholds"};
     return std::nullopt;
 }
-// Batch growth keeps quadrature capacity close to its geometric point count,
-// with amortized linear movement rather than an exact reserve for every cell.
+// Bound batch growth while retaining amortized linear movement of the stored values.
 template <class T>
-void reserve_quadrature(std::vector<T>& values, std::size_t required) {
+void reserve_batch(std::vector<T>& values, std::size_t required) {
     if (required > values.capacity()) {
         const auto growth = std::min(values.capacity() / 4, values.max_size() - values.capacity());
         values.reserve(std::max(required, values.capacity() + growth));
@@ -1027,18 +1026,18 @@ Expected<CutLayerArrays> generate(const HexMeshArrays& m,
                 }
             }
         for (auto& xi : c.vq_xi)
-            reserve_quadrature(xi, volume_points);
-        reserve_quadrature(c.vq_w, volume_points);
+            reserve_batch(xi, volume_points);
+        reserve_batch(c.vq_w, volume_points);
         for (auto& xi : c.bq_xi)
-            reserve_quadrature(xi, boundary_points);
+            reserve_batch(xi, boundary_points);
         for (auto& n : c.bq_n)
-            reserve_quadrature(n, boundary_points);
-        reserve_quadrature(c.bq_w, boundary_points);
-        reserve_quadrature(c.bq_bdr_attr, boundary_points);
+            reserve_batch(n, boundary_points);
+        reserve_batch(c.bq_w, boundary_points);
+        reserve_batch(c.bq_bdr_attr, boundary_points);
         for (auto& xi : c.sq_xi)
-            reserve_quadrature(xi, surface_points);
-        reserve_quadrature(c.sq_w, surface_points);
-        reserve_quadrature(c.sq_side, surface_points);
+            reserve_batch(xi, surface_points);
+        reserve_batch(c.sq_w, surface_points);
+        reserve_batch(c.sq_side, surface_points);
         V center = face_center(cells.front());
         c.cut_elem.push_back(static_cast<Local>(e));
         c.cut_elem_gid.push_back(m.elem_gid[e]);
@@ -1422,6 +1421,7 @@ void rebuild_faces(const RetainedMesh& retained, HexMeshArrays& m, CutLayerArray
         if (end - begin == 1) {
             const auto v = quad(rec.elem, rec.face);
             if (was_boundary) {
+                reserve_batch(exposed, exposed.size() + 1);
                 exposed.push_back({rec.elem, rec.face, mesh.bdr_attribute[*original]});
                 return;
             }
@@ -1438,6 +1438,7 @@ void rebuild_faces(const RetainedMesh& retained, HexMeshArrays& m, CutLayerArray
                 fill_interface_sides(report, m);
                 m.preparation_report.push_back(report);
             }
+            reserve_batch(exposed, exposed.size() + 1);
             exposed.push_back({rec.elem, rec.face, it->second});
             for (auto& r : m.preparation_report)
                 if (r.name == name) {
