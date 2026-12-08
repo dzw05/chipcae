@@ -950,6 +950,13 @@ build_tensor_grid(const StackModel& s, const GridOptions& o, const Polyset* poly
         return part.error();
     for (auto e : retained)
         m.partitioning.push_back(part.value()[e]);
+    // Column numbering and expanded ranks are no longer needed. Release their
+    // storage before shared-face discovery builds its large temporary map.
+    std::vector<std::size_t>().swap(columns);
+    std::vector<std::size_t>().swap(node_columns);
+    std::vector<Local>().swap(node_index);
+    std::vector<std::size_t>().swap(retained);
+    std::vector<Local>().swap(part.value());
     // Prune unused nodes while preserving their original global IDs.
     if (std::any_of(s.layers.begin(), s.layers.end(), [](const auto& layer) {
             return layer.material.empty();
@@ -982,6 +989,11 @@ build_tensor_grid(const StackModel& s, const GridOptions& o, const Polyset* poly
     // Every actual body transition receives a dedicated aligned interface attribute.
     constexpr int fi[6][4] = {
         {0, 3, 2, 1}, {0, 1, 5, 4}, {1, 2, 6, 5}, {2, 3, 7, 6}, {3, 0, 4, 7}, {4, 5, 6, 7}};
+    // Each tensor cell is emitted once, with eight distinct node IDs. A sorted
+    // face key therefore belongs to at most the two adjacent tensor cells.
+    // Removing cells and injectively renumbering nodes during pruning preserves
+    // this bound: a third occurrence cannot reach this loop. Retain only faces
+    // awaiting their second occurrence, preserving the original traversal order.
     std::map<std::array<Local, 4>, std::pair<std::size_t, int>> shared;
     Local next_boundary = 7;
     for (std::size_t e = 0; e < m.attribute.size(); ++e)
@@ -996,8 +1008,10 @@ build_tensor_grid(const StackModel& s, const GridOptions& o, const Polyset* poly
                 continue;
             auto a = m.attr_table.entries[m.attribute[it->second.first] - 1].body;
             auto bbody = m.attr_table.entries[m.attribute[e] - 1].body;
-            if (a == bbody)
+            if (a == bbody) {
+                shared.erase(it);
                 continue;
+            }
             std::string an, bn;
             for (const auto& [name, id] : m.attr_table.bodies) {
                 if (id == a)
@@ -1036,6 +1050,7 @@ build_tensor_grid(const StackModel& s, const GridOptions& o, const Polyset* poly
                     ++r.aligned_faces;
                     r.aligned_area += area;
                 }
+            shared.erase(it);
         }
     m.internal_interfaces = !m.preparation_report.empty();
     for (const auto& [name, list] : m.face_sets)
