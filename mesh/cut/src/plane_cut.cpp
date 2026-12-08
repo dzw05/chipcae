@@ -1920,22 +1920,17 @@ build_cut_layer(HexMeshArrays& mesh, const CutGeometry& g, const CutOptions& o) 
     auto prepared = prepare_body_pieces(mesh, g, {});
     if (!prepared)
         return prepared.error();
-    auto candidate = mesh;
-    auto result = finalize(
-        candidate, o, generate(candidate, g, o, nullptr, nullptr, true, &prepared.value()), true);
-    if (!result)
-        return result.error();
-    mesh = std::move(candidate);
-    return result;
+    return finalize(mesh, o, generate(mesh, g, o, nullptr, nullptr, true, &prepared.value()), true);
 }
 } // namespace chipcae::mesh::cut
 
 namespace chipcae::mesh::cut::detail {
-Expected<CutLayerArrays> build_cut_layer_union(HexMeshArrays& mesh,
-                                               const std::vector<UnionPiece>& pieces,
-                                               const CutGeometry& extra,
-                                               const CutOptions& options,
-                                               const std::vector<Real>& outline_phi) {
+namespace {
+Expected<PreparedCut> prepare_cut_layer_union(const HexMeshArrays& mesh,
+                                              const std::vector<UnionPiece>& pieces,
+                                              const CutGeometry& extra,
+                                              const CutOptions& options,
+                                              const std::vector<Real>& outline_phi) {
     if (pieces.empty())
         return Error{"cut/union", "invalid piece"};
     for (const auto& piece : pieces) {
@@ -1947,7 +1942,6 @@ Expected<CutLayerArrays> build_cut_layer_union(HexMeshArrays& mesh,
     }
     if (outline_phi.size() != mesh.vertices.size() / 3)
         return Error{"cut/union", "outline_phi size mismatch"};
-    HexMeshArrays private_mesh = mesh;
     const bool fast = extra.unions.empty() && pieces.size() == 1 &&
                       std::none_of(pieces[0].internal.begin(),
                                    pieces[0].internal.end(),
@@ -1977,20 +1971,45 @@ Expected<CutLayerArrays> build_cut_layer_union(HexMeshArrays& mesh,
     }
     // Same generator and transactional finalizer as the mutable legacy entry;
     // union-only cleanup is disabled for the bitwise single-piece fast path.
-    auto result = finalize(private_mesh,
-                           options,
-                           generate(private_mesh,
-                                    geometry,
-                                    options,
-                                    fast ? nullptr : &normalized,
-                                    fast ? nullptr : &outline_phi,
-                                    true,
-                                    prepared ? &*prepared : nullptr),
-                           true);
-    if (!result)
-        return result.error();
-    mesh = std::move(private_mesh);
-    return result;
+    return prepare_finalize(mesh,
+                            options,
+                            generate(mesh,
+                                     geometry,
+                                     options,
+                                     fast ? nullptr : &normalized,
+                                     fast ? nullptr : &outline_phi,
+                                     true,
+                                     prepared ? &*prepared : nullptr),
+                            true);
+}
+} // namespace
+Expected<CutLayerArrays> build_cut_layer_union(HexMeshArrays& mesh,
+                                               const std::vector<UnionPiece>& pieces,
+                                               const CutGeometry& extra,
+                                               const CutOptions& options,
+                                               const std::vector<Real>& outline_phi) {
+    auto prepared = prepare_cut_layer_union(mesh, pieces, extra, options, outline_phi);
+    if (!prepared)
+        return prepared.error();
+    return commit_finalize(mesh, std::move(prepared.value()));
+}
+// Implementation-only outline entry: the public detail builder also permits an
+// empty result. Outline must reject it before the shared transaction commits.
+Expected<std::optional<CutLayerArrays>>
+apply_outline_cut_union(HexMeshArrays& mesh,
+                        const std::vector<UnionPiece>& pieces,
+                        const CutGeometry& extra,
+                        const CutOptions& options,
+                        const std::vector<Real>& outline_phi) {
+    auto prepared = prepare_cut_layer_union(mesh, pieces, extra, options, outline_phi);
+    if (!prepared) {
+        if (!extra.unions.empty() || prepared.error().path == "outline.unsupported")
+            return prepared.error();
+        return Error{"outline", prepared.error().path + ": " + prepared.error().reason};
+    }
+    if (prepared.value().mesh.attribute.empty())
+        return Error{"outline", "empty cut domain"};
+    return std::optional<CutLayerArrays>{commit_finalize(mesh, std::move(prepared.value()))};
 }
 
 // Implementation-local probes delegate to the same predicates used above.
