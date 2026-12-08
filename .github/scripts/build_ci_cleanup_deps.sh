@@ -34,6 +34,7 @@ case "$group" in
       cmake --build "$work/build" --parallel 2
       cmake --install "$work/build"
     fi
-    test -f "$prefix/lib/libTKernel.so"
+    # The shared helper accepts Linux and macOS shared-library installations.
+    test -f "$prefix/lib/libTKernel.so" || test -f "$prefix/lib/libTKernel.dylib"
     ;;
 esac

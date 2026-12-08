@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -161,6 +162,38 @@ class OcctWorkflowAcceptance(unittest.TestCase):
         for unrelated in ("realcase-synthetic-gate", "jobmgr-protobuf-gate", "vtk-cut-results-gate",
                           "vvccx-ccx-gate", "ecad-odbpp-negative-gate"):
             self.assertNotIn(unrelated, script)
+
+    def test_cached_occt_requires_a_linux_or_macos_shared_kernel(self):
+        # A Linux-only check rejects a valid macOS install. Accepting just the
+        # package config (or a static archive) would miss a broken shared install.
+        for library in ("libTKernel.so", "libTKernel.dylib", "libTKernel.a", None):
+            with self.subTest(library=library), tempfile.TemporaryDirectory(prefix="ci-occt-") as tmp:
+                repo = Path(tmp)
+                scripts = repo / ".github/scripts"
+                scripts.mkdir(parents=True)
+                shutil.copyfile(SCRIPTS / "build_ci_cleanup_deps.sh",
+                                scripts / "build_ci_cleanup_deps.sh")
+                # CPU dependencies are external and expensive; the cached OCCT
+                # validation below still executes the real helper unmodified.
+                (scripts / "build_pr_petsc_deps.sh").write_text("exit 0\n")
+                lock = repo / "tests/integration/mesh_p1/ci/deps.lock"
+                lock.parent.mkdir(parents=True)
+                lock.write_text("SYSTEM_OCCT_VERSION=7.6.3+dfsg1-7\n")
+                prefix = repo / "prefix"
+                config = prefix / "lib/cmake/opencascade/OpenCASCADEConfig.cmake"
+                config.parent.mkdir(parents=True)
+                config.touch()
+                if library is not None:
+                    (prefix / "lib" / library).touch()
+                env = dict(os.environ)
+                env.pop("BASH_ENV", None)
+                proc = subprocess.run(
+                    ["bash", str(scripts / "build_ci_cleanup_deps.sh"), OCCT_JOB, str(prefix)],
+                    cwd=repo, env=env, capture_output=True, text=True, timeout=10,
+                )
+                self.assertEqual(proc.returncode == 0,
+                                 library in ("libTKernel.so", "libTKernel.dylib"),
+                                 proc.stdout + proc.stderr)
 
     def test_phase_records_timing_and_propagates_the_original_exit_status(self):
         path = SCRIPTS / "ci_gate_common.sh"
