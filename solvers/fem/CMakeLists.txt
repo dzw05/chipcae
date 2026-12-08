@@ -54,6 +54,8 @@ if(CHIPCAE_ENABLE_MFEM AND MFEM_USE_PETSC)
     target_compile_definitions(chipcae_fem PUBLIC CHIPCAE_FEM_COLUMN_GMG=1)
     target_sources(chipcae_fem PRIVATE src/batched_dense_lu.cpp)
     target_sources(chipcae_fem PRIVATE src/colgmg_highar.cpp)
+    find_package(LAPACK REQUIRED)
+    target_link_libraries(chipcae_fem PRIVATE LAPACK::LAPACK)
     find_package(OpenMP COMPONENTS CXX)
     if(OpenMP_CXX_FOUND)
         target_link_libraries(chipcae_fem PRIVATE OpenMP::OpenMP_CXX)
@@ -74,6 +76,34 @@ if(CHIPCAE_ENABLE_MFEM AND MFEM_USE_PETSC)
             solve_colgmg_highar_maps solve_colgmg_highar_rbm solve_colgmg_highar_rap_spd
             solve_colgmg_highar_analytic solve_colgmg_highar_ar_scan PROPERTIES
             TIMEOUT 900 LABELS "numerical" ENVIRONMENT "OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1")
+
+        add_executable(chipcae_ls_b2_q2 tests/ls_b2/ls_b2_q2.cpp)
+        target_include_directories(chipcae_ls_b2_q2 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+        target_link_libraries(chipcae_ls_b2_q2 PRIVATE chipcae::fem mfem MPI::MPI_CXX)
+        chipcae_set_warnings(chipcae_ls_b2_q2)
+        if(NOT Python3_EXECUTABLE)
+            find_package(Python3 COMPONENTS Interpreter REQUIRED)
+        endif()
+        add_test(NAME solve_ls_b2_selftest_transfer COMMAND chipcae_ls_b2_q2 --selftest transfer)
+        add_test(NAME solve_ls_b2_selftest_rbm COMMAND chipcae_ls_b2_q2 --selftest rbm)
+        add_test(NAME solve_ls_b2_selftest_rhs COMMAND chipcae_ls_b2_q2 --selftest lineartemp-rhs)
+        add_test(NAME solve_ls_b2_small COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/ls_b2/run_ls_b2.py
+            $<TARGET_FILE:chipcae_ls_b2_q2> --out ${CMAKE_CURRENT_BINARY_DIR}/ls_b2_small --small)
+        set_tests_properties(solve_ls_b2_selftest_transfer solve_ls_b2_selftest_rbm
+            solve_ls_b2_selftest_rhs solve_ls_b2_small PROPERTIES
+            TIMEOUT 300 LABELS "numerical")
+        add_test(NAME solve_ls_b2_gamg_zeropivot_diag COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/ls_b2/diag_gamg.py
+            $<TARGET_FILE:chipcae_ls_b2_q2> --out ${CMAKE_CURRENT_BINARY_DIR}/ls_b2_gamg_diag --check)
+        set_tests_properties(solve_ls_b2_gamg_zeropivot_diag PROPERTIES
+            TIMEOUT 300 LABELS "numerical")
+        set_tests_properties(solve_ls_b2_small solve_ls_b2_gamg_zeropivot_diag PROPERTIES
+            RUN_SERIAL TRUE)
+        add_test(NAME solve_ls_b2_runner_acceptance COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/ls_b2/run_ls_b2.py --test-runner)
+        set_tests_properties(solve_ls_b2_runner_acceptance PROPERTIES
+            TIMEOUT 120 LABELS "numerical")
 
         add_executable(chipcae_test_gmg_batched_lu tests/batched_dense_lu.cpp)
         target_include_directories(chipcae_test_gmg_batched_lu PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -102,12 +132,38 @@ endif()
 add_subdirectory(../adapt ${CMAKE_CURRENT_BINARY_DIR}/adapt)
 
 if(CHIPCAE_ENABLE_MFEM AND MFEM_USE_PETSC AND CHIPCAE_BUILD_TESTS)
+    add_executable(chipcae_test_vem_thin_amg tests/vem_thin_amg.cpp)
+    target_include_directories(chipcae_test_vem_thin_amg PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/schema/include
+        ${PROJECT_SOURCE_DIR}/solvers/fvm/tests ${PROJECT_SOURCE_DIR}/solvers/fvm/src)
+    target_link_libraries(chipcae_test_vem_thin_amg PRIVATE
+        chipcae::fem chipcae::fvm chipcae::adapt)
+    chipcae_set_warnings(chipcae_test_vem_thin_amg)
+    foreach(_mode diag options sym_spd lu_ref amg_record)
+        add_test(NAME solve_vem_thin_amg_${_mode} COMMAND chipcae_test_vem_thin_amg ${_mode})
+        set_tests_properties(solve_vem_thin_amg_${_mode} PROPERTIES
+            LABELS "solve;numerical;module;owner:M3" TIMEOUT 600
+            ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1")
+    endforeach()
+
     add_executable(chipcae_test_product_thermoelastic ${PROJECT_SOURCE_DIR}/tests/solve/product/test_thermoelastic.cpp)
     target_include_directories(chipcae_test_product_thermoelastic PRIVATE ${PROJECT_SOURCE_DIR}/solvers/fvm/tests ${PROJECT_SOURCE_DIR}/solvers/fvm/src)
     target_link_libraries(chipcae_test_product_thermoelastic PRIVATE chipcae::fem chipcae::fvm chipcae::adapt)
     chipcae_set_warnings(chipcae_test_product_thermoelastic)
     add_test(NAME solve_product_thermoelastic COMMAND chipcae_test_product_thermoelastic)
     set_tests_properties(solve_product_thermoelastic PROPERTIES TIMEOUT 120 LABELS "solve;numerical;tierA;module;owner:M3" ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1")
+
+    add_executable(chipcae_test_product_vem_copper
+        ${PROJECT_SOURCE_DIR}/tests/solve/product/test_vem_copper.cpp)
+    target_include_directories(chipcae_test_product_vem_copper PRIVATE
+        ${PROJECT_SOURCE_DIR}/solvers/fvm/tests ${PROJECT_SOURCE_DIR}/solvers/fvm/src
+        ${PROJECT_SOURCE_DIR}/apps/chipcae-solve/include ${PROJECT_SOURCE_DIR}/apps/chipcae-solve/src
+        ${PROJECT_SOURCE_DIR}/io/include ${PROJECT_SOURCE_DIR}/material/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_link_libraries(chipcae_test_product_vem_copper PRIVATE chipcae::fem chipcae::fvm)
+    chipcae_set_warnings(chipcae_test_product_vem_copper)
+    add_test(NAME solve_product_vem_copper COMMAND chipcae_test_product_vem_copper)
+    set_tests_properties(solve_product_vem_copper PROPERTIES TIMEOUT 120 LABELS "solve;vem;numerical;tierA;module;owner:M3" ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1")
 endif()
 
 if(CHIPCAE_ENABLE_MFEM AND MFEM_USE_PETSC AND CHIPCAE_BUILD_TESTS)

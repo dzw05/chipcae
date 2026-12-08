@@ -25,7 +25,12 @@ same files, enumerates feasible hierarchy levels, and builds a grid. The grid
 API does not take a material library, so the harness checks all base and metal
 material references against that library before invoking the consumer.
 
-Output tests return 77 if h5py/numpy or the required solver backend is absent.
+Output tests fail with exit code 1 and a `NOSKIP77 missing <module>` stderr
+message when h5py/numpy is absent.
+The solver output test is registered only when the `chipcae-solve` target exists;
+direct calls with a disabled solver fail with `NOSKIP77 missing chipcae-solve`.
+The assembly schema test is registered only when jsonschema/referencing import
+successfully; missing schema packages produce a configuration status message.
 The ECAD test is registered when ECAD and JSON schema support are enabled.
 
 The `fixtures/fvm-io-1.0/check.py` acceptance checker runs without arguments
@@ -104,3 +109,28 @@ Nonfinite axes, numeric attributes (including nested values) and copper fraction
 must produce `INPUT_INVALID`; in-memory NaN/±Inf mutations check this directly.
 `manifest_fvm_solid/prepublication.json` has empty steps, partitions and summary;
 it is accepted before output publication and rejected as completed output.
+
+I5 v0.3.3 shared-face contracts use a synthetic seven-cell mesh. P5 localization
+checks literal side sequences for np=1/2/4, either-side ownership, excluded sides,
+global GIDs, bitwise copies, and empty psf records. It requires MFEM; MPI builds
+register three rank counts, while non-MPI builds run the serial case. P6 always
+checks that HostSpace/DeviceSpace views omit psf and that changing only psf leaves
+all other cut data and statistics unchanged. With HDF5 it also compares grid and
+embedded-boundary exports bytewise; complete dataset comparison is permitted only
+after repeated identical-baseline writes demonstrate byte instability. Without
+HDF5 only export checks are omitted. Both executables report measured runtime.
+
+The partition test clears every `gp_*` array populated by mutable cut finalization
+to isolate psf localization without GP preparation or backfill. It also localizes
+the empty-psf variant, keeping that MFEM check outside the hostonly target.
+Host/device member checks use dependent concepts so absent members produce the
+eight intended negative compile-time assertions in both Kokkos and bare builds.
+
+To verify P5 discrimination, test each one-sided psf ownership predicate
+separately: the np=2 and np=4 cases must fail at R2(a) or R2(c). Restore the
+original predicate, rebuild, and rerun those cases after each experiment;
+temporary product mutations must never be committed.
+
+MPI builds also register `contract_i5_psf_partition` as the np=1 case, retaining
+`contract_i5_psf_partition_1` as an alias. The base name is available in both MPI
+and non-MPI MFEM builds.

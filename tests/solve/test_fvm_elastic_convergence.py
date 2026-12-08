@@ -24,15 +24,16 @@ def main():
         out, process = solve(root, case, 'elastic-failure', expected=None)
         text = output_text(out, process)
         print(f'elastic-failure actual output:\n{text}', flush=True)
-        # Only an explicit unavailable-stage diagnostic permits the soft-dependency skip.
+        # An unavailable elastic stage is a test failure.
         if 'not solved: fvm thermal-only stage' in text:
-            print('FVM elasticity is not wired: return 77', flush=True)
-            return 77
+            print('NOSKIP77 missing fvm.elastic: FVM elasticity is not wired',
+                  file=sys.stderr, flush=True)
+            return 1
         check(checks, 'elastic-failure nonzero exit', process.returncode != 0,
               process.returncode)
         no_success(out, checks, 'elastic-failure')
         check(checks, 'elastic-failure nonconvergence prefix',
-              any(line.startswith('chipcae-solve: fvm.elastic: FVM elastic nonconvergence: ')
+              any(line.startswith('chipcae-solve: fvm.elastic: Krylov residual=')
                   for line in process.stderr.splitlines()),
               process.stderr)
         check(checks, 'elastic-failure PETSc reason retained',

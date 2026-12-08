@@ -104,3 +104,26 @@ The sweep retains the default `coarse_eq_cap`. Building `k1_background` also
 builds `k1_synth_board_sweep`, so the explicit mesh CI target list supplies the
 executable before running mesh-labelled tests. The wall-clock requirement is
 at most 20 seconds; printed measurements include both builds and their checks.
+
+`k1_thickness_levels` validates analytic synthetic boards A/B for P/2, P, 2P:
+planning, the 0/2/1 visitor order, sorted reports, nested z nodes, fixed interfaces
+and in-plane axes, exact production compatibility, counts/cost, and total/per-layer
+volume conservation. It also checks automatic coarse-cap selection, both Polyset
+and plain overloads, error propagation, false visitors, grading flags, independent
+method/grid minima, checked count/budget arithmetic, and mutable visitor lifetime.
+All-void stacks exercise both overloads with automatic and explicit levels, checking
+zero retained cells, dense/void accounting, visitor order, and a finite zero cost ratio.
+`k1_thickness_levels_cut` (JSONCONS) loads the existing ring/lid fixture and checks
+analytic body volumes and exact cut-count ratios. Both use `mesh;tierA`, a
+120-second CTest timeout, and a 60-second performance target. Building
+`k1_background` builds the sequence executable as well. MPI sequence coverage,
+GCI formulas, and apps integration belong to downstream work.
+
+`k1_preview_thickness_levels` (HDF5 + JSONCONS) checks default event bytes and
+key order, three thickness outputs and counts, opening-key placement, CLI errors,
+invalid levels, and budget failure before production output.
+It also checks both argument orders of the `--kz-min` conflict, canonical output
+and event aliases, and event mirroring after a missing numeric argument. Its
+explicit-level budget case requires zero padding, retains lv0 and its EB, and
+expects the region-refined dense-grid guard's `HIERARCHY_INVALID` exit 4 before
+lv2 or production output, following the revised preview brief.

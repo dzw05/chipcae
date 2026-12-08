@@ -97,6 +97,9 @@ jobs:
       - name: Python unit tests
         run: python3 -m unittest discover -s tools -t . -p 'test_*.py' -v
 
+      - name: PR PETSc gate acceptance tests
+        run: python3 -m unittest discover -s .github/scripts/testdata/ci_skip_compare -p 'test_*.py' -v
+
       - name: Paths
         id: paths
         run: |
@@ -197,7 +200,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            g++ cmake ninja-build ccache ripgrep python3-yaml python3-numpy python3-scipy python3-h5py libhdf5-dev
+            g++ cmake ninja-build ccache ripgrep python3-yaml python3-numpy python3-scipy python3-h5py libhdf5-dev libprotobuf-dev protobuf-compiler
           ccache --version
           g++ --version
           cmake --version
@@ -323,6 +326,10 @@ jobs:
           set -euo pipefail
           ctest --test-dir build -LE '^(unit|module)$' --no-tests=ignore --output-on-failure --output-junit "$PWD/build/junit-rest.xml"
 
+      - name: Export default skips and Disabled tests
+        if: always()
+        run: python3 .github/scripts/ci_skip_compare.py extract --junit build --out build/skips-default.json
+
       - name: Perf microbenchmark (informational timing)
         id: perf
         env:
@@ -368,11 +375,250 @@ jobs:
           path: |
             build/junit.xml
             build/junit-rest.xml
+            build/skips-default.json
             build/perf-summary.json
             build/perf-compare.json
 
       - name: Install acceptance
         run: ctest --test-dir build -L '^install$' --output-on-failure
+
+  petsc-fvm-gate:
+    name: PETSc FVM gate
+    needs: lint
+    if: |
+      (github.event_name == 'push' || github.event.pull_request.draft == false) &&
+      needs.lint.result == 'success' &&
+      needs.lint.outputs.code == 'true' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      PETSC_DIR: ${{ github.workspace }}/build-pr-petsc/prefix
+      PETSC_ARCH: ''
+      CCACHE_DIR: ${{ github.workspace }}/.ccache-pr-petsc
+      CCACHE_MAXSIZE: 500M
+      OMP_NUM_THREADS: 2
+      OMP_PROC_BIND: 'false'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install CPU toolchain
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            g++ cmake ninja-build ccache curl ripgrep openmpi-bin libopenmpi-dev \
+            libopenblas-dev libhdf5-dev python3-numpy python3-scipy python3-h5py
+          g++ --version
+          python3 -c 'import numpy, scipy, h5py'
+
+      - name: Dependency cache identity
+        id: deps-key
+        run: |
+          set -euo pipefail
+          mkdir -p build-pr-petsc/logs
+          digest=$(sha256sum .github/scripts/build_pr_petsc_deps.sh \
+            tests/integration/mesh_p1/ci/build_deps_cpu.sh \
+            tests/integration/mesh_p1/ci/verify_prefix.sh \
+            tests/integration/mesh_p1/ci/write_manifest.sh \
+            tests/integration/mesh_p1/ci/smoke_link/* \
+            tests/integration/mesh_p1/ci/deps.lock | sha256sum | cut -d ' ' -f1)
+          echo "key=pr-petsc-v1-${RUNNER_OS}-${ImageOS:-unknown}-$(g++ -dumpmachine)-gcc$(g++ -dumpfullversion)-$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Cache PETSc-enabled CPU prefix
+        id: deps-cache
+        uses: actions/cache@v4
+        with:
+          path: build-pr-petsc/prefix
+          key: ${{ steps.deps-key.outputs.key }}
+
+      - name: Cache PETSc compiler outputs
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ steps.deps-key.outputs.key }}-ccache-${{ github.sha }}
+          restore-keys: |
+            ${{ steps.deps-key.outputs.key }}-ccache-
+
+      - name: Build or verify PETSc CPU dependencies
+        env:
+          CACHE_HIT: ${{ steps.deps-cache.outputs.cache-hit }}
+          # Locked METIS still declares a pre-3.5 CMake policy version.
+          CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+        run: |
+          set -euo pipefail
+          exec > >(tee build-pr-petsc/logs/dependencies.log) 2>&1
+          start=$(date +%s)
+          status=0
+          if [ "$CACHE_HIT" = true ]; then
+            bash .github/scripts/build_pr_petsc_deps.sh --verify-only "$PETSC_DIR" || status=$?
+          else
+            bash .github/scripts/build_pr_petsc_deps.sh "$PETSC_DIR" || status=$?
+          fi
+          echo "Dependencies: cache-hit=${CACHE_HIT:-false}, seconds=$(( $(date +%s) - start )), exit=$status" | tee -a build-pr-petsc/timings.txt
+          exit "$status"
+
+      - name: Select independent main comparison base
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          base=${PR_BASE_SHA:-$PUSH_BEFORE_SHA}
+          if [[ -z "$base" || "$base" == 0000000000000000000000000000000000000000 ]]; then
+            echo "An independent main comparison requires an existing base commit" >&2
+            exit 1
+          fi
+          printf 'COMPARISON_BASE=%s\n' "$base" >> "$GITHUB_ENV"
+
+      - name: Build independent main solver for PieceUnion comparisons
+        env:
+          # Locked yaml-cpp still declares a pre-3.5 CMake policy version.
+          CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+        run: |
+          set -euo pipefail
+          exec > >(tee build-pr-petsc/logs/reference-build.log) 2>&1
+          start=$(date +%s)
+          git fetch --no-tags --depth=1 origin "$COMPARISON_BASE"
+          mkdir -p build-pr-petsc/reference-source
+          git archive "$COMPARISON_BASE" | tar -x -C build-pr-petsc/reference-source
+          # Apply the same ruled, behavior-preserving warning fix as the PR.
+          # Keep the independent main implementation and all warning gates.
+          python3 - <<'PY'
+          from pathlib import Path
+          source = Path('build-pr-petsc/reference-source/solvers/fem/src/vem_prism_hybrid.cpp')
+          text = source.read_text()
+          old, new = '    return std::move(out);\n', '    return out;\n'
+          if text.count(old) == 1:
+              source.write_text(text.replace(old, new, 1))
+              print('Main reference: applied ruled redundant-move fix')
+          elif old not in text and text.count(new) == 1:
+              print('Main reference: redundant-move fix already present')
+          else:
+              raise SystemExit('Main reference: unexpected prepare return layout')
+          PY
+          # Declare the same ruled direct LAPACK dependency for older main bases.
+          python3 - <<'PY'
+          from pathlib import Path
+          source = Path('build-pr-petsc/reference-source/solvers/fem/CMakeLists.txt')
+          text = source.read_text()
+          old = '    target_sources(chipcae_fem PRIVATE src/colgmg_highar.cpp)\n'
+          new = (old + '    find_package(LAPACK REQUIRED)\n'
+                 '    target_link_libraries(chipcae_fem PRIVATE LAPACK::LAPACK)\n')
+          if text.count(old) == 1 and text.count(new) == 1:
+              print('Main reference: direct LAPACK dependency already present')
+          elif (text.count(old) == 1 and 'LAPACK::LAPACK' not in text
+                and 'find_package(LAPACK' not in text):
+              source.write_text(text.replace(old, new, 1))
+              print('Main reference: applied ruled direct LAPACK dependency')
+          else:
+              raise SystemExit('Main reference: unexpected LAPACK dependency layout')
+          policy = Path('build-pr-petsc/reference-source/cmake/dependencies.allowlist')
+          allowed = policy.read_text()
+          names = {line.split('#', 1)[0].strip().lower() for line in allowed.splitlines()}
+          if 'lapack' not in names:
+              policy.write_text(allowed.rstrip('\n') + '\nLAPACK\n')
+          PY
+          cmake -S build-pr-petsc/reference-source -B build-pr-petsc/reference-app -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCHIPCAE_BUILD_TESTS=OFF \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCHIPCAE_WARNINGS_AS_ERRORS=ON -DCHIPCAE_MATERIAL_ENABLE_PYTHON=OFF \
+            -DCHIPCAE_ENABLE_PETSC=ON -DCHIPCAE_ENABLE_MPI=ON -DCHIPCAE_ENABLE_MFEM=ON \
+            -DCHIPCAE_ENABLE_ECAD=ON -DCHIPCAE_ENABLE_HDF5=ON -DCHIPCAE_ENABLE_JSONCONS=ON \
+            -DCMAKE_PREFIX_PATH="$PETSC_DIR" \
+            -DCMAKE_MODULE_PATH="$PETSC_DIR/share/pr-petsc/cmake" \
+            -DPETSC_DIR="$PETSC_DIR" -DPETSC_ARCH:STRING=''
+          cmake --build build-pr-petsc/reference-app --target chipcae-solve --parallel 2
+          echo "Main reference: sha=$COMPARISON_BASE, seconds=$(( $(date +%s) - start ))" | tee -a build-pr-petsc/timings.txt
+
+      - name: Configure and build all default targets
+        env:
+          # Locked yaml-cpp still declares a pre-3.5 CMake policy version.
+          CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+        run: |
+          set -euo pipefail
+          exec > >(tee build-pr-petsc/logs/configure-build.log) 2>&1
+          start=$(date +%s)
+          status=0
+          {
+            cmake -S . -B build-pr-petsc/app -G Ninja -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+              -DCHIPCAE_WARNINGS_AS_ERRORS=ON -DCHIPCAE_MATERIAL_ENABLE_PYTHON=OFF \
+              -DCHIPCAE_ENABLE_PETSC=ON -DCHIPCAE_ENABLE_MPI=ON -DCHIPCAE_ENABLE_MFEM=ON \
+              -DCHIPCAE_ENABLE_ECAD=ON -DCHIPCAE_ENABLE_HDF5=ON -DCHIPCAE_ENABLE_JSONCONS=ON \
+              -DCHIPCAE_REGION_UNION_MAIN_EXECUTABLE="$PWD/build-pr-petsc/reference-app/apps/chipcae-solve/chipcae-solve" \
+              -DCHIPCAE_REGION_UNION_COMPARISON_BASE="$COMPARISON_BASE" \
+              -DCMAKE_PREFIX_PATH="$PETSC_DIR" \
+              -DCMAKE_MODULE_PATH="$PETSC_DIR/share/pr-petsc/cmake" \
+              -DPETSC_DIR="$PETSC_DIR" -DPETSC_ARCH:STRING='' &&
+            cmake --build build-pr-petsc/app --parallel 2
+          } || status=$?
+          echo "Configure/build: seconds=$(( $(date +%s) - start )), exit=$status" | tee -a build-pr-petsc/timings.txt
+          ccache --show-stats
+          exit "$status"
+
+      - name: Test FVM acceptance (mandatory)
+        run: |
+          set -euo pipefail
+          exec > >(tee build-pr-petsc/logs/ctest.log) 2>&1
+          start=$(date +%s)
+          status=0
+          ctest --test-dir build-pr-petsc/app -R '^(fvm_fvm_case_e2e|solve_fvm_thermal|solve_fvm_thermal_cut|solve_fvm_thermal_np2|solve_fvm_elastic|solve_fvm_bimetal|solve_fvm_elastic_np2)$' --no-tests=error -j 1 --output-on-failure --output-junit "$PWD/build-pr-petsc/app/junit-fvm-acceptance.xml" || status=$?
+          echo "FVM acceptance: seconds=$(( $(date +%s) - start )), exit=$status" | tee -a build-pr-petsc/timings.txt
+          exit "$status"
+
+      - name: Assert FVM acceptance JUnit and export coverage
+        if: always()
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          required = {
+              'fvm_fvm_case_e2e', 'solve_fvm_thermal', 'solve_fvm_thermal_cut',
+              'solve_fvm_thermal_np2', 'solve_fvm_elastic', 'solve_fvm_bimetal',
+              'solve_fvm_elastic_np2',
+          }
+          root = ET.parse('build-pr-petsc/app/junit-fvm-acceptance.xml').getroot()
+          cases = list(root.iter('testcase'))
+          names = {case.get('name') for case in cases}
+          for case in cases:
+              print(f"{case.get('name')}: {case.get('time', 'unknown')} seconds")
+          if names != required or len(cases) != 7:
+              raise SystemExit('FVM acceptance requires exactly seven unique required cases')
+          if any(list(root.iter(tag)) for tag in ('skipped', 'failure', 'error')):
+              raise SystemExit('FVM acceptance requires zero skipped/failure/error elements')
+          if any(case.get('status') == 'disabled' for case in cases):
+              raise SystemExit('FVM acceptance requires zero Disabled cases')
+          print('FVM acceptance: 7 passed, Skipped=0, Disabled=0')
+          PY
+          python3 .github/scripts/ci_skip_compare.py extract --set passed \
+            --junit build-pr-petsc/app --out build-pr-petsc/app/coverage-names.txt
+
+      - name: Publish timing summary
+        if: always()
+        run: |
+          if [ -f build-pr-petsc/timings.txt ]; then
+            cat build-pr-petsc/timings.txt >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload PETSc FVM results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: petsc-fvm-results-${{ github.run_id }}
+          retention-days: 7
+          if-no-files-found: warn
+          path: |
+            build-pr-petsc/app/junit*.xml
+            build-pr-petsc/app/coverage-names.txt
+            build-pr-petsc/app/CMakeCache.txt
+            build-pr-petsc/app/CMakeFiles/CMakeConfigureLog.yaml
+            build-pr-petsc/app/Testing/Temporary/
+            build-pr-petsc/logs/
+            build-pr-petsc/timings.txt
 
   build-clang-werror:
     name: Build clang -Werror
@@ -593,7 +839,7 @@ jobs:
 
   ci-ok:
     if: always()
-    needs: [lint, build-test, build-clang-werror, mesh, desktop]
+    needs: [lint, build-test, petsc-fvm-gate, build-clang-werror, mesh, desktop]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -602,7 +848,54 @@ jobs:
         env:
           LINT: ${{ needs.lint.result }}
           BUILD: ${{ needs.build-test.result }}
+          PETSC: ${{ needs.petsc-fvm-gate.result }}
           CLANG: ${{ needs.build-clang-werror.result }}
           MESH: ${{ needs.mesh.result }}
           DESKTOP: ${{ needs.desktop.result }}
-        run: test "$LINT" = success && { test "$BUILD" = success || test "$BUILD" = skipped; } && { test "$CLANG" = success || test "$CLANG" = skipped; } && { test "$MESH" = success || test "$MESH" = skipped; } && { test "$DESKTOP" = success || test "$DESKTOP" = skipped; }
+        run: |
+          set -euo pipefail
+          test "$LINT" = success
+          { test "$CLANG" = success || test "$CLANG" = skipped; }
+          { test "$MESH" = success || test "$MESH" = skipped; }
+          { test "$DESKTOP" = success || test "$DESKTOP" = skipped; }
+          case "$BUILD,$PETSC" in
+            success,success) echo 'Default and PETSc gate succeeded; comparing same-run artifacts.' ;;
+            skipped,skipped) echo 'Default and PETSc gate both intentionally skipped.' ;;
+            *) echo "Invalid default/PETSc result pair: $BUILD,$PETSC" >&2; exit 1 ;;
+          esac
+
+      - name: Checkout for JUnit comparison
+        if: needs.build-test.result == 'success' && needs.petsc-fvm-gate.result == 'success'
+        uses: actions/checkout@v4
+
+      - name: Download default results from this run
+        if: needs.build-test.result == 'success' && needs.petsc-fvm-gate.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: tier-a-results-${{ github.run_id }}
+          path: ci-compare/default
+
+      - name: Download PETSc results from this run
+        if: needs.build-test.result == 'success' && needs.petsc-fvm-gate.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: petsc-fvm-results-${{ github.run_id }}
+          path: ci-compare/gate
+
+      - name: Compare authoritative JUnit and copies
+        if: needs.build-test.result == 'success' && needs.petsc-fvm-gate.result == 'success'
+        run: |
+          set -euo pipefail
+          # Artifact paths retain their layout relative to the upload's common
+          # ancestor: build/ for default, build-pr-petsc/ for the gate.
+          status=0
+          python3 .github/scripts/ci_skip_compare.py compare \
+            --default-junit ci-compare/default --gate-junit ci-compare/gate \
+            --coverage-names ci-compare/gate/app/coverage-names.txt \
+            --skips-default ci-compare/default/skips-default.json \
+            --json-out ci-compare/compare-result.json \
+            --summary-out "$GITHUB_STEP_SUMMARY" || status=$?
+          if [ -f ci-compare/compare-result.json ]; then
+            cat ci-compare/compare-result.json
+          fi
+          exit "$status"

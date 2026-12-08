@@ -4,6 +4,11 @@ name: Mac highmem
 # Manual/scheduled execution in the public upstream repository only.
 on:
   workflow_dispatch:
+    inputs:
+      only_region_union:
+        description: 'Run only solve_region_piece_union (N14 FEM/FVM acceptance) in the highmem step'
+        type: boolean
+        default: false
   schedule:
     - cron: '0 18 * * *' # 02:00 Beijing the following day.
 
@@ -32,6 +37,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # The PieceUnion main reference below needs a historical commit.
+          fetch-depth: 0
 
       - name: Start load sampler
         run: |
@@ -82,6 +90,69 @@ jobs:
       - name: Check FVM Python prerequisites
         run: python3 -c "import numpy, h5py"
 
+      # PieceUnion bitwise gates (tests/solve/CMakeLists.txt) need an independently
+      # built main solver at the common comparison base: the first parent of the
+      # #357 merge (14c96dac), i.e. main before PieceUnion landed.
+      - name: Build PieceUnion main reference solver
+        run: |
+          set -euo pipefail
+          base=351f3b057f779e6061f71ca1ba62a5b28b664f54
+          ref="$RUNNER_TEMP/main-ref"
+          git cat-file -e "$base^{commit}"
+          git worktree prune
+          rm -rf "$ref"
+          git worktree add --detach "$ref" "$base"
+          start=$(date +%s)
+          cmake -S "$ref" -B "$ref/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCHIPCAE_ENABLE_MPI=ON -DCHIPCAE_ENABLE_HDF5=ON \
+            -DCHIPCAE_ENABLE_MFEM=ON -DCHIPCAE_ENABLE_JSONCONS=ON -DCHIPCAE_ENABLE_ECAD=ON \
+            -DCMAKE_PREFIX_PATH="$HOME/chipcae-env/env;$HOME/chipcae-mac/deps/mfem;$HOME/chipcae-mac/deps/jsoncons" \
+            -DHDF5_NO_FIND_PACKAGE_CONFIG_FILE=ON \
+            -DCMAKE_IGNORE_PREFIX_PATH="$HOME/chipcae-ci/env" \
+            -DCMAKE_EXE_LINKER_FLAGS="-L$HOME/chipcae-env/env/lib -llapack -lblas"
+          cmake --build "$ref/build" --parallel 6 --target chipcae-solve
+          exe="$ref/build/apps/chipcae-solve/chipcae-solve"
+          test -x "$exe"
+          echo "main reference build seconds: $(( $(date +%s) - start )); base=$base; exe=$exe"
+          {
+            echo "CHIPCAE_REGION_UNION_MAIN_EXECUTABLE=$exe"
+            echo "CHIPCAE_REGION_UNION_COMPARISON_BASE=$base"
+          } >> "$GITHUB_ENV"
+
+      - name: Capture VEM copper pre-change baseline
+        run: |
+          set -euo pipefail
+          base=24808586624b3a07f9cae931c2a9f7a1ad1d5c66
+          ref="$RUNNER_TEMP/vem-copper-ref"
+          bits="$RUNNER_TEMP/vem-copper-no-c.bits"
+          git fetch --no-tags origin "$base"
+          git cat-file -e "$base^{commit}"
+          git worktree remove --force "$ref" 2>/dev/null || true
+          rm -rf "$ref"
+          rm -f "$bits"
+          git worktree prune
+          git worktree add --detach "$ref" "$base"
+          start=$(date +%s)
+          cmake -S "$ref" -B "$ref/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCHIPCAE_ENABLE_MPI=ON -DCHIPCAE_ENABLE_HDF5=ON \
+            -DCHIPCAE_ENABLE_MFEM=ON -DCHIPCAE_ENABLE_JSONCONS=ON -DCHIPCAE_ENABLE_ECAD=ON \
+            -DCMAKE_PREFIX_PATH="$HOME/chipcae-env/env;$HOME/chipcae-mac/deps/mfem;$HOME/chipcae-mac/deps/jsoncons" \
+            -DHDF5_NO_FIND_PACKAGE_CONFIG_FILE=ON \
+            -DCMAKE_IGNORE_PREFIX_PATH="$HOME/chipcae-ci/env" \
+            -DCMAKE_EXE_LINKER_FLAGS="-L$HOME/chipcae-env/env/lib -llapack -lblas"
+          echo "VEM copper reference configure seconds: $(( $(date +%s) - start )); base=$base"
+          start=$(date +%s)
+          cmake --build "$ref/build" --target chipcae_test_product_vem_copper --parallel 2
+          echo "VEM copper reference build seconds: $(( $(date +%s) - start )); base=$base"
+          exe="$ref/build/solvers/fem/chipcae_test_product_vem_copper"
+          test -x "$exe"
+          test ! -e "$bits"
+          OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
+            CHIPCAE_VEM_COPPER_BASELINE="$bits" CHIPCAE_VEM_COPPER_BASELINE_MODE=write "$exe"
+          test -s "$bits"
+          shasum -a 256 "$bits"
+          echo "CHIPCAE_VEM_COPPER_PRECHANGE_BITS=$bits" >> "$GITHUB_ENV"
+
       - name: Configure
         run: |
           set -euo pipefail
@@ -110,6 +181,13 @@ jobs:
           cmake --build build --parallel 6 || status=$?
           echo "build seconds: $(( $(date +%s) - start )); exit status: $status"
           exit "$status"
+
+      - name: Test VEM copper same-machine baseline (mandatory)
+        if: ${{ inputs.only_region_union != true }}
+        run: |
+          set -euo pipefail
+          ctest --test-dir build -R '^solve_product_vem_copper$' \
+            --no-tests=error -j 1 -V
 
       # Audited at a56c5dc: expected b2 candidates on the full Mac configuration:
       # solve_pipeline, solve_preview_mesh_digest, solve_fem_thermal_bow,
@@ -186,6 +264,8 @@ jobs:
 
       - name: Test highmem (a, mandatory)
         id: highmem
+        env:
+          ONLY_REGION_UNION: ${{ inputs.only_region_union && 'true' || 'false' }}
         run: |
           set -euo pipefail
           start=$(date +%s)
@@ -195,8 +275,13 @@ jobs:
           }
           trap mark_end EXIT
           status=0
-          ctest --test-dir build -L highmem -j 1 --output-on-failure \
-            --output-junit junit-highmem.xml || status=$?
+          if [ "$ONLY_REGION_UNION" = "true" ]; then
+            ctest --test-dir build -R '^solve_region_piece_union$' --no-tests=error -j 1 \
+              --output-on-failure --output-junit junit-highmem.xml || status=$?
+          else
+            ctest --test-dir build -L highmem -j 1 --output-on-failure \
+              --output-junit junit-highmem.xml || status=$?
+          fi
           elapsed=$(( $(date +%s) - start ))
           echo "highmem seconds: $elapsed; exit status: $status"
           echo "exit_status=$status" >> "$GITHUB_OUTPUT"
@@ -204,7 +289,7 @@ jobs:
           exit "$status"
 
       - name: Assert highmem JUnit
-        if: always()
+        if: ${{ always() && inputs.only_region_union != true }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -224,7 +309,7 @@ jobs:
           PY
 
       - name: Test FVM acceptance (mandatory)
-        if: ${{ !cancelled() && steps.selection.outcome == 'success' }}
+        if: ${{ !cancelled() && inputs.only_region_union != true && steps.selection.outcome == 'success' }}
         run: |
           set -euo pipefail
           start=$(date +%s)
@@ -234,7 +319,7 @@ jobs:
           exit "$status"
 
       - name: Assert FVM acceptance JUnit
-        if: always()
+        if: ${{ always() && inputs.only_region_union != true }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -258,7 +343,7 @@ jobs:
 
       - name: Test labeled MPI (b1, informational)
         id: mpi
-        if: ${{ !cancelled() && steps.selection.outcome == 'success' }}
+        if: ${{ !cancelled() && inputs.only_region_union != true && steps.selection.outcome == 'success' }}
         continue-on-error: true
         run: |
           set -euo pipefail
@@ -274,7 +359,7 @@ jobs:
 
       - name: Test unlabeled MPI (b2, informational)
         id: mpi_unlabeled
-        if: ${{ !cancelled() && steps.selection.outcome == 'success' }}
+        if: ${{ !cancelled() && inputs.only_region_union != true && steps.selection.outcome == 'success' }}
         continue-on-error: true
         run: |
           set -euo pipefail
@@ -294,7 +379,7 @@ jobs:
 
       - name: Test rest (c, informational)
         id: rest
-        if: ${{ !cancelled() && steps.selection.outcome == 'success' }}
+        if: ${{ !cancelled() && inputs.only_region_union != true && steps.selection.outcome == 'success' }}
         continue-on-error: true
         run: |
           set -euo pipefail

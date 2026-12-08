@@ -13,16 +13,39 @@
 #include <set>
 #include <sstream>
 namespace chipcae::solvers::fvm {
-Expected<ThermalResult> solve_thermal(const FvGrid& g,
-                                      const mesh::HexMeshArrays& m,
-                                      const ThermalProblem& p,
-                                      const Communicator& world) {
+namespace {
+Expected<ThermalResult> solve_thermal_impl(const FvGrid&,
+                                           const mesh::HexMeshArrays&,
+                                           const ThermalProblem&,
+                                           MPI_Comm,
+                                           std::string* actual_pc);
+}
+namespace detail {
+// Internal diagnostic entry point; keep ThermalResult and the public API unchanged.
+Expected<ThermalResult> solve_thermal_with_pc(const FvGrid& g,
+                                              const mesh::HexMeshArrays& m,
+                                              const ThermalProblem& p,
+                                              const Communicator& world,
+                                              std::string* actual_pc) {
     int rank = 0, size = 0;
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
     MPI_Comm_size(MPI_COMM_WORLD, &size);
     if (world.rank() != rank || world.size() != size)
         return mesh::Error{"fvm/thermal", "INPUT_INVALID: stale world communicator snapshot"};
-    return detail::solve_thermal_on_comm(g, m, p, MPI_COMM_WORLD);
+    return solve_thermal_impl(g, m, p, MPI_COMM_WORLD, actual_pc);
+}
+} // namespace detail
+Expected<ThermalResult> solve_thermal(const FvGrid& g,
+                                      const mesh::HexMeshArrays& m,
+                                      const ThermalProblem& p,
+                                      const Communicator& world) {
+    return detail::solve_thermal_with_pc(g, m, p, world, nullptr);
+}
+Expected<ThermalResult> detail::solve_thermal_on_comm(const FvGrid& g,
+                                                      const mesh::HexMeshArrays& m,
+                                                      const ThermalProblem& p,
+                                                      MPI_Comm comm) {
+    return solve_thermal_impl(g, m, p, comm, nullptr);
 }
 namespace {
 using detail::Dense;
@@ -40,11 +63,13 @@ std::size_t root(std::vector<std::size_t>& parent, std::size_t a) {
     }
     return a;
 }
-} // namespace
-Expected<ThermalResult> detail::solve_thermal_on_comm(const FvGrid& g,
-                                                      const mesh::HexMeshArrays& m,
-                                                      const ThermalProblem& p,
-                                                      MPI_Comm comm) {
+Expected<ThermalResult> solve_thermal_impl(const FvGrid& g,
+                                           const mesh::HexMeshArrays& m,
+                                           const ThermalProblem& p,
+                                           MPI_Comm comm,
+                                           std::string* actual_pc) {
+    if (actual_pc)
+        *actual_pc = "none";
     const auto nc = g.cv_volume.size(), nf = g.faces.size();
     int rank = 0, ranks = 0;
     MPI_Comm_rank(comm, &rank);
@@ -64,7 +89,12 @@ Expected<ThermalResult> detail::solve_thermal_on_comm(const FvGrid& g,
             if (!std::isfinite(axis[i]) || (i && !(axis[i] > axis[i - 1])))
                 return invalid("invalid grid axes");
     }
-    if ((p.preconditioner != "jacobi" && p.preconditioner != "gamg") ||
+#if !defined(PETSC_HAVE_HYPRE) || defined(CHIPCAE_FVM_FORCE_NO_HYPRE)
+    if (p.preconditioner == "hypre")
+        return invalid("hypre unavailable");
+#endif
+    if ((p.preconditioner != "jacobi" && p.preconditioner != "gamg" &&
+         p.preconditioner != "hypre") ||
         (p.stabilization != "diag" && p.stabilization != "scalar") || !(p.rtol > 0 && p.rtol < 1) ||
         !std::isfinite(p.rtol) || p.max_iter <= 0 || (p.T_ref && !std::isfinite(*p.T_ref)))
         return invalid("invalid solver options");
@@ -327,7 +357,13 @@ Expected<ThermalResult> detail::solve_thermal_on_comm(const FvGrid& g,
             check(KSPSetType(solver.value, KSPCG), "KSPCG");
             PC pc = nullptr;
             check(KSPGetPC(solver.value, &pc), "KSPGetPC");
-            check(PCSetType(pc, p.preconditioner == "jacobi" ? PCJACOBI : PCGAMG), "PCSetType");
+#if defined(PETSC_HAVE_HYPRE) && !defined(CHIPCAE_FVM_FORCE_NO_HYPRE)
+            if (p.preconditioner == "hypre") {
+                check(PCSetType(pc, PCHYPRE), "PCSetType");
+                check(PCHYPRESetType(pc, "boomeramg"), "PCHYPRESetType");
+            } else
+#endif
+                check(PCSetType(pc, p.preconditioner == "jacobi" ? PCJACOBI : PCGAMG), "PCSetType");
             check(KSPSetTolerances(solver.value, p.rtol, 1e-50, PETSC_DEFAULT, p.max_iter),
                   "tolerances");
             check(KSPSetNormType(solver.value, KSP_NORM_UNPRECONDITIONED), "norm type");
@@ -413,6 +449,12 @@ Expected<ThermalResult> detail::solve_thermal_on_comm(const FvGrid& g,
                     }
                     first = false;
                     previous_rho = rho;
+                    check(PetscPrintf(comm,
+                                      "FVM_LINEAR_RESTART field=T k=%" PetscInt_FMT
+                                      " true_residual=%.17g\n",
+                                      restarts + 1,
+                                      static_cast<double>(rho_double)),
+                          "restart diagnostic");
                     check(KSPSetInitialGuessNonzero(solver.value, PETSC_TRUE), "restart guess");
                     // rho uses the true residual: its norm must also be PETSc's restart
                     // reference so solve_rtol*||r_initial|| = configured_rtol*||b||.
@@ -562,6 +604,22 @@ Expected<ThermalResult> detail::solve_thermal_on_comm(const FvGrid& g,
                       "zero RHS exit info");
             }
         }
+        if (actual_pc && solver.value) {
+            PC pc = nullptr;
+            check(KSPGetPC(solver.value, &pc), "diagnostic KSPGetPC");
+            // PCKSP wraps another solve; report its effective PC rather than "ksp".
+            for (;;) {
+                PCType pc_type = nullptr;
+                check(PCGetType(pc, &pc_type), "diagnostic PCGetType");
+                check(pc_type ? PETSC_SUCCESS : PETSC_ERR_PLIB, "diagnostic PC type");
+                *actual_pc = pc_type;
+                if (*actual_pc != PCKSP)
+                    break;
+                KSP inner = nullptr;
+                check(PCKSPGetKSP(pc, &inner), "diagnostic PCKSPGetKSP");
+                check(KSPGetPC(inner, &pc), "diagnostic inner KSPGetPC");
+            }
+        }
         Dense lambda(nf);
         for (std::size_t f = 0; f < nf; ++f)
             if (number[f] < 0)
@@ -645,6 +703,11 @@ Expected<ThermalResult> detail::solve_thermal_on_comm(const FvGrid& g,
         }
         for (std::size_t f = 0; f < nf; ++f) {
             result.face_flux[f] = static_cast<double>(flux[f][0]);
+            // The Robin formula equals the row flux at convergence and avoids amplification
+            // of face-temperature error by local conductance.
+            if (bc[f].kind == 1 && bc[f].h > 0 && g.faces[f].hi < 0)
+                result.face_flux[f] =
+                    static_cast<double>(bc[f].h * g.faces[f].area * (lambda[f] - bc[f].value));
             if (g.faces[f].hi < 0)
                 ledger(-flux[f][0]);
             else {
@@ -714,4 +777,5 @@ Expected<ThermalResult> detail::solve_thermal_on_comm(const FvGrid& g,
         return mesh::Error{"fvm/thermal", e.what()};
     }
 }
+} // namespace
 } // namespace chipcae::solvers::fvm

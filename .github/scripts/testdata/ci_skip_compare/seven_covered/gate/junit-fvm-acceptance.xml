@@ -1,0 +1,10 @@
+<?xml version='1.0' encoding='utf-8'?>
+<testsuite name="synthetic-gate" tests="7">
+  <testcase name="fvm_fvm_case_e2e" classname="fvm_fvm_case_e2e" time="0.01" status="run" />
+  <testcase name="solve_fvm_thermal" classname="solve_fvm_thermal" time="0.01" status="run" />
+  <testcase name="solve_fvm_thermal_cut" classname="solve_fvm_thermal_cut" time="0.01" status="run" />
+  <testcase name="solve_fvm_thermal_np2" classname="solve_fvm_thermal_np2" time="0.01" status="run" />
+  <testcase name="solve_fvm_elastic" classname="solve_fvm_elastic" time="0.01" status="run" />
+  <testcase name="solve_fvm_bimetal" classname="solve_fvm_bimetal" time="0.01" status="run" />
+  <testcase name="solve_fvm_elastic_np2" classname="solve_fvm_elastic_np2" time="0.01" status="run" />
+</testsuite>

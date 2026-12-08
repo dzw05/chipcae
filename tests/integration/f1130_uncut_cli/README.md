@@ -338,3 +338,41 @@ Missing-backend and missing-h5py skips do not establish acceptance. Dependency
 failure-injection scenarios from #200 were not repeated in this pass: 未执行.
 This gate checks implementation of the agreed trace-map model; explicit finely
 resolved copper validation remains outside this gate.
+
+## 验收口径勘误（v-int-f1130-trace-map-cifix-followup-1205）
+
+1. **便携内存启动守卫。** Linux 可读 `/proc/meminfo` 的 `MemAvailable`，
+   或使用 `free` 的 available；macOS 可用 `vm_stat` 的 free、inactive、purgeable
+   页数之和乘页大小，或 `sysctl` 能给出的等价可用内存。后备方式为设置
+   `CHIPCAE_MEM_AVAILABLE_MIB`，其值必须是以 MiB 为单位的正整数。
+   任一平台检查得出的可用内存低于 4096 MiB（4 GiB）时均须等待，达到后才启动
+   大测试。这是操作守卫，不是数值方法门槛；不得把 Linux 的 `/proc/meminfo`
+   当作唯一合法检查。
+
+2. **旧卡的文件范围。** 对旧卡，`git diff --name-only origin/main...HEAD`
+   必须是下列四个允许路径的非空子集：
+   `tests/integration/f1130_uncut_cli/README.md`、
+   `tests/integration/f1130_uncut_cli/test_uncut_cli_e2e.py`、
+   `tests/integration/f1130_uncut_cli/trace_map_ref.py`、
+   `tests/integration/import_solve_chain/test_ipc_uncut_chain.py`。
+   其中 1、2、3、4 个文件均合法，少于四个本身不是失败；空集表示合并出错，须停手
+   回报。包含范围外的任何路径（含 `.github/`）均失败。
+
+3. **本跟进卡的文件范围。** 本卡的 `git diff --name-only origin/main...HEAD`
+   必须恰好只有 `tests/integration/f1130_uncut_cli/README.md` 一个路径。
+   空集、多文件或任何其他路径均失败。本条只约束本跟进卡，与上一条的旧卡范围
+   分别适用，不能互相替代。
+
+4. **CI 状态与节点验收。** 托管 CI 未启用 ECAD/MFEM 等所需后端时，
+   `f1130_uncut_cli_e2e` 与 `chain_ipc_uncut_chain` 按既有
+   `SKIP_RETURN_CODE 77` 返回并记为 Skipped，属于预期，不使 `CI / Build and test`
+   因此失败，故 `CI / ci-ok` 可以为绿。本卡不改 CI、CMake 或既有判定规则，
+   不新增 skip/xfail 换绿。ci-ok 为绿不等于 F-1130 节点已通过；SKIP(77)、skip、
+   xfail、not_run 一律不计节点通过。节点验收只认所需后端与 h5py 齐备的本地实跑，
+   本跟进卡的验证不构成 F-1130 节点验收。
+
+5. **卡型与契约。** 本跟进为 test-only / docs 勘误，契约：不适用；不新增、
+   不修改任何公开模块接口。旧卡正文（包括其「契约:」行）保持原样，不重新归类
+   旧卡，也不通过本卡为旧卡补冻结契约引用。将来若有功能改动，须另开卡并引用
+   REGISTRY 中 frozen 的 `Ix@版本`。既有数值门槛、命令、实测表和历史 Verification
+   段均不改；本节不新增数值规则或测量结果。

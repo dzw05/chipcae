@@ -15,6 +15,7 @@ import sys
 import tempfile
 import threading
 import time
+import unittest
 import zlib
 
 THERMAL_ONLY = 'not solved: fvm thermal-only stage'
@@ -212,6 +213,8 @@ struct Fixture {
 
 int main(int argc, char** argv) {
     PetscSession session;
+    // Keep solver diagnostics separate from the JSON protocol on std::cout.
+    PETSC_STDOUT = PETSC_STDERR;
     try {
         const std::string mode = argv[1];
         Fixture f;
@@ -808,7 +811,61 @@ def normalize_paths(value, root):
         return {k: normalize_paths(v, root) for k, v in value.items()}
     if isinstance(value, list):
         return [normalize_paths(v, root) for v in value]
-    return value.replace(str(root.resolve()), '<fixture>') if isinstance(value, str) else value
+    if isinstance(value, str) and os.path.isabs(value):
+        path = os.path.realpath(value)
+        fixture = os.path.realpath(root)
+        if path == fixture:
+            return '<fixture>'
+        prefix = os.path.join(fixture, '')
+        if path.startswith(prefix):
+            return '<fixture>' + os.sep + path[len(prefix):]
+    return value
+
+
+class NormalizePathsAcceptance(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix='normalize-paths-')
+        self.addCleanup(temporary.cleanup)
+        self.parent = Path(temporary.name).resolve()
+        self.real = self.parent / 'private' / 'var' / 'fixture'
+        self.real.mkdir(parents=True)
+        self.alias = self.parent / 'var'
+        self.alias.symlink_to(self.real.parent, target_is_directory=True)
+        self.link = self.alias / 'fixture'
+
+    def test_real_and_symlink_paths_have_identical_placeholders(self):
+        for root in (self.real, self.link):
+            for path in (self.real, self.link):
+                with self.subTest(root=str(root), path=str(path)):
+                    self.assertEqual(normalize_paths(str(path / 'case.json'), root),
+                                     '<fixture>/case.json')
+                    self.assertEqual(normalize_paths(str(path), root), '<fixture>')
+
+    def test_nested_values_repeat_and_idempotence(self):
+        key = str(self.real / 'key.json')
+        value = {key: [str(self.link / 'case.json'),
+                       {'path': str(self.real / 'profile.json')}],
+                 'unchanged': ['direct', 'inf', 7, 1.5, True, False, None]}
+        expected = {key: ['<fixture>/case.json', {'path': '<fixture>/profile.json'}],
+                    'unchanged': ['direct', 'inf', 7, 1.5, True, False, None]}
+        first = normalize_paths(value, self.link)
+        second = normalize_paths(value, self.link)
+        self.assertEqual(first, expected)
+        self.assertEqual(second, expected)
+        self.assertEqual(normalize_paths(first, self.link), expected)
+        self.assertEqual(value[key][0], str(self.link / 'case.json'))
+
+    def test_sibling_prefix_and_embedded_text_stay_unchanged(self):
+        for value in (str(self.real) + '-sibling/case.json',
+                      'path=' + str(self.real / 'case.json'),
+                      'relative/' + str(self.real).lstrip('/') + '/case.json',
+                      str(self.parent / 'elsewhere' / 'case.json')):
+            with self.subTest(value=value):
+                self.assertEqual(normalize_paths(value, self.real), value)
+
+    def test_path_case_is_not_folded(self):
+        value = str(self.real / 'case.json').replace('/fixture/', '/Fixture/')
+        self.assertEqual(normalize_paths(value, self.real), value)
 
 
 def snapshot_fixture(root, name):
@@ -1343,16 +1400,26 @@ def check_replay_input(snapshot, inputs):
                                       if name == target[6:] or name.startswith(target[6:]+'#')]
 
 
+def json_output(result):
+    diagnostic = (f'{shlex.join(map(str, result.args))}\nexit={result.returncode}\n'
+                  f'stdout:\n{result.stdout}\nstderr:\n{result.stderr}')
+    assert result.returncode == 0 and result.stdout.strip(), diagnostic
+    try:
+        return json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        raise AssertionError(f'{diagnostic}\ninvalid JSON: {error}') from error
+
+
 def direct_elastic(root, case, name, adapter, replay, ranks=1):
     inputs, _ = probe(root, case, ranks=ranks)
     captured = command(mpi_command([adapter, 'snapshot', root / 'case.json',
                                     root / f'profile{ranks}.json'], ranks), root)
-    snapshot = json.loads(captured.stdout)
+    snapshot = json_output(captured)
     check_replay_input(snapshot, inputs)
     path = root / (name + '-elastic-input.json')
     write_json(path, snapshot)
     result = command(mpi_command([replay, path], ranks), root)
-    return json.loads(result.stdout)
+    return json_output(result)
 
 
 def compare_replay(manifest, direct):

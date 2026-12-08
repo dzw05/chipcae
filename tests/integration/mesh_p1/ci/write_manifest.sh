@@ -23,7 +23,7 @@ if command -v dpkg-query >/dev/null 2>&1; then
 fi
 
 # Discover installed artifacts before opening any output. Keep legacy checksums
-# (notably the actual static HYPRE build) compatible with verify_prefix.sh.
+# (including the shared HYPRE build) compatible with verify_prefix.sh.
 artifacts=$(python3 - "$prefix" <<'PY_ARTIFACTS'
 from pathlib import Path
 import sys
@@ -52,7 +52,7 @@ PY_ARTIFACTS
 mapfile -t installed_files <<< "$artifacts"
 files=(
   lib/libmetis.so
-  lib/libHYPRE.a
+  lib/libHYPRE.so
   lib/libhdf5.so.310.5.1
   lib/libmfem.a
   lib/cmake/HYPRE/HYPREConfig.cmake
