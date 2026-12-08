@@ -1697,6 +1697,25 @@ Expected<PreparedCut> prepare_finalize(const HexMeshArrays& mesh,
     PreparedCut prepared;
     prepared.cut = std::move(result.value());
     auto& c = prepared.cut;
+    // Emission is complete. Discard quadrature growth slack before allocating
+    // the face buckets. Copies still belong to the private transaction.
+    for (auto& xi : c.vq_xi)
+        xi.shrink_to_fit();
+    c.vq_w.shrink_to_fit();
+    for (auto& xi : c.bq_xi)
+        xi.shrink_to_fit();
+    for (auto& n : c.bq_n)
+        n.shrink_to_fit();
+    c.bq_w.shrink_to_fit();
+    c.bq_bdr_attr.shrink_to_fit();
+    for (auto& xi : c.sq_xi)
+        xi.shrink_to_fit();
+    c.sq_w.shrink_to_fit();
+    c.sq_side.shrink_to_fit();
+    c.eb_points.shrink_to_fit();
+    c.eb_xi.shrink_to_fit();
+    c.eb_normals.shrink_to_fit();
+    c.eb_parent_elem.shrink_to_fit();
     const bool pending_void = !c.void_elem.empty() && !c.vq_w.empty();
     auto& m = prepared.mesh;
     m.attr_table = mesh.attr_table;
