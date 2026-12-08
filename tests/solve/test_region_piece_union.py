@@ -218,6 +218,17 @@ def bits(value):
     return struct.pack('>d', float(value))
 
 
+def comparison_preconditioner(family):
+    """Linear option stored in bitwise comparison inputs.
+
+    Omitting the FVM preconditioner selects the product default (thermal
+    BoomerAMG, elastic GAMG). These gates stay on explicit Jacobi: that is
+    the option in saved main references and the solve whose summary bits are
+    compared. exact_convex requires both sides to record the same option.
+    """
+    return 'jacobi' if family == 'fvm' else None
+
+
 def exact_convex(actual, reference):
     assert actual['inputs'] == reference['inputs'], 'convex comparison inputs changed'
     assert actual['family'] == reference['family'], 'comparison physics changed'
@@ -491,7 +502,8 @@ def main():
         def baseline(name, ring, outline_only=False, family='fem'):
             key = name if family == 'fem' else 'fvm-' + name
             actual = t.run(name + '-baseline-' + family, ring,
-                           outline_only=outline_only, family=family, preconditioner='jacobi')
+                           outline_only=outline_only, family=family,
+                           preconditioner=comparison_preconditioner(family))
             baselines['cases'][key] = actual[3]
             if family == 'fvm':
                 check_exact_convex_rejects_changes(actual[3])
@@ -502,10 +514,12 @@ def main():
             if events.is_file():
                 args.baseline_output.with_name(key + '.events.bin').write_bytes(events.read_bytes())
             repeat = t.run(name + '-repeat-' + family, ring,
-                           outline_only=outline_only, family=family, preconditioner='jacobi')
+                           outline_only=outline_only, family=family,
+                           preconditioner=comparison_preconditioner(family))
             exact_convex(repeat[3], actual[3])
             third = t.run(name + '-third-' + family, ring,
-                          outline_only=outline_only, family=family, preconditioner='jacobi')
+                          outline_only=outline_only, family=family,
+                          preconditioner=comparison_preconditioner(family))
             exact_convex(third[3], actual[3])
             walls = sorted(run[3]['wall_seconds'] for run in (actual, repeat, third))
             baselines['cases'][key]['wall_seconds_median'] = walls[1]
@@ -516,7 +530,7 @@ def main():
                     main_t.evidence = t.evidence
                     main_run = main_t.run(name + '-main-' + family, ring,
                                           outline_only=outline_only, family=family,
-                                          preconditioner='jacobi')
+                                          preconditioner=comparison_preconditioner(family))
                     exact_convex(actual[3], main_run[3])
                 else:
                     assert reference is not None, (
@@ -678,12 +692,15 @@ class BaselinePolicyAcceptance(unittest.TestCase):
                         patch('sys.stdout', new_callable=io.StringIO)):
             context.start()
             self.addCleanup(context.stop)
-        # Generate a valid saved reference with the real synthetic input builder.
+        # Saved reference uses the same input builder as the bitwise gate,
+        # including its explicit Jacobi pin. Omitting the preconditioner is
+        # the AMG product default and a different comparison input.
         acceptance = Acceptance(self.root, str(self.current), 'unused-mpiexec')
         cases = {}
         for name in ('no-region', 'outline-only'):
             cases['fvm-' + name] = acceptance.run(
-                'saved-' + name, None, family='fvm', outline_only=name == 'outline-only')[3]
+                'saved-' + name, None, family='fvm', outline_only=name == 'outline-only',
+                preconditioner=comparison_preconditioner('fvm'))[3]
         self.saved.write_text(json.dumps(dict(base=self.base, cases=cases)))
         self.calls.clear()
 
