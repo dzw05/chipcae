@@ -20,6 +20,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
+PLAN_SCHEMA = "chipcae.stage_plan/0.1"
+REPORT_SCHEMA = "chipcae.stage_profile/0.1"
+
+
 class PlanError(ValueError):
     """A plan cannot be run; validation has no filesystem side effects."""
 
@@ -78,8 +82,8 @@ def load_plan(path: Path, variables: Mapping[str, str], work: Path, repo: Path) 
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
         raise PlanError(f"cannot load plan: {error}") from error
-    if not isinstance(payload, dict) or payload.get("schema") != "chipcae.stage_plan/0.1":
-        raise PlanError("schema must be chipcae.stage_plan/0.1")
+    if not isinstance(payload, dict) or payload.get("schema") != PLAN_SCHEMA:
+        raise PlanError(f"schema must be {PLAN_SCHEMA}")
     entries = payload.get("stages")
     if not isinstance(entries, list):
         raise PlanError("stages must be a list")
@@ -252,7 +256,7 @@ def run_plan(stages: Sequence[Stage], keep_going: bool) -> dict:
                       bytes_out=sum(after[name][0] for name in files), files_out=files)
         results.append(result)
         failed = failed or status != "ok"
-    return {"schema": "chipcae.stage_profile/0.1", "platform": sys.platform,
+    return {"schema": REPORT_SCHEMA, "platform": sys.platform,
             "python": sys.version.split()[0], "stages": results,
             "overall": "failed" if failed else "passed",
             "not_measured": ["bytes_read_actual", "gpu_memory", "page_cache_effects"]}

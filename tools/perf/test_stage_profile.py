@@ -18,11 +18,12 @@ from dataclasses import fields, is_dataclass
 from pathlib import Path
 from unittest import mock
 
-from tools.perf.stage_profile import PlanError, Stage, load_plan, main, normalize_maxrss, run_plan
+from tools.perf.stage_profile import (
+    PLAN_SCHEMA, REPORT_SCHEMA, PlanError, Stage, load_plan, main, normalize_maxrss, run_plan,
+)
 
 
 ROOT = Path(__file__).resolve().parents[2]
-PLAN_SCHEMA = "chipcae.stage_plan/0.1"
 
 
 def _command(source, *args):
@@ -257,7 +258,7 @@ class TestStageProfile(_PlanFixture, unittest.TestCase):
         self.assertEqual(set(report), {
             "schema", "platform", "python", "stages", "overall", "not_measured",
         })
-        self.assertEqual(report["schema"], "chipcae.stage_profile/0.1")
+        self.assertEqual(report["schema"], REPORT_SCHEMA)
         self.assertEqual(report["platform"], sys.platform)
         self.assertEqual(report["python"], sys.version.split()[0])
         self.assertEqual(report["overall"], "passed")
@@ -269,6 +270,21 @@ class TestStageProfile(_PlanFixture, unittest.TestCase):
             "id", "status", "exit_code", "wall_s", "peak_rss_bytes",
             "bytes_in_declared", "bytes_out", "files_out",
         })
+
+    def test_cli_uses_shared_schema_constants(self):
+        plan_schema = "test.stage_plan/next"
+        report_schema = "test.stage_profile/next"
+        stages = [{"id": "one", "argv": _command("pass")}]
+        self._write_plan(stages, schema=plan_schema)
+        with mock.patch.multiple("tools.perf.stage_profile",
+                                 PLAN_SCHEMA=plan_schema, REPORT_SCHEMA=report_schema):
+            with redirect_stderr(io.StringIO()) as stderr:
+                self.assertEqual(self._cli(), 0, stderr.getvalue())
+            self.assertEqual(self._read_report()["schema"], report_schema)
+            self._write_plan(stages)
+            with redirect_stderr(io.StringIO()) as stderr:
+                self.assertEqual(self._cli(), 2)
+            self.assertIn(f"schema must be {plan_schema}", stderr.getvalue())
 
     def test_deterministic_fields_repeat(self):
         self.watch.mkdir()
@@ -306,7 +322,7 @@ class TestStageProfile(_PlanFixture, unittest.TestCase):
         with mock.patch("os.replace", side_effect=check_replace) as replacement:
             self.assertEqual(self._cli(), 0)
         replacement.assert_called_once()
-        self.assertEqual(self._read_report()["schema"], "chipcae.stage_profile/0.1")
+        self.assertEqual(self._read_report()["schema"], REPORT_SCHEMA)
         self.assertEqual(list(self.out.parent.iterdir()), [self.out])
         self.assertEqual(list(self.out.parent.glob("*.tmp")), [])
 
@@ -561,7 +577,7 @@ class TestPlanValidation(_PlanFixture, unittest.TestCase):
                           fragments))
 
         add("duplicate", {"id": "first"}, ("duplicate stage id",))
-        cases.append(("schema", "wrong schema", {"schema": "chipcae.stage_plan/0.2",
+        cases.append(("schema", "wrong schema", {"schema": f"{PLAN_SCHEMA}.unsupported",
                       "stages": [first, later]}, ("schema",)))
         cases.append(("empty_stages", "empty stages",
                       {"schema": PLAN_SCHEMA, "stages": []}, ("empty",)))

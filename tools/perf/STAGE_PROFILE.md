@@ -2,6 +2,7 @@
 
 仅依赖 Python 标准库，支持 Linux 与 macOS 的 Python 3；其他平台校验失败返回 2。
 按计划顺序运行命令，每次运行产生一份 `chipcae.stage_profile/0.1` JSON 报告。
+Schema ID 统一定义于 `stage_profile.py` 的 `PLAN_SCHEMA` 与 `REPORT_SCHEMA`；升级时同步示例计划及本文。
 
 ```sh
 python3 tools/perf/stage_profile.py \
