@@ -61,6 +61,44 @@ if(CHIPCAE_ENABLE_OCCT)
             message(FATAL_ERROR "OCCT requires dynamic linking (LGPL, ADR-0007): TKernel is static")
         endif()
     endif()
+
+    # OCCT 7.8 merged/renamed the exchange libraries. Keep the legacy names
+    # used by our consumers when the package only exports their replacements.
+    set(_occt_aliases TKSTEP TKDESTEP TKSTL TKDESTL TKXDESTEP TKDESTEP)
+    while(_occt_aliases)
+        list(POP_FRONT _occt_aliases _occt_legacy _occt_current)
+        if(NOT TARGET ${_occt_legacy} AND TARGET ${_occt_current})
+            add_library(${_occt_legacy} ALIAS ${_occt_current})
+        endif()
+    endwhile()
+
+    # Some shared OCCT packages list bare third-party names even when only
+    # runtime libraries are installed. Drop unresolved bare names and let the
+    # shared libraries' recorded dependencies load them at runtime. Preserve
+    # paths, targets and names whose development libraries are available.
+    get_property(_occt_targets DIRECTORY PROPERTY IMPORTED_TARGETS)
+    foreach(_occt_target IN LISTS _occt_targets)
+        if(NOT _occt_target MATCHES "^TK")
+            continue()
+        endif()
+        get_target_property(_occt_links ${_occt_target} INTERFACE_LINK_LIBRARIES)
+        if(NOT _occt_links)
+            continue()
+        endif()
+        set(_occt_filtered_links "${_occt_links}")
+        foreach(_occt_dependency IN ITEMS tbb tbbmalloc fontconfig)
+            if(_occt_dependency IN_LIST _occt_links AND NOT TARGET ${_occt_dependency})
+                find_library(_occt_${_occt_dependency}_library NAMES ${_occt_dependency})
+                if(NOT _occt_${_occt_dependency}_library)
+                    list(REMOVE_ITEM _occt_filtered_links "${_occt_dependency}")
+                endif()
+            endif()
+        endforeach()
+        if(NOT _occt_filtered_links STREQUAL _occt_links)
+            set_property(TARGET ${_occt_target} PROPERTY
+                INTERFACE_LINK_LIBRARIES "${_occt_filtered_links}")
+        endif()
+    endforeach()
 endif()
 
 if(CHIPCAE_ENABLE_PYTHON)
