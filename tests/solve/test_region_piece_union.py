@@ -535,7 +535,7 @@ def main():
         def baseline(name, ring, outline_only=False, family='fem'):
             key = name if family == 'fem' else 'fvm-' + name
             mechanical = family == 'fvm' and name in ('no-region', 'outline-only')
-            aligned = family == 'fvm' and ring is not None
+            aligned = family == 'fvm' and name == 'convex'
             actual = t.run(name + '-baseline-' + family, ring,
                            outline_only=outline_only, family=family, mechanical=mechanical,
                            expect_uncut=aligned,
