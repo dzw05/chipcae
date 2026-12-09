@@ -118,7 +118,10 @@ jobs:
           rm -rf "$ref"
           git worktree add --detach "$ref" "$base"
           start=$(date +%s)
+          # Tests stay off. The PieceUnion gate needs this step's executable and
+          # SHA, so configuring tests on the reference tree fails before those exist.
           cmake -S "$ref" -B "$ref/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCHIPCAE_BUILD_TESTS=OFF \
             -DCHIPCAE_ENABLE_MPI=ON -DCHIPCAE_ENABLE_HDF5=ON \
             -DCHIPCAE_ENABLE_MFEM=ON -DCHIPCAE_ENABLE_JSONCONS=ON -DCHIPCAE_ENABLE_ECAD=ON \
             -DCMAKE_PREFIX_PATH="$HOME/chipcae-env/env;$HOME/chipcae-mac/deps/mfem;$HOME/chipcae-mac/deps/jsoncons" \
