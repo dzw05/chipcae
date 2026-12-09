@@ -8,6 +8,7 @@
 #include "chipcae/solvers/fvm/elastic.hpp"
 #include "chipcae/solvers/fvm/thermal.hpp"
 #include "copper_guard.hpp"
+#include "fvm_thermal_pc.hpp"
 #include "product_pipeline.hpp"
 #include "sha256.hpp"
 
@@ -30,11 +31,25 @@
 #include <utility>
 #include <yaml-cpp/yaml.h>
 
+namespace chipcae::solvers::fvm::detail {
+// Internal diagnostic entry point, intentionally outside the public solver headers.
+Expected<ThermalResult> solve_thermal_with_pc(const FvGrid&,
+                                              const mesh::HexMeshArrays&,
+                                              const ThermalProblem&,
+                                              const Communicator&,
+                                              std::string* actual_pc);
+} // namespace chipcae::solvers::fvm::detail
+
 namespace chipcae::solve {
 namespace {
 namespace fv = solvers::fvm;
 using Point = std::array<double, 3>;
 using CellKey = std::pair<Index, int>;
+#if defined(PETSC_HAVE_HYPRE) && !defined(CHIPCAE_FVM_FORCE_NO_HYPRE)
+constexpr bool kFvmHaveHypre = true;
+#else
+constexpr bool kFvmHaveHypre = false;
+#endif
 
 void check(PetscErrorCode code) {
     if (code)
@@ -102,7 +117,10 @@ fv::ThermalProblem thermal_problem(const RunInputs& inputs,
     fv::ThermalProblem problem;
     problem.rtol = inputs.linear.rtol;
     problem.max_iter = inputs.linear.max_iter;
-    problem.preconditioner = inputs.family == "fem_vem" ? "gamg" : inputs.linear.preconditioner;
+    problem.preconditioner =
+        inputs.family == "fem_vem"
+            ? "gamg"
+            : detail::fvm_thermal_pc_for(inputs.linear.preconditioner, kFvmHaveHypre).pc;
     problem.T_ref = inputs.T_ref;
     const auto nc = grid.cv_volume.size();
     problem.k.resize(nc);
@@ -741,10 +759,21 @@ std::map<PointKey, Point> vertex_U(const mesh::HexMeshArrays& arrays,
                     on_ring(ring.front(), ring, face, tolerance))
                     rings[f].push_back(ring);
         } else {
-            if (face.side < 0 || face.side >= 6)
+            auto side = face.side;
+            if (side == 6) {
+                int axis = -1, nonzero = 0;
+                for (int d = 0; d < 3; ++d)
+                    if (face.area_vector[d] != 0) {
+                        axis = d;
+                        ++nonzero;
+                    }
+                if (nonzero == 1)
+                    side = 2 * axis + (face.area_vector[axis] > 0 ? 1 : 0);
+            }
+            if (side < 0 || side >= 6)
                 throw InputError(ErrorCode::INTERNAL, "missing embedded boundary ring");
             Ring ring;
-            for (const auto corner : corners[face.side]) {
+            for (const auto corner : corners[side]) {
                 const auto v = arrays.hex.at(8 * e + corner);
                 ring.push_back({arrays.vertices[3 * v],
                                 arrays.vertices[3 * v + 1],
@@ -1082,7 +1111,9 @@ int run_fvm(const RunInputs& inputs, const std::filesystem::path& output) {
         state(io::State::Value::running);
         fv::ThermalResult thermal;
         if (inputs.thermal) {
-            auto solved = fv::solve_thermal(grid, arrays, problem, world);
+            std::string thermal_pc;
+            auto solved =
+                fv::detail::solve_thermal_with_pc(grid, arrays, problem, world, &thermal_pc);
             if (!solved)
                 fail(solved.error());
             thermal = std::move(solved.value());
@@ -1111,7 +1142,17 @@ int run_fvm(const RunInputs& inputs, const std::filesystem::path& output) {
                      << ",\"iterations\":" << thermal.iterations << '}';
                 emit(io::LogLine{1, 0, line.str(), "", 0});
                 line.str("");
-                line << "FVM_LINEAR {\"field\":\"thermal\",\"pc\":\"" << problem.preconditioner
+                if (inputs.family != "fem_vem" && thermal_pc == "gamg" &&
+                    detail::fvm_thermal_pc_for(inputs.linear.preconditioner, kFvmHaveHypre)
+                        .fallback)
+                    emit(io::LogLine{
+                        1,
+                        0,
+                        "FVM_LINEAR_FALLBACK {\"field\":\"thermal\",\"wanted\":\"hypre\","
+                        "\"used\":\"gamg\",\"reason\":\"PETSc built without hypre\"}",
+                        "",
+                        0});
+                line << "FVM_LINEAR {\"field\":\"thermal\",\"pc\":\"" << thermal_pc
                      << "\",\"its\":" << thermal.iterations << ",\"residual\":" << thermal.residual
                      << '}';
                 emit(io::LogLine{1, 0, line.str(), "", 0});
