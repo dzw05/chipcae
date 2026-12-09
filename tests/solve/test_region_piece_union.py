@@ -551,10 +551,12 @@ def main():
                 args.baseline_output.with_name(key + '.events.bin').write_bytes(events.read_bytes())
             repeat = t.run(name + '-repeat-' + family, ring,
                            outline_only=outline_only, family=family, mechanical=mechanical,
+                           expect_uncut=aligned,
                            preconditioner=comparison_preconditioner(family))
             exact_convex(repeat[3], actual[3])
             third = t.run(name + '-third-' + family, ring,
                           outline_only=outline_only, family=family, mechanical=mechanical,
+                          expect_uncut=aligned,
                           preconditioner=comparison_preconditioner(family))
             exact_convex(third[3], actual[3])
             walls = sorted(run[3]['wall_seconds'] for run in (actual, repeat, third))
