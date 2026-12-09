@@ -1,3 +1,5 @@
+#include "cached_hex_elasticity.hpp"
+#include "cached_hex_load.hpp"
 #include "chipcae/io/event_log.hpp"
 #include "chipcae/io/vtkhdf_results.hpp"
 #include "chipcae/material/copper_laminate.hpp"
@@ -10,6 +12,7 @@
 #include "cut_convection.hpp"
 #include "cut_output.hpp"
 #include "direct_refine.hpp"
+#include "direct_route.hpp"
 #include "fvm_pipeline.hpp"
 #include "k1_stop.hpp"
 #include "outline_contains.hpp"
@@ -33,6 +36,8 @@
 #include <set>
 #include <sstream>
 #include <tuple>
+#include <unordered_map>
+#include <utility>
 #include <yaml-cpp/yaml.h>
 
 namespace chipcae::solve {
@@ -43,14 +48,134 @@ void check(PetscErrorCode code) {
     if (code)
         throw std::runtime_error("PETSc error " + std::to_string(code));
 }
+// Element (and ghost-face) coupling of a vector H1 space, expanded from the
+// scalar node graph so each row's columns are sorted. The arrays must outlive
+// the BilinearForm that wraps them.
+void vector_element_pattern(const FiniteElementSpace& space,
+                            const std::set<std::pair<int, int>>* ghost_faces,
+                            std::vector<int>& rows,
+                            std::vector<int>& columns) {
+    const int nodes = space.GetNDofs();
+    const int components = space.GetVDim();
+    std::vector<int> count(static_cast<std::size_t>(nodes), 0);
+    Array<int> dofs, neighbor;
+    DofTransformation transform;
+    auto normalize = [](Array<int>& values) {
+        for (int i = 0; i < values.Size(); ++i)
+            if (values[i] < 0)
+                values[i] = -1 - values[i];
+    };
+    auto accumulate = [&](const int* local, int size) {
+        for (int i = 0; i < size; ++i)
+            count[static_cast<std::size_t>(local[i])] += size;
+    };
+    for (int element = 0; element < space.GetNE(); ++element) {
+        space.GetElementDofs(element, dofs, transform);
+        normalize(dofs);
+        accumulate(dofs.GetData(), dofs.Size());
+    }
+    std::vector<int> combined;
+    if (ghost_faces)
+        for (const auto& face : *ghost_faces) {
+            space.GetElementDofs(face.first, dofs, transform);
+            space.GetElementDofs(face.second, neighbor, transform);
+            normalize(dofs);
+            normalize(neighbor);
+            combined.clear();
+            combined.insert(combined.end(), dofs.begin(), dofs.end());
+            combined.insert(combined.end(), neighbor.begin(), neighbor.end());
+            accumulate(combined.data(), static_cast<int>(combined.size()));
+        }
+    std::vector<int> start(static_cast<std::size_t>(nodes) + 1, 0);
+    for (int node = 0; node < nodes; ++node)
+        start[static_cast<std::size_t>(node) + 1] =
+            start[static_cast<std::size_t>(node)] + count[static_cast<std::size_t>(node)];
+    std::vector<int> cursor = start;
+    std::vector<int> unsorted(static_cast<std::size_t>(start.back()));
+    auto scatter = [&](const int* local, int size) {
+        for (int i = 0; i < size; ++i)
+            for (int j = 0; j < size; ++j)
+                unsorted[static_cast<std::size_t>(cursor[static_cast<std::size_t>(local[i])]++)] =
+                    local[j];
+    };
+    for (int element = 0; element < space.GetNE(); ++element) {
+        space.GetElementDofs(element, dofs, transform);
+        normalize(dofs);
+        scatter(dofs.GetData(), dofs.Size());
+    }
+    if (ghost_faces)
+        for (const auto& face : *ghost_faces) {
+            space.GetElementDofs(face.first, dofs, transform);
+            space.GetElementDofs(face.second, neighbor, transform);
+            normalize(dofs);
+            normalize(neighbor);
+            combined.clear();
+            combined.insert(combined.end(), dofs.begin(), dofs.end());
+            combined.insert(combined.end(), neighbor.begin(), neighbor.end());
+            scatter(combined.data(), static_cast<int>(combined.size()));
+        }
+    std::vector<int> scalar_columns;
+    scalar_columns.reserve(unsorted.size() / 2);
+    std::vector<int> scalar_rows(static_cast<std::size_t>(nodes) + 1, 0);
+    for (int node = 0; node < nodes; ++node) {
+        auto begin = unsorted.begin() + start[static_cast<std::size_t>(node)];
+        auto end = unsorted.begin() + cursor[static_cast<std::size_t>(node)];
+        std::sort(begin, end);
+        end = std::unique(begin, end);
+        scalar_rows[static_cast<std::size_t>(node)] = static_cast<int>(scalar_columns.size());
+        scalar_columns.insert(scalar_columns.end(), begin, end);
+    }
+    scalar_rows[static_cast<std::size_t>(nodes)] = static_cast<int>(scalar_columns.size());
+    const int size = nodes * components;
+    rows.assign(static_cast<std::size_t>(size) + 1, 0);
+    for (int node = 0; node < nodes; ++node) {
+        const int width = (scalar_rows[static_cast<std::size_t>(node) + 1] -
+                           scalar_rows[static_cast<std::size_t>(node)]) *
+                          components;
+        for (int component = 0; component < components; ++component)
+            rows[static_cast<std::size_t>(space.DofToVDof(node, component)) + 1] = width;
+    }
+    for (int row = 0; row < size; ++row)
+        rows[static_cast<std::size_t>(row) + 1] += rows[static_cast<std::size_t>(row)];
+    columns.resize(static_cast<std::size_t>(rows.back()));
+    for (int node = 0; node < nodes; ++node) {
+        for (int component = 0; component < components; ++component) {
+            const int row = space.DofToVDof(node, component);
+            int dest = rows[static_cast<std::size_t>(row)];
+            for (int index = scalar_rows[static_cast<std::size_t>(node)];
+                 index < scalar_rows[static_cast<std::size_t>(node) + 1];
+                 ++index)
+                for (int other = 0; other < components; ++other)
+                    columns[static_cast<std::size_t>(dest++)] =
+                        space.DofToVDof(scalar_columns[static_cast<std::size_t>(index)], other);
+            std::sort(columns.begin() + rows[static_cast<std::size_t>(row)],
+                      columns.begin() + rows[static_cast<std::size_t>(row) + 1]);
+        }
+    }
+}
+// Systems at or below 8000 DOFs stay on MFEM's interior-face walk, so summation
+// order and the rounded scalar-LU solution do not move. Larger systems assemble
+// only the marked ghost faces; visiting every interior face dominated Q2 builds.
+struct GhostAssembly {
+    std::unique_ptr<fem::GhostPenalty> owned;
+    fem::GhostPenalty* fast = nullptr;
+};
+template <class... Args>
+GhostAssembly attach_ghost(BilinearForm& form, int dofs, Args&&... args) {
+    GhostAssembly result;
+    if (dofs > 8000) {
+        result.owned = std::make_unique<fem::GhostPenalty>(std::forward<Args>(args)...);
+        result.fast = result.owned.get();
+    } else
+        form.AddInteriorFaceIntegrator(new fem::GhostPenalty(std::forward<Args>(args)...));
+    return result;
+}
 struct PetscSession {
     PetscSession() { check(PetscInitializeNoArguments()); }
     ~PetscSession() { PetscFinalize(); }
 };
 struct Direct {
-    Mat mat = nullptr;
-    Vec rhs = nullptr, solution = nullptr;
-    KSP ksp = nullptr;
+    DirectRoute route;
     std::uint32_t iterations = 0;
     double assembly_seconds = 0, factor_seconds = 0, refine_seconds = 0;
     RefineResult refinement;
@@ -83,12 +208,7 @@ struct Direct {
         return buffer;
     }
     Vector scaled_rhs, scaled_solution;
-    ~Direct() {
-        KSPDestroy(&ksp);
-        VecDestroy(&rhs);
-        VecDestroy(&solution);
-        MatDestroy(&mat);
-    }
+    std::string backend_event;
     double solve(const SparseMatrix& a,
                  const Vector& b,
                  Vector& x,
@@ -112,13 +232,15 @@ struct Direct {
                 throw std::runtime_error("nonpositive system diagonal");
             diagonal[i] = std::sqrt(value);
         }
-        // Symmetric basis normalization: solve D^-1 A D^-1 y = D^-1 b,
-        // recover x = D^-1 y. Residual acceptance remains in physical units.
+        // Symmetric basis normalization: solve D^{-1/2} A D^{-1/2} y = D^{-1/2} b,
+        // recover x = D^{-1/2} y. PETSc's scalar numeric LU dominates once a Q2
+        // system leaves the small-demo range (cylinder nx=8: 46131 DOFs, about
+        // 10s numeric, fill only 5.6). Those systems use a supernodal Cholesky
+        // in METIS nested-dissection order. Smaller systems and K1 iterative
+        // refinement stay on PETSc LU, so their rounded values do not move.
         for (int i = 0; i < n; ++i)
             for (int j = a.GetI()[i]; j < a.GetI()[i + 1]; ++j)
                 values[j] /= diagonal[i] * diagonal[a.GetJ()[j]];
-        check(MatCreateSeqAIJ(PETSC_COMM_SELF, n, n, 0, nullptr, &mat));
-        check(MatSeqAIJSetPreallocationCSR(mat, rows.data(), columns.data(), values.data()));
         assembly_seconds =
             std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
         scaled_rhs = b;
@@ -126,26 +248,19 @@ struct Direct {
         scaled_solution = 0.;
         for (int i = 0; i < n; ++i)
             scaled_rhs[i] /= diagonal[i];
-        check(VecCreateSeqWithArray(PETSC_COMM_SELF, 1, n, scaled_rhs.GetData(), &rhs));
         x.SetSize(n);
         x = 0.0;
-        check(VecCreateSeqWithArray(PETSC_COMM_SELF, 1, n, scaled_solution.GetData(), &solution));
-        check(KSPCreate(PETSC_COMM_SELF, &ksp));
-        check(KSPSetOperators(ksp, mat, mat));
-        check(KSPSetType(ksp, KSPPREONLY));
-        PC pc;
-        check(KSPGetPC(ksp, &pc));
-        check(PCSetType(pc, PCLU));
-        check(PCFactorSetMatSolverType(pc, MATSOLVERPETSC));
-        const auto factor_begin = std::chrono::steady_clock::now();
-        check(KSPSetUp(ksp));
-        factor_seconds =
-            std::chrono::duration<double>(std::chrono::steady_clock::now() - factor_begin).count();
-        check(KSPSolve(ksp, rhs, solution));
-        KSPConvergedReason reason;
-        check(KSPGetConvergedReason(ksp, &reason));
-        if (reason < 0)
-            throw std::runtime_error("PETSc LU failed");
+        route.run(n,
+                  rows.data(),
+                  columns.data(),
+                  values.data(),
+                  scaled_rhs.GetData(),
+                  scaled_solution.GetData(),
+                  name,
+                  k1_ir);
+        factor_seconds = route.factor_seconds;
+        backend_event = route.event;
+        KSPConvergedReason reason = KSP_CONVERGED_RTOL;
         for (int i = 0; i < n; ++i)
             x[i] = scaled_solution[i] / diagonal[i];
         const auto refine_begin = std::chrono::steady_clock::now();
@@ -155,12 +270,12 @@ struct Direct {
                                         x.GetData(),
                                         [&](const double* residual, double* correction) {
                                             PetscScalar* rhs_data = nullptr;
-                                            check(VecGetArray(rhs, &rhs_data));
+                                            check(VecGetArray(route.rhs, &rhs_data));
                                             for (int j = 0; j < n; ++j)
                                                 rhs_data[j] = residual[j] / diagonal[j];
-                                            check(VecRestoreArray(rhs, &rhs_data));
-                                            check(KSPSolve(ksp, rhs, solution));
-                                            check(KSPGetConvergedReason(ksp, &reason));
+                                            check(VecRestoreArray(route.rhs, &rhs_data));
+                                            check(KSPSolve(route.ksp, route.rhs, route.solution));
+                                            check(KSPGetConvergedReason(route.ksp, &reason));
                                             if (reason < 0)
                                                 throw std::runtime_error("PETSc LU failed");
                                             for (int j = 0; j < n; ++j)
@@ -179,10 +294,14 @@ struct Direct {
                 [&](const Vector& residual, Vector& correction) {
                     for (int j = 0; j < n; ++j)
                         scaled_rhs[j] = residual[j] / diagonal[j];
-                    check(KSPSolve(ksp, rhs, solution));
-                    check(KSPGetConvergedReason(ksp, &reason));
-                    if (reason < 0)
-                        throw std::runtime_error("PETSc LU failed");
+                    if (route.used_super)
+                        route.supernodal.solve(scaled_rhs.GetData(), scaled_solution.GetData());
+                    else {
+                        check(KSPSolve(route.ksp, route.rhs, route.solution));
+                        check(KSPGetConvergedReason(route.ksp, &reason));
+                        if (reason < 0)
+                            throw std::runtime_error("PETSc LU failed");
+                    }
                     for (int j = 0; j < n; ++j)
                         correction[j] = scaled_solution[j] / diagonal[j];
                 },
@@ -213,31 +332,6 @@ struct Direct {
             " (rtol=" + scientific(options.rtol) + ", eta=" + scientific(refinement.eta) +
             ", rel=" + scientific(refinement.rel) + ", iterations=" + std::to_string(iterations) +
             ", refine_seconds=" + scientific(refine_seconds) + ", field=" + name + ")");
-    }
-};
-class ThermalForce : public LinearFormIntegrator {
-    Coefficient& stress;
-
-public:
-    explicit ThermalForce(Coefficient& s) : stress(s) {}
-    using LinearFormIntegrator::AssembleRHSElementVect;
-    void
-    AssembleRHSElementVect(const FiniteElement& el, ElementTransformation& t, Vector& v) override {
-        int nd = el.GetDof();
-        DenseMatrix gradient(nd, 3);
-        v.SetSize(nd * 3);
-        v = 0.0;
-        const auto& rule =
-            IntRule ? *IntRule : IntRules.Get(el.GetGeomType(), 2 * el.GetOrder() + 1);
-        for (int q = 0; q < rule.GetNPoints(); ++q) {
-            const auto& ip = rule.IntPoint(q);
-            t.SetIntPoint(&ip);
-            el.CalcPhysDShape(t, gradient);
-            double w = ip.weight * t.Weight() * stress.Eval(t, ip);
-            for (int c = 0; c < 3; ++c)
-                for (int i = 0; i < nd; ++i)
-                    v(i + c * nd) += w * gradient(i, c);
-        }
     }
 };
 class MixtureElasticity : public BilinearFormIntegrator {
@@ -611,6 +705,10 @@ int run(const RunInputs& inputs, const std::filesystem::path& output) {
         H1_FECollection collection(2, 3);
         FiniteElementSpace scalar(&mesh, &collection),
             vector(&mesh, &collection, 3, Ordering::byVDIM);
+        // Block METIS groups three consecutive unknowns. That is byVDIM and is
+        // not valid for byNODES.
+        if (vector.GetOrdering() != Ordering::byVDIM)
+            throw std::runtime_error("mechanical space must be Ordering::byVDIM");
         GridFunction temperature(&scalar), displacement(&vector);
         temperature = inputs.T_ref;
         displacement = 0.0;
@@ -849,7 +947,8 @@ int run(const RunInputs& inputs, const std::filesystem::path& output) {
                          LinearForm& rhs,
                          GridFunction& field,
                          Array<int>& essential,
-                         const std::string& name) {
+                         const std::string& name,
+                         fem::GhostPenalty* ghost) {
             auto assembly_start = std::chrono::steady_clock::now();
             bool use_gmg = inputs.linear.preconditioner == "column_gmg";
             int np = 1;
@@ -869,6 +968,8 @@ int run(const RunInputs& inputs, const std::filesystem::path& output) {
                 }
             }
             form.Assemble();
+            if (ghost)
+                ghost->AssembleMarkedFaces(form);
             rhs.Assemble();
             form.Finalize(0);
             OperatorPtr op;
@@ -909,11 +1010,14 @@ int run(const RunInputs& inputs, const std::filesystem::path& output) {
             if (!solved) {
                 Direct direct;
                 direct.k1_eligible = !clipped.has_value();
-                std::string timing, failure;
+                std::string timing, failure, backend_event;
                 try {
                     residual = direct.solve(*matrix, b, x, inputs.linear, name);
                     iterations = direct.iterations;
                     auto solve_end = std::chrono::steady_clock::now();
+                    // The field name stays the first token. Parsers of this line
+                    // take that token as T or U. The backend record is its own line.
+                    backend_event = direct.backend_event;
                     timing =
                         name + " assembly_seconds=" +
                         std::to_string(
@@ -950,11 +1054,17 @@ int run(const RunInputs& inputs, const std::filesystem::path& output) {
                     throw std::runtime_error(relay(failure, failed_rank));
                 // Only rank zero owns the writer. Finish all collectives before emitting so
                 // a writer failure cannot leave another rank waiting for the next broadcast.
-                std::vector<std::string> timings;
+                std::vector<std::string> backend_events, timings;
+                for (int source = 0; source < log_ranks; ++source)
+                    backend_events.push_back(relay(backend_event, source));
                 for (int source = 0; source < log_ranks; ++source)
                     timings.push_back(relay(timing, source));
-                for (int source = 0; source < log_ranks; ++source)
+                for (int source = 0; source < log_ranks; ++source) {
+                    const auto& event = backend_events[static_cast<std::size_t>(source)];
+                    if (!event.empty())
+                        emit(io::LogLine{1, source, event, "", 0});
                     emit(io::LogLine{1, source, timings[static_cast<std::size_t>(source)], "", 0});
+                }
             }
             form.RecoverFEMSolution(x, rhs, field);
             ++window;
@@ -968,13 +1078,16 @@ int run(const RunInputs& inputs, const std::filesystem::path& output) {
             ConductivityCoefficient k(conductivities);
             BilinearForm form(&scalar);
             form.AddDomainIntegrator(bilinear(new DiffusionIntegrator(k)));
+            GhostAssembly ghost;
             if (clipped)
-                form.AddInteriorFaceIntegrator(new fem::GhostPenalty(arrays,
-                                                                     *clipped,
-                                                                     conductivities,
-                                                                     inputs.ghost_penalty,
-                                                                     1,
-                                                                     fem::ScaleLayout::Element));
+                ghost = attach_ghost(form,
+                                     scalar.GetVSize(),
+                                     arrays,
+                                     *clipped,
+                                     conductivities,
+                                     inputs.ghost_penalty,
+                                     1,
+                                     fem::ScaleLayout::Element);
             LinearForm rhs(&scalar);
             Array<int> essential, all(mesh.bdr_attributes.Max());
             all = 0;
@@ -1056,7 +1169,7 @@ int run(const RunInputs& inputs, const std::filesystem::path& output) {
             essential.Append(boundary_dofs);
             essential.Sort();
             essential.Unique();
-            solve(form, rhs, temperature, essential, "T");
+            solve(form, rhs, temperature, essential, "T", ghost.fast);
             temperature += inputs.T_ref;
             if (stop())
                 return 0;
@@ -1066,29 +1179,45 @@ int run(const RunInputs& inputs, const std::filesystem::path& output) {
                     temperature = load.T;
         if (mechanical) {
             AttributeCoefficient l(lambda), m(mu), s(stress, &temperature, inputs.T_ref);
+            std::vector<int> pattern_rows, pattern_columns;
             BilinearForm form(&vector);
+            // Repeated hex matrices are reused only past the scalar-LU threshold.
+            // Smaller solves keep the original quadrature so their rounded values stay put.
+            const bool reuse_hex = !has_copper && vector.GetVSize() > 8000;
             if (has_copper)
                 form.AddDomainIntegrator(bilinear(new MixtureElasticity(mixtures)));
+            else if (reuse_hex)
+                form.AddDomainIntegrator(bilinear(new CachedHexElasticity(l, m)));
             else
                 form.AddDomainIntegrator(bilinear(new ElasticityIntegrator(l, m)));
             LinearForm rhs(&vector);
             if (has_copper)
                 rhs.AddDomainIntegrator(
                     linear(new MixtureForce(mixtures, temperature, inputs.T_ref)));
+            else if (reuse_hex)
+                rhs.AddDomainIntegrator(linear(new CachedHexLoad(s)));
             else
                 rhs.AddDomainIntegrator(linear(new ThermalForce(s)));
             std::vector<std::array<double, 3>> mechanical_scale(ne);
             for (std::size_t e = 0; e < ne; ++e)
                 mechanical_scale[e] = {
                     mixtures[e].C(0, 0), mixtures[e].C(1, 1), mixtures[e].C(2, 2)};
+            GhostAssembly ghost;
             if (clipped)
-                form.AddInteriorFaceIntegrator(new fem::GhostPenalty(arrays,
-                                                                     *clipped,
-                                                                     mechanical_scale,
-                                                                     inputs.ghost_penalty,
-                                                                     3,
-                                                                     fem::ScaleLayout::Element));
-            solve(form, rhs, displacement, mechanical_essential, "U");
+                ghost = attach_ghost(form,
+                                     vector.GetVSize(),
+                                     arrays,
+                                     *clipped,
+                                     mechanical_scale,
+                                     inputs.ghost_penalty,
+                                     3,
+                                     fem::ScaleLayout::Element);
+            if (ghost.fast) {
+                vector_element_pattern(
+                    vector, &ghost.fast->marked_faces(), pattern_rows, pattern_columns);
+                form.UseSparsity(pattern_rows.data(), pattern_columns.data(), true);
+            }
+            solve(form, rhs, displacement, mechanical_essential, "U", ghost.fast);
             if (stop())
                 return 0;
         }
