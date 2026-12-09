@@ -19,7 +19,6 @@ struct DoubleDouble {
 
     DoubleDouble() = default;
     DoubleDouble(double value) { hi = std::isfinite(value) ? std::frexp(value, &exponent) : value; }
-    DoubleDouble(double high, double low) { *this = DoubleDouble(high) + DoubleDouble(low); }
 
     struct Words {
         double hi;
