@@ -13,6 +13,7 @@
 #include <fstream>
 #include <optional>
 #include <sys/resource.h>
+#include <unistd.h>
 
 using namespace fvm_test;
 namespace pf = chipcae::solvers::fem::product;
