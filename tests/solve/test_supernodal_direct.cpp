@@ -8,6 +8,7 @@
 #include "supernodal_spd.hpp"
 
 #include <cmath>
+#include <iostream>
 #include <petscksp.h>
 #include <stdexcept>
 #include <string>
@@ -242,6 +243,8 @@ void compare_vector_q2_metis() {
     supernodal.solve(rhs.GetData(), direct.GetData());
     petsc_lu(*matrix, rhs, lu);
     const double gap = relative_max(direct, lu);
+    std::cout << "vector Q2 METIS vs PETSc LU relative " << gap
+              << " threshold 1e-8 N=" << matrix->Height() << '\n';
     require(gap <= 1e-8, "METIS vector Q2 relative difference " + std::to_string(gap));
 #endif
 }
@@ -279,6 +282,7 @@ void product_fallback_not_spd() {
     for (int i = 0; i < n; ++i)
         recovered(i) = solution[static_cast<std::size_t>(i)];
     const double gap = relative_max(recovered, reference);
+    std::cout << "product fallback " << route.event << " relative " << gap << '\n';
     require(gap <= 1e-12, "fallback LU relative difference " + std::to_string(gap));
 }
 
@@ -302,7 +306,10 @@ void compare_load_cache() {
     plain.AssembleRHSElementVect(element, *mesh.GetElementTransformation(1), plain1);
     require(relative_max(cached0, plain0) == 0, "cache miss must copy the integrator output");
     const double gap = relative_max(cached1, plain1);
+    const double copied = relative_max(cached1, cached0);
+    std::cout << "load cache miss 0 hit relative " << gap << " copy " << copied << '\n';
     require(gap <= 1e-12, "cached load relative difference " + std::to_string(gap));
+    require(copied == 0, "load cache hit must copy the first integral");
     ConstantCoefficient lambda(1.0), mu(0.5);
     chipcae::solve::CachedHexElasticity cached_stiffness(lambda, mu);
     ElasticityIntegrator plain_stiffness(lambda, mu);
@@ -318,8 +325,15 @@ void compare_load_cache() {
             hit = std::max(hit, std::abs(cached_m1(i, j) - plain_m1(i, j)));
             scale = std::max(scale, std::abs(plain_m1(i, j)));
         }
+    double stiffness_copy = 0;
+    for (int i = 0; i < cached_m0.Height(); ++i)
+        for (int j = 0; j < cached_m0.Width(); ++j)
+            stiffness_copy = std::max(stiffness_copy, std::abs(cached_m1(i, j) - cached_m0(i, j)));
+    std::cout << "stiffness cache miss " << miss << " hit " << hit << " scale " << scale << " copy "
+              << stiffness_copy << '\n';
     require(miss == 0, "stiffness cache miss must copy the integrator output");
     require(scale > 0 && hit / scale <= 1e-12, "cached stiffness relative difference");
+    require(stiffness_copy == 0, "stiffness cache hit must copy the first integral");
 }
 } // namespace
 
