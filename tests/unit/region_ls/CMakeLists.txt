@@ -5,6 +5,10 @@ target_compile_options(chipcae_autotest_tests_unit_region_ls_region_cut_unions P
   $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-ffp-contract=off>)
 target_compile_options(chipcae_autotest_tests_unit_region_ls_convex_pieces PRIVATE
   $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-ffp-contract=off>)
+# cut_scale_sparse probes contraction in its own TU to pick the frozen x86 baseline
+# profile; it must match chipcae_mesh_cut, which is built with contraction off.
+target_compile_options(chipcae_autotest_tests_unit_region_ls_cut_scale_sparse PRIVATE
+  $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-ffp-contract=off>)
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_executable(cut_exact_oracle_dump cut_exact_oracle_dump.cpp)
