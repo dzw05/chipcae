@@ -4,34 +4,74 @@
 // Without MFEM_USE_METIS the product uses PETSc's own ND instead.
 
 #include <algorithm>
+#include <cmath>
+#include <utility>
 #include <vector>
 
 #if defined(MFEM_USE_METIS)
 #include <metis.h>
 #endif
 
-inline bool spot_symmetric(int n, const int* row_ptr, const int* columns, const double* values) {
-    int checked = 0;
-    for (int row = 0; row < n && checked < 32; ++row) {
-        for (int p = row_ptr[row]; p < row_ptr[row + 1] && checked < 32; ++p) {
-            const int column = columns[p];
-            if (column <= row)
+// Every off-diagonal CSR pair, after duplicate columns in a row are summed.
+// A missing transpose, or a relative gap above 1e-8, refuses the supernodal
+// factor so PETSc LU sees the same matrix. The tolerance matches the previous
+// spot check; the coverage is the whole matrix.
+inline bool csr_symmetric(int n, const int* row_ptr, const int* columns, const double* values) {
+    if (n <= 0)
+        return true;
+    std::vector<char> sorted(static_cast<std::size_t>(n), 1);
+    for (int row = 0; row < n; ++row) {
+        const int begin = row_ptr[row];
+        const int end = row_ptr[row + 1];
+        for (int p = begin + 1; p < end; ++p)
+            if (columns[p] < columns[p - 1]) {
+                sorted[static_cast<std::size_t>(row)] = 0;
+                break;
+            }
+    }
+    auto summed = [&](int row, int column, double& total) {
+        const int begin = row_ptr[row];
+        const int end = row_ptr[row + 1];
+        total = 0;
+        bool found = false;
+        if (sorted[static_cast<std::size_t>(row)]) {
+            const int* first = std::lower_bound(columns + begin, columns + end, column);
+            if (first == columns + end || *first != column)
+                return false;
+            for (const int* entry = first; entry != columns + end && *entry == column; ++entry) {
+                total += values[static_cast<std::size_t>(entry - columns)];
+                found = true;
+            }
+            return found;
+        }
+        for (int p = begin; p < end; ++p)
+            if (columns[p] == column) {
+                total += values[p];
+                found = true;
+            }
+        return found;
+    };
+    for (int row = 0; row < n; ++row) {
+        std::vector<std::pair<int, double>> entries;
+        entries.reserve(static_cast<std::size_t>(std::max(0, row_ptr[row + 1] - row_ptr[row])));
+        for (int p = row_ptr[row]; p < row_ptr[row + 1]; ++p)
+            entries.emplace_back(columns[p], values[p]);
+        std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) {
+            return a.first < b.first;
+        });
+        for (std::size_t i = 0; i < entries.size();) {
+            const int column = entries[i].first;
+            double sum = 0;
+            for (; i < entries.size() && entries[i].first == column; ++i)
+                sum += entries[i].second;
+            if (column == row)
                 continue;
-            const double above = values[p];
-            double below = 0;
-            bool found = false;
-            for (int q = row_ptr[column]; q < row_ptr[column + 1]; ++q)
-                if (columns[q] == row) {
-                    below = values[q];
-                    found = true;
-                    break;
-                }
-            if (!found)
+            double other = 0;
+            if (!summed(column, row, other))
                 return false;
-            const double scale = std::max(std::abs(above), std::abs(below));
-            if (scale > 0 && std::abs(above - below) > 1e-8 * scale)
+            const double scale = std::max(std::abs(sum), std::abs(other));
+            if (scale > 0 && std::abs(sum - other) > 1e-8 * scale)
                 return false;
-            ++checked;
         }
     }
     return true;

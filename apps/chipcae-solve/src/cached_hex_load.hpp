@@ -1,12 +1,13 @@
 #pragma once
 
-// Axis-aligned background hexes with a coefficient that is constant on the
-// element share one load vector. Cut cells (a caller-supplied rule) and any
-// element whose stress differs between the center and the origin are integrated
-// directly. A cache hit copies that first integral, so the assembled vector
-// matches the uncached integrator entry for entry.
+// Axis-aligned background hexes share one load vector when the coefficient
+// agrees at every quadrature point of the same rule the integrator uses.
+// Agreement is relative 1e-12, so roundoff does not flip the decision and a
+// coefficient that actually changes inside the element is integrated directly.
+// A cache hit copies that first integral.
 
 #include <bit>
+#include <cmath>
 #include <cstdint>
 #include <mfem.hpp>
 #include <unordered_map>
@@ -83,6 +84,24 @@ class CachedHexLoad : public mfem::LinearFormIntegrator {
         return true;
     }
 
+    // True when every sample of the assembly rule matches the first within
+    // 1e-12 relative to max(|value|, 1). Those are the only samples the
+    // uncached integrator reads.
+    bool constant_on_rule(mfem::ElementTransformation& transformation,
+                          const mfem::IntegrationRule& rule,
+                          double& value) const {
+        if (rule.GetNPoints() == 0)
+            return false;
+        value = stress_.Eval(transformation, rule.IntPoint(0));
+        const double scale = std::max(std::abs(value), 1.0);
+        for (int q = 1; q < rule.GetNPoints(); ++q) {
+            const double sample = stress_.Eval(transformation, rule.IntPoint(q));
+            if (!(std::abs(sample - value) <= 1e-12 * scale))
+                return false;
+        }
+        return true;
+    }
+
 public:
     explicit CachedHexLoad(mfem::Coefficient& stress) : inner_(stress), stress_(stress) {}
     using mfem::LinearFormIntegrator::AssembleRHSElementVect;
@@ -90,17 +109,14 @@ public:
                                 mfem::ElementTransformation& transformation,
                                 mfem::Vector& vector) override {
         double hx = 0, hy = 0, hz = 0;
-        const mfem::IntegrationPoint& center = mfem::Geometries.GetCenter(mfem::Geometry::CUBE);
         if (IntRule || !axis_aligned(transformation, hx, hy, hz)) {
             inner_.SetIntRule(IntRule);
             inner_.AssembleRHSElementVect(element, transformation, vector);
             return;
         }
-        const double at_center = stress_.Eval(transformation, center);
-        mfem::IntegrationPoint origin;
-        origin.Set3(0, 0, 0);
-        const double at_origin = stress_.Eval(transformation, origin);
-        if (at_center != at_origin) {
+        const auto& rule = mfem::IntRules.Get(element.GetGeomType(), 2 * element.GetOrder() + 1);
+        double load = 0;
+        if (!constant_on_rule(transformation, rule, load)) {
             inner_.SetIntRule(nullptr);
             inner_.AssembleRHSElementVect(element, transformation, vector);
             return;
@@ -109,7 +125,7 @@ public:
                       std::bit_cast<std::uint64_t>(hx),
                       std::bit_cast<std::uint64_t>(hy),
                       std::bit_cast<std::uint64_t>(hz),
-                      std::bit_cast<std::uint64_t>(at_center)};
+                      std::bit_cast<std::uint64_t>(load)};
         const auto found = cache_.find(key);
         if (found == cache_.end()) {
             inner_.SetIntRule(nullptr);

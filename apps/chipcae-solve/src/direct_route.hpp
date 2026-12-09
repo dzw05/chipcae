@@ -73,7 +73,7 @@ struct DirectRoute {
             reason = "forced_petsc_lu";
         bool ordered = false;
         if (!k1_ir && !force_petsc && n > kSupernodalMinOrder) {
-            if (!spot_symmetric(n, rows, columns, values))
+            if (!csr_symmetric(n, rows, columns, values))
                 reason = "not_symmetric";
             else {
                 std::vector<int> permutation;
