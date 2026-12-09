@@ -1,0 +1,17 @@
+{
+  "schema": "chipcae.stage_plan/0.1",
+  "stages": [
+    {
+      "id": "preview",
+      "argv": ["{BIN_PREVIEW}", "{REPO}/examples/demo_gate/stack.json", "-o", "{WORK}/preview/step.vtkhdf"],
+      "watch": "{WORK}/preview",
+      "inputs": ["{REPO}/examples/demo_gate/stack.json"]
+    },
+    {
+      "id": "solve",
+      "argv": ["{BIN_SOLVE}", "--case", "{REPO}/examples/demo_gate/case.json", "--profile", "{REPO}/examples/demo_gate/profile.json", "--out", "{WORK}/solve"],
+      "watch": "{WORK}/solve",
+      "inputs": ["{REPO}/examples/demo_gate/case.json", "{REPO}/examples/demo_gate/profile.json", "{REPO}/examples/demo_gate/stack.json", "{REPO}/examples/demo_gate/materials.json"]
+    }
+  ]
+}
