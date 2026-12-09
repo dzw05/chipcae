@@ -13,6 +13,7 @@
 #include <limits>
 #include <numeric>
 #include <set>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
@@ -746,6 +747,14 @@ std::optional<Error> validate_options(const CutOptions& o) {
         return Error{"cut/options", "invalid thresholds"};
     return std::nullopt;
 }
+// Bound batch growth while retaining amortized linear movement of the stored values.
+template <class T>
+void reserve_batch(std::vector<T>& values, std::size_t required) {
+    if (required > values.capacity()) {
+        const auto growth = std::min(values.capacity() / 4, values.max_size() - values.capacity());
+        values.reserve(std::max(required, values.capacity() + growth));
+    }
+}
 Expected<CutLayerArrays> generate(const HexMeshArrays& m,
                                   const CutGeometry& g,
                                   const CutOptions& o,
@@ -791,18 +800,23 @@ Expected<CutLayerArrays> generate(const HexMeshArrays& m,
         p.d /= length;
         if (pieces || body_pieces)
             continue;
-        BodyLevelSet ls;
-        ls.body = p.body;
-        for (std::size_t i = 0; i < m.vertices.size(); i += 3)
-            ls.phi.push_back(dot(p.n, {m.vertices[i], m.vertices[i + 1], m.vertices[i + 2]}) - p.d);
         auto existing = std::find_if(c.level_sets.begin(), c.level_sets.end(), [&](const auto& v) {
-            return v.body == ls.body;
+            return v.body == p.body;
         });
-        if (existing == c.level_sets.end())
+        if (existing == c.level_sets.end()) {
+            BodyLevelSet ls;
+            ls.body = p.body;
+            ls.phi.reserve(m.vertices.size() / 3);
+            for (std::size_t i = 0; i < m.vertices.size(); i += 3)
+                ls.phi.push_back(dot(p.n, {m.vertices[i], m.vertices[i + 1], m.vertices[i + 2]}) -
+                                 p.d);
             c.level_sets.push_back(std::move(ls));
-        else
-            for (std::size_t i = 0; i < ls.phi.size(); ++i)
-                existing->phi[i] = std::max(existing->phi[i], ls.phi[i]);
+        } else
+            for (std::size_t i = 0; i < existing->phi.size(); ++i)
+                existing->phi[i] = std::max(
+                    existing->phi[i],
+                    dot(p.n, {m.vertices[3 * i], m.vertices[3 * i + 1], m.vertices[3 * i + 2]}) -
+                        p.d);
     }
     std::vector<PieceBounds> bounds;
     std::map<BodyId, std::vector<PieceBounds>> body_bounds;
@@ -1203,8 +1217,19 @@ Expected<CutLayerArrays> generate(const HexMeshArrays& m,
             c.face_sets[canonical_interface("body:" + name, "void")] = {eb[body]};
     return c;
 }
-// Face records are released on return, before allocating compact node arrays.
-void rebuild_faces(const HexMeshArrays& mesh, HexMeshArrays& m, CutLayerArrays& c) {
+// Read retained cells in output order without copying connectivity or node data.
+// Node indices remain in the immutable input until commit.
+struct RetainedMesh {
+    const HexMeshArrays& source;
+    const HexMeshArrays& metadata;
+    std::span<const std::size_t> elements;
+
+    Local node(std::size_t e, int corner) const { return source.hex[8 * elements[e] + corner]; }
+    Index gid(std::size_t e) const { return source.elem_gid[elements[e]]; }
+    Local partition(std::size_t e) const { return source.partitioning[elements[e]]; }
+};
+void rebuild_faces(const RetainedMesh& retained, HexMeshArrays& m, CutLayerArrays& c) {
+    const auto& mesh = retained.source;
     // Rebuild exposed quadrilaterals; trimmed exterior pieces remain in cut quadrature.
     const auto original_key = [&](std::size_t source) {
         std::array<Local, 4> key;
@@ -1240,9 +1265,9 @@ void rebuild_faces(const HexMeshArrays& mesh, HexMeshArrays& m, CutLayerArrays& 
     // This needs at most four Local references per hex instead of six size_t
     // face occurrences. Full keys exist only while visiting one vertex bucket.
     const auto minimum_vertex = [&](std::size_t e, Local f) {
-        Local v = m.hex[8 * e + fi[f][0]];
+        Local v = retained.node(e, fi[f][0]);
         for (int j = 1; j < 4; ++j)
-            v = std::min(v, m.hex[8 * e + fi[f][j]]);
+            v = std::min(v, retained.node(e, fi[f][j]));
         return static_cast<std::size_t>(v);
     };
     const auto visit_minima = [&](std::size_t e, auto visit) {
@@ -1264,10 +1289,10 @@ void rebuild_faces(const HexMeshArrays& mesh, HexMeshArrays& m, CutLayerArrays& 
         visit_minima(e, [&](auto v) { cells[--offsets[v]] = static_cast<Local>(e); });
     // A group retains the first source and its full count, including nonmanifold
     // duplicates. Reconstruct orientation from connectivity, never the sorted key.
-    const auto quad = [&](const FaceRecord& record) {
+    const auto quad = [&](Local elem, Local face) {
         std::array<Local, 4> v;
         for (int j = 0; j < 4; ++j)
-            v[j] = m.hex[8 * record.elem + fi[record.face][j]];
+            v[j] = retained.node(elem, fi[face][j]);
         return v;
     };
     const auto visit_groups = [&](auto visit) {
@@ -1280,7 +1305,7 @@ void rebuild_faces(const HexMeshArrays& mesh, HexMeshArrays& m, CutLayerArrays& 
                     if (minimum_vertex(e, f) != v)
                         continue;
                     FaceRecord record{{}, e, f};
-                    record.key = quad(record);
+                    record.key = quad(record.elem, record.face);
                     std::sort(record.key.begin(), record.key.end());
                     boundary.push_back(record);
                 }
@@ -1331,7 +1356,12 @@ void rebuild_faces(const HexMeshArrays& mesh, HexMeshArrays& m, CutLayerArrays& 
         for (auto a : list)
             next_attr = std::max(next_attr, a + 1);
     std::map<BodyId, Local> exposed_attr;
-    std::vector<std::pair<FaceRecord, Local>> aligned;
+    // Keep only source orientation and attribute during the scan. Materialize
+    // quadrilaterals after releasing the buckets, exposed first then aligned.
+    struct BoundaryFace {
+        Local elem, face, attribute;
+    };
+    std::vector<BoundaryFace> exposed, aligned;
     auto original = original_boundary.begin();
     auto input_key =
         original != original_boundary.end() ? original_key(*original) : std::array<Local, 4>{};
@@ -1348,10 +1378,10 @@ void rebuild_faces(const HexMeshArrays& mesh, HexMeshArrays& m, CutLayerArrays& 
         }
         const bool was_boundary = original != original_boundary.end() && input_key == key;
         if (end - begin == 1) {
-            const auto v = quad(rec);
-            m.bdr_quad.insert(m.bdr_quad.end(), v.begin(), v.end());
+            const auto v = quad(rec.elem, rec.face);
             if (was_boundary) {
-                m.bdr_attribute.push_back(mesh.bdr_attribute[*original]);
+                reserve_batch(exposed, exposed.size() + 1);
+                exposed.push_back({rec.elem, rec.face, mesh.bdr_attribute[*original]});
                 return;
             }
             auto elem = rec.elem;
@@ -1367,14 +1397,15 @@ void rebuild_faces(const HexMeshArrays& mesh, HexMeshArrays& m, CutLayerArrays& 
                 fill_interface_sides(report, m);
                 m.preparation_report.push_back(report);
             }
-            m.bdr_attribute.push_back(it->second);
+            reserve_batch(exposed, exposed.size() + 1);
+            exposed.push_back({rec.elem, rec.face, it->second});
             for (auto& r : m.preparation_report)
                 if (r.name == name) {
                     ++r.aligned_faces;
                     r.aligned_area += quad_area(v);
                 }
         } else if (end - begin == 2 && was_boundary)
-            aligned.emplace_back(rec, mesh.bdr_attribute[*original]);
+            aligned.push_back({rec.elem, rec.face, mesh.bdr_attribute[*original]});
     };
 
     // Reuse these groups for finalize's single activation mask. The public cache
@@ -1383,13 +1414,20 @@ void rebuild_faces(const HexMeshArrays& mesh, HexMeshArrays& m, CutLayerArrays& 
     for (std::size_t a = 1; a <= m.attr_table.entries.size(); ++a)
         if (static_cast<Local>(a) != c.void_attribute)
             active.push_back(static_cast<Local>(a));
-    const auto ids = activated_gids(m, active);
+    std::vector<Index> ids;
+    ids.reserve(m.attribute.size());
+    for (std::size_t e = 0; e < m.attribute.size(); ++e)
+        if (std::find(active.begin(), active.end(), m.attribute[e]) != active.end())
+            ids.push_back(retained.gid(e));
+    std::sort(ids.begin(), ids.end());
+    ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
     const std::set<Index> cut(c.cut_elem_gid.begin(), c.cut_elem_gid.end());
     std::vector<bool> activated(m.attribute.size()), cut_cell(m.attribute.size());
     for (std::size_t e = 0; e < m.attribute.size(); ++e) {
-        activated[e] = std::binary_search(ids.begin(), ids.end(), m.elem_gid[e]);
-        cut_cell[e] = cut.contains(m.elem_gid[e]);
+        activated[e] = std::binary_search(ids.begin(), ids.end(), retained.gid(e));
+        cut_cell[e] = cut.contains(retained.gid(e));
     }
+    std::vector<Index>().swap(ids);
     // fi lists bottom, top, ymin, ymax, xmin, xmax; the cache traverses
     // MFEM faces as bottom, ymin, xmax, ymax, xmin, top.
     constexpr Local mfem_face[6] = {0, 5, 1, 3, 4, 2};
@@ -1415,18 +1453,30 @@ void rebuild_faces(const HexMeshArrays& mesh, HexMeshArrays& m, CutLayerArrays& 
                 continue;
             auto fa = mfem_face[boundary[first].face], fb = mfem_face[boundary[i].face];
             const auto encounter_elem = b, encounter_face = fb;
-            if (m.elem_gid[a] > m.elem_gid[b]) {
+            if (retained.gid(a) > retained.gid(b)) {
                 std::swap(a, b);
                 std::swap(fa, fb);
             }
             pairs.push_back({a, b, fa, fb, encounter_elem, encounter_face});
         }
     });
+    // The scan has consumed the buckets and input-boundary permutation. Release
+    // them before appending the aligned patches can grow the boundary arrays.
+    std::vector<std::size_t>().swap(offsets);
+    std::vector<Local>().swap(cells);
+    std::vector<std::size_t>().swap(original_boundary);
     // Aligned internal patches follow all exposed faces, in the same key order.
-    for (const auto& [rec, attribute] : aligned) {
-        const auto v = quad(rec);
+    m.bdr_quad.reserve(4 * (exposed.size() + aligned.size()));
+    m.bdr_attribute.reserve(exposed.size() + aligned.size());
+    for (const auto& rec : exposed) {
+        const auto v = quad(rec.elem, rec.face);
         m.bdr_quad.insert(m.bdr_quad.end(), v.begin(), v.end());
-        m.bdr_attribute.push_back(attribute);
+        m.bdr_attribute.push_back(rec.attribute);
+    }
+    for (const auto& rec : aligned) {
+        const auto v = quad(rec.elem, rec.face);
+        m.bdr_quad.insert(m.bdr_quad.end(), v.begin(), v.end());
+        m.bdr_attribute.push_back(rec.attribute);
     }
     // The cache emits a neighbor when its second face is encountered in MFEM
     // traversal order. Each occurrence has a unique (element, MFEM face), so
@@ -1437,21 +1487,26 @@ void rebuild_faces(const HexMeshArrays& mesh, HexMeshArrays& m, CutLayerArrays& 
                std::tie(b.encounter_elem, b.encounter_face);
     });
     for (const auto& p : pairs) {
-        c.gp_elem_gid[0].push_back(m.elem_gid[p.a]);
-        c.gp_elem_gid[1].push_back(m.elem_gid[p.b]);
+        c.gp_elem_gid[0].push_back(retained.gid(p.a));
+        c.gp_elem_gid[1].push_back(retained.gid(p.b));
         c.gp_face.push_back(-1);
-        c.gp_face_gid.push_back(m.elem_gid[p.a] * 6 + p.fa);
+        c.gp_face_gid.push_back(retained.gid(p.a) * 6 + p.fa);
         c.gp_face_minus.push_back(p.fa);
         c.gp_face_plus.push_back(p.fb);
-        c.gp_owner_rank.push_back(m.partitioning[p.a]);
+        c.gp_owner_rank.push_back(retained.partition(p.a));
     }
 }
-// Only changed fields are populated; large immutable mesh fields stay in mesh.
+// Preparation owns metadata and maps; commit reuses the input's cell/node buffers.
 struct PreparedCut {
     HexMeshArrays mesh;
     CutLayerArrays cut;
+    std::vector<Local> element_map, node_map;
+    // These offsets address the original buffers, rather than compacted Local indices.
+    std::vector<std::size_t> element_sources;
+    std::size_t kept_nodes = 0;
 };
-void fill_partial_shared_faces(const HexMeshArrays& mesh, CutLayerArrays& cut) {
+void fill_partial_shared_faces(const RetainedMesh& retained, CutLayerArrays& cut) {
+    const auto& mesh = retained.source;
     for (auto& gids : cut.psf_elem_gid)
         gids.clear();
     cut.psf_side.clear();
@@ -1468,7 +1523,7 @@ void fill_partial_shared_faces(const HexMeshArrays& mesh, CutLayerArrays& cut) {
         cell.lo.fill(std::numeric_limits<Real>::infinity());
         cell.hi.fill(-std::numeric_limits<Real>::infinity());
         for (int j = 0; j < 8; ++j) {
-            const auto v = mesh.hex[8 * e + j];
+            const auto v = retained.node(e, j);
             for (int d = 0; d < 3; ++d) {
                 cell.lo[d] = std::min(cell.lo[d], mesh.vertices[3 * v + d]);
                 cell.hi[d] = std::max(cell.hi[d], mesh.vertices[3 * v + d]);
@@ -1507,7 +1562,7 @@ void fill_partial_shared_faces(const HexMeshArrays& mesh, CutLayerArrays& cut) {
     std::vector<std::array<Neighbor, 6>> neighbors(cut.cut_elem.size());
     // Finalization has validated these local indices. Tensor-grid cells have
     // conforming Cartesian faces; a shared extent must identify one neighbor.
-    std::vector<bool> is_cut(mesh.attribute.size()), is_void(mesh.attribute.size());
+    std::vector<bool> is_cut(retained.elements.size()), is_void(retained.elements.size());
     for (auto e : cut.cut_elem)
         is_cut[e] = true;
     for (auto e : cut.void_elem)
@@ -1520,8 +1575,8 @@ void fill_partial_shared_faces(const HexMeshArrays& mesh, CutLayerArrays& cut) {
             requested_corners[side % 2][corner].push_back({r, side});
         }
     }
-    for (std::size_t e = 0; e < mesh.attribute.size(); ++e) {
-        if (is_cut[e] || is_void[e] || mesh.attribute[e] == cut.void_attribute)
+    for (std::size_t e = 0; e < retained.elements.size(); ++e) {
+        if (is_cut[e] || is_void[e] || retained.metadata.attribute[e] == cut.void_attribute)
             continue;
         const auto cell = cell_bounds(e);
         for (Local parity = 0; parity < 2; ++parity) {
@@ -1578,7 +1633,7 @@ void fill_partial_shared_faces(const HexMeshArrays& mesh, CutLayerArrays& cut) {
             const Real opening = static_cast<Real>(area[side]);
             if (!(std::abs(full - opening) > 1e-12 * std::max(full, opening)))
                 continue;
-            Record record{mesh.elem_gid[e], mesh.elem_gid[n], side, opening, {}};
+            Record record{retained.gid(e), retained.gid(n), side, opening, {}};
             for (int d = 0; d < 3; ++d)
                 record.centroid[d] = cell.lo[d] + static_cast<Real>(moment[side][d] / area[side]);
             records.push_back(record);
@@ -1604,6 +1659,25 @@ Expected<PreparedCut> prepare_finalize(const HexMeshArrays& mesh,
     PreparedCut prepared;
     prepared.cut = std::move(result.value());
     auto& c = prepared.cut;
+    // Emission is complete. Discard quadrature growth slack before allocating
+    // the face buckets. Copies still belong to the private transaction.
+    for (auto& xi : c.vq_xi)
+        xi.shrink_to_fit();
+    c.vq_w.shrink_to_fit();
+    for (auto& xi : c.bq_xi)
+        xi.shrink_to_fit();
+    for (auto& n : c.bq_n)
+        n.shrink_to_fit();
+    c.bq_w.shrink_to_fit();
+    c.bq_bdr_attr.shrink_to_fit();
+    for (auto& xi : c.sq_xi)
+        xi.shrink_to_fit();
+    c.sq_w.shrink_to_fit();
+    c.sq_side.shrink_to_fit();
+    c.eb_points.shrink_to_fit();
+    c.eb_xi.shrink_to_fit();
+    c.eb_normals.shrink_to_fit();
+    c.eb_parent_elem.shrink_to_fit();
     const bool pending_void = !c.void_elem.empty() && !c.vq_w.empty();
     auto& m = prepared.mesh;
     m.attr_table = mesh.attr_table;
@@ -1611,12 +1685,11 @@ Expected<PreparedCut> prepare_finalize(const HexMeshArrays& mesh,
     m.preparation_report = mesh.preparation_report;
     register_embedded(m, c);
     std::set<Local> empty(c.void_elem.begin(), c.void_elem.end());
-    std::vector<Local> map(mesh.attribute.size(), -1);
+    auto& map = prepared.element_map;
+    map.assign(mesh.attribute.size(), -1);
     const auto kept = mesh.attribute.size() - (o.keep_void ? 0 : empty.size());
-    m.hex.reserve(8 * kept);
+    prepared.element_sources.reserve(kept);
     m.attribute.reserve(kept);
-    m.elem_gid.reserve(kept);
-    m.partitioning.reserve(kept);
     m.pending_cut.reserve(mesh.pending_cut.size());
     if (o.keep_void && !empty.empty()) {
         c.void_attribute = static_cast<Local>(m.attr_table.entries.size() + 1);
@@ -1625,11 +1698,9 @@ Expected<PreparedCut> prepare_finalize(const HexMeshArrays& mesh,
     for (std::size_t e = 0; e < mesh.attribute.size(); ++e)
         if (o.keep_void || !empty.contains(static_cast<Local>(e))) {
             map[e] = static_cast<Local>(m.attribute.size());
-            m.hex.insert(m.hex.end(), mesh.hex.begin() + 8 * e, mesh.hex.begin() + 8 * (e + 1));
+            prepared.element_sources.push_back(e);
             m.attribute.push_back(empty.contains(static_cast<Local>(e)) ? c.void_attribute
                                                                         : mesh.attribute[e]);
-            m.elem_gid.push_back(mesh.elem_gid[e]);
-            m.partitioning.push_back(mesh.partitioning[e]);
         }
     if (c.polyhedra)
         for (auto& e : c.polyhedra->point_parent_elem)
@@ -1646,6 +1717,8 @@ Expected<PreparedCut> prepare_finalize(const HexMeshArrays& mesh,
     for (auto e : mesh.pending_cut)
         if (map[e] >= 0)
             m.pending_cut.push_back(map[e]);
+    // All output indices are remapped. Source order alone suffices for commit.
+    std::vector<Local>().swap(map);
     std::vector<Local> attrmap(m.attr_table.entries.size() + 1);
     std::vector<AttributeRecord> records;
     for (std::size_t a = 1; a < attrmap.size(); ++a)
@@ -1668,43 +1741,25 @@ Expected<PreparedCut> prepare_finalize(const HexMeshArrays& mesh,
         list = std::move(kept);
     }
     m.attr_table.entries = std::move(records);
-    rebuild_faces(mesh, m, c);
-    // Compact vertices transactionally, preserving their original global identities.
-    std::vector<Local> remap(mesh.node_gid.size(), -1);
-    for (auto v : m.hex)
-        remap[v] = 0;
-    HexMeshArrays nodes;
-    const auto kept_nodes = static_cast<std::size_t>(std::count(remap.begin(), remap.end(), 0));
-    nodes.vertices.reserve(3 * kept_nodes);
-    nodes.node_gid.reserve(kept_nodes);
-    nodes.node_layer.reserve(kept_nodes);
-    nodes.node_column.reserve(kept_nodes);
+    const RetainedMesh retained{mesh, m, prepared.element_sources};
+    rebuild_faces(retained, m, c);
+    // Plan stable node compaction without duplicating coordinates or metadata.
+    auto& remap = prepared.node_map;
+    remap.assign(mesh.node_gid.size(), -1);
+    for (std::size_t e = 0; e < retained.elements.size(); ++e)
+        for (int j = 0; j < 8; ++j)
+            remap[retained.node(e, j)] = 0;
     for (std::size_t v = 0; v < remap.size(); ++v)
-        if (remap[v] == 0) {
-            remap[v] = static_cast<Local>(nodes.node_gid.size());
-            nodes.vertices.insert(nodes.vertices.end(),
-                                  mesh.vertices.begin() + 3 * v,
-                                  mesh.vertices.begin() + 3 * v + 3);
-            nodes.node_gid.push_back(mesh.node_gid[v]);
-            nodes.node_layer.push_back(mesh.node_layer[v]);
-            nodes.node_column.push_back(mesh.node_column[v]);
-        }
-    for (auto& v : m.hex)
-        v = remap[v];
+        if (remap[v] == 0)
+            remap[v] = static_cast<Local>(prepared.kept_nodes++);
     for (auto& v : m.bdr_quad)
         v = remap[v];
     for (auto& ls : c.level_sets) {
-        std::vector<Real> phi;
-        phi.reserve(kept_nodes);
         for (std::size_t v = 0; v < remap.size(); ++v)
             if (remap[v] >= 0)
-                phi.push_back(ls.phi[v]);
-        ls.phi = std::move(phi);
+                ls.phi[remap[v]] = ls.phi[v];
+        ls.phi.resize(prepared.kept_nodes);
     }
-    m.vertices = std::move(nodes.vertices);
-    m.node_gid = std::move(nodes.node_gid);
-    m.node_layer = std::move(nodes.node_layer);
-    m.node_column = std::move(nodes.node_column);
     m.attr_frame.assign(9 * m.attr_table.entries.size(), 0);
     for (std::size_t a = 0; a < m.attr_table.entries.size(); ++a)
         for (int d = 0; d < 3; ++d)
@@ -1741,12 +1796,12 @@ Expected<PreparedCut> prepare_finalize(const HexMeshArrays& mesh,
             static_cast<std::size_t>(c.sq_off.back()) != c.sq_w.size())
             return Error{"cut/union", "invalid remapped quadrature"};
         for (const auto& ls : c.level_sets)
-            if (ls.phi.size() != m.node_gid.size())
+            if (ls.phi.size() != prepared.kept_nodes)
                 return Error{"cut/union", "invalid remapped level set"};
         for (std::size_t row = 0; row < c.cut_elem.size(); ++row) {
             auto e = c.cut_elem[row];
             if (e < 0 || static_cast<std::size_t>(e) >= m.attribute.size() ||
-                c.cut_elem_gid[row] != m.elem_gid[e])
+                c.cut_elem_gid[row] != retained.gid(e))
                 return Error{"cut/union", "invalid remapped element"};
         }
         for (auto sub : c.small_subs)
@@ -1755,22 +1810,40 @@ Expected<PreparedCut> prepare_finalize(const HexMeshArrays& mesh,
         if (auto fault = union_fault("final_validation", true, pending_void))
             return *fault;
     }
-    fill_partial_shared_faces(m, c);
+    fill_partial_shared_faces(retained, c);
     return prepared;
 }
 CutLayerArrays commit_finalize(HexMeshArrays& mesh, PreparedCut&& prepared) {
     auto& m = prepared.mesh;
-    mesh.vertices.swap(m.vertices);
-    mesh.hex.swap(m.hex);
+    // Every destination is at or below its source. All allocating work and error
+    // returns have finished; only scalar moves, shrinking and swaps remain.
+    for (std::size_t target = 0; target < prepared.element_sources.size(); ++target) {
+        const auto e = prepared.element_sources[target];
+        for (int j = 0; j < 8; ++j)
+            mesh.hex[8 * target + j] = prepared.node_map[mesh.hex[8 * e + j]];
+        mesh.elem_gid[target] = mesh.elem_gid[e];
+        mesh.partitioning[target] = mesh.partitioning[e];
+    }
+    mesh.hex.resize(8 * m.attribute.size());
+    mesh.elem_gid.resize(m.attribute.size());
+    mesh.partitioning.resize(m.attribute.size());
+    for (std::size_t v = 0; v < prepared.node_map.size(); ++v)
+        if (const auto target = prepared.node_map[v]; target >= 0) {
+            const auto offset = static_cast<std::size_t>(target);
+            for (int d = 0; d < 3; ++d)
+                mesh.vertices[3 * offset + d] = mesh.vertices[3 * v + d];
+            mesh.node_gid[target] = mesh.node_gid[v];
+            mesh.node_layer[target] = mesh.node_layer[v];
+            mesh.node_column[target] = mesh.node_column[v];
+        }
+    mesh.vertices.resize(3 * prepared.kept_nodes);
+    mesh.node_gid.resize(prepared.kept_nodes);
+    mesh.node_layer.resize(prepared.kept_nodes);
+    mesh.node_column.resize(prepared.kept_nodes);
     mesh.attribute.swap(m.attribute);
-    mesh.elem_gid.swap(m.elem_gid);
-    mesh.partitioning.swap(m.partitioning);
     mesh.pending_cut.swap(m.pending_cut);
     mesh.bdr_quad.swap(m.bdr_quad);
     mesh.bdr_attribute.swap(m.bdr_attribute);
-    mesh.node_gid.swap(m.node_gid);
-    mesh.node_layer.swap(m.node_layer);
-    mesh.node_column.swap(m.node_column);
     mesh.attr_frame.swap(m.attr_frame);
     std::swap(mesh.attr_table, m.attr_table);
     mesh.face_sets.swap(m.face_sets);
@@ -1856,7 +1929,7 @@ Expected<std::optional<CutLayerArrays>> apply_outline_cut(HexMeshArrays& mesh,
             return clipped.error();
         return Error{"outline", clipped.error().path + ": " + clipped.error().reason};
     }
-    if (clipped.value().mesh.elem_gid.empty())
+    if (clipped.value().mesh.attribute.empty())
         return Error{"outline", "empty cut domain"};
     return std::optional<CutLayerArrays>{commit_finalize(mesh, std::move(clipped.value()))};
 }
@@ -1880,22 +1953,17 @@ build_cut_layer(HexMeshArrays& mesh, const CutGeometry& g, const CutOptions& o) 
     auto prepared = prepare_body_pieces(mesh, g, {});
     if (!prepared)
         return prepared.error();
-    auto candidate = mesh;
-    auto result = finalize(
-        candidate, o, generate(candidate, g, o, nullptr, nullptr, true, &prepared.value()), true);
-    if (!result)
-        return result.error();
-    mesh = std::move(candidate);
-    return result;
+    return finalize(mesh, o, generate(mesh, g, o, nullptr, nullptr, true, &prepared.value()), true);
 }
 } // namespace chipcae::mesh::cut
 
 namespace chipcae::mesh::cut::detail {
-Expected<CutLayerArrays> build_cut_layer_union(HexMeshArrays& mesh,
-                                               const std::vector<UnionPiece>& pieces,
-                                               const CutGeometry& extra,
-                                               const CutOptions& options,
-                                               const std::vector<Real>& outline_phi) {
+namespace {
+Expected<PreparedCut> prepare_cut_layer_union(const HexMeshArrays& mesh,
+                                              const std::vector<UnionPiece>& pieces,
+                                              const CutGeometry& extra,
+                                              const CutOptions& options,
+                                              const std::vector<Real>& outline_phi) {
     if (pieces.empty())
         return Error{"cut/union", "invalid piece"};
     for (const auto& piece : pieces) {
@@ -1907,7 +1975,6 @@ Expected<CutLayerArrays> build_cut_layer_union(HexMeshArrays& mesh,
     }
     if (outline_phi.size() != mesh.vertices.size() / 3)
         return Error{"cut/union", "outline_phi size mismatch"};
-    HexMeshArrays private_mesh = mesh;
     const bool fast = extra.unions.empty() && pieces.size() == 1 &&
                       std::none_of(pieces[0].internal.begin(),
                                    pieces[0].internal.end(),
@@ -1937,20 +2004,45 @@ Expected<CutLayerArrays> build_cut_layer_union(HexMeshArrays& mesh,
     }
     // Same generator and transactional finalizer as the mutable legacy entry;
     // union-only cleanup is disabled for the bitwise single-piece fast path.
-    auto result = finalize(private_mesh,
-                           options,
-                           generate(private_mesh,
-                                    geometry,
-                                    options,
-                                    fast ? nullptr : &normalized,
-                                    fast ? nullptr : &outline_phi,
-                                    true,
-                                    prepared ? &*prepared : nullptr),
-                           true);
-    if (!result)
-        return result.error();
-    mesh = std::move(private_mesh);
-    return result;
+    return prepare_finalize(mesh,
+                            options,
+                            generate(mesh,
+                                     geometry,
+                                     options,
+                                     fast ? nullptr : &normalized,
+                                     fast ? nullptr : &outline_phi,
+                                     true,
+                                     prepared ? &*prepared : nullptr),
+                            true);
+}
+} // namespace
+Expected<CutLayerArrays> build_cut_layer_union(HexMeshArrays& mesh,
+                                               const std::vector<UnionPiece>& pieces,
+                                               const CutGeometry& extra,
+                                               const CutOptions& options,
+                                               const std::vector<Real>& outline_phi) {
+    auto prepared = prepare_cut_layer_union(mesh, pieces, extra, options, outline_phi);
+    if (!prepared)
+        return prepared.error();
+    return commit_finalize(mesh, std::move(prepared.value()));
+}
+// Implementation-only outline entry: the public detail builder also permits an
+// empty result. Outline must reject it before the shared transaction commits.
+Expected<std::optional<CutLayerArrays>>
+apply_outline_cut_union(HexMeshArrays& mesh,
+                        const std::vector<UnionPiece>& pieces,
+                        const CutGeometry& extra,
+                        const CutOptions& options,
+                        const std::vector<Real>& outline_phi) {
+    auto prepared = prepare_cut_layer_union(mesh, pieces, extra, options, outline_phi);
+    if (!prepared) {
+        if (!extra.unions.empty() || prepared.error().path == "outline.unsupported")
+            return prepared.error();
+        return Error{"outline", prepared.error().path + ": " + prepared.error().reason};
+    }
+    if (prepared.value().mesh.attribute.empty())
+        return Error{"outline", "empty cut domain"};
+    return std::optional<CutLayerArrays>{commit_finalize(mesh, std::move(prepared.value()))};
 }
 
 // Implementation-local probes delegate to the same predicates used above.
