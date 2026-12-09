@@ -41,7 +41,11 @@ def read_json(path):
 
 
 def number(value):
-    require(type(value) in (int, F), f'finite number required: {value!r}')
+    # JSON decimals are already immutable Fractions; reuse them without
+    # copying or formatting a diagnostic on every successful conversion.
+    if type(value) is F:
+        return value
+    require(type(value) is int, f'finite number required: {value!r}')
     return F(value)
 
 
@@ -58,7 +62,7 @@ def accumulated(value):
         # The emitted 17-digit decimal round-trips the component; it is not
         # that double's exact rational value. Reconstruct its identity first.
         parts.append(F.from_float(component))
-    return sum(parts, F(0))
+    return parts[0] + parts[1]
 
 
 def vector(value, size):
