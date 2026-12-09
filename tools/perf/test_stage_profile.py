@@ -743,6 +743,12 @@ class TestPlanValidation(_PlanFixture, unittest.TestCase):
 
 
 class TestDemoPlan(_PlanFixture, unittest.TestCase):
+    def test_demo_plan_schema_matches_constant(self):
+        demo = ROOT / "tools" / "perf" / "stage_plan_demo_gate.json"
+        payload = json.loads(demo.read_text(encoding="utf-8"))
+        self.assertEqual(payload["schema"], PLAN_SCHEMA,
+                         f"{demo.name}: schema must match stage_profile.PLAN_SCHEMA")
+
     def test_demo_plan_loads(self):
         demo = ROOT / "tools" / "perf" / "stage_plan_demo_gate.json"
         binaries = {"BIN_PREVIEW": "/x/chipcae-preview", "BIN_SOLVE": "/x/chipcae-solve"}

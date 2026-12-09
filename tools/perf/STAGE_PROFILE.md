@@ -1,8 +1,9 @@
 # 全流程分段实测
 
 仅依赖 Python 标准库，支持 Linux 与 macOS 的 Python 3；其他平台校验失败返回 2。
-按计划顺序运行命令，每次运行产生一份 `chipcae.stage_profile/0.1` JSON 报告。
-Schema ID 统一定义于 `stage_profile.py` 的 `PLAN_SCHEMA` 与 `REPORT_SCHEMA`；升级时同步示例计划及本文。
+按计划顺序运行命令，每次运行产生一份 JSON 报告，schema 取 `REPORT_SCHEMA`。
+Schema ID 以 [stage_profile.py](stage_profile.py) 的 `PLAN_SCHEMA` 与 `REPORT_SCHEMA` 为准；
+示例计划的 schema 由 `TestDemoPlan.test_demo_plan_schema_matches_constant` 显式校验。
 
 ```sh
 python3 tools/perf/stage_profile.py \
@@ -17,7 +18,7 @@ case 中的 stack/materials 引用由产品按 case 文件目录解析。
 省略 `--work` 时，校验通过后在系统临时根目录独占创建唯一工作目录；运行后保留。
 显式工作目录可复用；缺失的 watch 在对应阶段开始前创建，跳过阶段不创建 watch。
 
-计划是 `{"schema":"chipcae.stage_plan/0.1","stages":[...]}`，stages 不可为空。
+计划为 JSON 对象，`schema` 必须等于 `PLAN_SCHEMA`，`stages` 为非空数组。
 每个阶段必填非空字符串 `id` 和非空字符串数组 `argv`；id 唯一且区分大小写。
 可选 `watch` 为目录字符串，`inputs` 为文件路径字符串数组，`timeout_s` 为有限正数。
 默认 watch 为 None、inputs 为 []、timeout_s 为 600.0；布尔值不能作为超时。
@@ -49,7 +50,7 @@ platform 为 `sys.platform`，python 为 `sys.version.split()[0]`。
 `--keep-going` 继续后续阶段；任一失败使 overall 为 failed，报告仍写出、CLI 返回 1。
 全部成功 overall 为 passed、返回 0。启动、权限/stat、报告写入等系统错误打印到 stderr，
 CLI 返回 1 且不发布本次报告；此前的原子报告保留，工作产物保留用于排查。
-输出父目录仅在报告完成后创建；同目录临时文件关闭后 os.replace，失败清理临时文件。
+写报告前创建输出父目录；同目录临时文件关闭后 os.replace，失败清理临时文件。
 报告不序列化 argv、环境、工作目录或输入绝对路径。
 
 not_measured 固定为 `["bytes_read_actual","gpu_memory","page_cache_effects"]`：
