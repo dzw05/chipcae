@@ -1,6 +1,7 @@
 """Hand-derived checks for the independent oracle; no compiled products required."""
 from contextlib import redirect_stdout
 from io import StringIO
+import json
 import math
 import sys
 import tempfile
@@ -17,6 +18,147 @@ from cut_exact_oracle_cases import cases, validate_case
 
 
 class ExactOracleTests(unittest.TestCase):
+    def pair_dump(self):
+        # Exercise the private schema using an existing case's binary64 axes.
+        # Geometry and quadrature accuracy are checked by the compiled oracle groups.
+        case = cases('levels')[0]
+        axes = [[case['box'][d]+(case['box'][d+2]-case['box'][d])*i/count
+                 for i in range(count+1)]
+                for d, count in enumerate((case['nx'], case['ny']))]
+        z, endpoint = [0.0], 0.0
+        for thickness in case['layers']:
+            z.extend(endpoint+thickness*i/case['n_elem_min']
+                     for i in range(1, case['n_elem_min']+1))
+            endpoint += thickness
+        record = dict(gid=0, poly_vol=[.25, 0], volfrac=[.5, 0], vq_w_sum=[.5, 0],
+                      mom={''.join(map(str, p)): [.25, 0] for p in oracle.MOMENTS},
+                      mom_mfem={''.join(map(str, p)): [.25, 0] for p in oracle.MOMENTS},
+                      sq=[[side, 0, [0, 0], [0, 0], [0, 0], [0, 0]]
+                          for side in (0, 1, 2, 3, 4, 5, -1)],
+                      ext=[0, 0, 0], eb=[], bq_n=[])
+        return dict(snap_phi=case['snap_phi'], quad_degree=case['quad_degree'],
+                    axes=[*axes, z], kept=[[0, 0, 0, 0]], cut=[record]), case
+
+    def read_pair_dump(self, data, case, fem=False):
+        # Use the real JSON parser: its Fraction decimals differ from the exact
+        # rational identities of the binary64 components they round-trip to.
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)/'pairs.json'
+            path.write_text(json.dumps(data), encoding='utf-8')
+            return compare.validate_dump(compare.read_json(path), case, fem)
+
+    def accumulated_fields(self, record):
+        fields = [(record, key) for key in ('poly_vol', 'volfrac', 'vq_w_sum')]
+        for name in ('mom', 'mom_mfem'):
+            fields.extend((record[name], key) for key in record[name])
+        for group in record['sq']:
+            fields.extend((group, index) for index in range(2, 6))
+        return fields
+
+    def test_pair_dump_normalizes_every_accumulated_field(self):
+        # Losing lo or retaining its decimal approximation breaks exact consumers.
+        expected = F.from_float(.1)+F(1, 2**60)
+        for fem in (False, True):
+            with self.subTest(fem=fem):
+                data, case = self.pair_dump()
+                record = data['cut'][0]
+                for parent, key in self.accumulated_fields(record):
+                    parent[key] = [.1, 2**-60]
+                for group in record['sq']:
+                    group[1] = 1
+                axes, kept, by_cell, cut = self.read_pair_dump(data, case, fem)
+                normalized = cut[0]
+                for name in ('poly_vol', 'volfrac', 'vq_w_sum'):
+                    self.assertIs(type(normalized[name]), F)
+                    self.assertEqual(normalized[name], expected)
+                for name in ('mom', 'mom_mfem') if fem else ('mom',):
+                    for value in normalized[name].values():
+                        self.assertIs(type(value), F)
+                        self.assertEqual(value, expected)
+                for side, group in zip((0, 1, 2, 3, 4, 5, -1), normalized['sq']):
+                    self.assertIs(type(group[0]), int)
+                    self.assertIs(type(group[1]), int)
+                    self.assertEqual(group[:2], [side, 1])
+                    for value in group[2:]:
+                        self.assertIs(type(value), F)
+                        self.assertEqual(value, expected)
+                self.assertEqual(axes, tuple(tuple(F(x) for x in a) for a in data['axes']))
+                self.assertEqual(kept, {0: (0, 0, 0)})
+                self.assertEqual(by_cell, {(0, 0, 0): 0})
+                self.assertEqual(normalized['ext'], [0, 0, 0])
+                self.assertEqual(normalized['eb'], [])
+                self.assertEqual(normalized['bq_n'], [])
+
+    def test_pair_dump_retains_low_component_without_binary64_collapse(self):
+        examples = [([1.25, .03125], F(41, 32)),
+                    ([1, 2**-54], F(1)+F(1, 2**54)),
+                    ([1, -2**-54], F(1)-F(1, 2**54)),
+                    ([-1, 2**-54], -F(1)+F(1, 2**54)),
+                    ([.1, 2**-60], F(3602879701896397, 2**55)+F(1, 2**60)),
+                    ([0, 2**-1074], F(1, 2**1074)),
+                    ([1, 2**-1074], F(1)+F(1, 2**1074))]
+        for pair, expected in examples:
+            with self.subTest(pair=pair):
+                data, case = self.pair_dump()
+                data['cut'][0]['poly_vol'] = pair
+                actual = self.read_pair_dump(data, case)[3][0]['poly_vol']
+                self.assertEqual(actual, expected)
+
+    def test_pair_dump_signed_zeros_and_cancellation_are_exact_zero(self):
+        pairs = [[hi, lo] for hi in (0.0, -0.0) for lo in (0.0, -0.0)]
+        pairs += [[1, -1], [-1, 1], [sys.float_info.max, -sys.float_info.max],
+                  [2**-1074, -2**-1074]]
+        for pair in pairs:
+            with self.subTest(pair=pair):
+                data, case = self.pair_dump()
+                for parent, key in self.accumulated_fields(data['cut'][0]):
+                    parent[key] = pair
+                normalized = self.read_pair_dump(data, case, fem=True)[3][0]
+                for parent, key in self.accumulated_fields(normalized):
+                    self.assertIs(type(parent[key]), F)
+                    self.assertEqual(parent[key], F(0))
+
+    def test_pair_dump_rejects_malformed_pairs_in_every_accumulated_field(self):
+        malformed = [None, 1, True, False, [], [1], [1, 0, 0], [True, 0], [0, False],
+                     [[1], 0], [1, [0]], ['1', 0], [0, {}]]
+        data, _ = self.pair_dump()
+        for index in range(len(self.accumulated_fields(data['cut'][0]))):
+            for pair in malformed:
+                with self.subTest(field=index, pair=pair):
+                    data, case = self.pair_dump()
+                    parent, key = self.accumulated_fields(data['cut'][0])[index]
+                    parent[key] = pair
+                    with self.assertRaises(AssertionError):
+                        self.read_pair_dump(data, case, fem=True)
+
+    def test_pair_dump_rejects_nonfinite_and_binary64_overflow_components(self):
+        # 1e309 is a finite Fraction at parse time but cannot represent a double.
+        data, _ = self.pair_dump()
+        for index in range(len(self.accumulated_fields(data['cut'][0]))):
+            for component in (0, 1):
+                for token in ('NaN', 'Infinity', '-Infinity', '1e309', '-1e309'):
+                    with self.subTest(field=index, component=component, token=token):
+                        data, case = self.pair_dump()
+                        parent, key = self.accumulated_fields(data['cut'][0])[index]
+                        parent[key] = [0, 0]
+                        parent[key][component] = 'component'
+                        content = json.dumps(data).replace('"component"', token)
+                        with tempfile.TemporaryDirectory() as directory:
+                            path = Path(directory)/'nonfinite.json'
+                            path.write_text(content, encoding='utf-8')
+                            with self.assertRaises(AssertionError):
+                                compare.validate_dump(compare.read_json(path), case, True)
+
+    def test_pair_dump_empty_surface_group_rejects_each_nonzero_sum(self):
+        for side in range(7):
+            for index in range(2, 6):
+                with self.subTest(side=side, index=index):
+                    data, case = self.pair_dump()
+                    # Even the smallest nonzero binary64 low part is not empty.
+                    data['cut'][0]['sq'][side][index] = [0, 2**-1074]
+                    with self.assertRaisesRegex(AssertionError, 'empty sq group has nonzero sums'):
+                        self.read_pair_dump(data, case)
+
     def test_union_process_failure_survives_resource_limit(self):
         # The child exit status must survive even when the wall budget is exceeded.
         for codes in ((23,), (0, 24)):
