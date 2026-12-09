@@ -17,6 +17,13 @@ apply_outline_cut(HexMeshArrays& mesh, const Footprint& outline, const CutOption
 } // namespace chipcae::mesh::cut
 
 namespace chipcae::mesh::cut::detail {
+// Implementation-only adapter defined with the shared transaction in plane_cut.cpp.
+Expected<std::optional<CutLayerArrays>>
+apply_outline_cut_union(HexMeshArrays& mesh,
+                        const std::vector<UnionPiece>& pieces,
+                        const CutGeometry& extra,
+                        const CutOptions& options,
+                        const std::vector<Real>& outline_phi);
 namespace {
 // Normalization has already failed; raw shoelace and translated fan areas can
 // disagree under coordinate offsets. Use non-collinearity to decide whether to
@@ -46,14 +53,7 @@ Expected<std::optional<CutLayerArrays>> apply_outline_cut_general(HexMeshArrays&
     if (outline.polygon.empty() && extra.planes.empty() && extra.unions.empty())
         return std::optional<CutLayerArrays>{};
     const auto legacy = [&](const Footprint& footprint) -> Expected<std::optional<CutLayerArrays>> {
-        auto candidate = mesh;
-        auto clipped = apply_outline_cut(candidate, footprint, options, extra);
-        if (!clipped)
-            return clipped.error();
-        if (candidate.elem_gid.empty())
-            return Error{"outline", "empty cut domain"};
-        mesh = std::move(candidate);
-        return clipped;
+        return apply_outline_cut(mesh, footprint, options, extra);
     };
     if (outline.polygon.empty())
         return legacy(outline);
@@ -132,16 +132,6 @@ Expected<std::optional<CutLayerArrays>> apply_outline_cut_general(HexMeshArrays&
     auto opt = options;
     opt.export_polyhedra = true;
     opt.keep_void = false;
-    auto candidate = mesh;
-    auto clipped = build_cut_layer_union(candidate, pieces, extra, opt, outline_phi);
-    if (!clipped) {
-        if (!extra.unions.empty() || clipped.error().path == "outline.unsupported")
-            return clipped.error();
-        return Error{"outline", clipped.error().path + ": " + clipped.error().reason};
-    }
-    if (candidate.elem_gid.empty())
-        return Error{"outline", "empty cut domain"};
-    mesh = std::move(candidate);
-    return std::optional<CutLayerArrays>{std::move(clipped.value())};
+    return apply_outline_cut_union(mesh, pieces, extra, opt, outline_phi);
 }
 } // namespace chipcae::mesh::cut::detail
