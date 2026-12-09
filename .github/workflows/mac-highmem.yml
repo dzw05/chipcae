@@ -91,12 +91,27 @@ jobs:
         run: python3 -c "import numpy, h5py"
 
       # PieceUnion bitwise gates (tests/solve/CMakeLists.txt) need an independently
-      # built main solver at the common comparison base: the first parent of the
-      # #357 merge (14c96dac), i.e. main before PieceUnion landed.
+      # built main solver using ci.yml's event base rule, or the tested commit's
+      # first parent for manual/scheduled runs.
       - name: Build PieceUnion main reference solver
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
         run: |
           set -euo pipefail
-          base=351f3b057f779e6061f71ca1ba62a5b28b664f54
+          base=${PR_BASE_SHA:-$PUSH_BEFORE_SHA}
+          if [[ -n "$base" && "$base" != 0000000000000000000000000000000000000000 ]]; then
+            how="event base (ci.yml rule: PR_BASE_SHA or PUSH_BEFORE_SHA)"
+          else
+            tested="$GITHUB_SHA"
+            base=$(git rev-parse --verify --quiet "${tested}^1" || true)
+            how="first parent of tested commit ${tested} (workflow_dispatch/schedule)"
+          fi
+          if [[ -z "$base" || "$base" == 0000000000000000000000000000000000000000 ]] || ! git cat-file -e "${base}^{commit}"; then
+            echo "PieceUnion main reference: cannot determine comparison base (tested=${GITHUB_SHA:-unknown})" >&2
+            exit 1
+          fi
+          echo "PieceUnion main reference: base=$base; method=$how; tested=$GITHUB_SHA"
           ref="$RUNNER_TEMP/main-ref"
           git cat-file -e "$base^{commit}"
           git worktree prune
@@ -104,6 +119,7 @@ jobs:
           git worktree add --detach "$ref" "$base"
           start=$(date +%s)
           cmake -S "$ref" -B "$ref/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCHIPCAE_BUILD_TESTS=OFF \
             -DCHIPCAE_ENABLE_MPI=ON -DCHIPCAE_ENABLE_HDF5=ON \
             -DCHIPCAE_ENABLE_MFEM=ON -DCHIPCAE_ENABLE_JSONCONS=ON -DCHIPCAE_ENABLE_ECAD=ON \
             -DCMAKE_PREFIX_PATH="$HOME/chipcae-env/env;$HOME/chipcae-mac/deps/mfem;$HOME/chipcae-mac/deps/jsoncons" \

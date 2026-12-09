@@ -45,12 +45,10 @@ void require(bool condition, const std::string& message, int code = 2) {
 void check(PetscErrorCode code, int exit_code = 2) {
     if (code) {
         const char* message = nullptr;
-        const char* detail = nullptr;
-        PetscErrorMessage(code, &message, &detail);
+        PetscErrorMessage(code, &message, nullptr);
         throw Failure(exit_code,
                       std::string(code == PETSC_ERR_SUP ? "PETSC_ERR_SUP: " : "") +
-                          (message ? message : "PETSc error") +
-                          (detail ? std::string(": ") + detail : ""));
+                          (message ? message : "PETSc error"));
     }
 }
 template <typename T, PetscErrorCode (*Destroy)(T*)>
