@@ -1010,13 +1010,16 @@ int run(const RunInputs& inputs, const std::filesystem::path& output) {
             if (!solved) {
                 Direct direct;
                 direct.k1_eligible = !clipped.has_value();
-                std::string timing, failure;
+                std::string timing, failure, backend_event;
                 try {
                     residual = direct.solve(*matrix, b, x, inputs.linear, name);
                     iterations = direct.iterations;
                     auto solve_end = std::chrono::steady_clock::now();
+                    // The field name stays the first token. Parsers of this line
+                    // take that token as T or U. The backend record is its own line.
+                    backend_event = direct.backend_event;
                     timing =
-                        direct.backend_event + " " + name + " assembly_seconds=" +
+                        name + " assembly_seconds=" +
                         std::to_string(
                             std::chrono::duration<double>(solve_start - assembly_start).count()) +
                         " PETSc_CSR_seconds=" + std::to_string(direct.assembly_seconds) +
@@ -1051,11 +1054,17 @@ int run(const RunInputs& inputs, const std::filesystem::path& output) {
                     throw std::runtime_error(relay(failure, failed_rank));
                 // Only rank zero owns the writer. Finish all collectives before emitting so
                 // a writer failure cannot leave another rank waiting for the next broadcast.
-                std::vector<std::string> timings;
+                std::vector<std::string> backend_events, timings;
+                for (int source = 0; source < log_ranks; ++source)
+                    backend_events.push_back(relay(backend_event, source));
                 for (int source = 0; source < log_ranks; ++source)
                     timings.push_back(relay(timing, source));
-                for (int source = 0; source < log_ranks; ++source)
+                for (int source = 0; source < log_ranks; ++source) {
+                    const auto& event = backend_events[static_cast<std::size_t>(source)];
+                    if (!event.empty())
+                        emit(io::LogLine{1, source, event, "", 0});
                     emit(io::LogLine{1, source, timings[static_cast<std::size_t>(source)], "", 0});
+                }
             }
             form.RecoverFEMSolution(x, rhs, field);
             ++window;
