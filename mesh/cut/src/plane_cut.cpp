@@ -747,6 +747,33 @@ std::optional<Error> validate_options(const CutOptions& o) {
         return Error{"cut/options", "invalid thresholds"};
     return std::nullopt;
 }
+std::optional<Error> validate_source_lengths(const HexMeshArrays& mesh) {
+    const auto length_error =
+        [](const char* name, std::size_t actual, std::size_t expected, bool optional = false) {
+            return Error{"cut",
+                         std::string(name) + " length: actual=" + std::to_string(actual) +
+                             ", expected=" + (optional ? "0 or " : "") + std::to_string(expected)};
+        };
+    const auto nodes = mesh.node_gid.size();
+    if (mesh.vertices.size() % 3 != 0 || mesh.vertices.size() / 3 != nodes) {
+        // Keep both the shape check and its diagnostic free of size overflow.
+        const auto expected = nodes <= std::numeric_limits<std::size_t>::max() / 3
+                                  ? std::to_string(3 * nodes)
+                                  : "3 * " + std::to_string(nodes);
+        return Error{"cut",
+                     "vertices length: actual=" + std::to_string(mesh.vertices.size()) +
+                         ", expected=" + expected};
+    }
+    if (mesh.elem_gid.size() != mesh.attribute.size())
+        return length_error("elem_gid", mesh.elem_gid.size(), mesh.attribute.size());
+    if (mesh.partitioning.size() != 0 && mesh.partitioning.size() != mesh.elem_gid.size())
+        return length_error("partitioning", mesh.partitioning.size(), mesh.elem_gid.size(), true);
+    if (mesh.node_layer.size() != 0 && mesh.node_layer.size() != nodes)
+        return length_error("node_layer", mesh.node_layer.size(), nodes, true);
+    if (mesh.node_column.size() != 0 && mesh.node_column.size() != nodes)
+        return length_error("node_column", mesh.node_column.size(), nodes, true);
+    return std::nullopt;
+}
 // Bound batch growth while retaining amortized linear movement of the stored values.
 template <class T>
 void reserve_batch(std::vector<T>& values, std::size_t required) {
@@ -762,6 +789,9 @@ Expected<CutLayerArrays> generate(const HexMeshArrays& m,
                                   const std::vector<Real>* outline_phi = nullptr,
                                   bool union_call = false,
                                   const BodyPieces* body_pieces = nullptr) {
+    // Generation reads coordinates and GIDs before the finalization transaction.
+    if (auto error = validate_source_lengths(m))
+        return *error;
     if (auto error = validate_options(o))
         return *error;
     if (outline_phi && outline_phi->size() != m.vertices.size() / 3)
@@ -1654,6 +1684,8 @@ Expected<PreparedCut> prepare_finalize(const HexMeshArrays& mesh,
                                        const CutOptions& o,
                                        Expected<CutLayerArrays> result,
                                        bool union_call = false) {
+    if (auto error = validate_source_lengths(mesh))
+        return *error;
     if (!result)
         return result.error();
     PreparedCut prepared;
@@ -1814,6 +1846,9 @@ Expected<PreparedCut> prepare_finalize(const HexMeshArrays& mesh,
     return prepared;
 }
 CutLayerArrays commit_finalize(HexMeshArrays& mesh, PreparedCut&& prepared) {
+    const bool has_partitioning = !mesh.partitioning.empty();
+    const bool has_node_layer = !mesh.node_layer.empty();
+    const bool has_node_column = !mesh.node_column.empty();
     auto& m = prepared.mesh;
     // Every destination is at or below its source. All allocating work and error
     // returns have finished; only scalar moves, shrinking and swaps remain.
@@ -1822,24 +1857,30 @@ CutLayerArrays commit_finalize(HexMeshArrays& mesh, PreparedCut&& prepared) {
         for (int j = 0; j < 8; ++j)
             mesh.hex[8 * target + j] = prepared.node_map[mesh.hex[8 * e + j]];
         mesh.elem_gid[target] = mesh.elem_gid[e];
-        mesh.partitioning[target] = mesh.partitioning[e];
+        if (has_partitioning)
+            mesh.partitioning[target] = mesh.partitioning[e];
     }
     mesh.hex.resize(8 * m.attribute.size());
     mesh.elem_gid.resize(m.attribute.size());
-    mesh.partitioning.resize(m.attribute.size());
+    if (has_partitioning)
+        mesh.partitioning.resize(m.attribute.size());
     for (std::size_t v = 0; v < prepared.node_map.size(); ++v)
         if (const auto target = prepared.node_map[v]; target >= 0) {
             const auto offset = static_cast<std::size_t>(target);
             for (int d = 0; d < 3; ++d)
                 mesh.vertices[3 * offset + d] = mesh.vertices[3 * v + d];
             mesh.node_gid[target] = mesh.node_gid[v];
-            mesh.node_layer[target] = mesh.node_layer[v];
-            mesh.node_column[target] = mesh.node_column[v];
+            if (has_node_layer)
+                mesh.node_layer[target] = mesh.node_layer[v];
+            if (has_node_column)
+                mesh.node_column[target] = mesh.node_column[v];
         }
     mesh.vertices.resize(3 * prepared.kept_nodes);
     mesh.node_gid.resize(prepared.kept_nodes);
-    mesh.node_layer.resize(prepared.kept_nodes);
-    mesh.node_column.resize(prepared.kept_nodes);
+    if (has_node_layer)
+        mesh.node_layer.resize(prepared.kept_nodes);
+    if (has_node_column)
+        mesh.node_column.resize(prepared.kept_nodes);
     mesh.attribute.swap(m.attribute);
     mesh.pending_cut.swap(m.pending_cut);
     mesh.bdr_quad.swap(m.bdr_quad);

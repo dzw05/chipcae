@@ -359,14 +359,20 @@ BadLength corrupt(HexMeshArrays& mesh, unsigned variant) {
             mesh.vertices.insert(mesh.vertices.end(), {0.0, 0.0, 0.0}); // No corresponding GID.
         return {"vertices", mesh.vertices.size(), expected, false};
     }
-    const auto expected = mesh.attribute.size();
-    mesh.elem_gid.resize(variant == 8 ? expected - 1 : expected + 1);
-    return {"elem_gid", mesh.elem_gid.size(), expected, false};
+    if (variant < 10) {
+        const auto expected = mesh.attribute.size();
+        mesh.elem_gid.resize(variant == 8 ? expected - 1 : expected + 1);
+        return {"elem_gid", mesh.elem_gid.size(), expected, false};
+    }
+    const auto expected = mesh.vertices.size();
+    // Reject short coordinates before generate reads the final node's triple.
+    mesh.vertices.resize(expected - (variant == 10 ? 1 : 3));
+    return {"vertices", mesh.vertices.size(), expected, false};
 }
 
 void invalid_lengths(Cases& cases) {
     for (auto entry : entries)
-        for (unsigned variant = 0; variant < 10; ++variant) {
+        for (unsigned variant = 0; variant < 12; ++variant) {
             cases.run(name(entry) + "/bad_length=" + std::to_string(variant), [=] {
                 auto mesh = fixture();
                 const auto bad = corrupt(mesh, variant);
