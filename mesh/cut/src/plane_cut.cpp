@@ -766,6 +766,15 @@ std::optional<Error> validate_source_lengths(const HexMeshArrays& mesh) {
     }
     if (mesh.elem_gid.size() != mesh.attribute.size())
         return length_error("elem_gid", mesh.elem_gid.size(), mesh.attribute.size());
+    const auto elements = mesh.elem_gid.size();
+    if (mesh.hex.size() % 8 != 0 || mesh.hex.size() / 8 != elements) {
+        const auto expected = elements <= std::numeric_limits<std::size_t>::max() / 8
+                                  ? std::to_string(8 * elements)
+                                  : "8 * " + std::to_string(elements);
+        return Error{"cut",
+                     "hex length: actual=" + std::to_string(mesh.hex.size()) +
+                         ", expected=" + expected};
+    }
     if (mesh.partitioning.size() != 0 && mesh.partitioning.size() != mesh.elem_gid.size())
         return length_error("partitioning", mesh.partitioning.size(), mesh.elem_gid.size(), true);
     if (mesh.node_layer.size() != 0 && mesh.node_layer.size() != nodes)
@@ -789,7 +798,7 @@ Expected<CutLayerArrays> generate(const HexMeshArrays& m,
                                   const std::vector<Real>* outline_phi = nullptr,
                                   bool union_call = false,
                                   const BodyPieces* body_pieces = nullptr) {
-    // Generation reads coordinates and GIDs before the finalization transaction.
+    // Generation reads coordinates, connectivity and GIDs before the finalization transaction.
     if (auto error = validate_source_lengths(m))
         return *error;
     if (auto error = validate_options(o))

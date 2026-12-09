@@ -364,15 +364,37 @@ BadLength corrupt(HexMeshArrays& mesh, unsigned variant) {
         mesh.elem_gid.resize(variant == 8 ? expected - 1 : expected + 1);
         return {"elem_gid", mesh.elem_gid.size(), expected, false};
     }
-    const auto expected = mesh.vertices.size();
-    // Reject short coordinates before generate reads the final node's triple.
-    mesh.vertices.resize(expected - (variant == 10 ? 1 : 3));
-    return {"vertices", mesh.vertices.size(), expected, false};
+    if (variant < 12) {
+        const auto expected = mesh.vertices.size();
+        // Reject short coordinates before generate reads the final node's triple.
+        mesh.vertices.resize(expected - (variant == 10 ? 1 : 3));
+        return {"vertices", mesh.vertices.size(), expected, false};
+    }
+    const auto expected = mesh.hex.size();
+    // Cover incomplete octets, missing/extra complete elements, and absent connectivity.
+    switch (variant) {
+    case 12:
+        mesh.hex.resize(expected - 1);
+        break;
+    case 13:
+        mesh.hex.resize(expected + 1);
+        break;
+    case 14:
+        mesh.hex.resize(expected - 8);
+        break;
+    case 15:
+        mesh.hex.resize(expected + 8);
+        break;
+    default:
+        mesh.hex.clear();
+        break;
+    }
+    return {"hex", mesh.hex.size(), expected, false};
 }
 
 void invalid_lengths(Cases& cases) {
     for (auto entry : entries)
-        for (unsigned variant = 0; variant < 12; ++variant) {
+        for (unsigned variant = 0; variant < 17; ++variant) {
             cases.run(name(entry) + "/bad_length=" + std::to_string(variant), [=] {
                 auto mesh = fixture();
                 const auto bad = corrupt(mesh, variant);
