@@ -1,5 +1,6 @@
 // Test-only public-API observer. Expected geometry is computed independently in Python.
 #include "chipcae/mesh/cut/outline_cut.hpp"
+#include "exact_accum.hpp"
 #include "support.hpp"
 #ifdef CHIPCAE_ENABLE_MFEM
 #include "../../integration/mesh_p1/runtime.hpp"
@@ -24,6 +25,26 @@
 namespace {
 using namespace chipcae::mesh;
 using sp5::require;
+using Scalar = exact_accum::DoubleDouble;
+
+std::ostream& operator<<(std::ostream& out, Scalar value) {
+    // Each decimal component round-trips its binary64 identity. Never round
+    // hi+lo to a single double: the corner interval gate needs the low part.
+    auto component = [&](double v) {
+        if (std::isnan(v))
+            out << "NaN";
+        else if (std::isinf(v))
+            out << (std::signbit(v) ? "-Infinity" : "Infinity");
+        else
+            out << std::setprecision(std::numeric_limits<double>::max_digits10) << v;
+    };
+    out << '[';
+    component(value.hi);
+    out << ',';
+    component(value.lo);
+    return out << ']';
+}
+
 #ifdef CHIPCAE_ENABLE_MFEM
 struct RuntimeGuard {
     RuntimeGuard(int& argc, char** argv) { k1::init_runtime(argc, argv); }
@@ -132,10 +153,10 @@ constexpr std::array<std::array<int, 3>, 10> powers{{{0, 0, 0},
                                                      {0, 2, 0},
                                                      {0, 1, 1},
                                                      {0, 0, 2}}};
-using Moments = std::array<long double, 10>;
-void accumulate(Moments& m, const std::array<long double, 3>& x, long double w) {
+using Moments = std::array<Scalar, 10>;
+void accumulate(Moments& m, const std::array<Scalar, 3>& x, Scalar w) {
     for (std::size_t i = 0; i < powers.size(); ++i) {
-        long double v = w;
+        Scalar v = w;
         for (int d = 0; d < 3; ++d)
             for (int p = 0; p < powers[i][d]; ++p)
                 v *= x[d];
@@ -147,8 +168,7 @@ void moments(std::ostream& out, const Moments& m) {
     for (std::size_t i = 0; i < m.size(); ++i) {
         if (i)
             out << ',';
-        out << '"' << powers[i][0] << powers[i][1] << powers[i][2] << "\":" << std::setprecision(21)
-            << m[i];
+        out << '"' << powers[i][0] << powers[i][1] << powers[i][2] << "\":" << m[i];
     }
     out << '}';
 }
@@ -226,7 +246,7 @@ void dump(const Json& input, const char* path, bool use_mfem) {
 #else
     (void)use_mfem;
 #endif
-    std::map<chipcae::Index, long double> poly_volume;
+    std::map<chipcae::Index, Scalar> poly_volume;
     require(c.polyhedra.has_value(), "public outline cut must export polyhedra");
     for (std::size_t p = 0; p < c.polyhedra->volume.size(); ++p)
         poly_volume[c.polyhedra->parent_elem_gid.at(p)] += c.polyhedra->volume[p];
@@ -241,7 +261,7 @@ void dump(const Json& input, const char* path, bool use_mfem) {
     }
     out << "],\"snap_phi\":" << std::setprecision(17) << co.snap_phi
         << ",\"quad_degree\":" << co.quad_degree << ",\"kept\":[";
-    std::vector<std::array<long double, 3>> lower(mesh.elem_gid.size()), size(lower.size());
+    std::vector<std::array<Scalar, 3>> lower(mesh.elem_gid.size()), size(lower.size());
     for (std::size_t e = 0; e < mesh.elem_gid.size(); ++e) {
         if (e)
             out << ',';
@@ -261,7 +281,7 @@ void dump(const Json& input, const char* path, bool use_mfem) {
                     "parent bounds must match axes");
             out << ',' << (it - axis.begin());
             lower[e][d] = lo;
-            size[e][d] = static_cast<long double>(hi) - lo;
+            size[e][d] = Scalar(hi) - Scalar(lo);
         }
         out << ']';
     }
@@ -272,9 +292,9 @@ void dump(const Json& input, const char* path, bool use_mfem) {
         const auto e = static_cast<std::size_t>(c.cut_elem[sub]);
         const auto gid = mesh.elem_gid.at(e);
         require(gid == c.cut_elem_gid.at(sub), "cut GID mapping");
-        const long double parent = size[e][0] * size[e][1] * size[e][2];
+        const Scalar parent = size[e][0] * size[e][1] * size[e][2];
         Moments mapped{}, physical{};
-        long double weight_sum = 0;
+        Scalar weight_sum = 0;
 #ifdef CHIPCAE_ENABLE_MFEM
         mfem::ElementTransformation* transform = nullptr;
         if (adapter) {
@@ -286,11 +306,11 @@ void dump(const Json& input, const char* path, bool use_mfem) {
         }
 #endif
         for (Local q = c.vq_off[sub]; q < c.vq_off[sub + 1]; ++q) {
-            std::array<long double, 3> x{};
+            std::array<Scalar, 3> x{};
             for (int d = 0; d < 3; ++d)
-                x[d] = lower[e][d] + c.vq_xi[d][q] * size[e][d];
+                x[d] = lower[e][d] + Scalar(c.vq_xi[d][q]) * size[e][d];
             weight_sum += c.vq_w[q];
-            accumulate(mapped, x, static_cast<long double>(c.vq_w[q]) * parent);
+            accumulate(mapped, x, Scalar(c.vq_w[q]) * parent);
 #ifdef CHIPCAE_ENABLE_MFEM
             if (transform) {
                 mfem::IntegrationPoint ip;
@@ -300,14 +320,14 @@ void dump(const Json& input, const char* path, bool use_mfem) {
                 transform->Transform(ip, point);
                 for (int d = 0; d < 3; ++d)
                     x[d] = point[d];
-                accumulate(physical, x, static_cast<long double>(c.vq_w[q]) * transform->Weight());
+                accumulate(physical, x, Scalar(c.vq_w[q]) * Scalar(transform->Weight()));
             }
 #endif
         }
-        long double fraction = 0;
+        Scalar fraction = 0;
         for (Local sidx = c.sub_off[sub]; sidx < c.sub_off[sub + 1]; ++sidx)
             fraction += c.sub_volfrac[sidx];
-        out << "{\"gid\":" << gid << ",\"volfrac\":" << std::setprecision(21) << fraction
+        out << "{\"gid\":" << gid << ",\"volfrac\":" << fraction
             << ",\"poly_vol\":" << poly_volume.at(gid) << ",\"vq_w_sum\":" << weight_sum
             << ",\"mom\":";
         moments(out, mapped);
@@ -321,18 +341,19 @@ void dump(const Json& input, const char* path, bool use_mfem) {
                 out << ',';
             int side = group < 6 ? group : -1;
             std::size_t count = 0;
-            std::array<long double, 4> sums{};
+            std::array<Scalar, 4> sums{};
             for (Local q = c.sq_off[sub]; q < c.sq_off[sub + 1]; ++q) {
                 if (c.sq_side[q] != side)
                     continue;
                 ++count; // Raw records, including zero weights.
                 sums[0] += c.sq_w[q];
                 for (int d = 0; d < 3; ++d)
-                    sums[d + 1] += c.sq_w[q] * (lower[e][d] + c.sq_xi[d][q] * size[e][d]);
+                    sums[d + 1] +=
+                        Scalar(c.sq_w[q]) * (lower[e][d] + Scalar(c.sq_xi[d][q]) * size[e][d]);
             }
             out << '[' << side << ',' << count;
             for (auto v : sums)
-                out << ',' << std::setprecision(21) << v;
+                out << ',' << v;
             out << ']';
         }
         out << "],\"eb\":[";
