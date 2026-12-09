@@ -60,6 +60,7 @@ if(CHIPCAE_ENABLE_JSONCONS AND CHIPCAE_ENABLE_MFEM AND CHIPCAE_ENABLE_MPI AND CH
         endif()
         message(STATUS "chipcae-solve METIS include: ${CHIPCAE_SOLVE_METIS_INCLUDE_DIR}")
         message(STATUS "chipcae-solve METIS library: ${CHIPCAE_SOLVE_METIS_LIBRARY}")
+        message(STATUS "chipcae-solve LAPACK/BLAS: petscblaslapack.h LAPACKpotrf_ BLAStrsm_ BLASsyrk_ BLASgemv_ BLASaxpy_ via PETSc")
         target_include_directories(chipcae_solve_backend PRIVATE ${CHIPCAE_SOLVE_METIS_INCLUDE_DIR})
         target_link_libraries(chipcae_solve_backend PUBLIC ${CHIPCAE_SOLVE_METIS_LIBRARY})
     endif()

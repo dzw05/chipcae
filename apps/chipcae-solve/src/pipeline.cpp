@@ -1,3 +1,4 @@
+#include "cached_hex_elasticity.hpp"
 #include "cached_hex_load.hpp"
 #include "chipcae/io/event_log.hpp"
 #include "chipcae/io/vtkhdf_results.hpp"
@@ -11,12 +12,12 @@
 #include "cut_convection.hpp"
 #include "cut_output.hpp"
 #include "direct_refine.hpp"
+#include "direct_route.hpp"
 #include "fvm_pipeline.hpp"
 #include "k1_stop.hpp"
 #include "outline_contains.hpp"
 #include "q2_export.hpp"
 #include "sha256.hpp"
-#include "supernodal_spd.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -29,9 +30,6 @@
 #include <limits>
 #include <map>
 #include <memory>
-#if defined(MFEM_USE_METIS)
-#include <metis.h>
-#endif
 #include <mfem.hpp>
 #include <numeric>
 #include <petscksp.h>
@@ -50,102 +48,6 @@ void check(PetscErrorCode code) {
     if (code)
         throw std::runtime_error("PETSc error " + std::to_string(code));
 }
-// Spot-check off-diagonal pairs. A full scan is O(nnz); 32 pairs catch a
-// nonsymmetric operator before Cholesky reads only one triangle.
-bool spot_symmetric(int n, const int* row_ptr, const int* columns, const double* values) {
-    int checked = 0;
-    for (int row = 0; row < n && checked < 32; ++row) {
-        for (int p = row_ptr[row]; p < row_ptr[row + 1] && checked < 32; ++p) {
-            const int column = columns[p];
-            if (column <= row)
-                continue;
-            const double above = values[p];
-            double below = 0;
-            bool found = false;
-            for (int q = row_ptr[column]; q < row_ptr[column + 1]; ++q)
-                if (columns[q] == row) {
-                    below = values[q];
-                    found = true;
-                    break;
-                }
-            if (!found)
-                return false;
-            const double scale = std::max(std::abs(above), std::abs(below));
-            if (scale > 0 && std::abs(above - below) > 1e-8 * scale)
-                return false;
-            ++checked;
-        }
-    }
-    return true;
-}
-#if defined(MFEM_USE_METIS)
-// METIS nested dissection on the assembled graph. perm[new] = old.
-// libmetis is an explicit link of chipcae_solve_backend. Without MFEM_USE_METIS
-// the caller uses PETSc nested dissection instead.
-bool metis_permutation(
-    int n, const int* row_ptr, const int* columns, std::vector<int>& perm, int block) {
-    if (block < 1 || n % block != 0)
-        block = 1;
-    const int nodes = n / block;
-    // Quotient graph: one vertex per block of `block` consecutive unknowns.
-    // A stamp records which source node has already counted each neighbor.
-    std::vector<int> stamp(static_cast<std::size_t>(nodes), -1);
-    std::vector<idx_t> degree(static_cast<std::size_t>(nodes), 0);
-    for (int row = 0; row < n; ++row) {
-        const int node = row / block;
-        for (int p = row_ptr[row]; p < row_ptr[row + 1]; ++p) {
-            const int column = columns[p];
-            if (column == row)
-                continue;
-            const int other = column / block;
-            if (other == node || stamp[static_cast<std::size_t>(other)] == node)
-                continue;
-            stamp[static_cast<std::size_t>(other)] = node;
-            ++degree[static_cast<std::size_t>(node)];
-        }
-    }
-    std::vector<idx_t> xadj(static_cast<std::size_t>(nodes) + 1, 0);
-    for (int node = 0; node < nodes; ++node)
-        xadj[static_cast<std::size_t>(node) + 1] =
-            xadj[static_cast<std::size_t>(node)] + degree[static_cast<std::size_t>(node)];
-    std::vector<idx_t> adj(static_cast<std::size_t>(xadj.back()));
-    std::fill(stamp.begin(), stamp.end(), -1);
-    std::vector<idx_t> cursor = xadj;
-    for (int row = 0; row < n; ++row) {
-        const int node = row / block;
-        for (int p = row_ptr[row]; p < row_ptr[row + 1]; ++p) {
-            const int column = columns[p];
-            if (column == row)
-                continue;
-            const int other = column / block;
-            if (other == node || stamp[static_cast<std::size_t>(other)] == node)
-                continue;
-            stamp[static_cast<std::size_t>(other)] = node;
-            adj[static_cast<std::size_t>(cursor[static_cast<std::size_t>(node)]++)] = other;
-        }
-    }
-    idx_t nvtxs = nodes;
-    idx_t options[METIS_NOPTIONS];
-    METIS_SetDefaultOptions(options);
-    options[METIS_OPTION_SEED] = 0;
-    options[METIS_OPTION_NUMBERING] = 0;
-    std::vector<idx_t> forward(static_cast<std::size_t>(nodes)),
-        inverse(static_cast<std::size_t>(nodes));
-    if (METIS_NodeND(
-            &nvtxs, xadj.data(), adj.data(), nullptr, options, forward.data(), inverse.data()) !=
-        METIS_OK)
-        return false;
-    // METIS: A'[i] = A[perm[i]], so perm[new] = old. That is the vector this
-    // factorization applies. iperm is the opposite map and is not an ordering.
-    perm.resize(static_cast<std::size_t>(n));
-    for (int node = 0; node < nodes; ++node) {
-        const int old_node = static_cast<int>(forward[static_cast<std::size_t>(node)]);
-        for (int component = 0; component < block; ++component)
-            perm[static_cast<std::size_t>(node * block + component)] = old_node * block + component;
-    }
-    return true;
-}
-#endif
 // Element (and ghost-face) coupling of a vector H1 space, expanded from the
 // scalar node graph so each row's columns are sorted. The arrays must outlive
 // the BilinearForm that wraps them.
@@ -273,9 +175,7 @@ struct PetscSession {
     ~PetscSession() { PetscFinalize(); }
 };
 struct Direct {
-    Mat mat = nullptr;
-    Vec rhs = nullptr, solution = nullptr;
-    KSP ksp = nullptr;
+    DirectRoute route;
     std::uint32_t iterations = 0;
     double assembly_seconds = 0, factor_seconds = 0, refine_seconds = 0;
     RefineResult refinement;
@@ -309,12 +209,6 @@ struct Direct {
     }
     Vector scaled_rhs, scaled_solution;
     std::string backend_event;
-    ~Direct() {
-        KSPDestroy(&ksp);
-        VecDestroy(&rhs);
-        VecDestroy(&solution);
-        MatDestroy(&mat);
-    }
     double solve(const SparseMatrix& a,
                  const Vector& b,
                  Vector& x,
@@ -347,8 +241,6 @@ struct Direct {
         for (int i = 0; i < n; ++i)
             for (int j = a.GetI()[i]; j < a.GetI()[i + 1]; ++j)
                 values[j] /= diagonal[i] * diagonal[a.GetJ()[j]];
-        check(MatCreateSeqAIJ(PETSC_COMM_SELF, n, n, 0, nullptr, &mat));
-        check(MatSeqAIJSetPreallocationCSR(mat, rows.data(), columns.data(), values.data()));
         assembly_seconds =
             std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
         scaled_rhs = b;
@@ -356,109 +248,18 @@ struct Direct {
         scaled_solution = 0.;
         for (int i = 0; i < n; ++i)
             scaled_rhs[i] /= diagonal[i];
-        check(VecCreateSeqWithArray(PETSC_COMM_SELF, 1, n, scaled_rhs.GetData(), &rhs));
         x.SetSize(n);
         x = 0.0;
-        check(VecCreateSeqWithArray(PETSC_COMM_SELF, 1, n, scaled_solution.GetData(), &solution));
-        SupernodalSpd supernodal;
-        bool used_super = false;
-        // K1 corrections need PETSc's triangular solve. Modest systems are already
-        // fast under scalar LU and must keep that rounding.
-        const bool force_petsc = [] {
-            const char* mode = std::getenv("CHIPCAE_DIRECT_BACKEND");
-            if (!mode || std::string(mode) == "auto")
-                return false;
-            if (std::string(mode) == "petsc-lu")
-                return true;
-            throw std::runtime_error("CHIPCAE_DIRECT_BACKEND must be auto or petsc-lu");
-        }();
-        std::string backend = "petsc-lu";
-        std::string backend_reason = "n_at_most_" + std::to_string(kSupernodalMinOrder);
-        if (k1_ir)
-            backend_reason = "k1_ir";
-        else if (force_petsc)
-            backend_reason = "forced_petsc_lu";
-        bool ordered = false;
-        if (!k1_ir && !force_petsc && n > kSupernodalMinOrder) {
-            if (!spot_symmetric(n, rows.data(), columns.data(), values.data()))
-                backend_reason = "not_symmetric";
-            else {
-                std::vector<int> permutation;
-                // Vector elasticity is Ordering::byVDIM, three unknowns per node.
-                // Nested dissection on that node graph keeps each node's components
-                // together. The space is asserted byVDIM where it is built.
-                const int block = name == "U" && n % 3 == 0 ? 3 : 1;
-#if defined(MFEM_USE_METIS)
-                ordered = metis_permutation(n, rows.data(), columns.data(), permutation, block);
-#endif
-                if (!ordered) {
-                    IS row_perm = nullptr, col_perm = nullptr;
-                    check(MatGetOrdering(mat, MATORDERINGND, &row_perm, &col_perm));
-                    const PetscInt* order = nullptr;
-                    check(ISGetIndices(row_perm, &order));
-                    permutation.resize(static_cast<std::size_t>(n));
-                    for (int i = 0; i < n; ++i)
-                        permutation[static_cast<std::size_t>(i)] = static_cast<int>(order[i]);
-                    check(ISRestoreIndices(row_perm, &order));
-                    if (col_perm != row_perm)
-                        check(ISDestroy(&col_perm));
-                    check(ISDestroy(&row_perm));
-                }
-                const auto factor_begin = std::chrono::steady_clock::now();
-                used_super = supernodal.factor(
-                    n, rows.data(), columns.data(), values.data(), permutation.data());
-                factor_seconds =
-                    std::chrono::duration<double>(std::chrono::steady_clock::now() - factor_begin)
-                        .count();
-                if (!used_super) {
-                    factor_seconds = 0;
-                    backend_reason = supernodal.reject_reason() && supernodal.reject_reason()[0]
-                                         ? supernodal.reject_reason()
-                                         : "not_positive_definite";
-                } else {
-                    backend = "supernodal";
-                    backend_reason = ordered ? "metis_nd" : "petsc_nd";
-                }
-            }
-        }
-        std::int64_t factor_nnz = 0, peak_bytes = 0;
-        auto petsc_solve = [&] {
-            if (used_super) {
-                supernodal.solve(scaled_rhs.GetData(), scaled_solution.GetData());
-                factor_nnz = supernodal.factor_nnz();
-                peak_bytes = supernodal.peak_bytes();
-                return;
-            }
-            if (!ksp)
-                check(KSPCreate(PETSC_COMM_SELF, &ksp));
-            check(KSPSetOperators(ksp, mat, mat));
-            check(KSPSetType(ksp, KSPPREONLY));
-            PC pc;
-            check(KSPGetPC(ksp, &pc));
-            check(PCSetType(pc, PCLU));
-            check(PCFactorSetMatSolverType(pc, MATSOLVERPETSC));
-            check(PCFactorSetMatOrderingType(pc, MATORDERINGND));
-            const auto factor_begin = std::chrono::steady_clock::now();
-            check(KSPSetUp(ksp));
-            factor_seconds =
-                std::chrono::duration<double>(std::chrono::steady_clock::now() - factor_begin)
-                    .count();
-            scaled_solution = 0.;
-            check(KSPSolve(ksp, rhs, solution));
-            KSPConvergedReason reason;
-            check(KSPGetConvergedReason(ksp, &reason));
-            if (reason < 0)
-                throw std::runtime_error("PETSc LU failed");
-            Mat factor = nullptr;
-            check(PCFactorGetMatrix(pc, &factor));
-            MatInfo info;
-            check(MatGetInfo(factor, MAT_LOCAL, &info));
-            factor_nnz = static_cast<std::int64_t>(info.nz_used);
-            peak_bytes = static_cast<std::int64_t>(info.memory);
-        };
-        petsc_solve();
-        backend_event =
-            format_direct_backend_event(backend, backend_reason, n, factor_nnz, peak_bytes);
+        route.run(n,
+                  rows.data(),
+                  columns.data(),
+                  values.data(),
+                  scaled_rhs.GetData(),
+                  scaled_solution.GetData(),
+                  name,
+                  k1_ir);
+        factor_seconds = route.factor_seconds;
+        backend_event = route.event;
         KSPConvergedReason reason = KSP_CONVERGED_RTOL;
         for (int i = 0; i < n; ++i)
             x[i] = scaled_solution[i] / diagonal[i];
@@ -469,12 +270,12 @@ struct Direct {
                                         x.GetData(),
                                         [&](const double* residual, double* correction) {
                                             PetscScalar* rhs_data = nullptr;
-                                            check(VecGetArray(rhs, &rhs_data));
+                                            check(VecGetArray(route.rhs, &rhs_data));
                                             for (int j = 0; j < n; ++j)
                                                 rhs_data[j] = residual[j] / diagonal[j];
-                                            check(VecRestoreArray(rhs, &rhs_data));
-                                            check(KSPSolve(ksp, rhs, solution));
-                                            check(KSPGetConvergedReason(ksp, &reason));
+                                            check(VecRestoreArray(route.rhs, &rhs_data));
+                                            check(KSPSolve(route.ksp, route.rhs, route.solution));
+                                            check(KSPGetConvergedReason(route.ksp, &reason));
                                             if (reason < 0)
                                                 throw std::runtime_error("PETSc LU failed");
                                             for (int j = 0; j < n; ++j)
@@ -493,11 +294,11 @@ struct Direct {
                 [&](const Vector& residual, Vector& correction) {
                     for (int j = 0; j < n; ++j)
                         scaled_rhs[j] = residual[j] / diagonal[j];
-                    if (used_super)
-                        supernodal.solve(scaled_rhs.GetData(), scaled_solution.GetData());
+                    if (route.used_super)
+                        route.supernodal.solve(scaled_rhs.GetData(), scaled_solution.GetData());
                     else {
-                        check(KSPSolve(ksp, rhs, solution));
-                        check(KSPGetConvergedReason(ksp, &reason));
+                        check(KSPSolve(route.ksp, route.rhs, route.solution));
+                        check(KSPGetConvergedReason(route.ksp, &reason));
                         if (reason < 0)
                             throw std::runtime_error("PETSc LU failed");
                     }
@@ -615,62 +416,6 @@ public:
     double Eval(ElementTransformation& t, const IntegrationPoint& ip) override {
         double v = values.at(static_cast<std::size_t>(t.Attribute - 1));
         return temperature ? v * (temperature->GetValue(t, ip) - reference) : v;
-    }
-};
-class CachedHexElasticity : public BilinearFormIntegrator {
-    ElasticityIntegrator inner_;
-    struct Key {
-        int attribute;
-        std::uint64_t hx, hy, hz;
-        bool operator==(const Key& other) const {
-            return attribute == other.attribute && hx == other.hx && hy == other.hy &&
-                   hz == other.hz;
-        }
-    };
-    struct Hash {
-        std::size_t operator()(const Key& key) const {
-            std::size_t h = static_cast<std::size_t>(key.attribute);
-            for (std::uint64_t part : {key.hx, key.hy, key.hz})
-                h ^= part + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
-            return h;
-        }
-    };
-    std::unordered_map<Key, DenseMatrix, Hash> cache_;
-
-public:
-    CachedHexElasticity(Coefficient& lambda, Coefficient& mu) : inner_(lambda, mu) {}
-    void AssembleElementMatrix(const FiniteElement& element,
-                               ElementTransformation& transformation,
-                               DenseMatrix& matrix) override {
-        if (IntRule || element.GetGeomType() != Geometry::CUBE) {
-            inner_.SetIntRule(IntRule);
-            inner_.AssembleElementMatrix(element, transformation, matrix);
-            return;
-        }
-        const IntegrationPoint& center = Geometries.GetCenter(Geometry::CUBE);
-        transformation.SetIntPoint(&center);
-        const DenseMatrix& jacobian = transformation.Jacobian();
-        const double scale = std::max(
-            {std::abs(jacobian(0, 0)), std::abs(jacobian(1, 1)), std::abs(jacobian(2, 2)), 1.0});
-        const double off = std::abs(jacobian(0, 1)) + std::abs(jacobian(0, 2)) +
-                           std::abs(jacobian(1, 0)) + std::abs(jacobian(1, 2)) +
-                           std::abs(jacobian(2, 0)) + std::abs(jacobian(2, 1));
-        if (!(off <= 1e-12 * scale)) {
-            inner_.SetIntRule(nullptr);
-            inner_.AssembleElementMatrix(element, transformation, matrix);
-            return;
-        }
-        const Key key{transformation.Attribute,
-                      std::bit_cast<std::uint64_t>(jacobian(0, 0)),
-                      std::bit_cast<std::uint64_t>(jacobian(1, 1)),
-                      std::bit_cast<std::uint64_t>(jacobian(2, 2))};
-        const auto found = cache_.find(key);
-        if (found == cache_.end()) {
-            inner_.SetIntRule(nullptr);
-            inner_.AssembleElementMatrix(element, transformation, matrix);
-            cache_.emplace(key, matrix);
-        } else
-            matrix = found->second;
     }
 };
 class ConductivityCoefficient : public MatrixCoefficient {

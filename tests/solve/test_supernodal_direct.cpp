@@ -1,7 +1,10 @@
+#include "cached_hex_elasticity.hpp"
 #include "cached_hex_load.hpp"
 #include "chipcae/mesh/background/tensor_grid.hpp"
 #include "chipcae/mesh/cut/plane_cut.hpp"
 #include "chipcae/solvers/fem/cut_fem.hpp"
+#include "direct_route.hpp"
+#include "metis_order.hpp"
 #include "supernodal_spd.hpp"
 
 #include <cmath>
@@ -200,6 +203,85 @@ void compare_ghost_assembly() {
     require(gap == 0, "ghost assembly difference " + std::to_string(gap));
 }
 
+// METIS order, vector Q2 elasticity. Threshold 1e-8 is the product linear rtol.
+// The two direct solvers agree much more tightly on this mesh; 1e-8 covers the
+// condition-number amplification of roundoff.
+void compare_vector_q2_metis() {
+#if !defined(MFEM_USE_METIS)
+    throw std::runtime_error("this build has no METIS; the product would use PETSc ND");
+#else
+    Mesh mesh = Mesh::MakeCartesian3D(10, 10, 4, Element::HEXAHEDRON, 1.0, 1.0, 0.2);
+    H1_FECollection collection(2, 3);
+    FiniteElementSpace space(&mesh, &collection, 3, Ordering::byVDIM);
+    require(space.GetOrdering() == Ordering::byVDIM, "byVDIM");
+    BilinearForm form(&space);
+    ConstantCoefficient lambda(1.0), mu(1.0);
+    form.AddDomainIntegrator(new ElasticityIntegrator(lambda, mu));
+    form.Assemble();
+    form.Finalize();
+    // A unit shift removes the rigid-body kernel without eliminating rows, so
+    // both solvers see one unchanged SPD operator.
+    SparseMatrix& shifted = form.SpMat();
+    for (int i = 0; i < shifted.Height(); ++i)
+        shifted.Add(i, i, 1.0);
+    Vector rhs(shifted.Height());
+    rhs = 1.0;
+    auto* matrix = &shifted;
+    require(matrix->Height() > kSupernodalMinOrder && matrix->Height() % 3 == 0, "vector Q2 order");
+    std::vector<int> permutation;
+    require(metis_permutation(matrix->Height(), matrix->GetI(), matrix->GetJ(), permutation, 3),
+            "METIS order");
+    chipcae::solve::SupernodalSpd supernodal;
+    require(supernodal.factor(matrix->Height(),
+                              matrix->GetI(),
+                              matrix->GetJ(),
+                              matrix->GetData(),
+                              permutation.data()),
+            "vector supernodal factor");
+    Vector direct(rhs.Size()), lu(rhs.Size());
+    supernodal.solve(rhs.GetData(), direct.GetData());
+    petsc_lu(*matrix, rhs, lu);
+    const double gap = relative_max(direct, lu);
+    require(gap <= 1e-8, "METIS vector Q2 relative difference " + std::to_string(gap));
+#endif
+}
+
+// Product route: a positive diagonal with a negative eigenvalue is not SPD.
+// Cholesky rejects it and the same DirectRoute the solver uses falls back to LU.
+void product_fallback_not_spd() {
+    const int n = kSupernodalMinOrder + 1;
+    SparseMatrix matrix(n);
+    Vector rhs(n);
+    for (int i = 0; i < n; ++i) {
+        matrix.Add(i, i, 1.0);
+        rhs(i) = 1.0;
+    }
+    matrix.Add(0, 1, 3.0);
+    matrix.Add(1, 0, 3.0);
+    matrix.Finalize();
+    Vector reference(n);
+    petsc_lu(matrix, rhs, reference);
+    std::vector<double> solution(static_cast<std::size_t>(n), 0.0);
+    chipcae::solve::DirectRoute route;
+    route.run(n,
+              matrix.GetI(),
+              matrix.GetJ(),
+              matrix.GetData(),
+              rhs.GetData(),
+              solution.data(),
+              "T",
+              false);
+    require(!route.used_super, "indefinite matrix must not keep the Cholesky factor");
+    require(route.reason == "not_positive_definite", route.reason);
+    require(route.event.find("backend=petsc-lu") != std::string::npos, route.event);
+    require(route.event.find("reason=not_positive_definite") != std::string::npos, route.event);
+    Vector recovered(n);
+    for (int i = 0; i < n; ++i)
+        recovered(i) = solution[static_cast<std::size_t>(i)];
+    const double gap = relative_max(recovered, reference);
+    require(gap <= 1e-12, "fallback LU relative difference " + std::to_string(gap));
+}
+
 // (iv) The first element is integrated once and stored. A later element with the
 // same Jacobian reuses that vector. The copy matches the fresh integral of the
 // second element to a few ulps: both use the reference element and the same
@@ -221,6 +303,23 @@ void compare_load_cache() {
     require(relative_max(cached0, plain0) == 0, "cache miss must copy the integrator output");
     const double gap = relative_max(cached1, plain1);
     require(gap <= 1e-12, "cached load relative difference " + std::to_string(gap));
+    ConstantCoefficient lambda(1.0), mu(0.5);
+    chipcae::solve::CachedHexElasticity cached_stiffness(lambda, mu);
+    ElasticityIntegrator plain_stiffness(lambda, mu);
+    DenseMatrix cached_m0, plain_m0, cached_m1, plain_m1;
+    cached_stiffness.AssembleElementMatrix(element, *mesh.GetElementTransformation(0), cached_m0);
+    plain_stiffness.AssembleElementMatrix(element, *mesh.GetElementTransformation(0), plain_m0);
+    cached_stiffness.AssembleElementMatrix(element, *mesh.GetElementTransformation(1), cached_m1);
+    plain_stiffness.AssembleElementMatrix(element, *mesh.GetElementTransformation(1), plain_m1);
+    double miss = 0, hit = 0, scale = 0;
+    for (int i = 0; i < plain_m0.Height(); ++i)
+        for (int j = 0; j < plain_m0.Width(); ++j) {
+            miss = std::max(miss, std::abs(cached_m0(i, j) - plain_m0(i, j)));
+            hit = std::max(hit, std::abs(cached_m1(i, j) - plain_m1(i, j)));
+            scale = std::max(scale, std::abs(plain_m1(i, j)));
+        }
+    require(miss == 0, "stiffness cache miss must copy the integrator output");
+    require(scale > 0 && hit / scale <= 1e-12, "cached stiffness relative difference");
 }
 } // namespace
 
@@ -228,7 +327,9 @@ int main(int argc, char** argv) {
     PetscInitialize(&argc, &argv, nullptr, nullptr);
     try {
         compare_q2_poisson();
+        compare_vector_q2_metis();
         indefinite_falls_back();
+        product_fallback_not_spd();
         compare_ghost_assembly();
         compare_load_cache();
     } catch (const std::exception& error) {

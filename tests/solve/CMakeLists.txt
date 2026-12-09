@@ -423,6 +423,11 @@ if(_solve_backend)
     target_include_directories(chipcae_test_supernodal_direct PRIVATE
         ${PROJECT_SOURCE_DIR}/apps/chipcae-solve/src)
     target_link_libraries(chipcae_test_supernodal_direct PRIVATE chipcae::fem mfem)
+    if(MFEM_USE_METIS)
+        target_include_directories(chipcae_test_supernodal_direct PRIVATE
+            ${CHIPCAE_SOLVE_METIS_INCLUDE_DIR})
+        target_link_libraries(chipcae_test_supernodal_direct PRIVATE ${CHIPCAE_SOLVE_METIS_LIBRARY})
+    endif()
     chipcae_set_warnings(chipcae_test_supernodal_direct)
     add_test(NAME solve_supernodal_direct COMMAND chipcae_test_supernodal_direct)
     set_tests_properties(solve_supernodal_direct PROPERTIES
