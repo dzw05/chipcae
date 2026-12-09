@@ -13,9 +13,9 @@
 #endif
 
 // Every off-diagonal CSR pair, after duplicate columns in a row are summed.
-// A missing transpose, or a relative gap above 1e-8, refuses the supernodal
-// factor so PETSc LU sees the same matrix. The tolerance matches the previous
-// spot check; the coverage is the whole matrix.
+// Missing transposes count as zero. The absolute floor covers assembly roundoff
+// in near-zero couplings of the diagonally scaled matrix; larger gaps refuse
+// the supernodal factor so PETSc LU sees the same matrix.
 inline bool csr_symmetric(int n, const int* row_ptr, const int* columns, const double* values) {
     if (n <= 0)
         return true;
@@ -67,10 +67,9 @@ inline bool csr_symmetric(int n, const int* row_ptr, const int* columns, const d
             if (column == row)
                 continue;
             double other = 0;
-            if (!summed(column, row, other))
-                return false;
+            summed(column, row, other);
             const double scale = std::max(std::abs(sum), std::abs(other));
-            if (scale > 0 && std::abs(sum - other) > 1e-8 * scale)
+            if (std::abs(sum - other) > 1e-14 + 1e-8 * scale)
                 return false;
         }
     }
