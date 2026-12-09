@@ -1,0 +1,44 @@
+{
+  "schema": "chipcae.material_library/1",
+  "materials": [
+    {
+      "id": "underfill_alpha_cu11_3127",
+      "schema_version": "1",
+      "unit_system": "SI",
+      "density": 1600,
+      "model": "thermo_elastic",
+      "provenance": {
+        "source_type": "datasheet",
+        "confidence": "low",
+        "reference": "A: Krayden, Inc., ALPHA HITECH CU11-3127 | One-Component, Black Capillary Underfill, publication date not stated; downloaded 2026-12-08, rechecked 2026-12-09. After-processing / final-state properties table: k = 0.857 W/m·K (SI unchanged); DMA storage modulus 9,120 MPa × 1e6 = 9.12e9 Pa (test temperature and frequency unspecified); TMA alpha1 = 29 ± 10 ppm/°C, nominal 29 × 1e-6 = 29e-6 1/K; alpha2 = 107 ± 15 ppm/°C (record only, excluded from the tables); TMA Tg = 177 ± 5 °C. As-supplied / before-processing properties table: silica filler 56%, specific gravity 1.55–1.65, midpoint (1.55 + 1.65)/2 × 1000 = 1600 kg/m³. These are typical values, not sales specifications. https://www.krayden.com/products/hitech-cu11-3127 . B: MacDermid Alpha, ALPHA® HiTech Underfills — One Component, Heat Curable Materials, 2020-12-01 edition (December 2020), p. 2, six-product comparison table, CU11-3127 column: SiO2 filler 56%, SG 1.55–1.65, Tg 177 °C, TMA alpha1/alpha2 29/107 ppm/°C; corroborates A, does not supply E, k or nu. Same table, CU32-380 and CU13-3150 columns: SG 1.1–1.2, used only as the resin-density check (1100–1200 kg/m³). Downloaded 2026-12-08, rechecked 2026-12-09. https://www.macdermidalpha.com/sites/default/files/2025-01/ALPHA%20HiTech%20Underfills%20Adhesives%20EN%2001Dec20%20FL.pdf . C: C.-H. Cheng, A.-S. Yang, C.-J. Lin and C.-T. Chen, Settling Studies of Underfill Particles for Flip-Chip Solder Interconnections, Proceedings of the World Congress on Engineering 2013, Vol. III, July 3–5, 2013, pp. 2109–2114, p. 2110, Table II: filler volume fraction 0.3 gives nu 0.344, 0.5 gives nu 0.338; use dimensionless nu = 0.34 for the estimated fraction 0.56 × 1600 / 2201 ≈ 0.407. Table I: pure epoxy nu 0.35, silica nu 0.2. Only nu is taken from this micromechanical calculation; its E and CTE are not used as card values. Indexed full text and Tables I/II reviewed 2026-12-09; direct PDF download unavailable due to TLS certificate verification failure. https://www.iaeng.org/publication/WCE2013/WCE2013_pp2109-2114.pdf . D: NAMICS Technologies, Capillary Underfills for Flip Chip Packages, publication date not stated; product comparison table, eight products, modulus 6.5–12.0 GPa and CTE 22–42 ppm/°C; rechecked 2026-12-09; 复核，不作值. https://namicscorp.projectzs.com/insulating-materials/capillary-underfills-for-flip-chips/ . E: Larry Wang, Parker LORD, Advances in Flip Chip Underfill Technology for Lead-free Packaging, LL3236 Rev.1 5/18 (May 2018), p. 5 Table 1 (CoolTherm ME-541/ME-542 k = 0.3/0.8 W/m·K), p. 8 Table 2 (ME-543 k = 1.2 W/m·K); original PDF read through the browser 2026-12-09, direct curl returned HTTP 403; 复核，不作值. https://www.parker.com/content/dam/Parker-com/Literature/Assembly---Protection-Solutions-Division/whitepapers-casestudies/White-Paper---Advances-in-Flip-Chip-Underfill-Technology-for-Lead-free-Packaging_LL3236.pdf . F: chipcae material/library/sio2_eq.materials.json, Corning HPFS® Fused Silica Standard Grade, code 7980, Product Information Sheet, 2003-09-30, p. 2: density 2.201 g/cm³ × 1000 = 2201 kg/m³, used only for the silica mixture and filler-volume checks; repository card reviewed 2026-12-09; 复核，不作值. https://github.com/dzw05/chipcae/blob/05ff3758bcdb9de866c43b559462db36aa6772db/material/library/sio2_eq.materials.json ; card's cited source: https://www.tecsam.co.jp/products/tec_info/pdf/02-1.pdf .",
+        "notes": "近似材料：ALPHA HiTech CU11-3127 毛细底填胶（硅填料环氧，填料质量分数 56%）固化后块体室温典型值，用作倒装芯片或 FCBGA 的底填胶本体材料卡，不是 Homogenized 等效卡；焊球层与底填胶按面积分数等效须另开卡。E 为 DMA 储能模量，数据表未注明测试温度与频率，按室温各向同性弹性模量近似使用。nu 不是厂商数据，取自 Cheng et al. 2013 Table II 微观力学计算的填料体积分数 0.3–0.5 区间 nu = 0.338–0.344，保留两位为 0.34；56% 填料质量分数结合本卡密度估算体积分数约 0.407。密度取供货态比重 1.55–1.65 的区间中值 1.6 × 1000，未计固化体积收缩。alpha 取 TMA 的低于 Tg 段 alpha1 = 29 ppm/°C 作各向同性 tangent 常数，不区分割线与切线。Tg（TMA）为 177 ± 5 °C，alpha2 = 107 ppm/°C 与 Tg 以上的模量下降不入库，本卡在 Tg 以上不适用。k、E、nu、alpha 为室温单值，density 也作常数，不建模温度相关性；弹性和 CTE 表的 250 K 与 400 K 只是常数表端点，不是测量温度或经验证的适用范围，均低于 Tg 下限 445.15 K，表间线性插值与表外钳位不延伸物理有效性。尚未按实际底填胶牌号、固化工艺及填料沉降标定，实际封装的底填胶牌号未指定；未建模固化收缩、率相关、蠕变、吸湿和界面分层。应力自由温度 298.15 K 是与现有材料库一致的方法选择，不是厂商数据或固化后实测无应力温度；实际无应力状态与固化工艺有关，A 的固化温度为 140–165 °C，本卡不描述该过程。回流峰值 260 °C 超过本卡有效范围，不可用于 Tg 以上段的翘曲分析。E 测试条件不明、nu 借自文献及供货态密度近似使 confidence 只能为 low。"
+      },
+      "elastic": {
+        "symmetry": "isotropic",
+        "table": {
+          "temperatures": [250, 400],
+          "columns": {
+            "E": [9.12e9, 9.12e9],
+            "nu": [0.34, 0.34]
+          },
+          "interpolation": "linear",
+          "extrapolation": "clamp"
+        }
+      },
+      "thermal_expansion": {
+        "cte_type": "tangent",
+        "symmetry": "isotropic",
+        "stress_free_temperature": 298.15,
+        "table": {
+          "temperatures": [250, 400],
+          "columns": {
+            "alpha": [29e-6, 29e-6]
+          },
+          "interpolation": "linear",
+          "extrapolation": "clamp"
+        }
+      },
+      "conductivity": 0.857
+    }
+  ]
+}
