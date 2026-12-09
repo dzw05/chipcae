@@ -63,6 +63,10 @@ set_tests_properties(mesh_cut_union_actual cut_exact_oracle_selftest PROPERTIES
 set_property(TEST mesh_cut_union_actual cut_exact_oracle_selftest APPEND PROPERTY
   ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")
 
+# Run the C++ arithmetic through the existing self-test, alongside JSON checks.
+set_property(TEST cut_exact_oracle_selftest APPEND PROPERTY ENVIRONMENT
+  "CHIPCAE_EXACT_ACCUM_DUMP=$<TARGET_FILE:cut_exact_oracle_dump>")
+
 # Mesh CI builds k1_cut explicitly; build and label the shared-face test with it.
 add_dependencies(k1_cut chipcae_autotest_tests_unit_region_ls_mesh_shared_face_opening)
 set_tests_properties(mesh_shared_face_opening PROPERTIES LABELS "mesh;cut;tierA" TIMEOUT 60)

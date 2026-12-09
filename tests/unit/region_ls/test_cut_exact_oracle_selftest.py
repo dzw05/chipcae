@@ -1,8 +1,10 @@
-"""Hand-derived checks for the independent oracle; no compiled products required."""
+"""Hand-derived checks for the independent oracle; including the compiled accumulator."""
 from contextlib import redirect_stdout
 from io import StringIO
 import json
 import math
+import os
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -18,6 +20,89 @@ from cut_exact_oracle_cases import cases, validate_case
 
 
 class ExactOracleTests(unittest.TestCase):
+    def test_cpp_accumulator_arithmetic(self):
+        data = json.loads(subprocess.check_output(
+            [os.environ['CHIPCAE_EXACT_ACCUM_DUMP'], '--accum-selftest'], text=True))
+        def pair(value):
+            self.assertEqual(len(value), 2)
+            self.assertTrue(all(math.isfinite(x) for x in value))
+            return sum((F.from_float(float(x)) for x in value), F(0))
+        expected = dict(two_product_subnormal=F(2)**-1074,
+                        subnormal_sum=F(2)**-1073,
+                        subnormal_product_recovery=F(2)**-1074,
+                        product_residual_recovery=F(2)**-103,
+                        cross_residual_recovery=F(2)**-52+F(2)**-104,
+                        low_low_residual_recovery=F(2)**-105,
+                        overflow_recovery=F.from_float(sys.float_info.max),
+                        cancellation=F(1), zeros=F(0))
+        for name, want in expected.items():
+            with self.subTest(name=name):
+                self.assertEqual(pair(data[name]), want)
+        # A two-word result cannot keep all three widely separated terms;
+        # finite output is required here; the graph below checks error bounds.
+        self.assertTrue(all(math.isfinite(x) for x in data['mixed']))
+        self.assertLessEqual(abs(pair(data['underflow_output'])-F(2)**-1075), F(2)**-1075)
+        self.assertLessEqual(abs(pair(data['subnormal_rounding'])-
+                                 (F(2)**-1022+F(2)**-1076)), F(2)**-1074)
+        self.assertTrue(any(not math.isfinite(x) for x in data['nonfinite']))
+        cube = [F(1), F(1, 2), F(1, 2), F(1, 2), F(5, 16), F(1, 4),
+                F(1, 4), F(5, 16), F(1, 4), F(5, 16)]
+        tetra = [F(1), F(1, 8), F(1, 8), F(1, 8), F(1, 16), F(0),
+                 F(0), F(1, 16), F(0), F(1, 16)]
+        for prefix, values in [('cube', cube), ('tetra', tetra)]:
+            for i, want in enumerate(values):
+                with self.subTest(moment=prefix+str(i)):
+                    self.assertEqual(pair(data[prefix+str(i)]), want)
+        for i, (a, b, c) in enumerate(oracle.MOMENTS):
+            self.assertEqual(pair(data['separated'+str(i)]),
+                             (F(1)+F(2)**-80)/2**(a+2*b+3*c))
+
+    def test_cpp_accumulator_forward_bounds(self):
+        data = json.loads(subprocess.check_output(
+            [os.environ['CHIPCAE_EXACT_ACCUM_DUMP'], '--accum-selftest'], text=True))
+        u, eta = F(2)**-53, F(2)**-1074
+        gamma2 = 2*u/(1-2*u)
+        # Knuth TwoSum (TAOCP 4.2.2), FMA TwoProduct (Ogita/Rump/Oishi
+        # 2005, Algorithm 3.5), and Higham's gamma_k rounding model.
+        # This bounds the implemented double-word operations, not Sum2/Dot2.
+        # In mantissa units |hi| <= 1, |lo| <= u. Alignment of the smaller
+        # pair contributes <= eta in total. Each TwoSum is error-free.
+        # Bound the magnitudes of s.hi/s.lo/t.hi/t.lo/u.hi/u.lo/v.lo in
+        # order; each scalar rounding uses |fl(x)-x| <= u|x| + eta/2.
+        H, L = 2+eta/2, 2*u+eta/2
+        sh, sl = (1+u)*H+eta/2, u*H+eta/2
+        th, tl = (1+u)*L+eta/2, u*L+eta/2
+        uh, ul = (1+u)*(sl+th)+eta/2, u*(sl+th)+eta/2
+        vl = u*(sh+uh)+eta/2
+        # Two rounded low additions, alignment, and normalization. The last
+        # can scale down by at most four, contributing <= 2*eta.
+        add_mantissa = gamma2*(vl+ul+tl) + eta/(1-2*u) + 3*eta
+        # Four exact scaled TwoProducts, summed with at most three additions.
+        # All partial products have magnitude < 2, hence exponent <= 2.
+        # Each addition contributes <= 2^2 * add_mantissa in these units.
+        mul_mantissa = 3*4*add_mantissa
+        def raw(row):
+            hi, lo, exponent = row
+            self.assertTrue(all(math.isfinite(x) for x in (hi, lo)))
+            self.assertLessEqual(abs(F.from_float(lo)), u)
+            if hi:
+                self.assertGreaterEqual(abs(hi), .5)
+                self.assertLess(abs(hi), 1)
+            return (F.from_float(hi)+F.from_float(lo))*F(2)**exponent
+        exact, error_bound, inexact = F(0), F(0), 0
+        for i, (a, b, product, previous, result) in enumerate(data['graph']):
+            with self.subTest(node=i):
+                A, B, P, S, R = map(raw, (a, b, product, previous, result))
+                product_bound = mul_mantissa*F(2)**(a[2]+b[2])
+                addition_bound = add_mantissa*F(2)**max(product[2], previous[2])
+                self.assertLessEqual(abs(P-A*B), product_bound)
+                self.assertLessEqual(abs(R-S-P), addition_bound)
+                exact += A*B
+                error_bound += product_bound+addition_bound
+                self.assertLessEqual(abs(R-exact), error_bound)
+                inexact += R != exact
+        self.assertGreater(inexact, 0, 'graph must exercise rounded arithmetic')
+
     def pair_dump(self):
         # Exercise the private schema using an existing case's binary64 axes.
         # Geometry and quadrature accuracy are checked by the compiled oracle groups.

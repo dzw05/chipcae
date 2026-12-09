@@ -38,10 +38,11 @@ std::ostream& operator<<(std::ostream& out, Scalar value) {
         else
             out << std::setprecision(std::numeric_limits<double>::max_digits10) << v;
     };
+    const auto words = value.components();
     out << '[';
-    component(value.hi);
+    component(words.hi);
     out << ',';
-    component(value.lo);
+    component(words.lo);
     return out << ']';
 }
 
@@ -162,6 +163,92 @@ void accumulate(Moments& m, const std::array<Scalar, 3>& x, Scalar w) {
                 v *= x[d];
         m[i] += v;
     }
+}
+// Arithmetic probes use the observer's actual moment helper. Python checks
+// their binary64 components against independently derived rational values.
+void accumulator_selftest(std::ostream& out) {
+    out << '{';
+    bool first = true;
+    auto emit = [&](const char* name, Scalar value) {
+        if (!first)
+            out << ',';
+        first = false;
+        out << '"' << name << "\":" << value;
+    };
+    const Scalar tiny(std::numeric_limits<double>::denorm_min());
+    const Scalar minimum(std::numeric_limits<double>::min());
+    const Scalar maximum(std::numeric_limits<double>::max());
+    const Scalar up(0x1.0000000000001p0);
+    emit("two_product_subnormal",
+         Scalar::two_product(std::numeric_limits<double>::denorm_min(), .5) * Scalar(2));
+    emit("subnormal_sum", tiny + tiny);
+    emit("subnormal_product_recovery", (tiny * Scalar(.5)) * Scalar(2));
+    emit("product_residual_recovery",
+         ((minimum + tiny) * up - minimum - tiny - tiny) * Scalar(0x1p1023));
+    emit("cross_residual_recovery",
+         ((minimum + tiny) * (Scalar(1) + Scalar(0x1p-53)) - minimum - tiny) * Scalar(0x1p1023));
+    const Scalar half_ulp = minimum * Scalar(0x1p-53);
+    emit("low_low_residual_recovery",
+         ((minimum + half_ulp) * (Scalar(1) + Scalar(0x1p-53)) - minimum - tiny) *
+             Scalar(0x1p1023));
+    emit("overflow_recovery", (maximum * Scalar(2)) * Scalar(.5));
+    emit("cancellation", Scalar(0x1p80) + Scalar(1) - Scalar(0x1p80));
+    emit("mixed", maximum + tiny - maximum);
+    emit("zeros", Scalar(-0.) * tiny + Scalar(0.));
+    emit("underflow_output", tiny * Scalar(.5));
+    emit("subnormal_rounding", minimum * (Scalar(1) + Scalar(0x1p-54)));
+    emit("nonfinite", Scalar(std::numeric_limits<double>::infinity()) * Scalar(2));
+    auto emit_moments = [&](const char* prefix, const Moments& m) {
+        for (std::size_t i = 0; i < m.size(); ++i) {
+            const auto name = std::string(prefix) + std::to_string(i);
+            emit(name.c_str(), m[i]);
+        }
+    };
+    Moments cube{}, tetra{}, separated{};
+    for (double x : {.25, .75})
+        for (double y : {.25, .75})
+            for (double z : {.25, .75})
+                accumulate(cube, {Scalar(x), Scalar(y), Scalar(z)}, Scalar(.125));
+    for (const auto& x :
+         std::array<std::array<double, 3>, 4>{{{0, 0, 0}, {.5, 0, 0}, {0, .5, 0}, {0, 0, .5}}})
+        accumulate(tetra, {Scalar(x[0]), Scalar(x[1]), Scalar(x[2])}, Scalar(.25));
+    for (double w : {1., 0x1p-80})
+        accumulate(separated, {Scalar(.5), Scalar(.25), Scalar(.125)}, Scalar(w));
+    emit_moments("cube", cube);
+    emit_moments("tetra", tetra);
+    emit_moments("separated", separated);
+    // Inexact products/sums at normal and extreme exponents. Record operands
+    // so the checker can derive local bounds before propagating graph errors.
+    out << ",\"graph\":[";
+    auto raw = [&](Scalar v) {
+        out << '[' << std::setprecision(std::numeric_limits<double>::max_digits10) << v.hi << ','
+            << v.lo << ',' << v.exponent << ']';
+    };
+    Scalar total;
+    for (int i = 0; i < 24; ++i) {
+        const double x = (i % 2 ? -1 : 1) * (.1 + i / 37.);
+        const Scalar a =
+            Scalar(std::scalbn(x, i % 3 == 0 ? -1020 : 0)) * (Scalar(1) + Scalar(0x1p-53));
+        const Scalar b = Scalar(std::scalbn(.3 + i / 29., i % 3 == 0 ? 1020 : 0)) *
+                         (Scalar(1) - Scalar(0x1p-54));
+        const Scalar product = a * b;
+        const Scalar next = total + product;
+        if (i)
+            out << ',';
+        out << '[';
+        raw(a);
+        out << ',';
+        raw(b);
+        out << ',';
+        raw(product);
+        out << ',';
+        raw(total);
+        out << ',';
+        raw(next);
+        out << ']';
+        total = next;
+    }
+    out << "]}\n";
 }
 void moments(std::ostream& out, const Moments& m) {
     out << '{';
@@ -388,6 +475,8 @@ void dump(const Json& input, const char* path, bool use_mfem) {
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 2 && std::string_view(argv[1]) == "--accum-selftest")
+        return sp5::run([&] { accumulator_selftest(std::cout); });
     if (argc < 3 || argc > 4 || (argc == 4 && std::string_view(argv[3]) != "--mfem")) {
         std::cerr << "usage: cut_exact_oracle_dump <case.json> <out.json> [--mfem]\n";
         return 1;
