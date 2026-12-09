@@ -10,6 +10,7 @@ import signal
 import sys
 import tempfile
 import textwrap
+import threading
 import time
 import unittest
 from contextlib import redirect_stderr
@@ -432,6 +433,115 @@ class TestStageProfile(_PlanFixture, unittest.TestCase):
         self.assertEqual(self._cli("--var", "TEXT= a=b=c "), 0)
         self.assertEqual(self.sentinel.read_text(), " a=b=c ")
 
+    def test_wait4_interruption_and_exclusive_reaping(self):
+        wait4 = os.wait4
+        interrupted = False
+
+        def retry_once(pid, options):
+            nonlocal interrupted
+            self.assertEqual(options, 0)
+            if not interrupted:
+                interrupted = True
+                raise InterruptedError()
+            return wait4(pid, options)
+
+        # These methods may reap the child, stealing wait4's per-child rusage.
+        with mock.patch("os.wait4", side_effect=retry_once), \
+                mock.patch("subprocess.Popen.poll", side_effect=AssertionError("poll used")), \
+                mock.patch("subprocess.Popen.wait", side_effect=AssertionError("wait used")), \
+                mock.patch("subprocess.Popen.terminate", side_effect=AssertionError("terminate used")), \
+                mock.patch("subprocess.Popen.kill", side_effect=AssertionError("kill used")):
+            self._assert_timeout_reaped(ignore_term=True)
+
+    def test_watchdog_setup_failure_leaves_no_child(self):
+        import subprocess
+
+        popen = subprocess.Popen
+        thread_type = threading.Thread
+        for phase in ("construct", "start"):
+            with self.subTest(phase=phase):
+                children = []
+
+                def capture(*args, **kwargs):
+                    child = popen(*args, **kwargs)
+                    children.append(child)
+                    return child
+
+                def setup(*args, **kwargs):
+                    if phase == "construct":
+                        raise RuntimeError("synthetic thread setup failure")
+                    guard = thread_type(*args, **kwargs)
+                    guard.start = mock.Mock(side_effect=RuntimeError("synthetic thread setup failure"))
+                    return guard
+
+                try:
+                    with mock.patch("subprocess.Popen", side_effect=capture), \
+                            mock.patch("threading.Thread", side_effect=setup):
+                        with self.assertRaisesRegex(RuntimeError, "synthetic thread setup failure"):
+                            run_plan([self._stage("import time; time.sleep(30)")], False)
+                    for child in children:
+                        with self.assertRaises(ProcessLookupError):
+                            os.kill(child.pid, 0)
+                finally:
+                    for child in children:
+                        try:
+                            os.kill(child.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                        try:
+                            _, status, _ = os.wait4(child.pid, 0)
+                        except ChildProcessError:
+                            pass
+                        else:
+                            child.returncode = os.waitstatus_to_exitcode(status)
+
+    def test_spawn_and_stat_errors_leave_previous_report(self):
+        self.out.parent.mkdir()
+        original = b'{"previous": "intact"}\n'
+        self.out.write_bytes(original)
+        self._write_plan([{"id": "missing-executable", "argv": [str(self.root / "absent-bin")]}])
+        with redirect_stderr(io.StringIO()) as stderr:
+            self.assertEqual(self._cli(), 1)
+        self.assertTrue(stderr.getvalue())
+        self.assertEqual(self.out.read_bytes(), original)
+        source = self.root / "input.bin"
+        source.write_bytes(b"input")
+        self._write_plan([{"id": "stat-error", "argv": _command("""
+            import sys
+            from pathlib import Path
+            Path(sys.argv[1]).touch()
+            """, self.sentinel), "inputs": [str(source)]}])
+        path_stat = Path.stat
+
+        def deny_input(path, *args, **kwargs):
+            if path == source:
+                raise PermissionError("synthetic input permission error")
+            return path_stat(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "stat", deny_input), redirect_stderr(io.StringIO()) as stderr:
+            self.assertEqual(self._cli(), 1)
+        self.assertIn("synthetic input permission error", stderr.getvalue())
+        self.assertEqual(self.out.read_bytes(), original)
+        self.assertFalse(self.sentinel.exists())
+
+    def test_default_work_is_unique_created_after_validation_and_retained(self):
+        self._write_plan([{"id": "work", "argv": _command("""
+            import sys
+            from pathlib import Path
+            work = Path(sys.argv[1])
+            assert work.is_dir()
+            (work / 'retained.bin').write_bytes(b'kept')
+            """, "{WORK}")}])
+        temp_root = self.root / "temporary-root"
+        temp_root.mkdir()
+        with mock.patch("tempfile.tempdir", str(temp_root)):
+            self.assertEqual(self._cli(explicit_work=False), 0)
+            self.assertEqual(self._cli(explicit_work=False), 0)
+        children = list(temp_root.iterdir())
+        self.assertEqual(len(children), 2)
+        for child in children:
+            self.assertEqual((child / "retained.bin").read_bytes(), b"kept")
+
 
 class TestPlanValidation(_PlanFixture, unittest.TestCase):
     def _invalid_cases(self):
@@ -604,6 +714,16 @@ class TestPlanValidation(_PlanFixture, unittest.TestCase):
         self.assertEqual(stages[0].timeout_s, 1.25)
         self.assertFalse(self.work.exists())
         self.assertFalse(repo.exists())
+
+    def test_reserved_and_invalid_cli_variables_rejected_without_mutation(self):
+        payload = {"schema": PLAN_SCHEMA, "stages": [{
+            "id": "never-run", "argv": _command("pass"), "watch": str(self.watch),
+        }]}
+        for assignment, fragment in (("WORK=elsewhere", "built-in"), ("REPO=elsewhere", "built-in"),
+                                     ("MISSING_EQUALS", "NAME=VALUE"), ("=value", "variable name"),
+                                     ("BAD-NAME=value", "variable name")):
+            with self.subTest(assignment=assignment):
+                self._assert_cli_rejected(payload, (fragment,), "--var", assignment)
 
 
 class TestDemoPlan(_PlanFixture, unittest.TestCase):
