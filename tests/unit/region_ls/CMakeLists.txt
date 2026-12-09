@@ -1,9 +1,17 @@
 chipcae_auto_tests(LIBS chipcae::geometry chipcae_mesh_cut LABELS tierA TIMEOUT 60)
+# MSVC defaults to /fp:precise; this repository currently has no MSVC targets.
+# Future MSVC targets must use /fp:precise without /fp:contract.
+target_compile_options(chipcae_autotest_tests_unit_region_ls_region_cut_unions PRIVATE
+  $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-ffp-contract=off>)
+target_compile_options(chipcae_autotest_tests_unit_region_ls_convex_pieces PRIVATE
+  $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-ffp-contract=off>)
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_executable(cut_exact_oracle_dump cut_exact_oracle_dump.cpp)
 target_link_libraries(cut_exact_oracle_dump PRIVATE chipcae::geometry chipcae_mesh_cut)
 chipcae_set_warnings(cut_exact_oracle_dump)
+target_compile_options(cut_exact_oracle_dump PRIVATE
+  $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-ffp-contract=off>)
 if(CHIPCAE_ENABLE_MFEM)
   target_link_libraries(cut_exact_oracle_dump PRIVATE chipcae_mesh_mfem)
   target_compile_definitions(cut_exact_oracle_dump PRIVATE CHIPCAE_ENABLE_MFEM=1)
