@@ -49,6 +49,20 @@ if(CHIPCAE_ENABLE_JSONCONS AND CHIPCAE_ENABLE_MFEM AND CHIPCAE_ENABLE_MPI AND CH
         target_link_libraries(chipcae_solve_backend PUBLIC chipcae::fvm_elastic)
     endif()
     target_include_directories(chipcae_solve_backend PRIVATE ${PROJECT_SOURCE_DIR}/schema/src ${PROJECT_SOURCE_DIR}/material/include)
+    # MFEM_USE_METIS comes from MFEMConfig. METIS_NodeND is linked here, not
+    # picked up accidentally from libmfem. Without METIS the solver uses PETSc ND.
+    if(MFEM_USE_METIS)
+        find_path(CHIPCAE_SOLVE_METIS_INCLUDE_DIR NAMES metis.h)
+        find_library(CHIPCAE_SOLVE_METIS_LIBRARY NAMES metis)
+        if(NOT CHIPCAE_SOLVE_METIS_INCLUDE_DIR OR NOT CHIPCAE_SOLVE_METIS_LIBRARY)
+            message(FATAL_ERROR
+                "MFEM_USE_METIS is ON but METIS was not found. Set METIS_ROOT or CMAKE_PREFIX_PATH to the deps prefix that provides metis.h and libmetis.")
+        endif()
+        message(STATUS "chipcae-solve METIS include: ${CHIPCAE_SOLVE_METIS_INCLUDE_DIR}")
+        message(STATUS "chipcae-solve METIS library: ${CHIPCAE_SOLVE_METIS_LIBRARY}")
+        target_include_directories(chipcae_solve_backend PRIVATE ${CHIPCAE_SOLVE_METIS_INCLUDE_DIR})
+        target_link_libraries(chipcae_solve_backend PUBLIC ${CHIPCAE_SOLVE_METIS_LIBRARY})
+    endif()
     chipcae_set_warnings(chipcae_solve_backend)
     target_link_libraries(chipcae-solve PRIVATE chipcae_solve_backend)
     target_compile_definitions(chipcae-solve PRIVATE CHIPCAE_SOLVE_BACKEND=1)

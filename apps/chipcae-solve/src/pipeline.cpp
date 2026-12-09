@@ -1,3 +1,4 @@
+#include "cached_hex_load.hpp"
 #include "chipcae/io/event_log.hpp"
 #include "chipcae/io/vtkhdf_results.hpp"
 #include "chipcae/material/copper_laminate.hpp"
@@ -28,7 +29,9 @@
 #include <limits>
 #include <map>
 #include <memory>
+#if defined(MFEM_USE_METIS)
 #include <metis.h>
+#endif
 #include <mfem.hpp>
 #include <numeric>
 #include <petscksp.h>
@@ -47,9 +50,38 @@ void check(PetscErrorCode code) {
     if (code)
         throw std::runtime_error("PETSc error " + std::to_string(code));
 }
+// Spot-check off-diagonal pairs. A full scan is O(nnz); 32 pairs catch a
+// nonsymmetric operator before Cholesky reads only one triangle.
+bool spot_symmetric(int n, const int* row_ptr, const int* columns, const double* values) {
+    int checked = 0;
+    for (int row = 0; row < n && checked < 32; ++row) {
+        for (int p = row_ptr[row]; p < row_ptr[row + 1] && checked < 32; ++p) {
+            const int column = columns[p];
+            if (column <= row)
+                continue;
+            const double above = values[p];
+            double below = 0;
+            bool found = false;
+            for (int q = row_ptr[column]; q < row_ptr[column + 1]; ++q)
+                if (columns[q] == row) {
+                    below = values[q];
+                    found = true;
+                    break;
+                }
+            if (!found)
+                return false;
+            const double scale = std::max(std::abs(above), std::abs(below));
+            if (scale > 0 && std::abs(above - below) > 1e-8 * scale)
+                return false;
+            ++checked;
+        }
+    }
+    return true;
+}
+#if defined(MFEM_USE_METIS)
 // METIS nested dissection on the assembled graph. perm[new] = old.
-// PETSc's built-in ND is not linked to METIS; the deps prefix always ships
-// METIS 5.1, which libmfem already pulls in.
+// libmetis is an explicit link of chipcae_solve_backend. Without MFEM_USE_METIS
+// the caller uses PETSc nested dissection instead.
 bool metis_permutation(
     int n, const int* row_ptr, const int* columns, std::vector<int>& perm, int block) {
     if (block < 1 || n % block != 0)
@@ -113,6 +145,7 @@ bool metis_permutation(
     }
     return true;
 }
+#endif
 // Element (and ghost-face) coupling of a vector H1 space, expanded from the
 // scalar node graph so each row's columns are sorted. The arrays must outlive
 // the BilinearForm that wraps them.
@@ -275,6 +308,7 @@ struct Direct {
         return buffer;
     }
     Vector scaled_rhs, scaled_solution;
+    std::string backend_event;
     ~Direct() {
         KSPDestroy(&ksp);
         VecDestroy(&rhs);
@@ -330,38 +364,69 @@ struct Direct {
         bool used_super = false;
         // K1 corrections need PETSc's triangular solve. Modest systems are already
         // fast under scalar LU and must keep that rounding.
-        if (!k1_ir && n > 8000) {
-            std::vector<int> permutation;
-            // Vector elasticity is ordered byVDIM, three unknowns per node. Nested
-            // dissection on that node graph keeps each node's components together.
-            const int block = name == "U" && n % 3 == 0 ? 3 : 1;
-            const bool ordered =
-                metis_permutation(n, rows.data(), columns.data(), permutation, block);
-            if (!ordered) {
-                IS row_perm = nullptr, col_perm = nullptr;
-                check(MatGetOrdering(mat, MATORDERINGND, &row_perm, &col_perm));
-                const PetscInt* order = nullptr;
-                check(ISGetIndices(row_perm, &order));
-                permutation.resize(static_cast<std::size_t>(n));
-                for (int i = 0; i < n; ++i)
-                    permutation[static_cast<std::size_t>(i)] = static_cast<int>(order[i]);
-                check(ISRestoreIndices(row_perm, &order));
-                if (col_perm != row_perm)
-                    check(ISDestroy(&col_perm));
-                check(ISDestroy(&row_perm));
+        const bool force_petsc = [] {
+            const char* mode = std::getenv("CHIPCAE_DIRECT_BACKEND");
+            if (!mode || std::string(mode) == "auto")
+                return false;
+            if (std::string(mode) == "petsc-lu")
+                return true;
+            throw std::runtime_error("CHIPCAE_DIRECT_BACKEND must be auto or petsc-lu");
+        }();
+        std::string backend = "petsc-lu";
+        std::string backend_reason = "n_at_most_" + std::to_string(kSupernodalMinOrder);
+        if (k1_ir)
+            backend_reason = "k1_ir";
+        else if (force_petsc)
+            backend_reason = "forced_petsc_lu";
+        bool ordered = false;
+        if (!k1_ir && !force_petsc && n > kSupernodalMinOrder) {
+            if (!spot_symmetric(n, rows.data(), columns.data(), values.data()))
+                backend_reason = "not_symmetric";
+            else {
+                std::vector<int> permutation;
+                // Vector elasticity is Ordering::byVDIM, three unknowns per node.
+                // Nested dissection on that node graph keeps each node's components
+                // together. The space is asserted byVDIM where it is built.
+                const int block = name == "U" && n % 3 == 0 ? 3 : 1;
+#if defined(MFEM_USE_METIS)
+                ordered = metis_permutation(n, rows.data(), columns.data(), permutation, block);
+#endif
+                if (!ordered) {
+                    IS row_perm = nullptr, col_perm = nullptr;
+                    check(MatGetOrdering(mat, MATORDERINGND, &row_perm, &col_perm));
+                    const PetscInt* order = nullptr;
+                    check(ISGetIndices(row_perm, &order));
+                    permutation.resize(static_cast<std::size_t>(n));
+                    for (int i = 0; i < n; ++i)
+                        permutation[static_cast<std::size_t>(i)] = static_cast<int>(order[i]);
+                    check(ISRestoreIndices(row_perm, &order));
+                    if (col_perm != row_perm)
+                        check(ISDestroy(&col_perm));
+                    check(ISDestroy(&row_perm));
+                }
+                const auto factor_begin = std::chrono::steady_clock::now();
+                used_super = supernodal.factor(
+                    n, rows.data(), columns.data(), values.data(), permutation.data());
+                factor_seconds =
+                    std::chrono::duration<double>(std::chrono::steady_clock::now() - factor_begin)
+                        .count();
+                if (!used_super) {
+                    factor_seconds = 0;
+                    backend_reason = supernodal.reject_reason() && supernodal.reject_reason()[0]
+                                         ? supernodal.reject_reason()
+                                         : "not_positive_definite";
+                } else {
+                    backend = "supernodal";
+                    backend_reason = ordered ? "metis_nd" : "petsc_nd";
+                }
             }
-            const auto factor_begin = std::chrono::steady_clock::now();
-            used_super = supernodal.factor(
-                n, rows.data(), columns.data(), values.data(), permutation.data());
-            factor_seconds =
-                std::chrono::duration<double>(std::chrono::steady_clock::now() - factor_begin)
-                    .count();
-            if (!used_super)
-                factor_seconds = 0;
         }
+        std::int64_t factor_nnz = 0, peak_bytes = 0;
         auto petsc_solve = [&] {
             if (used_super) {
                 supernodal.solve(scaled_rhs.GetData(), scaled_solution.GetData());
+                factor_nnz = supernodal.factor_nnz();
+                peak_bytes = supernodal.peak_bytes();
                 return;
             }
             if (!ksp)
@@ -384,8 +449,16 @@ struct Direct {
             check(KSPGetConvergedReason(ksp, &reason));
             if (reason < 0)
                 throw std::runtime_error("PETSc LU failed");
+            Mat factor = nullptr;
+            check(PCFactorGetMatrix(pc, &factor));
+            MatInfo info;
+            check(MatGetInfo(factor, MAT_LOCAL, &info));
+            factor_nnz = static_cast<std::int64_t>(info.nz_used);
+            peak_bytes = static_cast<std::int64_t>(info.memory);
         };
         petsc_solve();
+        backend_event =
+            format_direct_backend_event(backend, backend_reason, n, factor_nnz, peak_bytes);
         KSPConvergedReason reason = KSP_CONVERGED_RTOL;
         for (int i = 0; i < n; ++i)
             x[i] = scaled_solution[i] / diagonal[i];
@@ -458,31 +531,6 @@ struct Direct {
             " (rtol=" + scientific(options.rtol) + ", eta=" + scientific(refinement.eta) +
             ", rel=" + scientific(refinement.rel) + ", iterations=" + std::to_string(iterations) +
             ", refine_seconds=" + scientific(refine_seconds) + ", field=" + name + ")");
-    }
-};
-class ThermalForce : public LinearFormIntegrator {
-    Coefficient& stress;
-
-public:
-    explicit ThermalForce(Coefficient& s) : stress(s) {}
-    using LinearFormIntegrator::AssembleRHSElementVect;
-    void
-    AssembleRHSElementVect(const FiniteElement& el, ElementTransformation& t, Vector& v) override {
-        int nd = el.GetDof();
-        DenseMatrix gradient(nd, 3);
-        v.SetSize(nd * 3);
-        v = 0.0;
-        const auto& rule =
-            IntRule ? *IntRule : IntRules.Get(el.GetGeomType(), 2 * el.GetOrder() + 1);
-        for (int q = 0; q < rule.GetNPoints(); ++q) {
-            const auto& ip = rule.IntPoint(q);
-            t.SetIntPoint(&ip);
-            el.CalcPhysDShape(t, gradient);
-            double w = ip.weight * t.Weight() * stress.Eval(t, ip);
-            for (int c = 0; c < 3; ++c)
-                for (int i = 0; i < nd; ++i)
-                    v(i + c * nd) += w * gradient(i, c);
-        }
     }
 };
 class MixtureElasticity : public BilinearFormIntegrator {
@@ -567,85 +615,6 @@ public:
     double Eval(ElementTransformation& t, const IntegrationPoint& ip) override {
         double v = values.at(static_cast<std::size_t>(t.Attribute - 1));
         return temperature ? v * (temperature->GetValue(t, ip) - reference) : v;
-    }
-};
-// Repeated axis-aligned background hexes share one element matrix. Cut cells
-// keep the caller-supplied rule and are never cached. The cached matrix is the
-// integrator's own quadrature, so the assembled operator does not change.
-class CachedHexLoad : public LinearFormIntegrator {
-    ThermalForce inner_;
-    Coefficient& stress_;
-    struct Key {
-        int attribute;
-        std::uint64_t hx, hy, hz, load;
-        bool operator==(const Key& other) const {
-            return attribute == other.attribute && hx == other.hx && hy == other.hy &&
-                   hz == other.hz && load == other.load;
-        }
-    };
-    struct Hash {
-        std::size_t operator()(const Key& key) const {
-            std::size_t h = static_cast<std::size_t>(key.attribute);
-            for (std::uint64_t part : {key.hx, key.hy, key.hz, key.load})
-                h ^= part + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
-            return h;
-        }
-    };
-    std::unordered_map<Key, Vector, Hash> cache_;
-    static bool
-    axis_aligned(ElementTransformation& transformation, double& hx, double& hy, double& hz) {
-        if (transformation.GetGeometryType() != Geometry::CUBE)
-            return false;
-        const IntegrationPoint& center = Geometries.GetCenter(Geometry::CUBE);
-        transformation.SetIntPoint(&center);
-        const DenseMatrix& jacobian = transformation.Jacobian();
-        const double scale = std::max(
-            {std::abs(jacobian(0, 0)), std::abs(jacobian(1, 1)), std::abs(jacobian(2, 2)), 1.0});
-        const double off = std::abs(jacobian(0, 1)) + std::abs(jacobian(0, 2)) +
-                           std::abs(jacobian(1, 0)) + std::abs(jacobian(1, 2)) +
-                           std::abs(jacobian(2, 0)) + std::abs(jacobian(2, 1));
-        if (!(off <= 1e-12 * scale))
-            return false;
-        hx = jacobian(0, 0);
-        hy = jacobian(1, 1);
-        hz = jacobian(2, 2);
-        return true;
-    }
-
-public:
-    CachedHexLoad(Coefficient& stress) : inner_(stress), stress_(stress) {}
-    using LinearFormIntegrator::AssembleRHSElementVect;
-    void AssembleRHSElementVect(const FiniteElement& element,
-                                ElementTransformation& transformation,
-                                Vector& vector) override {
-        double hx = 0, hy = 0, hz = 0;
-        const IntegrationPoint& corner = Geometries.GetCenter(Geometry::CUBE);
-        if (IntRule || !axis_aligned(transformation, hx, hy, hz)) {
-            inner_.SetIntRule(IntRule);
-            inner_.AssembleRHSElementVect(element, transformation, vector);
-            return;
-        }
-        const double at_center = stress_.Eval(transformation, corner);
-        IntegrationPoint origin;
-        origin.Set3(0, 0, 0);
-        const double at_origin = stress_.Eval(transformation, origin);
-        if (at_center != at_origin) {
-            inner_.SetIntRule(nullptr);
-            inner_.AssembleRHSElementVect(element, transformation, vector);
-            return;
-        }
-        const Key key{transformation.Attribute,
-                      std::bit_cast<std::uint64_t>(hx),
-                      std::bit_cast<std::uint64_t>(hy),
-                      std::bit_cast<std::uint64_t>(hz),
-                      std::bit_cast<std::uint64_t>(at_center)};
-        const auto found = cache_.find(key);
-        if (found == cache_.end()) {
-            inner_.SetIntRule(nullptr);
-            inner_.AssembleRHSElementVect(element, transformation, vector);
-            cache_.emplace(key, vector);
-        } else
-            vector = found->second;
     }
 };
 class CachedHexElasticity : public BilinearFormIntegrator {
@@ -991,6 +960,10 @@ int run(const RunInputs& inputs, const std::filesystem::path& output) {
         H1_FECollection collection(2, 3);
         FiniteElementSpace scalar(&mesh, &collection),
             vector(&mesh, &collection, 3, Ordering::byVDIM);
+        // Block METIS groups three consecutive unknowns. That is byVDIM and is
+        // not valid for byNODES.
+        if (vector.GetOrdering() != Ordering::byVDIM)
+            throw std::runtime_error("mechanical space must be Ordering::byVDIM");
         GridFunction temperature(&scalar), displacement(&vector);
         temperature = inputs.T_ref;
         displacement = 0.0;
@@ -1298,7 +1271,7 @@ int run(const RunInputs& inputs, const std::filesystem::path& output) {
                     iterations = direct.iterations;
                     auto solve_end = std::chrono::steady_clock::now();
                     timing =
-                        name + " assembly_seconds=" +
+                        direct.backend_event + " " + name + " assembly_seconds=" +
                         std::to_string(
                             std::chrono::duration<double>(solve_start - assembly_start).count()) +
                         " PETSc_CSR_seconds=" + std::to_string(direct.assembly_seconds) +

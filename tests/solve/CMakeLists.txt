@@ -419,6 +419,15 @@ if(_solve_backend)
     chipcae_set_warnings(chipcae_test_direct_refine)
     add_test(NAME solve_direct_refine COMMAND chipcae_test_direct_refine)
     set_tests_properties(solve_direct_refine PROPERTIES TIMEOUT 120 LABELS "solve;numerical")
+    add_executable(chipcae_test_supernodal_direct test_supernodal_direct.cpp)
+    target_include_directories(chipcae_test_supernodal_direct PRIVATE
+        ${PROJECT_SOURCE_DIR}/apps/chipcae-solve/src)
+    target_link_libraries(chipcae_test_supernodal_direct PRIVATE chipcae::fem mfem)
+    chipcae_set_warnings(chipcae_test_supernodal_direct)
+    add_test(NAME solve_supernodal_direct COMMAND chipcae_test_supernodal_direct)
+    set_tests_properties(solve_supernodal_direct PROPERTIES
+        TIMEOUT 180 LABELS "solve;numerical;module;owner:M3"
+        ENVIRONMENT "OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1")
 endif()
 if(_solve_backend AND CHIPCAE_ENABLE_ECAD AND TARGET chipcae-import AND TARGET chipcae-preview)
     add_test(NAME solve_lu_refine_floor COMMAND ${Python3_EXECUTABLE}

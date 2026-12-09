@@ -9,58 +9,51 @@
 // A is symmetric 0-based CSR storing both triangles. perm[new_index] = old index.
 
 #include <algorithm>
+#include <cstdint>
+#include <limits>
+#include <petscblaslapack.h>
 #include <queue>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
-extern "C" {
-void dpotrf_(const char* uplo, const int* n, double* a, const int* lda, int* info);
-void dtrsm_(const char* side,
-            const char* uplo,
-            const char* trans,
-            const char* diag,
-            const int* m,
-            const int* n,
-            const double* alpha,
-            const double* a,
-            const int* lda,
-            double* b,
-            const int* ldb);
-void dgemv_(const char* trans,
-            const int* m,
-            const int* n,
-            const double* alpha,
-            const double* a,
-            const int* lda,
-            const double* x,
-            const int* incx,
-            const double* beta,
-            double* y,
-            const int* incy);
-void daxpy_(const int* n,
-            const double* alpha,
-            const double* x,
-            const int* incx,
-            double* y,
-            const int* incy);
-void dsyrk_(const char* uplo,
-            const char* trans,
-            const int* n,
-            const int* k,
-            const double* alpha,
-            const double* a,
-            const int* lda,
-            const double* beta,
-            double* c,
-            const int* ldc);
+// Cylinder n=8 is 46131 DOFs and scalar LU numeric is about 10s. The
+// cut-pipeline demo stays at 7803 mechanical / 2601 thermal DOFs and must keep
+// PETSc LU rounding. 8000 is the gap between those two.
+inline constexpr int kSupernodalMinOrder = 8000;
+
+inline std::string format_direct_backend_event(std::string_view backend,
+                                               std::string_view reason,
+                                               int n,
+                                               std::int64_t factor_nnz,
+                                               std::int64_t peak_bytes) {
+    std::ostringstream line;
+    line << "direct backend=" << backend << " reason=" << reason << " N=" << n
+         << " factor_nnz=" << factor_nnz << " peak_bytes=" << peak_bytes;
+    return line.str();
 }
 
 namespace chipcae::solve {
 
 class SupernodalSpd {
 public:
+    static_assert(std::is_same_v<PetscScalar, double>);
+
+    // Empty when the last factor() succeeded. Otherwise not_positive_definite,
+    // memory_limit, or dimension_overflow.
+    const char* reject_reason() const { return reject_; }
+    std::int64_t factor_nnz() const { return factor_nnz_; }
+    std::int64_t peak_bytes() const { return peak_bytes_; }
+
     bool
     factor(int n, const int* row_ptr, const int* columns, const double* values, const int* perm) {
+        reject_ = "";
+        factor_nnz_ = 0;
+        peak_bytes_ = 0;
+        seen_clock_ = 1;
         n_ = n;
         if (n_ <= 0)
             return true;
@@ -77,6 +70,9 @@ public:
         release(pattern_);
         scatter_matrix();
         release(lower_);
+        if (reject_ != nullptr && reject_[0] != '\0')
+            return false;
+        note_peak();
         return factor_numeric();
     }
 
@@ -108,7 +104,45 @@ private:
     std::vector<Node> nodes_;
     std::vector<int> owner_;
     std::vector<int> row_slot_;
+    std::vector<int> seen_stamp_;
+    int seen_clock_ = 1;
     std::vector<double> schur_;
+    const char* reject_ = "";
+    std::int64_t factor_nnz_ = 0;
+    std::int64_t peak_bytes_ = 0;
+
+    static bool fits_blas(int value, PetscBLASInt& out) {
+        if (!std::in_range<PetscBLASInt>(value))
+            return false;
+        out = static_cast<PetscBLASInt>(value);
+        return true;
+    }
+
+    // height * width in size_t. False when the product does not fit.
+    static bool panel_count(int height, int width, std::size_t& count) {
+        if (height < 0 || width < 0)
+            return false;
+        const auto h = static_cast<std::size_t>(height);
+        const auto w = static_cast<std::size_t>(width);
+        if (w != 0 && h > std::numeric_limits<std::size_t>::max() / w)
+            return false;
+        count = h * w;
+        return true;
+    }
+
+    void note_peak() {
+        std::size_t bytes = schur_.capacity() * sizeof(double);
+        for (const auto& node : nodes_)
+            bytes += node.value.capacity() * sizeof(double) + node.rows.capacity() * sizeof(int);
+        if (bytes > static_cast<std::size_t>(std::numeric_limits<std::int64_t>::max()))
+            peak_bytes_ = std::numeric_limits<std::int64_t>::max();
+        else
+            peak_bytes_ = std::max(peak_bytes_, static_cast<std::int64_t>(bytes));
+    }
+
+    // One Schur triangle above this is refused so a bad ordering cannot allocate
+    // without bound. 2 GiB holds a below of about 16384.
+    static constexpr std::size_t kSchurByteCap = std::size_t{2} << 30;
 
     template <class T>
     static void release(std::vector<T>& values) {
@@ -275,7 +309,17 @@ private:
                 node.rows = pattern_[static_cast<std::size_t>(column)];
                 node.height = static_cast<int>(node.rows.size());
             }
-            node.value.assign(static_cast<std::size_t>(node.height * node.width), 0.);
+            std::size_t entries = 0;
+            if (!panel_count(node.height, node.width, entries)) {
+                reject_ = "dimension_overflow";
+                return;
+            }
+            node.value.assign(entries, 0.);
+            if (factor_nnz_ >
+                std::numeric_limits<std::int64_t>::max() - static_cast<std::int64_t>(entries))
+                factor_nnz_ = std::numeric_limits<std::int64_t>::max();
+            else
+                factor_nnz_ += static_cast<std::int64_t>(entries);
             const int id = static_cast<int>(nodes_.size());
             for (int j = column; j < end; ++j)
                 owner_[static_cast<std::size_t>(j)] = id;
@@ -294,9 +338,12 @@ private:
                 const int column = node.start + local;
                 for (const auto& entry : lower_[static_cast<std::size_t>(column)]) {
                     const int slot = row_slot_[static_cast<std::size_t>(entry.first)];
-                    if (slot >= 0)
-                        node.value[static_cast<std::size_t>(local * node.height + slot)] +=
-                            entry.second;
+                    if (slot >= 0) {
+                        const auto index = static_cast<std::size_t>(local) *
+                                               static_cast<std::size_t>(node.height) +
+                                           static_cast<std::size_t>(slot);
+                        node.value[index] += entry.second;
+                    }
                 }
             }
             for (int i = 0; i < node.height; ++i)
@@ -309,31 +356,45 @@ private:
             if (!factor_panel(node))
                 return false;
             subtract_schur(node);
+            if (reject_ != nullptr && reject_[0] != '\0')
+                return false;
         }
+        note_peak();
         return true;
     }
 
-    static bool factor_panel(Node& node) {
-        int info = 0;
-        const char lower = 'L';
-        dpotrf_(&lower, &node.width, node.value.data(), &node.height, &info);
-        if (info != 0)
+    bool factor_panel(Node& node) {
+        PetscBLASInt width = 0, height = 0, info = 0;
+        if (!fits_blas(node.width, width) || !fits_blas(node.height, height)) {
+            reject_ = "dimension_overflow";
             return false;
-        const int below = node.height - node.width;
-        if (below > 0) {
+        }
+        const char lower = 'L';
+        LAPACKpotrf_(&lower, &width, node.value.data(), &height, &info);
+        if (info != 0) {
+            reject_ = info > 0 ? "not_positive_definite" : "dimension_overflow";
+            return false;
+        }
+        const int below_i = node.height - node.width;
+        if (below_i > 0) {
+            PetscBLASInt below = 0;
+            if (!fits_blas(below_i, below)) {
+                reject_ = "dimension_overflow";
+                return false;
+            }
             const char side = 'R', uplo = 'L', trans = 'T', diag = 'N';
             const double alpha = 1.;
-            dtrsm_(&side,
-                   &uplo,
-                   &trans,
-                   &diag,
-                   &below,
-                   &node.width,
-                   &alpha,
-                   node.value.data(),
-                   &node.height,
-                   node.value.data() + node.width,
-                   &node.height);
+            BLAStrsm_(&side,
+                      &uplo,
+                      &trans,
+                      &diag,
+                      &below,
+                      &width,
+                      &alpha,
+                      node.value.data(),
+                      &height,
+                      node.value.data() + node.width,
+                      &height);
         }
         return true;
     }
@@ -344,31 +405,54 @@ private:
             return;
         const char uplo = 'L', trans = 'N';
         const double alpha = 1., beta = 0.;
-        const auto schur_n = static_cast<std::size_t>(below) * static_cast<std::size_t>(below);
+        const auto below_u = static_cast<std::size_t>(below);
+        if (below_u > std::numeric_limits<std::size_t>::max() / below_u) {
+            reject_ = "dimension_overflow";
+            return;
+        }
+        const auto schur_n = below_u * below_u;
+        if (schur_n > kSchurByteCap / sizeof(double)) {
+            reject_ = "memory_limit";
+            return;
+        }
         if (schur_.size() < schur_n)
             schur_.resize(schur_n);
+        note_peak();
         // Lower triangle of L21 L21^T. The scatter below reads only that triangle,
         // so the unused upper half is left uninitialized.
-        dsyrk_(&uplo,
-               &trans,
-               &below,
-               &node.width,
-               &alpha,
-               node.value.data() + node.width,
-               &node.height,
-               &beta,
-               schur_.data(),
-               &below);
-        // One dense row map per destination supernode. The previous binary search
-        // over each destination column dominated numeric time (n=181743: 5.8e8 pairs).
-        std::vector<int> seen(nodes_.size(), 0);
+        PetscBLASInt below_b = 0, width_b = 0, height_b = 0;
+        if (!fits_blas(below, below_b) || !fits_blas(node.width, width_b) ||
+            !fits_blas(node.height, height_b)) {
+            reject_ = "dimension_overflow";
+            return;
+        }
+        BLASsyrk_(&uplo,
+                  &trans,
+                  &below_b,
+                  &width_b,
+                  &alpha,
+                  node.value.data() + node.width,
+                  &height_b,
+                  &beta,
+                  schur_.data(),
+                  &below_b);
+        // Reused stamp of which destination supernodes this update touches.
+        // Allocating a fresh zeroed array per supernode was quadratic in the
+        // supernode count.
+        if (seen_stamp_.size() != nodes_.size())
+            seen_stamp_.assign(nodes_.size(), 0);
+        if (seen_clock_ == std::numeric_limits<int>::max()) {
+            std::fill(seen_stamp_.begin(), seen_stamp_.end(), 0);
+            seen_clock_ = 1;
+        }
+        const int stamp = seen_clock_++;
         std::vector<int> dests;
         dests.reserve(64);
         for (int col = 0; col < below; ++col) {
             const int id = owner_[static_cast<std::size_t>(
                 node.rows[static_cast<std::size_t>(node.width + col)])];
-            if (!seen[static_cast<std::size_t>(id)]) {
-                seen[static_cast<std::size_t>(id)] = 1;
+            if (seen_stamp_[static_cast<std::size_t>(id)] != stamp) {
+                seen_stamp_[static_cast<std::size_t>(id)] = stamp;
                 dests.push_back(id);
             }
         }
@@ -386,21 +470,29 @@ private:
                           node.rows[static_cast<std::size_t>(node.width + k)];
             if (aligned) {
                 const double minus = -1.;
-                const int one = 1;
+                const PetscBLASInt one = 1;
                 for (int col = 0; col < below; ++col) {
                     const int global_col = node.rows[static_cast<std::size_t>(node.width + col)];
                     if (owner_[static_cast<std::size_t>(global_col)] != id)
                         continue;
-                    const int count = below - col;
-                    double* column = dest.value.data() +
-                                     static_cast<std::size_t>(
-                                         (global_col - dest.start) * dest.height + slot_base + col);
-                    daxpy_(&count,
-                           &minus,
-                           schur_.data() + static_cast<std::size_t>(col * below + col),
-                           &one,
-                           column,
-                           &one);
+                    const int count_i = below - col;
+                    PetscBLASInt count = 0;
+                    if (!fits_blas(count_i, count)) {
+                        reject_ = "dimension_overflow";
+                        return;
+                    }
+                    const auto col_u = static_cast<std::size_t>(col);
+                    const auto slot = static_cast<std::size_t>(slot_base) + col_u;
+                    double* column =
+                        dest.value.data() + (static_cast<std::size_t>(global_col - dest.start) *
+                                                 static_cast<std::size_t>(dest.height) +
+                                             slot);
+                    BLASaxpy_(&count,
+                              &minus,
+                              schur_.data() + (col_u * below_u + col_u),
+                              &one,
+                              column,
+                              &one);
                 }
             } else {
                 for (int col = 0; col < below; ++col) {
@@ -408,9 +500,10 @@ private:
                     if (owner_[static_cast<std::size_t>(global_col)] != id)
                         continue;
                     double* column =
-                        dest.value.data() +
-                        static_cast<std::size_t>((global_col - dest.start) * dest.height);
-                    const double* schur_col = schur_.data() + static_cast<std::size_t>(col * below);
+                        dest.value.data() + static_cast<std::size_t>(global_col - dest.start) *
+                                                static_cast<std::size_t>(dest.height);
+                    const double* schur_col =
+                        schur_.data() + static_cast<std::size_t>(col) * below_u;
                     for (int row = col; row < below; ++row) {
                         const int slot = row_slot_[static_cast<std::size_t>(
                             node.rows[static_cast<std::size_t>(node.width + row)])];
@@ -425,78 +518,80 @@ private:
     }
 
     static void forward(const Node& node, double* unknown) {
-        const int w = node.width;
-        const int below = node.height - w;
+        const PetscBLASInt w = node.width;
+        const PetscBLASInt height = node.height;
+        const PetscBLASInt below = node.height - node.width;
         const char side = 'L', uplo = 'L', trans = 'N', diag = 'N';
         const double alpha = 1.;
-        const int one = 1;
-        dtrsm_(&side,
-               &uplo,
-               &trans,
-               &diag,
-               &w,
-               &one,
-               &alpha,
-               node.value.data(),
-               &node.height,
-               unknown + node.start,
-               &w);
+        const PetscBLASInt one = 1;
+        BLAStrsm_(&side,
+                  &uplo,
+                  &trans,
+                  &diag,
+                  &w,
+                  &one,
+                  &alpha,
+                  node.value.data(),
+                  &height,
+                  unknown + node.start,
+                  &w);
         if (below <= 0)
             return;
         std::vector<double> tail(static_cast<std::size_t>(below), 0.);
         const double minus = -1., beta = 0.;
-        dgemv_(&trans,
-               &below,
-               &w,
-               &minus,
-               node.value.data() + w,
-               &node.height,
-               unknown + node.start,
-               &one,
-               &beta,
-               tail.data(),
-               &one);
+        BLASgemv_(&trans,
+                  &below,
+                  &w,
+                  &minus,
+                  node.value.data() + node.width,
+                  &height,
+                  unknown + node.start,
+                  &one,
+                  &beta,
+                  tail.data(),
+                  &one);
         for (int i = 0; i < below; ++i)
-            unknown[node.rows[static_cast<std::size_t>(w + i)]] +=
+            unknown[node.rows[static_cast<std::size_t>(node.width + i)]] +=
                 tail[static_cast<std::size_t>(i)];
     }
 
     static void backward(const Node& node, double* unknown) {
-        const int w = node.width;
-        const int below = node.height - w;
-        const int one = 1;
+        const PetscBLASInt w = node.width;
+        const PetscBLASInt height = node.height;
+        const PetscBLASInt below = node.height - node.width;
+        const PetscBLASInt one = 1;
         if (below > 0) {
             std::vector<double> tail(static_cast<std::size_t>(below));
             for (int i = 0; i < below; ++i)
                 tail[static_cast<std::size_t>(i)] =
-                    unknown[node.rows[static_cast<std::size_t>(w + i)]];
+                    unknown[node.rows[static_cast<std::size_t>(node.width + i)]];
             const char trans = 'T';
             const double minus = -1., beta = 1.;
-            dgemv_(&trans,
-                   &below,
-                   &w,
-                   &minus,
-                   node.value.data() + w,
-                   &node.height,
-                   tail.data(),
-                   &one,
-                   &beta,
-                   unknown + node.start,
-                   &one);
+            BLASgemv_(&trans,
+                      &below,
+                      &w,
+                      &minus,
+                      node.value.data() + node.width,
+                      &height,
+                      tail.data(),
+                      &one,
+                      &beta,
+                      unknown + node.start,
+                      &one);
         }
         const char side = 'L', uplo = 'L', trans = 'T', diag = 'N';
         const double alpha = 1.;
-        dtrsm_(&side,
-               &uplo,
-               &trans,
-               &diag,
-               &w,
-               &one,
-               &alpha,
-               node.value.data(),
-               &node.height,
-               unknown + node.start,
-               &w);
+        BLAStrsm_(&side,
+                  &uplo,
+                  &trans,
+                  &diag,
+                  &w,
+                  &one,
+                  &alpha,
+                  node.value.data(),
+                  &height,
+                  unknown + node.start,
+                  &w);
     }
 };
 
