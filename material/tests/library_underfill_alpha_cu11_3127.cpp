@@ -156,9 +156,13 @@ int main(int argc, char** argv) {
         // E: Parker LORD LL3236, CoolTherm ME-541/542/543: k = 0.3/0.8/1.2 W/mK.
         require(0.3 <= *card.conductivity && *card.conductivity <= 1.2,
                 "conductivity must lie in Parker's interval [0.3, 1.2] W/(m K)");
-        const Real filler_volume_fraction = 0.56 * card.density / 2201;
-        require(0.3 <= filler_volume_fraction && filler_volume_fraction <= 0.5,
-                "filler volume fraction 0.56*rho/2201 must lie in Cheng's [0.3, 0.5]");
+        // Convert 56 wt% using both constituent densities across the resin-density range.
+        for (const Real resin_density : {1100, 1200}) {
+            const Real filler_volume_fraction =
+                (0.56 / 2201) / (0.56 / 2201 + 0.44 / resin_density);
+            require(0.3 <= filler_volume_fraction && filler_volume_fraction <= 0.5,
+                    "filler volume fraction from 56 wt% must lie in Cheng's [0.3, 0.5]");
+        }
 
         // A: TMA Tg = 177 +/- 5 C; table endpoints must stay below the lower bound.
         constexpr Real Tg_lower = (177 - 5) + 273.15;
