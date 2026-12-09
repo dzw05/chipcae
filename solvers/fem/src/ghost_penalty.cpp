@@ -197,4 +197,28 @@ void GhostPenalty::AssembleFaceMatrix(const mfem::FiniteElement& a,
                 }
     }
 }
+
+void GhostPenalty::AssembleMarkedFaces(mfem::BilinearForm& form) {
+    if (gamma_ == 0 || faces_.empty())
+        return;
+    auto& fes = *form.FESpace();
+    auto* mesh = fes.GetMesh();
+    auto& matrix = form.SpMat();
+    mfem::Array<int> dofs, neighbor;
+    mfem::DenseMatrix element;
+    const int nfaces = mesh->GetNumFaces();
+    for (int face = 0; face < nfaces; ++face) {
+        auto* transformation = mesh->GetInteriorFaceTransformations(face);
+        if (!transformation)
+            continue;
+        const int a = transformation->Elem1No, b = transformation->Elem2No;
+        if (!faces_.contains({std::min(a, b), std::max(a, b)}))
+            continue;
+        fes.GetElementVDofs(a, dofs);
+        fes.GetElementVDofs(b, neighbor);
+        dofs.Append(neighbor);
+        AssembleFaceMatrix(*fes.GetFE(a), *fes.GetFE(b), *transformation, element);
+        matrix.AddSubMatrix(dofs, dofs, element, 1);
+    }
+}
 } // namespace chipcae::fem

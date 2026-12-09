@@ -22,6 +22,7 @@
 #include <STEPCAFControl_Reader.hxx>
 #include <ShapeAnalysis_ShapeTolerance.hxx>
 #include <ShapeBuild_ReShape.hxx>
+#include <Standard_Version.hxx>
 #include <StepBasic_ConversionBasedUnit.hxx>
 #include <StepBasic_SiUnit.hxx>
 #include <StepBasic_UncertaintyMeasureWithUnit.hxx>
@@ -55,6 +56,31 @@ namespace {
 // its documented exchange algorithm hook so detection sees the unhealed BRep.
 class DetectionAlgorithms final : public XSAlgo_AlgoContainer {
 public:
+#if OCC_VERSION_HEX >= 0x070800
+    TopoDS_Shape ProcessShape(const TopoDS_Shape& shape,
+                              Standard_Real,
+                              Standard_Real,
+                              Standard_CString,
+                              Standard_CString,
+                              Handle(Standard_Transient) &,
+                              const Message_ProgressRange&,
+                              Standard_Boolean,
+                              TopAbs_ShapeEnum) const override {
+        return shape;
+    }
+    TopoDS_Shape ProcessShape(const TopoDS_Shape& shape,
+                              Standard_Real,
+                              Standard_Real,
+                              Standard_CString,
+                              Standard_CString,
+                              Handle(Standard_Transient) &,
+                              const Handle(ShapeBuild_ReShape) &,
+                              const Message_ProgressRange&,
+                              Standard_Boolean,
+                              TopAbs_ShapeEnum) const override {
+        return shape;
+    }
+#else
     TopoDS_Shape ProcessShape(const TopoDS_Shape& shape,
                               Standard_Real,
                               Standard_Real,
@@ -65,6 +91,7 @@ public:
                               Standard_Boolean) const override {
         return shape;
     }
+#endif
     Standard_Boolean CheckPCurve(const TopoDS_Edge&,
                                  const TopoDS_Face&,
                                  Standard_Real,

@@ -200,7 +200,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            g++ cmake ninja-build ccache ripgrep python3-yaml python3-numpy python3-scipy python3-h5py libhdf5-dev
+            g++ cmake ninja-build ccache ripgrep python3-yaml python3-numpy python3-scipy python3-h5py libhdf5-dev libprotobuf-dev protobuf-compiler
           ccache --version
           g++ --version
           cmake --version

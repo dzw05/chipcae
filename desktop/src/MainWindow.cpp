@@ -172,7 +172,7 @@ MainWindow::MainWindow(const QStringList& args,
             QFileDialog::getOpenFileName(this, tr("Open Results"), {}, "Manifest (*.json)");
         if (!path.isEmpty() && !openResultsPath(path) && !lastOpenCancelledForMeshDigest())
             QMessageBox::warning(
-                this, tr("Open Results"), tr("Cannot open result manifest or first step"));
+                this, tr("Open Results"), property("openResultsErrorText").toString());
     });
     auto* handwrittenAction = menu->addAction(tr("Load handwritten stack template"), this, [this] {
         if (!loadHandwrittenStack())
@@ -374,6 +374,7 @@ void MainWindow::monitorRun(const QString& directory,
         guardedBroker->Cancel(request);
     });
     auto opened = std::make_shared<bool>(false);
+    auto openFailure = std::make_shared<QString>();
     auto* timer = new QTimer(panel);
     connect(
         timer,
@@ -390,7 +391,8 @@ void MainWindow::monitorRun(const QString& directory,
          eventFile,
          cancel,
          stop,
-         opened] {
+         opened,
+         openFailure] {
             model->poll();
             QString reason;
             if (guardedBroker) {
@@ -410,16 +412,24 @@ void MainWindow::monitorRun(const QString& directory,
                         cancel->hide();
                         if (!*opened) {
                             *opened = true;
-                            if (job.state() == chipcae::desktop::jobs::JOB_STATE_COMPLETED)
-                                openResultsPath(QString::fromStdString(job.result_dir()) +
-                                                "/manifest.json");
-                            else if (job.state() == chipcae::desktop::jobs::JOB_STATE_FAILED) {
+                            if (job.state() == chipcae::desktop::jobs::JOB_STATE_COMPLETED) {
+                                if (!openResultsPath(QString::fromStdString(job.result_dir()) +
+                                                     "/manifest.json"))
+                                    *openFailure = property("openResultsErrorText").toString();
+                            } else if (job.state() == chipcae::desktop::jobs::JOB_STATE_FAILED) {
                                 const auto dir =
                                     chipcae::desktop::DesktopConfig::current().precomputed().runDir;
-                                if (!dir.isEmpty() && QFile::exists(dir + "/manifest.json") &&
-                                    openResultsPath(dir + "/manifest.json")) {
-                                    fallback_ = true;
-                                    refreshSourceUi();
+                                if (!dir.isEmpty() && QFile::exists(dir + "/manifest.json")) {
+                                    if (openResultsPath(dir + "/manifest.json")) {
+                                        fallback_ = true;
+                                        refreshSourceUi();
+                                    } else {
+                                        const auto error =
+                                            property("openResultsErrorText").toString();
+                                        if (!error.isEmpty())
+                                            *openFailure =
+                                                QStringLiteral("预计算兜底未能打开：") + error;
+                                    }
                                 }
                             }
                         }
@@ -451,6 +461,8 @@ void MainWindow::monitorRun(const QString& directory,
             text += " | " + eventFile + " | " + sourceBadgeText();
             if (!reason.isEmpty())
                 text += " | 失败原因: " + reason;
+            if (!openFailure->isEmpty())
+                text += " | " + *openFailure;
             monitorStatus_ = text;
             status->setText(text);
             logs->setEntries(model->logEntries());
@@ -626,6 +638,7 @@ void MainWindow::clearPreviewMeshOptions() {
 }
 
 bool MainWindow::openResultsPath(const QString& manifestPath) {
+    setProperty("openResultsErrorText", QString());
     QElapsedTimer timer;
     timer.start();
     const auto recordStackFill = qScopeGuard([this, &timer] {
@@ -634,11 +647,42 @@ bool MainWindow::openResultsPath(const QString& manifestPath) {
     });
     lastOpenCancelledForMeshDigest_ = false;
     auto session = std::make_unique<chipcae::desktop::ResultSession>();
-    if (!session->open(manifestPath) || session->steps().isEmpty())
+    if (!session->open(manifestPath)) {
+        auto reason = session->error();
+        if (reason == QStringLiteral("run directory missing"))
+            reason = QStringLiteral("结果目录不存在");
+        else if (reason == QStringLiteral("manifest missing"))
+            reason = QStringLiteral("目录中没有 manifest.json");
+        else if (reason == QStringLiteral("invalid manifest JSON"))
+            reason = QStringLiteral("manifest.json 不是合法 JSON");
+        setProperty("openResultsErrorText", QStringLiteral("无法打开结果：") + reason);
         return false;
+    }
+    if (session->steps().isEmpty()) {
+        setProperty("openResultsErrorText",
+                    QStringLiteral("无法打开结果：清单中没有任何结果步（steps 为空），"
+                                   "求解可能未完成或已失败，请查看运行日志"));
+        return false;
+    }
+    const auto n = session->steps().first().toObject()["n"].toInteger();
     auto view = std::make_unique<chipcae::desktop::ResultView>();
-    if (!view->loadStep(*session, session->steps().first().toObject()["n"].toInteger()))
+    if (!view->loadStep(*session, n)) {
+        auto reason = view->error();
+        if (reason.isEmpty()) {
+            reason = QStringLiteral("原因未知");
+            const auto& warnings = session->warnings();
+            if (!warnings.isEmpty()) {
+                const auto& warning = warnings.last();
+                if (warning == QStringLiteral("step file missing; waiting for publication"))
+                    reason = QStringLiteral("该步的 VTKHDF 文件不存在，求解可能未完成或已失败");
+                else if (warning == QStringLiteral("step incomplete; waiting for publication"))
+                    reason = QStringLiteral("该步尚未写完（complete=false），请等求解结束后再打开");
+            }
+        }
+        setProperty("openResultsErrorText",
+                    QStringLiteral("无法载入第 %1 步结果：").arg(n) + reason);
         return false;
+    }
     const auto& digest = preview_->digest();
     const QString hash =
         previewDigestValid_ && digest ? QString::fromStdString(digest->mesh_sha256) : QString();
