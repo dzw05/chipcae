@@ -1222,11 +1222,9 @@ Expected<CutLayerArrays> generate(const HexMeshArrays& m,
 struct RetainedMesh {
     const HexMeshArrays& source;
     const HexMeshArrays& metadata;
-    std::span<const Local> elements;
+    std::span<const std::size_t> elements;
 
-    Local node(std::size_t e, int corner) const {
-        return source.hex[8 * static_cast<std::size_t>(elements[e]) + corner];
-    }
+    Local node(std::size_t e, int corner) const { return source.hex[8 * elements[e] + corner]; }
     Index gid(std::size_t e) const { return source.elem_gid[elements[e]]; }
     Local partition(std::size_t e) const { return source.partitioning[elements[e]]; }
 };
@@ -1502,7 +1500,9 @@ void rebuild_faces(const RetainedMesh& retained, HexMeshArrays& m, CutLayerArray
 struct PreparedCut {
     HexMeshArrays mesh;
     CutLayerArrays cut;
-    std::vector<Local> element_map, element_sources, node_map;
+    std::vector<Local> element_map, node_map;
+    // These offsets address the original buffers, rather than compacted Local indices.
+    std::vector<std::size_t> element_sources;
     std::size_t kept_nodes = 0;
 };
 void fill_partial_shared_faces(const RetainedMesh& retained, CutLayerArrays& cut) {
@@ -1698,7 +1698,7 @@ Expected<PreparedCut> prepare_finalize(const HexMeshArrays& mesh,
     for (std::size_t e = 0; e < mesh.attribute.size(); ++e)
         if (o.keep_void || !empty.contains(static_cast<Local>(e))) {
             map[e] = static_cast<Local>(m.attribute.size());
-            prepared.element_sources.push_back(static_cast<Local>(e));
+            prepared.element_sources.push_back(e);
             m.attribute.push_back(empty.contains(static_cast<Local>(e)) ? c.void_attribute
                                                                         : mesh.attribute[e]);
         }
@@ -1818,7 +1818,7 @@ CutLayerArrays commit_finalize(HexMeshArrays& mesh, PreparedCut&& prepared) {
     // Every destination is at or below its source. All allocating work and error
     // returns have finished; only scalar moves, shrinking and swaps remain.
     for (std::size_t target = 0; target < prepared.element_sources.size(); ++target) {
-        const auto e = static_cast<std::size_t>(prepared.element_sources[target]);
+        const auto e = prepared.element_sources[target];
         for (int j = 0; j < 8; ++j)
             mesh.hex[8 * target + j] = prepared.node_map[mesh.hex[8 * e + j]];
         mesh.elem_gid[target] = mesh.elem_gid[e];
