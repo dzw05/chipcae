@@ -361,6 +361,95 @@ Run pipeline(const StackModel& s, Local n, Shape shape, bool export_polyhedra = 
     return {std::move(mesh), std::move(cut), stats};
 }
 
+// A non-box ring edge can coincide with a background grid line (y=.010 at n=2 and n=4
+// under plan_axes' nearest-integer rounding). The cut then emits no embedded quadrature
+// there: the physical boundary is the lateral grid face between lid solid and empty space.
+// Count once per lateral lid-layer face the part where solid meets a removed cell or the
+// empty part of a cut cell (|solid on one side - solid on the other|); every such face
+// must lie on exactly one axis-aligned original non-box edge.
+Real exposed_grid_faces(const HexMeshArrays& mesh,
+                        const CutLayerArrays& cut,
+                        Real point_tolerance,
+                        Real tolerance) {
+    const auto lid = mesh.attr_table.bodies.at("lid");
+    const auto& axes = mesh.axes;
+    std::vector<std::ptrdiff_t> row_of(mesh.attribute.size(), -1);
+    for (std::size_t row = 0; row < cut.cut_elem.size(); ++row)
+        row_of[static_cast<std::size_t>(cut.cut_elem[row])] = static_cast<std::ptrdiff_t>(row);
+    std::map<std::array<std::size_t, 3>, std::size_t> cells;
+    for (std::size_t e = 0; e < mesh.attribute.size(); ++e) {
+        if (body(mesh, mesh.attribute[e]) != lid)
+            continue;
+        std::array<std::size_t, 3> key{};
+        for (std::size_t a = 0; a < 3; ++a) {
+            Real lo = std::numeric_limits<Real>::infinity();
+            for (std::size_t v = 0; v < 8; ++v)
+                lo = std::min(lo,
+                              mesh.vertices[3 * static_cast<std::size_t>(mesh.hex[8 * e + v]) + a]);
+            const auto it = std::find(axes[a].begin(), axes[a].end(), lo);
+            check(it != axes[a].end() && it + 1 != axes[a].end(),
+                  "lid cell corner lies on a background axis");
+            key[a] = static_cast<std::size_t>(it - axes[a].begin());
+        }
+        check(cells.emplace(key, e).second, "one lid cell per background slot");
+    }
+    auto solid = [&](std::size_t e, int side, Real full) {
+        if (row_of[e] < 0)
+            return full;
+        const auto row = static_cast<std::size_t>(row_of[e]);
+        Real area = 0;
+        for (auto q = static_cast<std::size_t>(cut.sq_off[row]);
+             q < static_cast<std::size_t>(cut.sq_off[row + 1]);
+             ++q)
+            if (cut.sq_side[q] == side)
+                area += cut.sq_w[q];
+        return area;
+    };
+    Real total = 0;
+    for (const auto& [key, e] : cells)
+        for (int side = 0; side < 4; ++side) {
+            const auto a = static_cast<std::size_t>(side / 2), b = 1 - a;
+            const bool high = side % 2;
+            auto neighbor = key;
+            if (!high) {
+                if (neighbor[a] == 0)
+                    continue; // outline box face
+                --neighbor[a];
+            } else {
+                if (neighbor[a] + 2 >= axes[a].size())
+                    continue; // outline box face
+                ++neighbor[a];
+            }
+            const auto found = cells.find(neighbor);
+            if (found != cells.end() && !high)
+                continue; // a pair of present cells is counted from its low cell's high side
+            const Real full =
+                (axes[b][key[b] + 1] - axes[b][key[b]]) * (axes[2][key[2] + 1] - axes[2][key[2]]);
+            const Real mine = solid(e, side, full);
+            const Real theirs = found == cells.end() ? 0 : solid(found->second, side ^ 1, full);
+            const Real exposed = std::abs(mine - theirs);
+            if (exposed <= tolerance * full)
+                continue;
+            const Real plane = axes[a][key[a] + (high ? 1 : 0)];
+            const Real lo = axes[b][key[b]], hi = axes[b][key[b] + 1];
+            std::size_t matches = 0;
+            for (std::size_t edge = 0; edge < expected_ring.size(); ++edge) {
+                const auto& p = expected_ring[edge];
+                const auto& q = expected_ring[(edge + 1) % expected_ring.size()];
+                const bool box_edge = (p[0] == q[0] && (p[0] == 0 || p[0] == .056)) ||
+                                      (p[1] == q[1] && (p[1] == 0 || p[1] == .044));
+                if (box_edge || p[a] != q[a] || std::abs(p[a] - plane) > point_tolerance)
+                    continue;
+                if (std::min(hi, std::max(p[b], q[b])) - std::max(lo, std::min(p[b], q[b])) >
+                    point_tolerance)
+                    ++matches;
+            }
+            check(matches == 1, "exposed grid face lies on exactly one original non-box edge");
+            total += exposed;
+        }
+    return total;
+}
+
 // Independent normals from the original CCW ring reject decomposition caps.
 void surfaces(const Run& run) {
     const auto& mesh = run.mesh;
@@ -448,8 +537,10 @@ void surfaces(const Run& run) {
     }
     const auto expected_area =
         (4 * std::sqrt(2.) * .002 + 2 * std::hypot(.002, .010) + .004) * .0005;
-    std::clog << "实测 embedded_area=" << embedded_area << " expected=" << expected_area << '\n';
-    relative(embedded_area, expected_area, 1e-12, "embedded physical area");
+    const Real grid_face_area = exposed_grid_faces(mesh, cut, point_tolerance, tolerance);
+    std::clog << "实测 embedded_area=" << embedded_area << " grid_face_area=" << grid_face_area
+              << " expected=" << expected_area << '\n';
+    relative(embedded_area + grid_face_area, expected_area, 1e-12, "embedded physical area");
 }
 
 void deterministic(const Run& first, const Run& second) {

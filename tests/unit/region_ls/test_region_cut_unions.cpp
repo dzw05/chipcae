@@ -425,6 +425,10 @@ StackModel region_stack(const Ring& ring) {
 }
 void baseline(const std::filesystem::path& directory) {
     // Captured from fc719ece before any public data stub or implementation edit.
+    // demo_mutable (scalar) was recaptured for #469's nearest-integer plan_axes from
+    // untouched 7fb79a35 sources linked with 2b4c8dbc's tensor_grid.cpp; the same program
+    // with 7fb79a35's tensor_grid.cpp reproduced every former scalar fingerprint. Its FMA
+    // value below still predates #469: GNU 14.2.0 -mfma does not reproduce the FMA profile.
     // FMA-enabled builds have different rounding even on that untouched source.
     // Keep both complete reference profiles: every case must match the same profile,
     // and every word remains a recursively serialized field, never object padding.
@@ -436,7 +440,7 @@ void baseline(const std::filesystem::path& directory) {
         {"chamfer_mutable", {25522, 10148799264000540274ULL}},
         {"chamfer_const", {24933, 620722291587389010ULL}},
         {"demo_planes", {161, 18386149356278925577ULL}},
-        {"demo_mutable", {95021, 7991104722107197424ULL}},
+        {"demo_mutable", {98643, 6556043013470282699ULL}},
         {"i10_fast", {22025, 172511145936171116ULL}}};
     const std::map<std::string, std::uint64_t> fma_expected{
         {"square_planes", 9580933620311875585ULL},
@@ -513,9 +517,11 @@ void baseline(const std::filesystem::path& directory) {
     save("demo_planes", p);
     auto c = value(build_cut_layer(m, g, options()), "demo baseline");
     const auto digest = chipcae::preview::detail::digest(m);
-    require(digest.cells == 1728 && digest.nodes == 2261 && c.cut_elem.size() == 66,
+    // plan_axes' nearest-integer rounding: 16x16x6, uniform 1.25 mm columns;
+    // 4 corners * 3 chamfer columns * 6 layers cut, no cell or node removed.
+    require(digest.cells == 1536 && digest.nodes == 2023 && c.cut_elem.size() == 72,
             "demo gate counts");
-    require(digest.sha256 == "efc79a629779602538239635706a9f4293e897f8e46b3c2aeb43c22c6b6b9f4e",
+    require(digest.sha256 == "715bcf32a6a548bd483f7f2628add6b7022f67b8b374214f1da657a324d70005",
             "demo gate digest");
     std::cout << "DEMO cells=" << digest.cells << " nodes=" << digest.nodes
               << " cut=" << c.cut_elem.size() << " sha256=" << digest.sha256 << '\n';

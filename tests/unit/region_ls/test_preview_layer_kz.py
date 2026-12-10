@@ -19,18 +19,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from preview_event_stream import read_events
 
 
-# Isolated Release baseline recaptured on resume: 76159edf264e806520b86a692f42aa0fd5d707d0.
-# All golden values are unchanged from d67cafd17ea238bb7e555e3d9c4ed772ed02a4a8.
+# plan_axes' nearest-integer rounding gives the default fixture 4x4 columns (was 5x5: the
+# last [0.015, 0.02] quotient 1.0000000000000002 is roundoff, not a second cell).
+# BASE_DIGEST comes from an independent model of the 4x4x6 grid and mesh_digest bytes;
+# the same model reproduces the former 5x5x6 baseline af8fe808... .
 # --max-ratio 10 is explicit because the fixture fails with the default of 2.
 BASE_KEYS = [
     'grid', 'max_ratio', 'n0', 'nx0', 'ny0', 'L', 'padded_cells', 'void_cells',
     'nz', 'node_count', 'cell_count', 'cut_cell_count', 'mesh_sha256',
     'cell_budget', 'min_elems_per_layer', 'copper_area_m2',
 ]
-BASE_DIGEST = 'af8fe808c3cfc10809a875ce185863b7d93e57be147232c3f3bc469bb5163fbf'
+BASE_DIGEST = '32f69539c4bc346b066329cd42ca67849a0c541513f4e12694465c1815b9bd93'
 BASE_NZ = 6
-BASE_CELLS = 150
-BASE_STDERR = b'solder material name: sac305_ball_eq; verify equivalent properties\nlevels=auto(L=0, rule=3)\nrun_config levels=1 n0=5x5 part=serpentine np=1 coarse=25\nwarning: direct solve: no feasible L>=1 with C_L>=16*np and representable equation count\nwarning: METIS disabled; using serpentine column partition fallback\n'
+BASE_CELLS = 96
+BASE_STDERR = b'solder material name: sac305_ball_eq; verify equivalent properties\nlevels=auto(L=0, rule=3)\nrun_config levels=1 n0=4x4 part=serpentine np=1 coarse=16\nwarning: direct solve: no feasible L>=1 with C_L>=16*np and representable equation count\nwarning: METIS disabled; using serpentine column partition fallback\n'
 PADDING_BUDGET = 383  # --levels 4 --min-elems-per-layer 2; cell_count=384.
 
 
