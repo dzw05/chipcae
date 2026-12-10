@@ -203,19 +203,6 @@ must validate it against schema/stack-0.2.schema.json. The legacy ResultManifest
 and ResultWriter APIs remain available unchanged.
 Step VTKHDF files omit HDF5 object timestamps and are byte-identical for identical input.
 
-The `chipcae.results/1.0` step compatibility subset consumed by the crash-atomicity
-test is a JSON object with that exact `schema_version` string and a `steps` array.
-Each step has a nonnegative integer `n`, a finite numeric `time` in seconds, and
-a nonempty run-relative `file` string referring to a fully published step.
-JSON whitespace, object member order, equivalent string escapes, and additional
-members (including nested values) are compatible changes; there is no serialized
-step-entry byte limit. Incompatible changes to these keys or types require an
-explicit schema-version and consumer update. The shared manifest schema remains
-[`schema/manifest-1.schema.json`](../schema/manifest-1.schema.json); this subset
-also covers the writer's `time` field. The crash test's nonempty array, four-step
-count/range, increasing order, formula times, and `out/step-N.vtkhdf` names are
-expectations for its particular fixture, not general manifest-format limits.
-
 Every published step requires solver summaries warpage_pv (m), T_max (K), and
 U_mag_max (m). warpage_pv must come from the solver's full Q2 field with the
 best-fit plane removed; it cannot be reconstructed faithfully from this vertex

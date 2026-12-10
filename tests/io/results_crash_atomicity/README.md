@@ -32,7 +32,7 @@ restart requirement. This implementation resumed at merge HEAD
   Every coordinate, connectivity entry and all seven requested fields are
   checked against independent formulas (floating absolute tolerance 1e-12,
   finite values required; integers exact). Manifests use the repository's jsoncons
-  parser and the versioned step compatibility subset in [io/README.md](../../../io/README.md).
+  parser and the [test reader contract](#test-reader-contract) below.
   Checks cover complete JSON, schema, fixture step count, number/time/path,
   ordering and referenced files. A deterministic compatibility control accepts
   reordered/extended members, whitespace, escaped paths and entries over 4096 bytes;
@@ -69,6 +69,29 @@ exception cleanup kills/reaps any live child before deleting its fixture.
 Every process case logs index, seed, delay, requested/observed milestones,
 raw wait status and sorted residual names before fixture cleanup. Cases retain
 failures while completing the scheduled matrix; none are skipped.
+
+## Test reader contract
+
+This section describes only the manifest reader in `test_results_kill.cpp`.
+It does not define or extend the frozen I6 manifest interface. The authoritative
+schema remains [schema/manifest-1.schema.json](../../../schema/manifest-1.schema.json);
+interface clarifications must follow the frozen-interface process.
+
+The test reader requires a JSON object with the exact `schema_version` string
+`chipcae.results/1.0` and a `steps` array. Each step must have a nonnegative
+integer `n`, a finite numeric `time` in seconds, and a nonempty run-relative
+`file` string referring to a fully published step. Requiring `time` here is a
+test-reader assumption about this writer's output, not an additional schema
+requirement. The reader accepts JSON whitespace, object member reordering,
+equivalent string escapes, and additional members (including nested values).
+It imposes no serialized step-entry byte limit. Its compatibility control
+exercises those representations, including an entry over 4096 bytes.
+
+The nonempty array, four-step count/range, increasing order, formula times, and
+`out/step-N.vtkhdf` names are expectations for this particular fixture. The
+reader checks only the fields needed by these assertions; it is not a complete
+manifest-schema validator. It uses the repository's vendored jsoncons headers
+even when optional JSON I/O is disabled.
 
 ## Reproduction
 
@@ -136,7 +159,7 @@ The random event-log delay range is unspecified; provisionally it uses the
 results test's inclusive 0–400 ms range. Clarification was requested; these
 choices preserve both sample counts and the required framing coverage.
 
-The manifest scan consumes the documented versioned step subset through a full
+The manifest scan consumes the test reader contract above through a full
 JSON parser, independently of the writer's serialization. These tests cover
 process death only, with no claim about power-loss/kernel-crash durability or fsync guarantees. They
 use no timing threshold and cannot guarantee an internal write phase was hit.

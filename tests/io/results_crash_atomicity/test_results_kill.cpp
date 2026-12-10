@@ -335,8 +335,8 @@ std::string filename(int n) {
 std::set<int> manifest(const fs::path& run) {
     if (!fs::exists(run / "manifest.json"))
         return {};
-    // Consume the chipcae.results/1.0 step subset documented in io/README.md.
-    // JSON spelling and additive members are not part of that compatibility contract.
+    // Consume the test reader contract documented in this directory's README.md.
+    // This reader accepts alternate JSON spelling and additive members.
     const auto document = jsoncons::json::parse(load(run / "manifest.json"));
     require(document.is_object() && document.at("schema_version").is_string() &&
                 document.at("schema_version").as<std::string>() == "chipcae.results/1.0",
