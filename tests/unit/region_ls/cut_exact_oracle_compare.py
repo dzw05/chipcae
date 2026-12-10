@@ -36,13 +36,33 @@ def read_json(path):
     def nonfinite(token):
         raise AssertionError(f'nonfinite JSON number: {token}')
     with open(path, encoding='utf-8') as stream:
-        # Accumulated long doubles must NOT pass through binary64 here.
+        # Keep decimal tokens exact until each field applies its numeric schema.
         return json.load(stream, parse_float=F, parse_constant=nonfinite, object_pairs_hook=_pairs)
 
 
 def number(value):
-    require(type(value) in (int, F), f'finite number required: {value!r}')
+    # JSON decimals are already immutable Fractions; reuse them without
+    # copying or formatting a diagnostic on every successful conversion.
+    if type(value) is F:
+        return value
+    require(type(value) is int, f'finite number required: {value!r}')
     return F(value)
+
+
+def accumulated(value):
+    require(isinstance(value, list) and len(value) == 2, 'expected accumulated [hi, lo]')
+    parts = []
+    for raw in value:
+        decimal = number(raw)
+        try:
+            component = float(decimal)
+        except OverflowError:
+            raise AssertionError('nonfinite binary64 component') from None
+        require(math.isfinite(component), 'nonfinite binary64 component')
+        # The emitted 17-digit decimal round-trips the component; it is not
+        # that double's exact rational value. Reconstruct its identity first.
+        parts.append(F.from_float(component))
+    return parts[0] + parts[1]
 
 
 def vector(value, size):
@@ -107,16 +127,16 @@ def validate_dump(data, case, fem):
         gid = integer(record['gid'])
         require(gid in kept and gid not in cut, f'duplicate/unknown cut GID: {gid}')
         for name in ('volfrac', 'poly_vol', 'vq_w_sum'):
-            number(record[name])
+            record[name] = accumulated(record[name])
         for name in ('mom', 'mom_mfem') if fem else ('mom',):
             require(isinstance(record[name], dict) and set(record[name]) == moment_keys,
                     f'{name}: all ten moments required')
-            for value in record[name].values():
-                number(value)
+            record[name] = {key: accumulated(value) for key, value in record[name].items()}
         require(isinstance(record['sq'], list) and len(record['sq']) == 7, 'seven sq groups required')
         for group, side in zip(record['sq'], [0, 1, 2, 3, 4, 5, -1]):
-            vector(group, 6)
+            require(isinstance(group, list) and len(group) == 6, 'expected sq group[6]')
             require(integer(group[0]) == side and integer(group[1]) >= 0, 'sq group order/count')
+            group[2:] = [accumulated(value) for value in group[2:]]
             if group[1] == 0:
                 require(all(v == 0 for v in group[2:]), 'empty sq group has nonzero sums')
         for name, width in [('eb', 6), ('bq_n', 3)]:
