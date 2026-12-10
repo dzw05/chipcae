@@ -13,6 +13,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <jsoncons/json.hpp>
 #include <map>
 #include <memory>
 #include <poll.h>
@@ -334,42 +335,90 @@ std::string filename(int n) {
 std::set<int> manifest(const fs::path& run) {
     if (!fs::exists(run / "manifest.json"))
         return {};
-    const auto text = load(run / "manifest.json");
-    require(text.starts_with('{') && text.ends_with("}\n"), "manifest framing is incomplete");
-    require(text.find("\"schema_version\":\"chipcae.results/1.0\"") != std::string::npos,
-            "manifest schema marker missing");
-    const std::regex start(R"("steps"\s*:\s*\[)");
-    std::smatch found;
-    require(std::regex_search(text, found, start), "manifest steps array missing");
-    const auto begin = static_cast<std::size_t>(found.position() + found.length());
-    const auto end = text.find(']', begin);
-    require(end != std::string::npos && end - begin < 4096, "manifest steps array unbounded");
-    std::string rest = text.substr(begin, end - begin);
-    const std::regex entry(
-        R"re(^\s*\{\s*"n"\s*:\s*([0-9]+)\s*,\s*"time"\s*:\s*([-+0-9.eE]+)\s*,\s*"file"\s*:\s*"([^"]+)"\s*\}\s*)re");
+    // Consume the chipcae.results/1.0 step subset documented in io/README.md.
+    // JSON spelling and additive members are not part of that compatibility contract.
+    const auto document = jsoncons::json::parse(load(run / "manifest.json"));
+    require(document.is_object() && document.at("schema_version").is_string() &&
+                document.at("schema_version").as<std::string>() == "chipcae.results/1.0",
+            "manifest schema marker missing or unsupported");
+    const auto& steps = document.at("steps");
+    // The count/range, times, ordering and canonical paths below belong to this four-step
+    // fixture, rather than imposing representation limits on the manifest format.
+    require(steps.is_array() && !steps.empty() && steps.size() <= 4,
+            "manifest steps array missing, empty or exceeds fixture step count");
     std::set<int> listed;
     int previous = -1;
-    for (;;) {
-        require(std::regex_search(rest, found, entry), "malformed or empty manifest steps array");
-        const int n = std::stoi(found[1]);
-        const auto encoded_time = found[2].str();
-        std::size_t consumed = 0;
-        const double time = std::stod(encoded_time, &consumed);
-        require(consumed == encoded_time.size(), "malformed manifest time");
-        require(n > previous && n <= 3, "manifest steps not strictly increasing or out of range");
-        near(time, 0.1 * n);
-        require(found[3].str() == filename(n),
+    for (const auto& step : steps.array_range()) {
+        require(step.is_object(), "manifest step must be an object");
+        const auto& number = step.at("n");
+        require(number.is_uint64() && number.as<std::uint64_t>() <= 3,
+                "manifest step number must be a fixture integer");
+        const int n = number.as<int>();
+        const auto& time = step.at("time");
+        require(time.is_number(), "manifest time must be numeric");
+        require(n > previous, "manifest steps not strictly increasing");
+        near(time.as<double>(), 0.1 * n);
+        const auto& file = step.at("file");
+        require(file.is_string() && file.as<std::string>() == filename(n),
                 "manifest references noncanonical or temporary file");
-        complete(run / found[3].str(), n);
+        complete(run / file.as<std::string>(), n);
         listed.insert(n);
         previous = n;
-        rest.erase(0, static_cast<std::size_t>(found.length()));
-        if (rest.empty())
-            break;
-        require(rest.front() == ',', "unexpected bytes in manifest steps array");
-        rest.erase(0, 1);
     }
     return listed;
+}
+void manifest_compatibility() {
+    TempDir temporary;
+    const auto run = temporary.path / "run";
+    save(temporary.path / "source-stackup.json",
+         "{\"schema_version\":\"chipcae.stack/0.2\",\"layers\":[]}\n");
+    {
+        ResultsWriter writer(run, temporary.path / "source-stackup.json");
+        writer.write_step(0, 0.0, payload(0));
+        summaries(writer, 0);
+        writer.finalize();
+    }
+    require(manifest(run) == std::set<int>{0}, "writer manifest must list the complete step");
+    // Same versioned subset, with compatible JSON representation changes: reordered keys,
+    // whitespace, escaped path, nested additive members, >4096 bytes and no final newline.
+    const std::string compatible = " \n{\"steps\":[{\"extra\":[\"]\",{\"note\":\"" +
+                                   std::string(5000, 'x') +
+                                   "\"}],\"file\":\"out\\/step-0.vtkhdf\",\"time\":0e0,\"n\":0}],"
+                                   "\"schema_version\" : \"chipcae.results/1.0\",\"extra\":true} ";
+    save(run / "manifest.json", compatible);
+    require(manifest(run) == std::set<int>{0},
+            "compatible manifest representation must retain complete-step validation");
+    auto rejects = [&](const std::string& text, const std::string& reason) {
+        save(run / "manifest.json", text);
+        bool rejected = false;
+        try {
+            (void)manifest(run);
+        } catch (const std::exception&) {
+            rejected = true;
+        }
+        require(rejected, "manifest validation accepted " + reason);
+    };
+    const std::string prefix = "{\"schema_version\":\"chipcae.results/1.0\",\"steps\":[";
+    const std::string step = "{\"n\":0,\"time\":0,\"file\":\"out/step-0.vtkhdf\"}";
+    rejects(prefix + step + "]", "truncated JSON after a complete steps array");
+    rejects(prefix + step + "]} trailing", "trailing garbage");
+    rejects("{\"schema_version\":\"chipcae.results/2.0\",\"steps\":[" + step + "]}",
+            "an unsupported schema version");
+    rejects(prefix + "]}", "an empty fixture steps array");
+    rejects(prefix + step + "," + step + "]}", "duplicate step numbers");
+    for (const auto& n : {"-1", "4", "0.5", "true", "\"0\""})
+        rejects(prefix + "{\"n\":" + n + ",\"time\":0,\"file\":\"out/step-0.vtkhdf\"}]}",
+                "an invalid fixture step number " + std::string(n));
+    rejects(prefix + "{\"n\":0,\"time\":1,\"file\":\"out/step-0.vtkhdf\"}]}",
+            "an incorrect fixture time");
+    rejects(prefix + "{\"n\":0,\"time\":\"0\",\"file\":\"out/step-0.vtkhdf\"}]}",
+            "a nonnumeric time");
+    fs::rename(run / filename(0), run / (filename(0) + ".tmp"));
+    rejects(prefix + "{\"n\":0,\"time\":0,\"file\":\"out/step-0.vtkhdf.tmp\"}]}",
+            "a temporary path even when it contains a complete step");
+    rejects(compatible, "a missing referenced final step");
+    save(run / filename(0), "incomplete HDF5");
+    rejects(compatible, "an incomplete referenced final step");
 }
 struct Metrics {
     int attempts = 0, kills = 0, mid_tmp = 0, mid_manifest = 0, behind = 0, unlisted = 0;
@@ -507,6 +556,7 @@ int main(int argc, char** argv) {
         if (argc == 4 && std::string(argv[1]) == "--child")
             return child_main(argv[2], std::stoi(argv[3]));
         require(argc == 1, "unexpected arguments");
+        manifest_compatibility();
         const auto start = Clock::now();
         Metrics metrics;
         int failures = 0, index = 0;

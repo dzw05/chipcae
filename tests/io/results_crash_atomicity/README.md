@@ -30,9 +30,13 @@ restart requirement. This implementation resumed at merge HEAD
   All final step files are enumerated independently of manifest membership.
   Every coordinate, connectivity entry and all seven requested fields are
   checked against independent formulas (floating absolute tolerance 1e-12,
-  finite values required; integers exact). Manifests have framing, schema,
-  bounded/nonempty step-array, number/time/path, ordering and referenced-file
-  checks. Missing/stale manifests and residual temporary files are permitted.
+  finite values required; integers exact). Manifests use the repository's jsoncons
+  parser and the versioned step compatibility subset in [io/README.md](../../../io/README.md).
+  Checks cover complete JSON, schema, fixture step count, number/time/path,
+  ordering and referenced files. A deterministic compatibility control accepts
+  reordered/extended members, whitespace, escaped paths and entries over 4096 bytes;
+  negative controls retain malformed JSON, metadata and incomplete-file rejection.
+  Missing/stale manifests and residual temporary files are permitted.
   Restart selects the latest observed pre-write step, defaults to 0 before
   the first milestone, and selects 3 after completion. Other complete steps
   are hashed with public `file_sha256` before restart and checked afterward.
@@ -129,9 +133,9 @@ The random event-log delay range is unspecified; provisionally it uses the
 results test's inclusive 0–400 ms range. Clarification was requested; these
 choices preserve both sample counts and the required framing coverage.
 
-The manifest scan validates the writer's bounded step-entry representation;
-it is not a general JSON parser. These tests cover process death only, with
-no claim about power-loss/kernel-crash durability or fsync guarantees. They
+The manifest scan consumes the documented versioned step subset through a full
+JSON parser, independently of the writer's serialization. These tests cover
+process death only, with no claim about power-loss/kernel-crash durability or fsync guarantees. They
 use no timing threshold and cannot guarantee an internal write phase was hit.
 Linux/macOS POSIX APIs are used; macOS execution requires its own runner.
 
