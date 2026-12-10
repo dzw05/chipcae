@@ -237,6 +237,7 @@ Expected<CutGeometry> region_cut_planes(const StackModel& stack, const HexMeshAr
             PieceUnion target;
             target.body = source->id;
             target.ring = source->ring;
+            // convex_pieces returns one internal-edge flag per directed edge of each piece.
             target.internal = source->decomposition->internal_edge;
             for (std::size_t k = 0; k < source->decomposition->pieces.size(); ++k) {
                 const auto& piece = source->decomposition->pieces[k];
