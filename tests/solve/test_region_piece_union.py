@@ -374,8 +374,8 @@ class Acceptance:
 
     def run(self, name, ring, ranks=1, other=False, thickness=.0005, negative=False,
             target_box=None, material_layer=False, family='fem', outline_only=False,
-            cut_as_hex=False, preconditioner=None, *, require_cut=False, mechanical=False,
-            expect_uncut=False):
+            cut_as_hex=False, preconditioner=None, *, require_cut=False,
+            mechanical=False, expect_uncut=False, small_sub_vf=None):
         assert family in ('fem', 'fvm'), family
         try:
             timeout = region_union_run_timeout(name)
@@ -384,6 +384,8 @@ class Acceptance:
         folder = self.root / name
         folder.mkdir()
         case = copy.deepcopy(self.case)
+        if small_sub_vf is not None:
+            case['mesh']['cut'] = dict(stabilization='ghost_penalty', small_sub_vf=small_sub_vf)
         if family == 'fvm':
             case['physics'] = [dict(id='thermal', solver='fvm.conduction', mode='steady')]
             if mechanical:
@@ -463,6 +465,7 @@ class Acceptance:
             return None
         if family == 'fvm':
             assert 'map::at' not in result.stderr, (name, tail)
+            assert 'SOLVER_NOT_CONVERGED' not in result.stderr, (name, tail)
         assert result.returncode == 0, (name, result.returncode, tail)
         output = read_output(out, family, require_cut=require_cut or outline_only,
                              region_bodies=ring is not None,
@@ -668,6 +671,7 @@ def main():
                 ring = [[float(v) for v in p] for p in data['outline']]
                 thickness = float(data['mesh_box'][1][2]) - float(data['mesh_box'][0][2])
                 output = t.run('fixture-' + name, ring, thickness=thickness, family='fvm',
+                               small_sub_vf=float(data['options']['small_sub_vf']),
                                require_cut=name in ('l_shape', 'v_shape', 'r_shape'))
                 errors[name] = near(output[1][3], float(expected['volume']), 1e-12,
                                     name + ' CLI fixture volume')
