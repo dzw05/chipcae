@@ -545,9 +545,13 @@ int child_main(const fs::path& run, int fd) {
         writer.write_step(n, 0.1 * n, step);
         milestone(fd, static_cast<unsigned char>(3 * n + 1));
         summaries(writer, n);
-        writer.finalize();
-        milestone(fd, static_cast<unsigned char>(3 * n + 2));
+        if (n < 3)
+            milestone(fd, static_cast<unsigned char>(3 * n + 2));
     }
+    // Leave completed steps unpublished until the entire run is ready, so a killed
+    // child can exercise preservation of other complete steps during restart.
+    writer.finalize();
+    milestone(fd, 11);
     return 0;
 }
 } // namespace
@@ -576,6 +580,8 @@ int main(int argc, char** argv) {
         Random random{seed};
         for (int i = 0; i < 60; ++i)
             run(-1, random.delay(), seed);
+        require(metrics.adoption_samples > 0,
+                "boundary 5a: no restart verified preservation of another complete step");
         std::cout << "{\"scheduled_results\":300,\"attempts_results\":" << metrics.attempts
                   << ",\"kills_results\":" << metrics.kills
                   << ",\"kills_eventlog\":0,\"killed_mid_tmp\":" << metrics.mid_tmp

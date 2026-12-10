@@ -26,7 +26,8 @@ restart requirement. This implementation resumed at merge HEAD
 - `iorca_results_kill`: exactly 240 milestone cases (12 milestones, 20 delays
   at 250 microsecond increments), plus 60 random cases. Seed `0xCA3E2026`,
   xorshift32 delays modulo 400001 microseconds. Each child writes steps 0–3,
-  with milestones immediately before/after each write and after each finalize.
+  then finalizes once. Milestones mark before/after each write, after summaries
+  for steps 0–2, and after the final manifest publication (milestone 11).
   All final step files are enumerated independently of manifest membership.
   Every coordinate, connectivity entry and all seven requested fields are
   checked against independent formulas (floating absolute tolerance 1e-12,
@@ -40,6 +41,8 @@ restart requirement. This implementation resumed at merge HEAD
   Restart selects the latest observed pre-write step, defaults to 0 before
   the first milestone, and selects 3 after completion. Other complete steps
   are hashed with public `file_sha256` before restart and checked afterward.
+  At least one unpublished restart must check another complete step, so this
+  preservation assertion cannot silently pass without a sample.
   Published runs instead check constructor rejection and unchanged entries,
   hashes and byte counts for all files, including stackup, manifest and `.tmp`.
 - `iorca_eventlog_kill`: exactly 200 milestone cases (startup plus 1000-event
