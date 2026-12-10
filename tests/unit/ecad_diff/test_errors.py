@@ -18,7 +18,7 @@ def main():
         link = Path(parent) / 'link'
         link.symlink_to(real, target_is_directory=True)
         tmp = cleanup.enter_context(tempfile.TemporaryDirectory(dir=link))
-        directory = Path(tmp)
+        directory = Path(tmp).resolve()
         good = save(directory / 'good.json', board())
         for case, code, name in (
                 ('missing_stack', 12, 'INPUT_REFERENCE_MISSING'),
