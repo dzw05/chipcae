@@ -1,4 +1,7 @@
-"""Hand-derived checks for the independent oracle; including the compiled accumulator."""
+"""Hand-derived checks for the independent oracle; including the compiled accumulator.
+
+For standalone runs, set CHIPCAE_EXACT_ACCUM_DUMP or put cut_exact_oracle_dump on PATH.
+"""
 from contextlib import redirect_stdout
 from io import StringIO
 import json
@@ -22,7 +25,8 @@ from cut_exact_oracle_cases import cases, validate_case
 class ExactOracleTests(unittest.TestCase):
     def test_cpp_accumulator_arithmetic(self):
         data = json.loads(subprocess.check_output(
-            [os.environ['CHIPCAE_EXACT_ACCUM_DUMP'], '--accum-selftest'], text=True))
+            [os.environ.get('CHIPCAE_EXACT_ACCUM_DUMP', 'cut_exact_oracle_dump'),
+             '--accum-selftest'], text=True))
         def pair(value):
             self.assertEqual(len(value), 2)
             self.assertTrue(all(math.isfinite(x) for x in value))
@@ -59,7 +63,8 @@ class ExactOracleTests(unittest.TestCase):
 
     def test_cpp_accumulator_forward_bounds(self):
         data = json.loads(subprocess.check_output(
-            [os.environ['CHIPCAE_EXACT_ACCUM_DUMP'], '--accum-selftest'], text=True))
+            [os.environ.get('CHIPCAE_EXACT_ACCUM_DUMP', 'cut_exact_oracle_dump'),
+             '--accum-selftest'], text=True))
         u, eta = F(2)**-53, F(2)**-1074
         gamma2 = 2*u/(1-2*u)
         # Knuth TwoSum (TAOCP 4.2.2), FMA TwoProduct (Ogita/Rump/Oishi

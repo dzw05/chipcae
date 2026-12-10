@@ -1,5 +1,3 @@
-# MSVC defaults to /fp:precise; this repository currently has no MSVC targets.
-# Future MSVC targets must use /fp:precise without /fp:contract.
 add_library(chipcae_mesh_cut src/outline_cut.cpp src/plane_cut.cpp src/cut_layer.cpp src/region_level_set.cpp src/region_cut.cpp src/convex_pieces.cpp)
 target_sources(chipcae_mesh_cut PRIVATE src/prism_cells.cpp)
 target_include_directories(chipcae_mesh_cut PUBLIC include)

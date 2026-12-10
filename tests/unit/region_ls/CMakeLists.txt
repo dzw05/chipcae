@@ -1,6 +1,4 @@
 chipcae_auto_tests(LIBS chipcae::geometry chipcae_mesh_cut LABELS tierA TIMEOUT 60)
-# MSVC defaults to /fp:precise; this repository currently has no MSVC targets.
-# Future MSVC targets must use /fp:precise without /fp:contract.
 target_compile_options(chipcae_autotest_tests_unit_region_ls_region_cut_unions PRIVATE
   $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-ffp-contract=off>)
 target_compile_options(chipcae_autotest_tests_unit_region_ls_convex_pieces PRIVATE
