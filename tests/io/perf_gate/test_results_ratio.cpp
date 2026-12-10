@@ -257,8 +257,8 @@ void check_measurement(const Measurement& m) {
     const auto scale = "N=" + std::to_string(m.n) + ": ";
     require(m.raw_write >= 0.001, scale + "raw-write median below 1 ms; increase N");
     require(m.raw_read >= 0.001, scale + "raw-read median below 1 ms; increase N");
-    require(!gate_exceeds(m.write_ratio(), 11.0),
-            scale + "write_ratio=" + std::to_string(m.write_ratio()) + " exceeds 11.0");
+    require(!gate_exceeds(m.write_ratio(), 7.0),
+            scale + "write_ratio=" + std::to_string(m.write_ratio()) + " exceeds 7.0");
     require(!gate_exceeds(m.read_ratio(), 3.5),
             scale + "read_ratio=" + std::to_string(m.read_ratio()) + " exceeds 3.5");
 }

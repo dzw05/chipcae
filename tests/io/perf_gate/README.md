@@ -28,10 +28,11 @@ all closes. The raw dataset set is Points, Connectivity, T, U, layer_id,
 material_id, cell_kind, elem_gid and volume. Library metadata/layout overhead is
 intentionally part of the ratio; total HDF5 file sizes need not match.
 
-Events use 100,000 Progress records, i=1..N: seq=i, wall_ns=1000*i, window=i,
+Events use 100,000 Progress records, i=0..N-1: seq=i, wall_ns=1000*i, window=i,
 time=0.5*i, dt=0.5, fraction=i/N, message="w"+i. An untimed complete scan first
-checks N callbacks. Each round uses a fresh file, timing writer construction,
-event construction, N appends, close and destruction. The reference performs
+checks N callbacks and every record's sequence, timestamp and Progress values.
+Each round uses a fresh file, timing writer construction, event construction,
+N appends, close and destruction. The reference performs
 exactly N binary writes and flushes, including stream opening and closing in its
 clock. Given actual library size B, the first B%N blocks have B/N+1 bytes and the
 rest B/N bytes. Its size is checked outside timing. This corrects the archived
@@ -41,7 +42,7 @@ the count must equal N after each scan.
 
 Round zero is discarded. Each median sorts the six remaining samples and averages
 the middle two. Ratios divide medians, not individual samples. Limits are inclusive:
-write/raw-write <=11.0 and read/raw-read <=3.5 at both scales, append/raw-append
+write/raw-write <=7.0 and read/raw-read <=3.5 at both scales, append/raw-append
 <=5.0, scan/append <=1.0. Nonfinite ratios fail. Both executables assert the gate
 predicate on (7.01,7.0), (7.0,7.0), (0.5,3.5), and (NaN,3.5).
 Every raw median must be >=1 ms, otherwise the test fails with an increase-N
@@ -106,9 +107,11 @@ separate evcrc tests provide complementary coverage. Growth has no threshold.
 
 ## Baseline validation status
 
-Current write_ratio limit is 11.0. Zhiwei approved recalibration against the test's new-file reference on 2026-12-10 09:41, and on 2026-12-10 09:52 the limit was set to 11 rather than 19, so the prescribed extra-copy mutation still fails. 11 is above the recalibrated maximum 9.44922462 and below the mutation ratios 11.7077113 and 16.9980441. The 7.0 figures below are the earlier blocked-baseline record, not the current limit. Both tests stay registered as tierA. The gate-predicate examples (7.01, 7.0) check the comparison function itself and are not the write_ratio limit.
+Acceptance is **BLOCKED** by baseline stability at the required write_ratio limit
+of 7.0. The review correction restores that limit; recalibration to 11.0 did not
+satisfy the acceptance contract. Both tests remain registered as tierA as required
+by the brief. Do not skip the failing gate or widen its limit to obtain acceptance.
 
-Historical record only: under the earlier 7.0 write limit, acceptance was blocked by baseline stability. That earlier limit is not the current acceptance bar. The current required write_ratio limit is 11.0, and both tests remain registered as tierA.
 Validation on baseline 9f92e482 found results-write failures in 17 of 20 normal
 runs and all 10 runs with four CPU workers. Large-scale write ratios ranged from
 6.54491329 to 8.29515131 normally and 7.22988079 to 8.75201210 under load, against
@@ -132,3 +135,18 @@ partition copies, whose optimization belongs to the excluded production path
 io/src/vtkhdf_results.cpp. Architect review is required before changing that path
 or the specified measurement contract; repeated runs cannot establish acceptance
 by discarding these failures.
+
+Review-fix validation restored the 7.0 limit and used the zero-based event
+fixture with untimed value checks. The Release build passed. The selected
+16-test regression group passed 15 tests with no skips; only iopg_results_ratio
+failed. Write ratios were 4.58349980/7.89500662 and read ratios
+1.53149507/1.14974224. The large library/raw write medians were 230.82/29.24 ms.
+The event gate passed with append_ratio 2.06158532 and scan_over_append
+0.357156138. These observations do not supersede the failed stability series.
+
+The archived benchmark reuses one raw file with truncation and retains prior
+library output between rounds; this gate uses fresh per-round paths and removes
+round output outside timing. Both raw writers use the prescribed nine dataset
+creates/writes/closes and final file close, without an extra explicit flush.
+The effect of the different file lifecycles on calibration has not been isolated;
+adding artificial reference work to reach the archived ratio is not a fix.

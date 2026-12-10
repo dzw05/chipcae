@@ -13,6 +13,7 @@
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <variant>
 #include <vector>
 
 namespace {
@@ -70,7 +71,7 @@ double median(std::array<double, 6> samples) {
 void append(const fs::path& path) {
     // Include writer construction, event construction, close and destruction.
     EventLogWriter writer(path);
-    for (std::uint64_t i = 1; i <= records; ++i) {
+    for (std::uint64_t i = 0; i < records; ++i) {
         Event event;
         event.seq = i;
         event.wall_time_unix_ns = static_cast<std::int64_t>(1000 * i);
@@ -91,6 +92,25 @@ std::uint64_t scan(const EventLogReader& reader) {
     });
     return count;
 }
+void check_fixture(const EventLogReader& reader) {
+    std::uint64_t index = 0;
+    reader.for_each(0, nullptr, [&](const Event& event) {
+        require(event.seq == index, "fixture sequence must start at zero and increase by one");
+        require(event.wall_time_unix_ns == static_cast<std::int64_t>(1000 * index),
+                "fixture wall time mismatch");
+        const auto& progress = std::get<Progress>(event.payload);
+        require(progress.window == index && progress.message == "w" + std::to_string(index),
+                "fixture progress index mismatch");
+        require(std::abs(progress.time - 0.5 * static_cast<double>(index)) <= 1e-12 &&
+                    std::abs(progress.dt - 0.5) <= 1e-12 &&
+                    std::abs(progress.fraction -
+                             static_cast<double>(index) / static_cast<double>(records)) <= 1e-12,
+                "fixture progress values mismatch");
+        ++index;
+        return true;
+    });
+    require(index == records, "correctness scan count != N");
+}
 void raw_append(const fs::path& path, std::uintmax_t bytes, const std::vector<char>& block) {
     std::ofstream out;
     out.exceptions(std::ios::failbit | std::ios::badbit);
@@ -110,7 +130,7 @@ int main() {
         TempDir temp;
         const auto correctness = temp.path / "correctness.log";
         append(correctness);
-        require(scan(EventLogReader(correctness)) == records, "correctness scan count != N");
+        check_fixture(EventLogReader(correctness));
         fs::remove(correctness);
         std::array<double, 6> appends{}, raw_appends{}, scans{};
         for (std::size_t round = 0; round < 7; ++round) {
