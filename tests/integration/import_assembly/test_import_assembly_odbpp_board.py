@@ -1,5 +1,6 @@
 """Assembly ODB++ boards must match the standalone reader and reject C-tier input."""
 import json
+import math
 from pathlib import Path
 import re
 import shutil
@@ -67,8 +68,20 @@ with tempfile.TemporaryDirectory() as tmp:
         (SOURCE / 'schema/stack-0.2.schema.json').read_text())).validate(assembled)
     order = ['F.CU', 'DIELECTRIC_1', 'IN1.CU', 'DIELECTRIC_2',
              'IN2.CU', 'DIELECTRIC_3', 'B.CU']
+    # Fixture thicknesses converted from mm to m; copper uses the adjacent FR4 base.
+    expected = [(0.00003, 'Patterned'), (0.00020, 'Homogenized'),
+                (0.00003, 'Patterned'), (0.00106, 'Homogenized'),
+                (0.00003, 'Patterned'), (0.00020, 'Homogenized'),
+                (0.00003, 'Patterned')]
     for stack in (single, assembled):
         assert [layer['name'] for layer in stack['layers']] == order
+        for layer, (thickness, kind) in zip(stack['layers'], expected):
+            assert math.isclose(layer['thickness'], thickness,
+                                rel_tol=5.5e-6, abs_tol=1e-10), layer
+            assert layer['kind'] == kind, layer
+            assert layer['material'] == 'fr4_eq', layer
+            if kind == 'Patterned':
+                assert layer['copper']['metal'] == 'cu', layer
     # Exact equality is intentional: both entry points use the same reader.
     # The assembly writer's additional body field is outside this comparison.
     for left, right in zip(single['layers'], assembled['layers']):
