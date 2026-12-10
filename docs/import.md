@@ -48,15 +48,19 @@ The build copies assembly/stack schemas and the error protocol into
 `import-assets` beside the build outputs. Installation packages them under
 `share/chipcae`, resolved relative to the executable, so assembly
 imports do not require the source checkout.
-Until E-ODB-3 supplies an implemented reader, ODB++ assembly boards reject with
-`odbpp reader not yet available`. Implementation owners declare support through
-`CHIPCAE_ODBPP_AVAILABLE` on the linked ECAD target and
+ODB++ assembly boards use the implemented public reader, declared through
+`CHIPCAE_ODBPP_AVAILABLE` on the linked ECAD target. Geometry owners declare support through
 `CHIPCAE_ASSEMBLY_GEOMETRY_AVAILABLE` on the linked geometry target. Capability
 options default to OFF unless advertised by their owner. Integration builds can explicitly
 set `CHIPCAE_ASSEMBLY_ODBPP_AVAILABLE` or
 `CHIPCAE_ASSEMBLY_GEOMETRY_AVAILABLE` as CMake cache options. Source changes do
 not block configuration or require unrelated reader files to be linked.
 ODB++ assembly support also requires ECAD to be enabled.
+For integration/CI negative builds, configure both
+`-DCHIPCAE_ECAD_ODBPP_DECLARE=OFF -DCHIPCAE_ASSEMBLY_ODBPP_AVAILABLE=OFF`;
+ODB++ assembly boards then reject with `odbpp reader not yet available`.
+The declaration option defaults to ON; disabling it alone does not clear an
+already enabled assembly capability cache entry.
 Imported product names also enforce the display-only
 `NOT_CAE_GEOMETRY` rejection, including for ordinary STEP filenames and
 unmapped bodies in `parts_from_step`.

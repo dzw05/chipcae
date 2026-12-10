@@ -716,6 +716,25 @@ bool MainWindow::openResultsPath(const QString& manifestPath) {
     resultDock_ = new QDockWidget(tr("Result controls"), this);
     resultDock_->setWidget(
         new chipcae::desktop::ResultControls(*resultView_, *session_, resultDock_));
+    for (auto* button : resultDock_->findChildren<QPushButton*>()) {
+        if (button->text() != QStringLiteral("导出 PNG"))
+            continue;
+        QObject::disconnect(button, &QPushButton::clicked, nullptr, nullptr);
+        connect(button, &QPushButton::clicked, this, [this] {
+            auto path = property("exportScreenshotPath").toString();
+            if (!path.isEmpty())
+                setProperty("exportScreenshotPath", QString{});
+            else
+                path = QFileDialog::getSaveFileName(
+                    this, QStringLiteral("导出截图"), {}, "PNG (*.png)");
+            if (!path.isEmpty()) {
+                if (QFileInfo(path).suffix().isEmpty())
+                    path += QStringLiteral(".png");
+                captureResults(path);
+            }
+        });
+        break;
+    }
     addDockWidget(Qt::RightDockWidgetArea, resultDock_);
     watermarkLabel_ = new QLabel(resultView_);
     watermarkLabel_->setAttribute(Qt::WA_TransparentForMouseEvents);

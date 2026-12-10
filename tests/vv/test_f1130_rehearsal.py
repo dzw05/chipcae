@@ -52,9 +52,16 @@ def junit(names=NAMES, *, status="run", tag=None, message="", output=""):
 
 class RehearsalAcceptance(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
+        # Exercise a symlinked temporary parent even when the host /tmp is physical.
+        parent = tempfile.TemporaryDirectory()
+        self.addCleanup(parent.cleanup)
+        real = Path(parent.name) / "real"
+        real.mkdir()
+        link = Path(parent.name) / "link"
+        link.symlink_to(real, target_is_directory=True)
+        self.temp = tempfile.TemporaryDirectory(dir=link)
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
         self.build = self.root / "build with spaces"
         self.build.mkdir()
         self.out = self.root / "reports with spaces"

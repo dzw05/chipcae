@@ -498,5 +498,217 @@ int main() {
                       << " max_quadrature_relative_error=" << max_quadrature_error
                       << " max_polyhedron_relative_error=" << max_polyhedron_error << '\n';
         }
+
+        // For this synthetic diagonal, glibc 2.41 and 2.43 hypot differ by one ULP.
+        // Freeze the plane bits that preserve the existing generic cut payloads.
+        // Also cover unequal legs, both correction branches (3-4-5 and 5-12-13),
+        // and a dominant leg. Values are literal binary64 plane coefficients.
+        constexpr std::array cases{
+            std::array<Real, 5>{0x1.0624dd2f1a9f8p-10,
+                                0x1.0624dd2f1a9f8p-10,
+                                0x1.6a09e667f3bccp-1,
+                                0x1.6a09e667f3bccp-1,
+                                0x1.72ba43fff3711p-11},
+            std::array<Real, 5>{0x1.0624dd2f1a9f8p-10,
+                                0x1.0624dd2f1a9f9p-10,
+                                0x1.6a09e667f3bcep-1,
+                                0x1.6a09e667f3bccp-1,
+                                0x1.72ba43fff3713p-11},
+            std::array<Real, 5>{
+                3, 4, 0x1.999999999999ap-1, 0x1.3333333333333p-1, 0x1.3333333333334p+1},
+            std::array<Real, 5>{
+                5, 12, 0x1.d89d89d89d89ep-1, 0x1.89d89d89d89d9p-2, 0x1.2762762762763p+2},
+            std::array<Real, 5>{
+                0x1.0624dd2f1a9f8p-10, 0x1p+50, 1, 0x1.0624dd2f1a9f8p-60, 0x1.0624dd2f1a9f8p-10}};
+        // Power-of-two scaling must retain normalization and body ownership.
+        for (const auto& [width, height, nx, ny, distance] : cases)
+            for (const int exponent : {-20, 0, 20}) {
+                const Real x = std::ldexp(width, exponent), y = std::ldexp(height, exponent);
+                auto triangle = sp5::stack();
+                // A wide base keeps the dominant-leg case away from collinear cleanup.
+                triangle.layers[0].regions = {
+                    {"diagonal", "solid", "diagonal", {{-y, 0, x, y}, {{-y, 0}, {x, 0}, {0, y}}}}};
+                HexMeshArrays mesh;
+                constexpr BodyId body = 7;
+                mesh.attr_table.bodies.emplace("diagonal", body);
+                mesh.axes[0] = {-y, 0, x};
+                mesh.axes[1] = {0, y};
+                for (const bool clockwise : {false, true}) {
+                    if (clockwise)
+                        std::reverse(triangle.layers[0].regions[0].footprint.polygon.begin(),
+                                     triangle.layers[0].regions[0].footprint.polygon.end());
+                    const auto planes = region_cut_planes(triangle, mesh);
+                    require(bool(planes), "lid normalization: synthetic triangle succeeds");
+                    require(planes.value().planes.size() == 3 && planes.value().unions.empty(),
+                            "lid normalization: triangle retains three convex boundary planes");
+                    const auto& diagonal = planes.value().planes[1];
+                    const Real offset = std::ldexp(distance, exponent);
+                    require(diagonal.body == body,
+                            "lid normalization: diagonal retains its region body");
+                    for (const auto& [actual, expected] :
+                         {std::array{diagonal.n[0], nx}, std::array{diagonal.n[1], ny}})
+                        require(std::bit_cast<std::uint64_t>(actual) ==
+                                    std::bit_cast<std::uint64_t>(expected),
+                                "lid normalization: diagonal normal bits are independent of libm");
+                    require(std::bit_cast<std::uint64_t>(diagonal.d) ==
+                                std::bit_cast<std::uint64_t>(offset),
+                            "lid normalization: diagonal offset bits are independent of libm");
+                }
+            }
+
+        // Exercise normalization through public cutting, not just plane coefficients.
+        // The first two triangles use the libm-sensitive diagonal and its unequal-leg
+        // neighbour. The last three straddle the dominant-leg shortcut (low/high=2^-54).
+        // A rectangular background retains full, cut and void parents; a substrate
+        // underneath must keep its ownership when the lid's voids are compacted.
+        struct SparseTriangle {
+            Real scale, base_end, tip_x, tip_y;
+        };
+        constexpr Real diagonal_leg = 0x1.0624dd2f1a9f8p-10;
+        constexpr std::array sparse_triangles{
+            SparseTriangle{diagonal_leg, diagonal_leg, 0, diagonal_leg},
+            SparseTriangle{diagonal_leg, diagonal_leg, 0, 0x1.0624dd2f1a9f9p-10},
+            SparseTriangle{1, 0, 0x1p-55, 1},
+            SparseTriangle{1, 0, 0x1p-54, 1},
+            SparseTriangle{1, 0, 0x1p-53, 1}};
+        for (const auto& [scale, base_end, tip_x, tip_y] : sparse_triangles) {
+            auto sparse_stack = sp5::stack();
+            sparse_stack.outline.box = {-scale, 0, scale, tip_y};
+            Layer base;
+            base.name = "substrate";
+            base.kind = "Explicit";
+            base.material = "solid";
+            base.thickness = scale;
+            base.n_elem_min = 2;
+            auto cap = base;
+            cap.name = "lid_layer";
+            cap.material.clear();
+            cap.regions = {{"lid", "solid", "lid", {sparse_stack.outline.box, {}}}};
+            sparse_stack.layers = {base, cap};
+            // Build the full rectangle first so cutting, including void removal,
+            // is tested independently of the background's polygon filtering.
+            const auto background = sp5::grid(sparse_stack, 8);
+            const auto lid_body = background.attr_table.bodies.at("lid");
+            const auto base_body = background.attr_table.bodies.at("substrate");
+            const Real base_volume = 2 * scale * tip_y * scale;
+            // Triangle area is base*height/2, independent of its tip's X coordinate.
+            const Real lid_volume = (base_end + scale) * tip_y * scale / 2;
+            sparse_stack.layers[1].regions[0].footprint.polygon = {
+                {-scale, 0}, {base_end, 0}, {tip_x, tip_y}};
+            for (const bool clockwise : {false, true}) {
+                if (clockwise)
+                    std::reverse(sparse_stack.layers[1].regions[0].footprint.polygon.begin(),
+                                 sparse_stack.layers[1].regions[0].footprint.polygon.end());
+                const auto geometry = region_cut_planes(sparse_stack, background);
+                require(bool(geometry), "sparse normalization: public plane extraction succeeds");
+                const auto plan = build_cut_layer(background, geometry.value(), options);
+                require(bool(plan), "sparse normalization: const public cut succeeds");
+                const auto& cut = plan.value();
+                require(!cut.cut_elem.empty() && !cut.void_elem.empty() &&
+                            4 * cut.cut_elem.size() < background.attribute.size(),
+                        "sparse normalization: cuts are sparse with full and void parents");
+                auto compact_mesh = background;
+                const auto compact_plan = build_cut_layer(compact_mesh, geometry.value(), options);
+                require(bool(compact_plan), "sparse normalization: mutable public cut succeeds");
+                const auto& compact_cut = compact_plan.value();
+                require(compact_cut.void_elem.empty() &&
+                            compact_mesh.attribute.size() + cut.void_elem.size() ==
+                                background.attribute.size(),
+                        "sparse normalization: mutable cut removes exactly the void parents");
+                const std::set<Local> removed(cut.void_elem.begin(), cut.void_elem.end());
+                std::vector<Index> retained;
+                for (std::size_t e = 0; e < background.elem_gid.size(); ++e)
+                    if (!removed.contains(static_cast<Local>(e)))
+                        retained.push_back(background.elem_gid[e]);
+                require(compact_mesh.elem_gid == retained &&
+                            sorted(compact_cut.cut_elem_gid) == sorted(cut.cut_elem_gid),
+                        "sparse normalization: compaction preserves retained and cut GIDs");
+                sp5::compact(compact_mesh);
+
+                const auto check_sparse = [&](const HexMeshArrays& mesh,
+                                              const CutLayerArrays& route) {
+                    check_offsets(route);
+                    require(mesh.elem_gid.size() == mesh.attribute.size() &&
+                                mesh.hex.size() == 8 * mesh.attribute.size() &&
+                                route.cut_elem_gid.size() == route.cut_elem.size(),
+                            "sparse normalization: mesh and cut element arrays agree");
+                    require(route.polyhedra &&
+                                route.polyhedra->volume.size() == route.sub_volfrac.size() &&
+                                route.polyhedra->parent_elem_gid.size() == route.sub_volfrac.size(),
+                            "sparse normalization: subcells have polyhedra and parent GIDs");
+                    const std::set<Local> voids(route.void_elem.begin(), route.void_elem.end());
+                    require(voids.size() == route.void_elem.size(),
+                            "sparse normalization: void parents are unique");
+                    for (const auto e : voids)
+                        require(e >= 0 && static_cast<std::size_t>(e) < mesh.attribute.size() &&
+                                    body_of(mesh, mesh.attribute[e]) == lid_body,
+                                "sparse normalization: void parents belong only to lid");
+                    std::map<Local, std::size_t> parents;
+                    for (std::size_t i = 0; i < route.cut_elem.size(); ++i) {
+                        const auto e = route.cut_elem[i];
+                        require(e >= 0 && static_cast<std::size_t>(e) < mesh.attribute.size() &&
+                                    parents.emplace(e, i).second && !voids.contains(e),
+                                "sparse normalization: cut parents are valid, unique and nonvoid");
+                        require(mesh.elem_gid[e] == route.cut_elem_gid[i] &&
+                                    body_of(mesh, mesh.attribute[e]) == lid_body,
+                                "sparse normalization: cut parent GID and body agree");
+                        require(route.sub_off[i + 1] - route.sub_off[i] == 1,
+                                "sparse normalization: convex cut has one solid subcell");
+                    }
+                    Real measured_base = 0, measured_lid = 0;
+                    for (std::size_t e = 0; e < mesh.attribute.size(); ++e) {
+                        const auto local = static_cast<Local>(e);
+                        if (voids.contains(local))
+                            continue;
+                        const auto parent_volume = jacobian(mesh, e);
+                        const auto body = body_of(mesh, mesh.attribute[e]);
+                        require(body == base_body || body == lid_body,
+                                "sparse normalization: retained elements keep their bodies");
+                        if (body == base_body) {
+                            require(!parents.contains(local),
+                                    "sparse normalization: substrate remains uncut");
+                            measured_base += parent_volume;
+                        } else if (!parents.contains(local)) {
+                            measured_lid += parent_volume;
+                        } else {
+                            const auto i = parents.at(local);
+                            const auto sub = route.sub_off[i];
+                            const auto vf = route.sub_volfrac[sub];
+                            require(
+                                std::isfinite(vf) && vf > 0 && vf < 1 &&
+                                    body_of(mesh, route.sub_attribute[sub]) == lid_body &&
+                                    route.polyhedra->parent_elem_gid[sub] == mesh.elem_gid[e],
+                                "sparse normalization: subcell fraction, body and GID are valid");
+                            const auto qb = route.vq_off[sub], qe = route.vq_off[sub + 1];
+                            require(qb < qe, "sparse normalization: subcell has quadrature");
+                            Real weight = 0;
+                            for (auto q = qb; q < qe; ++q) {
+                                require(std::isfinite(route.vq_w[q]) && route.vq_w[q] > 0,
+                                        "sparse normalization: quadrature weights are positive");
+                                weight += route.vq_w[q];
+                            }
+                            require(std::abs(weight - vf) <= 1e-12 * vf,
+                                    "sparse normalization: quadrature conserves subcell volume");
+                            require(std::isfinite(route.polyhedra->volume[sub]) &&
+                                        std::abs(route.polyhedra->volume[sub] -
+                                                 parent_volume * vf) <= 1e-12 * parent_volume * vf,
+                                    "sparse normalization: polyhedron matches subcell volume");
+                            measured_lid += parent_volume * vf;
+                        }
+                    }
+                    require(std::abs(measured_base - base_volume) <= 1e-12 * base_volume &&
+                                std::abs(measured_lid - lid_volume) <= 1e-12 * lid_volume,
+                            "sparse normalization: both bodies conserve analytic volume");
+                    std::clog << "sparse normalization: scale=" << scale << " tip=" << tip_x << ','
+                              << tip_y << " clockwise=" << clockwise
+                              << " elements=" << mesh.attribute.size()
+                              << " cuts=" << route.cut_elem.size() << " voids=" << voids.size()
+                              << " lid_volume_relative_error="
+                              << std::abs(measured_lid / lid_volume - 1) << '\n';
+                };
+                check_sparse(background, cut);
+                check_sparse(compact_mesh, compact_plan.value());
+            }
+        }
     });
 }

@@ -1,7 +1,13 @@
-"""Hand-derived checks for the independent oracle; no compiled products required."""
+"""Hand-derived checks for the independent oracle; including the compiled accumulator.
+
+For standalone runs, set CHIPCAE_EXACT_ACCUM_DUMP or put cut_exact_oracle_dump on PATH.
+"""
 from contextlib import redirect_stdout
 from io import StringIO
+import json
 import math
+import os
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -17,6 +23,232 @@ from cut_exact_oracle_cases import cases, validate_case
 
 
 class ExactOracleTests(unittest.TestCase):
+    def test_cpp_accumulator_arithmetic(self):
+        data = json.loads(subprocess.check_output(
+            [os.environ.get('CHIPCAE_EXACT_ACCUM_DUMP', 'cut_exact_oracle_dump'),
+             '--accum-selftest'], text=True))
+        def pair(value):
+            self.assertEqual(len(value), 2)
+            self.assertTrue(all(math.isfinite(x) for x in value))
+            return sum((F.from_float(float(x)) for x in value), F(0))
+        expected = dict(two_product_subnormal=F(2)**-1074,
+                        subnormal_sum=F(2)**-1073,
+                        subnormal_product_recovery=F(2)**-1074,
+                        product_residual_recovery=F(2)**-103,
+                        cross_residual_recovery=F(2)**-52+F(2)**-104,
+                        low_low_residual_recovery=F(2)**-105,
+                        overflow_recovery=F.from_float(sys.float_info.max),
+                        cancellation=F(1), zeros=F(0))
+        for name, want in expected.items():
+            with self.subTest(name=name):
+                self.assertEqual(pair(data[name]), want)
+        # A two-word result cannot keep all three widely separated terms;
+        # finite output is required here; the graph below checks error bounds.
+        self.assertTrue(all(math.isfinite(x) for x in data['mixed']))
+        self.assertLessEqual(abs(pair(data['underflow_output'])-F(2)**-1075), F(2)**-1075)
+        self.assertLessEqual(abs(pair(data['subnormal_rounding'])-
+                                 (F(2)**-1022+F(2)**-1076)), F(2)**-1074)
+        self.assertTrue(any(not math.isfinite(x) for x in data['nonfinite']))
+        cube = [F(1), F(1, 2), F(1, 2), F(1, 2), F(5, 16), F(1, 4),
+                F(1, 4), F(5, 16), F(1, 4), F(5, 16)]
+        tetra = [F(1), F(1, 8), F(1, 8), F(1, 8), F(1, 16), F(0),
+                 F(0), F(1, 16), F(0), F(1, 16)]
+        for prefix, values in [('cube', cube), ('tetra', tetra)]:
+            for i, want in enumerate(values):
+                with self.subTest(moment=prefix+str(i)):
+                    self.assertEqual(pair(data[prefix+str(i)]), want)
+        for i, (a, b, c) in enumerate(oracle.MOMENTS):
+            self.assertEqual(pair(data['separated'+str(i)]),
+                             (F(1)+F(2)**-80)/2**(a+2*b+3*c))
+
+    def test_cpp_accumulator_forward_bounds(self):
+        data = json.loads(subprocess.check_output(
+            [os.environ.get('CHIPCAE_EXACT_ACCUM_DUMP', 'cut_exact_oracle_dump'),
+             '--accum-selftest'], text=True))
+        u, eta = F(2)**-53, F(2)**-1074
+        gamma2 = 2*u/(1-2*u)
+        # Knuth TwoSum (TAOCP 4.2.2), FMA TwoProduct (Ogita/Rump/Oishi
+        # 2005, Algorithm 3.5), and Higham's gamma_k rounding model.
+        # This bounds the implemented double-word operations, not Sum2/Dot2.
+        # In mantissa units |hi| <= 1, |lo| <= u. Alignment of the smaller
+        # pair contributes <= eta in total. Each TwoSum is error-free.
+        # Bound the magnitudes of s.hi/s.lo/t.hi/t.lo/u.hi/u.lo/v.lo in
+        # order; each scalar rounding uses |fl(x)-x| <= u|x| + eta/2.
+        H, L = 2+eta/2, 2*u+eta/2
+        sh, sl = (1+u)*H+eta/2, u*H+eta/2
+        th, tl = (1+u)*L+eta/2, u*L+eta/2
+        uh, ul = (1+u)*(sl+th)+eta/2, u*(sl+th)+eta/2
+        vl = u*(sh+uh)+eta/2
+        # Two rounded low additions, alignment, and normalization. The last
+        # can scale down by at most four, contributing <= 2*eta.
+        add_mantissa = gamma2*(vl+ul+tl) + eta/(1-2*u) + 3*eta
+        # Four exact scaled TwoProducts, summed with at most three additions.
+        # All partial products have magnitude < 2, hence exponent <= 2.
+        # Each addition contributes <= 2^2 * add_mantissa in these units.
+        mul_mantissa = 3*4*add_mantissa
+        def raw(row):
+            hi, lo, exponent = row
+            self.assertTrue(all(math.isfinite(x) for x in (hi, lo)))
+            self.assertLessEqual(abs(F.from_float(lo)), u)
+            if hi:
+                self.assertGreaterEqual(abs(hi), .5)
+                self.assertLess(abs(hi), 1)
+            return (F.from_float(hi)+F.from_float(lo))*F(2)**exponent
+        exact, error_bound, inexact = F(0), F(0), 0
+        for i, (a, b, product, previous, result) in enumerate(data['graph']):
+            with self.subTest(node=i):
+                A, B, P, S, R = map(raw, (a, b, product, previous, result))
+                product_bound = mul_mantissa*F(2)**(a[2]+b[2])
+                addition_bound = add_mantissa*F(2)**max(product[2], previous[2])
+                self.assertLessEqual(abs(P-A*B), product_bound)
+                self.assertLessEqual(abs(R-S-P), addition_bound)
+                exact += A*B
+                error_bound += product_bound+addition_bound
+                self.assertLessEqual(abs(R-exact), error_bound)
+                inexact += R != exact
+        self.assertGreater(inexact, 0, 'graph must exercise rounded arithmetic')
+
+    def pair_dump(self):
+        # Exercise the private schema using an existing case's binary64 axes.
+        # Geometry and quadrature accuracy are checked by the compiled oracle groups.
+        case = cases('levels')[0]
+        axes = [[case['box'][d]+(case['box'][d+2]-case['box'][d])*i/count
+                 for i in range(count+1)]
+                for d, count in enumerate((case['nx'], case['ny']))]
+        z, endpoint = [0.0], 0.0
+        for thickness in case['layers']:
+            z.extend(endpoint+thickness*i/case['n_elem_min']
+                     for i in range(1, case['n_elem_min']+1))
+            endpoint += thickness
+        record = dict(gid=0, poly_vol=[.25, 0], volfrac=[.5, 0], vq_w_sum=[.5, 0],
+                      mom={''.join(map(str, p)): [.25, 0] for p in oracle.MOMENTS},
+                      mom_mfem={''.join(map(str, p)): [.25, 0] for p in oracle.MOMENTS},
+                      sq=[[side, 0, [0, 0], [0, 0], [0, 0], [0, 0]]
+                          for side in (0, 1, 2, 3, 4, 5, -1)],
+                      ext=[0, 0, 0], eb=[], bq_n=[])
+        return dict(snap_phi=case['snap_phi'], quad_degree=case['quad_degree'],
+                    axes=[*axes, z], kept=[[0, 0, 0, 0]], cut=[record]), case
+
+    def read_pair_dump(self, data, case, fem=False):
+        # Use the real JSON parser: its Fraction decimals differ from the exact
+        # rational identities of the binary64 components they round-trip to.
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)/'pairs.json'
+            path.write_text(json.dumps(data), encoding='utf-8')
+            return compare.validate_dump(compare.read_json(path), case, fem)
+
+    def accumulated_fields(self, record):
+        fields = [(record, key) for key in ('poly_vol', 'volfrac', 'vq_w_sum')]
+        for name in ('mom', 'mom_mfem'):
+            fields.extend((record[name], key) for key in record[name])
+        for group in record['sq']:
+            fields.extend((group, index) for index in range(2, 6))
+        return fields
+
+    def test_pair_dump_normalizes_every_accumulated_field(self):
+        # Losing lo or retaining its decimal approximation breaks exact consumers.
+        expected = F.from_float(.1)+F(1, 2**60)
+        for fem in (False, True):
+            with self.subTest(fem=fem):
+                data, case = self.pair_dump()
+                record = data['cut'][0]
+                for parent, key in self.accumulated_fields(record):
+                    parent[key] = [.1, 2**-60]
+                for group in record['sq']:
+                    group[1] = 1
+                axes, kept, by_cell, cut = self.read_pair_dump(data, case, fem)
+                normalized = cut[0]
+                for name in ('poly_vol', 'volfrac', 'vq_w_sum'):
+                    self.assertIs(type(normalized[name]), F)
+                    self.assertEqual(normalized[name], expected)
+                for name in ('mom', 'mom_mfem') if fem else ('mom',):
+                    for value in normalized[name].values():
+                        self.assertIs(type(value), F)
+                        self.assertEqual(value, expected)
+                for side, group in zip((0, 1, 2, 3, 4, 5, -1), normalized['sq']):
+                    self.assertIs(type(group[0]), int)
+                    self.assertIs(type(group[1]), int)
+                    self.assertEqual(group[:2], [side, 1])
+                    for value in group[2:]:
+                        self.assertIs(type(value), F)
+                        self.assertEqual(value, expected)
+                self.assertEqual(axes, tuple(tuple(F(x) for x in a) for a in data['axes']))
+                self.assertEqual(kept, {0: (0, 0, 0)})
+                self.assertEqual(by_cell, {(0, 0, 0): 0})
+                self.assertEqual(normalized['ext'], [0, 0, 0])
+                self.assertEqual(normalized['eb'], [])
+                self.assertEqual(normalized['bq_n'], [])
+
+    def test_pair_dump_retains_low_component_without_binary64_collapse(self):
+        examples = [([1.25, .03125], F(41, 32)),
+                    ([1, 2**-54], F(1)+F(1, 2**54)),
+                    ([1, -2**-54], F(1)-F(1, 2**54)),
+                    ([-1, 2**-54], -F(1)+F(1, 2**54)),
+                    ([.1, 2**-60], F(3602879701896397, 2**55)+F(1, 2**60)),
+                    ([0, 2**-1074], F(1, 2**1074)),
+                    ([1, 2**-1074], F(1)+F(1, 2**1074))]
+        for pair, expected in examples:
+            with self.subTest(pair=pair):
+                data, case = self.pair_dump()
+                data['cut'][0]['poly_vol'] = pair
+                actual = self.read_pair_dump(data, case)[3][0]['poly_vol']
+                self.assertEqual(actual, expected)
+
+    def test_pair_dump_signed_zeros_and_cancellation_are_exact_zero(self):
+        pairs = [[hi, lo] for hi in (0.0, -0.0) for lo in (0.0, -0.0)]
+        pairs += [[1, -1], [-1, 1], [sys.float_info.max, -sys.float_info.max],
+                  [2**-1074, -2**-1074]]
+        for pair in pairs:
+            with self.subTest(pair=pair):
+                data, case = self.pair_dump()
+                for parent, key in self.accumulated_fields(data['cut'][0]):
+                    parent[key] = pair
+                normalized = self.read_pair_dump(data, case, fem=True)[3][0]
+                for parent, key in self.accumulated_fields(normalized):
+                    self.assertIs(type(parent[key]), F)
+                    self.assertEqual(parent[key], F(0))
+
+    def test_pair_dump_rejects_malformed_pairs_in_every_accumulated_field(self):
+        malformed = [None, 1, True, False, [], [1], [1, 0, 0], [True, 0], [0, False],
+                     [[1], 0], [1, [0]], ['1', 0], [0, {}]]
+        data, _ = self.pair_dump()
+        for index in range(len(self.accumulated_fields(data['cut'][0]))):
+            for pair in malformed:
+                with self.subTest(field=index, pair=pair):
+                    data, case = self.pair_dump()
+                    parent, key = self.accumulated_fields(data['cut'][0])[index]
+                    parent[key] = pair
+                    with self.assertRaises(AssertionError):
+                        self.read_pair_dump(data, case, fem=True)
+
+    def test_pair_dump_rejects_nonfinite_and_binary64_overflow_components(self):
+        # 1e309 is a finite Fraction at parse time but cannot represent a double.
+        data, _ = self.pair_dump()
+        for index in range(len(self.accumulated_fields(data['cut'][0]))):
+            for component in (0, 1):
+                for token in ('NaN', 'Infinity', '-Infinity', '1e309', '-1e309'):
+                    with self.subTest(field=index, component=component, token=token):
+                        data, case = self.pair_dump()
+                        parent, key = self.accumulated_fields(data['cut'][0])[index]
+                        parent[key] = [0, 0]
+                        parent[key][component] = 'component'
+                        content = json.dumps(data).replace('"component"', token)
+                        with tempfile.TemporaryDirectory() as directory:
+                            path = Path(directory)/'nonfinite.json'
+                            path.write_text(content, encoding='utf-8')
+                            with self.assertRaises(AssertionError):
+                                compare.validate_dump(compare.read_json(path), case, True)
+
+    def test_pair_dump_empty_surface_group_rejects_each_nonzero_sum(self):
+        for side in range(7):
+            for index in range(2, 6):
+                with self.subTest(side=side, index=index):
+                    data, case = self.pair_dump()
+                    # Even the smallest nonzero binary64 low part is not empty.
+                    data['cut'][0]['sq'][side][index] = [0, 2**-1074]
+                    with self.assertRaisesRegex(AssertionError, 'empty sq group has nonzero sums'):
+                        self.read_pair_dump(data, case)
+
     def test_union_process_failure_survives_resource_limit(self):
         # The child exit status must survive even when the wall budget is exceeded.
         for codes in ((23,), (0, 24)):
