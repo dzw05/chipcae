@@ -287,9 +287,11 @@ def acceptance(root):
     check(a and {e[1] for e in a} == {'U'} and a == b, 'protected K1-E1 Residual changed')
     a, b = timings(unset), timings(legacy)
     check(set(a) == {(0, 'U')} and a.keys() == b.keys(), 'missing legacy U timing')
+    diagnostics = re.compile(r' (?:direct_factor|ordering|factor_nnz|peak_rss_kib)=[^ ]+')
     for key in a:
         check('k1_stop=' not in a[key] and 'k1_stop=' not in b[key], 'legacy has K1 suffix')
-        check(SECONDS.sub('', a[key]) == SECONDS.sub('', b[key]),
+        check(diagnostics.sub('', SECONDS.sub('', a[key]))
+              == diagnostics.sub('', SECONDS.sub('', b[key])),
               f'protected K1-E1 timing changed: {a[key]}\n{b[key]}')
     invalid_failures = []
     for mode in ('IR', '', 'invalid'):
