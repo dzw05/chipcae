@@ -22,10 +22,14 @@ class FixtureGeneratorCaseInsensitiveTest(unittest.TestCase):
             hard_link.mkdir()
             ordinary.mkdir()
             (hard_link / "job.zip").touch()
-            try:
-                os.link(hard_link / "job.zip", hard_link / "JOB.ZIP")
-            except OSError as error:
-                self.fail(f"hard-link group: os.link setup failed: {error}")
+            # Case-insensitive filesystems already provide the same-file alias.
+            if not (hard_link / "JOB.ZIP").exists():
+                try:
+                    os.link(hard_link / "job.zip", hard_link / "JOB.ZIP")
+                except OSError as error:
+                    self.fail(f"hard-link group: os.link setup failed: {error}")
+            (ordinary / "job.zip").touch()
+            ordinary_case_alias = (ordinary / "JOB.ZIP").exists()
 
             results = {}
             for group, output in (("hard-link", hard_link), ("ordinary", ordinary)):
@@ -54,7 +58,9 @@ class FixtureGeneratorCaseInsensitiveTest(unittest.TestCase):
                                     upper_archive.namelist(), lower_archive.namelist()
                                 )
                     else:
-                        self.assertFalse(os.path.samefile(lowercase, uppercase))
+                        self.assertEqual(
+                            os.path.samefile(lowercase, uppercase), ordinary_case_alias
+                        )
                     self.assertEqual(uppercase.read_bytes(), lowercase.read_bytes())
 
             if all(result.returncode == 0 for result in results.values()):
