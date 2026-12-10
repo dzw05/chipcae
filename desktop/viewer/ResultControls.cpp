@@ -95,6 +95,11 @@ ResultControls::ResultControls(ResultView& view, ResultSession& session, QWidget
         steps->addItem(QString::number(o["n"].toInteger()), o["n"].toInteger());
     }
     layout->addRow(QStringLiteral("步"), steps);
+    auto stepFailureLabel = new QLabel(this);
+    stepFailureLabel->setObjectName("stepFailureLabel");
+    stepFailureLabel->setWordWrap(true);
+    stepFailureLabel->hide();
+    layout->addRow(stepFailureLabel);
     auto summary = new QLabel(this);
     summary->setWordWrap(true);
     layout->addRow(summary);
@@ -114,10 +119,36 @@ ResultControls::ResultControls(ResultView& view, ResultSession& session, QWidget
             text += "\n" + micrometerText;
         summary->setText(text);
     };
-    connect(steps, &QComboBox::currentIndexChanged, &view, [&view, &session, steps, refresh] {
-        view.loadStep(session, steps->currentData().toLongLong());
-        refresh();
-    });
+    connect(
+        steps,
+        &QComboBox::currentIndexChanged,
+        &view,
+        [&view, &session, steps, stepFailureLabel, refresh] {
+            stepFailureLabel->clear();
+            stepFailureLabel->hide();
+            const auto warningCount = session.warnings().size();
+            const auto n = steps->currentData().toLongLong();
+            if (!view.loadStep(session, n)) {
+                auto reason = view.error();
+                if (reason.isEmpty()) {
+                    reason = QStringLiteral("原因未知");
+                    const auto& warnings = session.warnings();
+                    if (warnings.size() > warningCount) {
+                        const auto& warning = warnings.last();
+                        if (warning == QStringLiteral("step file missing; waiting for publication"))
+                            reason =
+                                QStringLiteral("该步的 VTKHDF 文件不存在，求解可能未完成或已失败");
+                        else if (warning ==
+                                 QStringLiteral("step incomplete; waiting for publication"))
+                            reason = QStringLiteral(
+                                "该步尚未写完（complete=false），请等求解结束后再打开");
+                    }
+                }
+                stepFailureLabel->setText(QStringLiteral("无法载入第 %1 步结果：").arg(n) + reason);
+                stepFailureLabel->show();
+            }
+            refresh();
+        });
     connect(&view, &ResultView::displayChanged, summary, refresh);
     refresh();
     auto capture = new QPushButton(QStringLiteral("导出 PNG"), this);
