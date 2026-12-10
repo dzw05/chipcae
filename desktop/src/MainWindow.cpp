@@ -727,8 +727,11 @@ bool MainWindow::openResultsPath(const QString& manifestPath) {
             else
                 path = QFileDialog::getSaveFileName(
                     this, QStringLiteral("导出截图"), {}, "PNG (*.png)");
-            if (!path.isEmpty())
+            if (!path.isEmpty()) {
+                if (QFileInfo(path).suffix().isEmpty())
+                    path += QStringLiteral(".png");
                 captureResults(path);
+            }
         });
         break;
     }

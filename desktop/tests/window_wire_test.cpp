@@ -701,6 +701,56 @@ int exportPngAcceptance(const QString& samples) {
         require(exportWatermark(readExportPng(pngMenu)) == exportWatermark(reopenedBytes),
                 "menu and button watermark bytes match for the same results");
     });
+    run("export PNG appends a suffix only when the selected path has none", [&] {
+        QTemporaryDir temp;
+        require(temp.isValid(), "export suffix temporary directory");
+        const auto pack = temp.filePath("results");
+        copyResults(samples + "/default", pack);
+        MainWindow window;
+        require(window.openResultsPath(pack + "/manifest.json"), "open export suffix results");
+        auto* button = exportPngButton(window);
+        const struct {
+            const char* selected;
+            const char* expected;
+        } paths[] = {{"bare", "bare.png"},
+                     {"existing.png", "existing.png"},
+                     {"existing.custom", "existing.custom"}};
+        for (const auto& path : paths) {
+            const auto selected = temp.filePath(path.selected);
+            const auto expected = temp.filePath(path.expected);
+            window.setProperty("exportScreenshotPath", selected);
+            button->click();
+            require(QFileInfo::exists(expected), "export adds .png only for a suffixless path");
+            require(exportWatermark(readExportPng(expected)) == "MOCK",
+                    "normalized export path retains the watermark");
+            require(!QFileInfo::exists(expected + ".png"), "export does not duplicate the suffix");
+            if (selected != expected)
+                require(!QFileInfo::exists(selected), "export does not leave a suffixless file");
+            require(window.property("exportScreenshotPath").toString().isEmpty(),
+                    "suffix normalization consumes the export path property");
+        }
+        const auto selected = temp.filePath("dialog-bare");
+        bool sawDialog = false;
+        QTimer dialogDriver;
+        QObject::connect(&dialogDriver, &QTimer::timeout, &dialogDriver, [&] {
+            for (auto* widget : QApplication::topLevelWidgets()) {
+                if (auto* dialog = qobject_cast<QFileDialog*>(widget);
+                    dialog && dialog->isVisible()) {
+                    sawDialog = true;
+                    dialog->selectFile(selected);
+                    QMetaObject::invokeMethod(dialog, "accept", Qt::DirectConnection);
+                }
+            }
+        });
+        dialogDriver.start(10);
+        button->click();
+        dialogDriver.stop();
+        require(sawDialog, "empty property opens the export save dialog");
+        require(QFileInfo::exists(selected + ".png"), "dialog bare filename gets a .png suffix");
+        require(!QFileInfo::exists(selected), "dialog export does not leave a suffixless file");
+        require(exportWatermark(readExportPng(selected + ".png")) == "MOCK",
+                "dialog export retains the watermark");
+    });
     run("empty export path and cancelled dialog leave no output or error popup", [&] {
         QTemporaryDir temp;
         require(temp.isValid(), "cancel export temporary directory");
