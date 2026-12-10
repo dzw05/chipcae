@@ -498,5 +498,62 @@ int main() {
                       << " max_quadrature_relative_error=" << max_quadrature_error
                       << " max_polyhedron_relative_error=" << max_polyhedron_error << '\n';
         }
+
+        // For this synthetic diagonal, glibc 2.41 and 2.43 hypot differ by one ULP.
+        // Freeze the plane bits that preserve the existing generic cut payloads.
+        // Also cover unequal legs, both correction branches (3-4-5 and 5-12-13),
+        // and a dominant leg. Values are literal binary64 plane coefficients.
+        constexpr std::array cases{
+            std::array<Real, 5>{0x1.0624dd2f1a9f8p-10,
+                                0x1.0624dd2f1a9f8p-10,
+                                0x1.6a09e667f3bccp-1,
+                                0x1.6a09e667f3bccp-1,
+                                0x1.72ba43fff3711p-11},
+            std::array<Real, 5>{0x1.0624dd2f1a9f8p-10,
+                                0x1.0624dd2f1a9f9p-10,
+                                0x1.6a09e667f3bcep-1,
+                                0x1.6a09e667f3bccp-1,
+                                0x1.72ba43fff3713p-11},
+            std::array<Real, 5>{
+                3, 4, 0x1.999999999999ap-1, 0x1.3333333333333p-1, 0x1.3333333333334p+1},
+            std::array<Real, 5>{
+                5, 12, 0x1.d89d89d89d89ep-1, 0x1.89d89d89d89d9p-2, 0x1.2762762762763p+2},
+            std::array<Real, 5>{
+                0x1.0624dd2f1a9f8p-10, 0x1p+50, 1, 0x1.0624dd2f1a9f8p-60, 0x1.0624dd2f1a9f8p-10}};
+        // Power-of-two scaling must retain normalization and body ownership.
+        for (const auto& [width, height, nx, ny, distance] : cases)
+            for (const int exponent : {-20, 0, 20}) {
+                const Real x = std::ldexp(width, exponent), y = std::ldexp(height, exponent);
+                auto triangle = sp5::stack();
+                // A wide base keeps the dominant-leg case away from collinear cleanup.
+                triangle.layers[0].regions = {
+                    {"diagonal", "solid", "diagonal", {{-y, 0, x, y}, {{-y, 0}, {x, 0}, {0, y}}}}};
+                HexMeshArrays mesh;
+                constexpr BodyId body = 7;
+                mesh.attr_table.bodies.emplace("diagonal", body);
+                mesh.axes[0] = {-y, 0, x};
+                mesh.axes[1] = {0, y};
+                for (const bool clockwise : {false, true}) {
+                    if (clockwise)
+                        std::reverse(triangle.layers[0].regions[0].footprint.polygon.begin(),
+                                     triangle.layers[0].regions[0].footprint.polygon.end());
+                    const auto planes = region_cut_planes(triangle, mesh);
+                    require(bool(planes), "lid normalization: synthetic triangle succeeds");
+                    require(planes.value().planes.size() == 3 && planes.value().unions.empty(),
+                            "lid normalization: triangle retains three convex boundary planes");
+                    const auto& diagonal = planes.value().planes[1];
+                    const Real offset = std::ldexp(distance, exponent);
+                    require(diagonal.body == body,
+                            "lid normalization: diagonal retains its region body");
+                    for (const auto& [actual, expected] :
+                         {std::array{diagonal.n[0], nx}, std::array{diagonal.n[1], ny}})
+                        require(std::bit_cast<std::uint64_t>(actual) ==
+                                    std::bit_cast<std::uint64_t>(expected),
+                                "lid normalization: diagonal normal bits are independent of libm");
+                    require(std::bit_cast<std::uint64_t>(diagonal.d) ==
+                                std::bit_cast<std::uint64_t>(offset),
+                            "lid normalization: diagonal offset bits are independent of libm");
+                }
+            }
     });
 }
