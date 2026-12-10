@@ -15,6 +15,18 @@ A separate M5 product-fix card is required. The test never removes a published
 manifest to permit restart. HEAD and local origin/main both identified this
 baseline; the brief's `ad98a848` is not the checkout tested.
 
+Implementation follow-up stopped under boundary case 6 after confirming the
+constructor's existing-manifest rejection in `io/src/vtkhdf_results.cpp`.
+Making boundary case 5 pass requires a product change outside this card's
+allowed files; no test-only workaround is permitted. The retained selected-run
+log reports 15 Passed, 1 Failed, 0 Skipped in 60.70 seconds, with all 284
+results-case failures at this restart check. These are test-first measurements;
+the follow-up did not rerun the known failure or perform the deferred mutation.
+The five test files remain committed in `124d5eb9`; assertions are unchanged.
+At follow-up inspection, local origin/main had advanced to `9f92e482`, which
+was not the baseline used for those measurements. A separate M5 product-fix
+card remains required before this evidence card can pass.
+
 ## Coverage
 
 - `iorca_results_kill`: exactly 240 milestone cases (12 milestones, 20 delays
