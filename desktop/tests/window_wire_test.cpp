@@ -737,14 +737,30 @@ int exportPngAcceptance(const QString& samples) {
                 if (auto* dialog = qobject_cast<QFileDialog*>(widget);
                     dialog && dialog->isVisible()) {
                     sawDialog = true;
-                    dialog->selectFile(selected);
-                    QMetaObject::invokeMethod(dialog, "accept", Qt::DirectConnection);
+                    // selectFile() can leave the focused filename field empty on a visible dialog.
+                    if (auto* edit = dialog->findChild<QLineEdit*>("fileNameEdit")) {
+                        edit->setText(selected);
+                        QMetaObject::invokeMethod(dialog, "accept", Qt::DirectConnection);
+                    } else {
+                        dialog->reject();
+                    }
                 }
             }
         });
         dialogDriver.start(10);
+        QTimer watchdog;
+        watchdog.setSingleShot(true);
+        QObject::connect(&watchdog, &QTimer::timeout, &watchdog, [] {
+            for (auto* widget : QApplication::topLevelWidgets())
+                if (auto* dialog = qobject_cast<QDialog*>(widget); dialog && dialog->isVisible())
+                    dialog->reject();
+        });
+        watchdog.start(5000);
         button->click();
         dialogDriver.stop();
+        const bool returnedBeforeWatchdog = watchdog.isActive();
+        watchdog.stop();
+        require(returnedBeforeWatchdog, "save dialog accepts the filename before the watchdog");
         require(sawDialog, "empty property opens the export save dialog");
         require(QFileInfo::exists(selected + ".png"), "dialog bare filename gets a .png suffix");
         require(!QFileInfo::exists(selected), "dialog export does not leave a suffixless file");
