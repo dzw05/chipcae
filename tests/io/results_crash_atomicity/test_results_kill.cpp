@@ -374,6 +374,7 @@ std::set<int> manifest(const fs::path& run) {
 struct Metrics {
     int attempts = 0, kills = 0, mid_tmp = 0, mid_manifest = 0, behind = 0, unlisted = 0;
     int adoption_samples = 0, adopted = 0;
+    int restart_cases_no_manifest = 0, restart_cases_published = 0;
 };
 void check_case(const char* executable,
                 int index,
@@ -428,11 +429,33 @@ void check_case(const char* executable,
         for (auto m : child->observed)
             if (m % 3 == 0)
                 rewrite = m / 3;
+        if (fs::exists(run / "manifest.json")) {
+            ++metrics.restart_cases_published;
+            std::map<std::string, FileSha256> before;
+            for (const auto& name : names)
+                if (fs::is_regular_file(run / name))
+                    before.emplace(name, hash(run / name));
+            bool rejected = false;
+            try {
+                ResultsWriter writer(run, temporary.path / "source-stackup.json");
+            } catch (const std::exception&) {
+                rejected = true;
+            }
+            require(rejected, "boundary 5b: published run must reject writer construction");
+            require(entries(run) == names,
+                    "boundary 5b: rejected restart changed directory entries");
+            for (const auto& [name, digest] : before) {
+                const auto after = hash(run / name);
+                require(after.hex == digest.hex && after.bytes == digest.bytes,
+                        "boundary 5b: rejected restart changed file " + name);
+            }
+            return;
+        }
+        ++metrics.restart_cases_no_manifest;
         std::map<int, FileSha256> before;
         for (int n : finished)
             if (n != rewrite)
                 before.emplace(n, hash(run / filename(n)));
-        const bool published = fs::exists(run / "manifest.json");
         try {
             ResultsWriter writer(run, temporary.path / "source-stackup.json");
             writer.write_step(rewrite, 0.1 * rewrite, payload(rewrite));
@@ -440,9 +463,8 @@ void check_case(const char* executable,
             writer.finalize();
         } catch (const std::exception& error) {
             throw std::runtime_error(
-                "boundary 5: same-directory restart/rewrite step=" + std::to_string(rewrite) +
-                " must succeed (manifest_present=" + (published ? "true" : "false") +
-                "): " + error.what());
+                "boundary 5a: same-directory restart/rewrite step=" + std::to_string(rewrite) +
+                " must succeed (manifest_present=false): " + error.what());
         }
         complete(run / filename(rewrite), rewrite);
         const auto replacement = manifest(run);
@@ -513,6 +535,8 @@ int main(int argc, char** argv) {
                   << ",\"torn_tails\":0,\"resume_manifest_adopts_old_steps\":"
                   << (metrics.adoption_samples ? (metrics.adopted ? "true" : "false") : "null")
                   << ",\"adoption_samples\":" << metrics.adoption_samples
+                  << ",\"restart_cases_no_manifest\":" << metrics.restart_cases_no_manifest
+                  << ",\"restart_cases_published\":" << metrics.restart_cases_published
                   << ",\"failures\":" << failures << ",\"wall_seconds\":"
                   << std::chrono::duration<double>(Clock::now() - start).count() << "}\n";
         return failures == 0 ? 0 : 1;

@@ -5,27 +5,21 @@ publication of incomplete final results, manifests referring to incomplete steps
 changes to other complete steps during same-directory rewrites, and incorrect
 read-only log scanning or torn-tail recovery. No production behavior is changed.
 
-**BLOCKED (boundary case 6):** on baseline
-`7c1ca98c20f161efdfff96fab20ecd77cea237bd`, `ResultsWriter` refuses any run
-containing `manifest.json`. Boundary case 5 requires reopening exactly that
-same directory. `iorca_results_kill` keeps this assertion and reports
-`boundary 5: same-directory restart/rewrite ... must succeed
-(manifest_present=true): results collective operation failed`.
-A separate M5 product-fix card is required. The test never removes a published
-manifest to permit restart. HEAD and local origin/main both identified this
-baseline; the brief's `ad98a848` is not the checkout tested.
+Boundary case 5 follows the brief's 2026-12-10 09:12 revision (M5 09:00
+ruling, approved 09:06). Without a published manifest, restarting the same run
+must rewrite the selected step and preserve other complete steps. With a
+published manifest, constructing a writer must throw `std::exception` (or a
+derived exception); every directory entry and every file's SHA-256 and byte
+count must remain unchanged, including residual temporary files. No published
+manifest is removed. The original brief contradicted the existing finalized-run
+contract; this revised requirement resolves that contradiction without a product
+fix. Same-directory resumption/adoption of published steps remains outside scope.
 
-Implementation follow-up stopped under boundary case 6 after confirming the
-constructor's existing-manifest rejection in `io/src/vtkhdf_results.cpp`.
-Making boundary case 5 pass requires a product change outside this card's
-allowed files; no test-only workaround is permitted. The retained selected-run
-log reports 15 Passed, 1 Failed, 0 Skipped in 60.70 seconds, with all 284
-results-case failures at this restart check. These are test-first measurements;
-the follow-up did not rerun the known failure or perform the deferred mutation.
-The five test files remain committed in `124d5eb9`; assertions are unchanged.
-At follow-up inspection, local origin/main had advanced to `9f92e482`, which
-was not the baseline used for those measurements. A separate M5 product-fix
-card remains required before this evidence card can pass.
+The original test-first measurements used product baseline
+`7c1ca98c20f161efdfff96fab20ecd77cea237bd` and failed the superseded unconditional
+restart requirement. This implementation resumed at merge HEAD
+`38a69b37fb5baf27e61060264be8538257348899`, with local origin/main at
+`9813aa24bf7b20229aef450aa06c62074981fe7b`; neither is the brief's `ad98a848`.
 
 ## Coverage
 
@@ -42,6 +36,8 @@ card remains required before this evidence card can pass.
   Restart selects the latest observed pre-write step, defaults to 0 before
   the first milestone, and selects 3 after completion. Other complete steps
   are hashed with public `file_sha256` before restart and checked afterward.
+  Published runs instead check constructor rejection and unchanged entries,
+  hashes and byte counts for all files, including stackup, manifest and `.tmp`.
 - `iorca_eventlog_kill`: exactly 200 milestone cases (startup plus 1000-event
   increments through 19000, 10 delays at 100 microsecond increments), plus
   100 random cases. Seed `0xE73A2026`, same delay generator/range. Children
@@ -82,9 +78,9 @@ ninja -C build-release -j2 chipcae_io \
 ctest --test-dir build-release -j1 -V --output-on-failure -R '^iorca_'
 ```
 
-The boundary-5 failure is deterministic for milestone 11 (and every case where
-any child finalize published a manifest), even if the child naturally exits.
-Runtime scheduling determines the exact earlier failing case index.
+Milestone 11 deterministically exercises the published-run rejection branch,
+including natural completions. Early milestones exercise the unpublished-run
+rewrite branch; scheduling determines their observed file state.
 
 The Python interpreter configured by CMake needs h5py, numpy and VTK 9.7.2
 for the existing readback regressions. Build their executables before the
@@ -103,7 +99,7 @@ ctest --test-dir build-release -j1 --output-on-failure \
 Use pinned clang-format 23.1.5 with `-i`, then `--dry-run --Werror` on both
 new C++ files. Preserve CTest output outside temporary fixtures (`-V` also
 preserves counters from passing tests); generated data are always removed.
-No full-suite run is needed for this test-first card.
+Only the named related regression selection is run; the full suite belongs to CI.
 
 ## Metrics and limits
 
@@ -120,8 +116,10 @@ deterministic samples. No counter is a timing/performance gate.
 `resume_manifest_adopts_old_steps` is informational, never asserted. Each
 successful restart with other complete files reports its observation; aggregate
 `true` means at least one adopted them, `false` means observations all did not,
-and `null` means none were measurable. Published-manifest constructor failures
-currently prevent those observations in the relevant cases.
+and `null` means none were measurable. Adoption is observed only for successful
+unpublished-run restarts with other complete steps. Published-run rejection is
+expected and contributes no adoption sample. `restart_cases_no_manifest` and
+`restart_cases_published` count the two revised boundary-5 branches.
 
 Unresolved brief ambiguities: the truncation requirement names both 20 samples
 and 17 offsets. The provisional implementation uses 17 distinct within-record
@@ -137,6 +135,26 @@ no claim about power-loss/kernel-crash durability or fsync guarantees. They
 use no timing threshold and cannot guarantee an internal write phase was hit.
 Linux/macOS POSIX APIs are used; macOS execution requires its own runner.
 
-The temporary direct-`.tmp` read mutation check is deferred until an unmodified
-acceptance run passes. This baseline fails the preserved restart assertion,
-so running a mutation now would not provide a useful additional red result.
+After an unmodified passing run, temporarily route residual `.vtkhdf.tmp` files
+through the same complete-step reader and assertions. Incomplete temporary files
+must fail this direct-`.tmp` read mutation. Restore the source, rebuild and rerun
+the named regression selection; mutation code must never enter the commit.
+Raw commands, measured counters, wall times and mutation evidence are retained
+in the task's external evidence logs.
+
+## Revised-boundary verification
+
+The Release selection above passed 16/16 with zero skips/timeouts before the
+mutation (82.03 s), and again after restoring and rebuilding (80.59 s). The final
+run attempted all 600 process cases: 201 results and 205 event-log SIGKILL exits;
+the other 194 children completed naturally. Results restart branches counted
+22 unpublished rewrites and 278 published rejections with unchanged files.
+The 20 deterministic torn samples and five boundary controls also passed.
+
+The direct-`.tmp` read mutation failed 98 cases (CTest exit 8, 27.34 s), including
+reads of actual zero-byte and partially written residual files. The source was
+restored byte-for-byte before final verification. Both C++ files passed pinned
+clang-format 23.1.5 checks. All selected timeouts remain unchanged.
+The 284 distinct failures in the original selected-run evidence all had a
+published manifest and therefore map to revised branch 5b; fresh branch counts
+vary with scheduling and are reported separately.
