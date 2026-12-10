@@ -430,8 +430,15 @@ plan_axes(const StackModel& s, const GridOptions& o, HexMeshArrays& m) {
             spacing *= std::min(Real(1), o.max_ratio - 1);
         std::size_t total = 0;
         for (std::size_t j = 1; j < snapped.size(); ++j) {
-            Real proposed =
-                std::max(Real(minimum), std::ceil((snapped[j] - snapped[j - 1]) / spacing));
+            const Real q = (snapped[j] - snapped[j - 1]) / spacing;
+            Real rounded = std::ceil(q);
+            if (std::isfinite(q)) {
+                const Real nearest = std::round(q);
+                const Real tol = 64 * std::numeric_limits<Real>::epsilon() * std::max(Real(1), q);
+                if (std::abs(q - nearest) <= tol)
+                    rounded = nearest;
+            }
+            Real proposed = std::max(Real(minimum), rounded);
             if (proposed > Real(o.cell_budget) ||
                 proposed > Real(std::numeric_limits<Local>::max()) || !std::isfinite(proposed) ||
                 proposed > Real(static_cast<std::size_t>(o.cell_budget) - total) ||
