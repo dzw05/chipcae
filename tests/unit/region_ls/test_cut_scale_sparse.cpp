@@ -557,28 +557,30 @@ const Baselines* platform_baselines() {
     // Captured on ARM64 macOS from pre-refactor main 655864ab, clang 21.1.8,
     // Release with the mac-highmem options. These expectations come only from
     // the old-source capture approved in the 2026-11-24 architect ruling.
-    // Still the pre-#469 grid: pending recapture on ARM64 macOS from 7fb79a35 sources
-    // linked with 2b4c8dbc's tensor_grid.cpp, as done for GNU/Linux generic below.
+    // Recaptured on ARM64 macOS (clang 21.1.8, Release) for #469's nearest-integer
+    // plan_axes from untouched 7fb79a35 cut/geometry/core sources linked with 2b4c8dbc's
+    // tensor_grid.cpp; the same capture linked with 7fb79a35's tensor_grid.cpp first
+    // reproduced every former macOS arm64 literal.
     static const Baselines macos_arm64{
-        {{"outline_n4", {0xa704cc1efb6e7346ULL, 0x8262d53b56dd3c01ULL}},
-         {"outline_n8", {0xb7066576e2afffe0ULL, 0x7f395e6250b1d13fULL}},
-         {"outline_n16", {0x95d1f16842b0297dULL, 0xba36d759c02fc343ULL}},
-         {"outline_n32", {0x4f3fe256a94ed292ULL, 0xfbe9ff272c6f5882ULL}},
-         {"outline_n10", {0x0d4fac692083ee07ULL, 0xde061a057e2c0cf2ULL}},
-         {"region_lid", {0x2edefd971f79fe98ULL, 0xefde208c13dc0209ULL}},
-         {"union", {0xb6bf7b0323290597ULL, 0x3a97cb7f641858aeULL}},
-         {"void_remove", {0xb7066576e2afffe0ULL, 0x8d81cecc6e90de36ULL}},
-         {"void_keep", {0x0b1422792db4f4baULL, 0x61d0be43418381d7ULL}}},
-        {{"outline_0", 0x293a59be6980a2cdULL},
-         {"outline_1", 0x21fc8f4b37c309d9ULL},
-         {"outline_2", 0x5105a2d7f0e2749aULL},
-         {"void_remove", 0x293a59be6980a2cdULL},
-         {"void_keep", 0xbb04892742eb9038ULL}},
-        {{1, 0x3e9a4e823b7b30f0ULL},
-         {2, 0x3e650b9b62c9466aULL},
-         {3, 0x3e83988594cc3858ULL},
+        {{"outline_n4", {0xefd58121830d6155ULL, 0xc4d8eee5723d26ffULL}},
+         {"outline_n8", {0x8475d49c0d1aea8dULL, 0x58e32ced3955f16bULL}},
+         {"outline_n16", {0x2cfd1d1a2ef7b151ULL, 0xa9bc833843c2e27fULL}},
+         {"outline_n32", {0x8627e23b5199c1ceULL, 0xf8b21fd875e8dac2ULL}},
+         {"outline_n10", {0x0bd2bfc176dce34aULL, 0xa410054ef644573bULL}},
+         {"region_lid", {0x3fc6c3460a34c982ULL, 0x401044a4ef923515ULL}},
+         {"union", {0x6fc8ef9a7e6d6195ULL, 0xa4eb775126236a94ULL}},
+         {"void_remove", {0x8475d49c0d1aea8dULL, 0xec77294a4e7fb122ULL}},
+         {"void_keep", {0xedd9291595aef3ebULL, 0x323ed640d6de55fbULL}}},
+        {{"outline_0", 0xf7e6323db6fd857aULL},
+         {"outline_1", 0x9cb6fabb6c6ab67bULL},
+         {"outline_2", 0x0b4b87495393cd80ULL},
+         {"void_remove", 0xf7e6323db6fd857aULL},
+         {"void_keep", 0xc805b7950add0d77ULL}},
+        {{1, 0x3e9a4e823b7b4701ULL},
+         {2, 0x3e650b9b62c9338bULL},
+         {3, 0x3e83988594cc470eULL},
          {4, 0x3e6ad7f29abc9f05ULL}},
-        0x3ea50b9b62c8ff8eULL};
+        0x3ea50b9b62c94c22ULL};
     return &macos_arm64;
 #elif defined(__linux__) && defined(__x86_64__)
     // GNU/Linux x86_64, GNU 14.2.0, Release. Recaptured for #469's nearest-integer
