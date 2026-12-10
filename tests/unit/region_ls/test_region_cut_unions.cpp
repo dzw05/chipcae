@@ -428,7 +428,8 @@ void baseline(const std::filesystem::path& directory) {
     // demo_mutable (scalar) was recaptured for #469's nearest-integer plan_axes from
     // untouched 7fb79a35 sources linked with 2b4c8dbc's tensor_grid.cpp; the same program
     // with 7fb79a35's tensor_grid.cpp reproduced every former scalar fingerprint. Its FMA
-    // value below still predates #469: GNU 14.2.0 -mfma does not reproduce the FMA profile.
+    // value was recaptured the same way with Ubuntu GNU 15.2.0 (amd64v3, FMA by default),
+    // which first reproduced the former FMA demo_mutable fingerprint from 7fb79a35 sources.
     // FMA-enabled builds have different rounding even on that untouched source.
     // Keep both complete reference profiles: every case must match the same profile,
     // and every word remains a recursively serialized field, never object padding.
@@ -450,7 +451,7 @@ void baseline(const std::filesystem::path& directory) {
         {"chamfer_mutable", 7481872874880630866ULL},
         {"chamfer_const", 13879395589985468066ULL},
         {"demo_planes", 14271799435605266897ULL},
-        {"demo_mutable", 6487608655526811246ULL},
+        {"demo_mutable", 2482631654417254803ULL},
         {"i10_fast", 3361723056686682055ULL}};
     bool matches_scalar = true, matches_fma = true;
     auto save = [&](const std::string& name, const Bits& b) {

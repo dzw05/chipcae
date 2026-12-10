@@ -606,22 +606,24 @@ const Baselines* platform_baselines() {
          {3, 0x3e83988594cc470eULL},
          {4, 0x3e6ad7f29abc9f05ULL}},
         0x3ea50b9b62c94c22ULL};
-    // Cut literals: captured from the same untouched ced6409 sources, GNU 15.2.0, Release
-    // with -mfma throughout, before #469; not yet recaptured, because GNU 14.2.0 -mfma
-    // does not reproduce them. Full-state digests: GNU 14.2.0 -mfma reproduced the former
-    // values from 7fb79a35 sources and recaptured these with 2b4c8dbc's tensor_grid.cpp.
+    // Cut literals recaptured for #469's nearest-integer plan_axes with Ubuntu GNU 15.2.0
+    // (amd64v3, FMA by default, the CI "Build and test" toolchain) from untouched 7fb79a35
+    // cut/geometry/core sources linked with 2b4c8dbc's tensor_grid.cpp. The same capture
+    // linked with 7fb79a35's tensor_grid.cpp first reproduced every former FMA cut literal.
+    // Full-state digests: GNU 14.2.0 -mfma reproduced the former values from 7fb79a35
+    // sources and recaptured these with 2b4c8dbc's tensor_grid.cpp.
     // Mesh hashes and n=64 volume bits are shared with the generic profile.
     static const Baselines gnu_linux_fma = [] {
         auto b = gnu_linux_generic;
-        b.geometry.at("outline_n4").cut = 0xd09c521369a9fc63ULL;
-        b.geometry.at("outline_n8").cut = 0x8d47c8146b4d24ceULL;
-        b.geometry.at("outline_n16").cut = 0x2d911ed130e67f3bULL;
-        b.geometry.at("outline_n32").cut = 0x30dde733f361bc76ULL;
-        b.geometry.at("outline_n10").cut = 0x61c30b97f0788287ULL;
-        b.geometry.at("region_lid").cut = 0x05cef98c6116ec0fULL;
-        b.geometry.at("union").cut = 0xe17cedf5b143424cULL;
-        b.geometry.at("void_remove").cut = 0x241bace5e2f9b8ceULL;
-        b.geometry.at("void_keep").cut = 0xf4280968a9dbcf97ULL;
+        b.geometry.at("outline_n4").cut = 0x3ee40b46c84c1620ULL;
+        b.geometry.at("outline_n8").cut = 0xe0e45d6fb2564243ULL;
+        b.geometry.at("outline_n16").cut = 0xfd1a5188b11ff74fULL;
+        b.geometry.at("outline_n32").cut = 0x77c43b5393d84d06ULL;
+        b.geometry.at("outline_n10").cut = 0x24c7aea6acf75ec4ULL;
+        b.geometry.at("region_lid").cut = 0x15d96919457cbe1eULL;
+        b.geometry.at("union").cut = 0xa1943b81a086554dULL;
+        b.geometry.at("void_remove").cut = 0xc70759fd94ac1c6cULL;
+        b.geometry.at("void_keep").cut = 0xa064f50078d1588dULL;
         b.full_mesh.at("outline_0") = b.full_mesh.at("void_remove") = 0xf7e6323db6fd857aULL;
         b.full_mesh.at("outline_1") = 0x9cb6fabb6c6ab67bULL;
         b.full_mesh.at("outline_2") = 0x0b4b87495393cd80ULL;
