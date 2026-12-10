@@ -109,6 +109,11 @@ separate evcrc tests provide complementary coverage. Growth has no threshold.
 Current write_ratio limit is 11.0. Zhiwei approved recalibration against the test's new-file reference on 2026-12-10 09:41, and on 2026-12-10 09:52 the limit was set to 11 rather than 19, so the prescribed extra-copy mutation still fails. 11 is above the recalibrated maximum 9.44922462 and below the mutation ratios 11.7077113 and 16.9980441. The 7.0 figures below are the earlier blocked-baseline record, not the current limit. Both tests stay registered as tierA. The gate-predicate examples (7.01, 7.0) check the comparison function itself and are not the write_ratio limit.
 
 Historical record only: under the earlier 7.0 write limit, acceptance was blocked by baseline stability. That earlier limit is not the current acceptance bar. The current required write_ratio limit is 11.0, and both tests remain registered as tierA.
+
+### Historical record: baseline validation under the earlier 7.0 limit (superseded)
+
+The following is the record from the 7.0-limit period. The calibration difference it mentions was found by the 2026-12-10 09:35 ruling to come from a different reference write method; the limit was re-set to 11.0 by Zhiwei's decisions of 09:41 and 09:52. The historical figures below are kept verbatim.
+
 Validation on baseline 9f92e482 found results-write failures in 17 of 20 normal
 runs and all 10 runs with four CPU workers. Large-scale write ratios ranged from
 6.54491329 to 8.29515131 normally and 7.22988079 to 8.75201210 under load, against
@@ -132,3 +137,5 @@ partition copies, whose optimization belongs to the excluded production path
 io/src/vtkhdf_results.cpp. Architect review is required before changing that path
 or the specified measurement contract; repeated runs cannot establish acceptance
 by discarding these failures.
+
+Current state: the write_ratio limit is 11.0, and both tests are registered by default as tierA.
