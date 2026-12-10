@@ -1449,15 +1449,19 @@ void rebuild_faces(const RetainedMesh& retained, HexMeshArrays& m, CutLayerArray
 
     // Reuse these groups for finalize's single activation mask. The public cache
     // also stores a complete mesh and a second face map, neither needed here.
-    ActivationMask active;
+    std::vector<char> active(m.attr_table.entries.size() + 1);
     for (std::size_t a = 1; a <= m.attr_table.entries.size(); ++a)
         if (static_cast<Local>(a) != c.void_attribute)
-            active.push_back(static_cast<Local>(a));
+            active[a] = 1;
     std::vector<Index> ids;
     ids.reserve(m.attribute.size());
-    for (std::size_t e = 0; e < m.attribute.size(); ++e)
-        if (std::find(active.begin(), active.end(), m.attribute[e]) != active.end())
+    for (std::size_t e = 0; e < m.attribute.size(); ++e) {
+        if (m.attribute[e] <= 0)
+            continue;
+        const auto a = static_cast<std::size_t>(m.attribute[e]);
+        if (a < active.size() && active[a])
             ids.push_back(retained.gid(e));
+    }
     std::sort(ids.begin(), ids.end());
     ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
     const std::set<Index> cut(c.cut_elem_gid.begin(), c.cut_elem_gid.end());
@@ -1762,9 +1766,16 @@ Expected<PreparedCut> prepare_finalize(const HexMeshArrays& mesh,
     std::vector<Local>().swap(map);
     std::vector<Local> attrmap(m.attr_table.entries.size() + 1);
     std::vector<AttributeRecord> records;
+    std::vector<char> used(attrmap.size());
+    for (auto a : m.attribute) {
+        if (a <= 0)
+            continue;
+        const auto index = static_cast<std::size_t>(a);
+        if (index < used.size())
+            used[index] = 1;
+    }
     for (std::size_t a = 1; a < attrmap.size(); ++a)
-        if (std::find(m.attribute.begin(), m.attribute.end(), static_cast<Local>(a)) !=
-            m.attribute.end()) {
+        if (used[a]) {
             records.push_back(m.attr_table.entries[a - 1]);
             attrmap[a] = static_cast<Local>(records.size());
         }
