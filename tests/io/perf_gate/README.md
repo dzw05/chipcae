@@ -103,3 +103,30 @@ hundreds of MB of memory plus filesystem cache. Ratios include library metadata
 and layout work absent from the raw reference. Scan/append can improve when append
 slows, so it alone does not guard absolute scan performance; append_ratio and the
 separate evcrc tests provide complementary coverage. Growth has no threshold.
+
+## Baseline validation status
+
+Acceptance is blocked by baseline stability, with the thresholds unchanged.
+Validation on baseline 9f92e482 found results-write failures in 17 of 20 normal
+runs and all 10 runs with four CPU workers. Large-scale write ratios ranged from
+6.54491329 to 8.29515131 normally and 7.22988079 to 8.75201210 under load, against
+the 7.0 limit. All 30 event-log runs passed. The selected regression run passed
+15 of 16 tests, with only iopg_results_ratio failing (write ratio 8.54509221).
+Both prescribed temporary mutations failed their intended ratio assertions and
+were restored.
+
+An independent follow-up run passed both gates without source changes: write
+ratios 4.88195321/6.28449047, read ratios 1.41448446/1.19589538, append ratio
+2.09517161 and scan/append 0.385289267. This single observation does not satisfy
+the required consecutive stability runs or supersede any recorded failure.
+
+The measurement implementation matches the planned round order, warmup discard,
+six-sample medians, dataset counts/types and complete reference round trips.
+IO/core sources are unchanged from the archived measured commit ad98a848.
+Archived large raw-write medians were 75–101 ms; the failing selected regression
+measured 24.17 ms, with a library-write median of 206.50 ms. The calibration
+difference remains unexplained. ResultsWriter::write_step also contains full
+partition copies, whose optimization belongs to the excluded production path
+io/src/vtkhdf_results.cpp. Architect review is required before changing that path
+or the specified measurement contract; repeated runs cannot establish acceptance
+by discarding these failures.
