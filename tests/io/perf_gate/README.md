@@ -41,7 +41,7 @@ the count must equal N after each scan.
 
 Round zero is discarded. Each median sorts the six remaining samples and averages
 the middle two. Ratios divide medians, not individual samples. Limits are inclusive:
-write/raw-write <=7.0 and read/raw-read <=3.5 at both scales, append/raw-append
+write/raw-write <=11.0 and read/raw-read <=3.5 at both scales, append/raw-append
 <=5.0, scan/append <=1.0. Nonfinite ratios fail. Both executables assert the gate
 predicate on (7.01,7.0), (7.0,7.0), (0.5,3.5), and (NaN,3.5).
 Every raw median must be >=1 ms, otherwise the test fails with an increase-N
@@ -105,6 +105,8 @@ slows, so it alone does not guard absolute scan performance; append_ratio and th
 separate evcrc tests provide complementary coverage. Growth has no threshold.
 
 ## Baseline validation status
+
+Current write_ratio limit is 11.0. Zhiwei approved recalibration against the test's new-file reference on 2026-12-10 09:41, and on 2026-12-10 09:52 the limit was set to 11 rather than 19, so the prescribed extra-copy mutation still fails. 11 is above the recalibrated maximum 9.44922462 and below the mutation ratios 11.7077113 and 16.9980441. The 7.0 figures below are the earlier blocked-baseline record, not the current limit. Both tests stay registered as tierA. The gate-predicate examples (7.01, 7.0) check the comparison function itself and are not the write_ratio limit.
 
 Acceptance is blocked by baseline stability, with the thresholds unchanged.
 Validation on baseline 9f92e482 found results-write failures in 17 of 20 normal
