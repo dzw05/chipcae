@@ -178,10 +178,10 @@ struct Scale {
     Local n;
     std::size_t x, y, elements, pending;
 };
-constexpr std::array<Scale, 4> scales{{{1, 14, 25, 808, 350},
-                                       {2, 26, 48, 2867, 1248},
-                                       {4, 48, 92, 10123, 4410},
-                                       {8, 92, 180, 37915, 16526}}};
+constexpr std::array<Scale, 4> scales{{{1, 12, 23, 630, 276},
+                                       {2, 24, 44, 2392, 1056},
+                                       {4, 46, 88, 9212, 4044},
+                                       {8, 90, 176, 36128, 15808}}};
 
 struct Run {
     HexMeshArrays before, after;
