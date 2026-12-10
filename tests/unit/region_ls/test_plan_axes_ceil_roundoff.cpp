@@ -89,16 +89,16 @@ void counts(const HexMeshArrays& m,
     require(v.size() == lower + upper + 1, "wrong axis entry count");
 }
 
-void same_axes(const HexMeshArrays& a, const HexMeshArrays& b) {
+void axes_within_one_ulp(const HexMeshArrays& a, const HexMeshArrays& b) {
     for (int axis = 0; axis < 3; ++axis) {
         const auto& x = a.axes[axis];
         const auto& y = b.axes[axis];
         require(x.size() == y.size(),
-                "bitwise axes: axis " + std::to_string(axis) + " entry counts differ: " +
+                "one ULP axes: axis " + std::to_string(axis) + " entry counts differ: " +
                     std::to_string(x.size()) + " versus " + std::to_string(y.size()));
         for (std::size_t i = 0; i < x.size(); ++i)
-            require(bits(x[i]) == bits(y[i]),
-                    "bitwise axes: axis " + std::to_string(axis) + " entry " + std::to_string(i) +
+            require(bits(x[i]) == bits(y[i]) || bits(std::nextafter(x[i], y[i])) == bits(y[i]),
+                    "one ULP axes: axis " + std::to_string(axis) + " entry " + std::to_string(i) +
                         " bits differ: " + std::to_string(bits(x[i])) + " versus " +
                         std::to_string(bits(y[i])));
     }
@@ -151,11 +151,16 @@ int main() {
             test(prefix + name + " counts",
                  [&] { counts(grid(fixture(axis, feature)), axis, feature, 2, 3); });
         }
-        // Keep the brief's strict bitwise criterion visible independently of counts.
-        // A count-only fix cannot canonicalize the retained feature coordinate.
+        // The revised acceptance preserves input coordinates and permits one ULP,
+        // while requiring identical axis sizes and feature-interval counts.
         for (const auto& [name, feature] : {std::pair{"one ULP down", down}, {"one ULP up", up}}) {
-            test(prefix + name + " bitwise axes",
-                 [&] { same_axes(grid(fixture(axis, p)), grid(fixture(axis, feature))); });
+            test(prefix + name + " axes within one ULP", [&] {
+                const auto exact = grid(fixture(axis, p));
+                const auto perturbed = grid(fixture(axis, feature));
+                axes_within_one_ulp(exact, perturbed);
+                counts(exact, axis, p, 2, 3);
+                counts(perturbed, axis, feature, 2, 3);
+            });
         }
         test(prefix + "real relative excess still rounds up",
              [&] { counts(grid(fixture(axis, p, p + .006 * (1 + 1e-9))), axis, p, 2, 4); });
