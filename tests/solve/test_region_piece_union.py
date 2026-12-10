@@ -374,8 +374,8 @@ class Acceptance:
 
     def run(self, name, ring, ranks=1, other=False, thickness=.0005, negative=False,
             target_box=None, material_layer=False, family='fem', outline_only=False,
-            cut_as_hex=False, preconditioner=None, small_sub_vf=None, *, require_cut=False,
-            mechanical=False, expect_uncut=False):
+            cut_as_hex=False, preconditioner=None, *, require_cut=False,
+            mechanical=False, expect_uncut=False, small_sub_vf=None):
         assert family in ('fem', 'fvm'), family
         try:
             timeout = region_union_run_timeout(name)
