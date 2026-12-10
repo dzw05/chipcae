@@ -404,12 +404,12 @@ int main() {
                 lids[1] = body_volume(run, "lid");
         }
         volume(lids[0], lids[1], 1e-12, "lid resolution 2/4");
-        budget(options, 1, 56, 44, 630, 972);
+        budget(options, 1, 56, 44, 628, 968);
         // Also lock the measured nz=6 table's successful lower resolutions.
         for (std::size_t i = 0; i < 3; ++i)
             (void)pipeline(options, scales[i], 2);
-        budget(options, 2, 8, 8, 92, 180);
-        budget(options, 2, 56, 44, 630, 972);
+        budget(options, 2, 8, 8, 90, 176);
+        budget(options, 2, 56, 44, 628, 968);
         const auto first = pipeline(options, scales[1]);
         const auto second = pipeline(options, scales[1]);
         same_mesh(first.before, second.before);
