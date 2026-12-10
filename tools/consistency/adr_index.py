@@ -1,4 +1,11 @@
-"""Check the first ADR index table against the immediate ADR Markdown files."""
+"""Check the first ADR index table against the immediate ADR Markdown files.
+
+The --json report, including its schema field (chipcae.adr_index/0.1), is an
+internal diagnostic format, not a public contract. The version suffix identifies
+the current layout; it does not imply semantic versioning or backward
+compatibility. Fields and their meaning may change without compatibility
+guarantees; consumers should use the checker from the same repository revision.
+"""
 
 from __future__ import annotations
 
