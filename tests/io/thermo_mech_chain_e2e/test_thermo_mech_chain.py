@@ -220,6 +220,8 @@ def exact_top_pv(unique):
 
 
 def read_summary(manifest):
+    # I6 i6-result-subset/1.2 inherits 1.0 §§2.1/3.1: required names,
+    # compared by name without ordering. Additional summaries are allowed.
     required = {"T_max", "warpage_pv", "U_mag_max"}
     summary = {}
     for item in manifest["summary"]:
@@ -229,8 +231,8 @@ def read_summary(manifest):
             value = float(item["value"])
             require(np.isfinite(value), f"summary {name}: expected finite, actual={value}")
             summary[name] = value
-    require(summary.keys() == required,
-            f"summary: actual names={sorted(summary)}, expected={sorted(required)}")
+    missing = required - summary.keys()
+    require(not missing, f"summary: missing required names={sorted(missing)}")
     return summary
 
 
@@ -267,6 +269,10 @@ def validate_run(output, geometry, temperature, order, ranks):
         near("point U after rigid removal", u_error, 0.0, K_U_DOOR)
     unique = unique_points(points, t, u)
     manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
+    # I6 i6-result-subset/1.2 retains the manifest schema from 1.0.
+    require(manifest.get("schema_version") == "chipcae.results/1.0",
+            f"manifest schema: actual={manifest.get('schema_version')!r}, "
+            "expected='chipcae.results/1.0' (I6 i6-result-subset/1.2)")
     summary = read_summary(manifest)
     near("summary T_max", summary["T_max"],
          R + D if temperature == "U" else R + G * centroid_z, K_T_DOOR)
@@ -288,6 +294,8 @@ def validate_run(output, geometry, temperature, order, ranks):
         require(token in events, f"events.bin: missing required token {token!r}")
     check_artifacts(output)
     if ranks == 2:
+        # I6 i6-result-subset/1.2 inherits 1.0 §4.1: one communicator size
+        # per step. This fixture publishes one step on MPI_COMM_WORLD.
         require(manifest["partitions"]["per_step"] == [2],
                 f"partitions.per_step: actual={manifest['partitions']['per_step']}, expected=[2]")
     return {"unique": unique, "summary": summary, "t_error": t_error, "u_error": u_error,

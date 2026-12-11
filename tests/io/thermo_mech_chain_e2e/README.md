@@ -14,6 +14,28 @@ A is an L-shaped prism whose reentrant corner lies on the grid, with volume
 at least one cut cell. Both use a 4×4 background grid and two thickness cells.
 All material properties are illustrative synthetic data.
 
+## Contract references and review limits
+
+The versioned results reference is frozen I6 `i6-result-subset/1.2`
+(`handoff/rulings/i6-result-subset-1.2.md` in the project contract registry).
+Its §1 inherits the manifest and partition rules from
+`i6-result-subset/1.0` (`handoff/rulings/i6-result-subset.md`), without
+changing `schema_version = "chipcae.results/1.0"`. The test checks this
+schema version before reading summaries and partition metadata. The repository
+schema is [`manifest-1.schema.json`](../../../schema/manifest-1.schema.json).
+These checks cover selected I6 properties; they do not certify full compliance.
+
+| Assertion | Basis and compatibility |
+| --- | --- |
+| Required summary names | I6 1.0 §§2.1 and 3.1, inherited by 1.2: require `T_max`, `warpage_pv`, and `U_mag_max`, comparing by name without ordering. Additional names are accepted; the reader filters them before validating required values. Missing, duplicate required, or nonfinite required values fail. |
+| Two-rank `partitions.per_step == [2]` | I6 1.0 §4.1, inherited by 1.2: one communicator size per published step. This fixture publishes one step using `MPI_COMM_WORLD` with two ranks. The O1 results contract in [`io/README.md`](../../../io/README.md#o1-results-contract) also states that the partition count is the communicator size. |
+| Exact run-directory contents | Required by this card's brief, comparison rule 8. No versioned I6 guarantee of this exact whitelist was found. This remains an unresolved review item pending a lead-approved brief change or an architect-approved contract. |
+| Solver names and stage tokens in event bytes | Required by this card's brief, comparison rule 7. The event-log v1 framing contract does not freeze these payload strings. This remains an unresolved review item pending a lead-approved brief change or an architect-approved event protocol. |
+
+The artifact and token assertions remain intact because the current brief
+explicitly requires them and prohibits removing assertions. Their presence
+does not establish a new versioned output or event contract.
+
 ## Independent expectations
 
 With reference temperature R=300 K, D=3 K, G=2 K/m, and alpha=0.01 K⁻¹,
