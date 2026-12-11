@@ -2,6 +2,7 @@
 
 #include "chipcae/core/communicator.hpp"
 #include "chipcae/io/event_log.hpp"
+#include "chipcae/io/io_stats_export.hpp"
 #include "chipcae/io/vtkhdf_results.hpp"
 #include "chipcae/material/copper_laminate.hpp"
 #include "chipcae/solve/mixture.hpp"
@@ -17,6 +18,7 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <fstream>
 #include <iomanip>
 #include <jsoncons/json.hpp>
@@ -1216,6 +1218,15 @@ int run_fvm(const RunInputs& inputs, const std::filesystem::path& output) {
                                    " top point DOFs; least-squares plane removal");
             writer.add_summary("U_mag_max", umax, "m", 0, "Hex27/prism point DOFs");
             writer.finalize();
+            const auto io_stats = io::write_io_stats_json(output, writer.io_stats());
+            if (rank == 0) {
+                for (const auto& warning : io_stats.warnings)
+                    std::fprintf(stderr, "chipcae-solve: warning: %s\n", warning.c_str());
+                if (!io_stats.error.empty())
+                    std::fprintf(stderr,
+                                 "chipcae-solve: warning: io_stats.json export failed: %s\n",
+                                 io_stats.error.c_str());
+            }
             emit(io::OutputAvailable{
                 window,
                 0,
@@ -1292,6 +1303,15 @@ int run_fvm(const RunInputs& inputs, const std::filesystem::path& output) {
         writer.add_summary("warpage_pv", elastic.warpage_pv, "m", 0, elastic.warpage_method);
         writer.add_summary("U_mag_max", elastic.U_mag_max, "m", 0, elastic.U_mag_method);
         writer.finalize();
+        const auto io_stats = io::write_io_stats_json(output, writer.io_stats());
+        if (rank == 0) {
+            for (const auto& warning : io_stats.warnings)
+                std::fprintf(stderr, "chipcae-solve: warning: %s\n", warning.c_str());
+            if (!io_stats.error.empty())
+                std::fprintf(stderr,
+                             "chipcae-solve: warning: io_stats.json export failed: %s\n",
+                             io_stats.error.c_str());
+        }
         emit(io::OutputAvailable{window,
                                  0,
                                  "out/step-0.vtkhdf",
