@@ -27,7 +27,7 @@ def load_module(name, path):
     return module
 
 
-def guard(executable, evidence_dir):
+def guard(executable, evidence_dir, have_metis=True):
     region_union = load_module(
         'fem_memory_region_union', SOURCE / 'tests/solve/test_region_piece_union.py')
     event_util = load_module(
@@ -36,7 +36,8 @@ def guard(executable, evidence_dir):
     processes = []
 
     def measured_process(command, timeout, env):
-        env = dict(env, CHIPCAE_DIRECT_BACKEND='auto', CHIPCAE_K1_STOP='legacy')
+        env = dict(env, CHIPCAE_DIRECT_BACKEND='auto', CHIPCAE_K1_STOP='legacy',
+                   OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1')
         # The direct child inherits this soft limit; restore the driver afterwards.
         limits = resource.getrlimit(resource.RLIMIT_AS)
         cap = min([ADDRESS_SPACE_LIMIT] + [v for v in limits if v != resource.RLIM_INFINITY])
@@ -105,7 +106,7 @@ def guard(executable, evidence_dir):
                               f'{field} {key} must be a positive integer: {values[key]!r}')
                 if field == 'U':
                     for key, expected in (('direct_factor', 'supernodal_cholesky'),
-                                          ('ordering', 'metis_nd')):
+                                          ('ordering', 'metis_nd' if have_metis else 'petsc_nd')):
                         if key in values:
                             check(values[key] == expected,
                                   f'U expected {key}={expected}, got {values[key]!r}')
@@ -124,5 +125,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('executable')
     parser.add_argument('--evidence-dir', type=Path)
+    parser.add_argument('--have-metis', type=int, choices=(0, 1), default=1,
+                        help='require METIS ND when available, otherwise require PETSc ND')
     args = parser.parse_args()
-    guard(str(Path(args.executable).resolve()), args.evidence_dir)
+    guard(str(Path(args.executable).resolve()), args.evidence_dir, bool(args.have_metis))

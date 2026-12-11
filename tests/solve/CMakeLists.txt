@@ -436,9 +436,11 @@ if(_solve_backend)
     add_test(NAME solve_fem_direct_memory_guard COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/test_fem_direct_memory.py
         $<TARGET_FILE:chipcae-solve>
+        --have-metis $<BOOL:${MFEM_USE_METIS}>
         --evidence-dir ${CMAKE_CURRENT_BINARY_DIR}/fem-direct-memory-guard)
     set_tests_properties(solve_fem_direct_memory_guard PROPERTIES
         TIMEOUT 300 PROCESSORS 2 LABELS "solve;numerical;owner:M3"
+        ENVIRONMENT "OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1"
         RESOURCE_LOCK chipcae_highmem)
 endif()
 if(_solve_backend AND CHIPCAE_ENABLE_ECAD AND TARGET chipcae-import AND TARGET chipcae-preview)
