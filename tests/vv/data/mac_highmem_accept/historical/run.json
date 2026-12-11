@@ -1,0 +1,10 @@
+{
+  "databaseId": 47726912013,
+  "headSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "event": "workflow_dispatch",
+  "conclusion": "success",
+  "status": "completed",
+  "url": "https://example.invalid/synthetic/47726912013",
+  "createdAt": "2026-12-07T00:00:00Z",
+  "updatedAt": "2026-12-07T00:05:00Z"
+}

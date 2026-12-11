@@ -80,3 +80,8 @@ add_test(NAME error_report_sidecar_negative
         --expect 1 tests.vv.test_error_report_check.ErrorReportTests.test_sidecar_matrix)
 set_tests_properties(error_report_sidecar_negative
     PROPERTIES WORKING_DIRECTORY ${PROJECT_SOURCE_DIR} TIMEOUT 60 LABELS vv)
+
+add_test(NAME vv_mac_highmem_accept_unit
+    COMMAND ${Python3_EXECUTABLE} -m unittest tests.vv.test_mac_highmem_accept -v)
+set_tests_properties(vv_mac_highmem_accept_unit
+    PROPERTIES WORKING_DIRECTORY ${PROJECT_SOURCE_DIR} TIMEOUT 60 LABELS vv)
