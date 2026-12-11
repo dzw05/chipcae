@@ -1,5 +1,6 @@
 #pragma once
 
+#include "chipcae/mesh/cut/cut_layer.hpp"
 #include "chipcae/mesh/cut/detail/convex_pieces.hpp"
 
 #include <span>
@@ -24,6 +25,15 @@ struct PrismMergeResult {
     Index merged_fragments, small_fragments_before, small_fragments_after;
     Real area_before, area_after;
 };
+// Test-first placeholders for the private production-cut adapter contract.
+struct PrismFragmentBatch {
+    std::vector<PrismFragmentInput> fragments;
+    Real h_f;
+    Index cut_fragments, neighbor_fragments;
+};
+Expected<PrismFragmentBatch> prism_fragments_from_cut(const HexMeshArrays& mesh,
+                                                      const CutLayerArrays& cut);
+Expected<PrismMergeResult> merge_cut_prisms(const HexMeshArrays& mesh, const CutLayerArrays& cut);
 // Internal geometry contract: h_f is the common nominal square-grid spacing;
 // eta uses h_f squared, with a strict eta < 0.01 merge gate. Positive-area
 // overlap is forbidden within a layer_id, regardless of body/material/z table.

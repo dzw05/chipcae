@@ -1,5 +1,8 @@
 #include "prism_cells.hpp"
 
+#include "chipcae/mesh/background/tensor_grid.hpp"
+#include "chipcae/mesh/cut/plane_cut.hpp"
+
 #include <algorithm>
 #include <bit>
 #include <cctype>
@@ -883,6 +886,707 @@ double rss_mib() {
     return static_cast<double>(r.ru_maxrss) / 1024;
 #endif
 }
+// Production-cut acceptance: these fail if adaptation drops a column/component,
+// invents a neighbor, uses compacted local IDs, or changes the existing merger.
+constexpr Real cut_h = 1e-4;
+struct ProductionCut {
+    HexMeshArrays mesh;
+    cut::CutLayerArrays cut;
+};
+template <class T>
+T take(Expected<T> result, const std::string& context) {
+    require(static_cast<bool>(result),
+            static_cast<bool>(result)
+                ? context
+                : context + ": " + result.error().path + ": " + result.error().reason);
+    return std::move(result.value());
+}
+// Run every negative/fixture subcase even during RED, preserving all diagnostics.
+struct CutSubcases {
+    std::vector<std::string> failures;
+    template <class F>
+    void run(const std::string& name, F action) {
+        try {
+            action();
+            std::cout << "SUBCASE " << name << " PASS\n";
+        } catch (const std::exception& e) {
+            failures.push_back(name + ": " + e.what());
+            std::cout << "SUBCASE " << failures.back() << '\n';
+        }
+    }
+    void finish() const {
+        std::ostringstream message;
+        for (const auto& failure : failures)
+            message << failure << '\n';
+        require(failures.empty(), message.str());
+    }
+};
+HexMeshArrays cut_background(Local nx = 8,
+                             Local ny = 8,
+                             Real hx = cut_h,
+                             Real hy = cut_h,
+                             Local levels = 1,
+                             bool fixture = false) {
+    StackModel model;
+    model.outline.box = {0, 0, nx * hx, ny * hy};
+    // Deliberately reverse alphabetic order: layer IDs follow stack order.
+    for (const auto& name : {"z_lower", "a_upper"}) {
+        Layer layer;
+        layer.name = name;
+        layer.material = name;
+        layer.body = "solid";
+        layer.thickness = fixture ? .001 : cut_h;
+        layer.n_elem_min = 2;
+        model.layers.push_back(layer);
+        if (fixture)
+            break;
+    }
+    GridOptions options;
+    options.nx = nx;
+    options.ny = ny;
+    options.levels = levels;
+    auto mesh = take(build_tensor_grid(model, options), "production background");
+    require(mesh.axes[0].size() == static_cast<std::size_t>(nx + 1) &&
+                mesh.axes[1].size() == static_cast<std::size_t>(ny + 1),
+            "background xy axis counts before cutting");
+    for (std::size_t d = 0; d < 2; ++d)
+        for (std::size_t i = 0; i < mesh.axes[d].size(); ++i)
+            relative(mesh.axes[d][i], static_cast<long double>(i) * (d == 0 ? hx : hy), 1e-12L);
+    const std::vector<Real> expected_z = fixture ? std::vector<Real>{0, .0005, .001}
+                                                 : std::vector<Real>{0, 5e-5, 1e-4, 1.5e-4, 2e-4};
+    require(mesh.axes[2].size() == expected_z.size(), "background z count before cutting");
+    for (std::size_t k = 0; k < expected_z.size(); ++k)
+        relative(mesh.axes[2][k], expected_z[k], 1e-12L);
+    return mesh;
+}
+ProductionCut production_cut(HexMeshArrays mesh, const cut::CutGeometry& geometry) {
+    cut::CutOptions options;
+    options.export_polyhedra = true;
+    options.quad_degree = 2;
+    const auto before = mesh.elem_gid.size();
+    auto result = take(cut::build_cut_layer(mesh, geometry, options), "production cutter");
+    require(result.polyhedra.has_value(), "production polyhedron export enabled");
+    std::cout << "PRODUCER retained=" << mesh.elem_gid.size() << " original=" << before
+              << " polyhedra=" << result.polyhedra->parent_elem_gid.size() << '\n';
+    return {std::move(mesh), std::move(result)};
+}
+cut::Plane halfspace(BodyId body, std::array<Real, 3> normal, Real offset) {
+    const auto length = std::hypot(normal[0], normal[1], normal[2]);
+    for (auto& x : normal)
+        x /= length;
+    return {body, normal, offset / length};
+}
+ProductionCut
+plane_case(Real offset, bool slant = false, Real nz = 0, HexMeshArrays mesh = cut_background()) {
+    cut::CutGeometry geometry;
+    geometry.planes.push_back(
+        halfspace(mesh.attr_table.bodies.at("solid"), {1, slant ? Real{1} : Real{0}, nz}, offset));
+    return production_cut(std::move(mesh), geometry);
+}
+Index dense_at(const HexMeshArrays& mesh, std::size_t i, std::size_t j) {
+    const auto level = static_cast<std::uint32_t>(mesh.grid_report.levels - 1);
+    return static_cast<Index>(
+        dense_index(static_cast<std::uint32_t>((mesh.axes[0].size() - 1) >> level),
+                    static_cast<std::uint32_t>((mesh.axes[1].size() - 1) >> level),
+                    level,
+                    static_cast<std::uint32_t>(i),
+                    static_cast<std::uint32_t>(j)));
+}
+PrismFragmentBatch adapt_cut(const ProductionCut& input) {
+    const auto start = Clock::now();
+    auto result = prism_fragments_from_cut(input.mesh, input.cut);
+    const auto seconds = std::chrono::duration<double>(Clock::now() - start).count();
+    std::cout << "ADAPT seconds=" << seconds << " RSS_MiB=" << rss_mib();
+    if (result) {
+        std::set<Index> columns;
+        const auto nz = static_cast<Index>(input.mesh.axes[2].size() - 1);
+        for (const auto& f : result.value().fragments) {
+            columns.insert(f.parent_elem_gid / nz);
+            for (const auto& point : f.polygon)
+                for (const auto coordinate : point)
+                    require(coordinate != 0 || !std::signbit(coordinate),
+                            "adapted polygon zeros are canonical positive zero");
+        }
+        std::cout << " fragments=" << result.value().fragments.size()
+                  << " participating_columns=" << columns.size()
+                  << " cut=" << result.value().cut_fragments
+                  << " neighbors=" << result.value().neighbor_fragments;
+    } else
+        std::cout << " error=" << result.error().path;
+    std::cout << '\n';
+    return take(std::move(result), "prism_fragments_from_cut must adapt production cut");
+}
+void bits_equal(Real a, Real b, const std::string& what) {
+    require(std::bit_cast<std::uint64_t>(a) == std::bit_cast<std::uint64_t>(b), what);
+}
+void batch_bits(const PrismFragmentBatch& a, const PrismFragmentBatch& b) {
+    bits_equal(a.h_f, b.h_f, "deterministic h_f bits");
+    require(a.cut_fragments == b.cut_fragments && a.neighbor_fragments == b.neighbor_fragments &&
+                a.fragments.size() == b.fragments.size(),
+            "deterministic batch counters");
+    for (std::size_t i = 0; i < a.fragments.size(); ++i) {
+        const auto& x = a.fragments[i];
+        const auto& y = b.fragments[i];
+        require(x.fragment_id == y.fragment_id && x.parent_elem_gid == y.parent_elem_gid &&
+                    x.body == y.body && x.material_id == y.material_id &&
+                    x.layer_id == y.layer_id && x.polygon.size() == y.polygon.size() &&
+                    x.z_breaks.size() == y.z_breaks.size(),
+                "deterministic fragment metadata and vector order");
+        for (std::size_t v = 0; v < x.polygon.size(); ++v)
+            for (std::size_t d = 0; d < 2; ++d)
+                bits_equal(x.polygon[v][d], y.polygon[v][d], "deterministic polygon bits");
+        for (std::size_t k = 0; k < x.z_breaks.size(); ++k)
+            bits_equal(x.z_breaks[k], y.z_breaks[k], "deterministic z table bits");
+    }
+}
+void result_bits(const PrismMergeResult& a, const PrismMergeResult& b) {
+    require(a.merged_fragments == b.merged_fragments &&
+                a.small_fragments_before == b.small_fragments_before &&
+                a.small_fragments_after == b.small_fragments_after &&
+                a.cells.size() == b.cells.size(),
+            "bitwise result counters");
+    bits_equal(a.area_before, b.area_before, "bitwise area_before");
+    bits_equal(a.area_after, b.area_after, "bitwise area_after");
+    bitwise_vertices(a, b);
+    for (std::size_t i = 0; i < a.cells.size(); ++i) {
+        const auto& x = a.cells[i];
+        const auto& y = b.cells[i];
+        require(x.aggregate_id == y.aggregate_id && x.source_ids == y.source_ids &&
+                    x.parent_elem_gids == y.parent_elem_gids && x.body == y.body &&
+                    x.material_id == y.material_id && x.layer_id == y.layer_id &&
+                    x.faces == y.faces,
+                "bitwise cell metadata, face and vector order");
+        bits_equal(x.z0, y.z0, "bitwise z0");
+        bits_equal(x.z1, y.z1, "bitwise z1");
+        bits_equal(x.area, y.area, "bitwise cell area");
+        bits_equal(x.eta, y.eta, "bitwise cell eta");
+    }
+}
+PrismMergeResult compose_cut(const ProductionCut& input, const PrismFragmentBatch& batch) {
+    const auto start = Clock::now();
+    auto result = merge_cut_prisms(input.mesh, input.cut);
+    std::cout << "COMPOSE seconds=" << std::chrono::duration<double>(Clock::now() - start).count()
+              << " RSS_MiB=" << rss_mib() << '\n';
+    auto merged = take(std::move(result), "merge_cut_prisms must compose production cut");
+    const auto merge_start = Clock::now();
+    const auto direct = take(merge_and_extrude_prisms(batch.fragments, batch.h_f),
+                             "existing merger on adapted production fragments");
+    std::cout << "MERGE fragments=" << batch.fragments.size()
+              << " merges=" << direct.merged_fragments
+              << " seconds=" << std::chrono::duration<double>(Clock::now() - merge_start).count()
+              << " RSS_MiB=" << rss_mib() << '\n';
+    result_bits(merged, direct);
+    identities(batch.fragments, merged);
+    auto layer_ids = input.mesh.attr_table.layers;
+    for (const auto& attr : input.mesh.attr_table.entries)
+        if (!layer_ids.contains(attr.layer))
+            layer_ids[attr.layer] = static_cast<Local>(layer_ids.size() + 1);
+    const auto nz = static_cast<Index>(input.mesh.axes[2].size() - 1);
+    std::map<Index, std::size_t> retained;
+    for (std::size_t e = 0; e < input.mesh.elem_gid.size(); ++e)
+        retained.emplace(input.mesh.elem_gid[e], e);
+    for (const auto& f : batch.fragments) {
+        const auto dense = f.parent_elem_gid / nz;
+        Index lowest = nz;
+        for (Index k = 0; k < nz; ++k)
+            if (const auto e = retained.find(dense * nz + k); e != retained.end()) {
+                const auto attribute = input.mesh.attribute[e->second];
+                const auto& record =
+                    input.mesh.attr_table.entries.at(static_cast<std::size_t>(attribute - 1));
+                if (layer_ids.at(record.layer) == f.layer_id)
+                    lowest = std::min(lowest, k);
+            }
+        require(lowest < nz && f.parent_elem_gid == dense * nz + lowest,
+                "every source parent is its layer's lowest retained interval GID");
+        require(f.z_breaks.size() >= 2 && static_cast<std::size_t>(lowest) + f.z_breaks.size() <=
+                                              input.mesh.axes[2].size(),
+                "source z table fits background");
+        for (std::size_t k = 0; k < f.z_breaks.size(); ++k)
+            require(std::bit_cast<std::uint64_t>(f.z_breaks[k]) ==
+                        z_bits(input.mesh.axes[2][static_cast<std::size_t>(lowest) + k]),
+                    "every extrusion z endpoint has background bits");
+        for (std::size_t k = 0; k + 1 < f.z_breaks.size(); ++k) {
+            const auto gid = f.parent_elem_gid + static_cast<Index>(k);
+            require(retained.contains(gid), "every interval GID is parent_gid+interval_index");
+            const auto attribute = input.mesh.attribute[retained.at(gid)];
+            const auto& record =
+                input.mesh.attr_table.entries.at(static_cast<std::size_t>(attribute - 1));
+            require(record.body == f.body && record.material == f.material_id &&
+                        layer_ids.at(record.layer) == f.layer_id,
+                    "every source keeps its retained one-based attribute record");
+        }
+    }
+    vertex_identity(merged);
+    for (const auto& c : merged.cells) {
+        const auto n = c.vertices.size() / 2;
+        Ring2 ring;
+        for (std::size_t v = 0; v < n; ++v) {
+            for (std::size_t d = 0; d < 2; ++d)
+                bits_equal(c.vertices[v][d], c.vertices[v + n][d], "corresponding top/bottom xy");
+            ring.push_back({c.vertices[v][0], c.vertices[v][1]});
+        }
+        require(!check_simple(ring).has_value(), "every merged footprint is simple");
+        require(c.eta >= .01, "every merged eta reaches 1 percent");
+        cell(c, ring, batch.h_f);
+        relative(c.area, area(ring), 1e-12L);
+        relative(c.eta, area(ring) / (static_cast<long double>(batch.h_f) * batch.h_f), 1e-12L);
+    }
+    return merged;
+}
+// Expected columns and areas are analytic, independent of cutter/polyhedron export order.
+void analytic_cut(bool slant, bool noop, HexMeshArrays mesh = cut_background()) {
+    const auto input = plane_case((slant  ? 4.1
+                                   : noop ? 3.5
+                                          : 3.005) *
+                                      cut_h,
+                                  slant,
+                                  0,
+                                  std::move(mesh));
+    const auto batch = adapt_cut(input);
+    const Index per_cut = slant ? 9 : 8, per_neighbor = slant ? 3 : 8;
+    const Index per_merges = slant ? 5 : noop ? 0 : 8;
+    const Index per_footprints = slant ? 7 : noop ? 16 : 8;
+    const auto rows = input.mesh.axes[1].size() - 1;
+    require(rows == 8, "analytic case has eight rows");
+    require(batch.cut_fragments == 2 * per_cut && batch.neighbor_fragments == 2 * per_neighbor &&
+                batch.fragments.size() == static_cast<std::size_t>(2 * (per_cut + per_neighbor)),
+            "whole-batch collapsed cut/neighbor counts");
+    const auto nz = static_cast<Index>(input.mesh.axes[2].size() - 1);
+    std::map<std::pair<Local, Index>, Index> source;
+    std::map<Index, std::pair<int, int>> xy;
+    for (int j = 0; j < 8; ++j)
+        for (int i = 0; i < 8; ++i)
+            xy[dense_at(input.mesh, i, j)] = {i, j};
+    Index minimum_dense = std::numeric_limits<Index>::max();
+    int minimum_i = -1;
+    for (const auto& [dense, position] : xy) {
+        const auto [i, j] = position;
+        if ((slant ? i + j >= 2 && i + j <= 4 : i == 2 || i == 3) && dense < minimum_dense) {
+            minimum_dense = dense;
+            minimum_i = i;
+        }
+    }
+    require(minimum_i >= 0, "analytic participating column exists");
+    bits_equal(batch.h_f,
+               input.mesh.axes[0][static_cast<std::size_t>(minimum_i) + 1] -
+                   input.mesh.axes[0][static_cast<std::size_t>(minimum_i)],
+               "smallest participating dense column dx sets h_f");
+    std::pair<Local, Index> previous{-1, -1};
+    for (std::size_t id = 0; id < batch.fragments.size(); ++id) {
+        const auto& f = batch.fragments[id];
+        const auto dense = f.parent_elem_gid / nz;
+        const auto [i, j] = xy.at(dense);
+        const auto key = std::pair{f.layer_id, dense};
+        require(key > previous && f.fragment_id == static_cast<Index>(id),
+                "layer/dense order and consecutive fragment IDs");
+        previous = key;
+        require(source.emplace(key, f.fragment_id).second,
+                "one analytic component per column/layer");
+        require(f.layer_id == 1 || f.layer_id == 2, "stack-order layer IDs");
+        require(f.body == input.mesh.attr_table.bodies.at("solid") && f.material_id == f.layer_id,
+                "production body/material records retained");
+        const auto k_bottom = static_cast<Index>(2 * (f.layer_id - 1));
+        require(f.parent_elem_gid == dense * nz + k_bottom,
+                "lowest interval parent_gid=dense*nz+k");
+        require(f.z_breaks.size() == 3, "two intervals collapsed into one footprint");
+        for (std::size_t k = 0; k < 3; ++k)
+            require(std::bit_cast<std::uint64_t>(f.z_breaks[k]) ==
+                        z_bits(input.mesh.axes[2][static_cast<std::size_t>(k_bottom) + k]),
+                    "fragment z bits copied from background");
+        for (Index k = 0; k < 2; ++k)
+            require(std::find(input.mesh.elem_gid.begin(),
+                              input.mesh.elem_gid.end(),
+                              f.parent_elem_gid + k) != input.mesh.elem_gid.end(),
+                    "interval GID=parent_gid+interval_index survives mesh compaction");
+        const auto sum = i + j;
+        require(slant ? sum >= 2 && sum <= 4 : i == 2 || i == 3,
+                "only original cut and first-ring retained columns participate");
+        const long double fraction = slant    ? (sum == 4   ? .005L
+                                                 : sum == 3 ? .595L
+                                                            : 1.L)
+                                     : i == 2 ? 1.L
+                                     : noop   ? .5L
+                                              : .005L;
+        relative(area(f.polygon), fraction * cut_h * cut_h, 1e-12L);
+        const Real x0 = i * cut_h, y0 = j * cut_h;
+        Ring2 expected;
+        if (!slant)
+            expected = rectangle(
+                x0, i == 2 ? 3 * cut_h : (noop ? 3.5 : 3.005) * cut_h, y0, (j + 1) * cut_h);
+        else if (sum == 2)
+            expected = rectangle(x0, (i + 1) * cut_h, y0, (j + 1) * cut_h);
+        else if (sum == 3)
+            expected = {{x0, y0},
+                        {(i + 1) * cut_h, y0},
+                        {(i + 1) * cut_h, (j + .1) * cut_h},
+                        {(i + .1) * cut_h, (j + 1) * cut_h},
+                        {x0, (j + 1) * cut_h}};
+        else
+            expected = {{x0, y0}, {(i + .1) * cut_h, y0}, {x0, (j + .1) * cut_h}};
+        expected = take(normalize_ring(expected), "analytic expected ring");
+        require(f.polygon.size() == expected.size(), "analytic footprint vertex count");
+        for (std::size_t v = 0; v < expected.size(); ++v)
+            for (std::size_t d = 0; d < 2; ++d)
+                require(std::abs(static_cast<long double>(f.polygon[v][d]) - expected[v][d]) <=
+                            1e-12L * cut_h,
+                        "analytic footprint coordinates and canonical cycle");
+    }
+    const auto result = compose_cut(input, batch);
+    const long double per_area = (slant ? 5.405L : noop ? 12.L : 8.04L) * cut_h * cut_h;
+    counters(result, 2 * per_merges, 2 * per_merges, 2 * per_area);
+    relative(result.area_before, 2 * per_area, 1e-12L);
+    relative(result.area_after, 2 * per_area, 1e-12L);
+    require(result.cells.size() == static_cast<std::size_t>(4 * per_footprints),
+            "whole-batch extruded cell count");
+    for (const Local layer : {1, 2}) {
+        std::vector<PrismFragmentInput> fragments;
+        for (const auto& f : batch.fragments)
+            if (f.layer_id == layer)
+                fragments.push_back(f);
+        const auto one = success(fragments, batch.h_f);
+        counters(one, per_merges, per_merges, per_area);
+        relative(one.area_before, per_area, 1e-12L);
+        relative(one.area_after, per_area, 1e-12L);
+        require(one.cells.size() == static_cast<std::size_t>(2 * per_footprints) &&
+                    groups(one).size() == static_cast<std::size_t>(per_footprints),
+                "per-layer footprint and extrusion counts");
+        Index cuts = 0, neighbors = 0;
+        for (const auto& f : fragments) {
+            const auto [i, j] = xy.at(f.parent_elem_gid / nz);
+            (slant ? i + j == 2 : i == 2) ? ++neighbors : ++cuts;
+        }
+        require(cuts == per_cut && neighbors == per_neighbor, "per-layer cut/neighbor counts");
+        if (!slant && !noop) {
+            std::vector<std::vector<Index>> expected;
+            for (int j = 0; j < 8; ++j) {
+                std::vector<Index> pair{source.at({layer, dense_at(input.mesh, 2, j)}),
+                                        source.at({layer, dense_at(input.mesh, 3, j)})};
+                std::sort(pair.begin(), pair.end());
+                expected.push_back(pair);
+            }
+            std::sort(expected.begin(), expected.end());
+            require(groups(one) == expected, "each strip merges with exactly its left neighbor");
+            for (const auto& c : one.cells) {
+                relative(c.area, 1.005L * cut_h * cut_h, 1e-12L);
+                relative(c.eta, 1.005L, 1e-12L);
+            }
+        }
+        if (slant) {
+            for (int i = 0; i <= 4; ++i) {
+                const int j = 4 - i;
+                const auto triangle = source.at({layer, dense_at(input.mesh, i, j)});
+                const auto& ring = batch.fragments.at(static_cast<std::size_t>(triangle)).polygon;
+                Point2 lo = ring.front(), hi = lo;
+                for (const auto& point : ring)
+                    for (std::size_t d = 0; d < 2; ++d) {
+                        lo[d] = std::min(lo[d], point[d]);
+                        hi[d] = std::max(hi[d], point[d]);
+                    }
+                // Both candidates are already nonsmall. Their contacts are the
+                // triangle's vertical/horizontal legs; longer contact wins,
+                // followed by minimum source ID for bit-exact equal lengths.
+                std::vector<std::pair<long double, Index>> candidates;
+                if (i > 0)
+                    candidates.emplace_back(static_cast<long double>(hi[1]) - lo[1],
+                                            source.at({layer, dense_at(input.mesh, i - 1, j)}));
+                if (j > 0)
+                    candidates.emplace_back(static_cast<long double>(hi[0]) - lo[0],
+                                            source.at({layer, dense_at(input.mesh, i, j - 1)}));
+                std::sort(candidates.begin(), candidates.end(), [](const auto& a, const auto& b) {
+                    return a.first != b.first ? a.first > b.first : a.second < b.second;
+                });
+                for (const auto& [contact, id] : candidates) {
+                    relative(contact, .1L * cut_h, 1e-12L);
+                    require(id < triangle,
+                            "candidate aggregate keeps its original minimum source ID");
+                }
+                for (const auto& c : one.cells)
+                    if (std::find(c.source_ids.begin(), c.source_ids.end(), triangle) !=
+                        c.source_ids.end()) {
+                        require(std::find(c.source_ids.begin(),
+                                          c.source_ids.end(),
+                                          candidates.front().second) != c.source_ids.end(),
+                                "triangle chooses common-edge neighbor by contact then minimum "
+                                "source ID");
+                        require(std::count_if(candidates.begin(),
+                                              candidates.end(),
+                                              [&](const auto& candidate) {
+                                                  return std::find(c.source_ids.begin(),
+                                                                   c.source_ids.end(),
+                                                                   candidate.second) !=
+                                                         c.source_ids.end();
+                                              }) == 1,
+                                "triangle joins exactly one eligible nonsmall neighbor");
+                    }
+            }
+            // compose_cut compares every field against the unchanged merger,
+            // including contact-length ranking before the source-ID tie break.
+        }
+    }
+}
+void test_from_cut_line() {
+    analytic_cut(false, false);
+}
+void test_from_cut_slant() {
+    analytic_cut(true, false);
+}
+void test_from_cut_noop() {
+    analytic_cut(false, true);
+}
+
+template <class T>
+void cut_error(const Expected<T>& result, const std::string& path) {
+    require(!static_cast<bool>(result), "expected " + path);
+    require(result.error().path == path, "expected " + path + ", got " + result.error().path);
+}
+void adapter_error(const ProductionCut& input) {
+    cut_error(prism_fragments_from_cut(input.mesh, input.cut), "prism/input");
+    cut_error(merge_cut_prisms(input.mesh, input.cut), "prism/input");
+}
+std::vector<cut::Plane> ring_planes(const Ring2& ring, BodyId body) {
+    std::vector<cut::Plane> planes;
+    for (std::size_t i = 0; i < ring.size(); ++i) {
+        const auto a = ring[i], b = ring[(i + 1) % ring.size()];
+        const auto nx = b[1] - a[1], ny = a[0] - b[0];
+        planes.push_back(halfspace(body, {nx, ny, 0}, nx * a[0] + ny * a[1]));
+    }
+    return planes;
+}
+void test_from_cut_invalid() {
+    CutSubcases cases;
+    cases.run("missing polyhedra", [] {
+        auto input = plane_case(3.005 * cut_h);
+        input.cut.polyhedra.reset();
+        adapter_error(input);
+    });
+    cases.run("displaced shared axis", [] {
+        auto input = plane_case(3.005 * cut_h);
+        input.mesh.axes[0][3] += 1e-6 * cut_h;
+        adapter_error(input);
+    });
+    cases.run("oblique cap", [] { adapter_error(plane_case(3.005 * cut_h, false, .3)); });
+    cases.run("nonsquare grid", [] {
+        adapter_error(plane_case(3.005 * cut_h, false, 0, cut_background(8, 8, cut_h, 2 * cut_h)));
+    });
+    cases.run("empty export", [] {
+        const auto input = plane_case(8 * cut_h);
+        require(input.cut.polyhedra->parent_elem_gid.empty(), "producer empty-cut precondition");
+        const auto batch = adapt_cut(input);
+        require(batch.fragments.empty() && batch.cut_fragments == 0 &&
+                    batch.neighbor_fragments == 0,
+                "empty adaptation has no fragments");
+        bits_equal(batch.h_f, input.mesh.axes[0][1] - input.mesh.axes[0][0], "empty h_f");
+        const auto result = compose_cut(input, batch);
+        require(result.cells.empty(), "empty composition cells");
+        counters(result, 0, 0, 0);
+    });
+    cases.run("empty export still requires square grid", [] {
+        adapter_error(plane_case(8 * cut_h, false, 0, cut_background(8, 8, cut_h, 2 * cut_h)));
+    });
+    cases.run("isolated tiny production prism", [] {
+        auto mesh = cut_background();
+        const auto body = mesh.attr_table.bodies.at("solid");
+        cut::CutGeometry geometry;
+        geometry.planes = {halfspace(body, {1, 0, 0}, .005 * cut_h),
+                           halfspace(body, {0, 1, 0}, .5 * cut_h)};
+        const auto input = production_cut(std::move(mesh), geometry);
+        const auto batch = adapt_cut(input);
+        require(batch.cut_fragments == 2 && batch.neighbor_fragments == 0 &&
+                    batch.fragments.size() == 2,
+                "isolated prism retained separately in each layer");
+        for (const auto& f : batch.fragments)
+            relative(area(f.polygon), .0025L * cut_h * cut_h, 1e-12L);
+        cut_error(merge_cut_prisms(input.mesh, input.cut), "prism/no-neighbor");
+    });
+    cases.run("thickness-varying horizontal footprints", [] {
+        auto mesh = cut_background();
+        const auto body = mesh.attr_table.bodies.at("solid");
+        cut::PieceUnion u;
+        u.body = body;
+        u.ring = rectangle(0, 3.4 * cut_h, 0, 8 * cut_h);
+        // Two touching boxes have horizontal caps, but different XY footprints
+        // in the two intervals of the first layer. No fabricated CutPolyhedra.
+        u.pieces = {
+            {halfspace(body, {1, 0, 0}, 3.2 * cut_h), halfspace(body, {0, 0, 1}, cut_h / 2)},
+            {halfspace(body, {1, 0, 0}, 3.4 * cut_h), halfspace(body, {0, 0, -1}, -cut_h / 2)}};
+        u.internal = {{false, true}, {false, true}};
+        cut::CutGeometry geometry;
+        geometry.unions.push_back(u);
+        const auto input = production_cut(std::move(mesh), geometry);
+        require(!input.cut.polyhedra->parent_elem_gid.empty(),
+                "varying footprint producer exports");
+        adapter_error(input);
+    });
+    // Current cutter rejects this valid geometry at connected_pieces; keep the
+    // requested acceptance assertion visible until that upstream boundary is resolved.
+    cases.run("disconnected same-parent components", [] {
+        auto mesh = cut_background();
+        const auto body = mesh.attr_table.bodies.at("solid");
+        cut::PieceUnion u;
+        u.body = body;
+        // The bridge is below the background domain. Within cell (0,0),
+        // the two legs are disconnected; the complete source outline is simple.
+        u.ring = {{.1 * cut_h, -.3 * cut_h},
+                  {.8 * cut_h, -.3 * cut_h},
+                  {.8 * cut_h, .9 * cut_h},
+                  {.6 * cut_h, .9 * cut_h},
+                  {.6 * cut_h, -.1 * cut_h},
+                  {.2 * cut_h, -.1 * cut_h},
+                  {.2 * cut_h, .3 * cut_h},
+                  {.1 * cut_h, .3 * cut_h}};
+        const auto pieces = take(convex_pieces(u.ring), "disconnected source decomposition");
+        u.internal = pieces.internal_edge;
+        for (const auto& ring : pieces.pieces)
+            u.pieces.push_back(ring_planes(ring, body));
+        cut::CutGeometry geometry;
+        geometry.unions.push_back(u);
+        const auto input = production_cut(std::move(mesh), geometry);
+        std::map<Index, int> multiplicity;
+        for (const auto gid : input.cut.polyhedra->parent_elem_gid)
+            ++multiplicity[gid];
+        require(multiplicity.size() == 4, "two components share each of four interval parents");
+        for (const auto& [gid, count] : multiplicity) {
+            (void)gid;
+            require(count == 2, "producer exports disconnected same-parent components");
+        }
+        const auto batch = adapt_cut(input);
+        require(batch.cut_fragments == 4 && batch.neighbor_fragments == 0 &&
+                    batch.fragments.size() == 4,
+                "disconnected components stay separate after interval collapse");
+        for (std::size_t i = 0; i < batch.fragments.size(); ++i) {
+            const auto& f = batch.fragments[i];
+            require(f.fragment_id == static_cast<Index>(i) && f.parent_elem_gid == (i < 2 ? 0 : 2),
+                    "component occurrence order, unique IDs, lowest interval parents");
+            const auto& exported = *input.cut.polyhedra;
+            std::vector<std::size_t> occurrences;
+            for (std::size_t p = 0; p < exported.parent_elem_gid.size(); ++p)
+                if (exported.parent_elem_gid[p] == f.parent_elem_gid)
+                    occurrences.push_back(p);
+            require(occurrences.size() == 2, "two lowest-interval component occurrences");
+            const auto p = occurrences[i % 2];
+            Real min_x = std::numeric_limits<Real>::infinity();
+            for (Index q = exported.poly_off[p]; q < exported.poly_off[p + 1]; ++q) {
+                const auto face = static_cast<std::size_t>(exported.poly_faces[q]);
+                for (Index v = exported.face_off[face]; v < exported.face_off[face + 1]; ++v)
+                    min_x = std::min(min_x, exported.points[3 * exported.face_conn[v]]);
+            }
+            const bool left = min_x < cut_h / 2;
+            relative(area(f.polygon), (left ? .03L : .18L) * cut_h * cut_h, 1e-12L);
+            relative(f.polygon.front()[0], (left ? .1L : .6L) * cut_h, 1e-12L);
+        }
+        const auto result = compose_cut(input, batch);
+        require(result.cells.size() == 8, "separate disconnected component extrusions");
+        counters(result, 0, 0, .42L * cut_h * cut_h);
+        relative(result.area_after, .42L * cut_h * cut_h, 1e-12L);
+    });
+    cases.finish();
+}
+void test_from_cut_determinism() {
+    CutSubcases cases;
+    for (const bool slant : {false, true})
+        cases.run(slant ? "slant bits" : "line bits", [=] {
+            const auto input = plane_case((slant ? 4.1 : 3.005) * cut_h, slant);
+            const auto a = adapt_cut(input), b = adapt_cut(input);
+            batch_bits(a, b);
+            result_bits(compose_cut(input, a), compose_cut(input, b));
+        });
+    cases.run("rectangular hierarchy and compacted GIDs",
+              [] { analytic_cut(false, false, cut_background(12, 8, cut_h, cut_h, 2)); });
+    cases.run("missing layer map uses attribute-entry order", [] {
+        auto mesh = cut_background();
+        mesh.attr_table.layers.clear();
+        analytic_cut(false, false, std::move(mesh));
+    });
+    cases.finish();
+}
+void test_from_cut_fixture() {
+    CutSubcases cases;
+    for (const std::string name : {"l_shape", "v_shape", "r_shape", "l1_corner"})
+        cases.run(name, [&] {
+            const auto root =
+                std::filesystem::path("tests/contract/fixtures/cutgeom-nc-1.0") / name;
+            const auto json = Reader(root / "input.json").read();
+            const auto expected = Reader(root / "expected.json").read();
+            auto mesh = cut_background(8, 8, .0025, .0025, 1, true);
+            for (std::size_t d = 0; d < 3; ++d) {
+                relative(
+                    mesh.axes[d].front(), json.at("mesh_box").array[0].array[d].number(), 1e-12L);
+                relative(
+                    mesh.axes[d].back(), json.at("mesh_box").array[1].array[d].number(), 1e-12L);
+            }
+            cut::PieceUnion u;
+            u.body = mesh.attr_table.bodies.at("solid");
+            u.ring = ring_json(json.at("outline"));
+            for (std::size_t p = 0; p < json.at("pieces").array.size(); ++p) {
+                u.pieces.push_back(ring_planes(ring_json(json.at("pieces").array[p]), u.body));
+                u.internal.emplace_back();
+                for (const auto& flag : json.at("internal").array[p].array)
+                    u.internal.back().push_back(flag.scalar == "true");
+            }
+            cut::CutGeometry geometry;
+            geometry.unions.push_back(u);
+            const auto input = production_cut(std::move(mesh), geometry);
+            const auto batch = adapt_cut(input);
+            const auto nz = static_cast<Index>(input.mesh.axes[2].size() - 1);
+            const std::set<Index> cut_gids(input.cut.cut_elem_gid.begin(),
+                                           input.cut.cut_elem_gid.end());
+            std::set<std::pair<Local, Index>> added_neighbors;
+            long double cut_area = 0, cut_volume = 0;
+            for (const auto& f : batch.fragments) {
+                if (cut_gids.contains(f.parent_elem_gid)) {
+                    cut_area += area(f.polygon);
+                    cut_volume += area(f.polygon) * (f.z_breaks.back() - f.z_breaks.front());
+                } else
+                    added_neighbors.insert({f.layer_id, f.parent_elem_gid / nz});
+            }
+            require(static_cast<Index>(batch.fragments.size() - added_neighbors.size()) ==
+                            batch.cut_fragments &&
+                        static_cast<Index>(added_neighbors.size()) == batch.neighbor_fragments,
+                    "fixture neighbor accounting independent of cut intervals");
+            // Sum *all* uncut retained cells independently. Added neighbor footprints
+            // were excluded above so they are counted only here, including deeper interior.
+            long double uncut_area = 0, uncut_volume = 0;
+            for (std::size_t e = 0; e < input.mesh.elem_gid.size(); ++e) {
+                const auto gid = input.mesh.elem_gid[e];
+                if (cut_gids.contains(gid) ||
+                    std::find(input.cut.void_elem.begin(),
+                              input.cut.void_elem.end(),
+                              static_cast<Local>(e)) != input.cut.void_elem.end())
+                    continue;
+                const auto node = static_cast<std::size_t>(input.mesh.hex[e * 8]);
+                const auto next = static_cast<std::size_t>(input.mesh.hex[e * 8 + 2]);
+                const auto cell_area =
+                    (static_cast<long double>(input.mesh.vertices[next * 3]) -
+                     input.mesh.vertices[node * 3]) *
+                    (static_cast<long double>(input.mesh.vertices[next * 3 + 1]) -
+                     input.mesh.vertices[node * 3 + 1]);
+                const auto k = static_cast<std::size_t>(gid % nz);
+                if (k == 0)
+                    uncut_area += cell_area;
+                uncut_volume += cell_area * (input.mesh.axes[2][k + 1] - input.mesh.axes[2][k]);
+            }
+            relative(cut_area + uncut_area, expected.at("area").number(), 1e-12L);
+            relative(cut_volume + uncut_volume, expected.at("volume").number(), 1e-12L);
+            const auto compose_start = Clock::now();
+            const auto result = merge_cut_prisms(input.mesh, input.cut);
+            std::cout << "FIXTURE_COMPOSE " << name << " seconds="
+                      << std::chrono::duration<double>(Clock::now() - compose_start).count()
+                      << " RSS_MiB=" << rss_mib() << '\n';
+            if (!result) {
+                cut_error(result, "prism/no-neighbor");
+                std::cout << "FIXTURE " << name << " prism/no-neighbor\n";
+            } else {
+                relative(result.value().area_after, result.value().area_before, 1e-12L);
+                require(result.value().small_fragments_after == 0,
+                        "fixture leaves zero small fragments");
+                result_bits(result.value(), compose_cut(input, batch));
+                std::cout << "FIXTURE " << name << " merged=" << result.value().merged_fragments
+                          << '\n';
+            }
+        });
+    cases.finish();
+}
+
 void measurement(std::size_t n) {
     std::vector<PrismFragmentInput> in;
     for (std::size_t i = 0; i < n; ++i)
@@ -1031,15 +1735,22 @@ int main(int argc, char** argv) {
             require(argc == 3, "measurement count");
             measurement(static_cast<std::size_t>(std::stoul(argv[2])));
         } else {
-            const std::map<std::string, void (*)()> cases{{"export", test_export},
-                                                          {"merge_threshold", test_threshold},
-                                                          {"merge_priority", test_priority},
-                                                          {"merge_layer_guard", test_layer_guard},
-                                                          {"merge_topology", test_topology},
-                                                          {"merge_invalid", test_invalid},
-                                                          {"merge_conservation", test_conservation},
-                                                          {"merge_contract_fixture", test_fixture},
-                                                          {"merge_robustness", test_robustness}};
+            const std::map<std::string, void (*)()> cases{
+                {"export", test_export},
+                {"merge_threshold", test_threshold},
+                {"merge_priority", test_priority},
+                {"merge_layer_guard", test_layer_guard},
+                {"merge_topology", test_topology},
+                {"merge_invalid", test_invalid},
+                {"merge_conservation", test_conservation},
+                {"merge_contract_fixture", test_fixture},
+                {"merge_robustness", test_robustness},
+                {"from_cut_line", test_from_cut_line},
+                {"from_cut_slant", test_from_cut_slant},
+                {"from_cut_noop", test_from_cut_noop},
+                {"from_cut_invalid", test_from_cut_invalid},
+                {"from_cut_determinism", test_from_cut_determinism},
+                {"from_cut_fixture", test_from_cut_fixture}};
             cases.at(argv[1])();
         }
         const auto seconds = std::chrono::duration<double>(Clock::now() - start).count();
@@ -1049,6 +1760,10 @@ int main(int argc, char** argv) {
         return 0;
     } catch (const std::exception& e) {
         std::cerr << "FAIL: " << e.what() << " " << scenario << '\n';
+        if (argc >= 2 && std::string(argv[1]).starts_with("from_cut_"))
+            std::cout << "PROCESS " << argv[1]
+                      << " seconds=" << std::chrono::duration<double>(Clock::now() - start).count()
+                      << " RSS_MiB=" << rss_mib() << '\n';
         return 1;
     }
 }

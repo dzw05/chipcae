@@ -747,4 +747,12 @@ Expected<PrismMergeResult> merge_and_extrude_prisms(std::span<const PrismFragmen
     });
     return result;
 }
+// TEST-FIRST stubs only: deliberately fail acceptance until the adapter exists.
+Expected<PrismFragmentBatch> prism_fragments_from_cut(const HexMeshArrays&, const CutLayerArrays&) {
+    return Error{"prism/unimplemented", "test-first: production-cut adapter is not implemented"};
+}
+Expected<PrismMergeResult> merge_cut_prisms(const HexMeshArrays&, const CutLayerArrays&) {
+    return Error{"prism/unimplemented",
+                 "test-first: production-cut composition is not implemented"};
+}
 } // namespace chipcae::mesh::cut::detail
