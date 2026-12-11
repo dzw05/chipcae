@@ -75,9 +75,16 @@ a PieceUnion main reference. Build the product CLI and the existing regression
 targets, then verify registration and run only the acceptance selection:
 
 ```sh
+cmake --build <build> --parallel 2 --target \
+  chipcae_test_product_cli chipcae_write_results s2_cut_minimal \
+  chipcae_autotest_tests_io_results_crash_atomicity_iorca_eventlog_kill \
+  chipcae_autotest_tests_io_results_crash_atomicity_iorca_results_kill
 ctest --test-dir <build> -N -R '^(iotmc_thermo_mech_chain|solve_product_cli|vtkhdf_results_serial|cut_results_serial)$|^iorca_'
 ctest --test-dir <build> -j1 --output-on-failure -R '^(iotmc_thermo_mech_chain|solve_product_cli|vtkhdf_results_serial|cut_results_serial)$|^iorca_'
 ```
+
+The `iorca_` selection includes both crash tests, so both executables above
+must be built before running it.
 
 The script can also be invoked as
 `python test_thermo_mech_chain.py <product-cli> <mpiexec>` in the MPI runtime
@@ -100,6 +107,19 @@ assertion. Preserve command lines, full failure output, and restored byte hashes
 with the local acceptance log. If an unmodified baseline assertion fails, retain
 it and report BLOCKED for the responsible module; this test card changes no
 product behavior and does not relax a door.
+
+Local Release validation on 2026-12-11 registered and passed all six tests in
+the selection above, with no skipped tests. All 16 chain invocations passed.
+Measured maxima were 3.2847310649231076e-8 K for point temperature error,
+8.183196547106246e-11 m for gated displacement residual, and
+1.307285469112629e-10 m for displacement differences between ranks 1 and 2.
+The informational B/Z/order-1 residual was 0.0012195127596564704 m.
+These measurements are evidence, not expected values or new thresholds.
+The unmodified product already passes this coverage; no product implementation
+change is needed for this test-only card.
+All three mutations exited 1 at their intended assertions after successful
+product invocations. Each restoration matched the original script bytes and
+SHA256; the restored script was then rerun successfully.
 
 The baseline for this card is main `520c9b5b23c6dd642634f0fde40a17d0d2b40831`.
 This test is currently outside the main CI allowlist. Running it in CI requires
