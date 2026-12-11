@@ -87,6 +87,16 @@ if(_solve_backend)
     set_tests_properties(solve_pipeline PROPERTIES TIMEOUT 600)
 endif()
 
+if(_solve_backend AND TARGET chipcae_test_product_cli)
+    add_test(NAME solve_fem_vem_nonconvex_outline COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_fem_vem_nonconvex_outline.py
+        $<TARGET_FILE:chipcae_test_product_cli>
+        --evidence-dir ${CMAKE_CURRENT_BINARY_DIR}/fem-vem-nonconvex-outline)
+    set_tests_properties(solve_fem_vem_nonconvex_outline PROPERTIES
+        TIMEOUT 300 LABELS "solve;cut;numerical;tierA;module;owner:M3"
+        ENVIRONMENT "OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1;MKL_NUM_THREADS=1;BLIS_NUM_THREADS=1;VECLIB_MAXIMUM_THREADS=1")
+endif()
+
 # Compare the public solver and preview canonical mesh contracts at np=1 and np=2.
 if(_solve_backend)
     add_test(NAME solve_preview_mesh_digest COMMAND ${Python3_EXECUTABLE}
