@@ -1,0 +1,4 @@
+<testsuite>
+  <testcase name="solve_region_piece_union" status="run" time="0.125"></testcase>
+  <testcase name="solve_region_piece_union_fvm_baselines" status="run" time="0.125"></testcase>
+</testsuite>

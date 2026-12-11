@@ -1,0 +1,6 @@
+<testsuite>
+  <testcase name="fvm_fvm_case_e2e" status="run" time="0.125"></testcase>
+  <testcase name="solve_fvm_elastic" status="run" time="0.125"></testcase>
+  <testcase name="solve_fvm_bimetal" status="run" time="0.125"></testcase>
+  <testcase name="solve_fvm_elastic_np2" status="run" time="0.125"></testcase>
+</testsuite>

@@ -1,0 +1,21 @@
+# node	test_or_prefix	match	junit_file	tier	gate_source	reference
+# Gate locations checked with git grep -n origin/main at 520c9b5b23c6dd642634f0fde40a17d0d2b40831.
+# Reserved (node, test_or_prefix) identities always SKIP; their last two cells are evidence provenance, not numerical gates.
+N2	fvm_fvm_case_e2e	exact	junit-fvm-acceptance.xml	mandatory	tests/integration/fvm_case_e2e/test_fvm_case_e2e.py:1338	解析材料/几何与场参考；MPI 一致性
+N7	solve_fvm_elastic	exact	junit-fvm-acceptance.xml	mandatory	solvers/fvm/elastic/tests/test_fvm_elastic.cpp:96	解析仿射位移场
+N7	solve_fvm_bimetal	exact	junit-fvm-acceptance.xml	mandatory	solvers/fvm/elastic/tests/test_fvm_bimetal.cpp:177	Timoshenko 解析曲率与独立 ABD/CLT
+N7	solve_fvm_elastic_np2	exact	junit-fvm-acceptance.xml	mandatory	solvers/fvm/elastic/tests/test_fvm_elastic.cpp:761	np2 与 COMM_SELF 逐 gid 对齐参考
+N7	solve_fvm_elastic_ksp_diagnostics-jacobi	exact	junit-rest.xml	informational	tests/solve/test_fvm_layout_determinism.py:155;tests/solve/test_fvm_layout_determinism.py:168	回归（无独立参考）
+N7	solve_fvm_elastic_ksp_option-state	exact	junit-rest.xml	informational	tests/solve/test_fvm_layout_determinism.py:296	回归（无独立参考）
+N11	import_assembly_	prefix	junit-rest.xml	informational	tests/integration/import_assembly/test_import_assembly_accept.py:9;tests/integration/import_assembly/test_import_assembly_accept_default.py:10;tests/integration/import_assembly/test_import_assembly_cf_chain.py:16;tests/integration/import_assembly/test_import_assembly_display_only.py:10;tests/integration/import_assembly/test_import_assembly_error_code.py:10;tests/integration/import_assembly/test_import_assembly_error_mapping.cpp:19;tests/integration/import_assembly/test_import_assembly_exit6.py:9;tests/integration/import_assembly/test_import_assembly_odbpp_board.py:53;tests/integration/import_assembly/test_import_assembly_odbpp_unavailable.py:13;tests/integration/import_assembly/test_import_assembly_polyset_dir.py:9;tests/integration/import_assembly/test_import_assembly_reject.py:10;tests/integration/import_assembly/test_import_assembly_runtime_assets.py:28;tests/integration/import_assembly/test_import_assembly_runtime_assets_relocated_cwd.py:28;tests/integration/import_assembly/test_import_assembly_schema.py:21;tests/integration/import_assembly/test_import_assembly_split_report.py:17;tests/integration/import_assembly/test_import_assembly_usage.py:15	回归（无独立参考）
+N4	solve_fvm_trace_map	exact	junit-mpi-unlabeled.xml	informational	tests/solve/test_fvm_trace_map.py:376;tests/solve/test_fvm_trace_map.py:383	既有 CLI/FVM trace-map 参考
+N4	solve_copper_trace_map	exact	junit-rest.xml	informational	tests/solve/test_copper_trace_map.cpp:86	调和/串并联导热解析参考
+N4	solve_copper_trace_map_paths	exact	junit-mpi.xml	informational	tests/solve/test_copper_trace_map.py:102	独立 Q2 参考与 MPI 一致性
+N4	tracemap_	prefix	junit-rest.xml	informational	tests/integration/tracemap/test_tracemap_correctness.cpp:137;tests/integration/tracemap/test_tracemap_fvm.cpp:79	解析串并联导热与守恒参考；既有预期失败门
+N14	solve_region_piece_union	exact	junit-highmem.xml	mandatory	tests/solve/test_region_piece_union.py:261;tests/solve/test_region_piece_union.py:608;tests/solve/test_region_piece_union.py:628	被测提交合并基线逐位参考（比较基线见证据头）；解析体积
+N14	solve_region_piece_union_fvm_baselines	exact	junit-highmem.xml	mandatory	tests/solve/test_region_piece_union.py:261;tests/solve/test_region_piece_union.py:684	独立构建合并基线的 FVM 字段逐位参考
+C13	f1130_uncut_cli_e2e	exact	junit-rest.xml	informational	tests/integration/f1130_uncut_cli/test_uncut_cli_e2e.py:154	既有网格/场回读参考
+C13	odbcli_odbpp_cli_e2e	exact	junit-rest.xml	informational	tests/integration/odbpp_cli_e2e/test_odbpp_cli_e2e.py:310	一维分层导热解析温度
+C13	vv_f1130_rehearsal_unit	exact	junit-rest.xml	informational	tests/vv/test_f1130_rehearsal.py:175	回归（无独立参考）
+C13	Q2 厚度三档（4/8/16）合格证据	exact	junit-rest.xml	informational	rulings/mac-highmem-1207.md:93	证据缺失（rulings/mac-highmem-1207.md 第 93 行）
+真实板	真实板端到端	exact	junit-rest.xml	informational	本卡不读真实板数据	本卡不读真实板数据
