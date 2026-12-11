@@ -428,6 +428,8 @@ Real exposed_grid_faces(const HexMeshArrays& mesh,
             const Real mine = solid(e, side, full);
             const Real theirs = found == cells.end() ? 0 : solid(found->second, side ^ 1, full);
             const Real exposed = std::abs(mine - theirs);
+            // tolerance is k1.json's closure_relative (1e-12), also used for boundary
+            // closure below; scale by the full face area to ignore quadrature roundoff.
             if (exposed <= tolerance * full)
                 continue;
             const Real plane = axes[a][key[a] + (high ? 1 : 0)];

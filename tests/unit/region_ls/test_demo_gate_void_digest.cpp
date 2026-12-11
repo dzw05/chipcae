@@ -27,8 +27,8 @@ using namespace chipcae::mesh::cut;
 using chipcae::preview::detail::digest;
 
 constexpr const char* uncut_sha =
-    "012f604b297f818147372ea7a420bfca0a4defb821680b51cc15dcbc16c3a8ee";
-constexpr const char* cut_sha = "be86fb1cf2fc83de9fd3fe4fcf1307e1b9aa437fef7108792238fd525491e66c";
+    "7458a8c5304bb192bd758dfc2d0989a92c4fb666381fc8a9018f205ac991005a";
+constexpr const char* cut_sha = "efc79a629779602538239635706a9f4293e897f8e46b3c2aeb43c22c6b6b9f4e";
 
 template <class T>
 T checked(Expected<T> result, const char* message) {
@@ -65,10 +65,7 @@ StackModel fixture() {
         layer.n_elem_min = 2;
         s.layers.push_back(layer);
     }
-    // Die box [.00375, .016] with nx = ny = 3 below: plan_axes quotients 3 (by design), 9.8, 3.2,
-    // so [.016, .02] gets four 1 mm cells from ceil(3.2) and the [.019, .02]^2 column lies wholly
-    // outside the c = 2 mm chamfer. Same 17 x 17 grid under ceil or nearest rounding.
-    s.layers.back().regions.push_back({"die", "silicon", "", {{.00375, .00375, .016, .016}, {}}});
+    s.layers.back().regions.push_back({"die", "silicon", "", {{.005, .005, .015, .015}, {}}});
     s.activation_groups["assembly"] = {"layer:substrate", "body:die"};
     return s;
 }
@@ -77,7 +74,7 @@ HexMeshArrays background(const StackModel& stack) {
     auto rectangular = stack;
     rectangular.outline.polygon.clear();
     GridOptions options;
-    options.nx = options.ny = 3;
+    options.nx = options.ny = 4;
     options.levels = 1;
     options.max_ratio = 10;
     options.ranks = 1;
