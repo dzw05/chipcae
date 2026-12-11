@@ -315,6 +315,25 @@ class MacHighmemAcceptTest(unittest.TestCase):
         self.assertTrue(rows)
         self.assertTrue(all(row[9] == 'SKIP' for row in rows))
 
+    def test_prefix_failure_has_priority_over_missing_ctest_registration(self):
+        self._nodes([('N11', 'import_assembly_', 'prefix', 'junit-rest.xml',
+                      'informational', ROW[5], ROW[6])])
+        self._xml('<testcase name="import_assembly_failed" status="fail" time="2"/>',
+                  'junit-rest.xml')
+        (self.artifacts / 'ctest-N.txt').write_text('Test #1: unrelated\nTotal Tests: 1\n')
+        row, = self._details(self._run(1))
+        self.assertEqual(row[7], 'Failed')
+        self.assertEqual(row[9], 'FAIL')
+
+    def test_prefix_failure_has_priority_over_omitted_ctest_listing(self):
+        self._nodes([('N11', 'import_assembly_', 'prefix', 'junit-rest.xml',
+                      'informational', ROW[5], ROW[6])])
+        self._xml('<testcase name="import_assembly_failed" status="fail" time="2"/>',
+                  'junit-rest.xml')
+        row, = self._details(self._run(1, listing=False))
+        self.assertEqual(row[7], 'Failed')
+        self.assertEqual(row[9], 'FAIL')
+
     def test_prefix_sorts_names_after_duplicate_normalization(self):
         row = ('N11', 'import_assembly_', 'prefix', 'junit-rest.xml', 'informational', ROW[5], ROW[6])
         self._nodes([row])
