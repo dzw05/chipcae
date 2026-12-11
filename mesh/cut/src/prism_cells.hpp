@@ -25,7 +25,7 @@ struct PrismMergeResult {
     Index merged_fragments, small_fragments_before, small_fragments_after;
     Real area_before, area_after;
 };
-// Test-first placeholders for the private production-cut adapter contract.
+// Private production-cut adapter; counts describe collapsed XY footprints.
 struct PrismFragmentBatch {
     std::vector<PrismFragmentInput> fragments;
     Real h_f;

@@ -1417,30 +1417,59 @@ void test_from_cut_invalid() {
                 "varying footprint producer exports");
         adapter_error(input);
     });
-    // Current cutter rejects this valid geometry at connected_pieces; keep the
-    // requested acceptance assertion visible until that upstream boundary is resolved.
+    // Adapter-only defensive input: the frozen production cutter rejects
+    // disconnected solids in one cell. The brief explicitly permits this case.
     cases.run("disconnected same-parent components", [] {
-        auto mesh = cut_background();
-        const auto body = mesh.attr_table.bodies.at("solid");
-        cut::PieceUnion u;
-        u.body = body;
-        // The bridge is below the background domain. Within cell (0,0),
-        // the two legs are disconnected; the complete source outline is simple.
-        u.ring = {{.1 * cut_h, -.3 * cut_h},
-                  {.8 * cut_h, -.3 * cut_h},
-                  {.8 * cut_h, .9 * cut_h},
-                  {.6 * cut_h, .9 * cut_h},
-                  {.6 * cut_h, -.1 * cut_h},
-                  {.2 * cut_h, -.1 * cut_h},
-                  {.2 * cut_h, .3 * cut_h},
-                  {.1 * cut_h, .3 * cut_h}};
-        const auto pieces = take(convex_pieces(u.ring), "disconnected source decomposition");
-        u.internal = pieces.internal_edge;
-        for (const auto& ring : pieces.pieces)
-            u.pieces.push_back(ring_planes(ring, body));
-        cut::CutGeometry geometry;
-        geometry.unions.push_back(u);
-        const auto input = production_cut(std::move(mesh), geometry);
+        ProductionCut input{cut_background(), {}};
+        const auto body = input.mesh.attr_table.bodies.at("solid");
+        // Retain only column zero, as the unreachable U-shaped geometry would.
+        input.mesh.elem_gid.resize(4);
+        input.mesh.attribute.resize(4);
+        input.mesh.hex.resize(32);
+        input.cut.polyhedra.emplace();
+        auto& out = *input.cut.polyhedra;
+        for (Index k = 0; k < 4; ++k) {
+            input.cut.cut_elem.push_back(static_cast<Local>(k));
+            input.cut.cut_elem_gid.push_back(k);
+            // Reverse occurrence order on alternating intervals to exercise
+            // matching by footprint rather than incidental producer order.
+            for (int c = 0; c < 2; ++c) {
+                const bool left = (k % 2 == 0 ? c == 0 : c == 1);
+                const auto ring = rectangle((left ? .1 : .6) * cut_h,
+                                            (left ? .2 : .8) * cut_h,
+                                            0,
+                                            (left ? .3 : .9) * cut_h);
+                const auto base = static_cast<Index>(out.points.size() / 3);
+                for (int top = 0; top < 2; ++top)
+                    for (const auto& xy : ring) {
+                        out.points.insert(out.points.end(),
+                                          {xy[0], xy[1], input.mesh.axes[2][k + top]});
+                        out.point_xi.insert(out.point_xi.end(), {0, 0, 0});
+                        out.point_parent_elem.push_back(static_cast<Local>(k));
+                    }
+                const std::vector<std::vector<Index>> faces{{0, 3, 2, 1},
+                                                            {4, 5, 6, 7},
+                                                            {0, 1, 5, 4},
+                                                            {1, 2, 6, 5},
+                                                            {2, 3, 7, 6},
+                                                            {3, 0, 4, 7}};
+                for (const auto& face : faces) {
+                    out.poly_faces.push_back(static_cast<Index>(out.face_off.size() - 1));
+                    for (const auto v : face)
+                        out.face_conn.push_back(base + v);
+                    out.face_off.push_back(static_cast<Index>(out.face_conn.size()));
+                }
+                out.poly_off.push_back(static_cast<Index>(out.poly_faces.size()));
+                out.parent_elem_gid.push_back(k);
+                out.body.push_back(body);
+                out.layer_id.push_back(static_cast<Local>(k / 2 + 1));
+                out.material_id.push_back(static_cast<Local>(k / 2 + 1));
+                out.cell_kind.push_back(1);
+                out.volume.push_back(static_cast<Real>(area(ring)) *
+                                     (input.mesh.axes[2][k + 1] - input.mesh.axes[2][k]));
+                out.volfrac_ref.push_back(left ? .03 : .18);
+            }
+        }
         std::map<Index, int> multiplicity;
         for (const auto gid : input.cut.polyhedra->parent_elem_gid)
             ++multiplicity[gid];
