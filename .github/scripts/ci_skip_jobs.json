@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "note": "Historical dispositions are immutable; current job assignments follow the 2026-12-05 OCCT ruling. Tracking and required execution, never exemptions.",
+  "tests": [
+    {
+      "name": "import_assembly_accept",
+      "disposition": "①",
+      "owner": "INT／芯仿·验证与测试（vv）",
+      "job": "occt-step-gate",
+      "wired": true
+    },
+    {
+      "name": "import_assembly_accept_default",
+      "disposition": "①",
+      "owner": "INT／芯仿·验证与测试（vv）",
+      "job": "occt-step-gate",
+      "wired": true
+    },
+    {
+      "name": "import_assembly_exit6",
+      "disposition": "①",
+      "owner": "INT／芯仿·验证与测试（vv）",
+      "job": "occt-step-gate",
+      "wired": true
+    },
+    {
+      "name": "import_assembly_split_report",
+      "disposition": "①",
+      "owner": "INT／芯仿·验证与测试（vv）",
+      "job": "occt-step-gate",
+      "wired": true
+    },
+    {
+      "name": "e2e_cylinder_volume",
+      "disposition": "②",
+      "owner": "INT／芯仿·验证与测试（vv）",
+      "job": "occt-step-gate",
+      "wired": true
+    },
+    {
+      "name": "e2e_step_box_parts",
+      "disposition": "②",
+      "owner": "INT／芯仿·验证与测试（vv）",
+      "job": "occt-step-gate",
+      "wired": true
+    },
+    {
+      "name": "e2e_step_ring_chamfer_lid",
+      "disposition": "②",
+      "owner": "INT／芯仿·验证与测试（vv）",
+      "job": "occt-step-gate",
+      "wired": true
+    },
+    {
+      "name": "e2e_step_tier_c_parts",
+      "disposition": "②",
+      "owner": "INT／芯仿·验证与测试（vv）",
+      "job": "occt-step-gate",
+      "wired": true
+    },
+    {
+      "name": "fixture_recording",
+      "disposition": "②",
+      "owner": "INT／芯仿·验证与测试（vv）",
+      "job": "occt-step-gate",
+      "wired": true
+    },
+    {
+      "name": "reportfields_step_box_a1",
+      "disposition": "②",
+      "owner": "M5 结果／芯仿·耦合与并行（coupling）",
+      "job": "occt-step-gate",
+      "wired": true
+    }
+  ]
+}
