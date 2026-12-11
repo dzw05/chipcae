@@ -44,6 +44,13 @@ def assembly_params(root, source):
             "mesh": {"nx": 4, "ny": 4, "levels": 0, "max_ratio": 100, "min_elems_per_layer": 1}}
 
 
+def assert_parts_are_boxes(parts):
+    assert all(
+        "box" in part["footprint"] and "polygon" not in part["footprint"]
+        for part in parts
+    ), parts
+
+
 def inspect_assembly(record, folder):
     import h5py
     import numpy as np
@@ -51,7 +58,7 @@ def inspect_assembly(record, folder):
     regions = [region for layer in stack["layers"] for region in layer.get("regions", [])]
     parts = [region for region in regions if region.get("body") in ("lid", "stiffener")]
     assert {"lid", "stiffener"} <= {part["body"] for part in parts}, parts
-    assert all("box" in part and "polygon" not in part for part in parts), parts
+    assert_parts_are_boxes(parts)
     manifest = read_json(folder / "np1_r1/manifest.json")
     with h5py.File(folder / "np1_r1" / manifest["steps"][0]["file"]) as output:
         names = output["VTKHDF/hex/FieldData/material_names"].asstr()[...].tolist()
