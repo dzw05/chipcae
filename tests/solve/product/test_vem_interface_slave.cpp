@@ -82,6 +82,7 @@ void converged(const pf::Result& result) {
 }
 
 void linear_data() {
+    bool all_levels_checked = true;
     for (const int n : {2, 4}) {
         Patch patch(n);
         patch.problem.essential = [](const pf::Point& x, std::size_t d) -> std::optional<double> {
@@ -93,13 +94,20 @@ void linear_data() {
                                  "linear slave essential N=" + std::to_string(n));
         converged(result);
         require(result.displacement.size() == 3 * result.nodes.size(), "full vector recovery");
-        double error = 0;
+        double error = 0, max_abs_prescribed = 0;
         for (std::size_t i = 0; i < result.nodes.size(); ++i)
-            for (std::size_t d = 0; d < 3; ++d)
+            for (std::size_t d = 0; d < 3; ++d) {
                 error = std::max(
                     error, std::abs(result.displacement[3 * i + d] - affine(result.nodes[i], d)));
+                if (boundary(result.nodes[i]))
+                    max_abs_prescribed =
+                        std::max(max_abs_prescribed, std::abs(affine(result.nodes[i], d)));
+            }
         require(error <= kPatchDoor, "affine displacement reproduced at every node/component");
         std::cout << "linear N=" << n << " error=" << error << '\n';
+        all_levels_checked &= result.slave_essential_checked > 0;
+        require(result.max_slave_essential_deviation <= 1e-12 * std::max(1.0, max_abs_prescribed),
+                "affine trace deviation is within the relative 1e-12 bound");
     }
 
     Patch support(4);
@@ -111,8 +119,11 @@ void linear_data() {
     const auto result = take(pf::solve(support.grid, support.thermal, support.problem),
                              "zero support confined to x=0");
     converged(result);
+    require(result.slave_essential_checked == 0, "x=0 support has no prescribed slaves");
+    require(result.max_slave_essential_deviation == 0, "empty slave deviation is exactly zero");
     for (const auto value : result.displacement)
         require(value == 0, "zero support gives exact zero displacement");
+    require(all_levels_checked, "linear data must count essential slaves at N=2 and N=4");
 }
 
 void smooth_data() {
@@ -130,6 +141,18 @@ void smooth_data() {
             const auto result = take(pf::solve(patch.grid, patch.thermal, patch.problem),
                                      "smooth slave essential N=" + std::to_string(n));
             converged(result);
+            require(result.slave_essential_checked > 0,
+                    "smooth data must count fully mastered essential slaves");
+            const double h = 1.0 / n;
+            const double cosine = std::cos(kPi * h / 2);
+            const double lower = .1 * cosine * (1 - cosine);
+            const double upper = .05 * kPi * kPi * h * h;
+            require(lower <= result.max_slave_essential_deviation,
+                    "smooth trace deviation satisfies the analytic O(h^2) lower bound");
+            require(result.max_slave_essential_deviation <= upper,
+                    "smooth trace deviation satisfies the analytic O(h^2) upper bound");
+            std::cout << "smooth N=" << n << " deviation=" << result.max_slave_essential_deviation
+                      << " lower=" << lower << " upper=" << upper << '\n';
         } catch (const std::exception& e) {
             failures += std::string(e.what()) + '\n';
         }
@@ -147,6 +170,10 @@ void smooth_data() {
         const auto result = take(pf::solve(patch.grid, patch.thermal, patch.problem),
                                  "component-specific free master");
         converged(result);
+        require(result.slave_essential_checked > 0,
+                "component-specific data must count fully mastered y/z slaves");
+        require(result.max_slave_essential_deviation > 0,
+                "component-specific smooth y/z mismatch is recorded");
     } catch (const std::exception& e) {
         failures += std::string(e.what()) + '\n';
     }
@@ -176,6 +203,7 @@ void partial_free_masters() {
     const auto zero = take(pf::solve(patch.grid, patch.thermal, patch.problem),
                            "zero boundary data with free interface master");
     converged(zero);
+    require(zero.max_slave_essential_deviation == 0, "zero-data slave deviation is exactly zero");
     for (const auto value : zero.displacement)
         require(value == 0, "free-master zero mismatch gives exact zero displacement");
 }
