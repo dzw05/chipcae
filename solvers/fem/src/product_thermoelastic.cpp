@@ -863,17 +863,39 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
                 else
                     free.push_back(static_cast<int>(i));
             }
-        // Check all essential slave values against the prescribed master lift.
+        // Fully prescribed master components determine essential slave values.
         mfem::Vector lift_vector(lift.data(), dim), full_lift(full);
         trace.value().Mult(lift_vector, full_lift);
-        for (const auto& c : trace_constraints)
+        for (const auto& c : trace_constraints) {
+            const auto missing = masters.size();
+            std::vector<std::size_t> master_indices;
+            for (const auto master : c.master_nodes) {
+                const auto node = static_cast<std::size_t>(master);
+                const auto it = std::lower_bound(masters.begin(), masters.end(), node);
+                master_indices.push_back(it != masters.end() && *it == node
+                                             ? static_cast<std::size_t>(it - masters.begin())
+                                             : missing);
+            }
             for (std::size_t d = 0; d < 3; ++d) {
                 auto v = prescribed[3 * static_cast<std::size_t>(c.slave_node) + d];
-                if (v && std::abs(full_lift[3 * c.slave_node + static_cast<int>(d)] - *v) >
-                             kGeometryTolerance * (1 + std::abs(*v)))
+                if (!v)
+                    continue;
+                const auto delta = std::abs(full_lift[3 * c.slave_node + static_cast<int>(d)] - *v);
+                const bool fully_mastered =
+                    std::all_of(master_indices.begin(), master_indices.end(), [&](std::size_t n) {
+                        return n != missing && fixed[3 * n + d];
+                    });
+                if (fully_mastered) {
+                    result.max_slave_essential_deviation =
+                        std::max(result.max_slave_essential_deviation, delta);
+                    ++result.slave_essential_checked;
+                    continue;
+                }
+                if (delta > kGeometryTolerance * (1 + std::abs(*v)))
                     return Error{"vem/constraints",
                                  "essential displacement conflicts with interface trace"};
             }
+        }
         result.free_dofs = free.size();
         mfem::Vector applied(dim);
         A->Mult(lift_vector, applied);
