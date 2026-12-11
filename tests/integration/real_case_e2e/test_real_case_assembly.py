@@ -44,6 +44,11 @@ def assembly_params(root, source):
             "mesh": {"nx": 4, "ny": 4, "levels": 0, "max_ratio": 100, "min_elems_per_layer": 1}}
 
 
+def assert_parts_are_boxes(parts):
+    """Placeholder for the footprint validation acceptance tests."""
+    pass
+
+
 def inspect_assembly(record, folder):
     import h5py
     import numpy as np

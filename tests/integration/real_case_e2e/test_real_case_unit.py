@@ -2928,6 +2928,42 @@ raise SystemExit(driver.main(sys.argv[2:]))
                 self.assertTrue(list(out.rglob("run_record.json")))
 
 
+from test_real_case_assembly import assert_parts_are_boxes
+
+
+class AssemblyPartsAreBoxes(unittest.TestCase):
+    def setUp(self):
+        stack = {"layers": [{"regions": [
+            {"name": "lid", "material": "copper", "body": "lid",
+             "footprint": {"box": [0, 0, 2, 2]}},
+            {"name": "stiffener", "material": "copper", "body": "stiffener",
+             "footprint": {"box": [0, 0, 1, 2]}},
+        ]}]}
+        regions = [region for layer in stack["layers"] for region in layer.get("regions", [])]
+        self.parts = [region for region in regions if region.get("body") in ("lid", "stiffener")]
+
+    def test_assembly_parts_are_boxes_valid(self):
+        self.assertIsNone(assert_parts_are_boxes(self.parts))
+
+    def test_assembly_parts_are_boxes_polygon(self):
+        self.parts[1]["footprint"]["polygon"] = [[0, 0], [1, 0], [0, 1]]
+        with self.assertRaises(AssertionError) as raised:
+            assert_parts_are_boxes(self.parts)
+        self.assertEqual(raised.exception.args, (self.parts,))
+
+    def test_assembly_parts_are_boxes_missing_footprint(self):
+        del self.parts[1]["footprint"]
+        with self.assertRaises(KeyError) as raised:
+            assert_parts_are_boxes(self.parts)
+        self.assertEqual(raised.exception.args, ("footprint",))
+
+    def test_assembly_parts_are_boxes_legacy_top_level_box(self):
+        self.parts[1]["box"] = self.parts[1].pop("footprint")["box"]
+        with self.assertRaises(KeyError) as raised:
+            assert_parts_are_boxes(self.parts)
+        self.assertEqual(raised.exception.args, ("footprint",))
+
+
 if __name__ == "__main__":
     # Keep passing counts and dependency skips within CTest's 1024-byte CI output limit.
     unittest.main(argv=[sys.argv[0]], verbosity=1)
