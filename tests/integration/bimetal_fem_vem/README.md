@@ -1,7 +1,10 @@
 # Product free-bilayer bending acceptance
 
-未纳入 CI. This directory only adds an end-to-end acceptance test; it changes
-no product behavior, shared CMake, existing fixtures or CI configuration.
+未纳入 CI. This directory provides an end-to-end acceptance test. The owning
+CLI declares the frozen [FEM/VEM product output contract 1.0](../../../apps/chipcae-solve/fem-vem-output-1.0.md)
+in its existing linear diagnostic. The test requires that identifier for the
+manifest, events and VTKHDF subset it consumes. Numerical behavior, shared
+CMake, existing fixtures and CI configuration are unchanged.
 
 The unchanged synthetic inputs in `../bimetal/data/` describe [0,1]² m,
 two perfectly bonded 0.02 m layers: bottom E=100 GPa, alpha=5e-6/K;
@@ -29,9 +32,10 @@ G0 checks every pair among this hand value, an independently evaluated closed
 expression and `tools.vv.derive_cards.timoshenko`, relative tolerance 1e-12,
 before any solve. Expectations never come from measured solver values.
 
-G1 checks CLI success, exact mesh counts, one finite positive `warpage_pv`
-summary in metres with method containing `Hex27 Q2 + prism VEM`, and the
-binary event stream's `VEM_LINEAR` JSON: integer reason>0, finite rhs_norm>0,
+G1 checks CLI success, contract and format versions, exact mesh counts, one
+finite positive step-0 `warpage_pv` summary in metres with the contract's exact
+order-2 method string, and exactly one `VEM_LINEAR` JSON LogLine selected via
+the shared CAELOG1 decoder (record length/CRC validated): integer reason>0, finite rhs_norm>0,
 finite residual_norm>=0, true residual ratio<=1e-7, requested/used PC equal
 to the matrix entry. G2 requires A/B relative errors<=3%; G3 allows only
 0.001 absolute relative-error plateau from A to B (observed order is diagnostic).
@@ -61,8 +65,10 @@ test. No old FEM six-DOF event is assumed: evidence here is `VEM_LINEAR`
 and the displacement artifact combined with inspected anchor selection.
 
 The frozen I6 1.2 ruling was read from the external handoff's
-`rulings/i6-result-subset-1.2.md` (status frozen, 2026-11-27); case/1.0,
-manifest and VTKHDF are consumed without changing their interfaces.
+`rulings/i6-result-subset-1.2.md` (status frozen, 2026-11-27). That ruling alone
+does not specify all legacy product output details used here. The owning
+module's output contract linked above freezes those details explicitly; its
+identifier is separate from case/1.0, manifest schema_version and VTK Version.
 
 Run with a Release build configured with tests, JSONCONS, MFEM with PETSc,
 MPI and HDF5 enabled. PETSc must include hypre. For example, with dependency

@@ -94,6 +94,11 @@ that the log has no invalid tail.
 
 ## O1 results contract
 
+The CLI's versioned consumer subset for successful `fem_vem.solid` runs is
+the frozen [FEM/VEM product output contract 1.0](../apps/chipcae-solve/fem-vem-output-1.0.md).
+It specifies the manifest fields and VTKHDF vertex datasets used by the
+bimetal acceptance test, together with the CLI-owned linear diagnostic.
+
 `chipcae::io::ResultsWriter` (`vtkhdf_results.hpp`) accepts rank-local arrays without
 MFEM dependencies. Enable `CHIPCAE_ENABLE_HDF5`; MPI support uses `MPI_COMM_WORLD`
 when initialized. All ranks call the constructor, `write_step`, and `finalize` in

@@ -1195,9 +1195,12 @@ int run_fvm(const RunInputs& inputs, const std::filesystem::path& output) {
                 0});
             if (rank == 0) {
                 std::ostringstream line;
-                line << std::setprecision(17) << "VEM_LINEAR {\"order\":" << inputs.vem_order
-                     << ",\"pc_requested\":\"" << result.pc_requested << "\",\"pc_used\":\""
-                     << result.pc_used << "\",\"reason\":" << result.reason
+                // Frozen output subset (manifest, diagnostic, vertices): fem-vem-output-1.0.md.
+                line << std::setprecision(17)
+                     << "VEM_LINEAR {\"output_contract\":\"chipcae.solve.fem_vem-output/1.0\","
+                        "\"order\":"
+                     << inputs.vem_order << ",\"pc_requested\":\"" << result.pc_requested
+                     << "\",\"pc_used\":\"" << result.pc_used << "\",\"reason\":" << result.reason
                      << ",\"residual_norm\":" << result.residual_norm
                      << ",\"rhs_norm\":" << result.rhs_norm << '}';
                 emit(io::LogLine{1, 0, line.str(), "", 0});

@@ -2,7 +2,6 @@
 import json
 import math
 from pathlib import Path
-import re
 import resource
 import shutil
 import subprocess
@@ -24,6 +23,10 @@ source = Path(source_argument).resolve()
 sys.path.insert(0, str(source / "tools/vv"))
 sys.path.insert(0, str(source))
 from tools.vv.derive_cards import timoshenko
+from tools.vv.real_case_e2e import decode_events
+
+# Frozen producer contract: apps/chipcae-solve/fem-vem-output-1.0.md.
+OUTPUT_CONTRACT = "chipcae.solve.fem_vem-output/1.0"
 
 
 def read(path):
@@ -122,9 +125,13 @@ def execute(command, work):
 
 
 def displacements(path):
+    # Output contract 1.0, "Vertex displacement subset" (including MPI rows).
     with h5py.File(path, "r") as fields:
+        assert np.array_equal(fields["VTKHDF"].attrs["Version"], [2, 8])
         points = fields["VTKHDF/hex/Points"][:]
         displacement = fields["VTKHDF/hex/PointData/U"][:]
+    assert points.dtype.kind == displacement.dtype.kind == "f", (points.dtype, displacement.dtype)
+    assert points.dtype.itemsize == displacement.dtype.itemsize == 8, (points.dtype, displacement.dtype)
     assert points.ndim == 2 and points.shape[0] > 0 and points.shape[1] == 3, points.shape
     assert displacement.shape == points.shape, (points.shape, displacement.shape)
     assert np.all(np.isfinite(points)), "G5 non-finite coordinates"
@@ -153,7 +160,18 @@ def displacements(path):
 
 
 def artifacts(output, nx, nz, pc):
+    # Output contract 1.0 covers this whole bundle, not only the JSON payload.
+    evidence = [event for event in decode_events(output / "events.bin")
+                if event["kind"] == 20 and event["message"].startswith("VEM_LINEAR ")]
+    assert len(evidence) == 1, f"G1 expected one VEM_LINEAR LogLine: {evidence!r}"
+    event = evidence[0]
+    assert (event["level"], event["rank"], event["code"], event["error_code"]) == (1, 0, "", 0), event
+    linear = json.loads(event["message"].removeprefix("VEM_LINEAR "))
+    assert linear.get("output_contract") == OUTPUT_CONTRACT, ("G1 output contract", linear)
+    assert type(linear["order"]) is int and linear["order"] == 2, linear
     manifest = read(output / "manifest.json")
+    assert manifest["schema_version"] == "chipcae.results/1.0", manifest
+    assert manifest["units"] == "SI", manifest
     mesh = manifest.get("mesh")
     assert isinstance(mesh, dict), f"G1 missing/invalid mesh summary: {mesh!r}"
     counts = tuple(mesh.get(key) for key in ("nx0", "ny0", "nz"))
@@ -165,10 +183,9 @@ def artifacts(output, nx, nz, pc):
     warpage = warpages[0]
     assert warpage["unit"] == "m", warpage
     assert positive_finite(warpage["value"]), warpage
-    assert isinstance(warpage["method"], str) and "Hex27 Q2 + prism VEM" in warpage["method"], warpage
-    evidence = re.search(rb'VEM_LINEAR \{[^}]*\}', (output / "events.bin").read_bytes())
-    assert evidence is not None, "G1 missing VEM_LINEAR JSON evidence"
-    linear = json.loads(evidence.group().split(b" ", 1)[1])
+    assert type(warpage["step"]) is int and warpage["step"] == 0, warpage
+    assert warpage["method"] == ("Hex27 Q2 + prism VEM k=2 top point DOFs; "
+                                  "least-squares plane removal"), warpage
     assert type(linear["reason"]) is int and linear["reason"] > 0, linear
     assert positive_finite(linear["rhs_norm"]), linear
     residual = linear["residual_norm"]
