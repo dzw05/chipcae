@@ -83,11 +83,12 @@ be finite and positive; its value depends on the rigid constraints.
 
 Event bytes must contain both physics names, FVM_ENERGY, VEM_LINEAR, and
 end_reached. A recursive directory scan includes hidden entries and rejects
-symlinks and special entries. Exactly four regular files and one directory
+symlinks and special entries. Exactly five regular files and one directory
 are allowed: `events.bin`, `manifest.json`, `stackup.json`,
-`out/step-0.vtkhdf`, and directory `out`. This establishes the artifact set
-inside the run directory. The memory handoff itself is supported by the
-product code path passing `thermal` to the mechanical solver by reference.
+`io_stats.json` at the run root, `out/step-0.vtkhdf`, and directory `out`.
+This establishes the artifact set inside the run directory. The memory handoff
+itself is supported by the product code path passing `thermal` to the mechanical
+solver by reference.
 
 ## Running and evidence
 
