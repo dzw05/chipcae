@@ -1112,13 +1112,97 @@ for fmt in ('odb', 'ipc'):
 
 @case('archive_root_rejected')
 def archive_root_rejected(b):
+    baseline,_,defects = b.run(fixture/'kicad4l', ['--accept-b-tier'], expected=7,
+                              name='directory', prior=True)
+    summary = load(defects)
+    check(summary['code'] == 'IMPORT_REJECTED' and 'matrix/matrix' not in summary['message'],
+          'directory baseline must reach the full-board geometry rejection')
+    artifacts = ('defects.json', 'import_report.json', 'import_report.csv')
+    for name in artifacts:
+        check((baseline/name).is_file(), f'directory baseline omitted {name}')
+    failures = []
     for extension in ('.TgZ', '.TaR.Gz', '.ZiP'):
         path = b.root/('board'+extension)
         shutil.copyfile(fixture/('kicad4l.zip' if extension == '.ZiP' else 'kicad4l.tgz'),path)
-        _,_,d = b.run(path, ['--accept-b-tier'], expected=7, name=extension[1:], prior=True)
-        summary = load(d)
+        try:
+            out,_,d = b.run(path, ['--accept-b-tier'], expected=7,
+                            name=extension[1:], prior=True)
+            summary = load(d)
+            check(summary['code'] == 'IMPORT_REJECTED' and
+                  'matrix/matrix' not in summary['message'], summary['message'])
+            for name in artifacts:
+                check((out/name).is_file(), f'archive omitted {name}')
+                check((out/name).read_bytes() == (baseline/name).read_bytes(),
+                      f'{name}: archive/directory bytes differ')
+        except AssertionError as error:
+            failures.append(f'{extension}: {error}')
+    check(not failures, 'archive common-root handling regressed: '+'; '.join(failures))
+
+@case('odb_archive_common_root_success')
+def odb_archive_common_root_success(b):
+    baseline,_,_ = b.run(b.job, name='directory')
+    artifacts = ('board.stack.json', 'board.stack.polyset', 'import_layers.json', 'defects.json')
+    for name in artifacts:
+        check((baseline/name).is_file(), f'directory baseline omitted {name}')
+    failures = []
+    for extension in ('.tgz', '.zip'):
+        path = b.root/('wrapped'+extension)
+        if extension == '.tgz':
+            with tarfile.open(path, 'w:gz') as t:
+                t.add(b.job, arcname='jobroot')
+        else:
+            with zipfile.ZipFile(path, 'w') as z:
+                z.writestr('jobroot/', b'')
+                for p in sorted(b.job.rglob('*')):
+                    z.write(p, 'jobroot/'+p.relative_to(b.job).as_posix())
+        try:
+            out,_,_ = b.run(path, name=extension[1:])
+            for name in artifacts:
+                check((out/name).is_file(), f'archive omitted {name}')
+                check((out/name).read_bytes() == (baseline/name).read_bytes(),
+                      f'{name}: wrapped archive/directory bytes differ')
+        except AssertionError as error:
+            failures.append(f'{extension}: {error}')
+    check(not failures, 'common-root success failed: '+'; '.join(failures))
+
+@case('odb_archive_common_root_ambiguous_rejected')
+def odb_archive_common_root_ambiguous_rejected(b):
+    for extension in ('.tgz', '.zip'):
+        path = b.root/('ambiguous'+extension)
+        if extension == '.tgz':
+            with tarfile.open(path, 'w:gz') as t:
+                for prefix in ('a', 'b'):
+                    t.add(b.job, arcname=prefix)
+        else:
+            with zipfile.ZipFile(path, 'w') as z:
+                for prefix in ('a/', 'b/'):
+                    z.writestr(prefix, b'')
+                    for p in sorted(b.job.rglob('*')):
+                        z.write(p, prefix+p.relative_to(b.job).as_posix())
+        out,_,defects = b.run(path, expected=7, name=extension[1:], prior=True)
+        summary = load(defects)
         check(summary['code'] == 'IMPORT_REJECTED' and 'matrix/matrix' in summary['message'],
-              'archive root prerequisite changed; enable strict archive selectors')
+              'multiple archive roots must retain the missing matrix rejection')
+        check(not (out/'board.stack.json').exists(), 'ambiguous archive published stack')
+
+@case('odb_archive_common_root_nested_rejected')
+def odb_archive_common_root_nested_rejected(b):
+    for extension in ('.tgz', '.zip'):
+        path = b.root/('nested'+extension)
+        if extension == '.tgz':
+            with tarfile.open(path, 'w:gz') as t:
+                t.add(b.job, arcname='outer/inner')
+        else:
+            with zipfile.ZipFile(path, 'w') as z:
+                z.writestr('outer/', b'')
+                z.writestr('outer/inner/', b'')
+                for p in sorted(b.job.rglob('*')):
+                    z.write(p, 'outer/inner/'+p.relative_to(b.job).as_posix())
+        out,_,defects = b.run(path, expected=7, name=extension[1:], prior=True)
+        summary = load(defects)
+        check(summary['code'] == 'IMPORT_REJECTED' and 'matrix/matrix' in summary['message'],
+              'two nested archive roots must retain the missing matrix rejection')
+        check(not (out/'board.stack.json').exists(), 'nested archive published stack')
 
 selected = [(n,g,f) for n,g,f in CASES if (selector in ('all',g,n) or
             (selector == 'stack_override_fill' and n in ('override_fill','override_fill_missing')) or
