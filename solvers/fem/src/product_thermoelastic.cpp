@@ -1079,12 +1079,25 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
                     check(KSPSetType(petsc.ksp, KSPCG));
                     check(KSPSetSkipPCSetFromOptions(petsc.ksp, PETSC_TRUE));
                     check(KSPSetFromOptions(petsc.ksp));
+                    // Contract (colgmg_highar.cpp:303-305): leave two-level PCMG on this KSP.
                     colagg = vk::solve_colgmg_highar(petsc.ksp, petsc.rhs, petsc.solution, input);
+                    if (observe)
+                        observe(false, petsc.matrix, petsc.rhs, petsc.solution, petsc.ksp);
+                    PC pc{};
+                    const char* actual{};
+                    PetscInt actual_levels{};
+                    check(KSPGetPC(petsc.ksp, &pc));
+                    check(PCGetType(pc, &actual));
+                    const bool is_mg = actual && std::string(actual) == PCMG;
+                    if (is_mg)
+                        check(PCMGGetLevels(pc, &actual_levels));
+                    if (!is_mg || actual_levels != 2)
+                        return Error{"vem/solver", "pmg_colagg: live PC is not 2-level PCMG"};
                     reason = static_cast<KSPConvergedReason>(colagg->ksp_reason);
                     result.reason = colagg->ksp_reason;
                     result.iterations = static_cast<int>(colagg->iterations);
                     result.pc_used = "pmg_colagg";
-                    levels = 2;
+                    levels = static_cast<int>(actual_levels);
                     MatInfo info{};
                     check(MatGetInfo(petsc.matrix, MAT_LOCAL, &info));
                     complexity =
@@ -1205,7 +1218,7 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
                       << " coarse_factor_s=" << colagg->coarse_factor_seconds;
                 solver_diag += extra.str();
             }
-            if (observe)
+            if (observe && !colagg)
                 observe(false, petsc.matrix, petsc.rhs, petsc.solution, petsc.ksp);
             if (setup_error || solve_error || reason <= 0 || result.pc_used != *p.preconditioner ||
                 (colagg && !colagg->converged))

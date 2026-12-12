@@ -12,7 +12,84 @@ iterations, C7/C8 and the thermal Dot2 residual. The driver's overall verdict
 and C1/C2/W1/C9 are outside this card's gates. Existing implementation and
 acceptance tests are retained without rewriting history.
 
-## Architect ruling delivery on `11be2f6c`
+## Current disposition: U-20261212-108 on `da2c2474`
+
+The 2026-12-12 18:41 addition to `ARCHITECT RULING pr482.md` directs this
+fix to follow M3-LS's U-20261212-108 disposition (18:45, final section of
+`solve-ls-femvem-pmg-colagg-product-escalate.md`). It supersedes the brief's
+direct-assignment policy for `pc_used`: after `solve_colgmg_highar` returns,
+the product reads `KSPGetPC`, `PCGetType` and, for PCMG, `PCMGGetLevels`.
+Only actual two-level PCMG authorizes `pc_used=pmg_colagg` and `levels=2`.
+Any other type or level count returns
+`Error{"vem/solver", "pmg_colagg: live PC is not 2-level PCMG"}` without a
+Result or fallback. The call-site comment identifies the component's duty to
+leave this hierarchy on the supplied KSP (`colgmg_highar.cpp:303-305`).
+
+The existing live-PCMG/two-level assertion, all numeric assertions, expected
+counts and gates remain unchanged. Two negative cases inside the existing
+colagg acceptance case replace the solved PC through the existing internal
+observer: PCNONE and three-level PCMG must both fail closed with the above
+error. The colagg observer runs immediately after the component returns and
+before the live-state check; the legacy-PC observation path is unchanged.
+No component, public interface, solver constant, CLI test or CMake file changes.
+The four findings cleared by U-20261212-094 are not reopened.
+
+The same named ruling explicitly classifies the missing real-board-resolution
+coarse-LU memory/time measurement as a **pre-merge M3-LS acceptance item,
+not a code MUST for this fix round**. It requires a Mac measurement with
+Zhiwei's approval; that approval is pending. This is a disposition of the
+CodeBuddy finding, **not a waiver or a completed measurement**. No Mac run
+or further 64×48 box trial is performed in this round.
+
+**Status:** coarse-LU dimension, factor nonzeros, factor time and memory at
+real-board resolution remain **not proven**, and this card is not claimed
+fully accepted or ready to merge. Acceptance items 1–6 retain the historical
+measurements below. Statements that a review MUST remained open in earlier
+follow-ups describe their then-current disposition; U-20261212-108 governs
+the present fix. The REVIEW-CAP/owner process and CI `ci-ok` merge gate remain
+unchanged.
+
+### Fix-round verification
+
+Release with warnings as errors built successfully, including the default
+build target. Only `solve_product_thermoelastic` and `solve_product_cli` were
+run: 2/2 passed, zero failures/skips, 14.78 s (2.14715 s / 12.5997 s).
+The C++ test retains its six acceptance cases. The unchanged analytic case
+still reports 14 iterations, product relative residual
+4.2202744707388197e-13 and independent relative residual
+4.2203271411348275e-13.
+
+Before the production change, the new negative cases failed against
+`da2c2474` with `non-PCMG live PC fails closed without a Result` (CTest exit
+8, 5/6 C++ cases passed). Both wrong-PC solves ran before that assertion.
+An earlier invocation could not load PETSc; restoring the same dependency
+library paths used by the preceding round resolved that invocation issue
+before this red/green check. No loader workaround or source change was added.
+
+The final test preflight recorded load 4.58447265625 and MemAvailable
+4845016 KiB, satisfying the unchanged start conditions. Build/test commands
+used plain tool names with the task shim first on PATH, build parallelism 2
+and test parallelism 1. No full CTest suite or additional numerical trial was
+run. Pinned clang-format 23.1.5 and `git diff --check` passed.
+
+```sh
+cmake --build "$BUILD" --parallel 2 --target \
+  chipcae_test_product_thermoelastic chipcae_test_product_cli chipcae-solve
+ctest --test-dir "$BUILD" -j1 --output-on-failure \
+  -R '^(solve_product_cli|solve_product_thermoelastic)$'
+cmake --build "$BUILD" --parallel 2
+clang-format --dry-run --Werror solvers/fem/src/product_thermoelastic.cpp \
+  tests/solve/product/test_thermoelastic.cpp
+git diff --check
+```
+
+External log basenames use the same card prefix: `live-pc-build.log`,
+`live-pc-release-build.log`, `live-pc-related.log` / `.xml`,
+`live-pc-preflight.log`, `live-pc-red-build.log`, `live-pc-red.log` / `.xml`
+and `live-pc-red-loader.log` / `.xml`. The external
+`live-pc-final-verification.json` records hashes and commands.
+
+## Historical architect ruling delivery on `11be2f6c`
 
 `ARCHITECT RULING pr482.md`, updated 2026-12-12 17:19, was delivered inline
 to this fix round. The external `ruling-pending.py --pr 482` check returns 1
@@ -28,18 +105,14 @@ expected count, interface or component is changed. The three-round extension
 and its REVIEW-CAP/owner disposition remain pipeline responsibilities; this
 fix does not extend that limit or change the waiting cards.
 
-Delivery closes the OAI ruling-delivery finding. It does not close the
+At that revision, delivery closed the OAI ruling-delivery finding but not the
 CodeBuddy coarse-LU finding: the 11:30 erratum's measurement is explicitly
 retained by U-20261212-094. The 17:19 ruling supplies no waiver of that check.
 The historical resource stops below remain evidence of an unproven check.
 
-**Status: stopped on the box available-memory condition during the additional
-64×48 resolution check.** Acceptance items 1–6 have the measurements below,
-including all 16 regressions, bit-identical legacy-PC digests, thermal Dot2,
-C7/C8 and the 4/8/16 sequence. The architect's additional real-board-resolution
-coarse-LU check remains **not proven**. The review follow-ups below reproduced
-resource stops before coarse setup; no waiver has been supplied and the
-review MUST remains open. This card is not claimed complete.
+The last 64×48 resolution check stopped on the box available-memory condition
+before coarse setup. The original records below are retained; the current
+disposition above supersedes their review-status conclusions.
 
 ## E2E driver not yet adapted to fem_vem (card A)
 
@@ -220,7 +293,11 @@ Solve times include matrix-capture I/O. Shared box load rose after the 16
 measurement had started; those wall times are recorded without claiming
 isolated performance or rerunning for a more favorable time.
 
-### Additional resolution check: resource stops (review MUST open)
+### Historical additional resolution checks: resource stops
+
+These trials and their review dispositions predate U-20261212-108. Their
+measurements remain unchanged; the current disposition above governs the
+outstanding pre-merge acceptance item.
 
 The architect's 11:30 erratum additionally requires coarse-LU memory and time
 at real-board in-plane resolution. The external existing research record
@@ -638,7 +715,7 @@ its explicit two-test selection. No internal absolute path remains in this
 README. The evidence file is retained because it is explicitly allowed by
 the brief's file scope and required by acceptance item 7.
 
-The two implementation MUSTs remain unresolved under the current brief:
+At that revision, the following two review requests conflicted with the brief:
 
 | Review item | Current brief constraint |
 | --- | --- |
@@ -649,9 +726,9 @@ The public `Problem` has no tolerance or iteration-limit fields. `kRtol`
 (1e-11) and `kMaxIterations` (1000) are internal constants for the legacy PC
 branch. The component sets its own tolerances during setup and on every CG
 restart, so adding a `KSPSetTolerances` call before the component would be
-ineffective. These observations do not close the review items. A brief change
-is required before altering those prescribed policies; no production code,
-public interface, component, test assertion or threshold is changed here.
+ineffective. U-20261212-108 now authorizes the live-PC observation described
+above. The caller-stopping-settings policy remains outside this card; no
+public interface, component, solver threshold or stopping policy is changed.
 
 ## Residual-source review verification on `03b45751`
 

@@ -219,6 +219,28 @@ void colagg_product() {
     std::cout << std::setprecision(17) << "product colagg iterations=" << result.iterations
               << " true_relative=" << result.residual_norm / result.rhs_norm
               << " independent_relative=" << independent_relative << " error=" << error << '\n';
+    // A successful component record cannot authorize a different live PC or level count.
+    std::array<bool, 2> live_pc_rejected{};
+    for (std::size_t i = 0; i < live_pc_rejected.size(); ++i) {
+        bool changed = false;
+        const auto wrong_pc = pf::internal::solve_observed(
+            grid, thermal, p, [&](bool assembled, Mat, ::Vec, ::Vec, KSP ksp) {
+                if (assembled)
+                    return;
+                PC pc{};
+                require(KSPGetPC(ksp, &pc) == 0 && PCSetType(pc, PCNONE) == 0,
+                        "replace solved component PC");
+                if (i == 1)
+                    require(PCSetType(pc, PCMG) == 0 && PCMGSetLevels(pc, 3, nullptr) == 0,
+                            "replace solved component hierarchy with three levels");
+                changed = true;
+            });
+        require(changed, "live PC rejection exercises post-solve state");
+        live_pc_rejected[i] = !wrong_pc && wrong_pc.error().path == "vem/solver" &&
+                              wrong_pc.error().reason == "pmg_colagg: live PC is not 2-level PCMG";
+    }
+    require(live_pc_rejected[0], "non-PCMG live PC fails closed without a Result");
+    require(live_pc_rejected[1], "three-level live PCMG fails closed without a Result");
     // Change the solved vector after the component has reported convergence.
     // The product must measure the returned vector rather than reuse that report.
     // The PETSc vector aliases the storage used by the subsequent MFEM residual and R5 gate.
