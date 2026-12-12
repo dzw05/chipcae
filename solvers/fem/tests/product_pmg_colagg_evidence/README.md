@@ -393,6 +393,45 @@ log `$LOG_DIR/residual-audit-real-plane-64x48.log` (same card prefix).
 The trial's `provenance.json` and `verification.json`, and the monitor's
 `.log.resources.json`, preserve the command, hashes, gates and missing records.
 
+#### CodeBuddy-MUST follow-up on `a83a217e`
+
+One unchanged 64×48, levels=0, np1 trial followed the two related tests.
+The input, coarse observer, resource monitor and production-source hashes
+match the preceding trial. Shared CPU stress delayed both preflights; the
+original load, available-memory and per-process RSS gates were retained.
+
+| Observation | Value |
+| --- | --- |
+| Invocation preflight 1-minute load / MemAvailable | 5.5029296875 / 6662952 KiB = 6506.7890625 MiB |
+| Stop condition | Box MemAvailable 4186824 KiB = 4088.6953125 MiB, below 4 GiB |
+| Largest observed process VmHWM | 2574.37109375 MiB |
+| Monitored runtime before termination | 61.52612751800916 s |
+| Child exit / monitor exit | SIGTERM (-15) / 99 (resource stop) |
+| Thermal Dot2 / double residual; iterations | 4.1361725750449512e-13 / 8.1102067117486865e-13; 92 |
+| Completed coarse-LU record / mechanics diagnostic / displacement file | None / none / none |
+
+No numerical run followed this stop. The whole-process peak does not measure
+LU memory. Coarse dimension, factor nonzeros, factor memory and factor time
+remain unproven; the CodeBuddy MUST is valid and remains open.
+M3-LS ruling U-20261212-094 clears four code-review false positives but
+explicitly retains coarse-LU memory/time acceptance. It is not a waiver of
+this measurement, and no specific waiver was found in the PR discussion.
+
+The Release target build passed. The same explicit two-test CTest selection
+passed 2/2, zero failures, in 59.74 s (thermoelastic 17.06 s, CLI 42.14 s).
+Pinned clang-format 23.1.5 is clean. The only C++ change is the advisory's
+one-line comment documenting that the observer's PETSc vector aliases the
+storage consumed by the subsequent MFEM residual and R5 gate.
+
+Use the additional-resolution command below with `PRODUCT_COARSE_METRICS`
+and `--out` under `$EVIDENCE_DIR/cb-coarse-real-plane-64x48/` and monitor log
+`$LOG_DIR/cb-coarse-real-plane-64x48.log` (same card prefix). The trial's
+`provenance.json` and `verification.json` and the log's `.resources.json`
+preserve the measurements. External logs (same prefix) are `cb-coarse-build.log`,
+`cb-coarse-related.log` / `.xml` and `cb-coarse-console.log`; the latter
+and `cb-coarse-test-wait.log` preserve preflight waits. The external
+`cb-coarse/` directory preserves the ruling and PR-discussion snapshots.
+
 Existing component refinement evidence from the successful baseline ar-scan
 (the component files are unchanged):
 

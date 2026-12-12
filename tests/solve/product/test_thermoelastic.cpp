@@ -221,6 +221,7 @@ void colagg_product() {
               << " independent_relative=" << independent_relative << " error=" << error << '\n';
     // Change the solved vector after the component has reported convergence.
     // The product must measure the returned vector rather than reuse that report.
+    // The PETSc vector aliases the storage used by the subsequent MFEM residual and R5 gate.
     constexpr double perturbation = 1e-9;
     const auto perturbed =
         take(pf::internal::solve_observed(grid,
