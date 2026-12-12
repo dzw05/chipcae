@@ -12,7 +12,66 @@ iterations, C7/C8 and the thermal Dot2 residual. The driver's overall verdict
 and C1/C2/W1/C9 are outside this card's gates. Existing implementation and
 acceptance tests are retained without rewriting history.
 
-## Current disposition: architect ruling 2026-12-12 21:08 on `21f34840`
+## Current disposition: owner ruling 2026-12-12 21:29 on `21f34840`
+
+The binding linsolve owner ruling in `pr482.md`, delivered inline to this
+round, confirms **code MUST=0** and directs CI and final review without
+another code-fix round. Its dispositions remain binding:
+
+- Live-PC `PCGetType` / `PCMGGetLevels`: **已裁定，未改** under the 21:08
+  architect ruling and U-20261212-108. Preserve the actual two-level PCMG
+  check and its fail-closed behavior.
+- Product-side `KSPSetOperators`: **已裁定，未改** under owner item 3.
+  The product passes `input.A = petsc.matrix`; component `configure` calls
+  `KSPSetOperators(ksp, in.A, in.A)` at `colgmg_highar.cpp:296`.
+- Residual source, unsuccessful-solve rejection, coordinate matching and
+  C++20 headers: **已裁定，未改** under U-20261212-094.
+
+**Pre-merge acceptance is still unproven; `482.hold` remains blocking.**
+The current CodeBuddy finding correctly identifies missing real-board-resolution
+coarse-LU dimension, factor nonzeros, factor time and memory. Its treatment as
+a code MUST is **已裁定，未改** under the 18:41 and 21:29 rulings; the
+measurement itself remains required. Zhiwei's 20:27 Mac-measurement and
+20:30 workflow approvals do not constitute measurement results. The approved
+Mac measurement must be completed, recorded and accepted by M3-LS before merge.
+Both CI `ci-ok` and that acceptance are required; passing CI does not release
+`482.hold`. No Mac command, workflow change or additional 64×48 box trial is
+performed in this round. No source, component, interface, test, assertion,
+expected count, threshold or gate is changed.
+
+### Owner-ruling verification on `2b315a4d`
+
+The Release default build with warnings as errors passed (`ninja: no work to
+do`). Only `solve_product_thermoelastic` and `solve_product_cli` ran: 2/2
+passed, zero failures/skips, 15.96 s wall time (2.68957 s / 13.026 s).
+The C++ suite retains six passing acceptance cases. The analytic colagg case
+reports 14 iterations, product relative residual 4.2202744707388197e-13,
+independent relative residual 4.2203271411348275e-13 and displacement error
+6.5451116748604932e-14.
+
+Both commands waited for the unchanged start gates. Build preflight recorded
+load 2.84521484375 and MemAvailable 5683456 KiB; test preflight recorded load
+5.7666015625 and MemAvailable 7011212 KiB. Plain command names used the task
+shim first on PATH, build parallelism 2, test parallelism 1 and one
+OpenMP/OpenBLAS thread. No full CTest suite or additional numerical trial ran.
+Pinned clang-format 23.1.5 and `git diff --check` passed. Production, test,
+component and brief hashes match the reviewed revision.
+
+```sh
+cmake --build build-release --parallel 2
+ctest --test-dir build-release -j1 --output-on-failure \
+  -R '^(solve_product_cli|solve_product_thermoelastic)$'
+clang-format --dry-run --Werror solvers/fem/src/product_thermoelastic.cpp \
+  tests/solve/product/test_thermoelastic.cpp
+git diff --check
+```
+
+External logs use the card prefix: `ruling-2129-release-build.log`,
+`ruling-2129-preflight.log`, `ruling-2129-test-preflight.log`,
+`ruling-2129-related.log` / `.xml`, `ruling-2129-ctest-output.log`,
+`ruling-2129-format.log` and `ruling-2129-verification.json`.
+
+## Historical architect ruling: 2026-12-12 21:08 on `21f34840`
 
 The binding `ARCHITECT RULING pr482.md` was delivered inline to this fix
 round and checked against the handoff copy. Its 21:08 section is reproduced
@@ -44,8 +103,9 @@ approval of the Mac measurement at 20:27 and a Mac workflow at 20:30, but
 approval does not supply coarse-LU dimension, factor nonzeros, factor time
 or memory at real-board resolution. No Mac command or additional 64×48 box
 trial is run in this round. The measurement must be recorded before merge;
-CI `ci-ok` remains the merge gate. Earlier approval-pending and review-status
-statements below describe their historical revisions.
+CI `ci-ok` and the separate `482.hold` acceptance are both required.
+Earlier approval-pending and review-status statements below describe their
+historical revisions.
 
 ### Ruling-delivery verification
 
