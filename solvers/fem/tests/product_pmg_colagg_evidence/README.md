@@ -16,8 +16,9 @@ acceptance tests are retained without rewriting history.
 64×48 resolution check.** Acceptance items 1–6 have the measurements below,
 including all 16 regressions, bit-identical legacy-PC digests, thermal Dot2,
 C7/C8 and the 4/8/16 sequence. The architect's additional real-board-resolution
-coarse-LU check remains **not proven**. No numerical run was started after the
-resource stop; this card is not claimed complete.
+coarse-LU check remains **not proven**. The review follow-up below reproduced
+the resource stop before coarse setup; no waiver has been supplied and the
+review MUST remains open. This card is not claimed complete.
 
 ## E2E driver not yet adapted to fem_vem (card A)
 
@@ -198,7 +199,7 @@ Solve times include matrix-capture I/O. Shared box load rose after the 16
 measurement had started; those wall times are recorded without claiming
 isolated performance or rerunning for a more favorable time.
 
-### Additional resolution check: resource stop
+### Additional resolution check: resource stops (review MUST open)
 
 The architect's 11:30 erratum additionally requires coarse-LU memory and time
 at real-board in-plane resolution. The external existing research record
@@ -224,12 +225,52 @@ coarse `KSPSetUp` observation, so coarse dimension, factor memory and factor
 time at this resolution are not proven. The whole-process high-water mark
 does not isolate LU memory, and no attribution to LU is made. No retry,
 smaller replacement mesh, parameter change, algorithm change or Mac run was
-attempted after the stop. The existing brief records timings without a
-separate seconds threshold; no new time gate or time-pass claim is introduced.
+attempted in that implementation round after the stop. The existing brief
+records timings without a separate seconds threshold; no new time gate or
+time-pass claim is introduced.
 
 Evidence: `resume-real-plane-64x48.log` and its `.log.resources.json` report;
 generated inputs/output stay in external `*-evidence/real-plane-64x48/`.
 The missing check and resource stop require M3-LS/architect disposition.
+
+#### Review follow-up on `80ab0f3b`
+
+The review requested completed 64×48 coarse-LU measurements or an explicit
+waiver before merge. A fresh Release run reused the exact same generated
+case, profile, coarse-setup observer and resource monitor. Only the output
+and log destinations changed; the previous evidence was preserved. Neither
+the mesh, solver settings, component, tests nor resource limits changed.
+
+| Observation | Value |
+| --- | --- |
+| Stop condition | Box MemAvailable 4158204 KiB = 4060.74609375 MiB, below 4 GiB |
+| Largest observed process VmHWM | 4103132 KiB = 4006.96484375 MiB |
+| Monitored runtime before termination | 65.75697264898918 s |
+| Child exit / monitor exit | SIGTERM (-15) / 99 (resource stop) |
+| Last completed thermal Dot2 / double residual | 4.1361725750449512e-13 / 8.1102067117486865e-13 |
+| Completed coarse-LU record / mechanics diagnostic / displacement file | None / none / none |
+
+The monitor again stopped the process before a completed coarse setup record.
+These observations do not measure LU factor memory or time and do not close
+the review MUST. No further numerical run was started after this resource
+stop. No explicit M3-LS/architect waiver is available; merge remains blocked
+on completed measurements within the existing gates or that ruling.
+
+The follow-up command is the additional-resolution command below with
+`PRODUCT_COARSE_METRICS` and `--out` under
+`$EVIDENCE_DIR/review-real-plane-64x48/`, and monitor log
+`$LOG_DIR/review-real-plane-64x48.log` (same card prefix). Its
+`.log.resources.json` records the stop; `review-real-plane-64x48/verification.json`
+records missing coarse/mechanics/output evidence, the source SHA and hashes
+of the executable, observer and input files.
+
+The Release target build succeeded. The requested related-test command
+`ctest --test-dir "$BUILD" -j1 --output-on-failure -R "$(/workspace/tasks/related-tests.sh --name solve-ls-femvem-pmg-colagg-product)"`
+passed 2/2 tests, 0 failures, in 14.72 s; no other CTest selection was run in
+this follow-up. External logs (same card prefix) are `review-build.log`,
+`review-related.log`, `review-related.xml` and `review-real-plane-64x48.log`.
+Pinned clang-format 23.1.5 `-i` followed by `--dry-run --Werror` was clean on
+the existing implementation and C++ acceptance file, with no source diff.
 
 Existing component refinement evidence from the successful baseline ar-scan
 (the component files are unchanged):
@@ -377,5 +418,5 @@ history; its repository changes only extend this evidence README.
 Real board scale, macOS arm64 behavior and Mac peak RSS are not measured here.
 No Mac command or real customer dataset is used. Cut-column support is measured
 only on the synthetic cases above and is not expanded by this change.
-The additional synthetic 64×48 run did not complete the coarse-LU check;
+Neither synthetic 64×48 run completed the coarse-LU check;
 small-case and component results do not close that gap.
