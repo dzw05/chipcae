@@ -867,8 +867,7 @@ _SECTION_KEYS = {
 def _check_names(kind, w_ready, mechanics="fvm.solid"):
     names = [f"C{i}" for i in range(1, 11)]
     if kind == "warpage":
-        names.extend(("W1", "W2", "W4") if mechanics == "fem_vem.solid" else
-                     (f"W{i}" for i in range(1, 6)))
+        names.extend(f"W{i}" for i in range(1, 6))
     if kind == "assembly":
         names.extend(("A1", "A2", "A3"))
         if w_ready:
@@ -1030,6 +1029,7 @@ def _blank_record(kind, params, source_root, w_ready):
                   checks=dict.fromkeys(_check_names(kind, w_ready, params.get("mechanics", "fvm.solid"))),
                   missing=[], verdict="fail", notes=[])
     if kind == "warpage" and params.get("mechanics") == "fem_vem.solid":
+        record["checks"].update(W3=False, W5=False)
         record["notes"].extend((
             "W3: not covered under fem_vem: fem_vem 实现未补齐，另开卡补（产品固定面约束核对未验证）",
             "W5: not covered under fem_vem: fem_vem 实现未补齐，另开卡补（现有 FEM/direct 对照假定主结果是 FVM）"))

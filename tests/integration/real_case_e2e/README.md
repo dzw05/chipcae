@@ -227,13 +227,19 @@ JSON 对象，包含 `reason`、`residual_norm`、`rhs_norm`、`pc_requested`、
 其他独立可用值仍记录。热 DoFs 沿用既有规则及 cut-case 不确定性；
 力学 DoFs 为 hex/cut 的 `PointData/U` 行数总和乘 3，**不是产品内部自由度数**。
 
-warpage 适用检查为 C1–C10 与 W1/W2/W4；assembly 保留 A1/A2/A3，并按力学
+沿用既有的 `mechanical_qoi_eligible` 记录字段：主运行完成结果收集时，根据力学
+readiness 与 W1 设置该布尔值，并持久化到 `run_record.json`；只有为 true 时，
+`result.json` 才包含可用的 `warpage_pv` 与 `U_mag_max`。它独立于 C1 收敛门，
+因此 C1 失败不抹去已经验证方法串与力学事件的 QoI；提前退出且未收集结果时不补造该字段。
+
+warpage 适用检查为 C1–C10 与 W1–W5，与 FVM 模式逐项相同；assembly 保留 A1/A2/A3，并按力学
 readiness 添加 W1/W2/W4。该模式只为合成输入运行 W4 均匀 T_ref 变体，
 保留精确温度/零位移断言，不调用主运行的线性收敛门；真实输入不启动辅助变体。
 W3 固定面约束核对与 W5 的 FEM/direct 对照尚未实现，因此该模式的 warpage
-记录省略这两项检查，包括输入校验失败、依赖缺失及流水线提前退出。
+记录从初始化起将这两项检查显式记为 false，包括输入校验失败、依赖缺失及流水线提前退出。
 notes 分别说明 `not covered under fem_vem` 和 `fem_vem 实现未补齐，另开卡补`。
-省略项不参与完整性及 verdict 判定；已实现检查仍按原有规则判定。
+W3/W5 保留在完整性及 verdict 判定中；补齐实现前，即使其他检查全通过，warpage
+整体仍为 `fail`（exit_code 1；输入用法错误保留 exit_code 2）。
 所有新记录保留 0.2 schema；FVM 记录及其检查适用性不变。FEM/VEM 契约变更
 须经契约所有者会签。
 输出点 DoF 口径仍需 INT/vv 会签。

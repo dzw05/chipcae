@@ -111,7 +111,7 @@ def event_bytes(solid=True, energy=None, *, mechanics="fvm.solid", iterations=9,
         points.append((mechanics, "U", iterations, 2e-13))
     raw = (residual_frame(points)
            + log_frame("FVM_ENERGY " + json.dumps(ENERGY if energy is None else energy)))
-    if mechanics == FEMVEM:
+    if mechanics == FEMVEM and solid:
         raw += log_frame("VEM_LINEAR " + json.dumps(
             VEM_LINEAR if vem_linear is None else vem_linear), seq=3)
         raw += log_frame("FVM_LINEAR " + json.dumps(
@@ -126,7 +126,7 @@ def decoded_fixture(solid=True, energy=None, *, mechanics="fvm.solid", iteration
         points.append({"solver": mechanics, "field": "U", "iterations": iterations, "residual": 2e-13})
     events = points + [{"level": 1, "rank": 0,
                        "message": "FVM_ENERGY " + json.dumps(ENERGY if energy is None else energy)}]
-    if mechanics == FEMVEM:
+    if mechanics == FEMVEM and solid:
         for event in events:
             event["kind"] = 18 if "solver" in event else 20
         for name, diagnostic in (("VEM_LINEAR", VEM_LINEAR if vem_linear is None else vem_linear),
@@ -319,6 +319,15 @@ class FixtureValidity(ContractTest):
         self.assertIsInstance(summarize(self.fixture_run), dict)
         path = write_json(self.root / "result.json", result_fixture())
         self.assertEqual(check_file(path), [])
+
+    def test_femvem_thermal_only_fixture_has_no_solid_branch_linear_logs(self):
+        run = make_run(self.root / "thermal-only", mechanics=FEMVEM, thermal_only=True)
+        events = driver.decode_events(run / "events.bin")
+        self.assertEqual([event["seq"] for event in events], [1, 2, 3])
+        for fixture in (events, decoded_fixture(solid=False, mechanics=FEMVEM)):
+            with self.subTest(fixture=fixture):
+                self.assertFalse(any(event.get("message", "").startswith(
+                    ("VEM_LINEAR ", "FVM_LINEAR ")) for event in fixture))
 
 
 class DigestContracts(ContractTest):
@@ -1663,7 +1672,8 @@ class DriverControlFlow(ContractTest):
 
     def assert_femvem_pending_checks(self, record):
         for check in ("W3", "W5"):
-            self.assertNotIn(check, record["checks"])
+            self.assertIn(check, record["checks"])
+            self.assertIs(record["checks"][check], False)
             self.assertNotIn("checks." + check, record["missing"])
             self.assertTrue(any(note.startswith(check + ":")
                                 and "not covered under fem_vem" in note
@@ -1686,8 +1696,8 @@ class DriverControlFlow(ContractTest):
         self.assertFalse(record["readiness"]["ready"])
         self.assertTrue(record["needs_attention"])
         self.assert_femvem_pending_checks(record)
-        self.assertEqual(record["verdict"], "needs_attention")
-        self.assertEqual(record["exit_code"], 77)
+        self.assertEqual(record["verdict"], "fail")
+        self.assertEqual(record["exit_code"], 1)
         self.assertEqual(self.calls(), [])
         self.persisted(record)
 
@@ -1711,7 +1721,7 @@ class DriverControlFlow(ContractTest):
             self.assertTrue(record["readiness"]["ready"], record["notes"])
             self.assertEqual(set(record["checks"]),
                              {"C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10",
-                              "W1", "W2", "W4"})
+                              "W1", "W2", "W3", "W4", "W5"})
         with self.subTest(part="only W4 launches"):
             outputs = [Path(c["args"][c["args"].index("--out") + 1]) for c in self.calls("solve")]
             self.assertEqual([p.name for p in outputs[:3]], ["np1_r1", "np1_r2", "np2_r1"])
@@ -1722,15 +1732,16 @@ class DriverControlFlow(ContractTest):
             self.assertTrue(record.get("mechanical_qoi_eligible"), record["notes"])
             self.assertEqual(record["dofs"]["mech"], 48)
         self.assert_femvem_pending_checks(record)
-        self.assertEqual(record["verdict"], "pass")
-        self.assertEqual(record["exit_code"], 0)
-        # Unimplemented W3/W5 must not force a failing verdict when implemented checks pass.
+        self.assertEqual(record["verdict"], "fail")
+        self.assertEqual(record["exit_code"], 1)
+        # Unimplemented W3/W5 must force failure even when every implemented check passes.
         otherwise_passing = copy.deepcopy(record)
         for check in otherwise_passing["checks"]:
-            otherwise_passing["checks"][check] = True
+            if check not in ("W3", "W5"):
+                otherwise_passing["checks"][check] = True
         driver._set_verdict(otherwise_passing, False)
-        self.assertEqual(otherwise_passing["verdict"], "pass")
-        self.assertEqual(otherwise_passing["exit_code"], 0)
+        self.assertEqual(otherwise_passing["verdict"], "fail")
+        self.assertEqual(otherwise_passing["exit_code"], 1)
         self.persisted(record)
 
     def test_femvem_failed_gate_in_each_primary_run_survives_later_success(self):
@@ -1775,7 +1786,7 @@ class DriverControlFlow(ContractTest):
             self.assertEqual(read_json(folder / name / "manifest.json")["steps"], [])
             self.assertTrue(any(name in note and "exit 1" in note for note in record["notes"]))
 
-    def test_femvem_real_auxiliary_omits_w3_w5_without_launching(self):
+    def test_femvem_real_auxiliary_keeps_w3_w5_false_without_launching(self):
         params = self.prepare_femvem()
         case = driver._case(params)
         # Isolate _auxiliary from the case-selector feature.
@@ -1798,10 +1809,10 @@ class DriverControlFlow(ContractTest):
                         record["needs_attention"])
         self.assertEqual(set(record["checks"]),
                          {"C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10",
-                          "W1", "W2", "W4"})
+                          "W1", "W2", "W3", "W4", "W5"})
         self.assert_femvem_pending_checks(record)
-        self.assertEqual(record["verdict"], "needs_attention")
-        self.assertEqual(record["exit_code"], 77)
+        self.assertEqual(record["verdict"], "fail")
+        self.assertEqual(record["exit_code"], 1)
         self.assertEqual(self.calls(), [])
         self.persisted(record)
 
@@ -3794,12 +3805,50 @@ class FemVemContracts(ContractTest):
 
     def test_femvem_check_applicability_preserves_assembly_rule(self):
         common = ["C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10"]
-        for kind, ready, extra in (("thermal", False, []), ("warpage", False, ["W1", "W2", "W4"]),
-                                   ("warpage", True, ["W1", "W2", "W4"]),
+        for kind, ready, extra in (("thermal", False, []),
+                                   ("warpage", False, ["W1", "W2", "W3", "W4", "W5"]),
+                                   ("warpage", True, ["W1", "W2", "W3", "W4", "W5"]),
                                    ("assembly", False, ["A1", "A2", "A3"]),
                                    ("assembly", True, ["A1", "A2", "A3", "W1", "W2", "W4"])):
             with self.subTest(kind=kind, ready=ready):
                 self.assertEqual(self.mechanics_call("_check_names", kind, ready), common + extra)
+                self.assertEqual(self.mechanics_call("_check_names", kind, ready),
+                                 driver._check_names(kind, ready))
+
+    def test_femvem_pending_checks_force_finalized_failure_with_other_checks_passing(self):
+        for null_check in (None, "W3", "W5"):
+            with self.subTest(null_check=null_check):
+                initial = driver._blank_record("warpage", self.params(mechanics=FEMVEM), SOURCE, True)
+                record = complete_record()
+                record.update(kind="warpage", checks=initial["checks"], notes=initial["notes"],
+                              displacement=dict(U_fixed_face_max_abs=0., U_mean=[0., 0., 0.],
+                                                warpage_pv_vertex_recompute=0.))
+                for check in record["checks"]:
+                    if check not in ("W3", "W5"):
+                        record["checks"][check] = True
+                if null_check:
+                    record["checks"][null_check] = None
+                folder = self.root / (null_check or "false-checks")
+                folder.mkdir()
+                finalized = driver._finalize(record, folder, False)
+                self.assertEqual(finalized["verdict"], "fail")
+                self.assertEqual(finalized["exit_code"], 1)
+                persisted = read_json(folder / "run_record.json")
+                self.assertEqual(persisted, finalized)
+                self.assertEqual(read_json(folder / "result.json")["verdict"], "fail")
+                self.assertEqual(persisted["schema"], "chipcae.vv_real_case_run/0.2")
+                for check in ("W3", "W5"):
+                    self.assertIn(check, persisted["checks"])
+                    if check == null_check:
+                        self.assertIsNone(persisted["checks"][check])
+                        self.assertIn("checks." + check, persisted["missing"])
+                    else:
+                        self.assertIs(persisted["checks"][check], False)
+                        self.assertNotIn("checks." + check, persisted["missing"])
+                if null_check is None:
+                    self.assertIs(persisted["checks"]["C9"], True, persisted["missing"])
+                    self.assertTrue(all(value is True for check, value in persisted["checks"].items()
+                                        if check not in ("W3", "W5")))
 
     def test_w4_zero_rhs_does_not_use_primary_linear_gate_and_retains_exact_assertions(self):
         self.assertTrue(callable(getattr(driver, "_check_femvem_linear", None)),
