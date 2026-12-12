@@ -1,0 +1,55 @@
+{
+  "schema": "chipcae.case/1.0",
+  "stack": {
+    "ref": "stack.json"
+  },
+  "materials": {
+    "ref": "materials.json"
+  },
+  "mesh": {
+    "type": "aligned_cartesian_cut",
+    "nx": 64,
+    "ny": 48,
+    "levels": 0,
+    "max_ratio": 100,
+    "min_elems_per_layer": 1
+  },
+  "physics": [
+    {
+      "id": "thermal",
+      "solver": "fvm.conduction",
+      "mode": "steady"
+    },
+    {
+      "id": "mech",
+      "solver": "fem_vem.solid",
+      "temp_from": "thermal",
+      "T_ref": 298.15
+    }
+  ],
+  "loads": [
+    {
+      "type": "fixed_temperature",
+      "target": "face:zmin",
+      "T": 298.15
+    },
+    {
+      "type": "convection",
+      "target": "face:zmax",
+      "h": 1000,
+      "T_inf": 348.15
+    }
+  ],
+  "constraints": {
+    "rigid": "3-2-1"
+  },
+  "solver": {
+    "linear": {
+      "rtol": 1e-12,
+      "preconditioner": "pmg_colagg"
+    }
+  },
+  "output": {
+    "format": "vtkhdf"
+  }
+}
