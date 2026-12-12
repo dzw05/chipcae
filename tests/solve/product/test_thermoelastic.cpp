@@ -3,6 +3,15 @@
 #include "chipcae/solvers/fvm/thermal.hpp"
 #include "fvm_test_util.hpp"
 
+#include <petscksp.h>
+
+namespace chipcae::solvers::fem::product::internal {
+mesh::Expected<Result> solve_observed(const fvm::FvGrid&,
+                                      const fvm::ThermalResult&,
+                                      const Problem&,
+                                      const std::function<void(bool, Mat, ::Vec, ::Vec, KSP)>&);
+} // namespace chipcae::solvers::fem::product::internal
+
 using namespace fvm_test;
 namespace pf = chipcae::solvers::fem::product;
 namespace {
@@ -115,7 +124,127 @@ void patch(pf::Kind kind, const std::string& pc = "gamg") {
     p.preconditioner = "direct";
     require(!pf::solve(grid, thermal, p), "no direct fallback");
     p.preconditioner = "pmg_colagg";
-    require(!pf::solve(grid, thermal, p), "unavailable colagg must fail closed");
+    const auto colagg = pf::solve(grid, thermal, p);
+    require(!colagg && colagg.error().path == "vem/solver" &&
+                colagg.error().reason.find("pmg_colagg unsupported: ") != std::string::npos &&
+                colagg.error().reason.find("exactly six") != std::string::npos,
+            "colagg with exterior essential DOFs must preserve component rejection");
+}
+// This fixture catches rejection of an explicitly supported product PC,
+// incorrect node/column maps, residual reporting, and silent PC substitution.
+void colagg_product() {
+    const auto arrays = cube(2);
+    const auto grid = take(fv::build_grid(arrays), "colagg FV grid");
+    fv::ThermalResult thermal;
+    thermal.T_cell.assign(grid.cv_volume.size(), kRise);
+    thermal.T_face.assign(grid.faces.size(), kRise);
+    pf::Problem p;
+    p.preconditioner = "pmg_colagg";
+    p.heat_capacity.assign(grid.cv_volume.size(), 1);
+    for (std::size_t cv = 0; cv < grid.cv_volume.size(); ++cv) {
+        const auto e = static_cast<std::size_t>(grid.cv_elem[cv]);
+        const auto lo = vertex(arrays, e, 0), hi = vertex(arrays, e, 6);
+        auto c = cell(pf::Kind::Hex27, lo[0], hi[0], cv);
+        c.footprint = {{lo[0], lo[1]}, {hi[0], lo[1]}, {hi[0], hi[1]}, {lo[0], hi[1]}};
+        c.z0 = lo[2];
+        c.z1 = hi[2];
+        p.cells.push_back(c);
+    }
+    p.essential = [](const pf::Point& x, std::size_t d) -> std::optional<double> {
+        const auto at = [&](pf::Point a) {
+            return std::hypot(x[0] - a[0], x[1] - a[1], x[2] - a[2]) <= 1e-14;
+        };
+        if (at({0, 0, 0}) || (at({1, 0, 0}) && d > 0) || (at({0, 1, 0}) && d == 2))
+            return 0;
+        return std::nullopt;
+    };
+    bool observed = false;
+    long double independent_relative = 1;
+    auto result = take(
+        pf::internal::solve_observed(
+            grid,
+            thermal,
+            p,
+            [&](bool assembled, Mat matrix, ::Vec rhs, ::Vec solution, KSP ksp) {
+                if (assembled)
+                    return;
+                observed = true;
+                PC pc{};
+                const char* type{};
+                PetscInt levels{}, rows{};
+                require(KSPGetPC(ksp, &pc) == 0 && PCGetType(pc, &type) == 0 && type &&
+                            std::string(type) == PCMG && PCMGGetLevels(pc, &levels) == 0 &&
+                            levels == 2,
+                        "actual product KSP uses two-level PCMG");
+                require(MatGetSize(matrix, &rows, nullptr) == 0, "observed matrix size");
+                const PetscScalar *b{}, *u{};
+                require(VecGetArrayRead(rhs, &b) == 0 && VecGetArrayRead(solution, &u) == 0,
+                        "observed solve arrays");
+                long double residual = 0, bnorm = 0;
+                for (PetscInt row = 0; row < rows; ++row) {
+                    PetscInt count{};
+                    const PetscInt* columns{};
+                    const PetscScalar* values{};
+                    require(MatGetRow(matrix, row, &count, &columns, &values) == 0,
+                            "independent residual row");
+                    long double r = -PetscRealPart(b[row]);
+                    for (PetscInt j = 0; j < count; ++j)
+                        r += static_cast<long double>(PetscRealPart(values[j])) *
+                             PetscRealPart(u[columns[j]]);
+                    residual = std::hypot(residual, r);
+                    bnorm = std::hypot(bnorm, static_cast<long double>(PetscRealPart(b[row])));
+                    require(MatRestoreRow(matrix, row, &count, &columns, &values) == 0,
+                            "restore residual row");
+                }
+                require(VecRestoreArrayRead(rhs, &b) == 0 && VecRestoreArrayRead(solution, &u) == 0,
+                        "restore observed arrays");
+                require(bnorm > 0, "nonzero analytic thermal load");
+                independent_relative = residual / bnorm;
+            }),
+        "explicit colagg Hex27 product solve");
+    require(observed && independent_relative <= 1e-12L,
+            "independent row-wise true residual <= 1e-12");
+    require(result.reason > 0 && result.iterations <= 500 && result.pc_requested == "pmg_colagg" &&
+                result.pc_used == "pmg_colagg",
+            "explicit colagg converges without substitution");
+    require(result.residual_norm <= 1e-12 * result.rhs_norm,
+            "product free-DOF true residual <= 1e-12");
+    double error = 0;
+    for (std::size_t n = 0; n < result.nodes.size(); ++n)
+        for (std::size_t d = 0; d < 3; ++d)
+            error = std::max(
+                error,
+                std::abs(result.displacement[3 * n + d] - kAlpha * kRise * result.nodes[n][d]));
+    require(error <= kPatchDoor, "colagg analytic stress-free dilation");
+    std::cout << std::setprecision(17) << "product colagg iterations=" << result.iterations
+              << " true_relative=" << result.residual_norm / result.rhs_norm
+              << " independent_relative=" << independent_relative << " error=" << error << '\n';
+    auto zero = p;
+    for (auto& c : zero.cells)
+        c.material.alpha = 0;
+    const auto unloaded = take(pf::solve(grid, thermal, zero), "colagg zero RHS");
+    require(unloaded.zero_rhs && unloaded.pc_used == "none" && unloaded.iterations == 0,
+            "zero RHS keeps the existing no-PC behavior");
+    auto invalid = p;
+    invalid.preconditioner = "invalid";
+    require(!pf::solve(grid, thermal, invalid), "illegal product PC fails closed");
+
+    // A linear prism has only two nodes per column. Pinning its bottom
+    // node leaves fewer than two fully free nodes in that column.
+    const auto thin_arrays = cube(1);
+    const auto thin_grid = take(fv::build_grid(thin_arrays), "thin column FV grid");
+    auto thin = p;
+    thin.cells = {cell(pf::Kind::Prism1, 0, 1, 0)};
+    thin.heat_capacity = {1};
+    fv::ThermalResult thin_thermal;
+    thin_thermal.T_cell = {kRise};
+    thin_thermal.T_face.assign(thin_grid.faces.size(), kRise);
+    const auto unsupported = pf::solve(thin_grid, thin_thermal, thin);
+    require(!unsupported && unsupported.error().path == "vem/solver" &&
+                unsupported.error().reason.find("pmg_colagg unsupported: ") != std::string::npos &&
+                unsupported.error().reason.find("insufficient fully free-node support") !=
+                    std::string::npos,
+            "insufficient column support fails closed with component reason");
 }
 void floating_body() {
     auto arrays = boxes({{0, 1, 2, 3}, {0, 1}, {0, 1}});
@@ -154,6 +283,7 @@ int main(int argc, char** argv) {
     suite.run("Hex27 + VEM k2 thermal product patch", [] { patch(pf::Kind::Prism2); });
     suite.run("Hex27 + VEM k1 explicit BoomerAMG", [] { patch(pf::Kind::Prism1, "boomeramg"); });
     suite.run("Hex27 + VEM k2 explicit BoomerAMG", [] { patch(pf::Kind::Prism2, "boomeramg"); });
+    suite.run("explicit colagg product contract", colagg_product);
     suite.run("disconnected zero-RHS body guard", floating_body);
     return suite.finish();
 }
