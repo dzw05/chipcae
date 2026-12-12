@@ -1222,10 +1222,11 @@ int run_fvm(const RunInputs& inputs, const std::filesystem::path& output) {
             if (rank == 0) {
                 for (const auto& warning : io_stats.warnings)
                     std::fprintf(stderr, "chipcae-solve: warning: %s\n", warning.c_str());
-                if (!io_stats.error.empty())
+                if (!io_stats.written)
                     std::fprintf(stderr,
                                  "chipcae-solve: warning: io_stats.json export failed: %s\n",
-                                 io_stats.error.c_str());
+                                 io_stats.error.empty() ? "error details unavailable"
+                                                        : io_stats.error.c_str());
             }
             emit(io::OutputAvailable{
                 window,
@@ -1307,10 +1308,11 @@ int run_fvm(const RunInputs& inputs, const std::filesystem::path& output) {
         if (rank == 0) {
             for (const auto& warning : io_stats.warnings)
                 std::fprintf(stderr, "chipcae-solve: warning: %s\n", warning.c_str());
-            if (!io_stats.error.empty())
+            if (!io_stats.written)
                 std::fprintf(stderr,
                              "chipcae-solve: warning: io_stats.json export failed: %s\n",
-                             io_stats.error.c_str());
+                             io_stats.error.empty() ? "error details unavailable"
+                                                    : io_stats.error.c_str());
         }
         emit(io::OutputAvailable{window,
                                  0,
