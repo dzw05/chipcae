@@ -173,3 +173,31 @@ The existing bimetal_timoshenko regression also exited 0 (1/1 passed,
 regression was absent or skipped.
 macOS execution is 未执行. The full CTest suite is 未执行 under this task's
 bounded-test instruction. 未纳入 CI; no CI coverage claim is made.
+
+## Completion verification and deviations
+
+A fresh Linux Release check of test commit `ee65c64b` on 2026-12-12
+reconfigured the existing build successfully and rebuilt both CLI targets
+(no work required). The same acceptance command passed normally in 32.98 s
+(script 32.919811 s), failed the documented 10× mutation with exit 8 in
+0.24 s at G0, and passed after `finally` restoration in 29.04 s
+(script 28.985102 s). The exact mutation assertion is the one quoted above;
+no solver command ran in that negative check. All numerical results in the
+table were reproduced. Maximum cumulative child high-water RSS was
+349.609375 MiB normally and 349.554688 MiB after restoration.
+The fresh product regressions passed 2/2 (solve_product_cli 9.32 s,
+iotmc_thermo_mech_chain 27.55 s); bimetal_timoshenko passed 1/1 in
+11.51 s. No tests were absent or skipped. Registration properties, Python
+syntax, the empty marker and reference restoration were checked again.
+No C/C++ files changed, so clang-format is inapplicable; the pinned tool's
+23.1.5 version was verified. `git diff --check` passed.
+
+The supplied continuation described failing acceptance tests. Inspection
+and fresh execution instead confirmed that the committed tests already
+pass against the existing product, as this evidence-only brief expects.
+No product implementation or assertion changes were needed. The frozen
+ruling was obtained from the external handoff because the repository-local
+path is absent; SHA256
+`654dacb311f5759053ccf91ad03822da7a4a82b5f30ddad0e30e24820ce90bef`
+matches the frozen I6 registry entry. These are the recorded deviations;
+the four-file scope and all prescribed gates are unchanged. 未纳入 CI.
