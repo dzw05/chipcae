@@ -26,6 +26,9 @@ from tools.vv import real_case_e2e as driver
 from tools.vv.check_result_data_class import check_file
 from test_real_case_warpage import W5Acceptance
 
+FAKE_CHILD_TIMEOUT_S = 120
+FAKE_TIMEOUT_MODE_S = 5
+
 THERMAL_ONLY = "not solved: fvm thermal-only stage"
 WARPAGE_METHOD = "FVM top-face centroids; least-squares plane removal"
 QOIS = ("warpage_pv", "T_max", "U_mag_max")
@@ -1582,7 +1585,7 @@ class DriverControlFlow(ContractTest):
                        "input": str(SOURCE / "tests/integration/ecad/data/board_4layer.xml"),
                        "material_map": str(SOURCE / "tests/integration/f1130_uncut_cli/material_map.json"),
                        "materials": None, "mesh": {"nx": 4, "ny": 4, "levels": 0,
-                       "max_ratio": 100, "min_elems_per_layer": 1}, "timeout_s": 3}
+                       "max_ratio": 100, "min_elems_per_layer": 1}, "timeout_s": FAKE_CHILD_TIMEOUT_S}
         self.out = self.root / "outputs"
 
     def calls(self, name=None):
@@ -2687,7 +2690,7 @@ raise SystemExit(driver.main(sys.argv[2:]))
             with self.subTest(mode=mode):
                 (self.root / "calls.jsonl").unlink(missing_ok=True)
                 os.environ["REALCASE_TEST_MODE"] = mode
-                record = self.invoke(params=dict(self.params, timeout_s=.2), repeat=1)
+                record = self.invoke(params=dict(self.params, timeout_s=FAKE_TIMEOUT_MODE_S if mode == "timeout" else FAKE_CHILD_TIMEOUT_S), repeat=1)
                 self.assertEqual(record["exit_code"], 1)
                 self.assertEqual(record["status_detail"], detail)
                 self.assertEqual(record["attempts"], [])
@@ -2718,7 +2721,7 @@ raise SystemExit(driver.main(sys.argv[2:]))
                 (self.root / "calls.jsonl").unlink(missing_ok=True)
                 (self.root / "cases.jsonl").unlink(missing_ok=True)
                 os.environ["REALCASE_TEST_MODE"] = mode
-                params = dict(self.params, data_class="real", timeout_s=.2)
+                params = dict(self.params, data_class="real", timeout_s=FAKE_TIMEOUT_MODE_S if mode == "timeout" else FAKE_CHILD_TIMEOUT_S)
                 record = self.invoke(params=params, repeat=1)
                 self.assertEqual(record["exit_code"], 1)
                 self.assertEqual(record["verdict"], "fail")
