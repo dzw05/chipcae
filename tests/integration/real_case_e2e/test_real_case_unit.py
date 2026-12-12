@@ -26,6 +26,9 @@ from tools.vv import real_case_e2e as driver
 from tools.vv.check_result_data_class import check_file
 from test_real_case_warpage import W5Acceptance
 
+FAKE_CHILD_TIMEOUT_S = 120
+FAKE_TIMEOUT_MODE_S = 5
+
 THERMAL_ONLY = "not solved: fvm thermal-only stage"
 WARPAGE_METHOD = "FVM top-face centroids; least-squares plane removal"
 QOIS = ("warpage_pv", "T_max", "U_mag_max")
@@ -1377,6 +1380,11 @@ import json, os, pathlib, shutil, signal, sys, time
 root = pathlib.Path(os.environ['REALCASE_TEST_ROOT'])
 args = sys.argv[1:]
 name = pathlib.Path(sys.argv[0]).name
+start_delay = os.environ.get('REALCASE_TEST_START_DELAY', '')
+if start_delay:
+    delayed_command, seconds = start_delay.split(':')
+    if delayed_command == name:
+        time.sleep(float(seconds))
 trace = root / 'calls.jsonl'
 previous = trace.read_text().splitlines() if trace.exists() else []
 with trace.open('a') as stream:
@@ -1577,7 +1585,7 @@ class DriverControlFlow(ContractTest):
                        "input": str(SOURCE / "tests/integration/ecad/data/board_4layer.xml"),
                        "material_map": str(SOURCE / "tests/integration/f1130_uncut_cli/material_map.json"),
                        "materials": None, "mesh": {"nx": 4, "ny": 4, "levels": 0,
-                       "max_ratio": 100, "min_elems_per_layer": 1}, "timeout_s": 3}
+                       "max_ratio": 100, "min_elems_per_layer": 1}, "timeout_s": FAKE_CHILD_TIMEOUT_S}
         self.out = self.root / "outputs"
 
     def calls(self, name=None):
@@ -2682,7 +2690,7 @@ raise SystemExit(driver.main(sys.argv[2:]))
             with self.subTest(mode=mode):
                 (self.root / "calls.jsonl").unlink(missing_ok=True)
                 os.environ["REALCASE_TEST_MODE"] = mode
-                record = self.invoke(params=dict(self.params, timeout_s=.2), repeat=1)
+                record = self.invoke(params=dict(self.params, timeout_s=FAKE_TIMEOUT_MODE_S if mode == "timeout" else FAKE_CHILD_TIMEOUT_S), repeat=1)
                 self.assertEqual(record["exit_code"], 1)
                 self.assertEqual(record["status_detail"], detail)
                 self.assertEqual(record["attempts"], [])
@@ -2713,7 +2721,7 @@ raise SystemExit(driver.main(sys.argv[2:]))
                 (self.root / "calls.jsonl").unlink(missing_ok=True)
                 (self.root / "cases.jsonl").unlink(missing_ok=True)
                 os.environ["REALCASE_TEST_MODE"] = mode
-                params = dict(self.params, data_class="real", timeout_s=.2)
+                params = dict(self.params, data_class="real", timeout_s=FAKE_TIMEOUT_MODE_S if mode == "timeout" else FAKE_CHILD_TIMEOUT_S)
                 record = self.invoke(params=params, repeat=1)
                 self.assertEqual(record["exit_code"], 1)
                 self.assertEqual(record["verdict"], "fail")
@@ -2926,6 +2934,48 @@ raise SystemExit(driver.main(sys.argv[2:]))
                 self.assertTrue(record["needs_attention"])
                 self.assertEqual(self.calls(), [])
                 self.assertTrue(list(out.rglob("run_record.json")))
+
+
+    @hdf5_fixture
+    def test_delayed_mpi_start_preserves_primary_solve_calls_and_applicable_checks(self):
+        with patch.dict(os.environ, {
+                "REALCASE_TEST_START_DELAY": "fake-mpi:3.5",
+                "REALCASE_TEST_MODE": "fail_solve",
+                "REALCASE_TEST_FAIL_RUN": "np2_r1"}):
+            record = self.invoke("thermal", nps=[1, 2])
+        self.assertEqual(record["exit_code"], 1)
+        self.assertEqual(len(self.calls("solve")), 3)
+        self.assertIs(record["checks"]["C1"], False)
+        self.assertTrue(any("np2_r1" in note for note in record["notes"]))
+        for check in ("C2", "C3", "C4", "C5", "C6", "C10"):
+            self.assertIs(record["checks"][check], True, (check, record["notes"]))
+        self.assertEqual(set(record["digests"]), {"np1_r1", "np1_r2"})
+        self.assertIs(record["checks"]["C7"], True)
+        self.assertIsNone(record["checks"]["C8"])
+        self.assertAlmostEqual(record["summary"]["T_max"], 320., delta=1e-10)
+        self.persisted(record)
+
+    def test_delayed_signal_start_preserves_signal_detail_and_solve_call(self):
+        invoke = self.invoke
+
+        def invoke_with_delay(*args, **kwargs):
+            delay = "fake-solve:0.35" if os.environ["REALCASE_TEST_MODE"] == "signal" else ""
+            with patch.dict(os.environ, {"REALCASE_TEST_START_DELAY": delay}):
+                return invoke(*args, **kwargs)
+
+        with patch.object(self, "invoke", side_effect=invoke_with_delay):
+            self.test_timeout_and_signal_record_metrics_and_synthetic_has_no_retry()
+
+    def test_delayed_timeout_start_records_solve_call_before_watchdog(self):
+        invoke = self.invoke
+
+        def invoke_with_delay(*args, **kwargs):
+            delay = "fake-solve:0.35" if os.environ["REALCASE_TEST_MODE"] == "timeout" else ""
+            with patch.dict(os.environ, {"REALCASE_TEST_START_DELAY": delay}):
+                return invoke(*args, **kwargs)
+
+        with patch.object(self, "invoke", side_effect=invoke_with_delay):
+            self.test_timeout_and_signal_record_metrics_and_synthetic_has_no_retry()
 
 
 from test_real_case_assembly import assert_parts_are_boxes
