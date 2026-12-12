@@ -25,9 +25,6 @@ sys.path.insert(0, str(source))
 from tools.vv.derive_cards import timoshenko
 from tools.vv.real_case_e2e import decode_events
 
-# Frozen producer contract: apps/chipcae-solve/fem-vem-output-1.0.md.
-OUTPUT_CONTRACT = "chipcae.solve.fem_vem-output/1.0"
-
 
 def read(path):
     return json.loads(path.read_text(encoding="utf-8"))
@@ -125,7 +122,7 @@ def execute(command, work):
 
 
 def displacements(path):
-    # Output contract 1.0, "Vertex displacement subset" (including MPI rows).
+    # Existing vertex output includes duplicate rows at MPI partition boundaries.
     with h5py.File(path, "r") as fields:
         assert np.array_equal(fields["VTKHDF"].attrs["Version"], [2, 8])
         points = fields["VTKHDF/hex/Points"][:]
@@ -160,14 +157,13 @@ def displacements(path):
 
 
 def artifacts(output, nx, nz, pc):
-    # Output contract 1.0 covers this whole bundle, not only the JSON payload.
+    # Consume the existing diagnostic, manifest and vertex output fields.
     evidence = [event for event in decode_events(output / "events.bin")
                 if event["kind"] == 20 and event["message"].startswith("VEM_LINEAR ")]
     assert len(evidence) == 1, f"G1 expected one VEM_LINEAR LogLine: {evidence!r}"
     event = evidence[0]
     assert (event["level"], event["rank"], event["code"], event["error_code"]) == (1, 0, "", 0), event
     linear = json.loads(event["message"].removeprefix("VEM_LINEAR "))
-    assert linear.get("output_contract") == OUTPUT_CONTRACT, ("G1 output contract", linear)
     assert type(linear["order"]) is int and linear["order"] == 2, linear
     manifest = read(output / "manifest.json")
     assert manifest["schema_version"] == "chipcae.results/1.0", manifest

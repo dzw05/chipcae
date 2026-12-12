@@ -9,11 +9,6 @@ material-point comparison tests additionally use Kokkos (`Kokkos_DIR`). yaml-cpp
 needs `-DCMAKE_POLICY_VERSION_MINIMUM=3.5`. Bare builds retain input validation
 and `--help`, and report an unavailable numerical backend.
 
-Successful `fem_vem.solid` runs declare the frozen
-[FEM/VEM product output contract 1.0](fem-vem-output-1.0.md) in `VEM_LINEAR`.
-It versions the manifest, linear diagnostic and vertex-displacement subset
-consumed by the bimetal acceptance test.
-
 JSON/YAML cases resolve references relative to their containing file. Optional
 SHA-256 checks precede parsing. The material library container is
 `{schema: "chipcae.material_library/1", materials: [material.v1 cards...]}`.
