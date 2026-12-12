@@ -12,7 +12,84 @@ iterations, C7/C8 and the thermal Dot2 residual. The driver's overall verdict
 and C1/C2/W1/C9 are outside this card's gates. Existing implementation and
 acceptance tests are retained without rewriting history.
 
-## Current disposition: owner ruling 2026-12-12 21:29 on `21f34840`
+## Current disposition: owner ruling 2026-12-13 07:26 on `4a92b68a`
+
+The binding linsolve owner ruling U-20261213-003 / U-20261213-004 in
+`pr482.md`, delivered inline, retains this head and permits only README or
+evidence commits after it. **Code MUST=0; no further code-fix round.**
+The earlier live-PC, product-side `KSPSetOperators` and U-20261212-094
+dispositions below remain **已裁定，未改**.
+
+The cut-column failure-message finding is also **已裁定，未改** under
+07:26 item 2. The brief's record-only cut policy allows a supported input
+to fail convergence with the existing explicit solver-contract diagnostic
+(`reason`, `iterations`, `true_residual`, `pc=pmg_colagg`). Only a component
+prerequisite rejection requires `pmg_colagg unsupported:`. Requiring that
+prefix for every cut failure would conflate these two causes. The existing
+tests retain the displacement-error gate, no-displacement-on-failure and
+no-fallback assertions; their messages and thresholds are unchanged.
+
+**The real-board-resolution coarse-LU measurement remains unproven and
+`482.hold` remains blocking.** The current CodeBuddy finding correctly
+identifies the missing coarse dimension, factor nonzeros, factor time and
+memory. Its classification as a code MUST is **已裁定，未改** under the
+18:41, 21:08 and 21:29 rulings; completing the measurement and obtaining
+M3-LS acceptance remain required before merge.
+
+Read-only GitHub API checks at 2026-12-12 23:33 UTC found the approved
+[Mac measurement run 48979979704](https://github.com/dzw05/chipcae/actions/runs/48979979704)
+still `queued`, with no conclusion. Its job `150650325194` was also
+`queued`, with no steps or logs, and the run had no artifacts. There are
+therefore no new measurement numbers or completed Mac evidence to record.
+The 07:26 ruling retains product revision `21f34840` for that run; the diff
+from it to `4a92b68a` contains only this README, so the ruling allows that
+measurement to apply to this head. No Mac command, workflow dispatch,
+rerun, cancellation or additional 64×48 box trial is performed here.
+CI `ci-ok` and M3-LS acceptance are both required; neither queued status
+nor this evidence commit releases the hold.
+
+### Verification on `4a92b68a`
+
+The Release default build with warnings as errors passed (`ninja: no work
+to do`). The final related selection passed 2/2, zero failures/skips,
+14.69 s wall time: `solve_product_thermoelastic` 2.06455 s and
+`solve_product_cli` 12.6019 s. The C++ test retains six passing acceptance
+cases. The analytic colagg result remains 14 iterations, product relative
+residual 4.2202744707388197e-13, independent relative residual
+4.2203271411348275e-13 and displacement error 6.5451116748604932e-14.
+Cut orders 1 and 2 both succeed, with displacement errors
+7.9999723656512278e-14 and 4.4403457480341464e-14 respectively.
+
+The initial selection passed the C++ test but failed to launch the CLI
+because the existing HDF5 runtime directory was missing from
+`LD_LIBRARY_PATH`. Restoring that directory resolved all dependencies in
+`ldd`; the same two tests then passed without source or test changes.
+Both the initial failure and the final results are preserved in the logs.
+
+Build preflight recorded load 5.912109375 and MemAvailable 7624040 KiB;
+final test preflight recorded load 5.7236328125 and MemAvailable
+6869780 KiB. Plain command names used the task shim first on PATH, build
+parallelism 2, test parallelism 1 and one OpenMP/OpenBLAS thread. Only the
+two related tests ran; no full CTest suite or additional numerical trial
+ran. Pinned clang-format 23.1.5 and `git diff --check` passed. Production,
+test, component and brief hashes remain unchanged.
+
+```sh
+cmake --build build-release --parallel 2
+ctest --test-dir build-release -j1 --output-on-failure \
+  -R '^(solve_product_cli|solve_product_thermoelastic)$'
+clang-format --dry-run --Werror solvers/fem/src/product_thermoelastic.cpp \
+  tests/solve/product/test_thermoelastic.cpp
+git diff --check
+```
+
+External logs use the card prefix and `ruling-0726-`: `release-build.log`,
+`build-preflight.log`, `test-preflight.log`, `final-test-preflight.log`,
+`related.log` / `.xml` (initial loader failure), `final-related.log` / `.xml`,
+`loader-ctest-output.log`, `ctest-output.log`, `cli-dependencies.log`,
+`github.json`, `baseline.json`, `format.log` and `verification.json`.
+
+## Historical owner ruling: 2026-12-12 21:29 on `21f34840`
 
 The binding linsolve owner ruling in `pr482.md`, delivered inline to this
 round, confirms **code MUST=0** and directs CI and final review without
