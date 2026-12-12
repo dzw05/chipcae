@@ -183,7 +183,12 @@ clip(std::vector<Face> faces, V n, Real d, Real snap, Source source = hex_source
             if (pa <= 0)
                 p.push_back(a);
             if ((pa < 0 && pb > 0) || (pa > 0 && pb < 0)) {
-                auto v = add(a, mul(sub(b, a), pa / (pa - pb)));
+                const bool reverse = b < a;
+                const auto& lo = reverse ? b : a;
+                const auto& hi = reverse ? a : b;
+                const auto p_lo = reverse ? pb : pa;
+                const auto p_hi = reverse ? pa : pb;
+                auto v = add(lo, mul(sub(hi, lo), p_lo / (p_lo - p_hi)));
                 p.push_back(v);
                 cap.push_back(v);
             }
