@@ -28,6 +28,22 @@ std::uint64_t bits(Real x) {
     return std::bit_cast<std::uint64_t>(x);
 }
 
+struct RoundoffDecision {
+    Real tolerance;
+    bool select_nearest;
+    Real rounded;
+};
+
+// Mirror plan_axes arithmetic: public inputs sort intervals before forming q,
+// so signed quotients must be checked without constructing a mesh.
+RoundoffDecision roundoff_decision(Real length, Real spacing) {
+    const Real q = length / spacing;
+    const Real nearest = std::round(q);
+    const Real tolerance = 64 * std::numeric_limits<Real>::epsilon() * std::max(Real(1), q);
+    const bool select_nearest = std::isfinite(q) && std::abs(q - nearest) <= tolerance;
+    return {tolerance, select_nearest, select_nearest ? nearest : std::ceil(q)};
+}
+
 GridOptions options() {
     GridOptions o;
     o.nx = o.ny = 2;
@@ -130,6 +146,65 @@ int main() {
             std::cerr << "FAIL " << name << ": " << e.what() << '\n';
         }
     };
+    const Real epsilon = std::numeric_limits<Real>::epsilon();
+    const Real inside = 0x1.8000000000060p+1;
+    const Real outside = 0x1.8000000000061p+1;
+    struct ArithmeticCase {
+        const char* name;
+        Real magnitude;
+        bool select_nearest;
+        Real nearest;
+    };
+    const ArithmeticCase arithmetic_cases[]{
+        {"million above", 1e6 * (1 + 32 * epsilon), true, 1e6},
+        {"million below", 1e6 * (1 - 32 * epsilon), true, 1e6},
+        {"one plus 1e-12", 1 + 1e-12, false, 1},
+        {"three plus 1e-12", 3 + 1e-12, false, 3},
+        {"hundred plus 1e-12", 100 + 1e-12, true, 100},
+        {"binary inside", inside, true, 3},
+        {"binary outside", outside, false, 3},
+    };
+    for (const auto& c : arithmetic_cases) {
+        const auto prefix = std::string("arithmetic ") + c.name;
+        const Real spacing = .25;
+        const Real length = c.magnitude * spacing;
+        const auto positive = roundoff_decision(length, spacing);
+        const auto negative = roundoff_decision(-length, spacing);
+        test(prefix + " positive compatibility", [&] {
+            const Real q = length / spacing;
+            require(bits(q) == bits(c.magnitude), "synthetic interval changed quotient bits");
+            require(positive.select_nearest == c.select_nearest,
+                    "positive nearest selection: expected " + std::to_string(c.select_nearest) +
+                        ", got " + std::to_string(positive.select_nearest));
+            const Real old_tolerance = 64 * epsilon * std::max(Real(1), q);
+            const Real magnitude_tolerance = 64 * epsilon * std::max(Real(1), std::abs(q));
+            const Real old_rounded =
+                std::abs(q - std::round(q)) <= old_tolerance ? std::round(q) : std::ceil(q);
+            const Real magnitude_rounded =
+                std::abs(q - std::round(q)) <= magnitude_tolerance ? std::round(q) : std::ceil(q);
+            require(bits(positive.tolerance) == bits(old_tolerance) &&
+                        bits(magnitude_tolerance) == bits(old_tolerance),
+                    "positive tolerance bits changed");
+            require(bits(positive.rounded) == bits(old_rounded) &&
+                        bits(magnitude_rounded) == bits(old_rounded),
+                    "positive rounded result bits changed");
+            const Real expected = c.select_nearest ? c.nearest : c.nearest + 1;
+            require(bits(positive.rounded) == bits(expected), "wrong positive rounded integer");
+        });
+        test(prefix + " negative selection", [&] {
+            // ceil(-q) can equal round(-q) even when the wrong branch is taken.
+            require(negative.select_nearest == c.select_nearest,
+                    "negative nearest selection: expected " + std::to_string(c.select_nearest) +
+                        ", got " + std::to_string(negative.select_nearest));
+            require(bits(negative.rounded) == bits(-c.nearest), "wrong negative rounded integer");
+        });
+        test(prefix + " sign symmetry", [&] {
+            require(positive.select_nearest == negative.select_nearest,
+                    "nearest selection differs by sign: positive=" +
+                        std::to_string(positive.select_nearest) +
+                        ", negative=" + std::to_string(negative.select_nearest));
+        });
+    }
     for (int axis : {0, 1}) {
         const auto prefix = std::string(axis == 0 ? "X " : "Y ");
         const Real p = .004;
