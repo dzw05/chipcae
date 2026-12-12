@@ -604,7 +604,7 @@ jobs:
           log=build-pr-petsc/logs/thermo-mech-chain.log
           results="$PWD/build-pr-petsc/logs/thermo-mech-chain-results.xml"
           ctest --test-dir build-pr-petsc/app \
-            --tests-regex '^(solve_product_cli|iotmc_thermo_mech_chain|iosp_product_io_stats)$' \
+            --tests-regex '^(solve_product_cli|iotmc_thermo_mech_chain|iosp_product_io_stats|bimetal_fem_vem_timoshenko)$' \
             --no-tests=error -j 1 --output-on-failure \
             --output-junit "$results" 2>&1 | tee "$log"
           python3 - "$results" <<'PY'
@@ -623,7 +623,7 @@ jobs:
               raise SystemExit(f"thermo-mech chain requires both tests run and pass: "
                                f"missing={missing}, extra={extra}, not_passed={not_passed}, "
                                f"testcases={len(cases)}")
-          print("Thermo-mech chain: 3 passed, Skipped=0, NotRun=0")
+          print("Thermo-mech chain: 4 passed, Skipped=0, NotRun=0")
           PY
 
       - name: Publish timing summary
