@@ -113,16 +113,21 @@ Synthetic inputs never receive that retry.
 Host memory comes from MemTotal on Linux and `sysctl -n hw.memsize` on macOS,
 converted to KiB. An unavailable or invalid probe remains explicit missing data.
 
-`run_record.json` uses `chipcae.vv_real_case_run/0.2`. Every `commands[]` entry
+`run_record.json` uses `chipcae.vv_real_case_run/0.3`. Version 0.3 makes W3 and W5
+applicable, explicitly false checks for FEM/VEM warpage until implemented,
+including early exits. Earlier FEM/VEM records could omit these checks; consumers
+must dispatch on the schema version to distinguish the contracts. This version
+applies to all newly written run records; other check applicability is unchanged.
+Every `commands[]` entry
 must contain both case-sensitive keys `bytes_in` and `bytes_out`, each a
 nonnegative JSON integer or `null`. Booleans, fractions, negative values,
-strings and nonfinite numbers are invalid. The writer validates the exact 0.2
+strings and nonfinite numbers are invalid. The writer validates the exact 0.3
 schema and these fields before number sanitization or persistence. A malformed
 writer record raises `RuntimeError` as an internal driver error (CLI exit 1),
 without writing `run_record.json`. This is an exception to normal invocation
 persistence. Version 0.1 records lack the byte keys; readers must not classify
 their absence in 0.1 as missing data. The driver's completeness reader explicitly
-dispatches on the schema: 0.1 ignores byte fields, while 0.2 reports absent or
+dispatches on the schema: 0.1 ignores byte fields, while 0.2 and 0.3 report absent or
 null applicable byte fields in `missing[]` and exempts inapplicable byte fields.
 A missing or unsupported reader schema raises `RuntimeError`. Other record
 fields and missing-data rules stay the same.

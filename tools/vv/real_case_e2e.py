@@ -880,7 +880,7 @@ def _missing(record, *, pending_checks=()):
     schema = record.get("schema")
     if schema == "chipcae.vv_real_case_run/0.1":
         byte_fields = False
-    elif schema == "chipcae.vv_real_case_run/0.2":
+    elif schema in ("chipcae.vv_real_case_run/0.2", "chipcae.vv_real_case_run/0.3"):
         byte_fields = True
     else:
         raise RuntimeError(f"unsupported run record schema: {schema!r}")
@@ -913,7 +913,7 @@ def _missing(record, *, pending_checks=()):
                         missing.append(f"{path}.{field}")
             for key, item in value.items():
                 name = f"{path}.{key}"
-                # Byte fields are undefined in 0.1 and handled above in 0.2.
+                # Byte fields are undefined in 0.1 and handled above in 0.2/0.3.
                 if command and key in ("bytes_in", "bytes_out"):
                     continue
                 if item is None:
@@ -1015,7 +1015,7 @@ def _new_folder(out_root, commit, kind):
 def _blank_record(kind, params, source_root, w_ready):
     params = params if isinstance(params, dict) else {}
     record = dict.fromkeys(_REQUIRED)
-    record.update(schema="chipcae.vv_real_case_run/0.2", kind=kind, case_id=params.get("case_id"),
+    record.update(schema="chipcae.vv_real_case_run/0.3", kind=kind, case_id=params.get("case_id"),
                   data_class=params.get("data_class"), materials_provenance=None,
                   commit=_commit(source_root), date=datetime.now().strftime("%Y%m%d"), host=_host(),
                   readiness=dict(ready=False, reason="not evaluated: input validation pending"),
@@ -1754,8 +1754,8 @@ def _metric_tables(record):
 
 def _validate_run_record(record) -> None:
     """Reject malformed writer records before sanitization or persistence."""
-    if record.get("schema") != "chipcae.vv_real_case_run/0.2":
-        raise RuntimeError("run record schema must be chipcae.vv_real_case_run/0.2")
+    if record.get("schema") != "chipcae.vv_real_case_run/0.3":
+        raise RuntimeError("run record schema must be chipcae.vv_real_case_run/0.3")
     for index, command in enumerate(record["commands"]):
         for field in ("bytes_in", "bytes_out"):
             if field not in command:

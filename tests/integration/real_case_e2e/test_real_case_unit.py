@@ -720,7 +720,7 @@ class ReadinessAndLeaks(ContractTest):
 
 def complete_record():
     return {
-        "schema": "chipcae.vv_real_case_run/0.2", "kind": "thermal", "case_id": "generated-board",
+        "schema": "chipcae.vv_real_case_run/0.3", "kind": "thermal", "case_id": "generated-board",
         "data_class": "synthetic", "materials_provenance": "illustrative", "commit": "1234567",
         "date": "20261119", "host": {"nproc": 2, "mem_total_kib": 1024},
         "readiness": {"ready": True, "reason": "available"}, "needs_attention": [],
@@ -769,6 +769,8 @@ class RecordChecks(ContractTest):
         for schema, expected in (
                 ("chipcae.vv_real_case_run/0.1", []),
                 ("chipcae.vv_real_case_run/0.2",
+                 ["commands[1].bytes_in", "commands[2].bytes_out", "commands[3].bytes_in"]),
+                ("chipcae.vv_real_case_run/0.3",
                  ["commands[1].bytes_in", "commands[2].bytes_out", "commands[3].bytes_in"])):
             with self.subTest(schema=schema):
                 record = complete_record()
@@ -784,7 +786,7 @@ class RecordChecks(ContractTest):
                 self.assertIs(driver._check_c9(record), False)
 
     def test_missing_rejects_unsupported_schema_instead_of_assuming_byte_rules(self):
-        for schema in (None, "CHIPCAE.vv_real_case_run/0.2", "chipcae.vv_real_case_run/0.3"):
+        for schema in (None, "CHIPCAE.vv_real_case_run/0.3", "chipcae.vv_real_case_run/0.4"):
             with self.subTest(schema=schema):
                 record = complete_record()
                 if schema is None:
@@ -1031,10 +1033,11 @@ class RunRecordValidation(ContractTest):
         record["commands"] = []
         self.assertIsNone(self.validator()(record))
 
-    def test_validator_rejects_writer_schema_other_than_exact_0_2(self):
+    def test_validator_rejects_writer_schema_other_than_exact_0_3(self):
         validate = self.validator()
         for schema in ("omitted", None, "chipcae.vv_real_case_run/0.1",
-                       "CHIPCAE.vv_real_case_run/0.2", "chipcae.vv_real_case_run/0.3"):
+                       "chipcae.vv_real_case_run/0.2", "CHIPCAE.vv_real_case_run/0.3",
+                       "chipcae.vv_real_case_run/0.4"):
             with self.subTest(schema=schema):
                 record = complete_record()
                 if schema == "omitted":
@@ -1635,7 +1638,7 @@ class DriverControlFlow(ContractTest):
         self.assertTrue(matches, "returned record must be the finalized persisted record")
         folder = matches[-1].parent
         persisted = read_json(matches[-1])
-        self.assertEqual(persisted["schema"], "chipcae.vv_real_case_run/0.2")
+        self.assertEqual(persisted["schema"], "chipcae.vv_real_case_run/0.3")
         validate = getattr(driver, "_validate_run_record", None)
         self.assertTrue(callable(validate), "missing internal run-record validation gate")
         self.assertIsNone(validate(persisted))
