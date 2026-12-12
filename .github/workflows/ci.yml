@@ -603,7 +603,7 @@ jobs:
           mkdir -p build-pr-petsc/logs
           log=build-pr-petsc/logs/thermo-mech-chain.log
           ctest --test-dir build-pr-petsc/app \
-            -R '^(solve_product_cli|iotmc_thermo_mech_chain)$' \
+            --tests-regex '^(solve_product_cli|iotmc_thermo_mech_chain)$' \
             --no-tests=error -j 1 --output-on-failure 2>&1 | tee "$log"
           test "${PIPESTATUS[0]}" -eq 0
           python3 - "$log" <<'PY'
