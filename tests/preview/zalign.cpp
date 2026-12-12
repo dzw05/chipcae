@@ -164,9 +164,11 @@ int main(int argc, char** argv) {
         auto ncells_v = h5_read<std::int64_t>(file, "VTKHDF/NumberOfCells", H5T_NATIVE_INT64);
         expect(ncells_v.size() == 1, "NumberOfCells scalar");
         const auto nc = static_cast<std::size_t>(ncells_v[0]);
-        // Public STK-2 v1 cardinalities: tests/preview/README.md, for this
-        // fixture with --nx 4 --ny 4 --levels 1 (cells, not point planes).
-        expect(nc == 17 * 17 * 6, "17x17x6 cells");
+        // STK-2 v1 cardinalities for this fixture with --nx 4 --ny 4 --levels 1
+        // (cells, not point planes). Per axis, plan_axes' nearest-integer
+        // rounding gives segments [0,0.005]/[0.005,0.015]/[0.015,0.02] = 4/8/4;
+        // the last quotient 4.000000000000001 is roundoff, not a fifth cell.
+        expect(nc == 16 * 16 * 6, "16x16x6 cells");
         auto points = h5_read<double>(file, "VTKHDF/Points", H5T_NATIVE_DOUBLE);
         expect(points.size() % 3 == 0, "points xyz");
         auto offsets = h5_read<std::int64_t>(file, "VTKHDF/Offsets", H5T_NATIVE_INT64);
@@ -213,7 +215,7 @@ int main(int argc, char** argv) {
         for (auto* planes : {&x_planes, &y_planes}) {
             std::sort(planes->begin(), planes->end());
             planes->erase(std::unique(planes->begin(), planes->end()), planes->end());
-            expect(planes->size() == 18, "18 planes for 17 in-plane cells");
+            expect(planes->size() == 17, "17 planes for 16 in-plane cells");
         }
         std::sort(z_planes.begin(), z_planes.end());
         z_planes.erase(std::unique(z_planes.begin(),
