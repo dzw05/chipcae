@@ -5,6 +5,7 @@ import json
 import math
 import os
 from pathlib import Path
+import shlex
 import shutil
 import struct
 import subprocess
@@ -47,6 +48,46 @@ def log_record(text, level=1, rank=0, seq=1):
 
 
 class DecoderAcceptance(unittest.TestCase):
+    def assert_json_file_rejected(self, payload, code=0):
+        with tempfile.TemporaryDirectory(prefix='fvm-json-file-') as temporary:
+            path = Path(temporary) / 'snapshot.json'
+            if payload is not None:
+                path.write_bytes(payload.encode('utf-8'))
+            args = ['adapter_probe', 'snapshot', 'case.json', 'profile.json', str(path)]
+            stdout = '{"stdout_only": true}\n'
+            stderr = 'probe diagnostic\n{"stderr_only": true}\n'
+            result = subprocess.CompletedProcess(args, code, stdout, stderr)
+            with self.assertRaises(AssertionError) as caught:
+                u.json_file_output(result, path)
+            diagnostic = str(caught.exception)
+            self.assertIn(shlex.join(args), diagnostic)
+            self.assertIn(f'exit={code}', diagnostic)
+            self.assertIn(f'stdout:\n{stdout}', diagnostic)
+            self.assertIn(f'stderr:\n{stderr}', diagnostic)
+            self.assertIn(str(path), diagnostic)
+            if payload is None:
+                self.assertRegex(diagnostic, r'\bbytes=missing\b')
+            else:
+                self.assertRegex(diagnostic, rf'\bbytes={len(payload.encode("utf-8"))}\b')
+
+    def test_snapshot_json_file_rejects_empty_file(self):
+        self.assert_json_file_rejected('')
+
+    def test_snapshot_json_file_rejects_whitespace_only_file(self):
+        self.assert_json_file_rejected(' \t\r\n\u2003')
+
+    def test_snapshot_json_file_rejects_truncated_prefix(self):
+        self.assert_json_file_rejected('0.625,0.075]')
+
+    def test_snapshot_json_file_rejects_trailing_data(self):
+        self.assert_json_file_rejected('{} trailing')
+
+    def test_snapshot_json_file_rejects_failed_command_with_valid_json(self):
+        self.assert_json_file_rejected('{}', code=17)
+
+    def test_snapshot_json_file_rejects_missing_file(self):
+        self.assert_json_file_rejected(None)
+
     def test_replay_json_rejects_empty_malformed_and_failed_command_output(self):
         args = ['adapter_probe', 'snapshot', 'case.json', 'profile.json']
         for code, stdout in ((0, ''), (0, ' \n'), (0, 'FVM_LINEAR_RESTART field=T k=1\n{}'),

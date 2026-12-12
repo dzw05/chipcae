@@ -264,10 +264,12 @@ int main() {
         same(x, value(build_tensor_grid(fcbga(), b)));
         same(x, value(build_tensor_grid(fcbga(), b, Polyset{})));
         same_candidates(fcbga(), a, b);
-        // Recaptured from isolated 76159edf264e806520b86a692f42aa0fd5d707d0 Release;
-        // unchanged from d67cafd17ea238bb7e555e3d9c4ed772ed02a4a8.
+        // plan_axes' nearest-integer rounding gives 4x4x6 (was 5x5x6: the last
+        // [0.015, 0.02] quotient 1.0000000000000002 is roundoff, not a second cell).
+        // Derived from an independent model of the 4x4x6 grid and mesh_digest bytes;
+        // the same model reproduces the former 5x5x6 baseline af8fe808...
         require(chipcae::preview::detail::digest(x).sha256 ==
-                    "af8fe808c3cfc10809a875ce185863b7d93e57be147232c3f3bc469bb5163fbf",
+                    "32f69539c4bc346b066329cd42ca67849a0c541513f4e12694465c1815b9bd93",
                 "FCBGA digest drift");
     });
     test("compliant grading preserves every field and exact layer tops", [] {

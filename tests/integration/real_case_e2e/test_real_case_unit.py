@@ -26,6 +26,9 @@ from tools.vv import real_case_e2e as driver
 from tools.vv.check_result_data_class import check_file
 from test_real_case_warpage import W5Acceptance
 
+FAKE_CHILD_TIMEOUT_S = 120
+FAKE_TIMEOUT_MODE_S = 5
+
 THERMAL_ONLY = "not solved: fvm thermal-only stage"
 WARPAGE_METHOD = "FVM top-face centroids; least-squares plane removal"
 QOIS = ("warpage_pv", "T_max", "U_mag_max")
@@ -1377,6 +1380,11 @@ import json, os, pathlib, shutil, signal, sys, time
 root = pathlib.Path(os.environ['REALCASE_TEST_ROOT'])
 args = sys.argv[1:]
 name = pathlib.Path(sys.argv[0]).name
+start_delay = os.environ.get('REALCASE_TEST_START_DELAY', '')
+if start_delay:
+    delayed_command, seconds = start_delay.split(':')
+    if delayed_command == name:
+        time.sleep(float(seconds))
 trace = root / 'calls.jsonl'
 previous = trace.read_text().splitlines() if trace.exists() else []
 with trace.open('a') as stream:
@@ -1577,7 +1585,7 @@ class DriverControlFlow(ContractTest):
                        "input": str(SOURCE / "tests/integration/ecad/data/board_4layer.xml"),
                        "material_map": str(SOURCE / "tests/integration/f1130_uncut_cli/material_map.json"),
                        "materials": None, "mesh": {"nx": 4, "ny": 4, "levels": 0,
-                       "max_ratio": 100, "min_elems_per_layer": 1}, "timeout_s": 3}
+                       "max_ratio": 100, "min_elems_per_layer": 1}, "timeout_s": FAKE_CHILD_TIMEOUT_S}
         self.out = self.root / "outputs"
 
     def calls(self, name=None):
@@ -2682,7 +2690,7 @@ raise SystemExit(driver.main(sys.argv[2:]))
             with self.subTest(mode=mode):
                 (self.root / "calls.jsonl").unlink(missing_ok=True)
                 os.environ["REALCASE_TEST_MODE"] = mode
-                record = self.invoke(params=dict(self.params, timeout_s=.2), repeat=1)
+                record = self.invoke(params=dict(self.params, timeout_s=FAKE_TIMEOUT_MODE_S if mode == "timeout" else FAKE_CHILD_TIMEOUT_S), repeat=1)
                 self.assertEqual(record["exit_code"], 1)
                 self.assertEqual(record["status_detail"], detail)
                 self.assertEqual(record["attempts"], [])
@@ -2713,7 +2721,7 @@ raise SystemExit(driver.main(sys.argv[2:]))
                 (self.root / "calls.jsonl").unlink(missing_ok=True)
                 (self.root / "cases.jsonl").unlink(missing_ok=True)
                 os.environ["REALCASE_TEST_MODE"] = mode
-                params = dict(self.params, data_class="real", timeout_s=.2)
+                params = dict(self.params, data_class="real", timeout_s=FAKE_TIMEOUT_MODE_S if mode == "timeout" else FAKE_CHILD_TIMEOUT_S)
                 record = self.invoke(params=params, repeat=1)
                 self.assertEqual(record["exit_code"], 1)
                 self.assertEqual(record["verdict"], "fail")
@@ -2928,6 +2936,48 @@ raise SystemExit(driver.main(sys.argv[2:]))
                 self.assertTrue(list(out.rglob("run_record.json")))
 
 
+    @hdf5_fixture
+    def test_delayed_mpi_start_preserves_primary_solve_calls_and_applicable_checks(self):
+        with patch.dict(os.environ, {
+                "REALCASE_TEST_START_DELAY": "fake-mpi:3.5",
+                "REALCASE_TEST_MODE": "fail_solve",
+                "REALCASE_TEST_FAIL_RUN": "np2_r1"}):
+            record = self.invoke("thermal", nps=[1, 2])
+        self.assertEqual(record["exit_code"], 1)
+        self.assertEqual(len(self.calls("solve")), 3)
+        self.assertIs(record["checks"]["C1"], False)
+        self.assertTrue(any("np2_r1" in note for note in record["notes"]))
+        for check in ("C2", "C3", "C4", "C5", "C6", "C10"):
+            self.assertIs(record["checks"][check], True, (check, record["notes"]))
+        self.assertEqual(set(record["digests"]), {"np1_r1", "np1_r2"})
+        self.assertIs(record["checks"]["C7"], True)
+        self.assertIsNone(record["checks"]["C8"])
+        self.assertAlmostEqual(record["summary"]["T_max"], 320., delta=1e-10)
+        self.persisted(record)
+
+    def test_delayed_signal_start_preserves_signal_detail_and_solve_call(self):
+        invoke = self.invoke
+
+        def invoke_with_delay(*args, **kwargs):
+            delay = "fake-solve:0.35" if os.environ["REALCASE_TEST_MODE"] == "signal" else ""
+            with patch.dict(os.environ, {"REALCASE_TEST_START_DELAY": delay}):
+                return invoke(*args, **kwargs)
+
+        with patch.object(self, "invoke", side_effect=invoke_with_delay):
+            self.test_timeout_and_signal_record_metrics_and_synthetic_has_no_retry()
+
+    def test_delayed_timeout_start_records_solve_call_before_watchdog(self):
+        invoke = self.invoke
+
+        def invoke_with_delay(*args, **kwargs):
+            delay = "fake-solve:0.35" if os.environ["REALCASE_TEST_MODE"] == "timeout" else ""
+            with patch.dict(os.environ, {"REALCASE_TEST_START_DELAY": delay}):
+                return invoke(*args, **kwargs)
+
+        with patch.object(self, "invoke", side_effect=invoke_with_delay):
+            self.test_timeout_and_signal_record_metrics_and_synthetic_has_no_retry()
+
+
 from test_real_case_assembly import assert_parts_are_boxes
 
 
@@ -2962,6 +3012,143 @@ class AssemblyPartsAreBoxes(unittest.TestCase):
         with self.assertRaises(KeyError) as raised:
             assert_parts_are_boxes(self.parts)
         self.assertEqual(raised.exception.args, ("footprint",))
+
+
+import test_real_case_assembly as assembly_fixture
+
+
+def assembly_single_temperature_material(material):
+    """Expected fixture content, derived from the input library, not generated output."""
+    expected = copy.deepcopy(material)
+    for section in ("elastic", "thermal_expansion"):
+        table = material[section]["table"]
+        expected[section]["table"] = {
+            **table, "temperatures": [table["temperatures"][0]],
+            "columns": {key: [values[0]] for key, values in table["columns"].items()},
+            "interpolation": "constant", "extrapolation": "clamp",
+        }
+    return expected
+
+
+class AssemblyFixtureAcceptance(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="assembly-fixture-unit-")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.source = self.root / "source"
+        self.fixture = self.root / "fixture"
+        self.fixture.mkdir()
+        self.library_path = self.source / "schema/examples/fcbga_demo.materials.json"
+        self.library = read_json(SOURCE / "schema/examples/fcbga_demo.materials.json")
+        write_json(self.library_path, self.library)
+        board = self.source / "tests/integration/ecad/data/board_2layer.xml"
+        board.parent.mkdir(parents=True)
+        shutil.copyfile(SOURCE / "tests/integration/ecad/data/board_2layer.xml", board)
+        self.generator = self.root / "step-generator"
+        self.importer = self.root / "board-importer"
+        self.generator.touch()
+        self.importer.touch()
+
+    def make_params(self):
+        # Only external CAD generation/import is replaced. All fixture JSON and
+        # library transformations run through the real assembly_params function.
+        def generate_or_import(argv, **kwargs):
+            if argv[0] == str(self.generator):
+                for part in ("lid", "stiffener"):
+                    (Path(argv[1]) / (part + ".step")).write_text("synthetic STEP placeholder")
+            elif argv[0] == str(self.importer):
+                write_json(Path(argv[argv.index("-o") + 1]),
+                           {"layers": [{"name": "bottom"}, {"name": "top"}]})
+            else:
+                raise AssertionError(f"unexpected fixture subprocess: {argv}")
+            return subprocess.CompletedProcess(argv, 0)
+
+        with patch.dict(os.environ, {"SP4_FIXTURE_GENERATOR": str(self.generator),
+                                     "CHIPCAE_IMPORT_EXE": str(self.importer)}), \
+                patch.object(assembly_fixture.subprocess, "run", side_effect=generate_or_import):
+            params = assembly_fixture.assembly_params(self.fixture, self.source)
+        self.assertIsInstance(params, dict)
+        return params
+
+    def test_demo_library_adds_only_missing_fr4_eq(self):
+        self.make_params()
+        materials = read_json(self.fixture / "materials.json")["materials"]
+        ids = [material["id"] for material in materials]
+        self.assertEqual(ids, [material["id"] for material in self.library["materials"]] + ["fr4_eq"])
+        self.assertEqual(ids.count("copper"), 1)
+        self.assertEqual(ids.count("fr4_eq"), 1)
+        expected_fr4 = assembly_single_temperature_material(self.library["materials"][0])
+        expected_fr4["id"] = "fr4_eq"
+        self.assertEqual(materials[-1], expected_fr4)
+
+    def test_demo_copper_preserves_original_content_after_temperature_truncation(self):
+        original = next(material for material in self.library["materials"]
+                        if material["id"] == "copper")
+        expected = assembly_single_temperature_material(original)
+        self.make_params()
+        copper = [material for material in read_json(self.fixture / "materials.json")["materials"]
+                  if material["id"] == "copper"]
+        self.assertEqual(copper, [expected])
+
+    def test_existing_fr4_eq_and_copper_keep_order_count_and_all_content(self):
+        fr4 = copy.deepcopy(self.library["materials"][0])
+        fr4.update(id="fr4_eq", density=1810, conductivity=0.42)
+        copper = copy.deepcopy(self.library["materials"][-1])
+        copper.update(density=8900, conductivity=390)
+        self.library["materials"] = [fr4, copper]
+        write_json(self.library_path, self.library)
+        expected = [assembly_single_temperature_material(material) for material in (fr4, copper)]
+        self.make_params()
+        actual = read_json(self.fixture / "materials.json")["materials"]
+        self.assertEqual(len(actual), 2)
+        self.assertEqual([material["id"] for material in actual], ["fr4_eq", "copper"])
+        self.assertEqual(actual, expected)
+
+    def test_material_id_matching_is_case_sensitive(self):
+        self.library["materials"][-1]["id"] = "Copper"
+        write_json(self.library_path, self.library)
+        self.make_params()
+        ids = [material["id"] for material in read_json(self.fixture / "materials.json")["materials"]]
+        self.assertEqual(ids, [material["id"] for material in self.library["materials"]]
+                         + ["fr4_eq", "copper"])
+        self.assertEqual(ids.count("Copper"), 1)
+        self.assertEqual(ids.count("copper"), 1)
+
+    def test_linear_is_exact_gamg_contract_without_iteration_override(self):
+        params = self.make_params()
+        self.assertEqual(params.get("linear"), {"preconditioner": "gamg", "rtol": 1e-12})
+        self.assertNotIn("max_iter", params["linear"])
+
+    def test_generated_assembly_params_validate_with_np1_np2_and_repeat(self):
+        params = self.make_params()
+        resolved = driver._validate("assembly", params, self.root / "outputs", [1, 2], 2)
+        self.assertEqual(resolved["input"], (self.fixture / "assembly.json").resolve())
+        self.assertEqual(resolved["materials"], (self.fixture / "materials.json").resolve())
+        self.assertEqual(params.get("linear"), {"preconditioner": "gamg", "rtol": 1e-12})
+
+
+class AssemblyExpectedMaterialsAcceptance(unittest.TestCase):
+    def test_region_only_layer_with_default_board_body(self):
+        stack = {"layers": [{"regions": [{"material": "fr4_eq"}, {"material": "copper"}]}]}
+        self.assertEqual(driver._expected_materials(stack, []), {"fr4_eq", "copper"})
+
+    def test_explicit_board_regions_deduplicate_materials(self):
+        stack = {"layers": [{"body": "board", "regions": [
+            {"material": "copper"}, {"material": "fr4_eq"}, {"material": "copper"}]}]}
+        self.assertEqual(driver._expected_materials(stack, []), {"fr4_eq", "copper"})
+
+    def test_layer_material_takes_precedence_over_regions(self):
+        stack = {"layers": [{"material": "board_mat", "regions": [{"material": "region_mat"}]}]}
+        self.assertEqual(driver._expected_materials(stack, []), {"board_mat"})
+
+    def test_non_board_layers_are_excluded_but_requested_parts_are_included(self):
+        stack = {"layers": [
+            {"body": "lid", "material": "excluded_layer"},
+            {"body": "stiffener", "regions": [{"material": "excluded_region"}]},
+            {"material": "board_mat"},
+        ]}
+        parts = [{"material": "part_mat"}, {"material": "part_mat"}]
+        self.assertEqual(driver._expected_materials(stack, parts), {"board_mat", "part_mat"})
 
 
 if __name__ == "__main__":
