@@ -253,7 +253,7 @@ def check_artifacts(output):
                     directories.add(relative)
                 else:
                     raise AssertionError(f"unexpected non-file/directory: {relative}")
-    expected_files = {"events.bin", "manifest.json", "stackup.json", "out/step-0.vtkhdf"}
+    expected_files = {"events.bin", "manifest.json", "stackup.json", "io_stats.json", "out/step-0.vtkhdf"}
     require(files == expected_files,
             f"artifact files: actual={sorted(files)}, expected={sorted(expected_files)}")
     require(directories == {"out"},

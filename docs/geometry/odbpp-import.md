@@ -191,8 +191,10 @@ and `ipc` groups. These registered groups already include success coverage:
   provenance assertions independently of the dispatcher.
 
 They also assert the current prerequisite outcomes: full-board geometry is
-rejected with C defects and exit 7 even with B acceptance; archives with a common
-root directory are rejected with a missing `matrix/matrix`; and
+rejected with C defects and exit 7 even with B acceptance; archives with a single
+common root directly containing the job are read like the extracted job directory;
+archives with multiple top-level roots, deeper nesting or an additional top-level
+regular file remain rejected with a missing `matrix/matrix`; and
 unforwarded `--accept` / `--stack-override` flags return usage exit 2 without
 publishing geometry or changing a previous layer report. Unexpected outcomes
 fail CTest.
@@ -202,8 +204,8 @@ depend on these prerequisites; the success cases listed above are executed.
 `override_fill_missing` checks aggregate rejection, not successful override filling.
 All other override scenarios, `acceptance` and `dispatcher_values` await
 dispatcher forwarding. `cross_ipc`, `dir_and_zip` and `odb_skipped_layers_reported`
-await full-board geometry/model support and archive root handling; `extension.*`
-awaits archive root handling.
+await full-board geometry/model support; `extension.*` awaits full-board
+geometry/model support.
 These are separate upstream follow-ups, not accepted CTest failures. No CMake
 registration changes are needed. The public `full_board_reader` checks directory
 reader composition separately and requires the unsupported slot diagnostic to

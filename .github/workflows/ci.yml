@@ -597,6 +597,35 @@ jobs:
           python3 .github/scripts/ci_skip_compare.py extract --set passed \
             --junit build-pr-petsc/app --out build-pr-petsc/app/coverage-names.txt
 
+      - name: Test product thermo-mechanical chain (mandatory)
+        run: |
+          set -euo pipefail
+          mkdir -p build-pr-petsc/logs
+          log=build-pr-petsc/logs/thermo-mech-chain.log
+          results="$PWD/build-pr-petsc/logs/thermo-mech-chain-results.xml"
+          ctest --test-dir build-pr-petsc/app \
+            --tests-regex '^(solve_product_cli|iotmc_thermo_mech_chain)$' \
+            --no-tests=error -j 1 --output-on-failure \
+            --output-junit "$results" 2>&1 | tee "$log"
+          python3 - "$results" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+          required = {"solve_product_cli", "iotmc_thermo_mech_chain"}
+          root = ET.parse(sys.argv[1]).getroot()
+          cases = list(root.iter("testcase"))
+          names = {case.get("name", "") for case in cases}
+          missing = sorted(required - names)
+          extra = sorted(names - required)
+          not_passed = sorted(case.get("name", "") for case in cases
+                              if case.get("status") != "run"
+                              or any(list(case.iter(tag)) for tag in ("skipped", "failure", "error")))
+          if missing or extra or not_passed or len(cases) != 2:
+              raise SystemExit(f"thermo-mech chain requires both tests run and pass: "
+                               f"missing={missing}, extra={extra}, not_passed={not_passed}, "
+                               f"testcases={len(cases)}")
+          print("Thermo-mech chain: 2 passed, Skipped=0, NotRun=0")
+          PY
+
       - name: Publish timing summary
         if: always()
         run: |
