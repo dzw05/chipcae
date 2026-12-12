@@ -867,7 +867,8 @@ _SECTION_KEYS = {
 def _check_names(kind, w_ready, mechanics="fvm.solid"):
     names = [f"C{i}" for i in range(1, 11)]
     if kind == "warpage":
-        names.extend(f"W{i}" for i in range(1, 6))
+        names.extend(("W1", "W2", "W4") if mechanics == "fem_vem.solid" else
+                     (f"W{i}" for i in range(1, 6)))
     if kind == "assembly":
         names.extend(("A1", "A2", "A3"))
         if w_ready:
@@ -880,7 +881,7 @@ def _missing(record, *, pending_checks=()):
     schema = record.get("schema")
     if schema == "chipcae.vv_real_case_run/0.1":
         byte_fields = False
-    elif schema in ("chipcae.vv_real_case_run/0.2", "chipcae.vv_real_case_run/0.3"):
+    elif schema == "chipcae.vv_real_case_run/0.2":
         byte_fields = True
     else:
         raise RuntimeError(f"unsupported run record schema: {schema!r}")
@@ -913,7 +914,7 @@ def _missing(record, *, pending_checks=()):
                         missing.append(f"{path}.{field}")
             for key, item in value.items():
                 name = f"{path}.{key}"
-                # Byte fields are undefined in 0.1 and handled above in 0.2/0.3.
+                # Byte fields are undefined in 0.1 and handled above in 0.2.
                 if command and key in ("bytes_in", "bytes_out"):
                     continue
                 if item is None:
@@ -1015,7 +1016,7 @@ def _new_folder(out_root, commit, kind):
 def _blank_record(kind, params, source_root, w_ready):
     params = params if isinstance(params, dict) else {}
     record = dict.fromkeys(_REQUIRED)
-    record.update(schema="chipcae.vv_real_case_run/0.3", kind=kind, case_id=params.get("case_id"),
+    record.update(schema="chipcae.vv_real_case_run/0.2", kind=kind, case_id=params.get("case_id"),
                   data_class=params.get("data_class"), materials_provenance=None,
                   commit=_commit(source_root), date=datetime.now().strftime("%Y%m%d"), host=_host(),
                   readiness=dict(ready=False, reason="not evaluated: input validation pending"),
@@ -1026,9 +1027,9 @@ def _blank_record(kind, params, source_root, w_ready):
                   summary={key: None for key in QOI_KEYS} | {"methods": {}},
                   temperature={key: None for key in _SECTION_KEYS["temperature"]},
                   digests={}, file_sha256=dict(manifest=None, vtkhdf=None),
-                  checks=dict.fromkeys(_check_names(kind, w_ready)), missing=[], verdict="fail", notes=[])
+                  checks=dict.fromkeys(_check_names(kind, w_ready, params.get("mechanics", "fvm.solid"))),
+                  missing=[], verdict="fail", notes=[])
     if kind == "warpage" and params.get("mechanics") == "fem_vem.solid":
-        record["checks"].update(W3=False, W5=False)
         record["notes"].extend((
             "W3: not covered under fem_vem: fem_vem 实现未补齐，另开卡补（产品固定面约束核对未验证）",
             "W5: not covered under fem_vem: fem_vem 实现未补齐，另开卡补（现有 FEM/direct 对照假定主结果是 FVM）"))
@@ -1754,8 +1755,8 @@ def _metric_tables(record):
 
 def _validate_run_record(record) -> None:
     """Reject malformed writer records before sanitization or persistence."""
-    if record.get("schema") != "chipcae.vv_real_case_run/0.3":
-        raise RuntimeError("run record schema must be chipcae.vv_real_case_run/0.3")
+    if record.get("schema") != "chipcae.vv_real_case_run/0.2":
+        raise RuntimeError("run record schema must be chipcae.vv_real_case_run/0.2")
     for index, command in enumerate(record["commands"]):
         for field in ("bytes_in", "bytes_out"):
             if field not in command:

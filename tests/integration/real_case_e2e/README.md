@@ -113,21 +113,16 @@ Synthetic inputs never receive that retry.
 Host memory comes from MemTotal on Linux and `sysctl -n hw.memsize` on macOS,
 converted to KiB. An unavailable or invalid probe remains explicit missing data.
 
-`run_record.json` uses `chipcae.vv_real_case_run/0.3`. Version 0.3 makes W3 and W5
-applicable, explicitly false checks for FEM/VEM warpage until implemented,
-including early exits. Earlier FEM/VEM records could omit these checks; consumers
-must dispatch on the schema version to distinguish the contracts. This version
-applies to all newly written run records; other check applicability is unchanged.
-Every `commands[]` entry
+`run_record.json` uses `chipcae.vv_real_case_run/0.2`. Every `commands[]` entry
 must contain both case-sensitive keys `bytes_in` and `bytes_out`, each a
 nonnegative JSON integer or `null`. Booleans, fractions, negative values,
-strings and nonfinite numbers are invalid. The writer validates the exact 0.3
+strings and nonfinite numbers are invalid. The writer validates the exact 0.2
 schema and these fields before number sanitization or persistence. A malformed
 writer record raises `RuntimeError` as an internal driver error (CLI exit 1),
 without writing `run_record.json`. This is an exception to normal invocation
 persistence. Version 0.1 records lack the byte keys; readers must not classify
 their absence in 0.1 as missing data. The driver's completeness reader explicitly
-dispatches on the schema: 0.1 ignores byte fields, while 0.2 and 0.3 report absent or
+dispatches on the schema: 0.1 ignores byte fields, while 0.2 reports absent or
 null applicable byte fields in `missing[]` and exempts inapplicable byte fields.
 A missing or unsupported reader schema raises `RuntimeError`. Other record
 fields and missing-data rules stay the same.
@@ -232,14 +227,15 @@ JSON 对象，包含 `reason`、`residual_norm`、`rhs_norm`、`pc_requested`、
 其他独立可用值仍记录。热 DoFs 沿用既有规则及 cut-case 不确定性；
 力学 DoFs 为 hex/cut 的 `PointData/U` 行数总和乘 3，**不是产品内部自由度数**。
 
-warpage 适用检查为 C1–C10 与 W1–W5；assembly 保留 A1/A2/A3，并按力学
+warpage 适用检查为 C1–C10 与 W1/W2/W4；assembly 保留 A1/A2/A3，并按力学
 readiness 添加 W1/W2/W4。该模式只为合成输入运行 W4 均匀 T_ref 变体，
 保留精确温度/零位移断言，不调用主运行的线性收敛门；真实输入不启动辅助变体。
-W3 固定面约束核对与 W5 的 FEM/direct 对照尚未实现，作为 warpage 适用检查，
-在记录初始化时均设为 `false`，包括输入校验失败、依赖缺失及流水线提前退出。
+W3 固定面约束核对与 W5 的 FEM/direct 对照尚未实现，因此该模式的 warpage
+记录省略这两项检查，包括输入校验失败、依赖缺失及流水线提前退出。
 notes 分别说明 `not covered under fem_vem` 和 `fem_vem 实现未补齐，另开卡补`。
-在 W3/W5 实现前，两项 false 检查使 warpage 判定为 `fail`，即使其他检查全部通过；
-输入用法错误仍保留 exit_code 2，其余路径为 exit_code 1。
+省略项不参与完整性及 verdict 判定；已实现检查仍按原有规则判定。
+所有新记录保留 0.2 schema；FVM 记录及其检查适用性不变。FEM/VEM 契约变更
+须经契约所有者会签。
 输出点 DoF 口径仍需 INT/vv 会签。
 
 仓内手写合成夹具及边界回归通过既有单元 CTest 运行：

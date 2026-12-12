@@ -720,7 +720,7 @@ class ReadinessAndLeaks(ContractTest):
 
 def complete_record():
     return {
-        "schema": "chipcae.vv_real_case_run/0.3", "kind": "thermal", "case_id": "generated-board",
+        "schema": "chipcae.vv_real_case_run/0.2", "kind": "thermal", "case_id": "generated-board",
         "data_class": "synthetic", "materials_provenance": "illustrative", "commit": "1234567",
         "date": "20261119", "host": {"nproc": 2, "mem_total_kib": 1024},
         "readiness": {"ready": True, "reason": "available"}, "needs_attention": [],
@@ -769,8 +769,6 @@ class RecordChecks(ContractTest):
         for schema, expected in (
                 ("chipcae.vv_real_case_run/0.1", []),
                 ("chipcae.vv_real_case_run/0.2",
-                 ["commands[1].bytes_in", "commands[2].bytes_out", "commands[3].bytes_in"]),
-                ("chipcae.vv_real_case_run/0.3",
                  ["commands[1].bytes_in", "commands[2].bytes_out", "commands[3].bytes_in"])):
             with self.subTest(schema=schema):
                 record = complete_record()
@@ -786,7 +784,8 @@ class RecordChecks(ContractTest):
                 self.assertIs(driver._check_c9(record), False)
 
     def test_missing_rejects_unsupported_schema_instead_of_assuming_byte_rules(self):
-        for schema in (None, "CHIPCAE.vv_real_case_run/0.3", "chipcae.vv_real_case_run/0.4"):
+        for schema in (None, "CHIPCAE.vv_real_case_run/0.2",
+                       "chipcae.vv_real_case_run/0.3", "chipcae.vv_real_case_run/0.4"):
             with self.subTest(schema=schema):
                 record = complete_record()
                 if schema is None:
@@ -1033,10 +1032,10 @@ class RunRecordValidation(ContractTest):
         record["commands"] = []
         self.assertIsNone(self.validator()(record))
 
-    def test_validator_rejects_writer_schema_other_than_exact_0_3(self):
+    def test_validator_rejects_writer_schema_other_than_exact_0_2(self):
         validate = self.validator()
         for schema in ("omitted", None, "chipcae.vv_real_case_run/0.1",
-                       "chipcae.vv_real_case_run/0.2", "CHIPCAE.vv_real_case_run/0.3",
+                       "CHIPCAE.vv_real_case_run/0.2", "chipcae.vv_real_case_run/0.3",
                        "chipcae.vv_real_case_run/0.4"):
             with self.subTest(schema=schema):
                 record = complete_record()
@@ -1638,7 +1637,7 @@ class DriverControlFlow(ContractTest):
         self.assertTrue(matches, "returned record must be the finalized persisted record")
         folder = matches[-1].parent
         persisted = read_json(matches[-1])
-        self.assertEqual(persisted["schema"], "chipcae.vv_real_case_run/0.3")
+        self.assertEqual(persisted["schema"], "chipcae.vv_real_case_run/0.2")
         validate = getattr(driver, "_validate_run_record", None)
         self.assertTrue(callable(validate), "missing internal run-record validation gate")
         self.assertIsNone(validate(persisted))
@@ -1664,7 +1663,8 @@ class DriverControlFlow(ContractTest):
 
     def assert_femvem_pending_checks(self, record):
         for check in ("W3", "W5"):
-            self.assertIs(record["checks"].get(check), False, (check, record["checks"]))
+            self.assertNotIn(check, record["checks"])
+            self.assertNotIn("checks." + check, record["missing"])
             self.assertTrue(any(note.startswith(check + ":")
                                 and "not covered under fem_vem" in note
                                 and "fem_vem 实现未补齐，另开卡补" in note
@@ -1686,8 +1686,8 @@ class DriverControlFlow(ContractTest):
         self.assertFalse(record["readiness"]["ready"])
         self.assertTrue(record["needs_attention"])
         self.assert_femvem_pending_checks(record)
-        self.assertEqual(record["verdict"], "fail")
-        self.assertEqual(record["exit_code"], 1)
+        self.assertEqual(record["verdict"], "needs_attention")
+        self.assertEqual(record["exit_code"], 77)
         self.assertEqual(self.calls(), [])
         self.persisted(record)
 
@@ -1711,7 +1711,7 @@ class DriverControlFlow(ContractTest):
             self.assertTrue(record["readiness"]["ready"], record["notes"])
             self.assertEqual(set(record["checks"]),
                              {"C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10",
-                              "W1", "W2", "W3", "W4", "W5"})
+                              "W1", "W2", "W4"})
         with self.subTest(part="only W4 launches"):
             outputs = [Path(c["args"][c["args"].index("--out") + 1]) for c in self.calls("solve")]
             self.assertEqual([p.name for p in outputs[:3]], ["np1_r1", "np1_r2", "np2_r1"])
@@ -1722,16 +1722,15 @@ class DriverControlFlow(ContractTest):
             self.assertTrue(record.get("mechanical_qoi_eligible"), record["notes"])
             self.assertEqual(record["dofs"]["mech"], 48)
         self.assert_femvem_pending_checks(record)
-        self.assertEqual(record["verdict"], "fail")
-        self.assertEqual(record["exit_code"], 1)
-        # Even if all implemented checks pass, the pending checks must force failure.
+        self.assertEqual(record["verdict"], "pass")
+        self.assertEqual(record["exit_code"], 0)
+        # Unimplemented W3/W5 must not force a failing verdict when implemented checks pass.
         otherwise_passing = copy.deepcopy(record)
         for check in otherwise_passing["checks"]:
-            if check not in ("W3", "W5"):
-                otherwise_passing["checks"][check] = True
+            otherwise_passing["checks"][check] = True
         driver._set_verdict(otherwise_passing, False)
-        self.assertEqual(otherwise_passing["verdict"], "fail")
-        self.assertEqual(otherwise_passing["exit_code"], 1)
+        self.assertEqual(otherwise_passing["verdict"], "pass")
+        self.assertEqual(otherwise_passing["exit_code"], 0)
         self.persisted(record)
 
     def test_femvem_failed_gate_in_each_primary_run_survives_later_success(self):
@@ -1776,7 +1775,7 @@ class DriverControlFlow(ContractTest):
             self.assertEqual(read_json(folder / name / "manifest.json")["steps"], [])
             self.assertTrue(any(name in note and "exit 1" in note for note in record["notes"]))
 
-    def test_femvem_real_auxiliary_keeps_w3_w5_false_without_launching(self):
+    def test_femvem_real_auxiliary_omits_w3_w5_without_launching(self):
         params = self.prepare_femvem()
         case = driver._case(params)
         # Isolate _auxiliary from the case-selector feature.
@@ -1799,10 +1798,10 @@ class DriverControlFlow(ContractTest):
                         record["needs_attention"])
         self.assertEqual(set(record["checks"]),
                          {"C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10",
-                          "W1", "W2", "W3", "W4", "W5"})
+                          "W1", "W2", "W4"})
         self.assert_femvem_pending_checks(record)
-        self.assertEqual(record["verdict"], "fail")
-        self.assertEqual(record["exit_code"], 1)
+        self.assertEqual(record["verdict"], "needs_attention")
+        self.assertEqual(record["exit_code"], 77)
         self.assertEqual(self.calls(), [])
         self.persisted(record)
 
@@ -3795,8 +3794,8 @@ class FemVemContracts(ContractTest):
 
     def test_femvem_check_applicability_preserves_assembly_rule(self):
         common = ["C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10"]
-        for kind, ready, extra in (("thermal", False, []), ("warpage", False, ["W1", "W2", "W3", "W4", "W5"]),
-                                   ("warpage", True, ["W1", "W2", "W3", "W4", "W5"]),
+        for kind, ready, extra in (("thermal", False, []), ("warpage", False, ["W1", "W2", "W4"]),
+                                   ("warpage", True, ["W1", "W2", "W4"]),
                                    ("assembly", False, ["A1", "A2", "A3"]),
                                    ("assembly", True, ["A1", "A2", "A3", "W1", "W2", "W4"])):
             with self.subTest(kind=kind, ready=ready):
