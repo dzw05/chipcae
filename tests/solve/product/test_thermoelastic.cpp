@@ -219,6 +219,30 @@ void colagg_product() {
     std::cout << std::setprecision(17) << "product colagg iterations=" << result.iterations
               << " true_relative=" << result.residual_norm / result.rhs_norm
               << " independent_relative=" << independent_relative << " error=" << error << '\n';
+    // Change the solved vector after the component has reported convergence.
+    // The product must measure the returned vector rather than reuse that report.
+    constexpr double perturbation = 1e-9;
+    const auto perturbed =
+        take(pf::internal::solve_observed(grid,
+                                          thermal,
+                                          p,
+                                          [](bool assembled, Mat, ::Vec, ::Vec solution, KSP) {
+                                              if (!assembled)
+                                                  require(VecScale(solution, 1 + perturbation) == 0,
+                                                          "perturb solved vector");
+                                          }),
+             "colagg product independently measures perturbed solution");
+    require(std::abs(perturbed.residual_norm / perturbed.rhs_norm - perturbation) <= 1e-12,
+            "reported product residual follows the returned solution, not component residual");
+    const auto rejected = pf::internal::solve_observed(
+        grid, thermal, p, [](bool assembled, Mat, ::Vec, ::Vec solution, KSP) {
+            if (!assembled)
+                require(VecScale(solution, 1 + 1e-6) == 0, "perturb solution beyond product gate");
+        });
+    require(!rejected && rejected.error().path == "vem/solver" &&
+                rejected.error().reason.find("true residual failed multiplicative R5 gate") !=
+                    std::string::npos,
+            "independent product residual rejects a solution above the unchanged R5 gate");
     auto zero = p;
     for (auto& c : zero.cells)
         c.material.alpha = 0;

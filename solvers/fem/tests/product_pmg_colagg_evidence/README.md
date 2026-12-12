@@ -364,6 +364,35 @@ prefix): `must-scope-build.log`, `must-scope-related.log` / `.xml` (loader
 failure), `must-scope-related-env.log` / `.xml` (passing run) and
 `must-scope-format.log`.
 
+#### Residual-review follow-up on `03b45751`
+
+One unchanged 64×48, levels=0, np1 trial followed the final related tests.
+The input, observer and resource-monitor hashes match the preceding trial.
+The production source is byte-identical to the reviewed HEAD; the freshly
+rebuilt Release executable has its own recorded hash. Only external output,
+log and MPI temporary destinations changed. The original gates were retained.
+
+| Observation | Value |
+| --- | --- |
+| Invocation preflight 1-minute load / MemAvailable | 5.53076171875 / 6522656 KiB = 6369.78125 MiB |
+| Stop condition | Box MemAvailable 4179588 KiB = 4081.62890625 MiB, below 4 GiB |
+| Largest observed process VmHWM | 1914876 KiB = 1869.99609375 MiB |
+| Monitored runtime before termination | 53.69014604401309 s |
+| Child exit / monitor exit | SIGTERM (-15) / 99 (resource stop) |
+| Thermal Dot2 / double residual; iterations | 4.1361725750449512e-13 / 8.1102067117486865e-13; 92 |
+| Completed coarse-LU record / mechanics diagnostic / displacement file | None / none / none |
+
+No numerical run followed this stop. The process peak is not an LU-memory
+measurement. The required coarse dimension, factor nonzeros, memory and time
+remain unproven; no explicit M3-LS/architect waiver was found. The CodeBuddy
+advisory MUST is verified and remains open, as does the matching OAI MUST.
+
+Use the additional-resolution command below with `PRODUCT_COARSE_METRICS`
+and `--out` under `$EVIDENCE_DIR/residual-audit-real-plane-64x48/` and monitor
+log `$LOG_DIR/residual-audit-real-plane-64x48.log` (same card prefix).
+The trial's `provenance.json` and `verification.json`, and the monitor's
+`.log.resources.json`, preserve the command, hashes, gates and missing records.
+
 Existing component refinement evidence from the successful baseline ar-scan
 (the component files are unchanged):
 
@@ -527,10 +556,55 @@ ineffective. These observations do not close the review items. A brief change
 is required before altering those prescribed policies; no production code,
 public interface, component, test assertion or threshold is changed here.
 
+## Residual-source review verification on `03b45751`
+
+The residual-source MUST is not reproduced on the reviewed HEAD. The
+component value populates the diagnostic `ksp_residual` only. After the PETSc
+block, the product multiplies the returned solution by the reduced MFEM
+matrix, forms `A*x-b` on free DOFs, and assigns its norm to
+`Result.residual_norm` before the unchanged multiplicative R5 gate. The PETSc
+solution aliases that same solution storage. The independently recomputed
+PETSc `true_residual` is another diagnostic; neither diagnostic is assigned
+to the public result. No production change is needed for this finding.
+
+The existing colagg test now distinguishes these sources by scaling the
+solution after component convergence through the internal test observer.
+Scaling by `1+1e-9` must produce a product relative residual within `1e-12`
+of `1e-9`; scaling by `1+1e-6` must fail the existing `1e-7` product guard.
+The original unperturbed analytic and independent `1e-12` acceptance checks
+remain unchanged. These injected cases test reporting and the internal
+guard, and do not establish acceptance of a perturbed solution at `1e-12`.
+
+Both related tests passed against the reviewed production source (2/2,
+14.67 s). A temporary mutation that instead reports the component residual
+failed the new reporting assertion in `solve_product_thermoelastic` (CTest
+exit 8). The mutation was restored byte-for-byte and is not committed.
+External log basenames use the same card prefix: `residual-audit-build.log`,
+`residual-audit-related.log` / `.xml`, `residual-mutant-build.log`, and
+`residual-mutant.log` / `.xml`. The unchanged production source is preserved
+in the external evidence directory's `residual-audit/` subdirectory.
+
+After restoring the source, the Release build of the product test, CLI test
+and solver succeeded. The final related selection passed 2/2, 0 failures,
+in 14.85 s (thermoelastic 2.21 s, CLI 12.62 s):
+
+```sh
+cmake --build "$BUILD" --parallel 2 --target \
+  chipcae_test_product_thermoelastic chipcae_test_product_cli chipcae-solve
+ctest --test-dir "$BUILD" -j1 --output-on-failure \
+  -R '^(solve_product_cli|solve_product_thermoelastic)$'
+```
+
+Only these related tests were run; the mutation check selected
+`^solve_product_thermoelastic$`. No full CTest suite was run. Pinned
+clang-format 23.1.5 was clean. Final logs (same card prefix) are
+`residual-final-build.log` and `residual-final-related.log` / `.xml`;
+`residual-final-preflight.log` records the start-condition waits.
+
 ## Unverified scope
 
 Real board scale, macOS arm64 behavior and Mac peak RSS are not measured here.
 No Mac command or real customer dataset is used. Cut-column support is measured
 only on the synthetic cases above and is not expanded by this change.
-None of the four synthetic 64×48 runs completed the coarse-LU check;
+None of the five synthetic 64×48 runs completed the coarse-LU check;
 small-case and component results do not close that gap.
