@@ -85,6 +85,12 @@ if(_solve_backend)
     add_test(NAME solve_pipeline COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/test_pipeline.py $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE})
     set_tests_properties(solve_pipeline PROPERTIES TIMEOUT 600)
+    add_test(NAME solve_np2_rerun_rank_exit COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_np2_rerun_rank_exit.py
+        $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE})
+    set_tests_properties(solve_np2_rerun_rank_exit PROPERTIES
+        TIMEOUT 300 PROCESSORS 2 LABELS "solve;mpi;io;numerical;tierA"
+        ENVIRONMENT "OMP_NUM_THREADS=2;OPENBLAS_NUM_THREADS=1;OMPI_ALLOW_RUN_AS_ROOT=1;OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1")
 endif()
 
 # Compare the public solver and preview canonical mesh contracts at np=1 and np=2.
