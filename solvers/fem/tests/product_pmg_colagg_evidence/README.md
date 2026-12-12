@@ -16,8 +16,8 @@ acceptance tests are retained without rewriting history.
 64×48 resolution check.** Acceptance items 1–6 have the measurements below,
 including all 16 regressions, bit-identical legacy-PC digests, thermal Dot2,
 C7/C8 and the 4/8/16 sequence. The architect's additional real-board-resolution
-coarse-LU check remains **not proven**. The review follow-up below reproduced
-the resource stop before coarse setup; no waiver has been supplied and the
+coarse-LU check remains **not proven**. The review follow-ups below reproduced
+resource stops before coarse setup; no waiver has been supplied and the
 review MUST remains open. This card is not claimed complete.
 
 ## E2E driver not yet adapted to fem_vem (card A)
@@ -272,6 +272,54 @@ this follow-up. External logs (same card prefix) are `review-build.log`,
 Pinned clang-format 23.1.5 `-i` followed by `--dry-run --Werror` was clean on
 the existing implementation and C++ acceptance file, with no source diff.
 
+#### Confirmed-MUST follow-up on `f252161a`
+
+The required 64×48 check was attempted again with the original case/profile,
+Release executable, coarse observer and resource monitor. The executable,
+observer and input SHA256 values match the preceding follow-up; the reused
+monitor's hash is also recorded. Only output/log and MPI temporary destinations
+changed. The monitor's load, available-memory and per-process RSS gates were
+retained. No solver parameter, mesh, algorithm or test was changed.
+
+| Observation | Value |
+| --- | --- |
+| Preflight 1-minute load / MemAvailable | 5.77587890625 / 4557524 KiB = 4450.70703125 MiB |
+| Stop condition | Box MemAvailable 4095688 KiB = 3999.6953125 MiB, below 4 GiB |
+| Largest observed process VmHWM | 109392 KiB = 106.828125 MiB |
+| Monitored runtime before termination | 1.7317103419918567 s |
+| Child exit / monitor exit | SIGTERM (-15) / 99 (resource stop) |
+| Completed thermal exit / coarse-LU record / mechanics diagnostic / displacement file | None / none / none / none |
+
+The trial waited for the prescribed start conditions; an additional wait for
+8 GiB of available memory did not obtain that headroom. It then started under
+the original gates, and the monitor stopped it when box memory fell below
+4 GiB. The process peak is not an LU-memory measurement. This run provides
+no coarse factor dimension, memory or time and does **not** close the MUST.
+No further numerical trial was started after this stop.
+
+The current M3-LS ruling U-20261212-062 explicitly retains the architect's
+additional-resolution requirement. It is not a waiver. No new explicit
+waiver is available; merge remains blocked on a completed check within the
+existing gates or an explicit M3-LS/architect disposition of that requirement.
+
+The command is the additional-resolution command below with
+`PRODUCT_COARSE_METRICS` and `--out` under
+`$EVIDENCE_DIR/confirmed-must-real-plane-64x48/`, and monitor log
+`$LOG_DIR/confirmed-must-real-plane-64x48.log` (same card prefix). Its
+`.log.resources.json` records the stop. The trial directory's `preflight.json`
+and `verification.json` record the source SHA, start observations, executable,
+observer, monitor and input hashes, and missing completion records. The
+resource-wait logs preserve the scheduling observations.
+
+The Release target build succeeded. The requested related-test command above
+passed 2/2 tests, 0 failures, in 19.88 s (thermoelastic 3.89 s, CLI 15.93 s).
+No other CTest selection or full suite was run. Pinned clang-format 23.1.5
+`-i` followed by `--dry-run --Werror` was clean on the existing implementation
+and C++ acceptance file, with no source diff. External logs (same card prefix)
+are `confirmed-must-build.log`, `confirmed-must-related.log`,
+`confirmed-must-related.xml`, `confirmed-must-resources-wait.log`,
+`confirmed-must-headroom-wait.log` and `confirmed-must-real-plane-64x48.log`.
+
 Existing component refinement evidence from the successful baseline ar-scan
 (the component files are unchanged):
 
@@ -418,5 +466,5 @@ history; its repository changes only extend this evidence README.
 Real board scale, macOS arm64 behavior and Mac peak RSS are not measured here.
 No Mac command or real customer dataset is used. Cut-column support is measured
 only on the synthetic cases above and is not expanded by this change.
-Neither synthetic 64×48 run completed the coarse-LU check;
+None of the three synthetic 64×48 runs completed the coarse-LU check;
 small-case and component results do not close that gap.
