@@ -265,7 +265,7 @@ records missing coarse/mechanics/output evidence, the source SHA and hashes
 of the executable, observer and input files.
 
 The Release target build succeeded. The requested related-test command
-`ctest --test-dir "$BUILD" -j1 --output-on-failure -R "$(/workspace/tasks/related-tests.sh --name solve-ls-femvem-pmg-colagg-product)"`
+`ctest --test-dir "$BUILD" -j1 --output-on-failure -R '^(solve_product_cli|solve_product_thermoelastic)$'`
 passed 2/2 tests, 0 failures, in 14.72 s; no other CTest selection was run in
 this follow-up. External logs (same card prefix) are `review-build.log`,
 `review-related.log`, `review-related.xml` and `review-real-plane-64x48.log`.
@@ -319,6 +319,50 @@ and C++ acceptance file, with no source diff. External logs (same card prefix)
 are `confirmed-must-build.log`, `confirmed-must-related.log`,
 `confirmed-must-related.xml`, `confirmed-must-resources-wait.log`,
 `confirmed-must-headroom-wait.log` and `confirmed-must-real-plane-64x48.log`.
+
+#### Scope-limited MUST follow-up on `1f0bf1d4`
+
+The unchanged 64×48 case/profile, Release executable, coarse observer and
+resource monitor were used for one further trial after the scoped regression.
+Their SHA256 values match the preceding confirmed-MUST attempt. Only external
+output/log and MPI temporary destinations changed. The monitor retained the
+load, available-memory and per-process RSS gates.
+
+| Observation | Value |
+| --- | --- |
+| Invocation preflight 1-minute load / MemAvailable | 3.57763671875 / 7728556 KiB = 7547.41796875 MiB |
+| Stop condition | Box MemAvailable 4174796 KiB = 4076.94921875 MiB, below 4 GiB |
+| Largest observed process VmHWM | 1198816 KiB = 1170.71875 MiB |
+| Monitored runtime before termination | 50.50467602798017 s |
+| Child exit / monitor exit | SIGTERM (-15) / 99 (resource stop) |
+| Last completed thermal Dot2 / double residual | 4.1361725750449512e-13 / 8.1102067117486865e-13 |
+| Completed coarse-LU record / mechanics diagnostic / displacement file | None / none / none |
+
+The available-memory stop occurred before a completed coarse setup record.
+The process peak is not an LU-memory measurement. Coarse dimension, factor
+nonzeros, LU memory and factor time remain unproven at 64×48. No further
+numerical run followed the stop. The retained ruling is not a waiver; this
+MUST remains open pending completed measurements within the existing gates
+or an explicit M3-LS/architect disposition.
+
+Use the additional-resolution command below with `PRODUCT_COARSE_METRICS`
+and `--out` under `$EVIDENCE_DIR/must-scope-real-plane-64x48/` and monitor log
+`$LOG_DIR/must-scope-real-plane-64x48.log` (same card prefix). The trial's
+`preflight.json`, `provenance.json` and `verification.json` preserve start
+observations, hashes and missing completion records; the log's
+`.resources.json` preserves the stop.
+
+The Release target build passed. The same explicit two-test CTest selection
+passed 2/2, 0 failures, in 14.59 s (thermoelastic 1.96 s, CLI 12.59 s).
+An initial invocation failed in the dynamic loader because the runtime
+library path omitted PETSc and parallel HDF5; after restoring the configured
+PETSc, HDF5, hypre and dependency library directories in `LD_LIBRARY_PATH`,
+both unchanged tests passed. No full suite or other CTest selection was run.
+Pinned clang-format 23.1.5 `--dry-run --Werror` passed on the existing product
+implementation and C++ acceptance file. External log basenames (same card
+prefix): `must-scope-build.log`, `must-scope-related.log` / `.xml` (loader
+failure), `must-scope-related-env.log` / `.xml` (passing run) and
+`must-scope-format.log`.
 
 Existing component refinement evidence from the successful baseline ar-scan
 (the component files are unchanged):
@@ -461,10 +505,32 @@ together in `76d927f5`, without a separate failing-test commit. The present
 resume starts from that existing implementation and retains all assertions and
 history; its repository changes only extend this evidence README.
 
+## Review scope disposition on `1f0bf1d4`
+
+The machine-local helper path in the follow-up CTest command is replaced by
+its explicit two-test selection. No internal absolute path remains in this
+README. The evidence file is retained because it is explicitly allowed by
+the brief's file scope and required by acceptance item 7.
+
+The two implementation MUSTs remain unresolved under the current brief:
+
+| Review item | Current brief constraint |
+| --- | --- |
+| Observe the actual component PC before reporting `pc_used` | Dispatch contract item 1 explicitly requires direct assignment of `pmg_colagg`, without `PCGetType`, and states that the shared comparison is naturally false on this path. |
+| Propagate caller stopping settings or reject unsupported settings | The brief explicitly requires component-owned 1e-12 / 1000 stopping constants, forbids changing the component, and excludes reading case `solver.linear.rtol` / `max_iter`. |
+
+The public `Problem` has no tolerance or iteration-limit fields. `kRtol`
+(1e-11) and `kMaxIterations` (1000) are internal constants for the legacy PC
+branch. The component sets its own tolerances during setup and on every CG
+restart, so adding a `KSPSetTolerances` call before the component would be
+ineffective. These observations do not close the review items. A brief change
+is required before altering those prescribed policies; no production code,
+public interface, component, test assertion or threshold is changed here.
+
 ## Unverified scope
 
 Real board scale, macOS arm64 behavior and Mac peak RSS are not measured here.
 No Mac command or real customer dataset is used. Cut-column support is measured
 only on the synthetic cases above and is not expanded by this change.
-None of the three synthetic 64×48 runs completed the coarse-LU check;
+None of the four synthetic 64×48 runs completed the coarse-LU check;
 small-case and component results do not close that gap.
