@@ -6,16 +6,28 @@ I22 §7; `variant=colgmg_highar` is diagnostic text, outside the result contract
 No component algorithm, schema, public interface, tolerance or iteration budget
 is changed.
 
-**Status: stopped at an out-of-scope E2E acceptance failure.** The two changed
-CTest entries pass, and the 4×4 mechanics residual/iteration/C7/C8 gates pass.
-The prescribed temporary card-A harness still reports overall `verdict=fail`:
-its C2/W1 checks require FVM cell-center method strings and an `fvm.solid`
+The 2026-12-12 M3-LS ruling U-20261212-062 authorizes continuation after the
+earlier driver failure: acceptance item 3 gates mechanics reason, true residual,
+iterations, C7/C8 and the thermal Dot2 residual. The driver's overall verdict
+and C1/C2/W1/C9 are outside this card's gates. Existing implementation and
+acceptance tests are retained without rewriting history.
+
+**Status: stopped on the box available-memory condition during the additional
+64×48 resolution check.** Acceptance items 1–6 have the measurements below,
+including all 16 regressions, bit-identical legacy-PC digests, thermal Dot2,
+C7/C8 and the 4/8/16 sequence. The architect's additional real-board-resolution
+coarse-LU check remains **not proven**. No numerical run was started after the
+resource stop; this card is not claimed complete.
+
+## E2E driver not yet adapted to fem_vem (card A)
+
+The prescribed temporary card-A harness reports overall `verdict=fail`.
+Its C2/W1 checks require FVM cell-center method strings and an `fvm.solid`
 residual event. Its PC audit reads only `FVM_LINEAR`, ignores the actual
 `VEM_LINEAR` request/observation and compares the thermal `gamg` against the
-mechanical `pmg_colagg` request. C1/C2/W1/C9 are false. These checks belong to
-`tools/vv/real_case_e2e.py`, explicitly excluded from this card. Per the stop
-instruction, no driver assertion was changed and no 8/16 refinement or further
-numerical rerun was attempted. This is not a completed E2E acceptance.
+mechanical `pmg_colagg` request. C1/C2/W1/C9 are false. Driver adaptation belongs
+to card A; neither `tools/vv/real_case_e2e.py` nor the temporary harness is
+changed here. These observations do not establish real-board E2E acceptance.
 
 The component uses a true relative residual gate of 1e-12, a total budget of
 1000 CG iterations and its existing restart limit. Acceptance separately requires
@@ -33,8 +45,9 @@ return the component's reason without a Result or a fallback.
 
 Linux box, Release, GCC 14, MFEM 4.10.0, PETSc 3.24.3 with hypre 3.2.1,
 parallel HDF5, one OpenMP/OpenBLAS thread. Baseline: `d35818f3`.
-Set `EVIDENCE_DIR` to the external task log directory and `BUILD` to the Release
-build directory; generated inputs and output fields are kept outside the repo.
+Set `LOG_DIR` to the external task log directory, `EVIDENCE_DIR` to its card
+`*-evidence/` subdirectory and `BUILD` to the Release build directory;
+generated inputs and output fields are kept outside the repo.
 All build/test tools use the task shim first on PATH and at most two build jobs.
 Measurements start only with load at most 6 and MemAvailable at least 4 GiB;
 the per-process RSS limit is 4096 MiB.
@@ -79,9 +92,10 @@ arguments only satisfy its existing configure-time reference requirement.
 | Cut order 1 / order 2 | Both succeed; displacement errors 7.9999723656512278e-14 / 4.4403457480341464e-14 |
 | 4×4 np1 repeats C7 / np1–np2 C8 | Both true; C8 uses the existing 1e-8 relative tolerance |
 | Overall card-A E2E verdict | FAIL: C1/C2/W1/C9; outside this card's file scope |
-| 8/16 refinement / ratio at most 1.5 | Not run after the stop |
-| Full regression after implementation | Not run after the stop; only the two changed CTest entries were rerun |
-| boomeramg comparison / before–after PC digests | Baseline digests captured; branch comparison not run after the stop |
+| 4/8/16 refinement / ratio at most 1.5 | Pass: 14 / 15 / 18 iterations; 18/14 = 1.2857142857142858 |
+| Prescribed regression after implementation | 16/16 passed, 667.92 s; full repository suite reserved for CI |
+| boomeramg comparison / before–after PC digests | Comparison recorded below; gamg and boomeramg dataset hashes both bit-identical |
+| Architect's additional coarse-LU check at real-board in-plane resolution | Not proven: 64×48 synthetic run stopped on box MemAvailable below 4 GiB |
 
 4×4 board mechanics measurements (2673 matrix rows, including six essential
 rows; 397496 fine nonzeros):
@@ -109,9 +123,113 @@ The np1 repeat driver digest is
 on both runs. The np2 digest is
 `90bdec38f9e383bb8d01feb03623224490ed34cdec5a1503dc066352747521d8`;
 C8 compares fields with its existing tolerance rather than requiring this hash
-to match np1. Thermal double residuals are 1.0492983268982436e-12 (np1) and
-5.847238320903379e-13 (np2). An explicit thermal Dot2 exit diagnostic was not
-captured; the full thermal acceptance is not claimed here.
+to match np1. The resume reproduced these hashes, mechanics residuals and
+14-iteration counts without changing the driver.
+
+### Thermal Dot2 exit evidence
+
+The resume enables the existing PETSc `-info :ksp` diagnostic. These values
+come from `FVM_THERMAL_EXIT rho=...`, the thermal solver's Dot2 residual at
+exit; `rho_double` is diagnostic only. No solver option changing tolerances,
+preconditioners, restart limits or refinement is injected.
+
+| 4×4 run | Dot2 relative residual | Double relative residual | Iterations | Restarts | Refinement steps | Exit verdict |
+| --- | --- | --- | --- | --- | --- | --- |
+| np1 r1 and r2 | 9.9905839807194728e-13 | 1.0492983268982436e-12 | 53 | 1 | 0 | pass |
+| np2 r1 | 5.5501382649797084e-13 | 5.847238320903379e-13 | 50 | 1 | 0 | pass |
+
+Both Dot2 residuals satisfy 1e-12. Thermal observes `gamg`, while mechanics
+observes requested=used=`pmg_colagg`. Logs are the fresh card-A run's
+`logs/solve_np1_r1.stdout.log`, `solve_np1_r2.stdout.log` and
+`solve_np2_r1.stdout.log` under `runs/pmg-product-resume-4`.
+
+### boomeramg comparison (record only)
+
+Same generated board_4layer 4×4 case, np1, identical coordinates and point
+ordering. The maximum relative displacement difference is
+`max(abs(U_pmg-U_boomeramg))/max(abs(U_boomeramg))` over all point datasets;
+the denominator is a global field scale, avoiding division by pinned zeros.
+
+| Quantity | Value |
+| --- | --- |
+| boomeramg reason / iterations / product relative residual | 2 / 399 / 2.122029922380986e-12 |
+| Maximum absolute displacement difference | 1.9893748789041887e-15 m |
+| Maximum absolute boomeramg displacement | 7.120492680749357e-06 m |
+| Maximum relative displacement difference | 2.7938725143030804e-10 |
+| pmg_colagg / boomeramg warpage PV | 7.321612241336741e-06 / 7.321612240498015e-06 m |
+| Absolute / relative warpage PV difference | 8.387252481076302e-16 m / 1.1455472108566352e-10 |
+
+PV values use each product manifest's existing `warpage_pv` summary. This
+comparison supplies no expected value or replacement convergence gate.
+
+### Product mesh sequence
+
+Same generated board_4layer geometry, materials and loads, levels=0, np1.
+Each size was run twice by the unchanged harness. Values below are np1 r1;
+both repeats satisfy the residual, iteration and RSS gates. Matrix rows include
+the six essential rows. The independent residual uses extended-precision CSR
+row accumulation on the captured assembled matrix, RHS and final solution.
+
+| nx=ny | DOFs | Fine nnz | reason / iterations / restarts | Product relative residual | Component relative residual | Independent relative residual | setup s | solve s | Peak RSS MiB |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 4 | 2673 | 397496 | 2 / 14 / 0 | 3.943413461251265e-13 | 3.5913238373604985e-13 | 3.2972676211730977e-13 | 0.016097820 | 0.054077361 | 62.58203125 |
+| 8 | 9537 | 1542837 | 2 / 15 / 0 | 4.241531821680904e-13 | 3.605479123068636e-13 | 3.1812591346790587e-13 | 0.048765960 | 0.095604887 | 137.62109375 |
+| 16 | 35937 | 6065497 | 2 / 18 / 0 | 6.3611554085122e-13 | 6.0323659635187543e-13 | 5.851398233854044e-13 | 2.021871276 | 6.937519633 | 436.7890625 |
+
+Every mechanics residual is at most 1e-12, every iteration count is at most
+500, every process remains below 4096 MiB, and iterations(16)/iterations(4)
+is below 1.5. No restart limit, precision, parameter or mesh was adjusted to
+obtain these results. The 8/16 thermal Dot2 residuals are respectively
+3.5937554021653361e-13 / 9.2454118247969919e-13. The existing thermal algorithm
+used one refinement step at 8; the mechanics component used zero restarts and
+no added refinement throughout.
+
+| nx=ny | Coarse dimension | Coarse nnz | LU factor nnz | Coarse factor s |
+| --- | --- | --- | --- | --- |
+| 4 | 411 | 27231 | 34831 | 0.001017439 |
+| 8 | 1451 | 105631 | 199281 | 0.007154073 |
+| 16 | 5451 | 416031 | 1079931 | 0.464763102 |
+
+At 16, an external observer of the existing coarse `KSPSetUp` measured process
+RSS 418.33984375 → 430.703125 MiB during LU, a 12.36328125 MiB increase;
+allocated factor entries were 1079931. PETSc SeqAIJ's `MatInfo.memory` reports
+zero in this build, so it is not used as a factor-memory measurement.
+Solve times include matrix-capture I/O. Shared box load rose after the 16
+measurement had started; those wall times are recorded without claiming
+isolated performance or rerunning for a more favorable time.
+
+### Additional resolution check: resource stop
+
+The architect's 11:30 erratum additionally requires coarse-LU memory and time
+at real-board in-plane resolution. The external existing research record
+`research/linsolve/pr362-highar-alt/RESULTS.md` uses 60×44 as its RB-0
+in-plane reference; the M3 Q10 resolution quoted by the B2 brief is 64×48.
+For this check, the same synthetic board_4layer case was copied with only
+nx/ny changed to 64×48, levels=0, np1. Its geometry, five-layer stack,
+materials, loads, requested PC and solver constants were retained. This
+exercises in-plane resolution only, not a real-board dataset or full stack.
+
+| Observation | Value |
+| --- | --- |
+| Stop condition | Box MemAvailable 4184704 KiB = 4086.625 MiB, below 4 GiB |
+| Largest observed process VmHWM | 4002920 KiB = 3909.1015625 MiB |
+| Monitored runtime before termination | 64.38532284201938 s |
+| Child exit / monitor exit | SIGTERM (-15) / 99 (resource stop) |
+| Last completed thermal Dot2 / double residual | 4.1361725750449512e-13 / 8.1102067117486865e-13 |
+| Completed coarse-LU record / mechanics diagnostic / displacement file | None / none / none |
+
+The monitor terminated the run at the prescribed available-memory condition;
+the observed process RSS had not reached 4096 MiB. There is no completed
+coarse `KSPSetUp` observation, so coarse dimension, factor memory and factor
+time at this resolution are not proven. The whole-process high-water mark
+does not isolate LU memory, and no attribution to LU is made. No retry,
+smaller replacement mesh, parameter change, algorithm change or Mac run was
+attempted after the stop. The existing brief records timings without a
+separate seconds threshold; no new time gate or time-pass claim is introduced.
+
+Evidence: `resume-real-plane-64x48.log` and its `.log.resources.json` report;
+generated inputs/output stay in external `*-evidence/real-plane-64x48/`.
+The missing check and resource stop require M3-LS/architect disposition.
 
 Existing component refinement evidence from the successful baseline ar-scan
 (the component files are unchanged):
@@ -128,28 +246,84 @@ H/A iteration ratio is 15/14 = 1.0714285714; L refinement ratio is
 The larger baseline wire_stack also passed, in 346.57 s, with observed
 VmHWM 3676848 KiB (3590.671875 MiB), below this card's 4096 MiB ceiling.
 
+The fresh 16-test regression passes the same unchanged ar-scan assertions:
+14 / 15 / 19 / 21 iterations and the same four residuals shown above.
+Observed peak RSS for those records is respectively 273.10546875,
+982.125, 982.125 and 2682.8515625 MiB. ar_scan took 90.5373 s;
+wire_stack took 473.782 s and passed. The regression monitor's largest
+observed process VmHWM was 3681784 KiB (3595.4921875 MiB), below 4096 MiB;
+it reported no resource stop. Both changed acceptance entries are included
+(thermoelastic 2.0801 s, CLI 12.5099 s), as are all other 14 required entries.
+The complete CTest log and JUnit report record 16/16 passed, 0 failures,
+667.92 s. No full repository CTest suite was run.
+
 Baseline uncut np1 displacement `VTKHDF/hex/PointData/U` SHA256:
 
 | PC | Baseline hash | Branch hash |
 | --- | --- | --- |
-| gamg | 677bea0b0f02d151c4a32ea19584d05a79d193033aac8950341b47ac667f2512 | Not measured after stop |
-| boomeramg | 20ffad0220e42d29b7f55b4d5c0649a852392379927b592e531490912c01da9c | Not measured after stop |
+| gamg | 677bea0b0f02d151c4a32ea19584d05a79d193033aac8950341b47ac667f2512 | 677bea0b0f02d151c4a32ea19584d05a79d193033aac8950341b47ac667f2512 |
+| boomeramg | 20ffad0220e42d29b7f55b4d5c0649a852392379927b592e531490912c01da9c | 20ffad0220e42d29b7f55b4d5c0649a852392379927b592e531490912c01da9c |
+
+Both baseline and branch were rerun with the identical uncut analytic case,
+np1 and environment during the resume. Every `PointData/U` dataset hash is
+identical, including the three empty blocks (SHA256
+`e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`).
+The new baseline hashes also match the original baseline record.
 
 Additional evidence commands (external tooling and generated artifacts only):
 
 ```sh
-ctest --test-dir "$BUILD" -j1 -V \
-  -R '^(solve_product_thermoelastic|solve_product_cli)$'
-CARDA_MECH=fem_vem.solid CARDA_LINEAR='{"preconditioner":"pmg_colagg"}' \
+set -eu
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+"$PYTHON" "$EVIDENCE_DIR/compare_pcs.py" "$PWD" "$BASELINE_SOLVER" \
+  "$EVIDENCE_DIR/resume-main-digests"
+"$PYTHON" "$EVIDENCE_DIR/compare_pcs.py" "$PWD" \
+  "$BUILD/apps/chipcae-solve/chipcae-solve" "$EVIDENCE_DIR/resume-branch-digests"
+
+export CHIPCAE_IMPORT_EXE="$BUILD/kernel/chipcae-import"
+export CHIPCAE_PREVIEW_EXE="$BUILD/preview/chipcae-preview"
+export CHIPCAE_SOLVE_EXE="$BUILD/apps/chipcae-solve/chipcae-solve"
+export CARDA_MECH=fem_vem.solid PETSC_OPTIONS='-info :ksp'
+export CARDA_LINEAR='{"preconditioner":"pmg_colagg"}'
+export LD_PRELOAD="$EVIDENCE_DIR/capture/build-mpi5/libproduct_matrix_capture.so"
+for N in 4 8 16; do
+  if [ "$N" = 4 ]; then export CHIPCAE_MPIEXEC="$MPIEXEC"; else unset CHIPCAE_MPIEXEC; fi
+  export CARDA_MESH="{\"nx\":$N,\"ny\":$N,\"levels\":0,\"max_ratio\":100,\"min_elems_per_layer\":1}"
+  export PRODUCT_MATRIX_EVIDENCE="$EVIDENCE_DIR/resume-board$N-matrices"
+  mkdir -p "$PRODUCT_MATRIX_EVIDENCE"
+  "$PYTHON" "$EVIDENCE_DIR/run_monitored.py" "$LOG_DIR/resume-board$N.log" \
+    "$PYTHON" "$CARDA_HARNESS" warpage "pmg-product-resume-$N"
+  "$PYTHON" "$EVIDENCE_DIR/check_matrix.py" "$PRODUCT_MATRIX_EVIDENCE"
+done
+unset CHIPCAE_MPIEXEC PRODUCT_MATRIX_EVIDENCE LD_PRELOAD
+CARDA_LINEAR='{"preconditioner":"boomeramg"}' \
 CARDA_MESH='{"nx":4,"ny":4,"levels":0,"max_ratio":100,"min_elems_per_layer":1}' \
-CHIPCAE_IMPORT_EXE="$BUILD/kernel/chipcae-import" \
-CHIPCAE_PREVIEW_EXE="$BUILD/preview/chipcae-preview" \
-CHIPCAE_SOLVE_EXE="$BUILD/apps/chipcae-solve/chipcae-solve" \
-CHIPCAE_MPIEXEC="$MPIEXEC" PRODUCT_MATRIX_EVIDENCE="$EVIDENCE_DIR/board4-matrices" \
-LD_PRELOAD="$EVIDENCE_DIR/capture/build-mpi5/libproduct_matrix_capture.so" \
-"$PYTHON" "$CARDA_HARNESS" warpage pmg-product-4
-"$PYTHON" "$EVIDENCE_DIR/check_matrix.py" "$EVIDENCE_DIR/board4-matrices"
+"$PYTHON" "$EVIDENCE_DIR/run_monitored.py" "$LOG_DIR/resume-boomer4.log" \
+  "$PYTHON" "$CARDA_HARNESS" warpage pmg-product-resume-boomer4
+"$PYTHON" "$EVIDENCE_DIR/compare_board.py" "$CARDA_RUNS"
 ```
+
+The additional resolution check uses the copied synthetic case described
+above and the same resource monitor (run only after the regression finishes
+and the start conditions hold):
+
+```sh
+PRODUCT_COARSE_METRICS="$EVIDENCE_DIR/real-plane-64x48/coarse.jsonl" \
+LD_PRELOAD="$EVIDENCE_DIR/coarse-metrics/build/libproduct_coarse_metrics.so" \
+"$PYTHON" "$EVIDENCE_DIR/run_monitored.py" \
+  "$LOG_DIR/resume-real-plane-64x48.log" \
+  "$BUILD/apps/chipcae-solve/chipcae-solve" \
+  --case "$EVIDENCE_DIR/real-plane-64x48/inputs/case.json" \
+  --profile "$EVIDENCE_DIR/real-plane-64x48/inputs/profile_r1.json" \
+  --out "$EVIDENCE_DIR/real-plane-64x48/output"
+```
+
+`EVIDENCE_DIR` denotes the external `*-evidence/` directory, `LOG_DIR` the
+external task logs, and `CARDA_RUNS` the supplied harness's `runs/` directory.
+For the actual 16 run, the external coarse-setup observer was additionally
+preloaded and `PRODUCT_COARSE_METRICS` named its JSONL output. The monitor
+checks the start load/available-memory conditions and samples child-process
+RSS and box available memory every 0.1 s; it does not alter any solver inputs.
 
 The observer is built separately with plain cmake, Release, PETSc pkg-config,
 the matching MPI wrapper and `OMPI_CXX` set to the system C++ compiler. It is
@@ -166,6 +340,16 @@ contains baseline ar-scan JSON records, baseline field digests, the preserved
 main solver, the matrix observer/checker and generated binary matrices.
 No generated case or field data is committed.
 
+Resume log basenames (same card prefix): `resume-build.log`,
+`resume-regression.log`, `resume-regression.xml`, `resume-main-digests.log`,
+`resume-branch-digests.log`, `resume-board{4,8,16}.log`,
+`resume-board{4,8,16}-independent.log`, `resume-mesh-sequence.json`,
+`resume-boomer4.log`, `resume-comparison.json` and
+`resume-coarse-observer-build.log`, plus `resume-real-plane-64x48.log`.
+Monitored commands also have
+`.log.resources.json` reports. Fresh harness outputs are in
+`runs/pmg-product-resume-{4,8,16,boomer4}`; original outputs are preserved.
+
 ## Scope and test changes
 
 - The old C++ assertion rejected every `pmg_colagg` request. Its replacement
@@ -181,13 +365,17 @@ No generated case or field data is committed.
 - Existing gamg/boomeramg, missing/direct PC and other assertions, thresholds and
   timeouts are unchanged. No CMake registration is added.
 
-The supplied resume description did not match the worktree: HEAD was the clean
-baseline `d35818f3`, with the old rejection and tests, and no earlier task
-implementation or failing-acceptance commit. Tests were therefore revised
-before implementation in this pass, without a separate failing-test commit.
+The first implementation pass found clean baseline `d35818f3`, with the old
+rejection and tests, rather than the implementation/test commits described by
+that pass's resume prompt. Tests were revised before implementation and retained
+together in `76d927f5`, without a separate failing-test commit. The present
+resume starts from that existing implementation and retains all assertions and
+history; its repository changes only extend this evidence README.
 
 ## Unverified scope
 
 Real board scale, macOS arm64 behavior and Mac peak RSS are not measured here.
 No Mac command or real customer dataset is used. Cut-column support is measured
 only on the synthetic cases above and is not expanded by this change.
+The additional synthetic 64×48 run did not complete the coarse-LU check;
+small-case and component results do not close that gap.
