@@ -1459,6 +1459,13 @@ elif name == 'fake-solve':
     if mode == 'signal':
         os.kill(os.getpid(), signal.SIGTERM)
     out = arg('--out')
+    if mode == 'femvem_empty_failure':
+        out.mkdir(parents=True, exist_ok=True)
+        write(out / 'manifest.json', {'schema_version': 'chipcae.results/1.0',
+                                      'steps': [], 'summary': []})
+        shutil.copyfile(root / 'thermal-before-failure.bin', out / 'events.bin')
+        sys.stderr.write('vem/solver: KSP/PC failed explicit product solver contract\n')
+        sys.exit(1)
     fail_run = (out.name == os.environ.get('REALCASE_TEST_FAIL_RUN')
                 and not {'attempt_2', 'auxiliary'} & set(out.parts))
     if fail_run and mode == 'fail_solve':
@@ -1695,6 +1702,29 @@ class DriverControlFlow(ContractTest):
                 self.assertNotIn("W3", record["checks"])
                 self.assertNotIn("W5", record["checks"])
                 self.persisted(record)
+
+    def test_femvem_nonzero_product_exit_with_empty_results_fails_closed(self):
+        params = self.prepare_femvem()
+        partial = (residual_frame([("fvm.conduction", "T", 7, 1e-13)])
+                   + log_frame("FVM_LINEAR " + json.dumps(THERMAL_LINEAR)))
+        (self.root / "thermal-before-failure.bin").write_bytes(partial)
+        os.environ["REALCASE_TEST_MODE"] = "femvem_empty_failure"
+        record = self.invoke("warpage", params=params, nps=[1, 2])
+        self.assertEqual(record["exit_code"], 1)
+        self.assertEqual(record["verdict"], "fail")
+        self.assertIs(record["checks"]["C1"], False)
+        self.assertIs(record["checks"]["C9"], False)
+        for check in ("C2", "W1", "C3", "C5", "C7", "C8"):
+            self.assertIsNone(record["checks"][check], (check, record["notes"]))
+        self.assertEqual(record["solver"], [])
+        self.assertEqual(record["digests"], {})
+        self.assertFalse(record.get("mechanical_qoi_eligible"))
+        self.assertFalse(any("driver exception" in note for note in record["notes"]))
+        self.assertFalse(any(c["stage"].startswith("readback_") for c in record["commands"]))
+        folder = self.persisted(record)
+        for name in ("np1_r1", "np1_r2", "np2_r1"):
+            self.assertEqual(read_json(folder / name / "manifest.json")["steps"], [])
+            self.assertTrue(any(name in note and "exit 1" in note for note in record["notes"]))
 
     def test_femvem_real_auxiliary_branch_excludes_w3_w5_without_launching(self):
         params = self.prepare_femvem()

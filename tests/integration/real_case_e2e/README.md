@@ -215,6 +215,9 @@ JSON 对象，包含 `reason`、`residual_norm`、`rhs_norm`、`pc_requested`、
 且 case、requested、used 三者预条件子一致并属于允许集合。边界相等及零迭代可通过。
 零右端不在本门范围。缺失、重复、损坏日志或必需事件缺失均失败；
 一次主运行失败不会被后续成功覆盖。
+若产品非零退出且只留下空结果 manifest，驱动保持 C1 为 false、整体为
+`fail`（exit_code 1）；依赖结果的检查保持未测或失败，不从空结果生成 QoI，
+也不以 case 声明值补造有效求解器诊断。
 
 热场要求恰好一条同 rank/level/kind 的 `FVM_LINEAR` thermal 记录，
 有效 `pc` 须为 `gamg`，`its`、`residual` 保留作诊断；热双精度残差不设阈值，
