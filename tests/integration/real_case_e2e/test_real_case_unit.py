@@ -2,6 +2,7 @@
 import copy
 from functools import wraps
 import hashlib
+import inspect
 import json
 import math
 import os
@@ -34,6 +35,11 @@ DEFAULT_LOADS = [
     {"type": "convection", "target": "face:zmax", "h": 1000, "T_inf": 348.15},
 ]
 ENERGY = {"heat_in": 1., "heat_out": 1., "imbalance": 1e-9, "iterations": 7}
+FEMVEM = "fem_vem.solid"
+FEMVEM_WARPAGE = "Hex27 Q2 + prism VEM k=1 top point DOFs; least-squares plane removal"
+VEM_LINEAR = {"order": 1, "reason": 2, "residual_norm": 1e-12, "rhs_norm": 1.,
+              "pc_requested": "gamg", "pc_used": "gamg"}
+THERMAL_LINEAR = {"field": "thermal", "pc": "gamg", "its": 7, "residual": 1.0493e-12}
 
 
 def require_h5py():
@@ -93,28 +99,45 @@ def residual_frame(points, seq=1):
     return frame(18, payload + struct.pack("<I", 0), seq)
 
 
-def log_frame(message, level=1, seq=2):
-    return frame(20, struct.pack("<ii", level, 0) + string(message)
+def log_frame(message, level=1, seq=2, rank=0):
+    return frame(20, struct.pack("<ii", level, rank) + string(message)
                  + string("") + struct.pack("<I", 0), seq)
 
 
-def event_bytes(solid=True, energy=None):
+def event_bytes(solid=True, energy=None, *, mechanics="fvm.solid", iterations=9,
+                vem_linear=None, thermal_linear=None):
     points = [("fvm.conduction", "T", 7, 1e-13)]
     if solid:
-        points.append(("fvm.solid", "U", 9, 2e-13))
-    return (residual_frame(points)
-            + log_frame("FVM_ENERGY " + json.dumps(ENERGY if energy is None else energy)))
+        points.append((mechanics, "U", iterations, 2e-13))
+    raw = (residual_frame(points)
+           + log_frame("FVM_ENERGY " + json.dumps(ENERGY if energy is None else energy)))
+    if mechanics == FEMVEM:
+        raw += log_frame("VEM_LINEAR " + json.dumps(
+            VEM_LINEAR if vem_linear is None else vem_linear), seq=3)
+        raw += log_frame("FVM_LINEAR " + json.dumps(
+            THERMAL_LINEAR if thermal_linear is None else thermal_linear), seq=4)
+    return raw
 
 
-def decoded_fixture(solid=True, energy=None):
+def decoded_fixture(solid=True, energy=None, *, mechanics="fvm.solid", iterations=9,
+                    vem_linear=None, thermal_linear=None):
     points = [{"solver": "fvm.conduction", "field": "T", "iterations": 7, "residual": 1e-13}]
     if solid:
-        points.append({"solver": "fvm.solid", "field": "U", "iterations": 9, "residual": 2e-13})
-    return points + [{"level": 1, "rank": 0,
-                      "message": "FVM_ENERGY " + json.dumps(ENERGY if energy is None else energy)}]
+        points.append({"solver": mechanics, "field": "U", "iterations": iterations, "residual": 2e-13})
+    events = points + [{"level": 1, "rank": 0,
+                       "message": "FVM_ENERGY " + json.dumps(ENERGY if energy is None else energy)}]
+    if mechanics == FEMVEM:
+        for event in events:
+            event["kind"] = 18 if "solver" in event else 20
+        for name, diagnostic in (("VEM_LINEAR", VEM_LINEAR if vem_linear is None else vem_linear),
+                                 ("FVM_LINEAR", THERMAL_LINEAR if thermal_linear is None else thermal_linear)):
+            events.append({"kind": 20, "level": 1, "rank": 0,
+                           "message": name + " " + json.dumps(diagnostic)})
+    return events
 
 
-def make_run(root, *, thermal_only=False, endian="<", compressed=False):
+def make_run(root, *, thermal_only=False, endian="<", compressed=False,
+             mechanics="fvm.solid", iterations=9, vem_linear=None, thermal_linear=None):
     """Two hex control volumes, an empty cut block and valid exporter metadata."""
     h5py = require_h5py()
     root.mkdir(parents=True, exist_ok=True)
@@ -167,12 +190,16 @@ def make_run(root, *, thermal_only=False, endian="<", compressed=False):
         {"name": "U_mag_max", "value": 0. if thermal_only else 2e-5, "unit": "m",
          "method": THERMAL_ONLY if thermal_only else "FVM cell centers"},
     ]
+    if mechanics == FEMVEM and not thermal_only:
+        summary[0]["method"] = FEMVEM_WARPAGE
+        summary[2]["method"] = "Hex27/prism point DOFs"
     manifest = {"schema_version": "chipcae.results/1.0", "steps": [{"n": 0, "file": "out/step-0.vtkhdf"}],
                 "summary": summary, "mesh": {"nx0": 2, "ny0": 1, "L": 0, "nz": 1,
                                             "padded_cells": 2, "mesh_sha256": "a" * 64},
                 "partitions": {"per_step": [1], "solver_fixed_per_run": True}}
     write_json(root / "manifest.json", manifest)
-    raw = event_bytes(solid=not thermal_only)
+    raw = event_bytes(solid=not thermal_only, mechanics=mechanics, iterations=iterations,
+                      vem_linear=vem_linear, thermal_linear=thermal_linear)
     if thermal_only:
         raw += log_frame(THERMAL_ONLY, level=2, seq=3)
     (root / "events.bin").write_bytes(raw)
@@ -1441,6 +1468,8 @@ elif name == 'fake-solve':
     shutil.copytree(root / 'template', out, dirs_exist_ok=True)
     if fail_run and mode == 'fail_events':
         (out / 'events.bin').write_bytes(b'invalid event log')
+    if fail_run and mode == 'femvem_gate_failure':
+        shutil.copyfile(root / 'femvem-bad-events.bin', out / 'events.bin')
     manifest_path = out / 'manifest.json'
     manifest = json.loads(manifest_path.read_text())
     ranks = profile['ranks']
@@ -1612,6 +1641,104 @@ class DriverControlFlow(ContractTest):
         self.assertTrue((folder / "run_record.md").is_file())
         self.assertTrue((folder / "result.json").is_file())
         return folder
+
+    def prepare_femvem(self, *, fvm_unready=False):
+        make_run(self.root / "template", mechanics=FEMVEM)
+        product = self.source / "solvers/fem/src/product_thermoelastic.cpp"
+        product.parent.mkdir(parents=True)
+        product.touch()
+        if fvm_unready:
+            self.pipeline.write_text(THERMAL_ONLY)
+            (self.source / "solvers/fvm/elastic/include/chipcae/solvers/fvm/elastic.hpp").unlink()
+        return dict(self.params, mechanics=FEMVEM, linear={"preconditioner": "gamg"})
+
+    def test_femvem_pipeline_recomputes_readiness_checks_and_mechanical_eligibility(self):
+        params = self.prepare_femvem(fvm_unready=True)
+        self.assertFalse(driver.readiness("warpage", self.source)[0])
+        record = self.invoke("warpage", params=params, nps=[1, 2])
+        with self.subTest(part="readiness and applicability"):
+            self.assertTrue(record["readiness"]["ready"], record["notes"])
+            self.assertEqual(set(record["checks"]),
+                             {"C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10",
+                              "W1", "W2", "W4"})
+        with self.subTest(part="only W4 launches"):
+            outputs = [Path(c["args"][c["args"].index("--out") + 1]) for c in self.calls("solve")]
+            self.assertEqual([p.name for p in outputs[:3]], ["np1_r1", "np1_r2", "np2_r1"])
+            self.assertEqual([p.parent.name for p in outputs if "auxiliary" in p.parts], ["W4"])
+        with self.subTest(part="independent checks and QoI eligibility"):
+            for check in ("C1", "C2", "C3", "C5", "C7", "C8", "C9", "W1", "W4"):
+                self.assertIs(record["checks"][check], True, (check, record["notes"]))
+            self.assertTrue(record.get("mechanical_qoi_eligible"), record["notes"])
+            self.assertEqual(record["dofs"]["mech"], 48)
+        with self.subTest(part="exclusion explanations"):
+            notes = " ".join(record["notes"])
+            for excluded in ("W3", "W5"):
+                self.assertTrue(any(excluded in note and "not covered under fem_vem" in note
+                                    for note in record["notes"]), notes)
+        self.persisted(record)
+
+    def test_femvem_failed_gate_in_each_primary_run_survives_later_success(self):
+        params = self.prepare_femvem()
+        (self.root / "femvem-bad-events.bin").write_bytes(event_bytes(
+            mechanics=FEMVEM, vem_linear=dict(VEM_LINEAR, reason=-3)))
+        for failed in ("np1_r1", "np1_r2", "np2_r1"):
+            with self.subTest(failed=failed):
+                os.environ.update(REALCASE_TEST_MODE="femvem_gate_failure", REALCASE_TEST_FAIL_RUN=failed)
+                record = self.invoke("warpage", params=params, nps=[1, 2])
+                self.assertIs(record["checks"]["C1"], False, record["notes"])
+                self.assertEqual(record["exit_code"], 1)
+                self.assertTrue(any("reason" in note for note in record["notes"]), record["notes"])
+                for check in ("C2", "C3", "C5", "C7", "C8", "W1", "W4"):
+                    self.assertIs(record["checks"][check], True, (check, record["notes"]))
+                self.assertEqual([s["preconditioner"] for s in record["solver"]], ["gamg", "gamg"])
+                self.assertTrue(record.get("mechanical_qoi_eligible"))
+                self.assertNotIn("W3", record["checks"])
+                self.assertNotIn("W5", record["checks"])
+                self.persisted(record)
+
+    def test_femvem_real_auxiliary_branch_excludes_w3_w5_without_launching(self):
+        params = self.prepare_femvem()
+        case = driver._case(params)
+        # Isolate _auxiliary from the case-selector feature.
+        case["physics"][1]["solver"] = FEMVEM
+        record = complete_record()
+        record.update(kind="warpage", data_class="real")
+        record["checks"].update(W1=True, W2=True, W4=None)
+        inputs = self.root / "inputs"
+        inputs.mkdir()
+        driver._auxiliary(record, self.root, inputs, case, {}, None, 3, self.source,
+                          self.root / "template")
+        self.assertEqual(self.calls("solve"), [])
+        self.assertNotIn("W3", record["checks"])
+        self.assertNotIn("W5", record["checks"])
+        for excluded in ("W3", "W5"):
+            self.assertTrue(any(excluded in note and "not covered under fem_vem" in note
+                                for note in record["notes"]), record["notes"])
+
+    def test_femvem_pipeline_initializes_checks_before_executable_dependency_exit(self):
+        params = self.prepare_femvem(fvm_unready=True)
+        with patch.dict(os.environ, {"CHIPCAE_SOLVE_EXE": str(self.root / "missing-solve")}):
+            record = self.invoke("warpage", params=params)
+        self.assertTrue(record["readiness"]["ready"], record["notes"])
+        self.assertTrue(any("SOLVE_EXE" in d["reason"] for d in record["needs_attention"]),
+                        record["needs_attention"])
+        self.assertEqual(set(record["checks"]),
+                         {"C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10", "W1", "W2", "W4"})
+        self.assertEqual(self.calls(), [])
+
+    def test_femvem_assembly_keeps_assembly_checks_and_recomputes_w_readiness(self):
+        self.prepare_femvem(fvm_unready=True)
+        params = dict(self.assembly_params(), mechanics=FEMVEM, linear={"preconditioner": "gamg"})
+        record = self.invoke("assembly", params=params, repeat=1)
+        self.assertEqual(set(record["checks"]),
+                         {"C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10",
+                          "A1", "A2", "A3", "W1", "W2", "W4"})
+        self.assertTrue(record.get("mechanical_qoi_eligible"), record["notes"])
+        for check in ("A1", "A2", "A3", "C1", "C9", "W1", "W4"):
+            self.assertIs(record["checks"][check], True, (check, record["notes"]))
+        outputs = [Path(c["args"][c["args"].index("--out") + 1]) for c in self.calls("solve")]
+        self.assertEqual([p.parent.name for p in outputs if "auxiliary" in p.parts], ["W4"])
+        self.persisted(record)
 
     def test_cli_rejects_invalid_writer_bytes_as_internal_error_without_persisting(self):
         params = write_json(self.root / "params.json", self.params)
@@ -3099,6 +3226,530 @@ class AssemblyExpectedMaterialsAcceptance(unittest.TestCase):
         ]}
         parts = [{"material": "part_mat"}, {"material": "part_mat"}]
         self.assertEqual(driver._expected_materials(stack, parts), {"board_mat", "part_mat"})
+
+
+class FemVemContracts(ContractTest):
+    """Handwritten product methods and diagnostic boundaries from the LS brief."""
+
+    def params(self, **updates):
+        return {"case_id": "generated-board", "data_class": "synthetic",
+                "input": str(SOURCE / "tests/integration/ecad/data/board_4layer.xml"),
+                "material_map": str(SOURCE / "tests/integration/f1130_uncut_cli/material_map.json"),
+                "materials": None, "mesh": {"nx": 4, "ny": 4, "levels": 0,
+                "max_ratio": 100, "min_elems_per_layer": 1}, **updates}
+
+    def fem_case(self, pc="gamg"):
+        # Supply the requested case independently of the still-unimplemented selector.
+        return {"schema": "chipcae.case/1.0", "stack": {"ref": "stack.json"},
+                "materials": {"ref": "materials.json"},
+                "mesh": {"type": "aligned_cartesian_cut", "nx": 4, "ny": 4, "levels": 0,
+                         "max_ratio": 100, "min_elems_per_layer": 1},
+                "physics": [{"id": "thermal", "solver": "fvm.conduction", "mode": "steady"},
+                            {"id": "mech", "solver": "fem_vem.solid", "temp_from": "thermal",
+                             "T_ref": 298.15}],
+                "loads": copy.deepcopy(DEFAULT_LOADS), "constraints": {"rigid": "3-2-1"},
+                "solver": {"linear": {"preconditioner": pc, "rtol": 1e-12}},
+                "output": {"format": "vtkhdf"}}
+
+    def mechanics_call(self, name, *args):
+        function = getattr(driver, name)
+        self.assertIn("mechanics", inspect.signature(function).parameters,
+                      name + " must accept the optional mechanics selector")
+        return function(*args, mechanics=FEMVEM)
+
+    def gate(self, events, pc="gamg"):
+        function = getattr(driver, "_check_femvem_linear", None)
+        self.assertTrue(callable(function), "missing FEM/VEM linear convergence gate")
+        result = function(events, pc)
+        self.assertIsInstance(result, tuple)
+        self.assertEqual(len(result), 3)
+        self.assertIs(type(result[0]), bool)
+        self.assertIsInstance(result[1], list)
+        self.assertIsInstance(result[2], dict)
+        return result
+
+    def log(self, events, prefix):
+        return next(e for e in events if e.get("message", "").startswith(prefix + " "))
+
+    def record(self):
+        record = complete_record()
+        record.update(kind="warpage")
+        record["checks"].update(C1=None, W1=None, W2=None, W4=True)
+        return record
+
+    def test_default_case_matches_complete_handwritten_legacy_case(self):
+        legacy = {
+            "schema": "chipcae.case/1.0", "stack": {"ref": "stack.json"},
+            "materials": {"ref": "materials.json"},
+            "mesh": {"type": "aligned_cartesian_cut", "nx": 4, "ny": 4, "levels": 0,
+                     "max_ratio": 100, "min_elems_per_layer": 1},
+            "physics": [{"id": "thermal", "solver": "fvm.conduction", "mode": "steady"},
+                        {"id": "mech", "solver": "fvm.solid", "temp_from": "thermal", "T_ref": 298.15}],
+            "loads": [{"type": "fixed_temperature", "target": "face:zmin", "T": 298.15},
+                      {"type": "convection", "target": "face:zmax", "h": 1000, "T_inf": 348.15}],
+            "constraints": {"rigid": "3-2-1"},
+            "solver": {"linear": {"preconditioner": "jacobi", "rtol": 1e-12}},
+            "output": {"format": "vtkhdf"}}
+        self.assertEqual(driver._case(self.params()), legacy)
+        self.assertEqual(driver._case(self.params(mechanics="fvm.solid")), legacy)
+
+    def test_femvem_case_selects_literal_physics_and_copies_other_fields(self):
+        params = self.params(mechanics=FEMVEM, T_ref=300., loads=copy.deepcopy(DEFAULT_LOADS),
+                             constraints={"rigid": "3-2-1"},
+                             linear={"preconditioner": "boomeramg", "rtol": 1e-7, "max_iter": 12})
+        before = copy.deepcopy(params)
+        case = driver._case(params)
+        with self.subTest(part="physics"):
+            self.assertEqual(case["physics"], [
+                {"id": "thermal", "solver": "fvm.conduction", "mode": "steady"},
+                {"id": "mech", "solver": "fem_vem.solid", "temp_from": "thermal", "T_ref": 300.}])
+        for key, actual in (("mesh", case["mesh"]), ("loads", case["loads"]),
+                            ("constraints", case["constraints"]), ("linear", case["solver"]["linear"])):
+            with self.subTest(part=key):
+                expected = dict(type="aligned_cartesian_cut", **before[key]) if key == "mesh" else before[key]
+                self.assertEqual(actual, expected)
+                self.assertIsNot(actual, params[key])
+                if key == "loads":
+                    actual[0]["T"] = 100.
+                    self.assertEqual(params[key], before[key])
+                actual.clear()
+                self.assertEqual(params[key], before[key])
+
+    def test_default_and_explicit_fvm_validate_identically(self):
+        params = self.params()
+        expected = driver._validate("warpage", params, self.root, [1], 2)
+        self.assertEqual(driver._validate("warpage", dict(params, mechanics="fvm.solid"),
+                                          self.root, [1], 2), expected)
+
+    def test_invalid_mechanics_is_usage_error(self):
+        for mechanics in (None, "", "fem.solid", "FEM_VEM.solid", 1, [], {}):
+            with self.subTest(mechanics=mechanics):
+                with self.assertRaisesRegex(driver._UsageError, "mechanics"):
+                    driver._validate("warpage", self.params(mechanics=mechanics), self.root, [1], 2)
+
+    def test_femvem_requires_explicit_supported_preconditioner(self):
+        for linear in (None, {}, {"rtol": 1e-12}, *({"preconditioner": pc}
+                        for pc in ("jacobi", "direct", "none", "", "hypre", None))):
+            params = self.params(mechanics=FEMVEM)
+            if linear is not None:
+                params["linear"] = linear
+            with self.subTest(linear=linear):
+                with self.assertRaisesRegex(driver._UsageError, "preconditioner"):
+                    driver._validate("warpage", params, self.root, [1], 2)
+
+    def test_femvem_accepts_all_three_preconditioners(self):
+        for pc in ("pmg_colagg", "gamg", "boomeramg"):
+            with self.subTest(pc=pc):
+                try:
+                    resolved = driver._validate("warpage", self.params(
+                        mechanics=FEMVEM, linear={"preconditioner": pc}), self.root, [1], 2)
+                except driver._UsageError as exc:
+                    self.fail(f"FEM/VEM must accept explicit {pc}: {exc}")
+                self.assertEqual(resolved["input"], Path(self.params()["input"]).resolve())
+
+    def test_femvem_rejects_fixed_or_absent_rigid_constraints(self):
+        for constraints in ({"fixed": [{"target": "face:zmin"}]}, {}, {"rigid": "other"}):
+            with self.subTest(constraints=constraints):
+                with self.assertRaisesRegex(driver._UsageError, "rigid|3-2-1|fixed"):
+                    driver._validate("warpage", self.params(mechanics=FEMVEM,
+                        constraints=constraints, linear={"preconditioner": "gamg"}), self.root, [1], 2)
+
+    def test_femvem_still_validates_declared_positive_tolerance_and_iteration_limit(self):
+        for key, value in (("rtol", 0), ("rtol", -1.), ("rtol", True), ("rtol", math.inf),
+                           ("max_iter", 0), ("max_iter", -1), ("max_iter", 1.5), ("max_iter", True)):
+            with self.subTest(key=key, value=value):
+                with self.assertRaisesRegex(driver._UsageError, key):
+                    driver._validate("warpage", self.params(mechanics=FEMVEM,
+                        linear={"preconditioner": "gamg", key: value}), self.root, [1], 2)
+
+    def test_valid_methods_and_decoded_events_pass_c2_w1_c3(self):
+        run = make_run(self.root / "fem", mechanics=FEMVEM)
+        events = driver.decode_events(run / "events.bin")
+        for name in ("_check_c2", "_check_w1"):
+            with self.subTest(check=name):
+                self.assertTrue(self.mechanics_call(name, run, events))
+        self.assertTrue(driver._check_c3(events))
+        for order in ("2", "12"):
+            self.edit_manifest(lambda m: m["summary"][0].update(
+                method=f"Hex27 Q2 + prism VEM k={order} top point DOFs; least-squares plane removal"), run)
+            with self.subTest(order=order):
+                self.assertTrue(self.mechanics_call("_check_c2", run, events))
+                self.assertTrue(self.mechanics_call("_check_w1", run, events))
+
+    def test_methods_reject_independent_corruption_suffix_and_newline(self):
+        methods = {"T_max": "FVM cell centers", "warpage_pv": FEMVEM_WARPAGE,
+                   "U_mag_max": "Hex27/prism point DOFs"}
+        for key, method in methods.items():
+            corruptions = [method + " suffix", method + "\n", "wrong"]
+            if key == "warpage_pv":
+                corruptions += [method.replace("top ", ""), method.replace("k=1", "k=x")]
+            if key == "U_mag_max":
+                corruptions.append("FVM cell centers")
+            for corrupt in corruptions:
+                with self.subTest(qoi=key, method=corrupt):
+                    run = make_run(self.root / "corrupt", mechanics=FEMVEM)
+                    self.edit_manifest(lambda m: next(q for q in m["summary"] if q["name"] == key)
+                                       .update(method=corrupt), run)
+                    events = driver.decode_events(run / "events.bin")
+                    self.assertFalse(self.mechanics_call("_check_c2", run, events))
+                    if key != "T_max":
+                        self.assertFalse(self.mechanics_call("_check_w1", run, events))
+
+    def test_c2_retains_schema_qoi_thermal_only_and_dataset_requirements(self):
+        for fault in ("schema", "qoi", "thermal_only", "thermal_only_event", "thermal_only_value",
+                      "PointData/T", "PointData/U", "CellData/layer_id", "CellData/material_id",
+                      "CellData/cell_kind", "CellData/elem_gid", "CellData/volume"):
+            with self.subTest(fault=fault):
+                thermal = fault.startswith("thermal_only")
+                run = make_run(self.root / "required", mechanics=FEMVEM, thermal_only=thermal)
+                events = driver.decode_events(run / "events.bin")
+                if fault == "schema":
+                    self.edit_manifest(lambda m: m.update(schema_version="wrong"), run)
+                elif fault == "qoi":
+                    self.edit_manifest(lambda m: m["summary"].pop(), run)
+                elif fault == "thermal_only":
+                    self.assertTrue(self.mechanics_call("_check_c2", run, events))
+                    continue
+                elif fault == "thermal_only_event":
+                    events = [e for e in events if e.get("message") != THERMAL_ONLY]
+                elif fault == "thermal_only_value":
+                    self.edit_manifest(lambda m: m["summary"][0].update(value=1.), run)
+                else:
+                    with self.h5py.File(vtk_path(run), "r+") as output:
+                        del output["VTKHDF/cut/" + fault]
+                self.assertFalse(self.mechanics_call("_check_c2", run, events))
+
+    def test_w1_and_c1_require_explicit_kind18_femvem_event(self):
+        run = make_run(self.root / "events", mechanics=FEMVEM)
+        for fault in ("missing", "fvm.solid", "kind11", "no_kind"):
+            with self.subTest(fault=fault):
+                events = decoded_fixture(mechanics=FEMVEM)
+                mechanical = next(e for e in events if e.get("solver") == FEMVEM)
+                if fault == "missing":
+                    events.remove(mechanical)
+                elif fault == "fvm.solid":
+                    mechanical["solver"] = fault
+                elif fault == "kind11":
+                    mechanical["kind"] = 11
+                else:
+                    del mechanical["kind"]
+                # C2's contract covers methods/datasets; event-only corruption belongs to W1/C1.
+                self.assertTrue(self.mechanics_call("_check_c2", run, events))
+                self.assertFalse(self.mechanics_call("_check_w1", run, events))
+                record = self.record()
+                driver._primary_checks(record, run, events, self.fem_case(), True, set())
+                self.assertIs(record["checks"]["C1"], False)
+                self.assertRegex(" ".join(record["notes"]), "fem_vem|iterations|event")
+
+    def test_fvm_fixture_cannot_satisfy_femvem_methods_or_w1(self):
+        run = self.fixture_run
+        events = driver.decode_events(run / "events.bin")
+        for name in ("_check_c2", "_check_w1"):
+            with self.subTest(check=name):
+                self.assertFalse(self.mechanics_call(name, run, events))
+
+    def test_linear_gate_inclusive_boundaries_and_zero_iterations(self):
+        for iterations in (0, 500):
+            with self.subTest(iterations=iterations):
+                passed, notes, _ = self.gate(decoded_fixture(mechanics=FEMVEM, iterations=iterations))
+                self.assertTrue(passed, notes)
+
+    def test_linear_gate_rejects_outside_boundaries_with_specific_notes(self):
+        cases = [("residual_norm", math.nextafter(1e-12, 1.), "residual"),
+                 ("reason", 0, "reason"), ("reason", -3, "reason"),
+                 ("rhs_norm", 0., "零右端|zero.*[Rr][Hh][Ss]"),
+                 ("pc_requested", "boomeramg", "pc_requested|requested"),
+                 *(("pc_used", pc, "pc_used|preconditioner") for pc in ("boomeramg", "none", "direct", ""))]
+        for key, value, note in cases:
+            with self.subTest(key=key, value=value):
+                passed, notes, _ = self.gate(decoded_fixture(
+                    mechanics=FEMVEM, vem_linear=dict(VEM_LINEAR, **{key: value})))
+                self.assertFalse(passed)
+                self.assertRegex(" ".join(notes), note)
+        passed, notes, _ = self.gate(decoded_fixture(mechanics=FEMVEM, iterations=501))
+        self.assertFalse(passed)
+        self.assertRegex(" ".join(notes), "iterations|500")
+
+    def test_linear_gate_rejects_missing_duplicate_malformed_and_nonobject_logs(self):
+        for fault in ("missing", "duplicate", "{broken", "[]", "null", "42", '"string"'):
+            with self.subTest(fault=fault):
+                events = decoded_fixture(mechanics=FEMVEM)
+                log = self.log(events, "VEM_LINEAR")
+                if fault == "missing":
+                    events.remove(log)
+                elif fault == "duplicate":
+                    events.append(copy.deepcopy(log))
+                else:
+                    log["message"] = "VEM_LINEAR " + fault
+                passed, notes, _ = self.gate(events)
+                self.assertFalse(passed)
+                self.assertRegex(" ".join(notes), "VEM_LINEAR")
+
+    def test_linear_gate_rejects_each_missing_required_key(self):
+        for key in ("reason", "residual_norm", "rhs_norm", "pc_requested", "pc_used"):
+            with self.subTest(key=key):
+                diagnostic = dict(VEM_LINEAR)
+                del diagnostic[key]
+                passed, notes, _ = self.gate(decoded_fixture(mechanics=FEMVEM, vem_linear=diagnostic))
+                self.assertFalse(passed)
+                self.assertIn(key, " ".join(notes))
+
+    def test_linear_gate_rejects_wrong_numeric_types_and_nonfinite_values(self):
+        for key in ("reason", "rhs_norm", "residual_norm"):
+            for value in ("1", True, None, [], {}, math.nan, math.inf, -math.inf):
+                with self.subTest(key=key, value=value):
+                    passed, notes, _ = self.gate(decoded_fixture(mechanics=FEMVEM,
+                        vem_linear=dict(VEM_LINEAR, **{key: value})))
+                    self.assertFalse(passed)
+                    self.assertIn(key, " ".join(notes))
+        for key in ("pc_requested", "pc_used"):
+            for value in (None, True, 1, [], {}):
+                with self.subTest(key=key, value=value):
+                    passed, notes, _ = self.gate(decoded_fixture(mechanics=FEMVEM,
+                        vem_linear=dict(VEM_LINEAR, **{key: value})))
+                    self.assertFalse(passed)
+                    self.assertIn(key, " ".join(notes))
+
+    def test_linear_gate_only_consumes_rank_zero_level_one_kind20_logs(self):
+        for key, value in (("rank", 1), ("level", 2), ("kind", 10)):
+            with self.subTest(key=key, value=value):
+                events = decoded_fixture(mechanics=FEMVEM)
+                extra = dict(self.log(events, "VEM_LINEAR"), **{key: value})
+                extra["message"] = "VEM_LINEAR {broken"
+                events.append(extra)
+                self.assertTrue(self.gate(events)[0], "unrelated log must not count as duplicate")
+                events.remove(self.log(events, "VEM_LINEAR"))
+                passed, notes, _ = self.gate(events)
+                self.assertFalse(passed, "wrong rank/level/kind cannot replace the required log")
+                self.assertIn("VEM_LINEAR", " ".join(notes))
+
+    def test_thermal_diagnostic_residual_does_not_apply_mechanical_threshold(self):
+        events = decoded_fixture(mechanics=FEMVEM)
+        passed, notes, _ = self.gate(events)
+        self.assertTrue(passed, notes)
+        run = make_run(self.root / "thermal-diagnostic", mechanics=FEMVEM)
+        record = self.record()
+        driver._primary_checks(record, run, events, self.fem_case(), True, set())
+        self.assertIs(record["checks"]["C1"], True, record["notes"])
+
+    def test_thermal_requires_one_gamg_log_and_residual_event(self):
+        for fault in ("hypre", "missing", "duplicate", "event", "wrong_kind", "malformed"):
+            with self.subTest(fault=fault):
+                events = decoded_fixture(mechanics=FEMVEM)
+                log = self.log(events, "FVM_LINEAR")
+                if fault == "hypre":
+                    log["message"] = "FVM_LINEAR " + json.dumps(dict(THERMAL_LINEAR, pc="hypre"))
+                elif fault == "missing":
+                    events.remove(log)
+                elif fault == "duplicate":
+                    events.append(copy.deepcopy(log))
+                elif fault == "event":
+                    events = [e for e in events if e.get("solver") != "fvm.conduction"]
+                elif fault == "wrong_kind":
+                    next(e for e in events if e.get("solver") == "fvm.conduction")["kind"] = 11
+                else:
+                    log["message"] = "FVM_LINEAR {broken"
+                passed, notes, _ = self.gate(events)
+                self.assertFalse(passed)
+                self.assertRegex(" ".join(notes), "thermal|fvm.conduction|FVM_LINEAR")
+
+    def test_thermal_ignores_unrelated_elastic_log(self):
+        events = decoded_fixture(mechanics=FEMVEM)
+        events.append({"kind": 20, "level": 1, "rank": 0,
+                       "message": 'FVM_LINEAR {"field":"elastic","pc":"jacobi","its":9,"residual":0.1}'})
+        passed, notes, _ = self.gate(events)
+        self.assertTrue(passed, notes)
+
+    def test_all_supported_effective_pcs_can_pass_gate(self):
+        for pc in ("gamg", "boomeramg", "pmg_colagg"):
+            with self.subTest(pc=pc):
+                passed, notes, _ = self.gate(decoded_fixture(mechanics=FEMVEM,
+                    vem_linear=dict(VEM_LINEAR, pc_requested=pc, pc_used=pc)), pc)
+                self.assertTrue(passed, notes)
+
+    def test_collect_records_effective_pcs_event_iterations_and_true_norm_ratio(self):
+        diagnostic = dict(VEM_LINEAR, pc_requested="boomeramg", residual_norm=2e-12, rhs_norm=4.)
+        run = make_run(self.root / "effective", mechanics=FEMVEM, iterations=13,
+                       vem_linear=diagnostic, thermal_linear=dict(THERMAL_LINEAR, its=70))
+        events = driver.decode_events(run / "events.bin")
+        case, record = self.fem_case("boomeramg"), self.record()
+        case["solver"]["linear"]["rtol"] = 1e-7
+        driver._collect_primary(record, run, events, case, True)
+        solvers = record["solver"]
+        with self.subTest(part="effective PCs and physics order"):
+            self.assertEqual([(s["name"], s["preconditioner"], s["iterations"]) for s in solvers],
+                             [("fvm.conduction", "gamg", 7), ("fem_vem.solid", "gamg", 13)])
+        with self.subTest(part="record schema and residual semantics"):
+            for solver, residual in zip(solvers, (1e-13, 5e-13)):
+                self.assertEqual(set(solver), {"name", "preconditioner", "rtol", "iterations", "final_residual"})
+                self.assertTrue(math.isclose(solver["rtol"], 1e-7, rel_tol=1e-14, abs_tol=0.))
+                self.assertTrue(math.isclose(solver["final_residual"], residual, rel_tol=1e-14, abs_tol=0.))
+        driver._primary_checks(record, run, events, case, True, set())
+        self.assertIs(record["checks"]["C1"], False, "effective/requested PC disagreement must fail C1")
+        self.assertRegex(" ".join(record["notes"]), "pc_used|preconditioner")
+
+    def test_missing_effective_pc_never_falls_back_and_other_pc_remains_available(self):
+        run = make_run(self.root / "missing-pc", mechanics=FEMVEM)
+        for absent in ("VEM_LINEAR", "FVM_LINEAR"):
+            with self.subTest(absent=absent):
+                events = decoded_fixture(mechanics=FEMVEM)
+                events.remove(self.log(events, absent))
+                record = self.record()
+                driver._collect_primary(record, run, events, self.fem_case("boomeramg"), True)
+                by_name = {s["name"]: s for s in record["solver"]}
+                missing, available = ((FEMVEM, "fvm.conduction") if absent == "VEM_LINEAR"
+                                      else ("fvm.conduction", FEMVEM))
+                self.assertIsNone(by_name[missing].get("preconditioner"))
+                self.assertEqual(by_name[available]["preconditioner"], "gamg")
+                self.assertTrue(any(p.startswith("solver[") for p in driver._missing(record)))
+                driver._primary_checks(record, run, events, self.fem_case("boomeramg"), True, set())
+                self.assertIs(record["checks"]["C1"], False)
+                record["missing"] = []
+                self.assertIs(driver._check_c9(record), False)
+
+    def test_missing_residual_events_do_not_substitute_log_iterations(self):
+        run = make_run(self.root / "missing-event", mechanics=FEMVEM)
+        for solver in ("fvm.conduction", FEMVEM):
+            with self.subTest(solver=solver):
+                events = [e for e in decoded_fixture(mechanics=FEMVEM) if e.get("solver") != solver]
+                record = self.record()
+                driver._collect_primary(record, run, events, self.fem_case(), True)
+                entry = next(s for s in record["solver"] if s["name"] == solver)
+                self.assertIsNone(entry["iterations"])
+                self.assertEqual(entry["preconditioner"], "gamg")
+                if solver == "fvm.conduction":
+                    self.assertIsNone(entry["final_residual"])
+                driver._primary_checks(record, run, events, self.fem_case(), True, set())
+                self.assertIs(record["checks"]["C1"], False)
+                self.assertIs(driver._check_c9(record), False)
+
+    def test_bad_reason_or_norm_preserves_independently_available_effective_pc(self):
+        run = make_run(self.root / "independent", mechanics=FEMVEM)
+        for key, value in (("reason", -3), ("residual_norm", math.nan), ("rhs_norm", 0.)):
+            with self.subTest(key=key):
+                events = decoded_fixture(mechanics=FEMVEM, vem_linear=dict(VEM_LINEAR, **{key: value}))
+                record = self.record()
+                driver._collect_primary(record, run, events, self.fem_case(), True)
+                self.assertEqual([s["preconditioner"] for s in record["solver"]], ["gamg", "gamg"])
+                driver._primary_checks(record, run, events, self.fem_case(), True, set())
+                self.assertIs(record["checks"]["C1"], False)
+
+    def test_femvem_output_point_dofs_complete_record_and_finalized_c9(self):
+        run = make_run(self.root / "complete", mechanics=FEMVEM)
+        events = driver.decode_events(run / "events.bin")
+        record = self.record()
+        driver._collect_primary(record, run, events, self.fem_case(), True)
+        driver._primary_checks(record, run, events, self.fem_case(), True, set())
+        with self.subTest(part="output points"):
+            self.assertEqual(record["dofs"]["mech"], 48)  # 16 hex U rows + 0 cut U rows, times 3.
+            self.assertEqual(record["dofs"]["thermal"], 2)
+            self.assertNotEqual(record["dofs"]["source"],
+                                "derived: FVM, thermal 1 / mech 3 unknowns per control volume")
+            self.assertIn("不是产品内部自由度数", " ".join(record["notes"]))
+        with self.subTest(part="missing paths"):
+            self.assertFalse([p for p in driver._missing(record) if p.startswith(("solver", "dofs"))])
+        folder = self.root / "finalized"
+        folder.mkdir()
+        finalized = driver._finalize(record, folder, False)
+        with self.subTest(part="finalized C9"):
+            self.assertIs(finalized["checks"]["C9"], True, finalized["missing"])
+
+    def test_legacy_fvm_collect_preserves_declared_pcs_solver_keys_and_cell_dofs(self):
+        record = self.record()
+        case = driver._case(self.params(linear={"preconditioner": "gamg", "rtol": 1e-9}))
+        driver._collect_primary(record, self.fixture_run, self.events(), case, True)
+        self.assertEqual(record["solver"], [
+            {"name": "fvm.conduction", "preconditioner": "gamg", "rtol": 1e-9,
+             "iterations": 7, "final_residual": 1e-13},
+            {"name": "fvm.solid", "preconditioner": "gamg", "rtol": 1e-9,
+             "iterations": 9, "final_residual": 2e-13}])
+        self.assertEqual(record["dofs"], {"thermal": 2, "mech": 6,
+            "source": "derived: FVM, thermal 1 / mech 3 unknowns per control volume"})
+
+    def test_femvem_dofs_include_cut_output_points_and_preserve_thermal_uncertainty(self):
+        run = make_run(self.root / "with-cut", mechanics=FEMVEM)
+        with self.h5py.File(vtk_path(run), "r+") as output:
+            del output["VTKHDF/cut"]
+            output.copy("VTKHDF/hex", "VTKHDF/cut")
+            output["VTKHDF/cut"].attrs["Index"] = 1
+            output["VTKHDF/cut/CellData/cell_kind"][...] = 1
+        record = self.record()
+        record["dofs"].update(thermal=None, mech=None)
+        driver._collect_primary(record, run, driver.decode_events(run / "events.bin"), self.fem_case(), True)
+        self.assertEqual(record["dofs"]["mech"], 96)  # (16 hex + 16 cut) output U rows times 3.
+        self.assertIsNone(record["dofs"]["thermal"], "cut counts do not prove FVM independent unknowns")
+        self.assertTrue(any("cut-case" in note for note in record["notes"]), record["notes"])
+
+    def test_primary_gate_ignores_case_tolerances_and_keeps_failure_sticky(self):
+        run = make_run(self.root / "sticky", mechanics=FEMVEM)
+        case, record = self.fem_case(), self.record()
+        case["solver"]["linear"].update(rtol=.5, max_iter=1)
+        bad = decoded_fixture(mechanics=FEMVEM, vem_linear=dict(VEM_LINEAR, residual_norm=2e-12))
+        driver._primary_checks(record, run, bad, case, True, set())
+        self.assertIs(record["checks"]["C1"], False, "case rtol must not weaken the true-residual gate")
+        driver._primary_checks(record, run, decoded_fixture(mechanics=FEMVEM), case, True, set())
+        self.assertIs(record["checks"]["C1"], False, "later success must not erase an earlier gate failure")
+        notes = " ".join(record["notes"])
+        self.assertRegex(notes, "rtol.*max_iter")
+        self.assertIn("product_thermoelastic.cpp:61-62", notes)
+        fresh = self.record()
+        driver._primary_checks(fresh, run, decoded_fixture(mechanics=FEMVEM, iterations=500), case, True, set())
+        self.assertIs(fresh["checks"]["C1"], True, "case max_iter=1 must not replace the 500-iteration gate")
+
+    def test_femvem_readiness_requires_product_source_and_bypasses_fvm_only_markers(self):
+        source = self.root / "source"
+        pipeline = source / "apps/chipcae-solve/src/fvm_pipeline.cpp"
+        product = source / "solvers/fem/src/product_thermoelastic.cpp"
+        self.assertFalse(self.mechanics_call("readiness", "warpage", source)[0])
+        pipeline.parent.mkdir(parents=True)
+        pipeline.write_text(THERMAL_ONLY)
+        state = self.mechanics_call("readiness", "warpage", source)
+        self.assertFalse(state[0])
+        self.assertIn("product_thermoelastic.cpp", state[1])
+        product.parent.mkdir(parents=True)
+        product.touch()
+        self.assertTrue(self.mechanics_call("readiness", "warpage", source)[0])
+        self.assertFalse(driver.readiness("warpage", source)[0])
+        pipeline.unlink()
+        self.assertFalse(self.mechanics_call("readiness", "warpage", source)[0])
+
+    def test_femvem_check_applicability_preserves_assembly_rule(self):
+        common = ["C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10"]
+        for kind, ready, extra in (("thermal", False, []), ("warpage", False, ["W1", "W2", "W4"]),
+                                   ("warpage", True, ["W1", "W2", "W4"]),
+                                   ("assembly", False, ["A1", "A2", "A3"]),
+                                   ("assembly", True, ["A1", "A2", "A3", "W1", "W2", "W4"])):
+            with self.subTest(kind=kind, ready=ready):
+                self.assertEqual(self.mechanics_call("_check_names", kind, ready), common + extra)
+
+    def test_w4_zero_rhs_does_not_use_primary_linear_gate_and_retains_exact_assertions(self):
+        self.assertTrue(callable(getattr(driver, "_check_femvem_linear", None)),
+                        "missing FEM/VEM linear convergence gate")
+        for fault in (None, "vertex_T", "cell_T", "U", "summary_T", "summary_U", "warpage"):
+            with self.subTest(fault=fault):
+                run = make_run(self.root / "uniform", mechanics=FEMVEM,
+                               vem_linear=dict(VEM_LINEAR, rhs_norm=0., residual_norm=0.))
+                self.edit_manifest(lambda m: [q.update(value=298.15 if q["name"] == "T_max" else 0.)
+                                             for q in m["summary"]], run)
+                with self.h5py.File(vtk_path(run), "r+") as output:
+                    for block in ("hex", "cut"):
+                        output[f"VTKHDF/{block}/PointData/T"][...] = 298.15
+                        output[f"VTKHDF/{block}/CellData/T_cell"][...] = 298.15
+                    if fault in ("vertex_T", "cell_T", "U"):
+                        path = {"vertex_T": "PointData/T", "cell_T": "CellData/T_cell", "U": "PointData/U"}[fault]
+                        data = output["VTKHDF/hex/" + path]
+                        if fault == "U":
+                            data[0, 2] = 1e-30
+                        else:
+                            data[0] = math.nextafter(298.15, math.inf)
+                if fault in ("summary_T", "summary_U", "warpage"):
+                    key = {"summary_T": "T_max", "summary_U": "U_mag_max", "warpage": "warpage_pv"}[fault]
+                    self.edit_manifest(lambda m: next(q for q in m["summary"] if q["name"] == key)
+                                       .update(value=math.nextafter(298.15, math.inf) if key == "T_max" else 1e-30), run)
+                events = driver.decode_events(run / "events.bin")
+                with patch.object(driver, "_check_femvem_linear", side_effect=AssertionError(
+                        "W4 zero RHS is outside the primary convergence gate")):
+                    self.assertIs(self.mechanics_call("_check_w4", run, events, 298.15), fault is None)
 
 
 if __name__ == "__main__":
