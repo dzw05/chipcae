@@ -12,7 +12,73 @@ iterations, C7/C8 and the thermal Dot2 residual. The driver's overall verdict
 and C1/C2/W1/C9 are outside this card's gates. Existing implementation and
 acceptance tests are retained without rewriting history.
 
-## Current disposition: U-20261212-108 on `da2c2474`
+## Current disposition: architect ruling 2026-12-12 21:08 on `21f34840`
+
+The binding `ARCHITECT RULING pr482.md` was delivered inline to this fix
+round and checked against the handoff copy. Its 21:08 section is reproduced
+below so review does not depend on access to an external ruling file.
+The complete ruling file's SHA256 at delivery is
+`30c34a9c3c20089d81a5ffc412620cd2a77b14eff86390fc470dec7f34446888`.
+
+> ## 2026-12-12 21:08 架构师裁定（PR #482 20:23 must-cycle-limit 升级）
+>
+> 对象：头 21f34840。CodeBuddy（审查记录 Codex）唯一 MUST：简报判定契约第 1 条（briefs/solve-ls-femvem-pmg-colagg-product.md:57）写「pc_used 在组件成功返回后由实现直接赋值，不经 PCGetType」，而代码在 solve_colgmg_highar 返回后用 PCGetType/PCMGGetLevels 核对实际 PC，不是 2 层 PCMG 就报错。
+>
+> 裁定：该 MUST 不成立，不改代码。
+>
+> 1. 代码是按 M3-LS 12-12 18:45 [U-20261212-108] 裁定做的：求解后读实际 PC，只有 PCMG 且 2 层才写 pc_used="pmg_colagg"、levels=2，否则失败关闭。该裁定晚于简报，且是针对同一处的 owner 裁定。
+> 2. 对外行为不变：成功时 pc_requested 与 pc_used 仍都是 "pmg_colagg"；新增的只是实际 PC 不符时多一种失败关闭，比简报写法更严，不放宽任何门。:1128 的守卫 result.pc_used != *p.preconditioner 语义不变。
+> 3. 简报第 57 行「不经 PCGetType」这一句由 [U-20261212-108] 取代，只涉及实现取证方式，不改名字、枚举、case、schema、结果字段。
+> 4. 15:57 那次升级里的 ksp_residual 等 4 条，M3-LS 16:23 [U-20261212-094] 已逐条核为误报，维持。
+> 5. 粗层 LU 实板分辨率内存/耗时仍是合入前验收项，Zhiwei 20:27 已批 Mac 实测、20:30 已批新增 Mac 工作流；未记录该测量前本 PR 不合入。门值、断言、期望不动。
+
+CodeBuddy's sole MUST against `21f34840` is therefore **已裁定，未改**:
+the later owner ruling supersedes the brief's prohibition on `PCGetType`.
+The live-PC validation, component, interfaces, tests, assertions, expected
+counts and thresholds are unchanged in this round. The four findings released
+by U-20261212-094 remain **已裁定，未改**. Advisory nits do not change the
+brief's diagnostic or record-only cut-support policies.
+
+**Pre-merge acceptance remains unproven:** the ruling records Zhiwei's
+approval of the Mac measurement at 20:27 and a Mac workflow at 20:30, but
+approval does not supply coarse-LU dimension, factor nonzeros, factor time
+or memory at real-board resolution. No Mac command or additional 64×48 box
+trial is run in this round. The measurement must be recorded before merge;
+CI `ci-ok` remains the merge gate. Earlier approval-pending and review-status
+statements below describe their historical revisions.
+
+### Ruling-delivery verification
+
+The Release default build with warnings as errors passed. Only
+`solve_product_thermoelastic` and `solve_product_cli` ran: 2/2 passed, zero
+failures/skips, 14.72 s wall time (2.13197 s / 12.5355 s). The C++ suite
+retains six passing acceptance cases, including both wrong-live-PC rejection
+checks. The analytic case still reports 14 iterations, product relative
+residual 4.2202744707388197e-13 and independent relative residual
+4.2203271411348275e-13.
+
+After waiting for the unchanged start gates, test preflight recorded load
+5.876953125 and MemAvailable 7044916 KiB. Plain build/test tool names used
+the task shim first on PATH, build parallelism 2, test parallelism 1 and one
+OpenMP/OpenBLAS thread. No full CTest suite or additional numerical trial ran.
+Pinned clang-format 23.1.5 and `git diff --check` passed. Production, test,
+component and brief hashes match the pre-fix revision.
+
+```sh
+cmake --build "$BUILD" --parallel 2
+ctest --test-dir "$BUILD" -j1 --output-on-failure \
+  -R '^(solve_product_cli|solve_product_thermoelastic)$'
+clang-format --dry-run --Werror solvers/fem/src/product_thermoelastic.cpp \
+  tests/solve/product/test_thermoelastic.cpp
+git diff --check
+```
+
+External log basenames use the card prefix: `ruling-2108-release-build.log`,
+`ruling-2108-preflight.log` and `ruling-2108-related.log` / `.xml`.
+The external `ruling-2108/` evidence directory preserves the ruling snapshot,
+provenance and final verification record.
+
+## Historical live-PC fix: U-20261212-108 on `da2c2474`
 
 The 2026-12-12 18:41 addition to `ARCHITECT RULING pr482.md` directs this
 fix to follow M3-LS's U-20261212-108 disposition (18:45, final section of
