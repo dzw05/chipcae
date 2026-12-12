@@ -371,6 +371,19 @@ Expected<ThermalResult> solve_thermal_impl(const FvGrid& g,
             check(KSPSetOptionsPrefix(solver.value, "fvm_thermal_"), "options prefix");
             // Production uses these defaults; prefixed options allow test injections.
             check(KSPSetFromOptions(solver.value), "KSPSetFromOptions");
+            KSPType ksp_type = nullptr;
+            check(KSPGetType(solver.value, &ksp_type), "effective KSP type");
+            if (ksp_type && std::string(ksp_type) == KSPTSIRM) {
+                // PETSc 3.24 processes PC options before TSIRM creates its inner KSP.
+                check(KSPGetPC(solver.value, &pc), "TSIRM KSPGetPC");
+                PetscBool is_ksp = PETSC_FALSE;
+                check(PetscObjectTypeCompare(reinterpret_cast<PetscObject>(pc), PCKSP, &is_ksp),
+                      "TSIRM PC type");
+                check(is_ksp ? PETSC_SUCCESS : PETSC_ERR_SUP, "TSIRM requires PCKSP");
+                KSP inner = nullptr;
+                check(PCKSPGetKSP(pc, &inner), "TSIRM PCKSPGetKSP");
+                check(KSPSetFromOptions(inner), "TSIRM inner KSPSetFromOptions");
+            }
             PetscReal configured_rtol = 0, atol = 0, divtol = 0;
             PetscInt max_iterations = 0;
             KSPNormType norm_type;
