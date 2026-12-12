@@ -39,7 +39,8 @@ struct RoundoffDecision {
 RoundoffDecision roundoff_decision(Real length, Real spacing) {
     const Real q = length / spacing;
     const Real nearest = std::round(q);
-    const Real tolerance = 64 * std::numeric_limits<Real>::epsilon() * std::max(Real(1), q);
+    const Real tolerance =
+        64 * std::numeric_limits<Real>::epsilon() * std::max(Real(1), std::abs(q));
     const bool select_nearest = std::isfinite(q) && std::abs(q - nearest) <= tolerance;
     return {tolerance, select_nearest, select_nearest ? nearest : std::ceil(q)};
 }

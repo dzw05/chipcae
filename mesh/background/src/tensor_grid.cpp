@@ -434,7 +434,8 @@ plan_axes(const StackModel& s, const GridOptions& o, HexMeshArrays& m) {
             Real rounded = std::ceil(q);
             if (std::isfinite(q)) {
                 const Real nearest = std::round(q);
-                const Real tol = 64 * std::numeric_limits<Real>::epsilon() * std::max(Real(1), q);
+                const Real tol =
+                    64 * std::numeric_limits<Real>::epsilon() * std::max(Real(1), std::abs(q));
                 if (std::abs(q - nearest) <= tol)
                     rounded = nearest;
             }

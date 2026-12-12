@@ -198,7 +198,7 @@ AnalyticXY analytic_xy(const StackModel& s, const GridOptions& o) {
             const Real nearest = std::round(q);
             const Real rounded =
                 std::abs(q - nearest) <=
-                        64 * std::numeric_limits<Real>::epsilon() * std::max(Real(1), q)
+                        64 * std::numeric_limits<Real>::epsilon() * std::max(Real(1), std::abs(q))
                     ? nearest
                     : std::ceil(q);
             const auto n = std::max(Index(minimum), static_cast<Index>(rounded));
