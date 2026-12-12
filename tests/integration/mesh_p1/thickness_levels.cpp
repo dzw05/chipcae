@@ -167,7 +167,9 @@ std::vector<Real> analytic_volumes(const StackModel& s) {
 }
 
 // Derive expected columns from input feature intervals and the requested minimum.
-// Ceil uses the actual input doubles: A's eastern intervals lie near integer boundaries.
+// Segment counts use the actual input doubles and plan_axes' nearest-integer rule:
+// q = width / spacing; a quotient within 64*eps*max(1, q) of an integer rounds to it,
+// otherwise ceil(q). A's eastern interval q = 2.0000000000000004 is such roundoff.
 // No built mesh or report supplies any expected count or width.
 struct AnalyticXY {
     Index columns = 1, region_columns = 1;
@@ -192,7 +194,14 @@ AnalyticXY analytic_xy(const StackModel& s, const GridOptions& o) {
         result.minimum[axis] = std::numeric_limits<Real>::infinity();
         for (std::size_t i = 1; i < lines.size(); ++i) {
             const Real width = lines[i] - lines[i - 1];
-            const auto n = std::max(Index(minimum), static_cast<Index>(std::ceil(width / spacing)));
+            const Real q = width / spacing;
+            const Real nearest = std::round(q);
+            const Real rounded =
+                std::abs(q - nearest) <=
+                        64 * std::numeric_limits<Real>::epsilon() * std::max(Real(1), q)
+                    ? nearest
+                    : std::ceil(q);
+            const auto n = std::max(Index(minimum), static_cast<Index>(rounded));
             count += n;
             if (!region || i == 2)
                 retained += n;
