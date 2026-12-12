@@ -1148,12 +1148,6 @@ def _linear_log(events, prefix, notes, *, field=None):
     return records[0] or {}
 
 
-def _linear_residual(events, solver, field):
-    return next((event for event in reversed(events)
-                 if event.get("kind") == 18 and event.get("solver") == solver
-                 and event.get("field") == field), {})
-
-
 def _check_femvem_linear(events: list[dict], requested_pc: str) -> tuple[bool, list[str], dict]:
     """Gate primary mechanics on true norms; keep independent diagnostics on failure."""
     notes = []
@@ -1207,7 +1201,9 @@ def _check_femvem_linear(events: list[dict], requested_pc: str) -> tuple[bool, l
         if value is not None:
             thermal_diag[key] = value  # Thermal residual is diagnostic, without a threshold.
     for solver, field in (("fvm.conduction", "T"), ("fem_vem.solid", "U")):
-        event = _linear_residual(events, solver, field)
+        event = next((event for event in reversed(events)
+                      if event.get("kind") == 18 and event.get("solver") == solver
+                      and event.get("field") == field), {})
         if not event:
             notes.append(f"{solver}: missing kind-18 residual event for {field}")
         iterations = number(event, "iterations", solver, integer=True, minimum=0)
