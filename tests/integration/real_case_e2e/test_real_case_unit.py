@@ -1659,6 +1659,47 @@ class DriverControlFlow(ContractTest):
             (self.source / "solvers/fvm/elastic/include/chipcae/solvers/fvm/elastic.hpp").unlink()
         return dict(self.params, mechanics=FEMVEM, linear={"preconditioner": "gamg"})
 
+    def assert_femvem_pending_checks(self, record):
+        for check in ("W3", "W5"):
+            self.assertIs(record["checks"].get(check), False, (check, record["checks"]))
+            self.assertTrue(any(note.startswith(check + ":")
+                                and "not covered under fem_vem" in note
+                                and "fem_vem 实现未补齐，另开卡补" in note
+                                for note in record["notes"]), record["notes"])
+
+    def test_femvem_pending_checks_survive_usage_error(self):
+        params = self.prepare_femvem()
+        record = self.invoke("warpage", params=dict(params, linear={}))
+        self.assertEqual(record["exit_code"], 2)
+        self.assertTrue(any("usage error" in note for note in record["notes"]))
+        self.assert_femvem_pending_checks(record)
+        self.assertEqual(self.calls(), [])
+        self.persisted(record)
+
+    def test_femvem_pending_checks_survive_readiness_exit(self):
+        params = self.prepare_femvem()
+        (self.source / "solvers/fem/src/product_thermoelastic.cpp").unlink()
+        record = self.invoke("warpage", params=params)
+        self.assertFalse(record["readiness"]["ready"])
+        self.assertTrue(record["needs_attention"])
+        self.assert_femvem_pending_checks(record)
+        self.assertEqual(record["verdict"], "fail")
+        self.assertEqual(record["exit_code"], 1)
+        self.assertEqual(self.calls(), [])
+        self.persisted(record)
+
+    def test_femvem_pending_checks_survive_import_and_preview_exits(self):
+        params = self.prepare_femvem()
+        for mode, stage in (("import7", "import"), ("preview_budget", "preview")):
+            with self.subTest(stage=stage):
+                os.environ["REALCASE_TEST_MODE"] = mode
+                record = self.invoke("warpage", params=params)
+                self.assertEqual(record["commands"][-1]["stage"], stage)
+                self.assertIs(record["checks"]["C1"], False)
+                self.assert_femvem_pending_checks(record)
+                self.assertEqual(record["exit_code"], 1)
+                self.persisted(record)
+
     def test_femvem_pipeline_recomputes_readiness_checks_and_mechanical_eligibility(self):
         params = self.prepare_femvem(fvm_unready=True)
         self.assertFalse(driver.readiness("warpage", self.source)[0])
@@ -1667,7 +1708,7 @@ class DriverControlFlow(ContractTest):
             self.assertTrue(record["readiness"]["ready"], record["notes"])
             self.assertEqual(set(record["checks"]),
                              {"C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10",
-                              "W1", "W2", "W4"})
+                              "W1", "W2", "W3", "W4", "W5"})
         with self.subTest(part="only W4 launches"):
             outputs = [Path(c["args"][c["args"].index("--out") + 1]) for c in self.calls("solve")]
             self.assertEqual([p.name for p in outputs[:3]], ["np1_r1", "np1_r2", "np2_r1"])
@@ -1677,11 +1718,17 @@ class DriverControlFlow(ContractTest):
                 self.assertIs(record["checks"][check], True, (check, record["notes"]))
             self.assertTrue(record.get("mechanical_qoi_eligible"), record["notes"])
             self.assertEqual(record["dofs"]["mech"], 48)
-        with self.subTest(part="exclusion explanations"):
-            notes = " ".join(record["notes"])
-            for excluded in ("W3", "W5"):
-                self.assertTrue(any(excluded in note and "not covered under fem_vem" in note
-                                    for note in record["notes"]), notes)
+        self.assert_femvem_pending_checks(record)
+        self.assertEqual(record["verdict"], "fail")
+        self.assertEqual(record["exit_code"], 1)
+        # Even if all implemented checks pass, the pending checks must force failure.
+        otherwise_passing = copy.deepcopy(record)
+        for check in otherwise_passing["checks"]:
+            if check not in ("W3", "W5"):
+                otherwise_passing["checks"][check] = True
+        driver._set_verdict(otherwise_passing, False)
+        self.assertEqual(otherwise_passing["verdict"], "fail")
+        self.assertEqual(otherwise_passing["exit_code"], 1)
         self.persisted(record)
 
     def test_femvem_failed_gate_in_each_primary_run_survives_later_success(self):
@@ -1699,8 +1746,7 @@ class DriverControlFlow(ContractTest):
                     self.assertIs(record["checks"][check], True, (check, record["notes"]))
                 self.assertEqual([s["preconditioner"] for s in record["solver"]], ["gamg", "gamg"])
                 self.assertTrue(record.get("mechanical_qoi_eligible"))
-                self.assertNotIn("W3", record["checks"])
-                self.assertNotIn("W5", record["checks"])
+                self.assert_femvem_pending_checks(record)
                 self.persisted(record)
 
     def test_femvem_nonzero_product_exit_with_empty_results_fails_closed(self):
@@ -1712,6 +1758,7 @@ class DriverControlFlow(ContractTest):
         record = self.invoke("warpage", params=params, nps=[1, 2])
         self.assertEqual(record["exit_code"], 1)
         self.assertEqual(record["verdict"], "fail")
+        self.assert_femvem_pending_checks(record)
         self.assertIs(record["checks"]["C1"], False)
         self.assertIs(record["checks"]["C9"], False)
         for check in ("C2", "W1", "C3", "C5", "C7", "C8"):
@@ -1726,24 +1773,19 @@ class DriverControlFlow(ContractTest):
             self.assertEqual(read_json(folder / name / "manifest.json")["steps"], [])
             self.assertTrue(any(name in note and "exit 1" in note for note in record["notes"]))
 
-    def test_femvem_real_auxiliary_branch_excludes_w3_w5_without_launching(self):
+    def test_femvem_real_auxiliary_keeps_w3_w5_false_without_launching(self):
         params = self.prepare_femvem()
         case = driver._case(params)
         # Isolate _auxiliary from the case-selector feature.
         case["physics"][1]["solver"] = FEMVEM
-        record = complete_record()
-        record.update(kind="warpage", data_class="real")
+        record = driver._blank_record("warpage", dict(params, data_class="real"), self.source, True)
         record["checks"].update(W1=True, W2=True, W4=None)
         inputs = self.root / "inputs"
         inputs.mkdir()
         driver._auxiliary(record, self.root, inputs, case, {}, None, 3, self.source,
                           self.root / "template")
         self.assertEqual(self.calls("solve"), [])
-        self.assertNotIn("W3", record["checks"])
-        self.assertNotIn("W5", record["checks"])
-        for excluded in ("W3", "W5"):
-            self.assertTrue(any(excluded in note and "not covered under fem_vem" in note
-                                for note in record["notes"]), record["notes"])
+        self.assert_femvem_pending_checks(record)
 
     def test_femvem_pipeline_initializes_checks_before_executable_dependency_exit(self):
         params = self.prepare_femvem(fvm_unready=True)
@@ -1753,8 +1795,13 @@ class DriverControlFlow(ContractTest):
         self.assertTrue(any("SOLVE_EXE" in d["reason"] for d in record["needs_attention"]),
                         record["needs_attention"])
         self.assertEqual(set(record["checks"]),
-                         {"C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10", "W1", "W2", "W4"})
+                         {"C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10",
+                          "W1", "W2", "W3", "W4", "W5"})
+        self.assert_femvem_pending_checks(record)
+        self.assertEqual(record["verdict"], "fail")
+        self.assertEqual(record["exit_code"], 1)
         self.assertEqual(self.calls(), [])
+        self.persisted(record)
 
     def test_femvem_assembly_keeps_assembly_checks_and_recomputes_w_readiness(self):
         self.prepare_femvem(fvm_unready=True)
@@ -3745,8 +3792,8 @@ class FemVemContracts(ContractTest):
 
     def test_femvem_check_applicability_preserves_assembly_rule(self):
         common = ["C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10"]
-        for kind, ready, extra in (("thermal", False, []), ("warpage", False, ["W1", "W2", "W4"]),
-                                   ("warpage", True, ["W1", "W2", "W4"]),
+        for kind, ready, extra in (("thermal", False, []), ("warpage", False, ["W1", "W2", "W3", "W4", "W5"]),
+                                   ("warpage", True, ["W1", "W2", "W3", "W4", "W5"]),
                                    ("assembly", False, ["A1", "A2", "A3"]),
                                    ("assembly", True, ["A1", "A2", "A3", "W1", "W2", "W4"])):
             with self.subTest(kind=kind, ready=ready):
