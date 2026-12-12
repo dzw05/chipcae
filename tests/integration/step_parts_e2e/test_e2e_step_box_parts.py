@@ -10,8 +10,8 @@ def acceptance(d):
     baseline = json.loads((ROOT / 'tools/samples/step_parts/box_parts_regions.stack.json').read_text())
     baseline['layers'][-1]['regions'][0]['material'] = lid_material
     dump(d / 'regions.json', baseline)
-    pv_step, _ = solve(d, 'step', materials=[lid_material, 'underfill'])
-    pv_regions, _ = solve(d, 'regions', stack='regions.json', materials=[lid_material, 'underfill'])
+    pv_step, _ = solve(d, 'step', materials=[lid_material, 'underfill'], n=2, ny=2)
+    pv_regions, _ = solve(d, 'regions', stack='regions.json', materials=[lid_material, 'underfill'], n=2, ny=2)
     assert abs(pv_regions) > 0
     error = abs(pv_step - pv_regions) / abs(pv_regions)
     print('MEASURED box relative PV error', error)
