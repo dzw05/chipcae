@@ -2964,6 +2964,143 @@ class AssemblyPartsAreBoxes(unittest.TestCase):
         self.assertEqual(raised.exception.args, ("footprint",))
 
 
+import test_real_case_assembly as assembly_fixture
+
+
+def assembly_single_temperature_material(material):
+    """Expected fixture content, derived from the input library, not generated output."""
+    expected = copy.deepcopy(material)
+    for section in ("elastic", "thermal_expansion"):
+        table = material[section]["table"]
+        expected[section]["table"] = {
+            **table, "temperatures": [table["temperatures"][0]],
+            "columns": {key: [values[0]] for key, values in table["columns"].items()},
+            "interpolation": "constant", "extrapolation": "clamp",
+        }
+    return expected
+
+
+class AssemblyFixtureAcceptance(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="assembly-fixture-unit-")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.source = self.root / "source"
+        self.fixture = self.root / "fixture"
+        self.fixture.mkdir()
+        self.library_path = self.source / "schema/examples/fcbga_demo.materials.json"
+        self.library = read_json(SOURCE / "schema/examples/fcbga_demo.materials.json")
+        write_json(self.library_path, self.library)
+        board = self.source / "tests/integration/ecad/data/board_2layer.xml"
+        board.parent.mkdir(parents=True)
+        shutil.copyfile(SOURCE / "tests/integration/ecad/data/board_2layer.xml", board)
+        self.generator = self.root / "step-generator"
+        self.importer = self.root / "board-importer"
+        self.generator.touch()
+        self.importer.touch()
+
+    def make_params(self):
+        # Only external CAD generation/import is replaced. All fixture JSON and
+        # library transformations run through the real assembly_params function.
+        def generate_or_import(argv, **kwargs):
+            if argv[0] == str(self.generator):
+                for part in ("lid", "stiffener"):
+                    (Path(argv[1]) / (part + ".step")).write_text("synthetic STEP placeholder")
+            elif argv[0] == str(self.importer):
+                write_json(Path(argv[argv.index("-o") + 1]),
+                           {"layers": [{"name": "bottom"}, {"name": "top"}]})
+            else:
+                raise AssertionError(f"unexpected fixture subprocess: {argv}")
+            return subprocess.CompletedProcess(argv, 0)
+
+        with patch.dict(os.environ, {"SP4_FIXTURE_GENERATOR": str(self.generator),
+                                     "CHIPCAE_IMPORT_EXE": str(self.importer)}), \
+                patch.object(assembly_fixture.subprocess, "run", side_effect=generate_or_import):
+            params = assembly_fixture.assembly_params(self.fixture, self.source)
+        self.assertIsInstance(params, dict)
+        return params
+
+    def test_demo_library_adds_only_missing_fr4_eq(self):
+        self.make_params()
+        materials = read_json(self.fixture / "materials.json")["materials"]
+        ids = [material["id"] for material in materials]
+        self.assertEqual(ids, [material["id"] for material in self.library["materials"]] + ["fr4_eq"])
+        self.assertEqual(ids.count("copper"), 1)
+        self.assertEqual(ids.count("fr4_eq"), 1)
+        expected_fr4 = assembly_single_temperature_material(self.library["materials"][0])
+        expected_fr4["id"] = "fr4_eq"
+        self.assertEqual(materials[-1], expected_fr4)
+
+    def test_demo_copper_preserves_original_content_after_temperature_truncation(self):
+        original = next(material for material in self.library["materials"]
+                        if material["id"] == "copper")
+        expected = assembly_single_temperature_material(original)
+        self.make_params()
+        copper = [material for material in read_json(self.fixture / "materials.json")["materials"]
+                  if material["id"] == "copper"]
+        self.assertEqual(copper, [expected])
+
+    def test_existing_fr4_eq_and_copper_keep_order_count_and_all_content(self):
+        fr4 = copy.deepcopy(self.library["materials"][0])
+        fr4.update(id="fr4_eq", density=1810, conductivity=0.42)
+        copper = copy.deepcopy(self.library["materials"][-1])
+        copper.update(density=8900, conductivity=390)
+        self.library["materials"] = [fr4, copper]
+        write_json(self.library_path, self.library)
+        expected = [assembly_single_temperature_material(material) for material in (fr4, copper)]
+        self.make_params()
+        actual = read_json(self.fixture / "materials.json")["materials"]
+        self.assertEqual(len(actual), 2)
+        self.assertEqual([material["id"] for material in actual], ["fr4_eq", "copper"])
+        self.assertEqual(actual, expected)
+
+    def test_material_id_matching_is_case_sensitive(self):
+        self.library["materials"][-1]["id"] = "Copper"
+        write_json(self.library_path, self.library)
+        self.make_params()
+        ids = [material["id"] for material in read_json(self.fixture / "materials.json")["materials"]]
+        self.assertEqual(ids, [material["id"] for material in self.library["materials"]]
+                         + ["fr4_eq", "copper"])
+        self.assertEqual(ids.count("Copper"), 1)
+        self.assertEqual(ids.count("copper"), 1)
+
+    def test_linear_is_exact_gamg_contract_without_iteration_override(self):
+        params = self.make_params()
+        self.assertEqual(params.get("linear"), {"preconditioner": "gamg", "rtol": 1e-12})
+        self.assertNotIn("max_iter", params["linear"])
+
+    def test_generated_assembly_params_validate_with_np1_np2_and_repeat(self):
+        params = self.make_params()
+        resolved = driver._validate("assembly", params, self.root / "outputs", [1, 2], 2)
+        self.assertEqual(resolved["input"], (self.fixture / "assembly.json").resolve())
+        self.assertEqual(resolved["materials"], (self.fixture / "materials.json").resolve())
+        self.assertEqual(params.get("linear"), {"preconditioner": "gamg", "rtol": 1e-12})
+
+
+class AssemblyExpectedMaterialsAcceptance(unittest.TestCase):
+    def test_region_only_layer_with_default_board_body(self):
+        stack = {"layers": [{"regions": [{"material": "fr4_eq"}, {"material": "copper"}]}]}
+        self.assertEqual(driver._expected_materials(stack, []), {"fr4_eq", "copper"})
+
+    def test_explicit_board_regions_deduplicate_materials(self):
+        stack = {"layers": [{"body": "board", "regions": [
+            {"material": "copper"}, {"material": "fr4_eq"}, {"material": "copper"}]}]}
+        self.assertEqual(driver._expected_materials(stack, []), {"fr4_eq", "copper"})
+
+    def test_layer_material_takes_precedence_over_regions(self):
+        stack = {"layers": [{"material": "board_mat", "regions": [{"material": "region_mat"}]}]}
+        self.assertEqual(driver._expected_materials(stack, []), {"board_mat"})
+
+    def test_non_board_layers_are_excluded_but_requested_parts_are_included(self):
+        stack = {"layers": [
+            {"body": "lid", "material": "excluded_layer"},
+            {"body": "stiffener", "regions": [{"material": "excluded_region"}]},
+            {"material": "board_mat"},
+        ]}
+        parts = [{"material": "part_mat"}, {"material": "part_mat"}]
+        self.assertEqual(driver._expected_materials(stack, parts), {"board_mat", "part_mat"})
+
+
 if __name__ == "__main__":
     # Keep passing counts and dependency skips within CTest's 1024-byte CI output limit.
     unittest.main(argv=[sys.argv[0]], verbosity=1)
