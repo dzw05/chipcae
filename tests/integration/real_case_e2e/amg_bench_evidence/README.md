@@ -221,19 +221,19 @@ DoFs 来自生成驱动记录，或完整成功的 J/G 输出经原 `_collect_pr
 
 ## 逐位一致结果（实测）
 
-直接用 h5py/NumPy 比较 np1 r1/r2；先比 manifest 的 steps[0]["file"]，再比全部 dataset 路径、shape、dtype，最后逐个 numpy.array_equal 比 VTKHDF/*/PointData/{T,U}。这是直接比较，**不是 C7 判定**。完整结果在 repeat-comparison.json；max|Δ| 仅是所列数组的最大绝对差，未更换容差。
+直接用 h5py/NumPy 比较 np1 r1/r2；先比 manifest 的 steps[0]["file"]，再比全部 dataset 路径、shape、dtype，最后逐个 numpy.array_equal 比 VTKHDF/*/PointData/{T,U}。这是直接比较，**不是 C7 判定**。原始比较在 repeat-comparison.json；复核结果在 evidence-audit.json。空数组不提供有效的一致性证据，逐项标为“不可用（空数组）”；四组“一致”仅由非空 hex T/U 支撑，thermal/warpage 的 shape 分别为 [150] / [150, 3]，assembly 为 [14309] / [14309, 3]，dtype 均为 float64。max|Δ| 仅是非空数组的最大绝对差，未更换容差。
 
 | 夹具 / 设置 | manifest 文件名 / datasets 元数据 | T、U 直接比较 |
 |---|---|---|
-| thermal / J | ['out/step-0.vtkhdf', 'out/step-0.vtkhdf']；路径=True；shape/dtype=True | 一致<br>VTKHDF/cut/PointData/T: 一致，max&#124;Δ&#124;=0.0<br>VTKHDF/cut/PointData/U: 一致，max&#124;Δ&#124;=0.0<br>VTKHDF/eb_surface/PointData/T: 一致，max&#124;Δ&#124;=0.0<br>VTKHDF/eb_surface/PointData/U: 一致，max&#124;Δ&#124;=0.0<br>VTKHDF/hex/PointData/T: 一致，max&#124;Δ&#124;=0.0<br>VTKHDF/hex/PointData/U: 一致，max&#124;Δ&#124;=0.0<br>VTKHDF/particles/PointData/T: 一致，max&#124;Δ&#124;=0.0<br>VTKHDF/particles/PointData/U: 一致，max&#124;Δ&#124;=0.0 |
+| thermal / J | ['out/step-0.vtkhdf', 'out/step-0.vtkhdf']；路径=True；shape/dtype=True | 一致<br>VTKHDF/cut/PointData/T: 不可用（空数组）<br>VTKHDF/cut/PointData/U: 不可用（空数组）<br>VTKHDF/eb_surface/PointData/T: 不可用（空数组）<br>VTKHDF/eb_surface/PointData/U: 不可用（空数组）<br>VTKHDF/hex/PointData/T: 一致，max&#124;Δ&#124;=0.0<br>VTKHDF/hex/PointData/U: 一致，max&#124;Δ&#124;=0.0<br>VTKHDF/particles/PointData/T: 不可用（空数组）<br>VTKHDF/particles/PointData/U: 不可用（空数组） |
 | thermal / D | 不可用：缺少输出 | 不可用<br>不可用 |
 | thermal / G | 不可用：缺少输出 | 不可用<br>不可用 |
-| warpage / J | ['out/step-0.vtkhdf', 'out/step-0.vtkhdf']；路径=True；shape/dtype=True | 一致<br>VTKHDF/cut/PointData/T: 一致，max&#124;Δ&#124;=0.0<br>VTKHDF/cut/PointData/U: 一致，max&#124;Δ&#124;=0.0<br>VTKHDF/eb_surface/PointData/T: 一致，max&#124;Δ&#124;=0.0<br>VTKHDF/eb_surface/PointData/U: 一致，max&#124;Δ&#124;=0.0<br>VTKHDF/hex/PointData/T: 一致，max&#124;Δ&#124;=0.0<br>VTKHDF/hex/PointData/U: 一致，max&#124;Δ&#124;=0.0<br>VTKHDF/particles/PointData/T: 一致，max&#124;Δ&#124;=0.0<br>VTKHDF/particles/PointData/U: 一致，max&#124;Δ&#124;=0.0 |
+| warpage / J | ['out/step-0.vtkhdf', 'out/step-0.vtkhdf']；路径=True；shape/dtype=True | 一致<br>VTKHDF/cut/PointData/T: 不可用（空数组）<br>VTKHDF/cut/PointData/U: 不可用（空数组）<br>VTKHDF/eb_surface/PointData/T: 不可用（空数组）<br>VTKHDF/eb_surface/PointData/U: 不可用（空数组）<br>VTKHDF/hex/PointData/T: 一致，max&#124;Δ&#124;=0.0<br>VTKHDF/hex/PointData/U: 一致，max&#124;Δ&#124;=0.0<br>VTKHDF/particles/PointData/T: 不可用（空数组）<br>VTKHDF/particles/PointData/U: 不可用（空数组） |
 | warpage / D | 不可用：缺少输出 | 不可用<br>不可用 |
 | warpage / G | 不可用：缺少输出 | 不可用<br>不可用 |
 | assembly / J | 不可用：缺少输出 | 不可用<br>不可用 |
-| assembly / D | ['out/step-0.vtkhdf', 'out/step-0.vtkhdf']；路径=True；shape/dtype=True | 一致<br>VTKHDF/cut/PointData/T: 一致，max&#124;Δ&#124;=0.0<br>VTKHDF/cut/PointData/U: 一致，max&#124;Δ&#124;=0.0<br>VTKHDF/eb_surface/PointData/T: 一致，max&#124;Δ&#124;=0.0<br>VTKHDF/eb_surface/PointData/U: 一致，max&#124;Δ&#124;=0.0<br>VTKHDF/hex/PointData/T: 一致，max&#124;Δ&#124;=0.0<br>VTKHDF/hex/PointData/U: 一致，max&#124;Δ&#124;=0.0<br>VTKHDF/particles/PointData/T: 一致，max&#124;Δ&#124;=0.0<br>VTKHDF/particles/PointData/U: 一致，max&#124;Δ&#124;=0.0 |
-| assembly / G | ['out/step-0.vtkhdf', 'out/step-0.vtkhdf']；路径=True；shape/dtype=True | 一致<br>VTKHDF/cut/PointData/T: 一致，max&#124;Δ&#124;=0.0<br>VTKHDF/cut/PointData/U: 一致，max&#124;Δ&#124;=0.0<br>VTKHDF/eb_surface/PointData/T: 一致，max&#124;Δ&#124;=0.0<br>VTKHDF/eb_surface/PointData/U: 一致，max&#124;Δ&#124;=0.0<br>VTKHDF/hex/PointData/T: 一致，max&#124;Δ&#124;=0.0<br>VTKHDF/hex/PointData/U: 一致，max&#124;Δ&#124;=0.0<br>VTKHDF/particles/PointData/T: 一致，max&#124;Δ&#124;=0.0<br>VTKHDF/particles/PointData/U: 一致，max&#124;Δ&#124;=0.0 |
+| assembly / D | ['out/step-0.vtkhdf', 'out/step-0.vtkhdf']；路径=True；shape/dtype=True | 一致<br>VTKHDF/cut/PointData/T: 不可用（空数组）<br>VTKHDF/cut/PointData/U: 不可用（空数组）<br>VTKHDF/eb_surface/PointData/T: 不可用（空数组）<br>VTKHDF/eb_surface/PointData/U: 不可用（空数组）<br>VTKHDF/hex/PointData/T: 一致，max&#124;Δ&#124;=0.0<br>VTKHDF/hex/PointData/U: 一致，max&#124;Δ&#124;=0.0<br>VTKHDF/particles/PointData/T: 不可用（空数组）<br>VTKHDF/particles/PointData/U: 不可用（空数组） |
+| assembly / G | ['out/step-0.vtkhdf', 'out/step-0.vtkhdf']；路径=True；shape/dtype=True | 一致<br>VTKHDF/cut/PointData/T: 不可用（空数组）<br>VTKHDF/cut/PointData/U: 不可用（空数组）<br>VTKHDF/eb_surface/PointData/T: 不可用（空数组）<br>VTKHDF/eb_surface/PointData/U: 不可用（空数组）<br>VTKHDF/hex/PointData/T: 一致，max&#124;Δ&#124;=0.0<br>VTKHDF/hex/PointData/U: 一致，max&#124;Δ&#124;=0.0<br>VTKHDF/particles/PointData/T: 不可用（空数组）<br>VTKHDF/particles/PointData/U: 不可用（空数组） |
 
 ## 对照实验结果
 
@@ -303,6 +303,21 @@ thermal/warpage 的当前 4×4 粗网格输出只有 fr4_eq，虽然库中存在
 执行偏差：没有可继承的新增 RED 测试，按报告卡范围仅复用既有测试；首次环境准备出现配置缺参和 assembly SKIP，均保留，环境补齐后取得正式基线。直接比较脚本初次遇到失败 manifest 的空 steps 列表报错，随后按缺输出修正为“不可用”并重新比较，没有重跑任何基准求解；未新增入库脚本。没有修改任何入库产品、接口、schema、CMake、原测试或 clang-format 适用的 C/C++ 文件；未运行完整 CTest。
 
 最终静态核对：分支相对 origin/main 的三点 diff 仅本 README；所有 scratch 文件在仓库之外。git diff --check 通过；27 唯一键、输入不变、AMG 失败行完整性、np1 文件/数组比较均由 scratch 脚本复核。构建与测试只用 shim PATH 上的普通 cmake/ctest 名称，构建 -j2；没有 push。
+
+### 本轮证据复核（2026-12-12，Asia/Shanghai）
+
+本轮从 bf7cc6ef7024b565c3c6d05940f3479c56a679af 接续，只修订和核验报告。该提交只新增本报告，没有新增失败验收测试；没有可继承的 RED 测试。本轮未 fetch、未重新构建、未重跑求解或诊断，继续使用上述已固定的 d74566d60b8184e2a3ec2de7277168ecd3cb2734 实测证据，没有拼接其他基线。复核时本地 origin/main 为 d35818f3bebf480c7f1ead935efdd7b24927df49，不代表本轮重新取得的远端状态。开工 free -g 的 available 为 6 GiB，load=31.39，超过 brief 的运行上限 6，因此本轮只做静态枚举和证据读取；本节不声称取得新的构建或测试执行结果。
+
+| 本轮复核项 | 结果 / 原始证据 |
+|---|---|
+| CTest 静态枚举 | 同上三个名称，Total Tests: 3，exit=0；logs/recheck-listing.log。仅枚举，不算测试通过。 |
+| 原验证脚本 | verify.py 原样运行通过；27 唯一调用，14 次 exit=0、13 次不收敛、0 次其他失败；6 次独立诊断；logs/recheck-verify.log。 |
+| 独立原始证据核验 | evidence_audit.py 重新 decode_events 读取全部 27 个 events.bin，与保存的事件和表格指标核对；调用 argv、profile、退出码、GNU time 字段、实际 pc、fallback 及 10 条 D/G 负 reason 原文完整；logs/evidence-audit-after.log。 |
+| 冻结与源码 | 39 个冻结文件的当前 SHA-256 全部等于测量前 input-inventory.json；原验证脚本另核对 J/D/G 的规定 linear 及其余文件不变。scratch 源码 HEAD 与固定 SHA 相同，当前 git diff 逐字等于 patches/applied.diff。 |
+| 非空直接比较 | 4 组一致、5 组不可用；8 个非空 T/U 数据集 array_equal=True，max&#124;Δ&#124;=0；24 个空数据集均不作为有效一致证据。逐项 shape/dtype/状态在 evidence-audit.json。 |
+| 证据定位 | 本轮读取的原始日志、事件、调用记录及冻结输入的 SHA-256 清单为 evidence-audit-files.sha256；它是本轮保存的快照，不冒充测量当时的完整性签名。 |
+
+本轮偏差：复用已有完整测量，未建立新基线；将原表空数组的“一致”改为“不可用（空数组）”，保留四组非空 T/U 的一致结果和五组缺输出的不可用结果。scratch 新增的报告断言先因 VTKHDF/cut/PointData/T 被标“一致”而失败（logs/evidence-audit-before.log），修订后通过；它不是入库新增验收测试，也不是求解器修复。既有 assembly 基线重复 id 失败及 J 热场不收敛是 brief 要求记录的数据点，保持 Failed，未改任何断言。格式化不适用：本轮只改 Markdown，没有 C/C++ 文件。
 
 ① 没有修改任何入库门值、期望、rtol 数值或 max_iter。27 次基准严格保留规定的 J/G rtol=1e-12、D 产品默认 rtol=1e-8、预算 500；只有标明“对照实验，非修复”的 PETSC_OPTIONS 单独尝试预算 5000，未改变基准设置，也未作为修复。
 
