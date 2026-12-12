@@ -602,23 +602,27 @@ jobs:
           set -euo pipefail
           mkdir -p build-pr-petsc/logs
           log=build-pr-petsc/logs/thermo-mech-chain.log
+          results="$PWD/build-pr-petsc/logs/thermo-mech-chain-results.xml"
           ctest --test-dir build-pr-petsc/app \
             --tests-regex '^(solve_product_cli|iotmc_thermo_mech_chain)$' \
-            --no-tests=error -j 1 --output-on-failure 2>&1 | tee "$log"
-          test "${PIPESTATUS[0]}" -eq 0
-          python3 - "$log" <<'PY'
-          import re, sys
-          text = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+            --no-tests=error -j 1 --output-on-failure \
+            --output-junit "$results" 2>&1 | tee "$log"
+          python3 - "$results" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
           required = {"solve_product_cli", "iotmc_thermo_mech_chain"}
-          seen = {}
-          for m in re.finditer(r"^\s*\d+/\d+ Test\s+#\d+: (\S+)\s+\.*\s*(.*)$", text, re.M):
-              seen.setdefault(m.group(1), m.group(2).strip())
-          missing = sorted(required - seen.keys())
-          extra = sorted(seen.keys() - required)
-          not_passed = sorted(n for n, r in seen.items() if not r.startswith("Passed"))
-          if missing or extra or not_passed or len(seen) != 2:
+          root = ET.parse(sys.argv[1]).getroot()
+          cases = list(root.iter("testcase"))
+          names = {case.get("name", "") for case in cases}
+          missing = sorted(required - names)
+          extra = sorted(names - required)
+          not_passed = sorted(case.get("name", "") for case in cases
+                              if case.get("status") != "run"
+                              or any(list(case.iter(tag)) for tag in ("skipped", "failure", "error")))
+          if missing or extra or not_passed or len(cases) != 2:
               raise SystemExit(f"thermo-mech chain requires both tests run and pass: "
-                               f"missing={missing}, extra={extra}, not_passed={not_passed}")
+                               f"missing={missing}, extra={extra}, not_passed={not_passed}, "
+                               f"testcases={len(cases)}")
           print("Thermo-mech chain: 2 passed, Skipped=0, NotRun=0")
           PY
 
