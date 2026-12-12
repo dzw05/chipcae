@@ -13,7 +13,7 @@
 #endif
 
 // Every off-diagonal CSR pair, after duplicate columns in a row are summed.
-// Every stored off-diagonal must have a transpose, even if its sum is zero.
+// Missing transposes count as zero.
 // The absolute floor covers assembly roundoff in near-zero paired couplings
 // of the diagonally scaled matrix; larger gaps refuse the supernodal factor
 // so PETSc LU sees the same matrix.
@@ -68,8 +68,7 @@ inline bool csr_symmetric(int n, const int* row_ptr, const int* columns, const d
             if (column == row)
                 continue;
             double other = 0;
-            if (!summed(column, row, other))
-                return false;
+            summed(column, row, other);
             const double scale = std::max(std::abs(sum), std::abs(other));
             if (std::abs(sum - other) > 1e-14 + 1e-8 * scale)
                 return false;
