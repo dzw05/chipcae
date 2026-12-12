@@ -12,6 +12,27 @@ iterations, C7/C8 and the thermal Dot2 residual. The driver's overall verdict
 and C1/C2/W1/C9 are outside this card's gates. Existing implementation and
 acceptance tests are retained without rewriting history.
 
+## Architect ruling delivery on `11be2f6c`
+
+`ARCHITECT RULING pr482.md`, updated 2026-12-12 17:19, was delivered inline
+to this fix round. The external `ruling-pending.py --pr 482` check returns 1
+(already delivered); the ruling does not need a copy inside the source tree.
+External `ruling-delivery/ruling-check.json` preserves the full command and
+ruling hashes alongside the ruling snapshots.
+
+The ruling cites U-20261212-094's four cleared code findings: residual source,
+rejection of unsuccessful component solves, coordinate matching and C++20
+headers. They are already ruled false positives and receive no code changes
+in this round. Only current in-scope MUSTs are considered; no gate, assertion,
+expected count, interface or component is changed. The three-round extension
+and its REVIEW-CAP/owner disposition remain pipeline responsibilities; this
+fix does not extend that limit or change the waiting cards.
+
+Delivery closes the OAI ruling-delivery finding. It does not close the
+CodeBuddy coarse-LU finding: the 11:30 erratum's measurement is explicitly
+retained by U-20261212-094. The 17:19 ruling supplies no waiver of that check.
+The historical resource stops below remain evidence of an unproven check.
+
 **Status: stopped on the box available-memory condition during the additional
 64×48 resolution check.** Acceptance items 1–6 have the measurements below,
 including all 16 regressions, bit-identical legacy-PC digests, thermal Dot2,
@@ -432,6 +453,43 @@ preserve the measurements. External logs (same prefix) are `cb-coarse-build.log`
 and `cb-coarse-test-wait.log` preserve preflight waits. The external
 `cb-coarse/` directory preserves the ruling and PR-discussion snapshots.
 
+#### Ruling-delivery follow-up on `11be2f6c`
+
+After the 17:19 ruling was delivered, one unchanged 64×48, levels=0, np1
+trial used the same input, observer, resource monitor and production source;
+their hashes match the preceding CodeBuddy follow-up. Only external output,
+log and MPI temporary destinations changed. All resource gates were retained.
+
+| Observation | Value |
+| --- | --- |
+| Invocation preflight 1-minute load / MemAvailable | 3.396484375 / 6172664 KiB = 6027.9921875 MiB |
+| Stop condition | Box MemAvailable 4139544 KiB = 4042.5234375 MiB, below 4 GiB |
+| Largest observed process VmHWM | 2504.81640625 MiB |
+| Monitored runtime before termination | 63.2473214599886 s |
+| Child exit / monitor exit | SIGTERM (-15) / 99 (resource stop) |
+| Thermal Dot2 / double residual; iterations | 4.1361725750449512e-13 / 8.1102067117486865e-13; 92 |
+| Completed coarse-LU record / mechanics diagnostic / displacement file | None / none / none |
+
+No numerical run followed this stop. The process peak does not measure LU
+memory. Coarse dimension, factor nonzeros, factor memory and factor time
+remain unproven; the CodeBuddy MUST remains open. No code, test or threshold
+change can substitute for this missing measurement or its explicit disposition.
+
+The Release build command shown below passed. The explicit related selection
+`ctest --test-dir "$BUILD" -j1 --output-on-failure -R '^(solve_product_cli|solve_product_thermoelastic)$'`
+passed 2/2, zero failures, in 15.02 s (thermoelastic 2.21 s, CLI 12.66 s),
+before the resource stop. No full CTest suite was run. Pinned clang-format
+23.1.5 `--dry-run --Werror` passed on the unchanged product source and C++ test.
+
+Use the additional-resolution command below with `PRODUCT_COARSE_METRICS`
+and `--out` under `$EVIDENCE_DIR/ruling-delivery-real-plane-64x48/` and monitor
+log `$LOG_DIR/ruling-delivery-real-plane-64x48.log` (same card prefix).
+The trial's `provenance.json` and `verification.json` and the log's
+`.resources.json` preserve the start observations, hashes and missing records.
+External logs (same prefix) are `ruling-delivery-build.log`,
+`ruling-delivery-related.log` / `.xml`, `ruling-delivery-test-preflight.log`
+and `ruling-delivery-coarse-console.log`.
+
 Existing component refinement evidence from the successful baseline ar-scan
 (the component files are unchanged):
 
@@ -645,5 +703,5 @@ clang-format 23.1.5 was clean. Final logs (same card prefix) are
 Real board scale, macOS arm64 behavior and Mac peak RSS are not measured here.
 No Mac command or real customer dataset is used. Cut-column support is measured
 only on the synthetic cases above and is not expanded by this change.
-None of the five synthetic 64×48 runs completed the coarse-LU check;
+None of the recorded synthetic 64×48 runs completed the coarse-LU check;
 small-case and component results do not close that gap.
