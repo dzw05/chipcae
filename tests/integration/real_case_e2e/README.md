@@ -189,3 +189,51 @@ The following conservative specification deviations are explicit:
 - The local digest implements V-INT-10 while its module is absent; reuse the
   shared module when it becomes available. Real executions remain pending until
   the required upstream features merge.
+
+## fem_vem 模式
+
+参数 JSON 可选 `mechanics: "fem_vem.solid"`；缺省为 `"fvm.solid"`。
+该模式保持热 physics 为 `fvm.conduction`，力学为 `fem_vem.solid`，
+要求显式 `linear.preconditioner` 取 `pmg_colagg`、`gamg` 或 `boomeramg`，
+约束只接受 `{"rigid":"3-2-1"}`。`linear.rtol`、`max_iter` 若给出仍须为正；
+产品不读取这两个 case 值（`product_thermoelastic.cpp:61-62`），驱动在 notes
+说明这一点，记录的 `rtol` 仍是 case 声明值（缺省 `1e-12`）。
+
+C2 保留 schema、QoI、THERMAL_ONLY 和 hex/cut 必需数据集检查。
+温度方法仍须为 `FVM cell centers`；位移方法须为 `Hex27/prism point DOFs`；
+翘曲方法须完整匹配
+`Hex27 Q2 \+ prism VEM k=[0-9]+ top point DOFs; least-squares plane removal`。
+W1 还要求明确的 kind-18、solver 为 `fem_vem.solid` 的残差事件。
+事件单独缺失或 solver 错误影响 W1/C1；C2 保持对方法和结果数据的检查。
+力学 readiness 检查 pipeline 与 `solvers/fem/src/product_thermoelastic.cpp`，
+不依赖 FVM elastic header 或 pipeline 的 THERMAL_ONLY 标记。
+
+每次主运行的 C1 要求恰好一条 rank=0、level=1、kind-20 的 `VEM_LINEAR`
+JSON 对象，包含 `reason`、`residual_norm`、`rhs_norm`、`pc_requested`、`pc_used`。
+要求有限的有效数值、`reason > 0`、`rhs_norm > 0`、
+真残差比 `residual_norm/rhs_norm <= 1e-12`、力学残差事件 `iterations <= 500`，
+且 case、requested、used 三者预条件子一致并属于允许集合。边界相等及零迭代可通过。
+零右端不在本门范围。缺失、重复、损坏日志或必需事件缺失均失败；
+一次主运行失败不会被后续成功覆盖。
+
+热场要求恰好一条同 rank/level/kind 的 `FVM_LINEAR` thermal 记录，
+有效 `pc` 须为 `gamg`，`its`、`residual` 保留作诊断；热双精度残差不设阈值，
+收敛仍由产品退出码兜底。solver 条目按 physics 顺序分别记录热场有效 `pc`
+与力学有效 `pc_used`；iterations 来自各自残差事件，热 final_residual 来自事件，
+力学 final_residual 来自日志真范数比。缺失的有效值保持缺失，并使 C1/C9 失败，
+其他独立可用值仍记录。热 DoFs 沿用既有规则及 cut-case 不确定性；
+力学 DoFs 为 hex/cut 的 `PointData/U` 行数总和乘 3，**不是产品内部自由度数**。
+
+按本实现计划，warpage 适用检查为 C1–C10 与 W1/W2/W4；assembly 保留
+A1/A2/A3，并按力学 readiness 添加 W1/W2/W4。该模式只为合成输入运行 W4
+均匀 T_ref 变体，保留精确温度/零位移断言，不调用主运行的线性收敛门。
+W3 固定面约束核对与 W5 的 FEM/direct 对照未覆盖，不加入检查名，notes
+分别说明 `not covered under fem_vem`；真实输入不启动辅助变体。
+这与更新后的简报要求 W3/W5 保留为 false 存在冲突，本实现遵循显式实现计划；
+适用检查集与输出点 DoF 口径仍需 INT/vv 会签。
+
+仓内手写合成夹具及边界回归通过既有单元 CTest 运行：
+
+```sh
+ctest --test-dir <Release构建目录> --output-on-failure -R '^realcase_real_case_unit$'
+```
