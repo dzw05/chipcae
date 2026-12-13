@@ -8,12 +8,23 @@ HOLD 可解除。vv 比较按修订允许的基线状态逐项判定；既有失
 
 本次实测/重新校验：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/vv-scope-20261213T064726Z/preflight.json`、`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/vv-scope-20261213T064726Z/environment.json`；原三轮各 94 个文件的大小和 SHA256 全部复核，重新计算 digest、HDF5 材料和零位移并交叉核对 solver/FVM_LINEAR 事件：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/vv-scope-20261213T064726Z/archive-inventory-revalidated.json`、`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/vv-scope-20261213T064726Z/prior-acceptance-revalidated.json`。静态门/六历史材料与完整 Git diff 复核：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/vv-scope-20261213T064726Z/static-revalidated.json`、`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/vv-scope-20261213T064726Z/diff-gates-revalidated.json`。helper 按当前文件刷新；两侧运行环境逐项相同（仅证据队列与 TMPDIR 各自独立），未另调配置、求解参数或门。环境对照：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/vv-scope-20261213T064726Z/execution-environment-comparison.json`。
 
+最终复核（2026-12-13 17:32 +08:00）：本次从 1ad5c3f6a9ebf3da4a60396816b91e37271723ea 续跑，开工 `git fetch origin` exit 0，origin/main 仍为下表 H；重新查询远端、核对 P1/P2/M3 祖先、A=P1 第一父提交、两源码树干净和 Release cache 与原归档逐字相同。刷新 helper 后通过普通 `ctest` 执行 6 次 **仅注册查询**：A/B 全量与排除后 vv 清单各一次，另查 realcase/M3；仍分别为 40→38、2、4 项。所有 CTest 均解析到 `/workspace/tasks/shim/ctest`，查询前可用内存大于 4 GiB、load1 小于 6。此次没有重新配置、构建或执行测试；下文运行时间、RSS 与收敛数字仍归属于此前实测。
+
+```bash
+python3 -B /workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/final-audit-20261213T093000Z/audit.py
+```
+
+该复核 exit 0。命令、退出码、注册原文、当前可执行文件哈希与依赖检查：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/final-audit-20261213T093000Z/commands.json`、同目录 `audit-result.json`。逐一重核三轮共 282 个归档文件的大小与 SHA256，再从 HDF5/events 重算 digest、材料、零位移及 PC/迭代/残差；结果与原分析一致，详见同目录 `acceptance-revalidated.json`。原始 JUnit 与 CTest 文本逐项交叉核对：独立 unit 209 项、assembly 三轮与 M3 四项均保留 Passed；标签 A=34 Passed/2 Failed/2 Skipped，B=35 Passed/1 Failed/2 Skipped，原 exit 8 保留，无缺失、新增非 Passed 或 Passed 退化。既有 field_compare 失败输出在只统一源码树前缀后相同，未重试、未计通过。静态材料六例、完整 diff 与 34 条敏感行也复核一致，详见同目录 `static-revalidated.json`、`diff-full.stdout.log`、`sensitive-diff.stdout.log`。
+
+复核工具偏差：外部解析器最初要求点线后有空格，漏读 CTest 的 `...***Failed`/`...***Skipped` 格式，导致核验脚本 exit 1；修正后从同一原始日志解析完整 38 项，exit 0。错误与最小复现保存在同目录 `instrumentation-correction.json`、`audit-initial.py`；这是仓库外解析修复，没有重新执行验收或改变失败/跳过状态。先前证据与首次求解失败原文均保留。
+
 ## 基线与提交 SHA
 
 | 对象 | 完整 SHA | 父提交 |
 | --- | --- | --- |
 | 开工提交树 | c33bd41d0741da694d416cd2323f039be2279f41 | c0fd55a692a1363b923ab2db3c49baee7ee4a110 0b975188babe4a21d5004570358cca0da7b7f010 |
 | 本次续验开工提交树 | a057daa64f953f628956cf12da8943c730e3b40a | c33bd41d0741da694d416cd2323f039be2279f41 |
+| 最终复核开工提交树 | 1ad5c3f6a9ebf3da4a60396816b91e37271723ea | a057daa64f953f628956cf12da8943c730e3b40a |
 | M/H：开工 fetched origin/main | 0b975188babe4a21d5004570358cca0da7b7f010 | 69126cddef76028d0d871a3eaf13804dd80cd2da |
 | A：P1 第一父提交 | 3785413d42c53e312fdd984d6f38952a2bf049f2 | d35818f3bebf480c7f1ead935efdd7b24927df49 |
 | P1：assembly-e2e-unblock / #483 | 4e048294db17e0de48293ada7cc6fb550c805ff6 | 3785413d42c53e312fdd984d6f38952a2bf049f2 |
