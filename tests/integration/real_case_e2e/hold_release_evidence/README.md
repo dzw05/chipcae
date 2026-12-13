@@ -1,41 +1,28 @@
-# 合成装配 E2E HOLD 解除证据（2026-12-13）
+# 合成装配 E2E HOLD 解除证据（2026-12-13 续验）
 
-HOLD 保持，原因：M3 `solve_fvm_default_amg` 实测 Failed；完整 vv 标签 A/B 尚未执行，thermal/warpage 禁跑条款与 `-L vv` 要求的冲突未获裁定。不是前置未满足，也不是全部验收通过。
+HOLD 保持，原因：完整 vv 标签 A/B 的执行范围冲突尚未裁定，未取得本轮状态映射；不得据此宣布解除。以下独立验收的实际结果逐项列出。
 
-**实测**：本次 Git 查询、两套干净 Release 构建、单元、三次 assembly、M3 与归档核验。**读码结论**：门的静态对照及分支语义。**引用，未复测**：下文 jacobi 探针及历史 vv 状态；不计入本次通过数。真实板未验证。Mac 未验证。
+**实测**：本轮 Git 查询、两套干净 Release 构建、CTest、装配归档与 jacobi 对照。**读码结论**：门和历史材料语义对照。**引用**：上轮首次 M3 失败及 brief 历史数字，不计入本轮通过数。真实板未验证。Mac 未验证。
 
-## 基线与提交
+## 基线与提交 SHA
 
 | 对象 | 完整 SHA | 父提交 |
 | --- | --- | --- |
-| 开工 HEAD（提交树） | d51b66e0af045a1fab600da7d2c933f894fd7f84 | c6eedfc0ba1e6bf1f1b5b8158c35c8ab444a4e71 362431cb118a2eae8a67a5b41e8596e703a59c2b |
-| M / H：本次 fetched origin/main | 362431cb118a2eae8a67a5b41e8596e703a59c2b | 0b6f1b0e6f1fb6e3156fad42b2c338c7c52c9bf3 |
+| 开工提交树 | c33bd41d0741da694d416cd2323f039be2279f41 | c0fd55a692a1363b923ab2db3c49baee7ee4a110 0b975188babe4a21d5004570358cca0da7b7f010 |
+| M/H：开工 fetched origin/main | 0b975188babe4a21d5004570358cca0da7b7f010 | 69126cddef76028d0d871a3eaf13804dd80cd2da |
 | A：P1 第一父提交 | 3785413d42c53e312fdd984d6f38952a2bf049f2 | d35818f3bebf480c7f1ead935efdd7b24927df49 |
 | P1：assembly-e2e-unblock / #483 | 4e048294db17e0de48293ada7cc6fb550c805ff6 | 3785413d42c53e312fdd984d6f38952a2bf049f2 |
 | P2：footprint.box / #477 | 4c9b1aa3bed903e05b5f654538fa32188033c2b5 | e87e415428ad830c06834bb62a4a618ee57a5963 |
-| 旧 expected-materials 远端 head | 2bf7c38d6aefecdc14c5d267a48f7590db10288e | c3453dee18c8e682b3639a5506874170f041be93 |
-| 旧 dup-material 远端 head | fcef228d8e06cd1b6341b7a77b93e7bf4dfb0b32 | f1a66ae360809a2d8049e778db20c872e65e9e7e |
-| M3 #425 | 168d6eb73dfc63c88a708ddcbbad5322d1da2474 | a2ebc38724ed71c12911deb840175f14b201373e |
-| M3 #434 | 03dbe5f6f02628c7f463b46b566dc3b9319fa3ee | c0b1cc414257cd875f5c60fb967d19c1ac656bb7 |
 
-`git fetch origin` exit 0；P1/P2 对 H 的 `git merge-base --is-ancestor` 均 exit 0，M3 两项同样为 0。P1/P2 已合入条件满足，未另查询或声称 ci-ok 结果。旧 HOLD 分支仍可查询，但修订已禁止合入它们。原始 Git 命令、输出和退出码：`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/preflight.json`、`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/m3-ancestry.json`。
+`git fetch origin` exit 0；P1/P2 及 M3 #425（168d6eb73dfc63c88a708ddcbbad5322d1da2474）、#434（03dbe5f6f02628c7f463b46b566dc3b9319fa3ee）均为 H ancestor，exit 0。前置满足；不另声称 ci-ok 状态。原始命令/输出/退出码：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/preflight.json`、`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/ancestry.json`。
 
-确认树：`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/confirmation`，普通 detached 检出 H，无 merge/cherry-pick/补丁；基线：`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/baseline`，检出 A。两个 worktree 都是新建，未推进既有工作树。M=H 是修订要求；A≠H，A 是 #483 的第一父提交。
+旧 expected-materials head=2bf7c38d6aefecdc14c5d267a48f7590db10288e，dup-material head=fcef228d8e06cd1b6341b7a77b93e7bf4dfb0b32；远端仍存在，按修订不合入确认树。默认 AMG 卡已退役，驱动保持默认 jacobi；P1 仅令 assembly 夹具显式 gamg。
 
-A→H 除 P1 外还含 #484–#489 的上游改动（包括单元中断加固、FVM np2 JSON 传输和 FEM/VEM 驱动适配），因此“差别只有 P1”并不成立；完整 diff 保留，不把结果归因于 P1 单一因素。
+新 worktree：A=`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/baseline`，H=`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/confirmation`。普通 detached 检出，无手工 merge/cherry-pick/补丁，无冲突。修订要求 M=H，A≠H。A→H 还包含 P1 之后的上游提交（含 #482、#484–#492），不是只有 P1；不作单因素归因。
 
 ## 完整命令与配置
 
-以下外部脚本、原始日志及 JSON 全留在 `/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence`，不入库；唯一提交产物是本 README。`configure.sh` 的全部选项如下，对 A/H 两树相同。
-
-```bash
-RUN=/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z
-E="$RUN/evidence"
-BRIEF=/workspace/briefs/vv-int-real-case-hold-release-verify.md
-git fetch origin
-bash "$E/configure.sh" "$RUN/confirmation" "$RUN/build-confirmation"
-bash "$E/configure.sh" "$RUN/baseline" "$RUN/build-baseline"
-```
+外部脚本均留在 `/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence`，不入库。`configure.sh` 对两树使用相同选项、编译器、依赖和环境；完整原文如下（变量分别为 A/H 源树与独立构建目录）：
 
 ```bash
 cmake -S "$source_dir" -B "$build_dir" -G Ninja \
@@ -49,329 +36,434 @@ cmake -S "$source_dir" -B "$build_dir" -G Ninja \
   -DMPIEXEC_EXECUTABLE=/workspace/tools/env/bin/mpiexec \
   -DPython3_EXECUTABLE=/workspace/tools/env/bin/python3.12 \
   '-DCMAKE_PREFIX_PATH=/workspace/deps/jsoncons;/workspace/deps/istepcli-occt76/usr;/workspace/deps/ctecontract-hdf5;/workspace/tools/env' \
-  -DFETCHCONTENT_SOURCE_DIR_CLIPPER2=/workspace/tasks/build-solve-ls-realcase-e2e-amg-default-tdd-release/_deps/clipper2-src \
-  -DFETCHCONTENT_SOURCE_DIR_EXPAT=/workspace/tasks/build-solve-ls-realcase-e2e-amg-default-tdd-release/_deps/expat-src \
-  -DFETCHCONTENT_SOURCE_DIR_MINIZ=/workspace/tasks/build-solve-ls-realcase-e2e-amg-default-tdd-release/_deps/miniz-src \
-  -DCHIPCAE_REGION_UNION_MAIN_EXECUTABLE=/workspace/tasks/build-solve-ls-realcase-e2e-amg-default-tdd-release/apps/chipcae-solve/chipcae-solve \
+  -DFETCHCONTENT_SOURCE_DIR_CLIPPER2=/workspace/tasks/build-solve-fvm-default-amg-tsirm-petsc324-tdd-release/_deps/clipper2-src \
+  -DFETCHCONTENT_SOURCE_DIR_EXPAT=/workspace/tasks/build-solve-fvm-default-amg-tsirm-petsc324-tdd-release/_deps/expat-src \
+  -DFETCHCONTENT_SOURCE_DIR_MINIZ=/workspace/tasks/build-solve-fvm-default-amg-tsirm-petsc324-tdd-release/_deps/miniz-src \
+  -DCHIPCAE_REGION_UNION_MAIN_EXECUTABLE=/workspace/tasks/build-solve-fvm-default-amg-tsirm-petsc324-tdd-release/apps/chipcae-solve/chipcae-solve \
   -DCHIPCAE_REGION_UNION_COMPARISON_BASE=520c9b5b23c6dd642634f0fde40a17d0d2b40831 \
-  -DFETCHCONTENT_SOURCE_DIR_YAML-CPP=/workspace/tasks/build-solve-ls-realcase-e2e-amg-default-tdd-release/_deps/yaml-cpp-src
+  -DFETCHCONTENT_SOURCE_DIR_YAML-CPP=/workspace/tasks/build-solve-fvm-default-amg-tsirm-petsc324-tdd-release/_deps/yaml-cpp-src
 ```
 
 ```bash
-eval "$(/workspace/tasks/full-ctest-env.sh "$build_dir" "$BRIEF")"
+RUN=/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z
+E="$RUN/evidence"
+git fetch origin
+git worktree add --detach "$RUN/baseline" 3785413d42c53e312fdd984d6f38952a2bf049f2
+git worktree add --detach "$RUN/confirmation" 0b975188babe4a21d5004570358cca0da7b7f010
+bash "$E/configure.sh" "$RUN/confirmation" "$RUN/build-confirmation"
+bash "$E/configure.sh" "$RUN/baseline" "$RUN/build-baseline"
+```
+
+```bash
+eval "$(/workspace/tasks/full-ctest-env.sh "$build_dir" /workspace/briefs/vv-int-real-case-hold-release-verify.md)"
 export PATH=/workspace/tasks/shim:$PATH
 export LD_LIBRARY_PATH=/workspace/deps-petsc-3.24.3/petsc/lib:${LD_LIBRARY_PATH:-}
 cmake --build "$build_dir" -j2
 cmake --build "$build_dir" --target sp4_step_fixtures -j2
 ```
 
-环境 helper 在 configure 前、configure 后以及每次测试前执行；helper 后重新把 shim 放到 PATH 首位。上面构建前同样刷新环境；所有 cmake/ctest/ninja 都以普通命令名经 shim 排队，未终止排队命令。开工归档的 `free -g` available=6 GB、load1=4.70（此前 load1=7.08 时未启动构建）；每个 configure/build/test 启动前再次等待 MemAvailable≥4 GiB 且 load1≤6，逐次读数保存在各 launch/configure 日志。
+helper 在 configure 前、configure 后、build/test 前执行，始终将 shim 恢复到 PATH 首位。启动前检查 `free -g`/load；每次等待 MemAvailable≥4 GiB 且 load1≤6，读数在各 launch/configure 日志。构建期间 load 升高时不终止已启动命令。所有构建/CTest 使用普通工具名，经共享 slot 排队。
 
-第一次确认树配置 exit 1：缺 PieceUnion 参照参数（CMake 明确要求），未开始构建或测试；按既有工作配置补齐两个参照参数后，A/H configure、build、fixture target 均 exit 0。保留首次错误；没有重跑失败验收。构建日志最后的进度编号为 765/766；外部证据脚本曾错误要求出现字面 766/766，校验 exit 1 已记入 `/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/build-results.json`，以工具会话 exit 0 为构建结论，未因此重构建。
+首次配置使用现成 PieceUnion 参照满足强制注册项；两树构建后，将两套配置统一指向本轮 A 的 solver 和真实 SHA，未改源码或测试门。此参照仅用于未被本轮选择的 PieceUnion 测试。命令原文：
 
-| 配置/运行时 | A 与 H 的实际值 |
+```bash
+#!/bin/bash
+set -euo pipefail
+E=$(dirname "$0")
+RUN=$(dirname "$E")
+for kind in baseline confirmation; do
+ build_dir="$RUN/build-$kind"
+ eval "$(/workspace/tasks/full-ctest-env.sh "$build_dir" /workspace/briefs/vv-int-real-case-hold-release-verify.md)"
+ export PATH=/workspace/tasks/shim:$PATH
+ python3 "$E/wait-resources.py"
+ cmake -S "$RUN/$kind" -B "$build_dir" -DCHIPCAE_REGION_UNION_MAIN_EXECUTABLE="$RUN/build-baseline/apps/chipcae-solve/chipcae-solve" -DCHIPCAE_REGION_UNION_COMPARISON_BASE=3785413d42c53e312fdd984d6f38952a2bf049f2
+ eval "$(/workspace/tasks/full-ctest-env.sh "$build_dir" /workspace/briefs/vv-int-real-case-hold-release-verify.md)"
+ export PATH=/workspace/tasks/shim:$PATH
+done
+```
+
+该配置刷新输出/退出码：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/finalize-reference.log`、`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/finalize-reference-exit.json`。两树 configure/build/fixture target 实际 exit 见 `/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/configure-build-baseline-exit.json` 和 `/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/configure-build-confirmation-exit.json`，原文分别为同目录 `configure-build-baseline.log` / `configure-build-confirmation.log`。
+
+| 项目 | A/H 有效配置 |
 | --- | --- |
-| 构建/编译器 | Release；/usr/bin/cc、/usr/bin/c++；C/C++ compiler launcher=ccache |
-| CHIPCAE_BUILD_TESTS / HDF5 / MFEM / ECAD / MPI / OCCT / JSONCONS | 全部 ON |
-| 独立 PETSC / HYPRE 开关 | OFF；MFEM_USE_PETSC、MFEM_USE_MPI、MFEM_USE_LAPACK 均 ON，实际链接 PETSc 3.24.3 |
-| 依赖前缀 | /workspace/deps/jsoncons;/workspace/deps/istepcli-occt76/usr;/workspace/deps/ctecontract-hdf5;/workspace/tools/env |
+| 构建/编译器 | Release；/usr/bin/cc / /usr/bin/c++；launcher=ccache |
+| tests / HDF5 / MFEM / ECAD / MPI / OCCT / JSONCONS | 全部 ON |
+| PETSc | MFEM_USE_PETSC=ON；PETSc 3.24.3（独立 CHIPCAE_ENABLE_PETSC/HYPRE 开关 OFF 不代表 MFEM 未链接 PETSc） |
 | MFEM_DIR | /workspace/deps-petsc-3.24.3/mfem/lib/cmake/mfem |
+| 依赖前缀 | /workspace/deps/jsoncons;/workspace/deps/istepcli-occt76/usr;/workspace/deps/ctecontract-hdf5;/workspace/tools/env |
 | MPI launcher | /workspace/tools/env/bin/mpiexec；Open MPI 5.0.11 |
-| Python | /workspace/tools/env/bin/python3.12；numpy 2.5.5、h5py 3.16.0 |
-| 四个执行文件 | chipcae-solve、chipcae-import、chipcae-preview、sp4_step_fixtures 全存在，ldd exit 0 且无 not found |
-| 工具解析 | cmake/ctest/ninja → /workspace/tasks/shim/ 下同名包装器 |
+| Python | {"executable": "/workspace/tools/env/bin/python3.12", "numpy": "2.5.5", "h5py": "3.16.0"} |
+| 工具解析 | cmake / ctest / ninja → /workspace/tasks/shim/ 同名包装器 |
 
-完整有效 cache、ldd、Python/MPI 输出：`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/environment.json`；逐项相同配置核对：`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/configuration-comparison.json`；原始 cache：`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/baseline-CMakeCache.txt`、`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/confirmation-CMakeCache.txt`。构建原文：`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/configure-build-baseline.log`、`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/configure-build-confirmation-corrected.log`；首次错误：`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/configure-build-confirmation.log`。
+`chipcae-solve`、`chipcae-import`、`chipcae-preview`、`sp4_step_fixtures` 两树全存在，ldd 无缺库；有效 cache、工具路径、Python/MPI 以及环境原文：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/environment.json`；父 PETSc/FVM/LD_PRELOAD 选项为空，见 parent-petsc-env.json；逐项配置等同性：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/configuration-comparison.json`。
 
-## 注册与运行原文摘要
+## 注册、测试与资源实测
 
-原始注册输出（exit 0）：`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/registration-realcase/output.log`。
+计时环境偏差：首次外部包装器因 /usr/bin/time 不存在而 exit 1，CTest 尚未启动；原错误留在 `/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/instrumentation-initial-registration/output.log`，包装器退出码留在 instrumentation-initial-exit.json。改用仓库外 time-resource.py 的 os.wait4 ru_maxrss（Linux KiB，waited 进程树最大值，不相加），并先完成 16 MiB 分配预检：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/timer-probe.json`。这是启动仪器修复，不是重跑失败验收；未改测试、求解参数或门。
+
+原始输出（exit 0）：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/registration-realcase/output.log`。
 
 ```text
-Test project /workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/build-confirmation
-  Test #460: realcase_real_case_assembly
-  Test #462: realcase_real_case_unit
+Test project /workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/build-confirmation
+  Test #461: realcase_real_case_assembly
+  Test #463: realcase_real_case_unit
 
 Total Tests: 2
 ```
 
-原始注册输出（exit 0）：`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/registration-m3/output.log`。
+原始输出（exit 0）：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/registration-m3/output.log`。
 
 ```text
-Test project /workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/build-confirmation
+Test project /workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/build-confirmation
   Test  #50: solve_fvm_thermal
   Test  #55: solve_fvm_elastic
-  Test #306: solve_fvm_default_amg
-  Test #404: fvm_fvm_case_e2e
+  Test #307: solve_fvm_default_amg
+  Test #405: fvm_fvm_case_e2e
 
 Total Tests: 4
 ```
 
-解析确认 realcase 恰为指定 2 个名称，M3 恰为指定 4 个名称，无缺项。以下是实际完整 argv；JUnit 选项仅保存机器结果，未改变测试内容或门。每次测试前均经 test.sh 恢复环境并检查资源；每项的 command.json 保存 TMPDIR 与运行环境。
+解析确认指定 realcase 恰 2 项、M3 恰 4 项；`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/registration-validation.json`。每次 assembly 使用独立 TMPDIR。所有运行保存 command.json、output.log、LastTest.log、results.xml、metrics.json、time.txt；它们的绝对目录如下：
+
+- `/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/unit`。
+- `/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/assembly-1`。
+- `/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/assembly-2`。
+- `/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/assembly-3`。
+- `/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/m3`。
+
+完整逐文件绝对路径索引：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/evidence-index.json`。
+
+实际 argv（JUnit 选项只保存结果，不改变断言）：
 
 ```bash
-ctest --test-dir /workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/build-confirmation -N -R '^(realcase_real_case_unit|realcase_real_case_assembly)$'
+ctest --test-dir /workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/build-confirmation -N -R '^(realcase_real_case_unit|realcase_real_case_assembly)$'
 ```
 
 ```bash
-ctest --test-dir /workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/build-confirmation -R '^realcase_real_case_unit$' --output-on-failure -j1 --output-junit /workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/unit/results.xml
+ctest --test-dir /workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/build-confirmation -R '^realcase_real_case_unit$' --output-on-failure -j1 --output-junit /workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/unit/results.xml
 ```
 
 ```bash
-ctest --test-dir /workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/build-confirmation -R '^realcase_real_case_assembly$' --output-on-failure -j1 --output-junit /workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/assembly-1/results.xml
+ctest --test-dir /workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/build-confirmation -R '^realcase_real_case_assembly$' --output-on-failure -j1 --output-junit /workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/assembly-1/results.xml
 ```
 
 ```bash
-ctest --test-dir /workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/build-confirmation -R '^realcase_real_case_assembly$' --output-on-failure -j1 --output-junit /workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/assembly-2/results.xml
+ctest --test-dir /workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/build-confirmation -R '^realcase_real_case_assembly$' --output-on-failure -j1 --output-junit /workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/assembly-2/results.xml
 ```
 
 ```bash
-ctest --test-dir /workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/build-confirmation -R '^realcase_real_case_assembly$' --output-on-failure -j1 --output-junit /workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/assembly-3/results.xml
+ctest --test-dir /workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/build-confirmation -R '^realcase_real_case_assembly$' --output-on-failure -j1 --output-junit /workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/assembly-3/results.xml
 ```
 
 ```bash
-ctest --test-dir /workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/build-confirmation -N -R '^(solve_fvm_default_amg|solve_fvm_thermal|solve_fvm_elastic|fvm_fvm_case_e2e)$'
+ctest --test-dir /workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/build-confirmation -N -R '^(solve_fvm_default_amg|solve_fvm_thermal|solve_fvm_elastic|fvm_fvm_case_e2e)$'
 ```
 
 ```bash
-ctest --test-dir /workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/build-confirmation -R '^(solve_fvm_default_amg|solve_fvm_thermal|solve_fvm_elastic|fvm_fvm_case_e2e)$' --output-on-failure -j1 --output-junit /workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/m3/results.xml
+ctest --test-dir /workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/build-confirmation -R '^(solve_fvm_default_amg|solve_fvm_thermal|solve_fvm_elastic|fvm_fvm_case_e2e)$' --output-on-failure -j1 --output-junit /workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/m3/results.xml
 ```
 
-| 运行 | 实际状态 | exit | CTest s | 包装墙钟 s | 采样单进程峰值 MiB | GNU time 最大 RSS MiB |
+| 运行 | 状态 | exit | CTest 总墙钟 s | 包装墙钟 s | 采样单进程峰值 MiB | wait4 最大 RSS MiB |
 | --- | --- | --- | --- | --- | --- | --- |
-| unit | realcase_real_case_unit: Passed | 0 | 117.53 | 199.778322 | 75.922 | 75.922 |
-| assembly-1 | realcase_real_case_assembly: Passed | 0 | 18.97 | 19.067633 | 221.031 | 221.719 |
-| assembly-2 | realcase_real_case_assembly: Passed | 0 | 17.56 | 17.592030 | 220.570 | 221.816 |
-| assembly-3 | realcase_real_case_assembly: Passed | 0 | 17.42 | 17.516567 | 220.613 | 221.738 |
-| m3 | solve_fvm_thermal: Passed, solve_fvm_elastic: Passed, solve_fvm_default_amg: Failed, fvm_fvm_case_e2e: Passed | 8 | 383.37 | 383.626030 | 1113.320 | 1113.469 |
+| unit | realcase_real_case_unit: Passed | 0 | 74.71 | 74.794774 | 83.004 | 83.004 |
+| assembly-1 | realcase_real_case_assembly: Passed | 0 | 22.31 | 22.487817 | 217.340 | 219.449 |
+| assembly-2 | realcase_real_case_assembly: Passed | 0 | 18.34 | 18.415722 | 217.617 | 219.695 |
+| assembly-3 | realcase_real_case_assembly: Passed | 0 | 18.24 | 18.319630 | 218.895 | 219.520 |
+| m3 | solve_fvm_thermal: Passed, solve_fvm_elastic: Passed, solve_fvm_default_amg: Passed, fvm_fvm_case_e2e: Passed | 0 | 468.48 | 468.546169 | 1110.977 | 1111.148 |
 
-unit 的 LastTest.log 原文为 `Ran 209 tests in 117.162s` 与 `OK`，内部 skipped=0；包装墙钟含共享 slot 等待，不能将其与纯测试墙钟混用。三次 assembly 都 Passed、非 Skipped，输出无 SKIP/NEEDS-ATTENTION。20 ms 名义间隔监测每个后代，超 4096 MiB 即终止；本次均未触发。采样可能遗漏短命进程峰值，GNU time 与 driver wait4 数值同时保留，不把采样值称为连续精确峰值。
+unit 内部实际 209 项，LastTest.log 为 OK，内部 skip 检查=[]。三次 assembly 的 Passed/非 Skipped 及无 SKIP/NEEDS-ATTENTION 由归档分析核验。20 ms 名义间隔监测各后代，任一超过 4096 MiB 即终止，本轮超限标记见 metrics.json；采样可能漏掉短命进程峰值，另保留外部 wait4 和 driver wait4 数据。包装墙钟包含 slot 等待，不与纯测试时间混用。
 
-- `/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/unit/output.log`；`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/unit/LastTest.log`；`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/unit/results.xml`；`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/unit/metrics.json`；`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/unit/time.txt`。
+### 保留首次失败与上游修复
 
-- `/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/assembly-1/output.log`；`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/assembly-1/LastTest.log`；`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/assembly-1/results.xml`；`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/assembly-1/metrics.json`；`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/assembly-1/time.txt`。
+引用上轮首次失败（H=362431cb118a2eae8a67a5b41e8596e703a59c2b）：M3 solve_fvm_default_amg 首个 TSIRM 子例 ksp-selected-jacobi-np1，solver exit=1，PETSc 报 `Internal error, solver returned without setting converged reason`，CTest 组 exit 8。原始证据已归档到 `/workspace/tasks/logs/archive/hold-release-verify-0727/evidence/m3/LastTest.log` 和 `output.log`；未删除或改写。
 
-- `/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/assembly-2/output.log`；`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/assembly-2/LastTest.log`；`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/assembly-2/results.xml`；`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/assembly-2/metrics.json`；`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/assembly-2/time.txt`。
+本轮 H 已含 #492（0b975188babe4a21d5004570358cca0da7b7f010），处理 runtime TSIRM 内层选项并加强观测断言；这次为修复后的新树验证，不是同树重试掩盖失败。原始改动：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/tsirm-fix.log`。本轮 M3 实际状态以上表为准。
 
-- `/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/assembly-3/output.log`；`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/assembly-3/LastTest.log`；`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/assembly-3/results.xml`；`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/assembly-3/metrics.json`；`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/assembly-3/time.txt`。
+## 归档与收敛实测
 
-- `/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/m3/output.log`；`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/m3/LastTest.log`；`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/m3/results.xml`；`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/m3/metrics.json`；`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/m3/time.txt`。
+先完成外部观察器预检：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/capture-probe/result.json`。外部 sitecustomize 只在 TemporaryDirectory cleanup 时通知独立 observer 并等待复制完成，再执行原 cleanup；不改仓库测试/断言/求解参数。每次核对输入哈希、重算三个 digest、验证 case/stack/solver logs/HDF5 完整性，FVM_LINEAR 与 solver 事件的 iterations/residual 精确交叉核对。清单：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/archive-inventory.json`；分析：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/acceptance-analysis.json`。
 
-### 首次 M3 失败与停止
+- 完成记录：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/assembly-1/archive/chipcae-realcase-e2e-wc99zfka/outputs/20261213_0b97518/assembly/run_record.json`。
+- 完成记录：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/assembly-2/archive/chipcae-realcase-e2e-e6qe50e3/outputs/20261213_0b97518/assembly/run_record.json`。
+- 完成记录：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/assembly-3/archive/chipcae-realcase-e2e-e_omhgp8/outputs/20261213_0b97518/assembly/run_record.json`。
 
-`solve_fvm_default_amg` 的第一个 TSIRM 子例 `ksp-selected-jacobi-np1` 在 tests/solve/test_fvm_default_amg.py:81 失败；这是 M3 的既有预条件子观测用例，不是本卡 assembly 的 jacobi 对照。完整失败行：
+| 运行 | stack SHA256 | layers / regions | expected / HDF5 present | welded / cut |
+| --- | --- | --- | --- | --- |
+| assembly-1 | 5db7e24d76d75a725b2d1677f70eb85b6a4e27bf5d4e2ef53a252c97c61cabf7 | 5 / 6 | ['copper'] / ['copper', 'fr4_eq'] | 1 / 0 |
+| assembly-2 | 5db7e24d76d75a725b2d1677f70eb85b6a4e27bf5d4e2ef53a252c97c61cabf7 | 5 / 6 | ['copper'] / ['copper', 'fr4_eq'] | 1 / 0 |
+| assembly-3 | 5db7e24d76d75a725b2d1677f70eb85b6a4e27bf5d4e2ef53a252c97c61cabf7 | 5 / 6 | ['copper'] / ['copper', 'fr4_eq'] | 1 / 0 |
 
-```text
-3/4 Test #306: solve_fvm_default_amg ............***Failed    1.79 sec
-AssertionError: solver exit=1
-[0]PETSC ERROR: Internal error, solver returned without setting converged reason
-chipcae-solve: fvm/thermal: INTERNAL: PETSc KSPSolve failed
-```
+每轮归档 94 个文件，实际网格 10432 hex / 0 cut。每轮 verdict=pass；C1–C10、A1–A3、适用 W1/W2/W4 严格为 True；np1_r1/r2 digest 逐字一致，np2_r1 存在；原 C8=1e-8。lid/stiffener、footprint.box 无 polygon、双材料成员、零 cut cells、整数 welded-interface 与 W4 零位移断言均原样执行。mesh 输入 4×4、levels=0 未改；实际网格见 record.mesh。保留 `set(expected) <= present`，并另验 `{copper,fr4_eq} <= present`，没有回填期望集合。
 
-```text
-PETSC_OPTIONS='-fvm_thermal_ksp_type tsirm -fvm_thermal_ksp_view -fvm_thermal_ksp_ksp_rtol 1e-14 -fvm_thermal_ksp_pc_type jacobi'
-```
-
-测试自身在 tests/solve/test_fvm_default_amg.py:260–264 设置这些选项；父环境 PETSc/FVM 选项为空（`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/parent-petsc-env.json`）。记录中的请求参数不是成功观测到的 PC；该子例尚未获得成功 solver 事件。按 brief 归“其它新问题”，不是缺注册/Skipped，也不改称“前置未满足”。根因未确定，未证明是 PETSc 版本缺陷、P1 回归或材料错误；A/H 的该测试和 thermal.cpp 逐字相同，但未重跑基线来推断归因。首次失败原文、命令与 exit 1 保留在 M3 日志，CTest 组 exit 8。
-
-发现失败后不重试、不调参、不更换依赖、不修改源码/测试；让已经启动的四项命令结束，然后停止新增运行测试。因此仓库外 jacobi 草稿仅备好，未执行；vv 标签运行也未执行。
-
-## 合成装配记录与收敛（实测）
-
-仓库外文件系统观察器已先做复制/清理同步预检（`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/capture-probe/result.json`，exit 0、complete=true）。外部 sitecustomize 只在临时目录 cleanup 时发请求并等待独立 observer 完整复制；复制完成后才调用原 cleanup。没有改测试文件、求解参数或断言。归档后核对全部 inputs 哈希、重算三个运行 digest，并交叉核对每个 FVM_LINEAR 与对应 solver 事件的 iterations/residual；每次归档 94 文件。
-
-核验和逐运行事件：`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/acceptance-analysis.json`；所有文件的大小/SHA256：`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/archive-inventory.json`。三次完成记录：
-
-- `/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/assembly-1/archive/chipcae-realcase-e2e-ivchw6sa/outputs/20261213_362431c/assembly/run_record.json`。
-
-- `/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/assembly-2/archive/chipcae-realcase-e2e-2s4zx4aa/outputs/20261213_362431c/assembly/run_record.json`。
-
-- `/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/assembly-3/archive/chipcae-realcase-e2e-e4xsu_rt/outputs/20261213_362431c/assembly/run_record.json`。
-
-每次 verdict=pass；C1–C10、A1–A3、W1/W2/W4 均严格为 True；np1_r1/r2 digest 逐字相同，np2_r1 存在。既有 C8 以 1e-8 比较，未新增 M3 迭代上限作为 assembly 门。lid/stiffener 存在、footprint.box 无 polygon、材料成员、零 cut cells、整数 welded_interfaces 与适用的均匀 T_ref 零位移断言均原样执行。
-
-| 运行 | stack SHA256 | layers / regions | expected / HDF5 present | welded / cut | driver 最大子进程 RSS MiB |
-| --- | --- | --- | --- | --- | --- |
-| assembly-1 | 5db7e24d76d75a725b2d1677f70eb85b6a4e27bf5d4e2ef53a252c97c61cabf7 | 5 / 6 | ['copper'] / ['copper', 'fr4_eq'] | 1 / 0 | 221.719 |
-| assembly-2 | 5db7e24d76d75a725b2d1677f70eb85b6a4e27bf5d4e2ef53a252c97c61cabf7 | 5 / 6 | ['copper'] / ['copper', 'fr4_eq'] | 1 / 0 | 221.816 |
-| assembly-3 | 5db7e24d76d75a725b2d1677f70eb85b6a4e27bf5d4e2ef53a252c97c61cabf7 | 5 / 6 | ['copper'] / ['copper', 'fr4_eq'] | 1 / 0 | 221.738 |
-
-| 运行 | np1_r1 digest | np1_r2 digest | np2_r1 digest |
+| 轮次 | np1_r1 digest | np1_r2 digest | np2_r1 digest |
 | --- | --- | --- | --- |
 | assembly-1 | 067916b9e2a2fa467283b2be90bb5c8db800ae7ba333a9d39c5a3c3b903ef3cb | 067916b9e2a2fa467283b2be90bb5c8db800ae7ba333a9d39c5a3c3b903ef3cb | d4bcb22c183e8f1f41b5deb1a7ae9a9131cb08d3e2b203cae1ac4e9b9fccbca7 |
 | assembly-2 | 067916b9e2a2fa467283b2be90bb5c8db800ae7ba333a9d39c5a3c3b903ef3cb | 067916b9e2a2fa467283b2be90bb5c8db800ae7ba333a9d39c5a3c3b903ef3cb | d4bcb22c183e8f1f41b5deb1a7ae9a9131cb08d3e2b203cae1ac4e9b9fccbca7 |
 | assembly-3 | 067916b9e2a2fa467283b2be90bb5c8db800ae7ba333a9d39c5a3c3b903ef3cb | 067916b9e2a2fa467283b2be90bb5c8db800ae7ba333a9d39c5a3c3b903ef3cb | d4bcb22c183e8f1f41b5deb1a7ae9a9131cb08d3e2b203cae1ac4e9b9fccbca7 |
 
-三次归档的 record.commit 均为确认树 H；实际网格 hex/cut 分别为 (10432, 0), (10432, 0), (10432, 0)；原夹具 mesh 输入 4×4、levels=0 未改。
+| 轮次 | 运行/重复 | 场 | 实际 PC | iterations | final_residual（solver event） | fallback 数 |
+| --- | --- | --- | --- | --- | --- | --- |
+| assembly-1 | auxiliary/W4/np1_r1 | thermal | hypre | 0 | 0 | 0 |
+| assembly-1 | auxiliary/W4/np1_r1 | elastic | gamg | 0 | 0 | 0 |
+| assembly-1 | np1_r1 | thermal | hypre | 15 | 7.177361605745808e-13 | 0 |
+| assembly-1 | np1_r1 | elastic | gamg | 89 | 6.151935073135305e-12 | 0 |
+| assembly-1 | np1_r2 | thermal | hypre | 15 | 7.177361605745808e-13 | 0 |
+| assembly-1 | np1_r2 | elastic | gamg | 89 | 6.151935073135305e-12 | 0 |
+| assembly-1 | np2_r1 | thermal | hypre | 16 | 4.0844024414772485e-13 | 0 |
+| assembly-1 | np2_r1 | elastic | gamg | 90 | 6.412820922089788e-12 | 0 |
+| assembly-2 | auxiliary/W4/np1_r1 | thermal | hypre | 0 | 0 | 0 |
+| assembly-2 | auxiliary/W4/np1_r1 | elastic | gamg | 0 | 0 | 0 |
+| assembly-2 | np1_r1 | thermal | hypre | 15 | 7.177361605745808e-13 | 0 |
+| assembly-2 | np1_r1 | elastic | gamg | 89 | 6.151935073135305e-12 | 0 |
+| assembly-2 | np1_r2 | thermal | hypre | 15 | 7.177361605745808e-13 | 0 |
+| assembly-2 | np1_r2 | elastic | gamg | 89 | 6.151935073135305e-12 | 0 |
+| assembly-2 | np2_r1 | thermal | hypre | 16 | 4.0844024414772485e-13 | 0 |
+| assembly-2 | np2_r1 | elastic | gamg | 90 | 6.412820922089788e-12 | 0 |
+| assembly-3 | auxiliary/W4/np1_r1 | thermal | hypre | 0 | 0 | 0 |
+| assembly-3 | auxiliary/W4/np1_r1 | elastic | gamg | 0 | 0 | 0 |
+| assembly-3 | np1_r1 | thermal | hypre | 15 | 7.177361605745808e-13 | 0 |
+| assembly-3 | np1_r1 | elastic | gamg | 89 | 6.151935073135305e-12 | 0 |
+| assembly-3 | np1_r2 | thermal | hypre | 15 | 7.177361605745808e-13 | 0 |
+| assembly-3 | np1_r2 | elastic | gamg | 89 | 6.151935073135305e-12 | 0 |
+| assembly-3 | np2_r1 | thermal | hypre | 16 | 4.0844024414772485e-13 | 0 |
+| assembly-3 | np2_r1 | elastic | gamg | 90 | 6.412820922089788e-12 | 0 |
 
-实际 _expected_materials 为 {copper}，HDF5 为 {copper, fr4_eq}；保留 `set(expected) <= present`，并由 assembly 另行要求 {copper, fr4_eq} <= present。未将实际 expected 回填成另一个集合。W4 两场迭代/残差均为 0，VTKHDF hex/cut 位移全为精确 0。
+表中实际 PC 来自 FVM_LINEAR；record.solver.preconditioner 只是请求值。不把 M3 的迭代上限用于 assembly 新门。完整逐运行事件与 driver 子进程 RSS 在 acceptance-analysis.json。
 
-| 验收运行 | np / repetition / auxiliary | field | 实际 PC | iterations | solver final_residual |
-| --- | --- | --- | --- | --- | --- |
-| assembly-1 | auxiliary/W4/np1_r1 | thermal | hypre | 0 | 0 |
-| assembly-1 | auxiliary/W4/np1_r1 | elastic | gamg | 0 | 0 |
-| assembly-1 | np1_r1 | thermal | hypre | 15 | 7.1773616057458075e-13 |
-| assembly-1 | np1_r1 | elastic | gamg | 89 | 6.1519350731353048e-12 |
-| assembly-1 | np1_r2 | thermal | hypre | 15 | 7.1773616057458075e-13 |
-| assembly-1 | np1_r2 | elastic | gamg | 89 | 6.1519350731353048e-12 |
-| assembly-1 | np2_r1 | thermal | hypre | 16 | 4.0844024414772485e-13 |
-| assembly-1 | np2_r1 | elastic | gamg | 90 | 6.4128209220897882e-12 |
-| assembly-2 | auxiliary/W4/np1_r1 | thermal | hypre | 0 | 0 |
-| assembly-2 | auxiliary/W4/np1_r1 | elastic | gamg | 0 | 0 |
-| assembly-2 | np1_r1 | thermal | hypre | 15 | 7.1773616057458075e-13 |
-| assembly-2 | np1_r1 | elastic | gamg | 89 | 6.1519350731353048e-12 |
-| assembly-2 | np1_r2 | thermal | hypre | 15 | 7.1773616057458075e-13 |
-| assembly-2 | np1_r2 | elastic | gamg | 89 | 6.1519350731353048e-12 |
-| assembly-2 | np2_r1 | thermal | hypre | 16 | 4.0844024414772485e-13 |
-| assembly-2 | np2_r1 | elastic | gamg | 90 | 6.4128209220897882e-12 |
-| assembly-3 | auxiliary/W4/np1_r1 | thermal | hypre | 0 | 0 |
-| assembly-3 | auxiliary/W4/np1_r1 | elastic | gamg | 0 | 0 |
-| assembly-3 | np1_r1 | thermal | hypre | 15 | 7.1773616057458075e-13 |
-| assembly-3 | np1_r1 | elastic | gamg | 89 | 6.1519350731353048e-12 |
-| assembly-3 | np1_r2 | thermal | hypre | 15 | 7.1773616057458075e-13 |
-| assembly-3 | np1_r2 | elastic | gamg | 89 | 6.1519350731353048e-12 |
-| assembly-3 | np2_r1 | thermal | hypre | 16 | 4.0844024414772485e-13 |
-| assembly-3 | np2_r1 | elastic | gamg | 90 | 6.4128209220897882e-12 |
+### jacobi 并列对照
 
-每个 np/重复/field 的 fallback 列表均为空：未观察 FVM_LINEAR_FALLBACK。热场实际 hypre、力场实际 gamg；record 的请求值 gamg 未用作实际 PC 的证据。
+仅在仓库外草稿删除 assembly_params 的 linear 键，使其回到驱动默认 jacobi；其它输入、断言、网格与环境保留。差异：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/jacobi-draft.diff`。实际命令/输出/资源/记录：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/jacobi`；分析：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/jacobi-analysis.json`。非收敛格使用 stderr true_residual，成功格使用 solver event final_residual，未混用。
 
-### jacobi 并列证据
+| 对照 | 运行/重复 | 场 | PC 证据 | iterations | 残差及口径 | KSP reason/状态 |
+| --- | --- | --- | --- | --- | --- | --- |
+| AMG assembly-1 | np1_r1 | thermal | hypre（FVM_LINEAR） | 15 | 7.177361605745808e-13（solver event） | 成功事件 |
+| AMG assembly-1 | np1_r1 | elastic | gamg（FVM_LINEAR） | 89 | 6.151935073135305e-12（solver event） | 成功事件 |
+| AMG assembly-1 | np1_r2 | thermal | hypre（FVM_LINEAR） | 15 | 7.177361605745808e-13（solver event） | 成功事件 |
+| AMG assembly-1 | np1_r2 | elastic | gamg（FVM_LINEAR） | 89 | 6.151935073135305e-12（solver event） | 成功事件 |
+| AMG assembly-1 | np2_r1 | thermal | hypre（FVM_LINEAR） | 16 | 4.0844024414772485e-13（solver event） | 成功事件 |
+| AMG assembly-1 | np2_r1 | elastic | gamg（FVM_LINEAR） | 90 | 6.412820922089788e-12（solver event） | 成功事件 |
+| jacobi 草稿 | np1_r1 | thermal | 请求 jacobi；失败路径未发实际 PC 事件 | 500 | 3.4215820264494812e-06（stderr true_residual） | -3 |
+| jacobi 草稿 | np1_r2 | thermal | 请求 jacobi；失败路径未发实际 PC 事件 | 500 | 3.4215820264494812e-06（stderr true_residual） | -3 |
+| jacobi 草稿 | np2_r1 | thermal | 请求 jacobi；失败路径未发实际 PC 事件 | 500 | 3.421586974122449e-06（stderr true_residual） | -3 |
+| jacobi 草稿 | 所有主运行 | elastic | 未执行 | 未测 | 未测 | 热场失败后未进入力场 |
 
-| 证据口径 | 配置/对象 | 热场 | 力场 |
-| --- | --- | --- | --- |
-| 实测 | 本卡 assembly gamg 请求，np1_r1/r2（各三轮） | hypre，15；7.1773616057458075e-13 | gamg，89；6.1519350731353048e-12 |
-| 引用，未复测 | brief 12-12 vv assembly jacobi 探针 | 500，reason=-3，true_residual=2.2658280299781706e-05 | 该探针热场即失败，未给力场值 |
-| 引用，未复测 | brief 所引历史 M3 jacobi 证据 | 783 步 | 1044 步 |
-| 未执行 | 本卡仓库外 jacobi-draft.py | M3 首败后停止；没有本卡实测值 | 没有本卡实测值 |
+driver 保留既有执行顺序：主运行三项各失败后仍完成其它既定 np/重复和 W4 辅助检查；没有额外重试。W4 辅助零右端另有 thermal/elastic 的 jacobi、0 步/0 残差事件，不当作主运行力场成功。
 
-引用来源为 /workspace/briefs/vv-int-real-case-hold-release-verify.md 的依据与比较口径第 4 条；其原始探针不是本卡验收。草稿只删除 assembly_params 的 linear 键，diff 留于 `/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/jacobi-draft.diff`；未运行，不能宣称完成实测对照。
-
-## 门与材料口径对照（读码及归档核验）
-
-完整命令输出：`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/diff-stat.log`、`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/diff-full.log`、`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/diff-p1.log`、`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/sensitive-diff.log`；AST/逐文件对照：`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/static-results.json`、`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/unchanged-fvm-gates.log`。
-
-```bash
-git diff 3785413d42c53e312fdd984d6f38952a2bf049f2...362431cb118a2eae8a67a5b41e8596e703a59c2b --stat
-git diff 3785413d42c53e312fdd984d6f38952a2bf049f2...362431cb118a2eae8a67a5b41e8596e703a59c2b
-git diff 3785413d42c53e312fdd984d6f38952a2bf049f2...362431cb118a2eae8a67a5b41e8596e703a59c2b | rg -n '^[-+].*(rtol|max_iter|PARALLEL_RTOL|energy_imbalance|synthetic_noncut_warpage_rtol|TIMEOUT|SKIP|xfail)'
+```json
+{
+  "record_path": "/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/jacobi/archive/chipcae-realcase-e2e-dh2fuiwv/outputs/20261213_0b97518/assembly/run_record.json",
+  "record_verdict": "fail",
+  "driver_exit_code": 1,
+  "process_exit_code": 1,
+  "requested_linear": {
+    "preconditioner": "jacobi",
+    "rtol": 1e-12
+  },
+  "requested_pc_evidence": "case.json; code-reading request, not an observed FVM_LINEAR PC",
+  "failures": [
+    {
+      "log": "/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/jacobi/archive/chipcae-realcase-e2e-dh2fuiwv/outputs/20261213_0b97518/assembly/logs/solve_np2_r1.stderr.log",
+      "full_line": "chipcae-solve: fvm/thermal: INTERNAL: SOLVER_NOT_CONVERGED (KSP nonconvergence) field=T reason=-3 iterations=500 true_residual=3.4215869741224492e-06 rtol=9.9999999999999998e-13 norm_type=unpreconditioned",
+      "field": "T",
+      "reason": -3,
+      "iterations": 500,
+      "true_residual": 3.421586974122449e-06,
+      "residual_source": "stderr true_residual"
+    },
+    {
+      "log": "/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/jacobi/archive/chipcae-realcase-e2e-dh2fuiwv/outputs/20261213_0b97518/assembly/logs/solve_np1_r1.stderr.log",
+      "full_line": "chipcae-solve: fvm/thermal: INTERNAL: SOLVER_NOT_CONVERGED (KSP nonconvergence) field=T reason=-3 iterations=500 true_residual=3.4215820264494812e-06 rtol=9.9999999999999998e-13 norm_type=unpreconditioned",
+      "field": "T",
+      "reason": -3,
+      "iterations": 500,
+      "true_residual": 3.4215820264494812e-06,
+      "residual_source": "stderr true_residual"
+    },
+    {
+      "log": "/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/jacobi/archive/chipcae-realcase-e2e-dh2fuiwv/outputs/20261213_0b97518/assembly/logs/solve_np1_r2.stderr.log",
+      "full_line": "chipcae-solve: fvm/thermal: INTERNAL: SOLVER_NOT_CONVERGED (KSP nonconvergence) field=T reason=-3 iterations=500 true_residual=3.4215820264494812e-06 rtol=9.9999999999999998e-13 norm_type=unpreconditioned",
+      "field": "T",
+      "reason": -3,
+      "iterations": 500,
+      "true_residual": 3.4215820264494812e-06,
+      "residual_source": "stderr true_residual"
+    }
+  ],
+  "actual_pc_events": [
+    {
+      "run": "/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/jacobi/archive/chipcae-realcase-e2e-dh2fuiwv/outputs/20261213_0b97518/assembly/auxiliary/W4/np1_r1",
+      "event": {
+        "field": "thermal",
+        "pc": "jacobi",
+        "its": 0,
+        "residual": 0
+      }
+    },
+    {
+      "run": "/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/jacobi/archive/chipcae-realcase-e2e-dh2fuiwv/outputs/20261213_0b97518/assembly/auxiliary/W4/np1_r1",
+      "event": {
+        "field": "elastic",
+        "pc": "jacobi",
+        "its": 0,
+        "residual": 0
+      }
+    }
+  ],
+  "fallback_events": [],
+  "wall_seconds": 10.50570499999958,
+  "sampled_max_rss_MiB": 213.96875,
+  "rss_limit_exceeded": false,
+  "primary_elastic_result": "主运行 np1_r1/np1_r2/np2_r1 的热场均失败，主运行力场未执行；W4 辅助零右端热/力场另有 0 步/0 残差事件，不混作主运行成功。"
+}
 ```
 
+brief 12-12 jacobi 探针热场 500 步、reason=-3、true_residual=2.2658280299781706e-05；更早 783/1044 步属于历史引用，未复测到对应完整热/力链，不当成本轮实测或新门。
+
+## 门与材料语义（读码结论）
+
+```bash
+git diff 3785413d42c53e312fdd984d6f38952a2bf049f2...0b975188babe4a21d5004570358cca0da7b7f010 --stat
+git diff 3785413d42c53e312fdd984d6f38952a2bf049f2...0b975188babe4a21d5004570358cca0da7b7f010 | rg -n '^[-+].*(rtol|max_iter|PARALLEL_RTOL|energy_imbalance|synthetic_noncut_warpage_rtol|TIMEOUT|SKIP|xfail)'
+```
+
+完整 diff/stat、命令与 exit：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/diff-full.log`、`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/diff-stat.log`、`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/diff-commands.json`。M...H 的空 diff 也保留在 diff-m-h.log；实质门核对采用修订要求的 A...H。
+
 ```text
- .github/workflows/ci.yml                           |    8 +-
+.github/workflows/ci.yml                           |    8 +-
  .github/workflows/mac-pr482-coarse-lu.yml          |  190 ++++
+ apps/chipcae-solve/src/main.cpp                    |   18 +-
  mesh/background/src/tensor_grid.cpp                |    3 +-
+ solvers/fem/src/product_thermoelastic.cpp          |  244 +++--
+ .../tests/product_pmg_colagg_evidence/README.md    | 1119 ++++++++++++++++++++
+ solvers/fvm/src/thermal.cpp                        |   14 +
  tests/integration/fvm_case_e2e/fvm_case_util.py    |   49 +-
  .../integration/fvm_case_e2e/test_fvm_case_e2e.py  |   41 +
  tests/integration/mesh_p1/thickness_levels.cpp     |    2 +-
  tests/integration/real_case_e2e/README.md          |   60 ++
  .../real_case_e2e/test_real_case_assembly.py       |    3 +
- .../real_case_e2e/test_real_case_unit.py           | 1008 +++++++++++++++++++-
+ .../real_case_e2e/test_real_case_unit.py           | 1008 +++++++++++++++++-
+ tests/solve/CMakeLists.txt                         |    6 +
+ tests/solve/product/test_product_cli.py            |   52 +-
+ tests/solve/product/test_thermoelastic.cpp         |  179 +++-
+ tests/solve/test_fvm_default_amg.py                |    7 +
+ tests/solve/test_np2_rerun_rank_exit.py            |  133 +++
  .../region_ls/test_plan_axes_ceil_roundoff.cpp     |   76 ++
  tools/vv/real_case_e2e.py                          |  211 +++-
- 11 files changed, 1594 insertions(+), 57 deletions(-)
+ 20 files changed, 3288 insertions(+), 135 deletions(-)
 ```
 
-| 门/断言 | 实际值与对照 |
+| 门 | A/H 对照 |
 | --- | --- |
-| assembly linear | P1 引入 gamg；rtol 未改=1e-12；max_iter 未写，thermal.hpp 默认 500 未改 |
-| 热场残差守卫 | thermal.cpp A/H 逐字相同；现 :439、:522 保留有限真残差及 configured_rtol*bnorm 判定；:573 起非收敛返回错误 |
-| 力场残差/迭代守卫 | solvers/fvm/elastic/src/elastic.cpp A/H 逐字相同 |
-| C7 / C8 | 重复 digest 全等未改；PARALLEL_RTOL=1e-8、_parallel_check AST 未改，np2 保留 |
-| A2 | _material_membership AST 未改；包含方向未改；assembly 的双材料断言未改 |
-| 能量 / warpage 容差 | _check_c4 AST 未改=1e-9；synthetic_noncut_warpage_rtol=.05 未改 |
-| CTest TIMEOUT / SKIP | realcase CMakeLists 逐字相同，TIMEOUT=1800、SKIP_RETURN_CODE=77；无新增 xfail |
-| assembly 检查 | inspect_assembly AST A/H 全等；未改区域计数/几何/零位移断言 |
-| M3 独有门 | test_fvm_default_amg.py 逐字未改；thermal_limit hypre 50/其它 250，elastic 250、l_shape 500；因 TSIRM 首例失败，不声称这些后续用例通过 |
+| assembly linear | P1 新增 gamg；rtol=1e-12 未改；max_iter 仍省略，thermal.hpp 默认 500 未改 |
+| 热场残差守卫 | thermal.cpp:453、:536 保留有限真残差 <= configured_rtol*bnorm；:586 非收敛报错；仅增加 TSIRM 内层选项处理 |
+| 力场残差守卫 | elastic.cpp 逐字未改 |
+| 重复/C8 | digest 全等断言逐字未改；_parallel_check AST 未改；PARALLEL_RTOL=1e-8 |
+| A2 | _material_membership AST 未改，set(expected)<=present；assembly 另要求 copper/fr4_eq |
+| 能量/warpage | _check_c4/_check_c9 AST 未改；energy_imbalance=1e-9、synthetic_noncut_warpage_rtol=.05 |
+| CTest/assembly assertions | realcase CMakeLists 与 inspect_assembly AST 未改；TIMEOUT 1800、SKIP_RETURN_CODE 77 未改 |
+| M3 迭代门 | thermal hypre 50/其它 250；elastic 250、l_shape 500 未改；#492 只新增内层 rtol=1e-14 的 ASCII 输出观测断言 |
 
-上游 #487 增加 FEM/VEM 的条件分支与相应断言，默认 FVM 分支保留原口径；本卡 assembly 未请求 mechanics=fem_vem。上游 #486 改的是单元假子进程等待时间（普通 120s、超时模式 5s），不是 CTest TIMEOUT 或数值门。上述上游差异必须保留披露，不能笼统声称 A→H 每一行测试代码都未变化。
+thermal.cpp 不能声称整文件未改；移除唯一新增 TSIRM 块后与 A 逐字相同。M3 测试移除唯一新增的 7 行观测断言后与 A 逐字相同。证据：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/gate-semantics.json`、`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/static-results.json`。
 
-敏感行原始输出及逐行解释（编号是 diff-full 输出行号）：
+敏感筛选原文（34 行），每行解释如下；较宽的筛选包含不用于 assembly 的 FEM/VEM 文档/单元参数和新测试的 TIMEOUT，均如实披露：
 
 ```text
-408:+约束只接受 `{"rigid":"3-2-1"}`。`linear.rtol`、`max_iter` 若给出仍须为正；
-410:+说明这一点，记录的 `rtol` 仍是 case 声明值（缺省 `1e-12`）。
-479:+            "linear": {"preconditioner": "gamg", "rtol": 1e-12},
-499:+FAKE_CHILD_TIMEOUT_S = 120
-500:+FAKE_TIMEOUT_MODE_S = 5
-672:+                       "max_ratio": 100, "min_elems_per_layer": 1}, "timeout_s": FAKE_CHILD_TIMEOUT_S}
-858:+                record = self.invoke(params=dict(self.params, timeout_s=FAKE_TIMEOUT_MODE_S if mode == "timeout" else FAKE_CHILD_TIMEOUT_S), repeat=1)
-867:+                params = dict(self.params, data_class="real", timeout_s=FAKE_TIMEOUT_MODE_S if mode == "timeout" else FAKE_CHILD_TIMEOUT_S)
-1026:+        self.assertEqual(params.get("linear"), {"preconditioner": "gamg", "rtol": 1e-12})
-1027:+        self.assertNotIn("max_iter", params["linear"])
-1034:+        self.assertEqual(params.get("linear"), {"preconditioner": "gamg", "rtol": 1e-12})
-1081:+                "solver": {"linear": {"preconditioner": pc, "rtol": 1e-12}},
-1121:+            "solver": {"linear": {"preconditioner": "jacobi", "rtol": 1e-12}},
-1129:+                             linear={"preconditioner": "boomeramg", "rtol": 1e-7, "max_iter": 12})
-1161:+        for linear in (None, {}, {"rtol": 1e-12}, *({"preconditioner": pc}
-1188:+        for key, value in (("rtol", 0), ("rtol", -1.), ("rtol", True), ("rtol", math.inf),
-1189:+                           ("max_iter", 0), ("max_iter", -1), ("max_iter", 1.5), ("max_iter", True)):
-1406:+        case["solver"]["linear"]["rtol"] = 1e-7
-1414:+                self.assertEqual(set(solver), {"name", "preconditioner", "rtol", "iterations", "final_residual"})
-1415:+                self.assertTrue(math.isclose(solver["rtol"], 1e-7, rel_tol=1e-14, abs_tol=0.))
-1489:+        case = driver._case(self.params(linear={"preconditioner": "gamg", "rtol": 1e-9}))
-1492:+            {"name": "fvm.conduction", "preconditioner": "gamg", "rtol": 1e-9,
-1494:+            {"name": "fvm.solid", "preconditioner": "gamg", "rtol": 1e-9,
-1516:+        case["solver"]["linear"].update(rtol=.5, max_iter=1)
-1519:+        self.assertIs(record["checks"]["C1"], False, "case rtol must not weaken the true-residual gate")
-1523:+        self.assertRegex(notes, "rtol.*max_iter")
-1527:+        self.assertIs(fresh["checks"]["C1"], True, "case max_iter=1 must not replace the 500-iteration gate")
-2012:-                             rtol=linear.get("rtol", 1e-12),
-2018:+        record["solver"] = [dict(name=p["solver"], rtol=linear.get("rtol", 1e-12),
-2024:+                                 rtol=linear.get("rtol", 1e-12),
-2043:+        note = "fem_vem.solid 不读 case 的 rtol/max_iter（product_thermoelastic.cpp:61-62）；主运行零右端不在本门范围"
+1037:+`solver.linear.rtol` and `max_iter` are not read by this mechanics path.
+1628:+| Propagate caller stopping settings or reject unsupported settings | The brief explicitly requires component-owned 1e-12 / 1000 stopping constants, forbids changing the component, and excludes reading case `solver.linear.rtol` / `max_iter`. |
+1879:+约束只接受 `{"rigid":"3-2-1"}`。`linear.rtol`、`max_iter` 若给出仍须为正；
+1881:+说明这一点，记录的 `rtol` 仍是 case 声明值（缺省 `1e-12`）。
+1950:+            "linear": {"preconditioner": "gamg", "rtol": 1e-12},
+1970:+FAKE_CHILD_TIMEOUT_S = 120
+1971:+FAKE_TIMEOUT_MODE_S = 5
+2143:+                       "max_ratio": 100, "min_elems_per_layer": 1}, "timeout_s": FAKE_CHILD_TIMEOUT_S}
+2329:+                record = self.invoke(params=dict(self.params, timeout_s=FAKE_TIMEOUT_MODE_S if mode == "timeout" else FAKE_CHILD_TIMEOUT_S), repeat=1)
+2338:+                params = dict(self.params, data_class="real", timeout_s=FAKE_TIMEOUT_MODE_S if mode == "timeout" else FAKE_CHILD_TIMEOUT_S)
+2497:+        self.assertEqual(params.get("linear"), {"preconditioner": "gamg", "rtol": 1e-12})
+2498:+        self.assertNotIn("max_iter", params["linear"])
+2505:+        self.assertEqual(params.get("linear"), {"preconditioner": "gamg", "rtol": 1e-12})
+2552:+                "solver": {"linear": {"preconditioner": pc, "rtol": 1e-12}},
+2592:+            "solver": {"linear": {"preconditioner": "jacobi", "rtol": 1e-12}},
+2600:+                             linear={"preconditioner": "boomeramg", "rtol": 1e-7, "max_iter": 12})
+2632:+        for linear in (None, {}, {"rtol": 1e-12}, *({"preconditioner": pc}
+2659:+        for key, value in (("rtol", 0), ("rtol", -1.), ("rtol", True), ("rtol", math.inf),
+2660:+                           ("max_iter", 0), ("max_iter", -1), ("max_iter", 1.5), ("max_iter", True)):
+2877:+        case["solver"]["linear"]["rtol"] = 1e-7
+2885:+                self.assertEqual(set(solver), {"name", "preconditioner", "rtol", "iterations", "final_residual"})
+2886:+                self.assertTrue(math.isclose(solver["rtol"], 1e-7, rel_tol=1e-14, abs_tol=0.))
+2960:+        case = driver._case(self.params(linear={"preconditioner": "gamg", "rtol": 1e-9}))
+2963:+            {"name": "fvm.conduction", "preconditioner": "gamg", "rtol": 1e-9,
+2965:+            {"name": "fvm.solid", "preconditioner": "gamg", "rtol": 1e-9,
+2987:+        case["solver"]["linear"].update(rtol=.5, max_iter=1)
+2990:+        self.assertIs(record["checks"]["C1"], False, "case rtol must not weaken the true-residual gate")
+2994:+        self.assertRegex(notes, "rtol.*max_iter")
+2998:+        self.assertIs(fresh["checks"]["C1"], True, "case max_iter=1 must not replace the 500-iteration gate")
+3109:+        TIMEOUT 300 PROCESSORS 2 LABELS "solve;mpi;io;numerical;tierA"
+3928:-                             rtol=linear.get("rtol", 1e-12),
+3934:+        record["solver"] = [dict(name=p["solver"], rtol=linear.get("rtol", 1e-12),
+3940:+                                 rtol=linear.get("rtol", 1e-12),
+3959:+        note = "fem_vem.solid 不读 case 的 rtol/max_iter（product_thermoelastic.cpp:61-62）；主运行零右端不在本门范围"
 ```
 
-| diff 行 | 解释 |
+| diff 行 | 逐行解释 |
 | --- | --- |
-| 408 | 上游 #487 的 FEM/VEM 文档，说明参数验证；未修改 FVM 门。 |
-| 410 | 上游 #487 的 FEM/VEM 文档；缺省 rtol 仍为 1e-12。 |
-| 479 | P1 assembly 夹具显式 gamg，rtol 仍为 1e-12，无 max_iter。 |
-| 499 | 上游 #486 假子进程普通路径超时 120s；不是 CTest TIMEOUT 或求解迭代上限。 |
-| 500 | 上游 #486 假子进程超时测试用 5s；不是数值门。 |
-| 672 | 上游 #486 假进程参数使用普通路径超时常量。 |
-| 858 | 上游 #486 按超时模式选择假进程等待时间。 |
-| 867 | 上游 #486 的实数据类别错误路径使用同一假进程等待时间；未运行真实数据。 |
-| 1026 | P1 单元断言夹具精确 gamg/1e-12。 |
-| 1027 | P1 单元断言不得引入 max_iter。 |
-| 1034 | P1 单元断言验证后保持 gamg/1e-12。 |
-| 1081 | 上游 #487 FEM/VEM 单元输入，rtol=1e-12。 |
-| 1121 | 上游 #487 FVM 默认输出兼容性单元输入，jacobi/1e-12。 |
-| 1129 | 上游 #487 FEM/VEM 参数透传用例，测试其它合法参数；不用于 assembly。 |
-| 1161 | 上游 #487 FEM/VEM 不受支持配置的拒绝用例。 |
-| 1188 | 上游 #487 非正/非有限 rtol 拒绝用例。 |
-| 1189 | 上游 #487 非法 max_iter 拒绝用例。 |
-| 1406 | 上游 #487 FEM/VEM 报表参数用例，非 assembly 求解参数。 |
-| 1414 | 上游 #487 FEM/VEM solver 字段集合契约断言。 |
-| 1415 | 上游 #487 FEM/VEM 报表值契约断言，非数值验收门。 |
-| 1489 | 上游 #487 FVM solver 报表兼容性用例。 |
-| 1492 | 上游 #487 FVM 热场报表期望值；非实际 solver 容差改动。 |
-| 1494 | 上游 #487 FVM 力场报表期望值；非实际 solver 容差改动。 |
-| 1516 | 上游 #487 负向用例故意改变 case 声明值，验证不能弱化守卫。 |
-| 1519 | 上游 #487 负向断言必须拒绝弱化后的真实残差。 |
-| 1523 | 上游 #487 关于 rtol/max_iter 忽略口径的诊断断言。 |
-| 1527 | 上游 #487 断言 case max_iter 不替代 FEM/VEM 固定 500 步门。 |
-| 2012 | 上游 #487 删除旧统一报表行，分入 FVM 与 FEM/VEM 分支。 |
-| 2018 | 上游 #487 FEM/VEM 报表仍记录原 case rtol。 |
-| 2024 | 上游 #487 FVM 分支报表恢复相同 rtol 缺省 1e-12。 |
-| 2043 | 上游 #487 仅 FEM/VEM 分支诊断说明；assembly 仍走 FVM。 |
+| 1037 | 上游 #482 FEM/VEM 说明文档；不改变 FVM assembly 门。 |
+| 1628 | 上游 #482 FEM/VEM 证据文档；该力学路径未用于 assembly。 |
+| 1879 | 上游 #487 的 FEM/VEM 文档，说明参数验证；未修改 FVM 门。 |
+| 1881 | 上游 #487 的 FEM/VEM 文档；缺省 rtol 仍为 1e-12。 |
+| 1950 | P1 assembly 夹具显式 gamg，rtol 仍为 1e-12，无 max_iter。 |
+| 1970 | 上游 #486 假子进程普通路径超时 120s；不是 CTest TIMEOUT 或求解迭代上限。 |
+| 1971 | 上游 #486 假子进程超时测试用 5s；不是数值门。 |
+| 2143 | 上游 #486 假进程参数使用普通路径超时常量。 |
+| 2329 | 上游 #486 按超时模式选择假进程等待时间。 |
+| 2338 | 上游 #486 的实数据类别错误路径使用同一假进程等待时间；未运行真实数据。 |
+| 2497 | P1 单元断言验证后保持 gamg/1e-12。 |
+| 2498 | P1 单元断言不得引入 max_iter。 |
+| 2505 | P1 单元断言验证后保持 gamg/1e-12。 |
+| 2552 | 上游 #487 FEM/VEM 单元输入，rtol=1e-12。 |
+| 2592 | 上游 #487 FVM 默认输出兼容性单元输入，jacobi/1e-12。 |
+| 2600 | 上游 #487 FEM/VEM 参数透传用例，测试其它合法参数；不用于 assembly。 |
+| 2632 | 上游 #487 FEM/VEM 不受支持配置的拒绝用例。 |
+| 2659 | 上游 #487 非正/非有限 rtol 拒绝用例。 |
+| 2660 | 上游 #487 非法 max_iter 拒绝用例。 |
+| 2877 | 上游 #487 FEM/VEM 报表参数用例，非 assembly 求解参数。 |
+| 2885 | 上游 #487 FEM/VEM solver 字段集合契约断言。 |
+| 2886 | 上游 #487 FEM/VEM 报表值契约断言，非数值验收门。 |
+| 2960 | 上游 #487 FVM solver 报表兼容性用例。 |
+| 2963 | 上游 #487 FVM 热场报表期望值；非实际 solver 容差改动。 |
+| 2965 | 上游 #487 FVM 力场报表期望值；非实际 solver 容差改动。 |
+| 2987 | 上游 #487 负向用例故意改变 case 声明值，验证不能弱化守卫。 |
+| 2990 | 上游 #487 负向断言必须拒绝弱化后的真实残差。 |
+| 2994 | 上游 #487 关于 rtol/max_iter 忽略口径的诊断断言。 |
+| 2998 | 上游 #487 断言 case max_iter 不替代 FEM/VEM 固定 500 步门。 |
+| 3109 | 上游 #490 新增 solve_np2_rerun_rank_exit 的超时；未改本卡/M3 既有测试 TIMEOUT。 |
+| 3928 | 上游 #487 删除旧统一报表行，分入 FVM 与 FEM/VEM 分支。 |
+| 3934 | 上游 #487 FEM/VEM 报表仍记录原 case rtol。 |
+| 3940 | 上游 #487 FVM 分支报表恢复相同 rtol 缺省 1e-12。 |
+| 3959 | 上游 #487 仅 FEM/VEM 分支诊断说明；assembly 仍走 FVM。 |
 
-六个历史输入在确认树 helper 上直接求值的结果如下（无 solver、未新增或注册测试）；包含 omitted body / explicit board 及被排除 body 的语义见 `/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/static-results.json`。
+六个历史输入在 H helper 上直接求值（未新增或注册测试），全部匹配：
 
-| 历史口径 | 实际输出 | 匹配 |
-| --- | --- | --- |
-| region-only | copper | True |
-| deduplicated regions+parts | copper, silicon, underfill | True |
-| board+part | copper, fr4_eq | True |
-| layer+regions | fr4_eq | True |
-| excluded bodies | copper | True |
-| duplicate parts | copper, silicon | True |
+| 历史用例 | 实际 _expected_materials |
+| --- | --- |
+| region-only | copper |
+| deduplicated regions+parts | copper, silicon, underfill |
+| board+part | copper, fr4_eq |
+| layer+regions | fr4_eq |
+| excluded bodies | copper |
+| duplicate parts | copper, silicon |
+
+excluded bodies 用例中的铜来自显式请求的 part；被排除的层自身贡献为空。layer+regions 保留层材料 fr4_eq；没有改为将该层所有 region 材料并入。
 
 ## vv 标签比较与未完成项
 
-`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/registration-vv-A/output.log`：
+```bash
+ctest --test-dir /workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/build-baseline -N -L vv
+```
+
+输出：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/registration-vv-A/output.log`。
 
 ```text
-Test project /workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/build-baseline
+Test project /workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/build-baseline
   Test #360: vv_f1130_rehearsal_unit
   Test #361: vv_ctest_skip_audit_unit
   Test #362: vv_n21_ci_ledger_unit
@@ -416,66 +508,75 @@ Test project /workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/bu
 Total Tests: 40
 ```
 
-`/workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/evidence/registration-vv-H/output.log`：
+```bash
+ctest --test-dir /workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/build-confirmation -N -L vv
+```
+
+输出：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/registration-vv-H/output.log`。
 
 ```text
-Test project /workspace/vv-int-real-case-hold-release-verify-20261212T133625Z/build-confirmation
-  Test #360: vv_f1130_rehearsal_unit
-  Test #361: vv_ctest_skip_audit_unit
-  Test #362: vv_n21_ci_ledger_unit
-  Test #363: gci_ref_literature
-  Test #364: gci_ref_closed_form_vs_iterative
-  Test #365: gci_ref_power_law_mms
-  Test #366: gci_ref_poisson_mms
-  Test #367: gci_ref_p_gates_b156159f
-  Test #368: gci_ref_failure_branches
-  Test #369: error_report_residual_multiplicative
-  Test #370: error_report_sidecar_negative
-  Test #371: vv_mac_highmem_accept_unit
-  Test #372: vvccx_reference_json
-  Test #373: vvccx_regen_l1
-  Test #388: bimetal_timoshenko
-  Test #389: bimetal_fem_vem_timoshenko
-  Test #390: cutbim_cut_bimetal
-  Test #393: f1130_uncut_cli_e2e
-  Test #394: f1130_uncut_cli_records
-  Test #395: vv_q2ref_cli
-  Test #396: vv_q2ref_mesh_errors
-  Test #397: vv_q2ref_point_exact
-  Test #398: vv_q2ref_richardson_dual
-  Test #399: vv_q2ref_same_point_pv
-  Test #400: field_compare_fem_fvm
-  Test #401: field_compare_outline_bbox
-  Test #402: field_compare_ranks
-  Test #403: field_compare_unit
-  Test #405: vv_fvm_warpage_scheme_a_unit
-  Test #446: odbcli_odbpp_cli_e2e
-  Test #458: real_case_crosscheck_cli
-  Test #459: real_case_crosscheck_gci
-  Test #460: realcase_real_case_assembly
-  Test #461: realcase_real_case_thermal
-  Test #462: realcase_real_case_unit
-  Test #463: realcase_real_case_warpage
-  Test #477: synth_board_gen_geometry
-  Test #478: synth_board_gen_params_table
-  Test #479: synth_board_gen_errors
-  Test #480: synth_board_gen_import_readback
+Test project /workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/build-confirmation
+  Test #361: vv_f1130_rehearsal_unit
+  Test #362: vv_ctest_skip_audit_unit
+  Test #363: vv_n21_ci_ledger_unit
+  Test #364: gci_ref_literature
+  Test #365: gci_ref_closed_form_vs_iterative
+  Test #366: gci_ref_power_law_mms
+  Test #367: gci_ref_poisson_mms
+  Test #368: gci_ref_p_gates_b156159f
+  Test #369: gci_ref_failure_branches
+  Test #370: error_report_residual_multiplicative
+  Test #371: error_report_sidecar_negative
+  Test #372: vv_mac_highmem_accept_unit
+  Test #373: vvccx_reference_json
+  Test #374: vvccx_regen_l1
+  Test #389: bimetal_timoshenko
+  Test #390: bimetal_fem_vem_timoshenko
+  Test #391: cutbim_cut_bimetal
+  Test #394: f1130_uncut_cli_e2e
+  Test #395: f1130_uncut_cli_records
+  Test #396: vv_q2ref_cli
+  Test #397: vv_q2ref_mesh_errors
+  Test #398: vv_q2ref_point_exact
+  Test #399: vv_q2ref_richardson_dual
+  Test #400: vv_q2ref_same_point_pv
+  Test #401: field_compare_fem_fvm
+  Test #402: field_compare_outline_bbox
+  Test #403: field_compare_ranks
+  Test #404: field_compare_unit
+  Test #406: vv_fvm_warpage_scheme_a_unit
+  Test #447: odbcli_odbpp_cli_e2e
+  Test #459: real_case_crosscheck_cli
+  Test #460: real_case_crosscheck_gci
+  Test #461: realcase_real_case_assembly
+  Test #462: realcase_real_case_thermal
+  Test #463: realcase_real_case_unit
+  Test #464: realcase_real_case_warpage
+  Test #478: synth_board_gen_geometry
+  Test #479: synth_board_gen_params_table
+  Test #480: synth_board_gen_errors
+  Test #481: synth_board_gen_import_readback
 
 Total Tests: 40
 ```
 
-A/H 注册各 40 项，名称集合相同；原始查询包括 realcase_real_case_thermal 与 realcase_real_case_warpage。完整 -L vv 会运行明确禁跑的两个 kind，不能静默过滤，也不能重写 CMake 标签。本次已向用户提出范围澄清，未收到允许执行的答复；M3 首次失败后也按要求停止了新增运行测试。
+以下要求的两条执行命令未运行（范围冲突，未静默过滤）：
 
-`ctest --test-dir <A或H的build> -L vv --output-on-failure -j2` 均未执行；实际状态映射 A/B 未产生，不能判断缺项、Passed→Failed/Skipped/NotRun 或新增用例是否全 Passed。这里的“未执行”不是把 CTest NotRun 或 Skipped 记成 Passed。
+```bash
+ctest --test-dir /workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/build-baseline -L vv --output-on-failure -j2
+ctest --test-dir /workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/build-confirmation -L vv --output-on-failure -j2
+```
 
-历史引用（非本次 A/B）：/workspace/tasks/logs/v-int-real-case-assembly-e2e-unblock-evidence/impl-vv-comparison.json 记录 field_compare_fem_fvm 在旧 A/B 均 Failed；vvccx_regen_l1、field_compare_outline_bbox 均 Skipped，不能计为通过。历史 B 还出现 realcase_real_case_unit 退化；本次独立 unit 的 209 项通过不能代替本次 -j2 标签比较，也不能抹掉历史首次失败。当前 A/H 的这些状态与转移待实跑裁定。
+原因：brief「边界情况」禁止 realcase_real_case_thermal / realcase_real_case_warpage，而这两项同时属于 mandatory vv 标签。已提出裁定问题，尚无答复；按禁止条款停止这一部分。`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/brief-scope-conflict.json`。没有实际 A/B 状态映射，因此缺失测试、Passed→Failed/Skipped/NotRun、新增项非 Passed、基线失败转移均无法判定，不把“未运行”伪造成实际 NotRun 状态。
 
-## 偏差、结论与解除顺序
+引用历史记录（不作本轮状态）：field_compare_fem_fvm 在旧 A/B 均 Failed；vvccx_regen_l1、field_compare_outline_bbox 在旧 A/B 均 Skipped。历史单元曾退化，本轮独立 unit 不替代标签并发比较。来源：`/workspace/tasks/logs/v-int-real-case-assembly-e2e-unblock-evidence/impl-vv-comparison.json`。本轮“未变的基线 skips”仍未测，未计为通过。
 
-按 12-12 修订替代旧计划：退役的默认 AMG 卡不是前置；不再合并旧 HOLD 分支；确认树直接检出已含 P1/P2 的 main；基线改为 P1 第一父提交。没有新增失败验收提交、重写历史、手工补丁或改变任何断言。
+## 偏差、结论与首席解除顺序
 
-M3 首败触发停止：jacobi 实测、vv 执行和 A/B 状态判定未完成；不得把已通过的 unit/三次 assembly 当成整卡通过。唯一改动为本 README。没有 C/C++ 改动，已确认 clang-format 23.1.5；-i / --dry-run --Werror 不适用。未运行全量 CTest、真实板 kind 或 Mac 命令；未 push、relaunch/card-launch、开 issue 或对外联系。
+按 12-12 修订取代旧计划：P1 改为 #483；P2 #477 已合入；只检出 main、不合并旧 HOLD 分支；A=P1 第一父提交。保留首次失败，基于含 #492 的新 H 续验。A→H 还含其它上游改动，配置强制参照在构建后固定到本轮 A。完整 vv 标签因范围冲突未运行；不以历史 CI 或单项通过替代。
 
-将来所有必要验收通过后，由首席执行修订顺序：P1/P2 已合入 → 裁定旧 expected-materials-regions 与 assembly-dup-material 为 RETIRED 并移出 HOLD → via-annulus 做 relaunch.sh --dry-run 后 RESUME=verify。本卡未执行这些动作。
+唯一入库产物为本 README；没有改源码、测试、CMake、接口、schema、断言、门值或注册。无 C/C++ 修改，clang-format -i / --dry-run --Werror 不适用。未运行全量 CTest、真实板 kind 或 Mac；未 push、rebase/force-push、relaunch/card-launch、开 issue 或对外联系。
 
-HOLD 保持，原因：M3 solve_fvm_default_amg Failed；vv 标签范围冲突未裁定且 A/B 未实跑；jacobi 本卡实测对照未执行。真实板未验证。Mac 未验证。
+待所有必要验收通过后，由首席执行修订顺序：P1/P2 已合入 → 裁定旧 expected-materials-regions 与 assembly-dup-material 为 RETIRED 并移出 HOLD → via-annulus 执行 relaunch.sh --dry-run 后 RESUME=verify。本卡没有执行这些动作。
+
+HOLD 保持，原因：vv 标签范围冲突未裁定，缺本轮 A/B 状态比较。真实板未验证。Mac 未验证。
