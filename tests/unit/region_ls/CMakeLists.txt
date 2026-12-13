@@ -1,9 +1,19 @@
 chipcae_auto_tests(LIBS chipcae::geometry chipcae_mesh_cut LABELS tierA TIMEOUT 60)
+target_compile_options(chipcae_autotest_tests_unit_region_ls_region_cut_unions PRIVATE
+  $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-ffp-contract=off>)
+target_compile_options(chipcae_autotest_tests_unit_region_ls_convex_pieces PRIVATE
+  $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-ffp-contract=off>)
+# cut_scale_sparse probes contraction in its own TU to pick the frozen x86 baseline
+# profile; it must match chipcae_mesh_cut, which is built with contraction off.
+target_compile_options(chipcae_autotest_tests_unit_region_ls_cut_scale_sparse PRIVATE
+  $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-ffp-contract=off>)
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_executable(cut_exact_oracle_dump cut_exact_oracle_dump.cpp)
 target_link_libraries(cut_exact_oracle_dump PRIVATE chipcae::geometry chipcae_mesh_cut)
 chipcae_set_warnings(cut_exact_oracle_dump)
+target_compile_options(cut_exact_oracle_dump PRIVATE
+  $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-ffp-contract=off>)
 if(CHIPCAE_ENABLE_MFEM)
   target_link_libraries(cut_exact_oracle_dump PRIVATE chipcae_mesh_mfem)
   target_compile_definitions(cut_exact_oracle_dump PRIVATE CHIPCAE_ENABLE_MFEM=1)
@@ -54,6 +64,10 @@ set_tests_properties(mesh_cut_union_actual cut_exact_oracle_selftest PROPERTIES
   LABELS "mesh;tierA;oracle" TIMEOUT 300 SKIP_RETURN_CODE 77)
 set_property(TEST mesh_cut_union_actual cut_exact_oracle_selftest APPEND PROPERTY
   ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")
+
+# Run the C++ arithmetic through the existing self-test, alongside JSON checks.
+set_property(TEST cut_exact_oracle_selftest APPEND PROPERTY ENVIRONMENT
+  "CHIPCAE_EXACT_ACCUM_DUMP=$<TARGET_FILE:cut_exact_oracle_dump>")
 
 # Mesh CI builds k1_cut explicitly; build and label the shared-face test with it.
 add_dependencies(k1_cut chipcae_autotest_tests_unit_region_ls_mesh_shared_face_opening)

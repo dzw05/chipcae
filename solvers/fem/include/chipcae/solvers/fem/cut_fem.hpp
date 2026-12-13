@@ -36,8 +36,9 @@ public:
                                 mfem::ElementTransformation&,
                                 mfem::Vector&) override;
 };
-// Each face is assembled once by MFEM's serial interior-face traversal. In the
-// replicated direct backend each rank assembles a complete independent system.
+// Marked faces are assembled by AssembleMarkedFaces. Registering this integrator
+// with MFEM would visit every interior face, including the ones that contribute
+// nothing, and that traversal dominates large Q2 builds.
 enum class ScaleLayout { Attribute, Element };
 class GhostPenalty : public mfem::BilinearFormIntegrator {
     std::set<std::pair<int, int>> faces_;
@@ -68,5 +69,10 @@ public:
                             const mfem::FiniteElement&,
                             mfem::FaceElementTransformations&,
                             mfem::DenseMatrix&) override;
+    // Element pairs that receive a penalty. Used to size the sparse pattern.
+    const std::set<std::pair<int, int>>& marked_faces() const { return faces_; }
+    // Add penalties only on marked faces. The form must already own a matrix
+    // (after domain assembly, before Finalize).
+    void AssembleMarkedFaces(mfem::BilinearForm& form);
 };
 } // namespace chipcae::fem

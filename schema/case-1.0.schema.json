@@ -117,6 +117,13 @@
               "type": "number",
               "minimum": 0,
               "default": 0.1
+            },
+            "small_sub_vf": {
+              "type": "number",
+              "minimum": 0,
+              "exclusiveMaximum": 1,
+              "default": 1e-8,
+              "description": "cut 子体积分数阈值，原样传给 CutOptions::small_sub_vf（mesh/cut/include/chipcae/mesh/cut/plane_cut.hpp:22）；缺省 1e-8，与网格默认一致"
             }
           },
           "additionalProperties": false,

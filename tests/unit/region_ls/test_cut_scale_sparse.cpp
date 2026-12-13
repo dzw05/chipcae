@@ -1,19 +1,191 @@
 #include "chipcae/mesh/cut/cut_stats.hpp"
+#include "chipcae/mesh/cut/detail/outline_nonconvex.hpp"
 #include "chipcae/mesh/cut/outline_cut.hpp"
 #include "chipcae/mesh/cut/region_cut.hpp"
 #include "support.hpp"
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <iomanip>
+#include <limits>
+#include <memory>
+#include <new>
 #include <optional>
 #include <string_view>
 #include <sys/resource.h>
 #include <type_traits>
 #include <utility>
+
+#if defined(__linux__)
+// Test-local requested-byte accounting. Headers and alignment padding are excluded;
+// malloc-only allocations and allocator/page residency are outside this diagnostic.
+namespace cut_allocations {
+struct Header {
+    void* raw;
+    std::size_t requested;
+};
+constinit std::atomic<std::size_t> live{0};
+constinit std::atomic<std::size_t> peak{0};
+constinit std::atomic<bool> measuring{false};
+
+void record(std::size_t bytes) noexcept {
+    const auto current = live.fetch_add(bytes, std::memory_order_relaxed) + bytes;
+    if (measuring.load(std::memory_order_relaxed)) {
+        auto previous = peak.load(std::memory_order_relaxed);
+        while (previous < current &&
+               !peak.compare_exchange_weak(previous, current, std::memory_order_relaxed)) {
+        }
+    }
+}
+void* allocate(std::size_t bytes, std::size_t alignment) {
+    alignment = std::max(alignment, alignof(Header));
+    const auto payload = std::max(bytes, std::size_t{1});
+    constexpr auto maximum = std::numeric_limits<std::size_t>::max();
+    const bool fits = alignment - 1 <= maximum - sizeof(Header) &&
+                      payload <= maximum - sizeof(Header) - (alignment - 1);
+    for (;;) {
+        if (fits) {
+            const auto total = sizeof(Header) + alignment - 1 + payload;
+            if (void* raw = std::malloc(total)) {
+                void* address = static_cast<std::byte*>(raw) + sizeof(Header);
+                auto space = total - sizeof(Header);
+                void* aligned = std::align(alignment, payload, address, space);
+                ::new (static_cast<std::byte*>(aligned) - sizeof(Header)) Header{raw, bytes};
+                record(bytes);
+                return aligned;
+            }
+        }
+        const auto handler = std::get_new_handler();
+        if (!handler)
+            throw std::bad_alloc();
+        handler();
+    }
+}
+void release(void* address) noexcept {
+    if (!address)
+        return;
+    const auto* header =
+        reinterpret_cast<const Header*>(static_cast<std::byte*>(address) - sizeof(Header));
+    live.fetch_sub(header->requested, std::memory_order_relaxed);
+    std::free(header->raw);
+}
+class Window {
+    std::size_t baseline_ = 0;
+    bool active_;
+
+public:
+    explicit Window(bool active = true) noexcept : active_(active) {
+        if (active_) {
+            baseline_ = live.load(std::memory_order_relaxed);
+            peak.store(baseline_, std::memory_order_relaxed);
+            measuring.store(true, std::memory_order_relaxed);
+        }
+    }
+    Window(const Window&) = delete;
+    Window& operator=(const Window&) = delete;
+    std::size_t finish() noexcept {
+        if (!active_)
+            return 0;
+        measuring.store(false, std::memory_order_relaxed);
+        active_ = false;
+        return peak.load(std::memory_order_relaxed) - baseline_;
+    }
+    ~Window() { finish(); }
+};
+} // namespace cut_allocations
+
+void* operator new(std::size_t bytes) {
+    return cut_allocations::allocate(bytes, alignof(std::max_align_t));
+}
+void* operator new[](std::size_t bytes) {
+    return cut_allocations::allocate(bytes, alignof(std::max_align_t));
+}
+#if defined(__cpp_aligned_new)
+void* operator new(std::size_t bytes, std::align_val_t alignment) {
+    return cut_allocations::allocate(bytes, static_cast<std::size_t>(alignment));
+}
+void* operator new[](std::size_t bytes, std::align_val_t alignment) {
+    return cut_allocations::allocate(bytes, static_cast<std::size_t>(alignment));
+}
+#endif
+void* operator new(std::size_t bytes, const std::nothrow_t&) noexcept {
+    try {
+        return ::operator new(bytes);
+    } catch (...) {
+        return nullptr;
+    }
+}
+void* operator new[](std::size_t bytes, const std::nothrow_t&) noexcept {
+    try {
+        return ::operator new[](bytes);
+    } catch (...) {
+        return nullptr;
+    }
+}
+#if defined(__cpp_aligned_new)
+void* operator new(std::size_t bytes, std::align_val_t alignment, const std::nothrow_t&) noexcept {
+    try {
+        return ::operator new(bytes, alignment);
+    } catch (...) {
+        return nullptr;
+    }
+}
+void* operator new[](std::size_t bytes,
+                     std::align_val_t alignment,
+                     const std::nothrow_t&) noexcept {
+    try {
+        return ::operator new[](bytes, alignment);
+    } catch (...) {
+        return nullptr;
+    }
+}
+#endif
+void operator delete(void* address) noexcept {
+    cut_allocations::release(address);
+}
+void operator delete[](void* address) noexcept {
+    cut_allocations::release(address);
+}
+void operator delete(void* address, std::size_t) noexcept {
+    cut_allocations::release(address);
+}
+void operator delete[](void* address, std::size_t) noexcept {
+    cut_allocations::release(address);
+}
+void operator delete(void* address, const std::nothrow_t&) noexcept {
+    cut_allocations::release(address);
+}
+void operator delete[](void* address, const std::nothrow_t&) noexcept {
+    cut_allocations::release(address);
+}
+#if defined(__cpp_aligned_new)
+void operator delete(void* address, std::align_val_t) noexcept {
+    cut_allocations::release(address);
+}
+void operator delete[](void* address, std::align_val_t) noexcept {
+    cut_allocations::release(address);
+}
+void operator delete(void* address, std::size_t, std::align_val_t) noexcept {
+    cut_allocations::release(address);
+}
+void operator delete[](void* address, std::size_t, std::align_val_t) noexcept {
+    cut_allocations::release(address);
+}
+void operator delete(void* address, std::align_val_t, const std::nothrow_t&) noexcept {
+    cut_allocations::release(address);
+}
+void operator delete[](void* address, std::align_val_t, const std::nothrow_t&) noexcept {
+    cut_allocations::release(address);
+}
+
+#endif // defined(__cpp_aligned_new)
+#endif // defined(__linux__)
 
 namespace {
 using chipcae::BodyId;
@@ -224,6 +396,53 @@ std::uint64_t full_mesh_hash(const HexMeshArrays& m) {
     return h.digest;
 }
 
+// Extend rollback coverage without changing the frozen full_mesh_hash goldens.
+std::uint64_t report_area_hash(const HexMeshArrays& m) {
+    Hash h;
+    for (const auto* areas : {&m.grid_report.copper_area_m2, &m.grid_report.opening_area_m2}) {
+        h.word(areas->size());
+        for (const auto& [layer, area] : *areas) {
+            h.add(layer);
+            h.add(area.polygons);
+            h.add(area.raster);
+        }
+    }
+    return h.digest;
+}
+auto rollback_digest(const HexMeshArrays& m) {
+    return std::array{full_mesh_hash(m), report_area_hash(m)};
+}
+void seed_area_reports(HexMeshArrays& m) {
+    m.grid_report.copper_area_m2 = {{"synthetic copper", {.125, -.25}}};
+    m.grid_report.opening_area_m2 = {{"synthetic opening", {-.5, .75}}};
+}
+std::uint64_t psf_hash(const CutLayerArrays& c) {
+    Hash h;
+    h.add(c.psf_elem_gid);
+    h.add(c.psf_side);
+    h.add(c.psf_area);
+    h.add(c.psf_centroid);
+    return h.digest;
+}
+void check_psf_golden(const std::string& name, const CutLayerArrays& c) {
+    const auto actual = psf_hash(c);
+    std::cout << "PSF_DIGEST " << name << " actual=0x" << std::hex << actual << std::dec << '\n';
+#if defined(__linux__) && defined(__x86_64__) && !defined(__FMA__)
+    // Captured from pre-optimization origin/main 66d1f0ce, Linux x86_64,
+    // clang Release with the generic target. Keep existing cut goldens frozen.
+    static const std::map<std::string_view, std::uint64_t> baselines{
+        {"scale_n64", 0x3290e990c527c867ULL},
+        {"union_remove", 0x0c3b8526ea70768aULL},
+        {"outline_union_remove", 0x0c3b8526ea70768aULL},
+        {"union_keep", 0x0c3b8526ea70768aULL},
+        {"outline_union_keep", 0x0c3b8526ea70768aULL},
+        {"outline_notched_supplement", 0x0c3b8526ea70768aULL}};
+    check(actual == baselines.at(name), name + ": PSF differs from the pre-optimization baseline");
+#else
+    std::cout << "BASELINE " << name << " PSF unavailable; portable checks remain active\n";
+#endif
+}
+
 Ring octagon() {
     return {{.002, 0},
             {.018, 0},
@@ -338,69 +557,79 @@ const Baselines* platform_baselines() {
     // Captured on ARM64 macOS from pre-refactor main 655864ab, clang 21.1.8,
     // Release with the mac-highmem options. These expectations come only from
     // the old-source capture approved in the 2026-11-24 architect ruling.
+    // Recaptured on ARM64 macOS (clang 21.1.8, Release) for #469's nearest-integer
+    // plan_axes from untouched 7fb79a35 cut/geometry/core sources linked with 2b4c8dbc's
+    // tensor_grid.cpp; the same capture linked with 7fb79a35's tensor_grid.cpp first
+    // reproduced every former macOS arm64 literal.
     static const Baselines macos_arm64{
-        {{"outline_n4", {0xa704cc1efb6e7346ULL, 0x8262d53b56dd3c01ULL}},
-         {"outline_n8", {0xb7066576e2afffe0ULL, 0x7f395e6250b1d13fULL}},
-         {"outline_n16", {0x95d1f16842b0297dULL, 0xba36d759c02fc343ULL}},
-         {"outline_n32", {0x4f3fe256a94ed292ULL, 0xfbe9ff272c6f5882ULL}},
-         {"outline_n10", {0x0d4fac692083ee07ULL, 0xde061a057e2c0cf2ULL}},
-         {"region_lid", {0x2edefd971f79fe98ULL, 0xefde208c13dc0209ULL}},
-         {"union", {0xb6bf7b0323290597ULL, 0x3a97cb7f641858aeULL}},
-         {"void_remove", {0xb7066576e2afffe0ULL, 0x8d81cecc6e90de36ULL}},
-         {"void_keep", {0x0b1422792db4f4baULL, 0x61d0be43418381d7ULL}}},
-        {{"outline_0", 0x293a59be6980a2cdULL},
-         {"outline_1", 0x21fc8f4b37c309d9ULL},
-         {"outline_2", 0x5105a2d7f0e2749aULL},
-         {"void_remove", 0x293a59be6980a2cdULL},
-         {"void_keep", 0xbb04892742eb9038ULL}},
-        {{1, 0x3e9a4e823b7b30f0ULL},
-         {2, 0x3e650b9b62c9466aULL},
-         {3, 0x3e83988594cc3858ULL},
+        {{"outline_n4", {0xefd58121830d6155ULL, 0xc4d8eee5723d26ffULL}},
+         {"outline_n8", {0x8475d49c0d1aea8dULL, 0x58e32ced3955f16bULL}},
+         {"outline_n16", {0x2cfd1d1a2ef7b151ULL, 0xa9bc833843c2e27fULL}},
+         {"outline_n32", {0x8627e23b5199c1ceULL, 0xf8b21fd875e8dac2ULL}},
+         {"outline_n10", {0x0bd2bfc176dce34aULL, 0xa410054ef644573bULL}},
+         {"region_lid", {0x3fc6c3460a34c982ULL, 0x401044a4ef923515ULL}},
+         {"union", {0x6fc8ef9a7e6d6195ULL, 0xa4eb775126236a94ULL}},
+         {"void_remove", {0x8475d49c0d1aea8dULL, 0xec77294a4e7fb122ULL}},
+         {"void_keep", {0xedd9291595aef3ebULL, 0x323ed640d6de55fbULL}}},
+        {{"outline_0", 0xf7e6323db6fd857aULL},
+         {"outline_1", 0x9cb6fabb6c6ab67bULL},
+         {"outline_2", 0x0b4b87495393cd80ULL},
+         {"void_remove", 0xf7e6323db6fd857aULL},
+         {"void_keep", 0xc805b7950add0d77ULL}},
+        {{1, 0x3e9a4e823b7b4701ULL},
+         {2, 0x3e650b9b62c9338bULL},
+         {3, 0x3e83988594cc470eULL},
          {4, 0x3e6ad7f29abc9f05ULL}},
-        0x3ea50b9b62c8ff8eULL};
+        0x3ea50b9b62c94c22ULL};
     return &macos_arm64;
 #elif defined(__linux__) && defined(__x86_64__)
-    // GNU/Linux x86_64, GNU 14.2.0, Release: untouched ced6409 cut sources
-    // (identical to 784fe34). Named-field mesh hashes were captured from those
-    // old sources; all cut, full-state and n=64 volume literals are unchanged.
+    // GNU/Linux x86_64, GNU 14.2.0, Release. Recaptured for #469's nearest-integer
+    // plan_axes (the last fcbga interval no longer gains a roundoff cell) from untouched
+    // 7fb79a35 cut/geometry/core sources linked with 2b4c8dbc's tensor_grid.cpp. The same
+    // capture program linked with 7fb79a35's tensor_grid.cpp first reproduced every
+    // former generic literal (mesh, cut, full-state and n=64 volume bits).
     static const Baselines gnu_linux_generic{
-        {{"outline_n4", {0xa704cc1efb6e7346ULL, 0x710e70433c2a85eeULL}},
-         {"outline_n8", {0xb7066576e2afffe0ULL, 0xd854e053fc2c3cefULL}},
-         {"outline_n16", {0x95d1f16842b0297dULL, 0xa1261a1ef02de996ULL}},
-         {"outline_n32", {0x4f3fe256a94ed292ULL, 0x2eb75ee8bb73c3c4ULL}},
-         {"outline_n10", {0x0d4fac692083ee07ULL, 0x953382a220d2e108ULL}},
-         {"region_lid", {0x2edefd971f79fe98ULL, 0x28db459fa37df24fULL}},
-         {"union", {0xb6bf7b0323290597ULL, 0x976fff2710cb69baULL}},
-         {"void_remove", {0xb7066576e2afffe0ULL, 0x55523e514716771dULL}},
-         {"void_keep", {0x0b1422792db4f4baULL, 0x883bf8fb0e99db04ULL}}},
-        {{"outline_0", 0xb0bfd3e93428442bULL},
-         {"outline_1", 0x23583fe378c251c9ULL},
-         {"outline_2", 0xfe4e8beccf17b066ULL},
-         {"void_remove", 0xb0bfd3e93428442bULL},
-         {"void_keep", 0x0fced36ddccee91aULL}},
-        {{1, 0x3e9a4e823b7b30f0ULL},
-         {2, 0x3e650b9b62c9466aULL},
-         {3, 0x3e83988594cc3858ULL},
+        {{"outline_n4", {0xefd58121830d6155ULL, 0x9d5bd9c0f0387436ULL}},
+         {"outline_n8", {0x8475d49c0d1aea8dULL, 0xfe585e8290505e25ULL}},
+         {"outline_n16", {0x2cfd1d1a2ef7b151ULL, 0x90a66437d2ac8d05ULL}},
+         {"outline_n32", {0x8627e23b5199c1ceULL, 0x51fe84b4fe9d8dcdULL}},
+         {"outline_n10", {0x0bd2bfc176dce34aULL, 0x4a17caa858ba077eULL}},
+         {"region_lid", {0x3fc6c3460a34c982ULL, 0x5cdddd03f49cee42ULL}},
+         {"union", {0x6fc8ef9a7e6d6195ULL, 0x8e0592c668bd5db7ULL}},
+         {"void_remove", {0x8475d49c0d1aea8dULL, 0x960e04766ddd33f8ULL}},
+         {"void_keep", {0xedd9291595aef3ebULL, 0x9f2234fc8039c729ULL}}},
+        {{"outline_0", 0x99f297cd1101543dULL},
+         {"outline_1", 0x25c02240afecec44ULL},
+         {"outline_2", 0xed9fa973d3dfa367ULL},
+         {"void_remove", 0x99f297cd1101543dULL},
+         {"void_keep", 0x9f1a96bed2bc6c90ULL}},
+        {{1, 0x3e9a4e823b7b4701ULL},
+         {2, 0x3e650b9b62c9338bULL},
+         {3, 0x3e83988594cc470eULL},
          {4, 0x3e6ad7f29abc9f05ULL}},
-        0x3ea50b9b62c8ff8eULL};
-    // Captured from the same untouched ced6409 sources, GNU 15.2.0, Release
-    // with -mfma throughout. All nine pairs, five full-state digests and n=64
-    // volume bits below originate only from that pre-refactor capture.
+        0x3ea50b9b62c94c22ULL};
+    // Cut literals recaptured for #469's nearest-integer plan_axes with Ubuntu GNU 15.2.0
+    // (amd64v3, FMA by default, the CI "Build and test" toolchain) from untouched 7fb79a35
+    // cut/geometry/core sources linked with 2b4c8dbc's tensor_grid.cpp. The same capture
+    // linked with 7fb79a35's tensor_grid.cpp first reproduced every former FMA cut literal.
+    // Full-state digests: GNU 14.2.0 -mfma reproduced the former values from 7fb79a35
+    // sources and recaptured these with 2b4c8dbc's tensor_grid.cpp.
+    // Mesh hashes and n=64 volume bits are shared with the generic profile.
     static const Baselines gnu_linux_fma = [] {
         auto b = gnu_linux_generic;
-        b.geometry.at("outline_n4").cut = 0xd09c521369a9fc63ULL;
-        b.geometry.at("outline_n8").cut = 0x8d47c8146b4d24ceULL;
-        b.geometry.at("outline_n16").cut = 0x2d911ed130e67f3bULL;
-        b.geometry.at("outline_n32").cut = 0x30dde733f361bc76ULL;
-        b.geometry.at("outline_n10").cut = 0x61c30b97f0788287ULL;
-        b.geometry.at("region_lid").cut = 0x05cef98c6116ec0fULL;
-        b.geometry.at("union").cut = 0xe17cedf5b143424cULL;
-        b.geometry.at("void_remove").cut = 0x241bace5e2f9b8ceULL;
-        b.geometry.at("void_keep").cut = 0xf4280968a9dbcf97ULL;
-        b.full_mesh.at("outline_0") = b.full_mesh.at("void_remove") = 0x70a1cc9dbf111f5eULL;
-        b.full_mesh.at("outline_1") = 0x68d32fc21809aa0eULL;
-        b.full_mesh.at("outline_2") = 0x9c75305c9cd2807dULL;
-        b.full_mesh.at("void_keep") = 0x93b0c93ea2a899bbULL;
+        b.geometry.at("outline_n4").cut = 0x3ee40b46c84c1620ULL;
+        b.geometry.at("outline_n8").cut = 0xe0e45d6fb2564243ULL;
+        b.geometry.at("outline_n16").cut = 0xfd1a5188b11ff74fULL;
+        b.geometry.at("outline_n32").cut = 0x77c43b5393d84d06ULL;
+        b.geometry.at("outline_n10").cut = 0x24c7aea6acf75ec4ULL;
+        b.geometry.at("region_lid").cut = 0x15d96919457cbe1eULL;
+        b.geometry.at("union").cut = 0xa1943b81a086554dULL;
+        b.geometry.at("void_remove").cut = 0xc70759fd94ac1c6cULL;
+        b.geometry.at("void_keep").cut = 0xa064f50078d1588dULL;
+        b.full_mesh.at("outline_0") = b.full_mesh.at("void_remove") = 0xf7e6323db6fd857aULL;
+        b.full_mesh.at("outline_1") = 0x9cb6fabb6c6ab67bULL;
+        b.full_mesh.at("outline_2") = 0x0b4b87495393cd80ULL;
+        b.full_mesh.at("void_keep") = 0xc805b7950add0d77ULL;
         return b;
     }();
     // Probe the compiler's contraction mode independently of mesh/cut output.
@@ -559,6 +788,9 @@ Measurement scale_guard(std::vector<VolumeCheck>& volumes) {
     std::array<Real, 5> grid_times{}, cut_times{};
     Measurement result{};
     std::size_t cells = 0, cut_cells = 0;
+#if defined(__linux__)
+    std::size_t cut_self_peak_bytes = 0;
+#endif
     for (std::size_t sample = 0; sample < grid_times.size(); ++sample) {
         const Real r0 = rss_kib();
         const auto start = std::chrono::steady_clock::now();
@@ -568,8 +800,14 @@ Measurement scale_guard(std::vector<VolumeCheck>& volumes) {
         const Real r1 = rss_kib();
         const auto built_cells = m.attribute.size();
         const auto cut_start = std::chrono::steady_clock::now();
+#if defined(__linux__)
+        cut_allocations::Window allocation_window(sample == 0);
+#endif
         const auto extra = value(region_cut_planes(s, m));
         auto c = value(apply_outline_cut(m, s.outline, cutting, extra));
+#if defined(__linux__)
+        const auto sample_peak_bytes = allocation_window.finish();
+#endif
         const auto cut_end = std::chrono::steady_clock::now();
         const Real r2 = rss_kib();
         check(c.has_value(), "scale_guard must exercise outline cutting");
@@ -585,6 +823,10 @@ Measurement scale_guard(std::vector<VolumeCheck>& volumes) {
             cells = built_cells;
             cut_cells = c->cut_elem.size();
             remember_volume(volumes, "scale_n64", s, m, *c);
+#if defined(__linux__)
+            cut_self_peak_bytes = sample_peak_bytes;
+#endif
+            check_psf_golden("scale_n64", *c);
         }
     }
     std::ranges::sort(grid_times);
@@ -597,6 +839,13 @@ Measurement scale_guard(std::vector<VolumeCheck>& volumes) {
               << ",\"r1_kib\":" << result.r1 << ",\"r2_kib\":" << result.r2
               << ",\"timing_samples\":5,\"timing_statistic\":\"median\",\"rss_sample\":1}"
               << std::endl;
+#if defined(__linux__)
+    std::cout << "MEASURE_CUT_SELF cut-scale-sparse: {\"n\":64,\"cut_self_peak_kib\":"
+              << static_cast<Real>(cut_self_peak_bytes) / 1024 << ",\"method\":\"alloc-count\"}"
+              << std::endl;
+#else
+    std::cout << "未执行: cut allocation accounting (non-Linux)" << std::endl;
+#endif
     return result;
 }
 
@@ -787,9 +1036,11 @@ void uncaptured_platform(const std::vector<VolumeCheck>& volumes) {
 void attribute_frame_identity() {
     // Finalization must allocate every identity frame, including a newly added
     // void attribute, regardless of whether the input frames are empty or stale.
+    // n=8 (uniform 0.625 mm columns under plan_axes' nearest-integer rounding) keeps
+    // three wholly exterior columns per 2 mm chamfer; n=4 no longer has any.
     for (const bool keep : {false, true})
         for (const bool empty : {false, true}) {
-            auto m = grid(stack(), 4);
+            auto m = grid(stack(), 8);
             if (empty)
                 m.attr_frame.clear();
             else
@@ -1110,6 +1361,313 @@ void gp_encounter_order() {
           "GP identities, local faces and owners must match the hand-traced neighbors");
     gp_reference(m, c);
 }
+class FinalValidationFault {
+    std::optional<std::string> saved_;
+    static int set(const char* stage) {
+#ifdef _WIN32
+        return _putenv_s("CHIPCAE_TEST_CUT_UNION_FAIL", stage ? stage : "");
+#else
+        return stage ? setenv("CHIPCAE_TEST_CUT_UNION_FAIL", stage, 1)
+                     : unsetenv("CHIPCAE_TEST_CUT_UNION_FAIL");
+#endif
+    }
+
+public:
+    FinalValidationFault() {
+        if (const char* old = std::getenv("CHIPCAE_TEST_CUT_UNION_FAIL"))
+            saved_ = old;
+        check(set("final_validation") == 0, "set existing final-validation fault");
+    }
+    ~FinalValidationFault() { set(saved_ ? saved_->c_str() : nullptr); }
+};
+void final_validation_leaves_mesh() {
+    const auto s = stack(Lid::Notched);
+    for (const bool keep : {false, true}) {
+        auto m = grid(s, 8);
+        seed_mesh_metadata(m);
+        seed_area_reports(m);
+        const auto extra = value(region_cut_planes(s, m));
+        auto geometry = outer_planes();
+        geometry.unions = extra.unions;
+        auto options = cut_options();
+        options.keep_void = keep;
+        options.export_polyhedra = true;
+        const auto pending = value(build_cut_layer(std::as_const(m), geometry, options));
+        check(!pending.cut_elem.empty() && !pending.void_elem.empty() && !pending.vq_w.empty(),
+              "rollback fixture must reach final validation with cut output and pending void");
+        const auto before = rollback_digest(m);
+        {
+            FinalValidationFault fault;
+            const auto failed = build_cut_layer(m, geometry, options);
+            check(!failed && failed.error().path == "cut/union/test" &&
+                      failed.error().reason ==
+                          "injected final_validation after output and pending void",
+                  "mutable cut must report the exact injected final-validation failure");
+            check(rollback_digest(m) == before,
+                  "final-validation failure must preserve every input mesh field");
+            const auto outlined = apply_outline_cut(m, s.outline, options, extra);
+            check(!outlined && outlined.error().path == "cut/union/test" &&
+                      outlined.error().reason ==
+                          "injected final_validation after output and pending void",
+                  "outline cut must report the exact injected final-validation failure");
+            check(rollback_digest(m) == before,
+                  "outline final-validation failure must preserve every input mesh field");
+        }
+        auto retry_outline = m;
+        const auto completed = value(build_cut_layer(m, geometry, options));
+        check(!completed.cut_elem.empty(), "cut must succeed after restoring the validation fault");
+        check(rollback_digest(m) != before, "successful retry must commit the cut mesh");
+        const auto outlined = value(apply_outline_cut(retry_outline, s.outline, options, extra));
+        check(outlined.has_value() && !outlined->cut_elem.empty(),
+              "outline must succeed after restoring the validation fault");
+        check(rollback_digest(retry_outline) != before, "outline retry must commit the cut mesh");
+        check_psf_golden(keep ? "union_keep" : "union_remove", completed);
+        check_psf_golden(keep ? "outline_union_keep" : "outline_union_remove", *outlined);
+    }
+}
+void empty_domain_leaves_seeded_mesh() {
+    for (const bool nonconvex : {false, true}) {
+        const auto s = stack(Lid::Notched);
+        auto footprint = s.outline;
+        if (nonconvex)
+            footprint.polygon = s.layers[2].regions[0].footprint.polygon;
+        for (const bool keep : {false, true}) {
+            auto m = grid(s, 8);
+            seed_mesh_metadata(m);
+            seed_area_reports(m);
+            const auto before = rollback_digest(m);
+            auto options = cut_options();
+            options.keep_void = keep;
+            const auto failed = chipcae::mesh::cut::detail::apply_outline_cut_general(
+                m, footprint, options, CutGeometry{{Plane{0, {1, 0, 0}, -1}}});
+            check(!failed && failed.error().path == "outline" &&
+                      failed.error().reason == "empty cut domain",
+                  "empty outline must retain the exact path and reason (nonconvex=" +
+                      std::to_string(nonconvex) + ", keep_void=" + std::to_string(keep) + "): " +
+                      (failed ? "success" : failed.error().path + ": " + failed.error().reason));
+            check(rollback_digest(m) == before,
+                  "empty convex/nonconvex outline must preserve every seeded mesh field");
+        }
+    }
+}
+void supplemental_digest_scope() {
+    auto m = grid(stack(), 4);
+    seed_area_reports(m);
+    const auto frozen = full_mesh_hash(m);
+    for (auto* areas : {&m.grid_report.copper_area_m2, &m.grid_report.opening_area_m2}) {
+        for (const bool raster : {false, true}) {
+            const auto before = report_area_hash(m);
+            auto& area = areas->begin()->second;
+            (raster ? area.raster : area.polygons) += .0625;
+            check(report_area_hash(m) != before,
+                  "supplement must cover both area values in each map");
+            check(full_mesh_hash(m) == frozen, "area supplement must preserve frozen mesh goldens");
+        }
+        const auto before = report_area_hash(m);
+        areas->emplace("another synthetic layer", HexMeshArrays::GridReport::CopperArea{});
+        check(report_area_hash(m) != before, "area supplement must cover map keys and lengths");
+    }
+    const auto s = stack(Lid::Notched);
+    auto cut_mesh = grid(s, 8);
+    const auto c = outline(cut_mesh, s);
+    check(!c.psf_elem_gid[0].empty() && !c.psf_elem_gid[1].empty() && !c.psf_side.empty() &&
+              !c.psf_area.empty() && !c.psf_centroid.empty(),
+          "PSF fingerprint fixture must contain every shared-face field");
+    const auto verify = [&](auto mutate) {
+        auto changed = c;
+        mutate(changed);
+        check(psf_hash(changed) != psf_hash(c), "PSF supplement must cover each shared-face field");
+        check(hash(changed) == hash(c), "PSF supplement must preserve frozen cut goldens");
+    };
+    verify([](auto& changed) { ++changed.psf_elem_gid[0][0]; });
+    verify([](auto& changed) { ++changed.psf_elem_gid[1][0]; });
+    verify([](auto& changed) { ++changed.psf_side[0]; });
+    verify([](auto& changed) { changed.psf_area[0] += .125; });
+    for (std::size_t axis = 0; axis < 3; ++axis)
+        verify([&](auto& changed) { changed.psf_centroid[0][axis] += .125; });
+    check_psf_golden("outline_notched_supplement", c);
+}
+
+#if defined(__linux__)
+// A volatile function pointer prevents allocation elision in optimized builds.
+template <class Function, class... Args>
+auto allocation_call(Function function, Args... args) {
+    Function volatile call = function;
+    return call(args...);
+}
+void expect_live_bytes(std::size_t expected) {
+    const bool matches = cut_allocations::live.load(std::memory_order_relaxed) == expected;
+    check(matches, "allocation accounting must track exactly the live requested bytes");
+}
+void allocation_counter_forms() {
+    const auto before = cut_allocations::live.load(std::memory_order_relaxed);
+#if defined(__cpp_aligned_new)
+    constexpr auto aligned = std::align_val_t{64};
+#endif
+    const auto exercise = [&](auto allocate, auto release, bool over_aligned) {
+        for (const std::size_t bytes : {std::size_t{0}, std::size_t{37}}) {
+            void* address = allocate(bytes);
+            expect_live_bytes(before + bytes);
+            const bool correct_alignment = reinterpret_cast<std::uintptr_t>(address) %
+                                               (over_aligned ? 64 : alignof(std::max_align_t)) ==
+                                           0;
+            check(address != nullptr && correct_alignment,
+                  "zero/nonzero scalar/array allocations must return correctly aligned storage");
+            release(address, bytes);
+            expect_live_bytes(before);
+            release(nullptr, bytes);
+            expect_live_bytes(before);
+        }
+    };
+    const auto scalar = [](std::size_t n) {
+        return allocation_call(static_cast<void* (*)(std::size_t)>(&::operator new), n);
+    };
+    const auto array = [](std::size_t n) {
+        return allocation_call(static_cast<void* (*)(std::size_t)>(&::operator new[]), n);
+    };
+#if defined(__cpp_aligned_new)
+    const auto aligned_scalar = [&](std::size_t n) { return ::operator new(n, aligned); };
+    const auto aligned_array = [&](std::size_t n) { return ::operator new[](n, aligned); };
+#endif
+    exercise(scalar, [](void* p, std::size_t) { ::operator delete(p); }, false);
+    exercise(array, [](void* p, std::size_t) { ::operator delete[](p); }, false);
+    exercise(scalar, [](void* p, std::size_t n) { ::operator delete(p, n); }, false);
+    exercise(array, [](void* p, std::size_t n) { ::operator delete[](p, n); }, false);
+    exercise([](std::size_t n) { return ::operator new(n, std::nothrow); },
+             [](void* p, std::size_t) { ::operator delete(p, std::nothrow); },
+             false);
+    exercise([](std::size_t n) { return ::operator new[](n, std::nothrow); },
+             [](void* p, std::size_t) { ::operator delete[](p, std::nothrow); },
+             false);
+#if defined(__cpp_aligned_new)
+    exercise(aligned_scalar, [&](void* p, std::size_t) { ::operator delete(p, aligned); }, true);
+    exercise(aligned_array, [&](void* p, std::size_t) { ::operator delete[](p, aligned); }, true);
+    exercise(
+        aligned_scalar, [&](void* p, std::size_t n) { ::operator delete(p, n, aligned); }, true);
+    exercise(
+        aligned_array, [&](void* p, std::size_t n) { ::operator delete[](p, n, aligned); }, true);
+    exercise([&](std::size_t n) { return ::operator new(n, aligned, std::nothrow); },
+             [&](void* p, std::size_t) { ::operator delete(p, aligned, std::nothrow); },
+             true);
+    exercise([&](std::size_t n) { return ::operator new[](n, aligned, std::nothrow); },
+             [&](void* p, std::size_t) { ::operator delete[](p, aligned, std::nothrow); },
+             true);
+#endif
+}
+void allocation_counter_windows() {
+    const auto before = cut_allocations::live.load(std::memory_order_relaxed);
+    void* outside = allocation_call(static_cast<void* (*)(std::size_t)>(&::operator new), 113);
+    {
+        cut_allocations::Window window;
+        ::operator delete(outside);
+        const auto increment = window.finish();
+        check(increment == 0, "freeing pre-window storage must not underflow the peak increment");
+    }
+    expect_live_bytes(before);
+    void* retained = nullptr;
+    {
+        cut_allocations::Window window;
+        retained = allocation_call(static_cast<void* (*)(std::size_t)>(&::operator new), 101);
+#if defined(__cpp_aligned_new)
+        void* temporary = ::operator new[](53, std::align_val_t{128});
+        ::operator delete[](temporary, std::align_val_t{128});
+#else
+        void* temporary = ::operator new[](53);
+        ::operator delete[](temporary);
+#endif
+        const auto increment = window.finish();
+        check(increment == 154,
+              "window peak must include freed temporaries and exclude allocator overhead");
+    }
+    expect_live_bytes(before + 101);
+    ::operator delete(retained);
+    expect_live_bytes(before);
+    try {
+        cut_allocations::Window window;
+        throw 7;
+    } catch (int) {
+    }
+    check(!cut_allocations::measuring.load(std::memory_order_relaxed),
+          "allocation window must close during exception unwinding");
+    cut_allocations::Window next;
+    const auto increment = next.finish();
+    check(increment == 0, "each window must reset the preceding peak");
+    expect_live_bytes(before);
+}
+constinit unsigned allocation_handler_calls = 0;
+void failing_allocation_handler() {
+    ++allocation_handler_calls;
+    throw std::bad_alloc();
+}
+class NewHandlerGuard {
+    std::new_handler saved_;
+
+public:
+    explicit NewHandlerGuard(std::new_handler handler) : saved_(std::set_new_handler(handler)) {}
+    ~NewHandlerGuard() { std::set_new_handler(saved_); }
+};
+void allocation_counter_failures() {
+    const auto before = cut_allocations::live.load(std::memory_order_relaxed);
+    const auto huge = std::numeric_limits<std::size_t>::max();
+#if defined(__cpp_aligned_new)
+    constexpr auto aligned = std::align_val_t{64};
+#endif
+    {
+        NewHandlerGuard handler(failing_allocation_handler);
+        allocation_handler_calls = 0;
+        for (const auto allocate : {static_cast<void* (*)(std::size_t)>(&::operator new),
+                                    static_cast<void* (*)(std::size_t)>(&::operator new[])}) {
+            bool failed = false;
+            try {
+                void* address = allocation_call(allocate, huge);
+                ::operator delete(address);
+            } catch (const std::bad_alloc&) {
+                failed = true;
+            }
+            check(failed, "overflowing throwing new must throw bad_alloc");
+        }
+#if defined(__cpp_aligned_new)
+        for (const auto allocate :
+             {static_cast<void* (*)(std::size_t, std::align_val_t)>(&::operator new),
+              static_cast<void* (*)(std::size_t, std::align_val_t)>(&::operator new[])}) {
+            bool failed = false;
+            try {
+                void* address = allocation_call(allocate, huge, aligned);
+                ::operator delete(address, aligned);
+            } catch (const std::bad_alloc&) {
+                failed = true;
+            }
+            check(failed, "overflowing aligned new must throw bad_alloc");
+        }
+        check(allocation_handler_calls == 4,
+              "all throwing forms must call the installed new_handler");
+        const std::array<void*, 4> failed{::operator new(huge, std::nothrow),
+                                          ::operator new[](huge, std::nothrow),
+                                          ::operator new(huge, aligned, std::nothrow),
+                                          ::operator new[](huge, aligned, std::nothrow)};
+        check(std::ranges::all_of(failed, [](void* p) { return p == nullptr; }),
+              "all nothrow forms must return nullptr when new_handler throws");
+        check(allocation_handler_calls == 8, "nothrow forms must honor new_handler");
+#else
+        check(allocation_handler_calls == 2,
+              "all throwing forms must call the installed new_handler");
+        const std::array<void*, 2> failed{::operator new(huge, std::nothrow),
+                                          ::operator new[](huge, std::nothrow)};
+        check(std::ranges::all_of(failed, [](void* p) { return p == nullptr; }),
+              "all nothrow forms must return nullptr when new_handler throws");
+        check(allocation_handler_calls == 4, "nothrow forms must honor new_handler");
+#endif
+    }
+    {
+        NewHandlerGuard handler(nullptr);
+        void* failed = ::operator new(huge, std::nothrow);
+        check(failed == nullptr, "nothrow overflow without a handler must return nullptr");
+    }
+    expect_live_bytes(before);
+}
+
+#endif // defined(__linux__)
+
 } // namespace
 
 int main() {
@@ -1129,6 +1687,14 @@ int main() {
         std::optional<Measurement> measured;
         // ru_maxrss is monotonic: no other fixture may precede this measurement.
         run("scale_guard measurement", [&] { measured = scale_guard(volumes); });
+#if defined(__linux__)
+        run("allocation_counter_forms", allocation_counter_forms);
+        run("allocation_counter_windows", allocation_counter_windows);
+        run("allocation_counter_failures", allocation_counter_failures);
+#endif
+        run("final_validation_leaves_mesh", final_validation_leaves_mesh);
+        run("empty_domain_leaves_seeded_mesh", empty_domain_leaves_seeded_mesh);
+        run("supplemental_digest_scope", supplemental_digest_scope);
         run("bitwise_outline", [&] { bitwise_outline(volumes); });
         run("bitwise_snap", bitwise_snap);
         run("bitwise_region_lid", [&] { bitwise_lid(volumes, Lid::Convex); });

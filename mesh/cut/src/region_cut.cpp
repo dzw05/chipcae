@@ -162,7 +162,36 @@ Real snapped_coordinate(Real coordinate, const std::vector<Real>& axis) {
     return nearest;
 }
 
-Plane edge_plane(const Point& a, const Point& b, BodyId body, const HexMeshArrays& mesh) {
+Real polygon_edge_length(Real dx, Real dy) {
+    Real high = std::max(std::abs(dx), std::abs(dy));
+    Real low = std::min(std::abs(dx), std::abs(dy));
+    if (low <= high * 0x1p-54)
+        return high + low;
+
+    // Exact binary scaling keeps squares and the correction in the normal range.
+    int exponent = 0;
+    high = std::frexp(high, &exponent);
+    low = std::ldexp(low, -exponent);
+    Real length = std::sqrt(high * high + low * low);
+    // Borges, arXiv:1904.09481v6, Algorithm 4 (unfused correction).
+    // Keep this evaluation order fixed rather than using runtime hypot variants:
+    // their one-ULP differences change the plane bits and frozen cut payloads.
+    Real first, second;
+    if (length <= 2 * low) {
+        const Real delta = length - low;
+        first = high * (2 * delta - high);
+        second = (delta - 2 * (high - low)) * delta;
+    } else {
+        const Real delta = length - high;
+        first = 2 * delta * (high - 2 * low);
+        second = (4 * delta - low) * low + delta * delta;
+    }
+    length -= (first + second) / (2 * length);
+    return std::ldexp(length, exponent);
+}
+
+Plane edge_plane(
+    const Point& a, const Point& b, BodyId body, const HexMeshArrays& mesh, bool internal = false) {
     const Real dx = b[0] - a[0], dy = b[1] - a[1];
     Plane plane;
     plane.body = body;
@@ -173,7 +202,9 @@ Plane edge_plane(const Point& a, const Point& b, BodyId body, const HexMeshArray
         plane.n = {0, dx > 0 ? Real(-1) : Real(1), 0};
         plane.d = plane.n[1] * snapped_coordinate(a[1], mesh.axes[1]);
     } else {
-        const Real length = std::hypot(dx, dy);
+        // Internal decomposition seams retain their legacy arithmetic. Stabilize
+        // the physical polygon boundary without changing the seam representation.
+        const Real length = internal ? std::hypot(dx, dy) : polygon_edge_length(dx, dy);
         plane.n = {dy / length, -dx / length, 0};
         plane.d = plane.n[0] * a[0] + plane.n[1] * a[1];
     }
@@ -206,12 +237,17 @@ Expected<CutGeometry> region_cut_planes(const StackModel& stack, const HexMeshAr
             PieceUnion target;
             target.body = source->id;
             target.ring = source->ring;
+            // convex_pieces returns one internal-edge flag per directed edge of each piece.
             target.internal = source->decomposition->internal_edge;
-            for (const auto& piece : source->decomposition->pieces) {
+            for (std::size_t k = 0; k < source->decomposition->pieces.size(); ++k) {
+                const auto& piece = source->decomposition->pieces[k];
                 std::vector<Plane> planes;
                 for (std::size_t i = 0; i < piece.size(); ++i)
-                    planes.push_back(
-                        edge_plane(piece[i], piece[(i + 1) % piece.size()], source->id, mesh));
+                    planes.push_back(edge_plane(piece[i],
+                                                piece[(i + 1) % piece.size()],
+                                                source->id,
+                                                mesh,
+                                                target.internal[k][i]));
                 target.pieces.push_back(std::move(planes));
             }
             geometry.unions.push_back(std::move(target));

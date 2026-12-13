@@ -31,3 +31,9 @@ endif()
 target_link_libraries(chipcae_geometry_ecad PRIVATE ${_chipcae_miniz_target})
 unset(_chipcae_miniz_target)
 unset(_chipcae_miniz_type)
+
+option(CHIPCAE_ECAD_ODBPP_DECLARE "Declare the implemented ODB++ reader to assembly imports" ON)
+# Consumed by kernel/CMakeLists.txt::chipcae_assembly_capability.
+if(CHIPCAE_ECAD_ODBPP_DECLARE)
+    set_property(TARGET chipcae_geometry_ecad PROPERTY CHIPCAE_ODBPP_AVAILABLE ON)
+endif()

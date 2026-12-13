@@ -61,6 +61,118 @@ if(CHIPCAE_ENABLE_OCCT)
             message(FATAL_ERROR "OCCT requires dynamic linking (LGPL, ADR-0007): TKernel is static")
         endif()
     endif()
+
+    # OCCT 7.8 merged/renamed the exchange libraries. Keep the legacy names
+    # used by our consumers when the package only exports their replacements.
+    foreach(_occt_alias IN ITEMS "TKSTEP;TKDESTEP" "TKSTL;TKDESTL" "TKXDESTEP;TKDESTEP")
+        list(GET _occt_alias 0 _occt_legacy)
+        list(GET _occt_alias 1 _occt_current)
+        if(NOT TARGET ${_occt_legacy} AND TARGET ${_occt_current})
+            add_library(${_occt_legacy} ALIAS ${_occt_current})
+        endif()
+    endforeach()
+
+    # Some shared OCCT packages list bare third-party names even when only
+    # runtime libraries are installed. Detect unresolved bare names, but leave
+    # the package's exported targets intact for other consumers in this build.
+    get_property(_chipcae_occt_imports DIRECTORY PROPERTY IMPORTED_TARGETS)
+    set(_chipcae_occt_targets "")
+    set(_chipcae_occt_missing "")
+    foreach(_occt_target IN LISTS _chipcae_occt_imports)
+        if(NOT _occt_target MATCHES "^TK")
+            continue()
+        endif()
+        list(APPEND _chipcae_occt_targets ${_occt_target})
+        get_target_property(_occt_links ${_occt_target} INTERFACE_LINK_LIBRARIES)
+        foreach(_occt_dependency IN ITEMS tbb tbbmalloc fontconfig)
+            if(_occt_dependency IN_LIST _occt_links AND NOT TARGET ${_occt_dependency})
+                find_library(_occt_${_occt_dependency}_library NAMES ${_occt_dependency})
+                if(NOT _occt_${_occt_dependency}_library)
+                    list(APPEND _chipcae_occt_missing ${_occt_dependency})
+                endif()
+            endif()
+        endforeach()
+    endforeach()
+
+    if(_chipcae_occt_missing)
+        # Use a private link graph only when the package needs this workaround.
+        # In particular, OCCT 7.6's already-resolved link lines stay unchanged.
+        function(_chipcae_occt_compat_links _result)
+            set(_links "")
+            foreach(_link IN LISTS ARGN)
+                if(TARGET chipcae_occt_${_link})
+                    list(APPEND _links chipcae_occt_${_link})
+                elseif(_link MATCHES "^\\$<LINK_ONLY:([^>]+)>$")
+                    set(_dependency "${CMAKE_MATCH_1}")
+                    if(TARGET chipcae_occt_${_dependency})
+                        list(APPEND _links "$<LINK_ONLY:chipcae_occt_${_dependency}>")
+                    else()
+                        list(APPEND _links "${_link}")
+                    endif()
+                else()
+                    list(APPEND _links "${_link}")
+                endif()
+            endforeach()
+            set(${_result} "${_links}" PARENT_SCOPE)
+        endfunction()
+
+        foreach(_occt_target IN LISTS _chipcae_occt_targets)
+            add_library(chipcae_occt_${_occt_target} INTERFACE IMPORTED)
+        endforeach()
+        # The legacy aliases also need to enter the private graph.
+        foreach(_occt_legacy IN ITEMS TKSTEP TKSTL TKXDESTEP)
+            if(NOT TARGET ${_occt_legacy} OR TARGET chipcae_occt_${_occt_legacy})
+                continue()
+            endif()
+            get_target_property(_occt_current ${_occt_legacy} ALIASED_TARGET)
+            if(_occt_current AND TARGET chipcae_occt_${_occt_current})
+                add_library(chipcae_occt_${_occt_legacy} ALIAS chipcae_occt_${_occt_current})
+            endif()
+        endforeach()
+        foreach(_occt_target IN LISTS _chipcae_occt_targets)
+            get_target_property(_occt_links ${_occt_target} INTERFACE_LINK_LIBRARIES)
+            if(NOT _occt_links)
+                set(_occt_links "")
+            endif()
+            list(REMOVE_ITEM _occt_links ${_chipcae_occt_missing})
+            _chipcae_occt_compat_links(_occt_links ${_occt_links})
+            # Keep compile usage requirements, and select the package's linker
+            # file for the active configuration without inheriting its link graph.
+            set_property(TARGET chipcae_occt_${_occt_target} PROPERTY
+                INTERFACE_LINK_LIBRARIES "$<COMPILE_ONLY:${_occt_target}>")
+            get_target_property(_occt_type ${_occt_target} TYPE)
+            if(NOT _occt_type STREQUAL "INTERFACE_LIBRARY")
+                set_property(TARGET chipcae_occt_${_occt_target} APPEND PROPERTY
+                    INTERFACE_LINK_LIBRARIES "$<TARGET_LINKER_FILE:${_occt_target}>")
+            endif()
+            set_property(TARGET chipcae_occt_${_occt_target} APPEND PROPERTY
+                INTERFACE_LINK_LIBRARIES "${_occt_links}")
+            foreach(_property INTERFACE_LINK_OPTIONS INTERFACE_LINK_DIRECTORIES INTERFACE_LINK_DEPENDS)
+                set_property(TARGET chipcae_occt_${_occt_target} PROPERTY ${_property}
+                    "$<TARGET_PROPERTY:${_occt_target},${_property}>")
+            endforeach()
+        endforeach()
+
+        # These consumers are declared after dependency discovery. Redirect both
+        # their direct links and static-library propagation once they exist.
+        function(_chipcae_apply_occt_compat)
+            foreach(_target IN ITEMS chipcae_geometry chipcae_test_step_import sp4_step_fixtures
+                    chipcae_autotest_tests_integration_part_slice_occt_slice_draft
+                    chipcae_autotest_tests_integration_part_slice_occt_slice_rounded)
+                if(NOT TARGET ${_target})
+                    continue()
+                endif()
+                foreach(_property LINK_LIBRARIES INTERFACE_LINK_LIBRARIES)
+                    get_target_property(_links ${_target} ${_property})
+                    if(_links)
+                        _chipcae_occt_compat_links(_links ${_links})
+                        set_property(TARGET ${_target} PROPERTY ${_property} "${_links}")
+                    endif()
+                endforeach()
+            endforeach()
+        endfunction()
+        cmake_language(DEFER CALL _chipcae_apply_occt_compat)
+    endif()
 endif()
 
 if(CHIPCAE_ENABLE_PYTHON)

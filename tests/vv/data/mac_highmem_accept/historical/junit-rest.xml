@@ -1,0 +1,12 @@
+<testsuite>
+  <testcase name="solve_fvm_elastic_ksp_diagnostics-jacobi" status="run" time="0.125"><failure message="synthetic reconstructed failure"/></testcase>
+  <testcase name="solve_fvm_elastic_ksp_option-state" status="run" time="0.125"><failure message="synthetic reconstructed failure"/></testcase>
+  <testcase name="import_assembly_cf_chain" status="run" time="0.125"><failure message="synthetic reconstructed failure"/></testcase>
+  <testcase name="import_assembly_error_mapping" status="run" time="0.125"><failure message="synthetic reconstructed failure"/></testcase>
+  <testcase name="solve_copper_trace_map" status="run" time="0.125"></testcase>
+  <testcase name="tracemap_along_x_parallel" status="run" time="0.125"></testcase>
+  <testcase name="tracemap_fvm_slab_series_xfail" status="run" time="0.125"></testcase>
+  <testcase name="f1130_uncut_cli_e2e" status="run" time="0.125"></testcase>
+  <testcase name="odbcli_odbpp_cli_e2e" status="run" time="0.125"></testcase>
+  <testcase name="vv_f1130_rehearsal_unit" status="run" time="0.125"><failure message="synthetic reconstructed failure"/></testcase>
+</testsuite>

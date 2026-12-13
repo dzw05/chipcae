@@ -14,6 +14,10 @@
 #include <regex>
 #include <set>
 #include <sstream>
+#include <vector>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 #if defined(CHIPCAE_ENABLE_JSONCONS)
 #include <jsoncons/json.hpp>
 #endif
@@ -240,11 +244,29 @@ inline bool write_assembly_report(const std::filesystem::path& dir,
 #endif
 
 #if defined(CHIPCAE_ENABLE_JSONCONS)
-std::filesystem::path assembly_root() {
-    // Linux runtime packaging uses /proc/self/exe to locate assets independently of cwd.
+// Returns the real path of the running executable, or an empty path if unavailable.
+std::filesystem::path assembly_executable_path() {
+#ifdef __APPLE__
+    uint32_t size = 0;
+    (void)_NSGetExecutablePath(nullptr, &size);
+    std::vector<char> buffer(size);
+    if (size == 0 || _NSGetExecutablePath(buffer.data(), &size) != 0)
+        return {};
+    std::error_code ec;
+    auto resolved = std::filesystem::canonical(buffer.data(), ec);
+    return ec ? std::filesystem::path(buffer.data()) : resolved;
+#elif defined(__linux__)
     std::error_code ec;
     auto executable = std::filesystem::read_symlink("/proc/self/exe", ec);
-    auto dir = ec ? std::filesystem::current_path() : executable.parent_path();
+    return ec ? std::filesystem::path{} : executable;
+#else
+    return {};
+#endif
+}
+
+std::filesystem::path assembly_root() {
+    const auto executable = assembly_executable_path();
+    auto dir = executable.empty() ? std::filesystem::current_path() : executable.parent_path();
     const auto installed = dir / "../share/chipcae";
     if (std::filesystem::exists(installed / "protocol/errors.yaml"))
         return installed;

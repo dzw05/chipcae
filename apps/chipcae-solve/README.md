@@ -40,6 +40,8 @@ For example, `mesh.cut` accepts:
 {"stabilization":"ghost_penalty", "quad_degree":6, "gamma_g":0.1}
 ```
 
+Optional `mesh.cut.small_sub_vf` is a number in `[0,1)`, defaults to `1e-8`, and is accepted by both FEM and FVM.
+
 Quadrature degrees 2, 4, 6 and 8 are supported; the default is 6. All cut volume,
 embedded and clipped Cartesian face integration rules come from the mesh module.
 FEM checks positive integrated volume and agreement with polyhedron volume to

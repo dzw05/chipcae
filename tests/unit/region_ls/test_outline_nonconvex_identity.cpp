@@ -350,21 +350,26 @@ void convex_bitwise_octagon() {
 void convex_bitwise_demo_gate() {
     const auto s = fixture();
     const auto m = demo_background(s);
-    require(m.elem_gid.size() == 1734 && m.node_gid.size() == 2268,
+    // plan_axes' nearest-integer rounding: 16 x 16 x 6 (the last [0.015, 0.02]
+    // quotient 4.000000000000001 is roundoff, not a fifth cell); uniform 1.25 mm columns.
+    require(m.elem_gid.size() == 1536 && m.node_gid.size() == 2023,
             "copied DEMO-GATE background counts");
     auto out = compare_paths(m, s.outline);
     require(out.cut.has_value(), "DEMO-GATE produces cut output");
-    require(out.mesh.elem_gid.size() == 1728 && out.mesh.node_gid.size() == 2261 &&
-                out.cut->cut_elem.size() == 66,
-            "DEMO-GATE remains 1728 / 2261 / cut 66");
+    // Each 2 mm chamfer crosses three columns per corner and none lies wholly outside:
+    // 4 * 3 * 6 = 72 cut cells, no cell or node removed.
+    require(out.mesh.elem_gid.size() == 1536 && out.mesh.node_gid.size() == 2023 &&
+                out.cut->cut_elem.size() == 72,
+            "DEMO-GATE remains 1536 / 2023 / cut 72");
     const auto digest = chipcae::preview::detail::digest(out.mesh);
-    require(digest.sha256 == "efc79a629779602538239635706a9f4293e897f8e46b3c2aeb43c22c6b6b9f4e",
+    // Independent grid model; it reproduces the former 1728-cell digest efc79a62...
+    require(digest.sha256 == "715bcf32a6a548bd483f7f2628add6b7022f67b8b374214f1da657a324d70005",
             "DEMO-GATE frozen mesh digest");
     near(value(cut_stats(out.mesh, *out.cut), "DEMO-GATE stats").solid_volume,
          6.272e-7,
          1e-10,
          "DEMO-GATE analytic volume");
-    std::cout << "convex DEMO-GATE full-field identity: 1728 / 2261 / cut 66, digest="
+    std::cout << "convex DEMO-GATE full-field identity: 1536 / 2023 / cut 72, digest="
               << digest.sha256 << '\n';
 }
 void convex_bitwise_collinear() {

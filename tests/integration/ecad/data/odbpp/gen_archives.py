@@ -176,7 +176,10 @@ def main(root, fixture):
         (root / (name + '.tgz')).write_bytes(gzip.compress(tar_bytes([('matrix/matrix', b'UNITS=MM\n'), (legal, b'same bytes')], fmt)))
     for fmt, name in [(tarfile.GNU_FORMAT, 'gnu-long'), (tarfile.PAX_FORMAT, 'pax-long')]:
         (root / (name + '.tgz')).write_bytes(gzip.compress(tar_bytes(format_files, fmt)))
-    shutil.copyfile(root / 'job.zip', root / 'JOB.ZIP')
+    # On case-insensitive filesystems, both names refer to the same file.
+    if not ((root / 'JOB.ZIP').exists()
+            and (root / 'job.zip').samefile(root / 'JOB.ZIP')):
+        shutil.copyfile(root / 'job.zip', root / 'JOB.ZIP')
     with zipfile.ZipFile(root / 'unsupported.zip', 'w', compression=zipfile.ZIP_BZIP2) as archive:
         archive.writestr('matrix/matrix', b'unsupported method')
     with zipfile.ZipFile(root / 'zip64.zip', 'w') as archive:

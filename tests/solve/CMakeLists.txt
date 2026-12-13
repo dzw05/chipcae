@@ -85,6 +85,12 @@ if(_solve_backend)
     add_test(NAME solve_pipeline COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/test_pipeline.py $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE})
     set_tests_properties(solve_pipeline PROPERTIES TIMEOUT 600)
+    add_test(NAME solve_np2_rerun_rank_exit COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_np2_rerun_rank_exit.py
+        $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE})
+    set_tests_properties(solve_np2_rerun_rank_exit PROPERTIES
+        TIMEOUT 300 PROCESSORS 2 LABELS "solve;mpi;io;numerical;tierA"
+        ENVIRONMENT "OMP_NUM_THREADS=2;OPENBLAS_NUM_THREADS=1;OMPI_ALLOW_RUN_AS_ROOT=1;OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1")
 endif()
 
 # Compare the public solver and preview canonical mesh contracts at np=1 and np=2.
@@ -419,6 +425,29 @@ if(_solve_backend)
     chipcae_set_warnings(chipcae_test_direct_refine)
     add_test(NAME solve_direct_refine COMMAND chipcae_test_direct_refine)
     set_tests_properties(solve_direct_refine PROPERTIES TIMEOUT 120 LABELS "solve;numerical")
+    add_executable(chipcae_test_supernodal_direct test_supernodal_direct.cpp)
+    target_include_directories(chipcae_test_supernodal_direct PRIVATE
+        ${PROJECT_SOURCE_DIR}/apps/chipcae-solve/src)
+    target_link_libraries(chipcae_test_supernodal_direct PRIVATE chipcae::fem mfem)
+    if(MFEM_USE_METIS)
+        target_include_directories(chipcae_test_supernodal_direct PRIVATE
+            ${CHIPCAE_SOLVE_METIS_INCLUDE_DIR})
+        target_link_libraries(chipcae_test_supernodal_direct PRIVATE ${CHIPCAE_SOLVE_METIS_LIBRARY})
+    endif()
+    chipcae_set_warnings(chipcae_test_supernodal_direct)
+    add_test(NAME solve_supernodal_direct COMMAND chipcae_test_supernodal_direct)
+    set_tests_properties(solve_supernodal_direct PROPERTIES
+        TIMEOUT 180 LABELS "solve;numerical;module;owner:M3"
+        ENVIRONMENT "OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1")
+    add_test(NAME solve_fem_direct_memory_guard COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_fem_direct_memory.py
+        $<TARGET_FILE:chipcae-solve>
+        --have-metis $<BOOL:${MFEM_USE_METIS}>
+        --evidence-dir ${CMAKE_CURRENT_BINARY_DIR}/fem-direct-memory-guard)
+    set_tests_properties(solve_fem_direct_memory_guard PROPERTIES
+        TIMEOUT 300 PROCESSORS 2 LABELS "solve;numerical;owner:M3"
+        ENVIRONMENT "OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1"
+        RESOURCE_LOCK chipcae_highmem)
 endif()
 if(_solve_backend AND CHIPCAE_ENABLE_ECAD AND TARGET chipcae-import AND TARGET chipcae-preview)
     add_test(NAME solve_lu_refine_floor COMMAND ${Python3_EXECUTABLE}
