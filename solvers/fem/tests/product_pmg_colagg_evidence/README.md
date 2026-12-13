@@ -12,7 +12,98 @@ iterations, C7/C8 and the thermal Dot2 residual. The driver's overall verdict
 and C1/C2/W1/C9 are outside this card's gates. Existing implementation and
 acceptance tests are retained without rewriting history.
 
-## Latest review evidence check on `fbc58d33`
+## Current acceptance: completed Mac measurement and owner disposition
+
+The binding 2026-12-13 linsolve acceptance U-20261213-020 / -021 / -022
+accepts the real-board-resolution coarse-LU memory/time check. The earlier
+CodeBuddy MUST is **resolved by completed measurement and M3-LS acceptance**;
+it requires no code repair. The lead's 08:25 disposition records deletion of
+`482.hold`. Normal CI, including `ci-ok`, remains the merge gate.
+The queued-run, missing-measurement and blocking-hold statements in the
+historical sections below describe earlier revisions and are superseded by
+this acceptance.
+
+The approved [Mac run 48979979704](https://github.com/dzw05/chipcae/actions/runs/48979979704)
+completed successfully with monitored exit code 0. Product revision:
+`21f34840bf692392dc19cf5b485d4d0000dbc3d8`; evidence revision:
+`c035c4b08913b2eec75028546eec01b9866e8c0a`. Raw artifact directory:
+`mac-pr482-run-48979979704/mac-pr482-coarse-lu-48979979704/` under the
+external task logs. The numbers below were checked against `coarse.jsonl`,
+`run.log`, `run.log.resources.json`, `output/io_stats.json`, `exit-code.txt`,
+`preflight.txt`, `host.txt` and the two revision files, rather than relying
+on `summary.md`. No input data or output fields are copied into this README.
+
+Host: Apple M4, 24 GiB, macOS 27.2.1. The synthetic board uses
+`nx0=16 ny0=12 L=2`, giving the required 64×48 in-plane resolution. The owner
+verified that its inputs match the prior box trial byte for byte. Preflight
+load was 5.28 (at most 6), and free + inactive + speculative pages provided
+about 10.5 GiB (at least 4 GiB). The resource monitor recorded no stop.
+
+| Measurement | Raw result | Existing acceptance |
+| --- | --- | --- |
+| Coarse matrix dimension / nonzeros | 62,571 / 4,937,631 | Recorded at required resolution |
+| LU factor nonzeros / allocated nonzeros | 21,046,681 / 21,046,681; fill ratio 4.26 | Recorded |
+| Coarse LU setup time | Hook 1.413001708 s; product diagnostic 1.413265875 s | Recorded; no separate time threshold |
+| RSS before / after coarse LU | 4914.0625 / 5238.53125 MiB; increase 324.46875 MiB | Recorded |
+| Peak RSS: wait4 / product / I/O stats | 5431.125 / 5320.75 / 5426.203125 MiB | Each at most 15360 MiB: pass |
+| Mechanics PC / levels / variant | pmg_colagg / 2 / colgmg_highar | Explicit requested solver: pass |
+| Mechanics reason / iterations / restarts | 2 / 25 / 0 | Positive reason, at most 500 iterations: pass |
+| Mechanics true relative residual | 6.4833084125637297e-13 | At most 1e-12: pass |
+| Operator complexity / setup / solve | 1.0685295447421725 / 2.710846708 s / 4.847084375 s | Recorded |
+| Thermal Dot2 relative residual | 4.1801436953932099e-13; verdict=pass | At most 1e-12: pass |
+| Thermal double-precision residual | 6.5835188415046186e-13 | Diagnostic only |
+
+`git diff --name-only 21f34840 HEAD` contains only this README. Product,
+component, tests and inputs are unchanged, so the accepted measurement remains
+applicable. The existing 4/8/16 refinement results (14/15/18 iterations,
+ratio 1.2857142857142858 at most 1.5), C7/C8 and bit-identical gamg/boomeramg
+dataset digests remain recorded below; no thresholds, assertions or gates
+were changed to obtain acceptance.
+
+Ruling dispositions retained without code changes:
+
+- 17:19 and 18:41: remain within the brief and preserve all gates; the
+  previously implemented live-PC check and contract comment are retained.
+- 21:08, 21:29 and 21:50: live-PC `PCGetType` / `PCMGGetLevels`, product-side
+  `KSPSetOperators` and U-20261212-094's four findings (residual source,
+  unsuccessful-solve rejection, coordinate matching and C++20 headers) are
+  **已裁定，未改**.
+- 07:26: retain record-only cut support, its existing failure diagnostics
+  and displacement/no-output/no-fallback assertions: **已裁定，未改**.
+  Only README/evidence changes are made, preserving the measured product.
+- U-20261213-020 / -021 / -022 and 08:25: record the accepted measurement
+  and lead's hold removal above. No further Mac run or code-fix round is
+  required by that finding. The setup-RSS `nan` and METIS-unavailable thermal
+  partition fallback are recorded nonblocking follow-up items in W3/W5.
+
+### Fresh box verification on `9df64b3f`
+
+On 2026-12-13 00:30 UTC, the default Release build with warnings as errors
+passed (`ninja: no work to do`). Only the two related tests ran: **2/2 passed**,
+zero failures/skips, **14.67 s** wall time (`solve_product_thermoelastic`
+2.09173 s; `solve_product_cli` 12.5454 s). Pinned clang-format **23.1.5**
+passed on the product source and C++ test. `git diff --check` passed.
+
+Both preflights met the unchanged load/memory start gates. Plain tool names
+used the task shim first on PATH, build parallelism 2, test parallelism 1
+and one OpenMP/OpenBLAS thread. Only this README changes; source, test,
+component and brief hashes match the reviewed head. No full CTest suite ran.
+
+```sh
+cmake --build build-release --parallel 2
+ctest --test-dir build-release -j1 --output-on-failure \
+  -R '^(solve_product_cli|solve_product_thermoelastic)$'
+clang-format --dry-run --Werror solvers/fem/src/product_thermoelastic.cpp \
+  tests/solve/product/test_thermoelastic.cpp
+git diff --check
+```
+
+External logs use the card prefix plus `accepted-mac-`: `baseline.json`,
+`release-build.log`, `related.log` / `.xml`, `ctest-output.log`,
+`build-preflight.log`, `test-preflight.log`, `cli-dependencies.log`,
+`format.log` and `verification.json`.
+
+## Historical review evidence check on `fbc58d33`
 
 The latest CodeBuddy MUST identifies a valid outstanding acceptance item:
 real-board-resolution coarse-LU dimension, factor nonzeros, factor time and
@@ -52,7 +143,7 @@ clang-format --dry-run --Werror solvers/fem/src/product_thermoelastic.cpp \
 git diff --check
 ```
 
-## Binding owner ruling: 2026-12-13 07:26 on `4a92b68a`
+## Historical owner ruling: 2026-12-13 07:26 on `4a92b68a`
 
 The binding linsolve owner ruling U-20261213-003 / U-20261213-004 in
 `pr482.md`, delivered inline, retains this head and permits only README or
@@ -433,7 +524,7 @@ arguments only satisfy its existing configure-time reference requirement.
 | 4/8/16 refinement / ratio at most 1.5 | Pass: 14 / 15 / 18 iterations; 18/14 = 1.2857142857142858 |
 | Prescribed regression after implementation | 16/16 passed, 667.92 s; full repository suite reserved for CI |
 | boomeramg comparison / before–after PC digests | Comparison recorded below; gamg and boomeramg dataset hashes both bit-identical |
-| Architect's additional coarse-LU check at real-board in-plane resolution | Not proven: 64×48 synthetic run stopped on box MemAvailable below 4 GiB |
+| Architect's additional coarse-LU check at real-board in-plane resolution | Passed: Mac run 48979979704, accepted by U-20261213-020; coarse dimension 62,571, factor nonzeros 21,046,681, LU 1.413 s, peak RSS 5431.125 MiB |
 
 4×4 board mechanics measurements (2673 matrix rows, including six essential
 rows; 397496 fine nonzeros):
@@ -1020,8 +1111,9 @@ clang-format 23.1.5 was clean. Final logs (same card prefix) are
 
 ## Unverified scope
 
-Real board scale, macOS arm64 behavior and Mac peak RSS are not measured here.
-No Mac command or real customer dataset is used. Cut-column support is measured
-only on the synthetic cases above and is not expanded by this change.
-None of the recorded synthetic 64×48 runs completed the coarse-LU check;
-small-case and component results do not close that gap.
+The approved Mac run above closes the 64×48 coarse-LU memory/time check on
+macOS arm64. Earlier box resource stops remain historical evidence. Full
+customer-board E2E acceptance and the card-A driver adaptation remain outside
+this card; the completed measurement uses synthetic inputs. Cut-column support
+is measured only on the synthetic cases above and is not expanded by this
+change. This documentation round runs no Mac command and adds no case data.
