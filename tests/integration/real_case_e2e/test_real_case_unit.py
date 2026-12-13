@@ -3195,6 +3195,176 @@ raise SystemExit(driver.main(sys.argv[2:]))
             self.test_timeout_and_signal_record_metrics_and_synthetic_has_no_retry()
 
 
+    def reset_resource_retry_trace(self, name):
+        for filename in ("calls.jsonl", "cases.jsonl"):
+            (self.root / filename).unlink(missing_ok=True)
+        self.out = self.root / ("resource-retry-" + name)
+
+    def invoke_resource_retry_cli(self, params, *, expected_exit, extra=(), nps=(1, 2), repeat=2):
+        params_path = write_json(self.root / "resource-retry-params.json", params)
+        with patch("builtins.print"):
+            exit_code = driver.main([
+                "thermal", "--params", str(params_path), "--source-root", str(self.source),
+                "--out-root", str(self.out), "--np", *(str(n) for n in nps),
+                "--repeat", str(repeat), *extra])
+        paths = list(self.out.rglob("run_record.json"))
+        self.assertEqual(len(paths), 1)
+        record = read_json(paths[0])
+        self.assertEqual(record["exit_code"], exit_code)
+        self.persisted(record)
+        self.assertEqual(exit_code, expected_exit, record["notes"])
+        return record
+
+    def resource_retry_meshes(self):
+        cases = [json.loads(line) for line in (self.root / "cases.jsonl").read_text().splitlines()]
+        return [(row["case"]["mesh"]["nx"], row["case"]["mesh"]["ny"]) for row in cases]
+
+    @hdf5_fixture
+    def test_no_resource_retry_stops_real_timeout_and_signal_at_first_failed_solve(self):
+        cases = (
+            ("timeout", "np1_r1", "timeout", "timeout", ["solve_np1_r1"]),
+            ("signal", "np1_r1", -15, "signal:15", ["solve_np1_r1"]),
+            ("fail_signal", "np1_r2", -15, "signal:15", ["solve_np1_r1", "solve_np1_r2"]),
+            ("fail_signal", "np2_r1", -15, "signal:15",
+             ["solve_np1_r1", "solve_np1_r2", "solve_np2_r1"]),
+        )
+        for mode, failed_run, failed_exit, detail, stages in cases:
+            with self.subTest(mode=mode, failed_run=failed_run):
+                self.reset_resource_retry_trace(mode + "-" + failed_run)
+                params = dict(self.params, data_class="real", timeout_s=(
+                    FAKE_TIMEOUT_MODE_S if mode == "timeout" else FAKE_CHILD_TIMEOUT_S))
+                original_mesh = copy.deepcopy(params["mesh"])
+                with patch.dict(os.environ, {"REALCASE_TEST_MODE": mode,
+                                             "REALCASE_TEST_FAIL_RUN": failed_run}), \
+                        patch.object(driver, "_auxiliary", wraps=driver._auxiliary) as auxiliary:
+                    record = self.invoke_resource_retry_cli(
+                        params, expected_exit=1, extra=("--no-resource-retry",))
+                self.assertEqual(len(self.calls("solve")), len(stages))
+                self.assertEqual(self.resource_retry_meshes(), [(4, 4)] * len(stages))
+                self.assertEqual(params["mesh"], original_mesh)
+                self.assertEqual(self.params["mesh"], original_mesh)
+                self.assertEqual(record["attempts"], [])
+                self.assertEqual(record["verdict"], "fail")
+                self.assertIs(record["checks"]["C1"], False)
+                self.assertEqual(record["status_detail"], detail)
+                self.assertEqual(record["resource_retry"], "disabled")
+                self.assertEqual(record["stop_reason"], {
+                    "stage": "solve_" + failed_run, "exit_code": failed_exit,
+                    "status_detail": detail})
+                self.assertEqual([c["stage"] for c in record["commands"]
+                                  if c["stage"].startswith("solve_")], stages)
+                stopped = next(c for c in record["commands"] if c["stage"] == stages[-1])
+                self.assertEqual({key: stopped[key] for key in ("stage", "exit_code", "status_detail")},
+                                 record["stop_reason"])
+                self.assertEqual(auxiliary.call_count, 0)
+                folder = self.persisted(record)
+                self.assertFalse((folder / "attempt_2").exists())
+                self.assertEqual(read_json(folder / "inputs/case.json")["mesh"],
+                                 dict(type="aligned_cartesian_cut", **original_mesh))
+
+    @stage_runtime()
+    def test_default_resource_retry_keeps_halved_mesh_attempts_and_primary_runs(self):
+        cases = (
+            ("timeout", [1], 1, [(4, 4), (2, 2)], ["solve_np1_r1", "solve_attempt_2"]),
+            ("signal", [1], 1, [(4, 4), (2, 2)], ["solve_np1_r1", "solve_attempt_2"]),
+            ("signal", [1, 2], 2, [(4, 4), (2, 2), (4, 4), (4, 4)],
+             ["solve_np1_r1", "solve_attempt_2", "solve_np1_r2", "solve_np2_r1"]),
+        )
+        for index, (mode, nps, repeat, meshes, stages) in enumerate(cases):
+            with self.subTest(mode=mode, nps=nps, repeat=repeat):
+                self.reset_resource_retry_trace("default-" + str(index))
+                params = dict(self.params, data_class="real", timeout_s=(
+                    FAKE_TIMEOUT_MODE_S if mode == "timeout" else FAKE_CHILD_TIMEOUT_S))
+                with patch.dict(os.environ, {"REALCASE_TEST_MODE": mode}):
+                    record = self.invoke(params=params, nps=nps, repeat=repeat)
+                self.assertEqual(record["exit_code"], 1)
+                self.assertEqual(record["verdict"], "fail")
+                self.assertEqual(len(self.calls("solve")), len(meshes))
+                self.assertEqual(self.resource_retry_meshes(), meshes)
+                self.assertEqual(len(record["attempts"]), 2)
+                self.assertEqual([(a["mesh"]["nx"], a["mesh"]["ny"])
+                                  for a in record["attempts"]], [(4, 4), (2, 2)])
+                self.assertEqual([c["stage"] for c in record["commands"]
+                                  if c["stage"].startswith("solve_")], stages)
+                self.assertNotIn("resource_retry", record)
+                self.assertNotIn("stop_reason", record)
+                self.persisted(record)
+
+    @hdf5_fixture
+    def test_no_resource_retry_preserves_runs_without_a_real_solve_resource_failure(self):
+        stages = ["solve_np1_r1", "solve_np1_r2", "solve_np2_r1"]
+        params = dict(self.params, data_class="real")
+        with self.subTest(mode="ok"):
+            paired = []
+            for enabled in (False, True):
+                self.reset_resource_retry_trace("ok-" + str(enabled))
+                with patch.dict(os.environ, {"REALCASE_TEST_MODE": "ok"}):
+                    record = self.invoke_resource_retry_cli(
+                        params, expected_exit=0,
+                        extra=("--no-resource-retry",) if enabled else ())
+                self.assertEqual(len(self.calls("solve")), 3)
+                self.assertEqual([c["stage"] for c in record["commands"]
+                                  if c["stage"].startswith("solve_")], stages)
+                self.assertEqual(self.resource_retry_meshes(), [(4, 4)] * 3)
+                self.assertEqual(record["attempts"], [])
+                paired.append((record, self.persisted(record)))
+            (default, default_folder), (enabled, enabled_folder) = paired
+            self.assertNotIn("resource_retry", default)
+            self.assertNotIn("stop_reason", default)
+            self.assertEqual(enabled["resource_retry"], "disabled")
+            self.assertIsNone(enabled["stop_reason"])
+            comparable = []
+            for record, folder in ((default, default_folder), (enabled, enabled_folder)):
+                normalized = copy.deepcopy(record)
+                normalized.pop("date")
+                if record is enabled:
+                    normalized.pop("resource_retry")
+                    normalized.pop("stop_reason")
+                for entry in normalized["commands"]:
+                    entry["argv"] = [arg.replace(str(folder), "<OUT>") for arg in entry["argv"]]
+                    entry["command"] = entry["command"].replace(str(folder), "<OUT>")
+                # Retain metrics, relative logs, hashes, checks, notes and all other fields.
+                comparable.append(normalized)
+            self.assertEqual(comparable[0], comparable[1])
+
+        cases = (("real", "rc14"), ("real", "fail_readback"), ("synthetic", "signal"))
+        for data_class, mode in cases:
+            with self.subTest(data_class=data_class, mode=mode):
+                self.reset_resource_retry_trace(data_class + "-" + mode)
+                with patch.dict(os.environ, {"REALCASE_TEST_MODE": mode,
+                                             "REALCASE_TEST_FAIL_RUN": "np1_r1"}):
+                    record = self.invoke_resource_retry_cli(
+                        dict(self.params, data_class=data_class), expected_exit=1,
+                        extra=("--no-resource-retry",))
+                self.assertEqual(len(self.calls("solve")), 3)
+                self.assertEqual([c["stage"] for c in record["commands"]
+                                  if c["stage"].startswith("solve_")], stages)
+                self.assertEqual(self.resource_retry_meshes(), [(4, 4)] * 3)
+                self.assertEqual(record["attempts"], [])
+                self.assertEqual(record["verdict"], "fail")
+                self.assertIs(record["checks"]["C1"], False)
+                self.assertEqual(record["resource_retry"], "disabled")
+                self.assertIsNone(record["stop_reason"])
+                folder = self.persisted(record)
+                self.assertFalse((folder / "attempt_2").exists())
+                if mode == "fail_readback":
+                    self.assertEqual(record["status_detail"], "error")
+                    self.assertEqual(record["commands"][2]["exit_code"], 0)
+                    self.assertIsNone(record["commands"][2]["status_detail"])
+                    self.assertEqual(record["commands"][3]["stage"], "readback_np1_r1")
+                    self.assertNotEqual(record["commands"][3]["exit_code"], 0)
+
+        with self.subTest(option="--no-resource-retrry"):
+            self.reset_resource_retry_trace("misspelled-option")
+            record = self.invoke_resource_retry_cli(
+                params, expected_exit=2, extra=("--no-resource-retrry",))
+            self.assertEqual(record["verdict"], "fail")
+            self.assertEqual(self.calls(), [])
+            self.assertEqual(record["commands"], [])
+            self.assertTrue(any("unrecognized arguments: --no-resource-retrry" in note
+                                for note in record["notes"]))
+
+
 from test_real_case_assembly import assert_parts_are_boxes
 
 
