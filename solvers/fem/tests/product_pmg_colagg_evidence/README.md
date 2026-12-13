@@ -12,7 +12,47 @@ iterations, C7/C8 and the thermal Dot2 residual. The driver's overall verdict
 and C1/C2/W1/C9 are outside this card's gates. Existing implementation and
 acceptance tests are retained without rewriting history.
 
-## Current disposition: owner ruling 2026-12-13 07:26 on `4a92b68a`
+## Latest review evidence check on `fbc58d33`
+
+The latest CodeBuddy MUST identifies a valid outstanding acceptance item:
+real-board-resolution coarse-LU dimension, factor nonzeros, factor time and
+memory are still unproven. The binding 18:41, 21:08, 21:29 and 07:26 rulings
+assign that measurement to pre-merge M3-LS acceptance and permit only
+README/evidence commits. As a code MUST it is **已裁定，未改**; the acceptance
+item is **pending, not waived or complete**. No source or test change is
+authorized by this finding, and **`482.hold` remains blocking**.
+
+A fresh read-only GitHub API check at **2026-12-12 23:59 UTC** found
+[approved Mac run 48979979704](https://github.com/dzw05/chipcae/actions/runs/48979979704)
+and job `150650325194` still `queued`, both with null conclusion. The job
+has no steps or logs, and the run has no artifacts. There is no completed
+measurement to record or present for M3-LS acceptance. The ruling retains
+product revision `21f34840`; `git diff --name-only 21f34840 HEAD` contains
+only this README. No replacement measurement or workflow action was taken.
+The 4×4–16×16 results below do not satisfy this outstanding measurement.
+Passing `ci-ok` also does not release the separate acceptance hold.
+
+Fresh box verification on 2026-12-13 00:08 UTC: the default Release build
+with warnings as errors passed; the two related tests passed **2/2**, zero
+failures/skips, **15.02 s** wall time (thermoelastic 2.27 s; CLI 12.69 s).
+Pinned clang-format **23.1.5** passed on the product source and C++ test.
+The commands below used the task shim first on PATH, build parallelism 2,
+test parallelism 1 and one OpenMP/OpenBLAS thread. Only these tests ran.
+Source, tests, component, interfaces, assertions, thresholds and gates are
+unchanged. External evidence uses the card prefix plus `acceptance-recheck-`:
+`github.json`, `baseline.json`, `release-build.log`, `related.log` / `.xml`,
+`ctest-output.log`, build/test preflight logs and `verification.json`.
+
+```sh
+cmake --build build-release --parallel 2
+ctest --test-dir build-release -j1 --output-on-failure \
+  -R '^(solve_product_cli|solve_product_thermoelastic)$'
+clang-format --dry-run --Werror solvers/fem/src/product_thermoelastic.cpp \
+  tests/solve/product/test_thermoelastic.cpp
+git diff --check
+```
+
+## Binding owner ruling: 2026-12-13 07:26 on `4a92b68a`
 
 The binding linsolve owner ruling U-20261213-003 / U-20261213-004 in
 `pr482.md`, delivered inline, retains this head and permits only README or
