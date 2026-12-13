@@ -1838,7 +1838,33 @@ def run_item(kind: str, params: dict, out_root: Path, nps: list[int], repeat: in
 
 def _run_item(kind, params, out_root, nps, repeat, source_root, *, usage_error=None,
               no_resource_retry=False):
-    """Keep the CLI's output location separate from the persisted run record."""
+    """Keep the CLI's output location separate from the persisted run record.
+
+    Run-record compatibility (chipcae.vv_real_case_run/0.2):
+    ``resource_retry`` and ``stop_reason`` are optional, backward-compatible
+    top-level fields in run_record.json and the JSON embedded in run_record.md.
+    They do not require a schema version bump or change existing required fields
+    or their meanings. Downstream 0.2 readers must accept records with or without
+    these fields and ignore unrecognized optional fields.
+
+    Both fields are emitted only with --no-resource-retry; default invocations
+    and older records omit them. An absent ``resource_retry`` denotes the legacy
+    policy: an eligible real solve timeout/signal may retry once with halved
+    nx/ny. The string ``"disabled"`` records the opt-in policy for any data_class
+    or outcome, even when no resource failure occurs.
+
+    ``stop_reason`` is null unless this policy stops the pipeline at a real
+    primary solve timeout/signal. Null does not imply success: ordinary nonzero
+    exits, readback failures and synthetic failures retain their usual behavior.
+    On a qualifying stop, it is an object copied from that solve's commands[]
+    entry: ``stage`` is the exact stage string (e.g. ``"solve_np1_r1"``),
+    ``exit_code`` is ``"timeout"`` or the negative integer signal number (e.g.
+    -15), and ``status_detail`` is ``"timeout"`` or ``"signal:N"`` (e.g.
+    ``"signal:15"``). No retry, mesh halving, or later primary/auxiliary solve
+    follows. The top-level ``status_detail`` still describes the first failure,
+    which may precede this stop; ``exit_code`` and ``verdict`` retain the existing
+    run outcome semantics.
+    """
     source_root = Path(source_root).resolve()
     w_ready = readiness("warpage", source_root)[0]
     record = _blank_record(kind, params, source_root, w_ready)
