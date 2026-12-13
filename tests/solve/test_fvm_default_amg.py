@@ -264,6 +264,13 @@ def main():
                                    f'-fvm_thermal_ksp_pc_type {inner_pc}')
                 text = process.stdout + '\n' + process.stderr
                 assert re.search(r'PC Object:[^\n]*\n\s+type: ksp\b', text), text
+                inner = re.search(r'KSP Object:[^\n]*\(fvm_thermal_ksp_\)[^\n]*\n'
+                                  r'(.*?)PC Object:', text, re.DOTALL)
+                assert inner, text
+                tolerance = re.search(r'tolerances: relative=([^,]+),', inner.group(1))
+                assert tolerance, inner.group(0)
+                # PETSc's ASCII view prints tolerances with six significant digits.
+                assert math.isclose(float(tolerance.group(1)), 1e-14, rel_tol=1e-5), text
                 assert re.search(r'PC Object:[^\n]*fvm_thermal_ksp_[^\n]*\n'
                                  rf'\s+type: {inner_pc}\b', text), text
                 linear_records(out, f'KSP-selected {inner_pc} np{ranks}', inner_pc,
