@@ -1341,13 +1341,82 @@ void reconstruct(const ElasticMesh& m,
 // A small algebraic Ritz solve supplies a polynomial initial iterate. This is
 // particularly useful for long thin bodies: Jacobi alone damps bending modes
 // slowly. No beam equations or reference solution enter this coarse space.
+struct CoarseCholesky {
+    int columns = 0;
+    std::vector<double> lower, scale;
+    void factor(const std::vector<double>& matrix, int size, PetscObject diagnostic = nullptr) {
+        require(size > 0 && matrix.size() == static_cast<std::size_t>(size) * size &&
+                    finite(matrix),
+                "FVM_ELASTIC_COARSE invalid matrix");
+        columns = size;
+        lower.assign(matrix.size(), 0);
+        scale.resize(static_cast<std::size_t>(size));
+        for (int i = 0; i < size; ++i) {
+            require(matrix[size * i + i] > 0, "FVM_ELASTIC_COARSE nonpositive diagonal");
+            scale[i] = std::sqrt(matrix[size * i + i]);
+        }
+        double smallest = std::numeric_limits<double>::infinity(), largest = 0;
+        for (int i = 0; i < size; ++i)
+            for (int j = 0; j <= i; ++j) {
+                const double a = matrix[size * i + j] / scale[i] / scale[j];
+                const double b = matrix[size * j + i] / scale[j] / scale[i];
+                require(std::isfinite(a) && std::isfinite(b) && std::abs(a - b) <= 1e-12,
+                        "FVM_ELASTIC_COARSE nonfinite or asymmetric scaled matrix");
+                double pivot = 0.5 * a + 0.5 * b;
+                for (int k = 0; k < j; ++k)
+                    pivot -= lower[size * i + k] * lower[size * j + k];
+                require(std::isfinite(pivot), "FVM_ELASTIC_COARSE nonfinite Cholesky pivot");
+                if (i == j) {
+                    require(pivot > 0, "FVM_ELASTIC_COARSE nonpositive Cholesky pivot");
+                    smallest = std::min(smallest, pivot);
+                    largest = std::max(largest, pivot);
+                    lower[size * i + j] = std::sqrt(pivot);
+                    petsc(PetscInfo(diagnostic,
+                                    "FVM_ELASTIC_COARSE Cholesky column=%d pivot=%.17g\n",
+                                    i,
+                                    pivot));
+                } else
+                    lower[size * i + j] = pivot / lower[size * j + j];
+            }
+        petsc(PetscInfo(diagnostic,
+                        "FVM_ELASTIC_COARSE Cholesky min_relative_pivot=%.17g\n",
+                        smallest / largest));
+        require(smallest >= 1e-12 * largest,
+                "FVM_ELASTIC_COARSE Cholesky pivot below relative threshold");
+    }
+    std::vector<double> solve(const std::vector<double>& rhs) const {
+        require(rhs.size() == scale.size() && finite(rhs), "FVM_ELASTIC_COARSE invalid rhs");
+        std::vector<double> x(rhs.size());
+        for (int i = 0; i < columns; ++i) {
+            double value = rhs[i] / scale[i];
+            for (int j = 0; j < i; ++j)
+                value -= lower[columns * i + j] * x[j];
+            x[i] = value / lower[columns * i + i];
+        }
+        for (int i = columns; i-- > 0;) {
+            double value = x[i];
+            for (int j = i + 1; j < columns; ++j)
+                value -= lower[columns * j + i] * x[j];
+            x[i] = value / lower[columns * i + i];
+        }
+        for (int i = 0; i < columns; ++i)
+            x[i] /= scale[i];
+        require(finite(x), "FVM_ELASTIC_COARSE nonfinite solution");
+        return x;
+    }
+};
 struct RitzSpace {
     static constexpr int max_terms = 27;
-    int terms = 10, columns = 0;
+    int terms = 10, columns = 0, discarded = 0;
+    bool deflated = false;
     std::vector<int> group;
     std::vector<std::array<double, max_terms>> phi;
     std::vector<double> inverse;
+    std::vector<std::vector<V>> basis;
+    CoarseCholesky cholesky;
     std::vector<double> solve(const std::vector<double>& rhs) const {
+        if (deflated)
+            return cholesky.solve(rhs);
         std::vector<double> x(static_cast<std::size_t>(columns));
         for (int i = 0; i < columns; ++i)
             for (int j = 0; j < columns; ++j)
@@ -1356,12 +1425,134 @@ struct RitzSpace {
     }
     V value(std::size_t cell, const std::vector<double>& coefficients) const {
         V v{};
+        if (deflated) {
+            for (int j = 0; j < columns; ++j)
+                for (int i = 0; i < 3; ++i)
+                    v[i] += basis[j][cell][i] * coefficients[j];
+            return v;
+        }
         for (int i = 0; i < 3; ++i)
             for (int j = 0; j < terms; ++j)
                 v[i] += phi[cell][j] * coefficients[3 * terms * group[cell] + terms * i + j];
         return v;
     }
+    void accumulate(std::vector<double>& load, std::size_t cell, const V& v) const {
+        if (deflated) {
+            for (int j = 0; j < columns; ++j)
+                load[j] += dot(basis[j][cell], v);
+        } else {
+            const int base = 3 * terms * group[cell];
+            for (int i = 0; i < 3; ++i)
+                for (int j = 0; j < terms; ++j)
+                    load[base + terms * i + j] += phi[cell][j] * v[i];
+        }
+    }
 };
+void deflate_ritz(RitzSpace& space,
+                  const ElasticMesh& m,
+                  const ElasticAssembly& a,
+                  PetscObject diagnostic) {
+    bool full_body = false;
+    const auto rigid = rigid_basis(m, full_body);
+    const int raw = space.columns;
+    const auto n = m.volume.size();
+    std::vector<std::vector<V>> candidates(static_cast<std::size_t>(raw), std::vector<V>(n));
+    const auto inner = [](const std::vector<V>& x, const std::vector<V>& y) {
+        double value = 0;
+        for (std::size_t c = 0; c < x.size(); ++c)
+            value += dot(x[c], y[c]);
+        return value;
+    };
+    double reference = 0;
+    for (int j = 0; j < raw; ++j) {
+        const int component = (j / space.terms) % 3, group = j / (3 * space.terms);
+        auto& v = candidates[j];
+        for (std::size_t c = 0; c < n; ++c)
+            if (space.group[c] == group)
+                v[c][component] = space.phi[c][j % space.terms];
+        reference = std::max(reference, std::sqrt(inner(v, v)));
+        for (int pass = 0; pass < 2; ++pass)
+            remove_rigid(v, rigid);
+    }
+    // Column-pivoted, twice-reorthogonalized MGS. A stable scan order breaks
+    // ties between residual column norms deterministically.
+    for (int k = 0; k < raw; ++k) {
+        int pivot = k;
+        double largest = -1;
+        for (int j = k; j < raw; ++j) {
+            const double norm = inner(candidates[j], candidates[j]);
+            require(std::isfinite(norm), "FVM_ELASTIC_COARSE nonfinite projected column");
+            if (norm > largest) {
+                largest = norm;
+                pivot = j;
+            }
+        }
+        if (std::sqrt(largest) <= 1e-12 * reference) {
+            for (int j = k; j < raw; ++j)
+                petsc(PetscInfo(diagnostic,
+                                "FVM_ELASTIC_COARSE discarded relative_norm=%.17g\n",
+                                std::sqrt(inner(candidates[j], candidates[j])) / reference));
+            break;
+        }
+        std::swap(candidates[k], candidates[pivot]);
+        auto& v = candidates[k];
+        for (int pass = 0; pass < 2; ++pass) {
+            remove_rigid(v, rigid);
+            for (const auto& z : space.basis) {
+                const double coefficient = inner(v, z);
+                for (std::size_t c = 0; c < n; ++c)
+                    for (int i = 0; i < 3; ++i)
+                        v[c][i] -= coefficient * z[c][i];
+            }
+        }
+        const double norm = std::sqrt(inner(v, v));
+        require(std::isfinite(norm) && norm > 1e-12 * reference,
+                "FVM_ELASTIC_COARSE unstable projected column rank");
+        petsc(PetscInfo(diagnostic,
+                        "FVM_ELASTIC_COARSE retained column=%d relative_norm=%.17g\n",
+                        k,
+                        norm / reference));
+        for (auto& cell : v)
+            for (auto& value : cell)
+                value /= norm;
+        for (int j = k + 1; j < raw; ++j)
+            for (int pass = 0; pass < 2; ++pass) {
+                const double coefficient = inner(candidates[j], v);
+                for (std::size_t c = 0; c < n; ++c)
+                    for (int i = 0; i < 3; ++i)
+                        candidates[j][c][i] -= coefficient * v[c][i];
+            }
+        space.basis.push_back(std::move(v));
+    }
+    space.deflated = true;
+    space.columns = static_cast<int>(space.basis.size());
+    space.discarded = raw - space.columns;
+    const int columns = space.columns;
+    // A body with only rigid DOFs (for example one cell) has no deformation
+    // complement. The unchanged physical KSP residual check still gates it.
+    require(columns > 0 || rigid.size() == 3 * n,
+            "FVM_ELASTIC_COARSE empty deformation complement");
+    if (columns == 0)
+        return;
+    std::vector<double> coarse(static_cast<std::size_t>(columns * columns));
+    std::vector<V> product(static_cast<std::size_t>(columns));
+    std::size_t block_index = 0;
+    for (std::size_t row = 0; row < n; ++row) {
+        std::fill(product.begin(), product.end(), V{});
+        while (block_index < a.blocks.size() &&
+               a.blocks[block_index].row == static_cast<Index>(row)) {
+            const auto& b = a.blocks[block_index++];
+            for (int j = 0; j < columns; ++j)
+                for (int i = 0; i < 3; ++i)
+                    for (int k = 0; k < 3; ++k)
+                        product[j][i] += b.value[3 * i + k] * space.basis[j][b.column][k];
+        }
+        for (int i = 0; i < columns; ++i)
+            for (int j = 0; j < columns; ++j)
+                coarse[columns * i + j] += dot(space.basis[i][row], product[j]);
+    }
+    space.cholesky.factor(coarse, columns, diagnostic);
+}
 RitzSpace ritz_space(const ElasticMesh& m,
                      const ElasticAssembly& a,
                      const ElasticProblem& p,
@@ -1424,6 +1615,19 @@ RitzSpace ritz_space(const ElasticMesh& m,
             prev = current;
             current = value;
         }
+    }
+    if (p.support == ElasticProblem::Support::Rigid321) {
+        deflate_ritz(space, m, a, diagnostic);
+        petsc(PetscInfo(
+            diagnostic,
+            "FVM_ELASTIC_COARSE deflated pc=%s raw=%d retained=%d discarded=%d "
+            "seconds=%.17g\n",
+            p.preconditioner.c_str(),
+            columns,
+            space.columns,
+            space.discarded,
+            std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()));
+        return space;
     }
     std::vector<double> coarse(static_cast<std::size_t>(columns * columns));
     // Form Phi^T*(A*Phi) a row at a time. This avoids a quadratic
@@ -1492,8 +1696,8 @@ RitzSpace ritz_space(const ElasticMesh& m,
     return space;
 }
 // Balanced two-level acceleration around a Jacobi or GAMG base PC. With
-// E=Z^T A Z, it applies Z E^+ Z^T + (I-Z E^+ Z^T A) M^-1
-// (I-A Z E^+ Z^T). The Krylov operator remains the physical sparse AIJ.
+// E=Z^T A Z, it applies Z E^-1 Z^T + (I-Z E^-1 Z^T A) M^-1
+// (I-A Z E^-1 Z^T). The Krylov operator remains the physical sparse AIJ.
 struct CoarseCorrection {
     Mat physical = nullptr;
     PC base = nullptr;
@@ -1509,11 +1713,11 @@ struct CoarseCorrection {
         std::vector<double> load(static_cast<std::size_t>(space->columns));
         for (std::size_t c = 0; c < cells.size(); ++c) {
             const auto cell = cells[c];
-            const int base_index = 3 * space->terms * space->group[cell];
-            for (int i = 0; i < 3; ++i)
-                for (int j = 0; j < space->terms; ++j)
-                    load[base_index + space->terms * i + j] +=
-                        space->phi[cell][j] * PetscRealPart(values[3 * c + i]);
+            space->accumulate(load,
+                              cell,
+                              {PetscRealPart(values[3 * c]),
+                               PetscRealPart(values[3 * c + 1]),
+                               PetscRealPart(values[3 * c + 2])});
         }
         petsc(VecRestoreArrayRead(v, &values));
         if (MPI_Allreduce(MPI_IN_PLACE, load.data(), space->columns, MPI_DOUBLE, MPI_SUM, comm) !=
@@ -1734,8 +1938,12 @@ ElasticResult solve_system(const ElasticMesh& m,
     petsc(VecDuplicate(b, &correction.coarse.value));
     petsc(VecDuplicate(b, &correction.projected.value));
     petsc(VecDuplicate(b, &correction.product.value));
-    const auto initial = correction.coefficients(b);
-    correction.add(x, initial, 1);
+    // If the coarse basis spans the whole deformation complement, its exact
+    // solve belongs in the physical Krylov PC; a separate warm start is redundant.
+    if (!coarse.deflated || static_cast<std::size_t>(coarse.columns) + q.size() < 3 * n) {
+        const auto initial = correction.coefficients(b);
+        correction.add(x, initial, 1);
+    }
     // A constant thermal eigenstrain is an exactly integrable affine warm start,
     // even across stiffness jumps. Verify convergence through the physical KSP.
     bool uniform = p.support == ElasticProblem::Support::Rigid321;
@@ -1929,8 +2137,7 @@ solve_elastic(const ElasticMesh& m, const ElasticProblem& p, MPI_Comm comm) {
     }
 }
 namespace detail {
-// Test-first seams only: expose the existing, unprojected production path until
-// rigid deflation and the shared coarse Cholesky factor are implemented.
+// Private probes share the production basis construction and factorization.
 // Deliberately absent from all headers and unused by solve_elastic.
 Expected<std::vector<std::vector<ElasticVector>>>
 elastic_coarse_basis_test_probe(const ElasticMesh& m,
@@ -1945,7 +2152,9 @@ elastic_coarse_basis_test_probe(const ElasticMesh& m,
         bool full_body = false;
         rigid = rigid_basis(m, full_body);
         const auto space = ritz_space(m, a.value(), p);
-        discarded = 0;
+        discarded = space.discarded;
+        if (space.deflated)
+            return space.basis;
         std::vector<std::vector<ElasticVector>> basis(static_cast<std::size_t>(space.columns),
                                                       std::vector<ElasticVector>(m.volume.size()));
         std::vector<double> unit(static_cast<std::size_t>(space.columns));
@@ -1975,10 +2184,15 @@ Expected<std::vector<double>> elastic_coarse_solve_test_probe(const ElasticMesh&
 }
 Expected<std::vector<double>> elastic_coarse_factor_test_probe(const std::vector<double>& matrix,
                                                                const std::vector<double>& rhs) {
-    RitzSpace space;
-    space.columns = static_cast<int>(rhs.size());
-    space.inverse = pseudoinverse(matrix, space.columns, space.columns);
-    return space.solve(rhs);
+    try {
+        require(rhs.size() <= static_cast<std::size_t>(std::numeric_limits<int>::max()),
+                "FVM_ELASTIC_COARSE rhs too large");
+        CoarseCholesky factor;
+        factor.factor(matrix, static_cast<int>(rhs.size()));
+        return factor.solve(rhs);
+    } catch (const std::exception& e) {
+        return chipcae::mesh::Error{"fvm.elastic", e.what()};
+    }
 }
 } // namespace detail
 } // namespace chipcae::solvers::fvm
