@@ -382,6 +382,7 @@ Expected<ThermalResult> solve_thermal_impl(const FvGrid& g,
                 check(is_ksp ? PETSC_SUCCESS : PETSC_ERR_SUP, "TSIRM requires PCKSP");
                 KSP inner = nullptr;
                 check(PCKSPGetKSP(pc, &inner), "TSIRM PCKSPGetKSP");
+                check(KSPSetOptionsPrefix(inner, "fvm_thermal_ksp_"), "TSIRM inner options prefix");
                 check(KSPSetFromOptions(inner), "TSIRM inner KSPSetFromOptions");
             }
             PetscReal configured_rtol = 0, atol = 0, divtol = 0;
