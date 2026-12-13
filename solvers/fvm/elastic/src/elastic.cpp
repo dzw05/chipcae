@@ -3,6 +3,7 @@
 #include "elastic_stencil.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <iomanip>
 #include <limits>
@@ -291,7 +292,8 @@ V thermal_traction(const TMap& t, const ElasticProblem& p, std::size_t c) {
 }
 // One-sided Jacobi SVD, followed by a rank-truncated pseudoinverse. No normal
 // equations are formed. Column scaling happens before this routine.
-std::vector<double> pseudoinverse(std::vector<double> a, int rows, int cols) {
+std::vector<double>
+pseudoinverse(std::vector<double> a, int rows, int cols, std::vector<double>* spectrum = nullptr) {
     const auto nr = static_cast<std::size_t>(rows), nc = static_cast<std::size_t>(cols);
     std::vector<double> v(nc * nc);
     for (int i = 0; i < cols; ++i)
@@ -331,6 +333,8 @@ std::vector<double> pseudoinverse(std::vector<double> a, int rows, int cols) {
     for (int j = 0; j < cols; ++j)
         for (int i = 0; i < rows; ++i)
             norm2[j] += a[nc * i + j] * a[nc * i + j];
+    if (spectrum)
+        *spectrum = norm2;
     const double largest = *std::max_element(norm2.begin(), norm2.end());
     std::vector<double> inverse(nc * nr);
     for (int k = 0; k < cols; ++k)
@@ -1358,7 +1362,11 @@ struct RitzSpace {
         return v;
     }
 };
-RitzSpace ritz_space(const ElasticMesh& m, const ElasticAssembly& a) {
+RitzSpace ritz_space(const ElasticMesh& m,
+                     const ElasticAssembly& a,
+                     const ElasticProblem& p,
+                     PetscObject diagnostic = nullptr) {
+    const auto start = std::chrono::steady_clock::now();
     RitzSpace space;
     std::set<int> layers(m.layer.begin(), m.layer.end());
     std::map<int, int> layer_index;
@@ -1453,7 +1461,18 @@ RitzSpace ritz_space(const ElasticMesh& m, const ElasticAssembly& a) {
             coarse[columns * i + j] /= scale[i] * scale[j];
     }
     require(finite(coarse), "coarse matrix scaling exceeds floating-point range");
-    space.inverse = pseudoinverse(std::move(coarse), columns, columns);
+    std::vector<double> spectrum;
+    space.inverse = pseudoinverse(std::move(coarse), columns, columns, &spectrum);
+    const double largest = *std::max_element(spectrum.begin(), spectrum.end());
+    int retained = 0;
+    for (int j = 0; j < columns; ++j) {
+        retained += spectrum[j] > largest * 1e-26;
+        petsc(PetscInfo(diagnostic,
+                        "FVM_ELASTIC_COARSE singular column=%d relative=%.17g retained=%d\n",
+                        j,
+                        largest > 0 ? std::sqrt(spectrum[j] / largest) : 0,
+                        spectrum[j] > largest * 1e-26));
+    }
     for (int i = 0; i < columns; ++i)
         for (int j = 0; j < columns; ++j)
             space.inverse[columns * i + j] /= scale[i] * scale[j];
@@ -1462,6 +1481,14 @@ RitzSpace ritz_space(const ElasticMesh& m, const ElasticAssembly& a) {
             const double v = (space.inverse[columns * i + j] + space.inverse[columns * j + i]) / 2;
             space.inverse[columns * i + j] = space.inverse[columns * j + i] = v;
         }
+    petsc(
+        PetscInfo(diagnostic,
+                  "FVM_ELASTIC_COARSE legacy support=%s pc=%s raw=%d svd_rank=%d seconds=%.17g\n",
+                  p.support == ElasticProblem::Support::Rigid321 ? "Rigid321" : "Fixed",
+                  p.preconditioner.c_str(),
+                  columns,
+                  retained,
+                  std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()));
     return space;
 }
 // Balanced two-level acceleration around a Jacobi or GAMG base PC. With
@@ -1665,11 +1692,18 @@ ElasticResult solve_system(const ElasticMesh& m,
             petsc(MatMult(a, mode, work));
             PetscReal defect = 0;
             petsc(VecNorm(work, NORM_2, &defect));
+            petsc(PetscInfo(a.value,
+                            "FVM_ELASTIC_COARSE rigid right_ratio=%.17g pc=%s\n",
+                            anorm > 0 ? static_cast<double>(defect / anorm) : 0,
+                            p.preconditioner.c_str()));
             if (defect > 1e-11 * anorm)
                 right = false;
             petsc(MatMultTranspose(a, mode, work));
             PetscReal v = 0;
             petsc(VecNorm(work, NORM_2, &v));
+            petsc(PetscInfo(a.value,
+                            "FVM_ELASTIC_COARSE rigid transpose_ratio=%.17g\n",
+                            anorm > 0 ? static_cast<double>(v / anorm) : 0));
             if (v > 1e-11 * anorm)
                 left = false;
         }
@@ -1686,7 +1720,7 @@ ElasticResult solve_system(const ElasticMesh& m,
         petsc(MatSetTransposeNullSpace(a, nullspace));
         petsc(MatNullSpaceRemove(nullspace, b));
     }
-    const auto coarse = ritz_space(m, assembly);
+    const auto coarse = ritz_space(m, assembly, p, reinterpret_cast<PetscObject>(a.value));
     PcHandle base;
     CoarseCorrection correction;
     KspHandle ksp;
@@ -1910,7 +1944,7 @@ elastic_coarse_basis_test_probe(const ElasticMesh& m,
     try {
         bool full_body = false;
         rigid = rigid_basis(m, full_body);
-        const auto space = ritz_space(m, a.value());
+        const auto space = ritz_space(m, a.value(), p);
         discarded = 0;
         std::vector<std::vector<ElasticVector>> basis(static_cast<std::size_t>(space.columns),
                                                       std::vector<ElasticVector>(m.volume.size()));
@@ -1934,7 +1968,7 @@ Expected<std::vector<double>> elastic_coarse_solve_test_probe(const ElasticMesh&
     if (!a)
         return a.error();
     try {
-        return ritz_space(m, a.value()).solve(rhs);
+        return ritz_space(m, a.value(), p).solve(rhs);
     } catch (const std::exception& e) {
         return chipcae::mesh::Error{"fvm.elastic", e.what()};
     }
