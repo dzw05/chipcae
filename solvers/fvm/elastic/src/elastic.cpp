@@ -1894,4 +1894,57 @@ solve_elastic(const ElasticMesh& m, const ElasticProblem& p, MPI_Comm comm) {
         return chipcae::mesh::Error{"fvm.elastic", e.what()};
     }
 }
+namespace detail {
+// Test-first seams only: expose the existing, unprojected production path until
+// rigid deflation and the shared coarse Cholesky factor are implemented.
+// Deliberately absent from all headers and unused by solve_elastic.
+Expected<std::vector<std::vector<ElasticVector>>>
+elastic_coarse_basis_test_probe(const ElasticMesh& m,
+                                const ElasticProblem& p,
+                                MPI_Comm comm,
+                                std::vector<std::vector<ElasticVector>>& rigid,
+                                int& discarded) {
+    const auto a = assemble_elastic(m, p, comm);
+    if (!a)
+        return a.error();
+    try {
+        bool full_body = false;
+        rigid = rigid_basis(m, full_body);
+        const auto space = ritz_space(m, a.value());
+        discarded = 0;
+        std::vector<std::vector<ElasticVector>> basis(static_cast<std::size_t>(space.columns),
+                                                      std::vector<ElasticVector>(m.volume.size()));
+        std::vector<double> unit(static_cast<std::size_t>(space.columns));
+        for (int j = 0; j < space.columns; ++j) {
+            unit[j] = 1;
+            for (std::size_t c = 0; c < m.volume.size(); ++c)
+                basis[j][c] = space.value(c, unit);
+            unit[j] = 0;
+        }
+        return basis;
+    } catch (const std::exception& e) {
+        return chipcae::mesh::Error{"fvm.elastic", e.what()};
+    }
+}
+Expected<std::vector<double>> elastic_coarse_solve_test_probe(const ElasticMesh& m,
+                                                              const ElasticProblem& p,
+                                                              MPI_Comm comm,
+                                                              const std::vector<double>& rhs) {
+    const auto a = assemble_elastic(m, p, comm);
+    if (!a)
+        return a.error();
+    try {
+        return ritz_space(m, a.value()).solve(rhs);
+    } catch (const std::exception& e) {
+        return chipcae::mesh::Error{"fvm.elastic", e.what()};
+    }
+}
+Expected<std::vector<double>> elastic_coarse_factor_test_probe(const std::vector<double>& matrix,
+                                                               const std::vector<double>& rhs) {
+    RitzSpace space;
+    space.columns = static_cast<int>(rhs.size());
+    space.inverse = pseudoinverse(matrix, space.columns, space.columns);
+    return space.solve(rhs);
+}
+} // namespace detail
 } // namespace chipcae::solvers::fvm
