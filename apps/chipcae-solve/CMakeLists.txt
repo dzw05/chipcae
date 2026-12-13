@@ -77,6 +77,9 @@ if(CHIPCAE_ENABLE_JSONCONS AND CHIPCAE_ENABLE_MFEM AND CHIPCAE_ENABLE_MPI AND CH
         find_package(Python3 COMPONENTS Interpreter REQUIRED)
         add_test(NAME solve_product_cli COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/solve/product/test_product_cli.py $<TARGET_FILE:chipcae_test_product_cli>)
         set_tests_properties(solve_product_cli PROPERTIES TIMEOUT 120 LABELS "solve;numerical;tierA;module;owner:M3" ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1")
+
+        add_test(NAME solve_femvem_solid_case_linear COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/solve/product/test_femvem_solid_case_linear.py $<TARGET_FILE:chipcae_test_product_cli>)
+        set_tests_properties(solve_femvem_solid_case_linear PROPERTIES TIMEOUT 120 LABELS "solve;numerical;tierA;module;owner:M3" ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1")
     endif()
 endif()
 
