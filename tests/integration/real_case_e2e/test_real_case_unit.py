@@ -3262,6 +3262,38 @@ raise SystemExit(driver.main(sys.argv[2:]))
                 self.assertEqual(read_json(folder / "inputs/case.json")["mesh"],
                                  dict(type="aligned_cartesian_cut", **original_mesh))
 
+        for failed_run, stages in (
+                ("np1_r2", ["solve_np1_r1", "solve_np1_r2"]),
+                ("np2_r1", ["solve_np1_r1", "solve_np1_r2", "solve_np2_r1"])):
+            with self.subTest(earlier_error="solve_np1_r1", later_signal=failed_run):
+                self.reset_resource_retry_trace("earlier-error-" + failed_run)
+                with self.resource_retry_stage_failures({
+                        "solve_np1_r1": "fail_solve", "solve_" + failed_run: "fail_signal"}), \
+                        patch.object(driver, "_auxiliary", wraps=driver._auxiliary) as auxiliary:
+                    record = self.invoke_resource_retry_cli(
+                        dict(self.params, data_class="real"), expected_exit=1,
+                        extra=("--no-resource-retry",))
+                self.assertEqual(len(self.calls("solve")), len(stages))
+                self.assertEqual(self.resource_retry_meshes(), [(4, 4)] * len(stages))
+                self.assertEqual([c["stage"] for c in record["commands"]
+                                  if c["stage"].startswith("solve_")], stages)
+                self.assertEqual(record["status_detail"], "error")
+                self.assertEqual(record["resource_retry"], "disabled")
+                self.assertEqual(record["stop_reason"], {
+                    "stage": "solve_" + failed_run, "exit_code": -15,
+                    "status_detail": "signal:15"})
+                first = next(c for c in record["commands"] if c["stage"] == "solve_np1_r1")
+                self.assertEqual(first["exit_code"], 14)
+                self.assertIsNone(first["status_detail"])
+                stopped = next(c for c in record["commands"] if c["stage"] == stages[-1])
+                self.assertEqual({key: stopped[key] for key in ("stage", "exit_code", "status_detail")},
+                                 record["stop_reason"])
+                self.assertEqual(record["attempts"], [])
+                self.assertEqual(record["verdict"], "fail")
+                self.assertIs(record["checks"]["C1"], False)
+                self.assertEqual(auxiliary.call_count, 0)
+                self.assertFalse((self.persisted(record) / "attempt_2").exists())
+
     @stage_runtime()
     def test_default_resource_retry_keeps_halved_mesh_attempts_and_primary_runs(self):
         cases = (
@@ -3298,7 +3330,8 @@ raise SystemExit(driver.main(sys.argv[2:]))
             paired = []
             for enabled in (False, True):
                 self.reset_resource_retry_trace("ok-" + str(enabled))
-                with patch.dict(os.environ, {"REALCASE_TEST_MODE": "ok"}):
+                with patch.dict(os.environ, {"REALCASE_TEST_MODE": "ok"}), \
+                        self.controlled_resource_retry_measurements():
                     record = self.invoke_resource_retry_cli(
                         params, expected_exit=0,
                         extra=("--no-resource-retry",) if enabled else ())
@@ -3354,6 +3387,43 @@ raise SystemExit(driver.main(sys.argv[2:]))
                     self.assertEqual(record["commands"][3]["stage"], "readback_np1_r1")
                     self.assertNotEqual(record["commands"][3]["exit_code"], 0)
 
+        for mode, failed_exit, detail in (("timeout", "timeout", "timeout"),
+                                          ("signal", -15, "signal:15")):
+            for enabled in (False, True):
+                with self.subTest(readback=mode, enabled=enabled):
+                    self.reset_resource_retry_trace("readback-" + mode + "-" + str(enabled))
+                    with self.resource_retry_stage_failures({"readback_np1_r1": mode}), \
+                            patch.object(driver, "_auxiliary", wraps=driver._auxiliary) as auxiliary:
+                        record = self.invoke_resource_retry_cli(
+                            dict(params, timeout_s=(FAKE_TIMEOUT_MODE_S if mode == "timeout"
+                                                   else FAKE_CHILD_TIMEOUT_S)), expected_exit=1,
+                            extra=("--no-resource-retry",) if enabled else ())
+                    self.assertEqual(len(self.calls("solve")), 3)
+                    self.assertEqual(self.resource_retry_meshes(), [(4, 4)] * 3)
+                    self.assertEqual([c["stage"] for c in record["commands"]
+                                      if c["stage"].startswith("solve_")], stages)
+                    solve = next(c for c in record["commands"] if c["stage"] == "solve_np1_r1")
+                    self.assertEqual(solve["exit_code"], 0)
+                    self.assertIsNone(solve["status_detail"])
+                    readback = next(c for c in record["commands"]
+                                    if c["stage"] == "readback_np1_r1")
+                    self.assertEqual(readback["exit_code"], failed_exit)
+                    self.assertEqual(readback["status_detail"], detail)
+                    self.assertEqual(record["status_detail"], detail)
+                    self.assertEqual(record["attempts"], [])
+                    self.assertEqual(record["verdict"], "fail")
+                    self.assertIs(record["checks"]["C1"], False)
+                    self.assertEqual(auxiliary.call_count, 1)
+                    self.assertNotIn("np1_r1", record["digests"])
+                    self.assertEqual(set(record["digests"]), {"np1_r2", "np2_r1"})
+                    if enabled:
+                        self.assertEqual(record["resource_retry"], "disabled")
+                        self.assertIsNone(record["stop_reason"])
+                    else:
+                        self.assertNotIn("resource_retry", record)
+                        self.assertNotIn("stop_reason", record)
+                    self.assertFalse((self.persisted(record) / "attempt_2").exists())
+
         with self.subTest(option="--no-resource-retrry"):
             self.reset_resource_retry_trace("misspelled-option")
             record = self.invoke_resource_retry_cli(
@@ -3363,6 +3433,40 @@ raise SystemExit(driver.main(sys.argv[2:]))
             self.assertEqual(record["commands"], [])
             self.assertTrue(any("unrecognized arguments: --no-resource-retrry" in note
                                 for note in record["notes"]))
+
+    def controlled_resource_retry_measurements(self):
+        measured = driver._measured
+
+        def controlled(argv, stage, folder, record, timeout_s, **kwargs):
+            # Control only measurement sources for whole-record equality. The child,
+            # wait4, logs, watchdog (threading's own clock) and classification stay real.
+            clock = SimpleNamespace(monotonic=iter((100., 100.25)).__next__)
+            with patch.object(driver, "time", clock), \
+                    patch.object(driver, "_rss_kib", return_value=1024):
+                return measured(argv, stage, folder, record, timeout_s, **kwargs)
+
+        return patch.object(driver, "_measured", side_effect=controlled)
+
+    def resource_retry_stage_failures(self, failures):
+        measured = driver._measured
+
+        def failing_child(argv, stage, folder, record, timeout_s, **kwargs):
+            if stage not in failures:
+                return measured(argv, stage, folder, record, timeout_s, **kwargs)
+            env = {"REALCASE_TEST_MODE": failures[stage],
+                   "REALCASE_TEST_FAIL_RUN": stage.removeprefix("solve_")}
+            if stage.startswith("readback_"):
+                # Reuse the timeout/signal fake child for this readback only. Its
+                # separate trace keeps primary solve counts and mesh evidence intact.
+                trace_root = self.root / "readback-resource-children"
+                trace_root.mkdir(exist_ok=True)
+                env["REALCASE_TEST_ROOT"] = str(trace_root)
+                solve_stage = "solve_" + stage.removeprefix("readback_")
+                argv = next(c["argv"] for c in record["commands"] if c["stage"] == solve_stage)
+            with patch.dict(os.environ, env):
+                return measured(argv, stage, folder, record, timeout_s, **kwargs)
+
+        return patch.object(driver, "_measured", side_effect=failing_child)
 
 
 from test_real_case_assembly import assert_parts_are_boxes
