@@ -1,14 +1,19 @@
 # 合成装配 E2E HOLD 解除证据（2026-12-13 续验）
 
-HOLD 保持，原因：完整 vv 标签 A/B 的执行范围冲突尚未裁定，未取得本轮状态映射；不得据此宣布解除。以下独立验收的实际结果逐项列出。
+HOLD 可解除。vv 比较按修订允许的基线状态逐项判定；既有失败、Skipped 和禁跑项均未计为通过。
 
 **实测**：本轮 Git 查询、两套干净 Release 构建、CTest、装配归档与 jacobi 对照。**读码结论**：门和历史材料语义对照。**引用**：上轮首次 M3 失败及 brief 历史数字，不计入本轮通过数。真实板未验证。Mac 未验证。
+
+本 README 续接已提交的 a057daa64f953f628956cf12da8943c730e3b40a：先前实施已在下述新建干净 A/H 树完成 Release 构建、独立验收和 jacobi 对照；本次开工 fetch 后 origin/main 仍为同一 H，只补跑修订 [U-20261213-052] 允许的 vv 比较。两源码树仍干净、完整 SHA 和两份有效 cache 的 SHA256 与归档一致，故续用已有构建，未重复创建树或重跑已通过的独立验收。
+
+本次实测/重新校验：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/vv-scope-20261213T064726Z/preflight.json`、`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/vv-scope-20261213T064726Z/environment.json`；原三轮各 94 个文件的大小和 SHA256 全部复核，重新计算 digest、HDF5 材料和零位移并交叉核对 solver/FVM_LINEAR 事件：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/vv-scope-20261213T064726Z/archive-inventory-revalidated.json`、`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/vv-scope-20261213T064726Z/prior-acceptance-revalidated.json`。静态门/六历史材料与完整 Git diff 复核：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/vv-scope-20261213T064726Z/static-revalidated.json`、`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/vv-scope-20261213T064726Z/diff-gates-revalidated.json`。helper 按当前文件刷新；两侧运行环境逐项相同（仅证据队列与 TMPDIR 各自独立），未另调配置、求解参数或门。环境对照：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/vv-scope-20261213T064726Z/execution-environment-comparison.json`。
 
 ## 基线与提交 SHA
 
 | 对象 | 完整 SHA | 父提交 |
 | --- | --- | --- |
 | 开工提交树 | c33bd41d0741da694d416cd2323f039be2279f41 | c0fd55a692a1363b923ab2db3c49baee7ee4a110 0b975188babe4a21d5004570358cca0da7b7f010 |
+| 本次续验开工提交树 | a057daa64f953f628956cf12da8943c730e3b40a | c33bd41d0741da694d416cd2323f039be2279f41 |
 | M/H：开工 fetched origin/main | 0b975188babe4a21d5004570358cca0da7b7f010 | 69126cddef76028d0d871a3eaf13804dd80cd2da |
 | A：P1 第一父提交 | 3785413d42c53e312fdd984d6f38952a2bf049f2 | d35818f3bebf480c7f1ead935efdd7b24927df49 |
 | P1：assembly-e2e-unblock / #483 | 4e048294db17e0de48293ada7cc6fb550c805ff6 | 3785413d42c53e312fdd984d6f38952a2bf049f2 |
@@ -454,13 +459,15 @@ thermal.cpp 不能声称整文件未改；移除唯一新增 TSIRM 块后与 A �
 
 excluded bodies 用例中的铜来自显式请求的 part；被排除的层自身贡献为空。layer+regions 保留层材料 fr4_eq；没有改为将该层所有 region 材料并入。
 
-## vv 标签比较与未完成项
+## vv 标签比较（修订范围，实测）
+
+按 2026-12-13 裁定 [U-20261213-052]，两侧执行相同 `-L vv -E '^realcase_real_case_(thermal|warpage)$'`；仅排除这两项。先 A，后 B（H），各运行一次，未使用 -LE 或其它排除项。以下四份注册原文均 exit 0；A/B 都从 40 项减少为 38 项，差集恰好为两项禁跑 kind。`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/vv-scope-20261213T064726Z/registration-validation.json`。
 
 ```bash
 ctest --test-dir /workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/build-baseline -N -L vv
 ```
 
-输出：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/registration-vv-A/output.log`。
+原始输出：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/vv-scope-20261213T064726Z/registration-A-list-all/output.log`。
 
 ```text
 Test project /workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/build-baseline
@@ -509,10 +516,60 @@ Total Tests: 40
 ```
 
 ```bash
+ctest --test-dir /workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/build-baseline -N -L vv -E '^realcase_real_case_(thermal|warpage)$'
+```
+
+原始输出：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/vv-scope-20261213T064726Z/registration-A-list-excluded/output.log`。
+
+```text
+Test project /workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/build-baseline
+  Test #360: vv_f1130_rehearsal_unit
+  Test #361: vv_ctest_skip_audit_unit
+  Test #362: vv_n21_ci_ledger_unit
+  Test #363: gci_ref_literature
+  Test #364: gci_ref_closed_form_vs_iterative
+  Test #365: gci_ref_power_law_mms
+  Test #366: gci_ref_poisson_mms
+  Test #367: gci_ref_p_gates_b156159f
+  Test #368: gci_ref_failure_branches
+  Test #369: error_report_residual_multiplicative
+  Test #370: error_report_sidecar_negative
+  Test #371: vv_mac_highmem_accept_unit
+  Test #372: vvccx_reference_json
+  Test #373: vvccx_regen_l1
+  Test #388: bimetal_timoshenko
+  Test #389: bimetal_fem_vem_timoshenko
+  Test #390: cutbim_cut_bimetal
+  Test #393: f1130_uncut_cli_e2e
+  Test #394: f1130_uncut_cli_records
+  Test #395: vv_q2ref_cli
+  Test #396: vv_q2ref_mesh_errors
+  Test #397: vv_q2ref_point_exact
+  Test #398: vv_q2ref_richardson_dual
+  Test #399: vv_q2ref_same_point_pv
+  Test #400: field_compare_fem_fvm
+  Test #401: field_compare_outline_bbox
+  Test #402: field_compare_ranks
+  Test #403: field_compare_unit
+  Test #405: vv_fvm_warpage_scheme_a_unit
+  Test #446: odbcli_odbpp_cli_e2e
+  Test #458: real_case_crosscheck_cli
+  Test #459: real_case_crosscheck_gci
+  Test #460: realcase_real_case_assembly
+  Test #461: realcase_real_case_unit
+  Test #475: synth_board_gen_geometry
+  Test #476: synth_board_gen_params_table
+  Test #477: synth_board_gen_errors
+  Test #478: synth_board_gen_import_readback
+
+Total Tests: 38
+```
+
+```bash
 ctest --test-dir /workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/build-confirmation -N -L vv
 ```
 
-输出：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/registration-vv-H/output.log`。
+原始输出：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/vv-scope-20261213T064726Z/registration-B-list-all/output.log`。
 
 ```text
 Test project /workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/build-confirmation
@@ -560,23 +617,141 @@ Test project /workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/bu
 Total Tests: 40
 ```
 
-以下要求的两条执行命令未运行（范围冲突，未静默过滤）：
-
 ```bash
-ctest --test-dir /workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/build-baseline -L vv --output-on-failure -j2
-ctest --test-dir /workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/build-confirmation -L vv --output-on-failure -j2
+ctest --test-dir /workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/build-confirmation -N -L vv -E '^realcase_real_case_(thermal|warpage)$'
 ```
 
-原因：brief「边界情况」禁止 realcase_real_case_thermal / realcase_real_case_warpage，而这两项同时属于 mandatory vv 标签。已提出裁定问题，尚无答复；按禁止条款停止这一部分。`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/brief-scope-conflict.json`。没有实际 A/B 状态映射，因此缺失测试、Passed→Failed/Skipped/NotRun、新增项非 Passed、基线失败转移均无法判定，不把“未运行”伪造成实际 NotRun 状态。
+原始输出：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/vv-scope-20261213T064726Z/registration-B-list-excluded/output.log`。
 
-引用历史记录（不作本轮状态）：field_compare_fem_fvm 在旧 A/B 均 Failed；vvccx_regen_l1、field_compare_outline_bbox 在旧 A/B 均 Skipped。历史单元曾退化，本轮独立 unit 不替代标签并发比较。来源：`/workspace/tasks/logs/v-int-real-case-assembly-e2e-unblock-evidence/impl-vv-comparison.json`。本轮“未变的基线 skips”仍未测，未计为通过。
+```text
+Test project /workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/build-confirmation
+  Test #361: vv_f1130_rehearsal_unit
+  Test #362: vv_ctest_skip_audit_unit
+  Test #363: vv_n21_ci_ledger_unit
+  Test #364: gci_ref_literature
+  Test #365: gci_ref_closed_form_vs_iterative
+  Test #366: gci_ref_power_law_mms
+  Test #367: gci_ref_poisson_mms
+  Test #368: gci_ref_p_gates_b156159f
+  Test #369: gci_ref_failure_branches
+  Test #370: error_report_residual_multiplicative
+  Test #371: error_report_sidecar_negative
+  Test #372: vv_mac_highmem_accept_unit
+  Test #373: vvccx_reference_json
+  Test #374: vvccx_regen_l1
+  Test #389: bimetal_timoshenko
+  Test #390: bimetal_fem_vem_timoshenko
+  Test #391: cutbim_cut_bimetal
+  Test #394: f1130_uncut_cli_e2e
+  Test #395: f1130_uncut_cli_records
+  Test #396: vv_q2ref_cli
+  Test #397: vv_q2ref_mesh_errors
+  Test #398: vv_q2ref_point_exact
+  Test #399: vv_q2ref_richardson_dual
+  Test #400: vv_q2ref_same_point_pv
+  Test #401: field_compare_fem_fvm
+  Test #402: field_compare_outline_bbox
+  Test #403: field_compare_ranks
+  Test #404: field_compare_unit
+  Test #406: vv_fvm_warpage_scheme_a_unit
+  Test #447: odbcli_odbpp_cli_e2e
+  Test #459: real_case_crosscheck_cli
+  Test #460: real_case_crosscheck_gci
+  Test #461: realcase_real_case_assembly
+  Test #462: realcase_real_case_unit
+  Test #476: synth_board_gen_geometry
+  Test #477: synth_board_gen_params_table
+  Test #478: synth_board_gen_errors
+  Test #479: synth_board_gen_import_readback
+
+Total Tests: 38
+```
+
+完整执行 argv（JUnit 只保存结果）、退出码、临时目录和环境分别保存在各侧 command.json / metrics.json；完整 CTest 输出、LastTest.log、results.xml、wait4 time.txt 和逐后代 RSS 采样均保留。每侧独立 TMPDIR，观察器仍归档 assembly 记录；未运行禁跑 kind。启动内存/load、helper 刷新与 shim 路径在 vv-A-launch.log / vv-B-launch.log；Python 实际解析 cmake/ctest/ninja 均为 /workspace/tasks/shim/ 同名工具，见本次 environment.json。
+
+```bash
+ctest --test-dir /workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/build-baseline -L vv -E '^realcase_real_case_(thermal|warpage)$' --output-on-failure -j2 --output-junit /workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/vv-scope-20261213T064726Z/vv-A/results.xml
+```
+
+命令/环境、原文、CTest 日志、机器结果、资源证据目录：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/vv-scope-20261213T064726Z/vv-A`。
+
+```bash
+ctest --test-dir /workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/build-confirmation -L vv -E '^realcase_real_case_(thermal|warpage)$' --output-on-failure -j2 --output-junit /workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/vv-scope-20261213T064726Z/vv-B/results.xml
+```
+
+命令/环境、原文、CTest 日志、机器结果、资源证据目录：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/vv-scope-20261213T064726Z/vv-B`。
+
+| 侧/提交 | Passed | Failed | Skipped | NotRun | exit | CTest 墙钟 s | 包装墙钟 s | 单进程采样峰值 MiB |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| A / 3785413d42c53e312fdd984d6f38952a2bf049f2 | 34 | 2 | 2 | 0 | 8 | 137.59 | 137.670380 | 933.734 |
+| B / 0b975188babe4a21d5004570358cca0da7b7f010 | 35 | 1 | 2 | 0 | 8 | 153.37 | 153.456723 | 934.012 |
+
+标签内 unit 实际 A=151 项、B=209 项，两侧均 OK、内部 0 skip。两侧采样均未触发 4096 MiB 单进程线；wait4 峰值 A=933.734 MiB、B=934.012 MiB，原文见各 time.txt。CTest exit 非零如实保留，不写成整套全通过。实测映射 A/B：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/vv-scope-20261213T064726Z/status-map-A.json`、`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/vv-scope-20261213T064726Z/status-map-B.json`；完整解析与规则比较：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/vv-scope-20261213T064726Z/label-analysis.json`。
+
+| 测试名 | A 状态 | B/H 状态 |
+| --- | --- | --- |
+| bimetal_fem_vem_timoshenko | Passed | Passed |
+| bimetal_timoshenko | Passed | Passed |
+| cutbim_cut_bimetal | Passed | Passed |
+| error_report_residual_multiplicative | Passed | Passed |
+| error_report_sidecar_negative | Passed | Passed |
+| f1130_uncut_cli_e2e | Passed | Passed |
+| f1130_uncut_cli_records | Passed | Passed |
+| field_compare_fem_fvm | Failed | Failed |
+| field_compare_outline_bbox | Skipped | Skipped |
+| field_compare_ranks | Passed | Passed |
+| field_compare_unit | Passed | Passed |
+| gci_ref_closed_form_vs_iterative | Passed | Passed |
+| gci_ref_failure_branches | Passed | Passed |
+| gci_ref_literature | Passed | Passed |
+| gci_ref_p_gates_b156159f | Passed | Passed |
+| gci_ref_poisson_mms | Passed | Passed |
+| gci_ref_power_law_mms | Passed | Passed |
+| odbcli_odbpp_cli_e2e | Passed | Passed |
+| real_case_crosscheck_cli | Passed | Passed |
+| real_case_crosscheck_gci | Passed | Passed |
+| realcase_real_case_assembly | Failed | Passed |
+| realcase_real_case_unit | Passed | Passed |
+| synth_board_gen_errors | Passed | Passed |
+| synth_board_gen_geometry | Passed | Passed |
+| synth_board_gen_import_readback | Passed | Passed |
+| synth_board_gen_params_table | Passed | Passed |
+| vv_ctest_skip_audit_unit | Passed | Passed |
+| vv_f1130_rehearsal_unit | Passed | Passed |
+| vv_fvm_warpage_scheme_a_unit | Passed | Passed |
+| vv_mac_highmem_accept_unit | Passed | Passed |
+| vv_n21_ci_ledger_unit | Passed | Passed |
+| vv_q2ref_cli | Passed | Passed |
+| vv_q2ref_mesh_errors | Passed | Passed |
+| vv_q2ref_point_exact | Passed | Passed |
+| vv_q2ref_richardson_dual | Passed | Passed |
+| vv_q2ref_same_point_pv | Passed | Passed |
+| vvccx_reference_json | Passed | Passed |
+| vvccx_regen_l1 | Skipped | Skipped |
+| realcase_real_case_thermal | 真实板 kind，本卡不运行，未验证，不算通过 | 真实板 kind，本卡不运行，未验证，不算通过 |
+| realcase_real_case_warpage | 真实板 kind，本卡不运行，未验证，不算通过 | 真实板 kind，本卡不运行，未验证，不算通过 |
+
+两项禁跑测试由 vv-int-rb1-real-board-first-run 覆盖。本次未新增测试名；缺失名称=[]，新增名称=[]，Passed→Failed/Skipped/NotRun={}，新增非 Passed={}。
+
+未变的基线 Skipped：`field_compare_outline_bbox`, `vvccx_regen_l1`；两项均未计为通过。原始跳过原因与两侧完整失败输出保存在 `/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/vv-scope-20261213T064726Z/failure-disposition.json` 和各 LastTest.log / results.xml。
+
+基线失败的处置（实测和读码分别列出）：
+
+- `realcase_real_case_assembly`：A Failed→B Passed，A 原始失败行为 `{"verdict": "fail", "needs_attention": [], "notes": ["usage error: invalid or duplicate material id"]}`，归 P1 的重复材料阻塞。B 记录 verdict=pass、全部既有 checks=True；不是模糊转移。
+- `field_compare_fem_fvm`：A Failed→B Failed；两侧完整失败输出仅将源码树绝对前缀统一后逐字相同（包括事件数字），三个相关文件的 SHA256 也相同。失败位于 `tests/integration/field_compare/fixtures.py:244`：`assert any(b"3-2-1 constrained_dofs=6 (3+2+1)" in log for log in logs), logs`。它是本次 A 已实际复现的既有失败，不是新增失败；按 brief 验收第 10 条的逐项比较规则保留，不计通过，不修、不重试。完整 `AssertionError:` 原行与 traceback 均存于两侧原始日志及 failure-disposition.json。
+- `vvccx_regen_l1`：A/B 均因 `SKIP: ccx executable unavailable: ccx` 返回 77（内部 23 项、4 skipped）；mock 的依赖诊断与真实跳过区分，以最终实际依赖缺失行为为准。
+- `field_compare_outline_bbox`：A/B 均 `SKIP: BLOCKED-BY #205 (column_gmg rejects outline without cut cells)`，返回 77。两项 JUnit 虽写 status=notrun，同时明确 `<skipped message="SKIP_RETURN_CODE=77">`，故与 CTest 原文一致分类为 Skipped；真实 NotRun=0。未将跳过改记通过。
+
+无未裁定的基线失败转移；缺失项、Passed 退化、新增非 Passed 均为空，vv 比较规则满足。这里的通过指修订规定的 A/B 非退化判定，CTest 两次 exit=8 与既有 Failed/Skipped 均原样保留。
 
 ## 偏差、结论与首席解除顺序
 
-按 12-12 修订取代旧计划：P1 改为 #483；P2 #477 已合入；只检出 main、不合并旧 HOLD 分支；A=P1 第一父提交。保留首次失败，基于含 #492 的新 H 续验。A→H 还含其它上游改动，配置强制参照在构建后固定到本轮 A。完整 vv 标签因范围冲突未运行；不以历史 CI 或单项通过替代。
+按 brief 12-12 修订取代旧计划：P1 改为 #483；P2 #477 已合入；确认树只检出 main、不合并旧 HOLD 分支；A=P1 第一父提交。保留历史首次 TSIRM 失败，现有 H 已含 #492。A→H 还含其它上游改动，不能作单因素归因。本次因 main 固定为同一 H、两源码树 HEAD 和 cache 与先前实施一致，续用已经创建和构建的两套树，未重复构建；先前已通过的独立验收只重新校验原始证据。
 
-唯一入库产物为本 README；没有改源码、测试、CMake、接口、schema、断言、门值或注册。无 C/C++ 修改，clang-format -i / --dry-run --Werror 不适用。未运行全量 CTest、真实板 kind 或 Mac；未 push、rebase/force-push、relaunch/card-launch、开 issue 或对外联系。
+按 brief 12-13 修订 [U-20261213-052]，原 vv 范围冲突已解决：仅以同一 -E 正则排除 thermal/warpage，四份完整清单证明无额外排除，A/B 实际各执行 38 项。旧 brief-scope-conflict.json 和旧提交的 HOLD 结论保留作历史，不再作为当前未裁定原因。本次比较满足修订的逐项非退化规则，保留既有失败和跳过。
 
-待所有必要验收通过后，由首席执行修订顺序：P1/P2 已合入 → 裁定旧 expected-materials-regions 与 assembly-dup-material 为 RETIRED 并移出 HOLD → via-annulus 执行 relaunch.sh --dry-run 后 RESUME=verify。本卡没有执行这些动作。
+唯一入库产物为本 README；没有改源码、测试、CMake、接口、schema、断言、门值或注册。无 C/C++ 修改，clang-format -i / --dry-run --Werror 不适用。未运行全量 CTest、真实板 kind 或 Mac；未 push、rebase/force-push、relaunch/card-launch、开 issue 或对外联系。所有脚本和原始日志留在仓库外。
 
-HOLD 保持，原因：vv 标签范围冲突未裁定，缺本轮 A/B 状态比较。真实板未验证。Mac 未验证。
+由首席执行修订解除顺序：P1/P2 已合入 → 裁定旧 expected-materials-regions 与 assembly-dup-material 为 RETIRED 并移出 HOLD → via-annulus 执行 relaunch.sh --dry-run 后 RESUME=verify。本卡仅给出证据与解除判定，没有执行这些动作。
+
+HOLD 可解除。真实板未验证。Mac 未验证。
