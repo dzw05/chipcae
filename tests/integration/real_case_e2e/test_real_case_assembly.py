@@ -26,6 +26,8 @@ def assembly_params(root, source):
             table["columns"] = {key: values[:1] for key, values in table["columns"].items()}
             table.update(interpolation="constant", extrapolation="clamp")
     for name in ("fr4_eq", "copper"):
+        if any(material["id"] == name for material in library["materials"]):
+            continue
         library["materials"].append(dict(copy.deepcopy(library["materials"][0]), id=name))
     write_json(root / "materials.json", library)
     subprocess.run([importer, str(root / "board.xml"), "-o", str(root / "board.stack.json"),
@@ -41,6 +43,7 @@ def assembly_params(root, source):
     write_json(root / "assembly.json", document)
     return {"case_id": "generated-assembly", "data_class": "synthetic",
             "input": str(root / "assembly.json"), "material_map": None, "materials": None,
+            "linear": {"preconditioner": "gamg", "rtol": 1e-12},
             "mesh": {"nx": 4, "ny": 4, "levels": 0, "max_ratio": 100, "min_elems_per_layer": 1}}
 
 
