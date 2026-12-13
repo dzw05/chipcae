@@ -1465,6 +1465,23 @@ def _w5_comparison(primary, reference):
     return passed, diagnostic
 
 
+def _femvem_w3_variant(case: dict) -> dict:
+    variant = copy.deepcopy(case)
+    variant["constraints"] = {"fixed": [{"target": "face:zmin"}]}
+    variant["solver"]["linear"]["preconditioner"] = "boomeramg"
+    return variant
+
+
+def _femvem_w5_variant(case: dict) -> dict:
+    variant = copy.deepcopy(case)
+    solvers = {"fvm.conduction": "fem.conduction", "fem_vem.solid": "fem.solid"}
+    for physics in variant["physics"]:
+        physics["solver"] = solvers.get(physics["solver"], physics["solver"])
+    variant.pop("x-vem-order", None)
+    variant["solver"]["linear"]["preconditioner"] = "direct"
+    return variant
+
+
 def _auxiliary(record, folder, inputs, case, exes, mpi, timeout_s, source_root, primary):
     if record["kind"] == "thermal" or "W1" not in record["checks"]:
         return
@@ -1479,8 +1496,10 @@ def _auxiliary(record, folder, inputs, case, exes, mpi, timeout_s, source_root, 
             record["notes"].append("W5: FEM comparison is a synthetic noncut assertion; real result diagnostic only")
         record["notes"].append("W4: uniform T_ref auxiliary assertion applies to synthetic inputs")
         return
-    variants = ["W3", "W4", "W5"] if record["kind"] == "warpage" and not femvem else ["W4"]
+    variants = ["W3", "W4", "W5"] if record["kind"] == "warpage" else ["W4"]
     for name in variants:
+        if femvem and name == "W3" and primary is None:
+            continue
         if name == "W5" and primary is None:
             record["notes"].append("W5: primary np1_r1 unavailable; FEM comparison interrupted")
             continue
@@ -1488,7 +1507,11 @@ def _auxiliary(record, folder, inputs, case, exes, mpi, timeout_s, source_root, 
             record["notes"].append("W5: noncut FEM comparison inapplicable to cut input")
             continue
         variant = copy.deepcopy(case)
-        if name == "W3":
+        if femvem and name == "W3":
+            variant = _femvem_w3_variant(case)
+        elif femvem and name == "W5":
+            variant = _femvem_w5_variant(case)
+        elif name == "W3":
             variant["constraints"] = {"fixed": [{"target": "face:zmin"}]}
         elif name == "W4":
             variant["loads"] = [dict(type="fixed_temperature", target=face, T=variant["physics"][1]["T_ref"])
@@ -1532,6 +1555,9 @@ def _auxiliary(record, folder, inputs, case, exes, mpi, timeout_s, source_root, 
                 record["notes"].extend((message, follow_up))
                 print(message)
                 print(follow_up)
+        if femvem and name in ("W3", "W5") and type(record["checks"][name]) is bool:
+            prefix = name + ": not covered under fem_vem"
+            record["notes"] = [note for note in record["notes"] if not note.startswith(prefix)]
         if record["checks"][name] is False:
             record["notes"].append(name + " auxiliary assertion failed")
 

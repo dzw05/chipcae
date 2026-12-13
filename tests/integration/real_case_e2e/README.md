@@ -233,13 +233,29 @@ readiness 与 W1 设置该布尔值，并持久化到 `run_record.json`；只有
 因此 C1 失败不抹去已经验证方法串与力学事件的 QoI；提前退出且未收集结果时不补造该字段。
 
 warpage 适用检查为 C1–C10 与 W1–W5，与 FVM 模式逐项相同；assembly 保留 A1/A2/A3，并按力学
-readiness 添加 W1/W2/W4。该模式只为合成输入运行 W4 均匀 T_ref 变体，
-保留精确温度/零位移断言，不调用主运行的线性收敛门；真实输入不启动辅助变体。
-W3 固定面约束核对与 W5 的 FEM/direct 对照尚未实现，因此该模式的 warpage
-记录从初始化起将这两项检查显式记为 false，包括输入校验失败、依赖缺失及流水线提前退出。
-notes 分别说明 `not covered under fem_vem` 和 `fem_vem 实现未补齐，另开卡补`。
-W3/W5 保留在完整性及 verdict 判定中；补齐实现前，即使其他检查全通过，warpage
-整体仍为 `fail`（exit_code 1；输入用法错误保留 exit_code 2）。
+readiness 添加 W1/W2/W4。合成 warpage 主运行后按 W3、W4、W5 顺序各运行一次 np1 变体；
+assembly 仍只运行 W4。W3 深拷贝主 case，将 constraints 替换为
+`{"fixed":[{"target":"face:zmin"}]}`，并显式使用 `boomeramg`；热物理、
+`fem_vem.solid`、`x-vem-order` 与其他字段保持不变。沿用原检查器，要求所有最小 z
+点的三个位移分量精确等于零，包含 `-0.0`，不使用容差。
+
+W4 保留均匀 T_ref 的精确温度/零位移断言，不调用主运行的线性收敛门。
+W5 在无切割且主 np1_r1 可用时，深拷贝主 case，将热物理改为 `fem.conduction`、
+力学改为 `fem.solid`，删除顶层 `x-vem-order`，预条件子改为 `direct`。
+物理 id、温度引用、约束、载荷、网格与其他求解设置保留。参考 PV 来自该独立 FEM
+运行的 manifest；主、参考 PV 必须有限且严格为正，顶面中心相对四角的方向符号必须
+相同且非零，并满足 `abs(primary_pv-reference_pv)/reference_pv <= 0.05`。
+有效 fem_vem 方法串直接得到 Boolean 判定，不使用 FVM 的 PROVISIONAL 分支。
+
+W3/W5 从初始化起为 false；真正判出 true/false 后只删除对应的
+`not covered under fem_vem` 过渡 note，失败仍追加原有 auxiliary assertion failed note。
+输入校验、就绪、依赖、import/preview 提前退出，或变体产品/读回失败时，未判定检查保留
+false 与过渡 notes；产品失败还使 C1 为 false 并保留 stderr 摘录。
+缺失主 np1_r1 时不运行 W3/W5；切割输入不运行 W5，保留 false、过渡 note 与原有不适用说明。
+真实输入不启动辅助变体，当前仍保留 W3/W5 的 false 与过渡 notes；与 FVM 相同的
+nullable 真实输入口径及切割输入的 C9 豁免仍待架构师与 INT/vv 确认，尚未启用。
+所有适用检查通过时整体为 `pass`（exit_code 0），任一为 false 时为 `fail`
+（exit_code 1；输入用法错误保留 exit_code 2）。
 所有新记录保留 0.2 schema；FVM 记录及其检查适用性不变。FEM/VEM 契约变更
 须经契约所有者会签。
 输出点 DoF 口径仍需 INT/vv 会签。

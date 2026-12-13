@@ -1959,6 +1959,16 @@ class DriverControlFlow(ContractTest):
                     self.assertTrue(any(n.startswith("W5: not covered under fem_vem")
                                         for n in record["notes"]))
 
+    def test_femvem_missing_primary_preserves_both_pending_checks_without_w3_w5_solves(self):
+        params = self.prepare_femvem()
+        record, folder = self.femvem_auxiliary(params, primary=False)
+        self.assert_femvem_pending_checks(record)
+        self.assertEqual([entry["stage"] for entry in record["commands"]
+                          if entry["stage"].startswith("solve_")], ["solve_W4"])
+        self.assertFalse((folder / "auxiliary/W3").exists())
+        self.assertFalse((folder / "auxiliary/W5").exists())
+        self.assertIn("W5: primary np1_r1 unavailable; FEM comparison interrupted", record["notes"])
+
     def test_femvem_pipeline_success_and_individual_w3_w5_failures_persist(self):
         for failed in (None, "W3", "W5"):
             with self.subTest(failed=failed):
