@@ -208,10 +208,11 @@ class CaseLinearControls(unittest.TestCase):
         for pc, order in COMBINATIONS:
             with self.subTest(pc=pc, order=order):
                 _, (_, default_iterations, _) = self.baseline(pc, order)
-                run = self.runs.run(pc, order, "rtol-loose", {"rtol": 1e-3})
+                # M3's brief correction keeps the loose stop inside the unchanged R5 gate.
+                run = self.runs.run(pc, order, "rtol-loose", {"rtol": 1e-9})
                 _, iterations, _ = self.success(run, pc, order)
                 self.assertLess(iterations, default_iterations,
-                                "solver ignored solver.linear.rtol=1e-3")
+                                "solver ignored solver.linear.rtol=1e-9")
 
     def test_strict_rtol_improves_true_residual(self):
         for pc, order in COMBINATIONS:
