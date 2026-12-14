@@ -74,6 +74,33 @@ def stage_runtime():
     })
 
 
+def symlink_tmpdir(test):
+    """Repeat the same contract with a fresh fixture below a symlinked temp root."""
+    @wraps(test)
+    def run(self):
+        with self.subTest(tmpdir="default"):
+            test(self)
+        with self.subTest(tmpdir="symlink"):
+            with tempfile.TemporaryDirectory(prefix="chipcae-linked-tmp-") as tmp:
+                real = Path(tmp).resolve() / "real"
+                real.mkdir()
+                link = real.parent / "link"
+                link.symlink_to(real, target_is_directory=True)
+                linked = type(self)(test.__name__)
+                # Use unittest's setUp/cleanup lifecycle without recursing into this wrapper.
+                setattr(linked, test.__name__, lambda: test(linked))
+                result = unittest.TestResult()
+                # tempfile caches its root; TMPDIR also reaches any child interpreters.
+                with patch.object(tempfile, "tempdir", str(link)), \
+                        patch.dict(os.environ, {"TMPDIR": str(link)}):
+                    linked.run(result)
+                details = "\n".join(trace for _, trace in result.failures + result.errors)
+                self.assertTrue(result.wasSuccessful(), details)
+                for _, reason in result.skipped:
+                    self.skipTest(reason)
+    return run
+
+
 def write_json(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value), encoding="utf-8")
@@ -226,7 +253,7 @@ class ContractTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="chipcae-realcase-test-")
         self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
+        self.root = Path(self.tmp.name).resolve()
 
     @property
     def h5py(self):
@@ -265,8 +292,9 @@ class PeakRssUnits(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="chipcae-peak-rss-test-")
         self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
+        self.root = Path(self.tmp.name).resolve()
 
+    @symlink_tmpdir
     def test_linux_measured_rss_preserves_kib(self):
         real_wait4 = os.wait4
 
@@ -284,6 +312,7 @@ class PeakRssUnits(unittest.TestCase):
         self.assertIs(type(entry["peak_rss_kib"]), int)
         self.assertEqual(entry["peak_rss_kib"], 2097152)
 
+    @symlink_tmpdir
     def test_darwin_measured_rss_converts_bytes(self):
         real_wait4 = os.wait4
 
@@ -1118,6 +1147,7 @@ class IOByteContracts(ContractTest):
         paths[1].write_bytes(b"12345678")
         self.assertEqual(count(paths[0].parent), expected + 1)
 
+    @symlink_tmpdir
     def test_i6_deduplicates_resolved_paths_and_follows_symlink_target(self):
         target = self.root / "field.vtkhdf"
         target.write_bytes(b"1234567")
@@ -1156,6 +1186,7 @@ class IOByteContracts(ContractTest):
         record["commands"][0]["bytes_out"] = value
         self.assertNotIn("commands[0].bytes_out", driver._missing(record))
 
+    @symlink_tmpdir
     def test_i6_invalid_or_unstatable_collection_returns_no_partial_total(self):
         count = self.byte_helper("_i6_bytes")
         regular = self.byte_helper("_regular_file_bytes")
@@ -1181,9 +1212,19 @@ class IOByteContracts(ContractTest):
                 elif mode == "invalid_file":
                     paths[0].write_bytes(b'{"steps":[{"file":17}]}')
                 original_stat = os.stat
+                resolving = False
 
                 def stat(path, *args, **kwargs):
-                    if mode == "stat_error" and Path(path) == paths[2]:
+                    nonlocal resolving
+                    # resolve() can call os.stat; nested calls must use the real stat.
+                    if resolving:
+                        return original_stat(path, *args, **kwargs)
+                    resolving = True
+                    try:
+                        matches = mode == "stat_error" and Path(path).resolve() == paths[2].resolve()
+                    finally:
+                        resolving = False
+                    if matches:
                         raise PermissionError("synthetic target stat failure")
                     return original_stat(path, *args, **kwargs)
 
@@ -1192,6 +1233,7 @@ class IOByteContracts(ContractTest):
                     if mode in ("target_missing", "directory", "stat_error"):
                         self.assertIsNone(regular(paths[1:]))
 
+    @symlink_tmpdir
     def test_regular_file_size_comes_from_following_stat_not_content_length(self):
         target = self.root / "field"
         target.write_bytes(b"1234567")
@@ -1199,10 +1241,20 @@ class IOByteContracts(ContractTest):
         alias.symlink_to(target.name)
         count = self.byte_helper("_regular_file_bytes")
         original_stat = os.stat
+        resolving = False
 
         def stat(path, *args, **kwargs):
+            nonlocal resolving
             result = original_stat(path, *args, **kwargs)
-            if Path(path) in (target, alias):
+            # Keep stat calls made by resolve() outside the size override.
+            if resolving:
+                return result
+            resolving = True
+            try:
+                matches = Path(path).resolve() in (target.resolve(), alias.resolve())
+            finally:
+                resolving = False
+            if matches:
                 fields = list(result)
                 fields[6] = 101  # st_size; a distinct oracle from the seven-byte content.
                 return os.stat_result(fields)
@@ -1260,6 +1312,7 @@ class IOByteContracts(ContractTest):
                           "Path(sys.argv[sys.argv.index('-o')+1]).write_text('{}')\n")
         return inputs, {"solve": str(solver)}, self.root / "source"
 
+    @symlink_tmpdir
     def test_solve_and_started_readback_record_unavailable_i6_as_exact_missing_paths(self):
         inputs, exes, source = self.solve_fixture()
         template = self.root / "template"
@@ -1276,9 +1329,20 @@ class IOByteContracts(ContractTest):
                         paths[2].mkdir()
                 output = self.root / mode
                 original_stat = os.stat
+                resolving = False
 
                 def stat(path, *args, **kwargs):
-                    if mode == "stat_error" and Path(path) == output / "out/step-1.vtkhdf":
+                    nonlocal resolving
+                    # resolve() can call os.stat; nested calls must use the real stat.
+                    if resolving:
+                        return original_stat(path, *args, **kwargs)
+                    resolving = True
+                    try:
+                        matches = (mode == "stat_error" and Path(path).resolve()
+                                   == (output / "out/step-1.vtkhdf").resolve())
+                    finally:
+                        resolving = False
+                    if matches:
                         raise PermissionError("synthetic output stat failure")
                     return original_stat(path, *args, **kwargs)
 
@@ -3007,6 +3071,7 @@ raise SystemExit(driver.main(sys.argv[2:]))
                 self.assertEqual(read_json(paths[0])["exit_code"], result.returncode)
                 self.assertEqual(self.calls(), [])
 
+    @symlink_tmpdir
     def test_malformed_cli_allocates_exactly_one_usage_record(self):
         params_path = self.root / "params.json"
         variants = (("{", []), ("[]", []), (json.dumps(self.params), ["--unknown"]),
@@ -3055,6 +3120,7 @@ raise SystemExit(driver.main(sys.argv[2:]))
                 self.assertEqual(check_file(paths[0].parent / "result.json"), [])
                 self.assertEqual(self.calls(), [])
 
+    @symlink_tmpdir
     def test_malformed_cli_finalizes_once_with_usage_diagnostics(self):
         params_path = self.root / "params.json"
         variants = (("{", []), ("[]", []), (json.dumps(self.params), ["--unknown"]),
