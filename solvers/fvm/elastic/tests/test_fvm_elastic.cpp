@@ -970,6 +970,19 @@ void coarse_acceptance(Suite& s) {
         s.run("coarse deflation " + name + " manufactured coarse solve",
               [&] { coarse_round_trip(m); });
     }
+    s.run("coarse deflation single-layer plate uniform-temperature expansion", [] {
+        const auto m = grid(axis(4), axis(4), axis(1, 0.05));
+        const auto p = problem(m, isotropic(25e9, 0.3));
+        const auto r = solve(m, p, MPI_COMM_SELF);
+        coarse_physical_convergence(m, p, r);
+        const double strain = 80e-5;
+        const M3 expansion{strain, 0, 0, 0, strain, 0, 0, 0, strain};
+        field_near(r.U_cell,
+                   affine(m.centroid, expansion, scale(center(m), -strain)),
+                   1e-10 * length(m) * strain,
+                   0,
+                   "single-layer free expansion");
+    });
     s.run("coarse Cholesky accepts SPD manufactured solve", [] {
         const auto x = detail::elastic_coarse_factor_test_probe({4, 1, 1, 3}, {2, -3});
         require(static_cast<bool>(x), x ? "" : "SPD coarse factor: " + x.error().reason);
