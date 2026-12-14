@@ -1,14 +1,16 @@
-# 合成装配 E2E HOLD 解除证据（2026-12-13 续验）
+# 合成装配 E2E HOLD 解除证据（2026-12-14 审查修正，保留 12-13 实测）
 
-HOLD 可解除。vv 比较按修订允许的基线状态逐项判定；既有失败、Skipped 和禁跑项均未计为通过。
+HOLD 保持，原因：A→H 包含 P1 之外的上游提交，不满足验收第 10 条「差别只有 P1」的比较范围，现有证据不足以解除 HOLD。既有失败、Skipped 和禁跑项均未计为通过。
 
-**实测**：本轮 Git 查询、两套干净 Release 构建、CTest、装配归档与 jacobi 对照。**读码结论**：门和历史材料语义对照。**引用**：上轮首次 M3 失败及 brief 历史数字，不计入本轮通过数。真实板未验证。Mac 未验证。
+本次审查修正撤回先前解除判定；下文 2026-12-13 的构建、运行、映射表和归档仍按原提交与原状态保留，不能替代符合提交范围的比较。[U-20261213-052] 仅调整真实板 kind 的测试排除范围，没有放宽 A/H 的提交范围要求。
+
+**2026-12-13 实测**：Git 查询、两套干净 Release 构建、CTest、装配归档与 jacobi 对照。**读码结论**：门和历史材料语义对照。**引用**：上轮首次 M3 失败及 brief 历史数字，不计入本轮通过数。真实板未验证。Mac 未验证。
 
 本 README 续接已提交的 a057daa64f953f628956cf12da8943c730e3b40a：先前实施已在下述新建干净 A/H 树完成 Release 构建、独立验收和 jacobi 对照；本次开工 fetch 后 origin/main 仍为同一 H，只补跑修订 [U-20261213-052] 允许的 vv 比较。两源码树仍干净、完整 SHA 和两份有效 cache 的 SHA256 与归档一致，故续用已有构建，未重复创建树或重跑已通过的独立验收。
 
 本次实测/重新校验：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/vv-scope-20261213T064726Z/preflight.json`、`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/vv-scope-20261213T064726Z/environment.json`；原三轮各 94 个文件的大小和 SHA256 全部复核，重新计算 digest、HDF5 材料和零位移并交叉核对 solver/FVM_LINEAR 事件：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/vv-scope-20261213T064726Z/archive-inventory-revalidated.json`、`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/vv-scope-20261213T064726Z/prior-acceptance-revalidated.json`。静态门/六历史材料与完整 Git diff 复核：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/vv-scope-20261213T064726Z/static-revalidated.json`、`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/vv-scope-20261213T064726Z/diff-gates-revalidated.json`。helper 按当前文件刷新；两侧运行环境逐项相同（仅证据队列与 TMPDIR 各自独立），未另调配置、求解参数或门。环境对照：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/vv-scope-20261213T064726Z/execution-environment-comparison.json`。
 
-最终复核（2026-12-13 17:32 +08:00）：本次从 1ad5c3f6a9ebf3da4a60396816b91e37271723ea 续跑，开工 `git fetch origin` exit 0，origin/main 仍为下表 H；重新查询远端、核对 P1/P2/M3 祖先、A=P1 第一父提交、两源码树干净和 Release cache 与原归档逐字相同。刷新 helper 后通过普通 `ctest` 执行 6 次 **仅注册查询**：A/B 全量与排除后 vv 清单各一次，另查 realcase/M3；仍分别为 40→38、2、4 项。所有 CTest 均解析到 `/workspace/tasks/shim/ctest`，查询前可用内存大于 4 GiB、load1 小于 6。此次没有重新配置、构建或执行测试；下文运行时间、RSS 与收敛数字仍归属于此前实测。
+历史最终复核（2026-12-13 17:32 +08:00）：本次从 1ad5c3f6a9ebf3da4a60396816b91e37271723ea 续跑，开工 `git fetch origin` exit 0，origin/main 仍为下表 H；重新查询远端、核对 P1/P2/M3 祖先、A=P1 第一父提交、两源码树干净和 Release cache 与原归档逐字相同。刷新 helper 后通过普通 `ctest` 执行 6 次 **仅注册查询**：A/B 全量与排除后 vv 清单各一次，另查 realcase/M3；仍分别为 40→38、2、4 项。所有 CTest 均解析到 `/workspace/tasks/shim/ctest`，查询前可用内存大于 4 GiB、load1 小于 6。此次没有重新配置、构建或执行测试；下文运行时间、RSS 与收敛数字仍归属于此前实测。
 
 ```bash
 python3 -B /workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/final-audit-20261213T093000Z/audit.py
@@ -34,7 +36,30 @@ python3 -B /workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evid
 
 旧 expected-materials head=2bf7c38d6aefecdc14c5d267a48f7590db10288e，dup-material head=fcef228d8e06cd1b6341b7a77b93e7bf4dfb0b32；远端仍存在，按修订不合入确认树。默认 AMG 卡已退役，驱动保持默认 jacobi；P1 仅令 assembly 夹具显式 gamg。
 
-新 worktree：A=`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/baseline`，H=`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/confirmation`。普通 detached 检出，无手工 merge/cherry-pick/补丁，无冲突。修订要求 M=H，A≠H。A→H 还包含 P1 之后的上游提交（含 #482、#484–#492），不是只有 P1；不作单因素归因。
+历史新 worktree：A=`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/baseline`，H=`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/confirmation`。普通 detached 检出，无手工 merge/cherry-pick/补丁，无冲突。验收同时要求 M=H、A=P1 第一父提交且 A/H 只差 P1。实际 A→H 共 11 个提交，除 P1 外还有 10 个上游提交（#482、#484–#492），因此提交范围不符合，不能据此解除 HOLD；仅声明「不作单因素归因」不足以满足该条件。
+
+2026-12-14 Git 范围实测（原始输出与完整额外提交列表：`/workspace/tasks/logs/vv-int-real-case-hold-release-verify-review-20261214/scope.json`）：
+
+```bash
+git rev-parse 4e048294db17e0de48293ada7cc6fb550c805ff6^1
+# 3785413d42c53e312fdd984d6f38952a2bf049f2
+git rev-list --count 3785413d42c53e312fdd984d6f38952a2bf049f2..0b975188babe4a21d5004570358cca0da7b7f010
+# 11
+git rev-list --count 4e048294db17e0de48293ada7cc6fb550c805ff6..0b975188babe4a21d5004570358cca0da7b7f010
+# 10
+git diff 3785413d42c53e312fdd984d6f38952a2bf049f2...4e048294db17e0de48293ada7cc6fb550c805ff6 --stat
+```
+
+仅 P1 的静态差异为：
+
+```text
+ .../real_case_e2e/test_real_case_assembly.py       |   3 +
+ .../real_case_e2e/test_real_case_unit.py           | 137 +++++++++++++++++++++
+ tools/vv/real_case_e2e.py                          |   5 +-
+ 3 files changed, 144 insertions(+), 1 deletion(-)
+```
+
+它与下文 A...H 的 20 文件差异不同。该静态核对没有提供 A/P1 配对实跑，不能把它与 H 的运行结果拼接为符合范围的验收。A 已由验收固定，H 又要求取开工时 main；现有记录无法同时满足「只差 P1」。在比较口径得到协调并补齐相应实跑证据前，保持 HOLD；不擅自把 H 改称 P1、不移动 A，也不在确认树反向补丁删去其它提交。
 
 ## 完整命令与配置
 
@@ -342,7 +367,7 @@ git diff 3785413d42c53e312fdd984d6f38952a2bf049f2...0b975188babe4a21d5004570358c
 git diff 3785413d42c53e312fdd984d6f38952a2bf049f2...0b975188babe4a21d5004570358cca0da7b7f010 | rg -n '^[-+].*(rtol|max_iter|PARALLEL_RTOL|energy_imbalance|synthetic_noncut_warpage_rtol|TIMEOUT|SKIP|xfail)'
 ```
 
-完整 diff/stat、命令与 exit：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/diff-full.log`、`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/diff-stat.log`、`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/diff-commands.json`。M...H 的空 diff 也保留在 diff-m-h.log；实质门核对采用修订要求的 A...H。
+完整 diff/stat、命令与 exit：`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/diff-full.log`、`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/diff-stat.log`、`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/diff-commands.json`。M...H 的空 diff 也保留在 diff-m-h.log；下列门核对实际使用 A...H，包含额外上游改动，仅保留为历史观察，不作为「只差 P1」的验收证据。
 
 ```text
 .github/workflows/ci.yml                           |    8 +-
@@ -470,7 +495,7 @@ thermal.cpp 不能声称整文件未改；移除唯一新增 TSIRM 块后与 A �
 
 excluded bodies 用例中的铜来自显式请求的 part；被排除的层自身贡献为空。layer+regions 保留层材料 fr4_eq；没有改为将该层所有 region 材料并入。
 
-## vv 标签比较（修订范围，实测）
+## vv 标签历史比较（测试排除范围符合，提交范围不符合；实测）
 
 按 2026-12-13 裁定 [U-20261213-052]，两侧执行相同 `-L vv -E '^realcase_real_case_(thermal|warpage)$'`；仅排除这两项。先 A，后 B（H），各运行一次，未使用 -LE 或其它排除项。以下四份注册原文均 exit 0；A/B 都从 40 项减少为 38 项，差集恰好为两项禁跑 kind。`/workspace/vv-int-real-case-hold-release-verify-20261213T022819Z/evidence/vv-scope-20261213T064726Z/registration-validation.json`。
 
@@ -753,16 +778,34 @@ ctest --test-dir /workspace/vv-int-real-case-hold-release-verify-20261213T022819
 - `vvccx_regen_l1`：A/B 均因 `SKIP: ccx executable unavailable: ccx` 返回 77（内部 23 项、4 skipped）；mock 的依赖诊断与真实跳过区分，以最终实际依赖缺失行为为准。
 - `field_compare_outline_bbox`：A/B 均 `SKIP: BLOCKED-BY #205 (column_gmg rejects outline without cut cells)`，返回 77。两项 JUnit 虽写 status=notrun，同时明确 `<skipped message="SKIP_RETURN_CODE=77">`，故与 CTest 原文一致分类为 Skipped；真实 NotRun=0。未将跳过改记通过。
 
-无未裁定的基线失败转移；缺失项、Passed 退化、新增非 Passed 均为空，vv 比较规则满足。这里的通过指修订规定的 A/B 非退化判定，CTest 两次 exit=8 与既有 Failed/Skipped 均原样保留。
+历史映射中缺失项、Passed 退化、新增非 Passed 均为空；这只说明所测 A/H 的状态未退化。由于提交范围不符合，不能判定验收第 10 条满足，也不能据此解除 HOLD。CTest 两次 exit=8 与既有 Failed/Skipped 均原样保留。
+
+## 2026-12-14 审查修正核验（实测）
+
+审查开工树为 04f0b160c9ea580c4ac08c50e19e32b8fe62d24d；`git fetch origin` exit 0，origin/main 为 2985071ace6abbc96e6e05acb642d40bf5ec0971。本轮仅修改 README，在 `/workspace/chipcae-vv-int-real-case-hold-release-verify` 的既有 `build` 目录核验，未把当前工作树冒称原 H 或 P1 确认树。
+
+刷新 `full-ctest-env.sh build /workspace/briefs/vv-int-real-case-hold-release-verify.md` 后恢复 `/workspace/tasks/shim` 到 PATH 首位。cache 为 Release，tests/HDF5/MFEM/ECAD/MPI/OCCT 均 ON；`cmake --build build -j2` exit 0（`ninja: no work to do`）。证据根：`/workspace/tasks/logs/vv-int-real-case-hold-release-verify-review-20261214`，构建输出为同目录 `build.log`。
+
+`related-tests.sh --name vv-int-real-case-hold-release-verify` 未找到测试映射（原文 `related-tests.stderr`），未将空正则传给 CTest；按其提示仅运行 brief 明确命名的验收测试。注册查询仍恰为 realcase 两项与 M3 四项（`registration-realcase.log`、`registration-m3.log`）。实际 CTest 命令如下；JUnit 输出选项、环境与资源包装的完整命令保存在同目录 `tests.sh`、`tests.log`：
+
+```bash
+ctest --test-dir build -R '^realcase_real_case_unit$' --output-on-failure -j1
+ctest --test-dir build -R '^realcase_real_case_assembly$' --output-on-failure -j1
+ctest --test-dir build -R '^(solve_fvm_default_amg|solve_fvm_thermal|solve_fvm_elastic|fvm_fvm_case_e2e)$' --output-on-failure -j1
+```
+
+unit 为 1/1 Passed，内部 212 项 OK、无 skip；assembly 以独立 TMPDIR 连续执行 3 次，均 Passed，日志无 SKIP/NEEDS-ATTENTION；M3 四项 4/4 Passed。共 8 次 CTest 执行全部 Passed，0 Failed/Skipped。每轮启动均满足内存/load 条件，单进程采样峰值最大 1111.898 MiB，未触发 4096 MiB 限制。各轮 `unit`、`assembly-1`、`assembly-2`、`assembly-3`、`m3` 子目录保留 output.log、LastTest.log、results.xml、metrics.json 和 wait4 time.txt。
+
+本轮范围核验与证据保留检查：同目录 `scope-check.py`、`scope-before.log`、`scope-after.log`、`scope.json`、`verify.py`、`verification.json`。修正前核验因不合范围却声称解除而 exit 1，修正后 exit 0；历史 28 段命令/输出及 174 行表格逐字保留。本轮未重跑 vv 标签 A/B 比较，这些单树回归结果不能补足「只差 P1」的比较证据，HOLD 结论不变。
 
 ## 偏差、结论与首席解除顺序
 
-按 brief 12-12 修订取代旧计划：P1 改为 #483；P2 #477 已合入；确认树只检出 main、不合并旧 HOLD 分支；A=P1 第一父提交。保留历史首次 TSIRM 失败，现有 H 已含 #492。A→H 还含其它上游改动，不能作单因素归因。本次因 main 固定为同一 H、两源码树 HEAD 和 cache 与先前实施一致，续用已经创建和构建的两套树，未重复构建；先前已通过的独立验收只重新校验原始证据。
+按 brief 12-12 修订取代旧计划：P1 改为 #483；P2 #477 已合入；历史确认树只检出 main、不合并旧 HOLD 分支；A=P1 第一父提交。保留历史首次 TSIRM 失败，历史 H 已含 #492。2026-12-13 因 main 固定为同一 H、两源码树 HEAD 和 cache 与先前实施一致，续用已经创建和构建的两套树；先前已通过的独立验收只重新校验原始证据。该复用没有解决 A/H 只差 P1 的要求；2026-12-14 审查修正将此列为当前 HOLD 原因。
 
-按 brief 12-13 修订 [U-20261213-052]，原 vv 范围冲突已解决：仅以同一 -E 正则排除 thermal/warpage，四份完整清单证明无额外排除，A/B 实际各执行 38 项。旧 brief-scope-conflict.json 和旧提交的 HOLD 结论保留作历史，不再作为当前未裁定原因。本次比较满足修订的逐项非退化规则，保留既有失败和跳过。
+按 brief 12-13 修订 [U-20261213-052]，真实板 kind 的运行范围冲突已解决：仅以同一 -E 正则排除 thermal/warpage，四份完整清单证明无额外排除，A/B 实际各执行 38 项。该裁定没有豁免提交范围；测试清单与状态映射符合，仍不足以证明本卡验收满足。旧 brief-scope-conflict.json、全部原始失败与跳过记录保留。
 
-唯一入库产物为本 README；没有改源码、测试、CMake、接口、schema、断言、门值或注册。无 C/C++ 修改，clang-format -i / --dry-run --Werror 不适用。未运行全量 CTest、真实板 kind 或 Mac；未 push、rebase/force-push、relaunch/card-launch、开 issue 或对外联系。所有脚本和原始日志留在仓库外。
+唯一入库产物为本 README；没有改源码、测试、CMake、接口、schema、断言、门值或注册。无 C/C++ 修改，clang-format -i / --dry-run --Werror 不适用。未运行全量 CTest、真实板 kind 或 Mac；未 rebase/force-push、relaunch/card-launch、开 issue 或对外联系。所有脚本和原始日志留在仓库外。
 
-由首席执行修订解除顺序：P1/P2 已合入 → 裁定旧 expected-materials-regions 与 assembly-dup-material 为 RETIRED 并移出 HOLD → via-annulus 执行 relaunch.sh --dry-run 后 RESUME=verify。本卡仅给出证据与解除判定，没有执行这些动作。
+解除顺序暂不启动。待比较范围协调并有符合口径的实跑证据后，才由首席执行：P1/P2 已合入 → 裁定旧 expected-materials-regions 与 assembly-dup-material 为 RETIRED 并移出 HOLD → via-annulus 执行 relaunch.sh --dry-run 后 RESUME=verify。本卡没有执行这些动作。
 
-HOLD 可解除。真实板未验证。Mac 未验证。
+HOLD 保持，原因：A/H 不满足只差 P1 的比较范围，解除结论尚未建立。真实板未验证。Mac 未验证。
