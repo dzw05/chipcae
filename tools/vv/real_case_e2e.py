@@ -510,7 +510,10 @@ def _check_w4(run_dir: Path, events: list[dict], T_ref: float, mechanics: str = 
         return False
     try:
         summary = _summary(run_dir)
-        if (summary["T_max"]["value"] != T_ref
+        # Uniform temperature readback allows at most four ULPs of T_ref.
+        temperature_atol = 4 * math.ulp(T_ref)
+        if (not math.isfinite(T_ref)
+                or not abs(summary["T_max"]["value"] - T_ref) <= temperature_atol
                 or any(summary[key]["value"] != 0 for key in ("warpage_pv", "U_mag_max"))):
             return False
         has_temperature = False
@@ -518,9 +521,11 @@ def _check_w4(run_dir: Path, events: list[dict], T_ref: float, mechanics: str = 
             for block in _volume_blocks(output):
                 temperature = block["PointData/T"][...]
                 has_temperature |= bool(temperature.size)
-                if not np.all(temperature == T_ref) or not np.all(block["PointData/U"][...] == 0):
+                if (not np.all(np.abs(temperature - T_ref) <= temperature_atol)
+                        or not np.all(block["PointData/U"][...] == 0)):
                     return False
-                if "CellData/T_cell" in block and not np.all(block["CellData/T_cell"][...] == T_ref):
+                if ("CellData/T_cell" in block
+                        and not np.all(np.abs(block["CellData/T_cell"][...] - T_ref) <= temperature_atol)):
                     return False
         return has_temperature
     except (OSError, ValueError, KeyError, TypeError):

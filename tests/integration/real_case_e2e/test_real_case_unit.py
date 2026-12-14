@@ -607,6 +607,68 @@ class ThermalChecks(ContractTest):
 
 
 class WarpageChecks(ContractTest):
+    def uniform_run(self, T_ref=298.15, mechanics="fvm.solid"):
+        run = make_run(self.root / "uniform", mechanics=mechanics)
+        self.edit_manifest(lambda m: [q.update(value=T_ref if q["name"] == "T_max" else 0.)
+                                     for q in m["summary"]], run)
+        with self.h5py.File(vtk_path(run), "r+") as output:
+            for block in ("hex", "cut"):
+                output[f"VTKHDF/{block}/PointData/T"][...] = T_ref
+                output[f"VTKHDF/{block}/CellData/T_cell"][...] = T_ref
+        return run, driver.decode_events(run / "events.bin")
+
+    def perturb_uniform_temperature(self, run, field, value):
+        if field == "summary":
+            self.edit_manifest(lambda m: next(q for q in m["summary"] if q["name"] == "T_max")
+                               .update(value=value), run)
+        else:
+            with self.h5py.File(vtk_path(run), "r+") as output:
+                output["VTKHDF/hex/" + field][0] = value
+
+    def test_w4_uniform_temperature_accepts_zero_two_and_four_ulps(self):
+        for mechanics in ("fvm.solid", FEMVEM):
+            for T_ref in (298.15, 256.):
+                for field in ("summary", "PointData/T", "CellData/T_cell"):
+                    for ulps in (0, -2, 2, -4, 4):
+                        with self.subTest(mechanics=mechanics, T_ref=T_ref, field=field, ulps=ulps):
+                            run, events = self.uniform_run(T_ref, mechanics)
+                            self.perturb_uniform_temperature(run, field, T_ref + ulps * math.ulp(T_ref))
+                            self.assertIs(driver._check_w4(run, events, T_ref, mechanics), True)
+
+    def test_w4_uniform_temperature_rejects_five_ulps(self):
+        for mechanics in ("fvm.solid", FEMVEM):
+            for T_ref in (298.15, 256.):
+                for field in ("summary", "PointData/T", "CellData/T_cell"):
+                    for ulps in (-5, 5):
+                        with self.subTest(mechanics=mechanics, T_ref=T_ref, field=field, ulps=ulps):
+                            run, events = self.uniform_run(T_ref, mechanics)
+                            self.perturb_uniform_temperature(run, field, T_ref + ulps * math.ulp(T_ref))
+                            self.assertIs(driver._check_w4(run, events, T_ref, mechanics), False)
+
+    def test_w4_uniform_temperature_rejects_nonfinite_values_and_reference(self):
+        for value in (math.nan, math.inf, -math.inf):
+            for field in ("summary", "PointData/T", "CellData/T_cell", "T_ref"):
+                with self.subTest(field=field, value=value):
+                    run, events = self.uniform_run()
+                    T_ref = value if field == "T_ref" else 298.15
+                    if field != "T_ref":
+                        self.perturb_uniform_temperature(run, field, value)
+                    self.assertIs(driver._check_w4(run, events, T_ref), False)
+
+    def test_w4_with_four_ulp_temperature_still_requires_exact_zero_mechanics(self):
+        for field in ("PointData/U", "warpage_pv", "U_mag_max"):
+            with self.subTest(field=field):
+                run, events = self.uniform_run()
+                self.perturb_uniform_temperature(run, "PointData/T", 298.15 + 4 * math.ulp(298.15))
+                self.assertIs(driver._check_w4(run, events, 298.15), True)
+                if field == "PointData/U":
+                    with self.h5py.File(vtk_path(run), "r+") as output:
+                        output["VTKHDF/hex/PointData/U"][0, 2] = 1e-30
+                else:
+                    self.edit_manifest(lambda m: next(q for q in m["summary"] if q["name"] == field)
+                                       .update(value=1e-30), run)
+                self.assertIs(driver._check_w4(run, events, 298.15), False)
+
     def test_w1_requires_solid_residual_and_both_fvm_methods(self):
         self.assertIs(driver._check_w1(self.fixture_run, self.events()), True)
         self.assertIs(driver._check_w1(self.fixture_run, decoded_fixture(solid=False)), False)
@@ -4193,11 +4255,11 @@ class FemVemContracts(ContractTest):
                         if fault == "U":
                             data[0, 2] = 1e-30
                         else:
-                            data[0] = math.nextafter(298.15, math.inf)
+                            data[0] = 298.15 + 5 * math.ulp(298.15)
                 if fault in ("summary_T", "summary_U", "warpage"):
                     key = {"summary_T": "T_max", "summary_U": "U_mag_max", "warpage": "warpage_pv"}[fault]
                     self.edit_manifest(lambda m: next(q for q in m["summary"] if q["name"] == key)
-                                       .update(value=math.nextafter(298.15, math.inf) if key == "T_max" else 1e-30), run)
+                                       .update(value=298.15 + 5 * math.ulp(298.15) if key == "T_max" else 1e-30), run)
                 events = driver.decode_events(run / "events.bin")
                 with patch.object(driver, "_check_femvem_linear", side_effect=AssertionError(
                         "W4 zero RHS is outside the primary convergence gate")):
