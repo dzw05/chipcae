@@ -309,9 +309,13 @@ std::size_t retained_size(const ResultsPartition& p) {
 
 int rss_child(const std::string& mode, const fs::path& path) {
     const auto before = rss_kib(); // Includes ResultsReader construction in the measured interval.
+    const auto start = std::chrono::steady_clock::now();
     const auto p = mode == "ref" ? reference_all(path) : ResultsReader(path).read_cut({"T"});
+    const auto end = std::chrono::steady_clock::now();
     const auto after = rss_kib();
-    std::cout << after - before << ' ' << retained_size(p) << ' ' << before << ' ' << after << '\n';
+    // Keep all returned arrays alive through both samples; exclude spawn and teardown time.
+    std::cout << std::setprecision(17) << after - before << ' ' << retained_size(p) << ' ' << before
+              << ' ' << after << ' ' << std::chrono::duration<double>(end - start).count() << '\n';
     return 0;
 }
 
@@ -331,11 +335,16 @@ void reap(pid_t child) {
             "RSS child failed or was not reaped");
 }
 
-std::int64_t child_delta(const std::string& executable,
-                         const std::string& mode,
-                         int n,
-                         const fs::path& path,
-                         const fs::path& capture) {
+struct Measurement {
+    std::int64_t delta;
+    double seconds;
+};
+
+Measurement child_measurement(const std::string& executable,
+                              const std::string& mode,
+                              int n,
+                              const fs::path& path,
+                              const fs::path& capture) {
     SpawnActions actions;
     require(
         posix_spawn_file_actions_addopen(
@@ -356,29 +365,20 @@ std::int64_t child_delta(const std::string& executable,
     std::int64_t delta = -1;
     std::int64_t before = -1, after = -1;
     std::size_t retained = 0;
-    require(bool(input >> delta >> retained >> before >> after) && delta >= 0 && before >= 0 &&
-                after - before == delta,
-            "invalid RSS child output");
+    double seconds = 0;
+    require(bool(input >> delta >> retained >> before >> after >> seconds) && delta >= 0 &&
+                before >= 0 && after - before == delta && std::isfinite(seconds) && seconds > 0,
+            "invalid measurement child output");
     std::string extra;
     require(!(input >> extra), "unexpected RSS child output");
     std::cout << "RSS " << mode << ' ' << n << " before=" << before << " after=" << after
-              << " delta=" << delta << " retained=" << retained << '\n';
-    return delta;
+              << " delta=" << delta << " retained=" << retained << " seconds=" << seconds << '\n';
+    return {delta, seconds};
 }
 
 double median(std::vector<double> values) {
     std::sort(values.begin(), values.end());
     return values[values.size() / 2];
-}
-
-double elapsed(const std::function<ResultsPartition()>& read) {
-    const auto start = std::chrono::steady_clock::now();
-    const auto p = read();
-    const auto end = std::chrono::steady_clock::now();
-    // Observable use after the clock sample keeps the returned vectors alive during the read.
-    const volatile auto retained = retained_size(p);
-    (void)retained;
-    return std::chrono::duration<double>(end - start).count();
 }
 
 struct Checks {
@@ -410,11 +410,12 @@ void efficiency(Checks& tests,
             minima[size] = std::numeric_limits<std::int64_t>::max();
             for (int repeat = 0; repeat < 3; ++repeat)
                 minima[size] = std::min(minima[size],
-                                        child_delta(executable,
-                                                    mode == 0 ? "tonly" : "ref",
-                                                    size == 0 ? 12800 : 51200,
-                                                    size == 0 ? small : large,
-                                                    capture));
+                                        child_measurement(executable,
+                                                          mode == 0 ? "tonly" : "ref",
+                                                          size == 0 ? 12800 : 51200,
+                                                          size == 0 ? small : large,
+                                                          capture)
+                                            .delta);
         }
         slopes[mode] = minima[1] - minima[0]; // Signed slopes; do not clamp negative noise.
     }
@@ -429,12 +430,14 @@ void efficiency(Checks& tests,
     });
 
     std::vector<double> ref_times, new_times;
-    // Warm the HDF5 paths, then alternate reference/new, three samples each (five if very short).
+    // Warm the file cache, then alternate reference/new in fresh processes so one path's
+    // allocations and frees cannot bias the other's heap/page-fault cost. Time only the read
+    // inside each child, using three samples each (five if very short).
     (void)reference_all(large);
     (void)ResultsReader(large).read_cut({"T"});
     const auto sample = [&] {
-        ref_times.push_back(elapsed([&] { return reference_all(large); }));
-        new_times.push_back(elapsed([&] { return ResultsReader(large).read_cut({"T"}); }));
+        ref_times.push_back(child_measurement(executable, "ref", 51200, large, capture).seconds);
+        new_times.push_back(child_measurement(executable, "tonly", 51200, large, capture).seconds);
     };
     for (int repeat = 0; repeat < 3; ++repeat)
         sample();

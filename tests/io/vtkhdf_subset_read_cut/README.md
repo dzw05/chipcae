@@ -23,7 +23,14 @@ validated against the same independent formulas before measurements.
 
 Frozen gates: M1 <= 26624 KiB, M2 >= 29250 KiB, M1 <= 0.80*M2 and
 median(new) <= median(reference). Warm-cache timing alternates three samples
-per mode, extended to five if both medians are below 0.002 seconds. One JSON
+per mode, extended to five if both medians are below 0.002 seconds. Each timed
+sample uses the same fresh-process isolation as RSS measurement. The child times
+only the read (including ResultsReader construction), retains its result through
+the clock and RSS samples, and reports the elapsed seconds. Spawn and teardown
+are excluded. This prevents one path's allocations/frees from biasing the other
+path's heap reuse and page faults. The parent still alternates reference/new on
+the warm file cache; the reference reads all seven topology members and nine
+fields. One JSON
 line emits m1_slope_kib, m2_slope_kib, t_ref_s and t_new_s.
 
 Run in a Release HDF5 build:
