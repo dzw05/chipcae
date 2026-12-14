@@ -577,6 +577,21 @@ void nonuniform_temperature_rise(pf::Kind kind, bool mixed, bool tensor, const s
             "nonuniform rise satisfies unchanged multiplicative residual gate");
     nonuniform_parent_comparison(result, name);
 }
+
+void recovery_requires_temperature_delta() {
+    const auto test = thermal_delta_case(pf::Kind::Prism2, false, false);
+    const auto solved = take(pf::solve(test.grid, test.thermal, test.problem), "Prism2 solve");
+    // A result with only absolute temperatures cannot reconstruct the thermal load.
+    pf::Result incomplete;
+    incomplete.nodes = solved.nodes;
+    incomplete.displacement = solved.displacement;
+    incomplete.cell_nodes = solved.cell_nodes;
+    incomplete.temperature = solved.temperature;
+    incomplete.temperature_points = solved.temperature_points;
+    const auto recovered = pf::internal::k2_projected_gradients(test.problem, incomplete);
+    require(!recovered && recovered.error().path == "vem/k2/accessor",
+            "Prism2 recovery must reject a result without independently mapped temperature rise");
+}
 } // namespace
 int main(int argc, char** argv) {
     PetscSession petsc(argc, argv);
@@ -615,5 +630,7 @@ int main(int argc, char** argv) {
             suite.run("nonfinite temperature face=" + std::to_string(face) +
                           (std::isnan(value) ? " NaN" : " Inf"),
                       [&] { nonfinite_temperature(face, value); });
+    suite.run("Prism2 recovery requires independently mapped temperature rise",
+              recovery_requires_temperature_delta);
     return suite.finish();
 }

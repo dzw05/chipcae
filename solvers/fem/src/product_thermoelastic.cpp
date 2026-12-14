@@ -263,13 +263,16 @@ Local geometry(const Cell& c) {
     }
     return l;
 }
-void assemble(Local& l, const Cell& c, std::span<const double> temperature, const Problem& p) {
+void assemble(Local& l,
+              const Cell& c,
+              std::span<const double> delta_temperature,
+              const Problem& p) {
     const auto C = elasticity(c.material);
     const std::size_t n = l.nodes.size(), dim = 3 * n;
     if (c.kind == Kind::Prism1) {
         double t = 0, v = 0;
-        for (std::size_t q = 0; q < temperature.size(); ++q) {
-            t += temperature[q] * l.quadrature[q].weight;
+        for (std::size_t q = 0; q < delta_temperature.size(); ++q) {
+            t += delta_temperature[q] * l.quadrature[q].weight;
             v += l.quadrature[q].weight;
         }
         auto e = vk::prism_element({c.footprint,
@@ -277,7 +280,7 @@ void assemble(Local& l, const Cell& c, std::span<const double> temperature, cons
                                     c.z1,
                                     {c.material.young, c.material.poisson, c.material.alpha},
                                     c.eta,
-                                    t / v - p.reference_temperature,
+                                    t / v,
                                     c.material.C,
                                     c.material.alpha3});
         if (!e)
@@ -345,7 +348,7 @@ void assemble(Local& l, const Cell& c, std::span<const double> temperature, cons
         K = l.k2->stiffness;
     const auto stress =
         c.material.C ? thermal_stress(C, c.material.alpha3) : std::array<double, 6>{};
-    for (std::size_t q = 0; q < temperature.size(); ++q) {
+    for (std::size_t q = 0; q < delta_temperature.size(); ++q) {
         const auto& qp = l.quadrature[q];
         std::vector<Point> gradients;
         std::vector<double> values;
@@ -369,12 +372,11 @@ void assemble(Local& l, const Cell& c, std::span<const double> temperature, cons
                 double value = 0;
                 for (std::size_t a = 0; a < 6; ++a)
                     value += B[i][a] * stress[a];
-                f[i] += qp.weight * value * (temperature[q] - p.reference_temperature);
+                f[i] += qp.weight * value * delta_temperature[q];
             } else {
                 const double beta =
                     c.material.young * c.material.alpha / (1 - 2 * c.material.poisson);
-                f[i] += qp.weight * beta * (temperature[q] - p.reference_temperature) *
-                        (B[i][0] + B[i][1] + B[i][2]);
+                f[i] += qp.weight * beta * delta_temperature[q] * (B[i][0] + B[i][1] + B[i][2]);
             }
         }
         if (!l.k2)
@@ -651,9 +653,21 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
             fvm::map_temperature(grid, thermal.T_cell, thermal.T_face, p.heat_capacity, points);
         if (!mapped)
             return mapped.error();
+        // Subtract at the source so a uniform reference field maps to exact zero.
+        auto delta_cells = thermal.T_cell;
+        auto delta_faces = thermal.T_face;
+        for (auto& t : delta_cells)
+            t -= p.reference_temperature;
+        for (auto& t : delta_faces)
+            t -= p.reference_temperature;
+        auto mapped_delta =
+            fvm::map_temperature(grid, delta_cells, delta_faces, p.heat_capacity, points);
+        if (!mapped_delta)
+            return mapped_delta.error();
         Result result;
         result.pc_requested = *p.preconditioner;
         result.temperature = std::move(mapped.value());
+        result.temperature_delta = std::move(mapped_delta.value());
         result.temperature_points = std::move(points);
         std::map<Key, std::size_t> entities;
         std::vector<std::optional<double>> prescribed;
@@ -661,7 +675,7 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
             auto& l = local[c];
             assemble(l,
                      p.cells[c],
-                     std::span<const double>(result.temperature)
+                     std::span<const double>(result.temperature_delta)
                          .subspan(offsets[c], offsets[c + 1] - offsets[c]),
                      p);
             if (!std::all_of(l.stiffness.values.begin(),
@@ -1265,6 +1279,8 @@ mesh::Expected<std::vector<K2ProjectedGradient>> k2_projected_gradients(const Pr
     try {
         if (r.cell_nodes.size() != p.cells.size())
             return Error{"vem/k2/accessor", "result does not match the problem cells"};
+        if (r.temperature_delta.size() != r.temperature.size())
+            return Error{"vem/k2/accessor", "temperature rise size mismatch"};
         std::vector<K2ProjectedGradient> out;
         std::size_t offset = 0;
         for (std::size_t c = 0; c < p.cells.size(); ++c) {
@@ -1299,11 +1315,9 @@ mesh::Expected<std::vector<K2ProjectedGradient>> k2_projected_gradients(const Pr
                         double value = 0;
                         for (std::size_t a = 0; a < 6; ++a)
                             value += B[a] * stress[a];
-                        f[i] += qp.weight * value *
-                                (r.temperature[offset + q] - p.reference_temperature);
+                        f[i] += qp.weight * value * r.temperature_delta[offset + q];
                     } else {
-                        f[i] += qp.weight * beta *
-                                (r.temperature[offset + q] - p.reference_temperature) *
+                        f[i] += qp.weight * beta * r.temperature_delta[offset + q] *
                                 (B[0] + B[1] + B[2]);
                     }
                 }
