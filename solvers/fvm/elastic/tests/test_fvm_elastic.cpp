@@ -929,6 +929,39 @@ void coarse_physical_convergence(const ElasticMesh& m,
                 " <= attainable=" + std::to_string(attainable));
 }
 void coarse_acceptance(Suite& s) {
+    s.run("coarse spectral deflation rejects an unresolved energy gap", [] {
+        const auto x = detail::elastic_coarse_factor_test_probe({1, 0, 0, 0, 1e-10, 0, 0, 0, 5e-13},
+                                                                {1, 1, 1});
+        require(!x, "near-zero and positive modes separated by only 200 must fail closed");
+        require(
+            x.error().reason.find("FVM_ELASTIC_COARSE unresolved retained/removed spectral gap") !=
+                std::string::npos,
+            "unresolved gap is rejected before attempting a coarse solve");
+    });
+    s.run("coarse spectral deflation removes the single-layer non-rigid kernel", [] {
+        const auto m = grid(axis(4), axis(4), axis(1, 0.05));
+        const auto basis = coarse_snapshot(m);
+        require(basis.z.size() == 11, "single-layer coarse space retains eleven stiffness modes");
+        std::vector<V> kernel(m.volume.size());
+        const auto origin = center(m);
+        for (std::size_t c = 0; c < kernel.size(); ++c)
+            kernel[c][2] = (m.centroid[c][0] - origin[0]) * (m.centroid[c][1] - origin[1]);
+        const double kernel_norm = std::sqrt(coarse_inner(kernel, kernel));
+        for (std::size_t i = 0; i < basis.z.size(); ++i) {
+            near(std::abs(coarse_inner(basis.z[i], kernel)) / kernel_norm,
+                 0,
+                 1e-12,
+                 0,
+                 "retained basis is orthogonal to the discrete bilinear normal kernel");
+            for (std::size_t j = 0; j < basis.z.size(); ++j)
+                near(coarse_inner(basis.z[i], basis.z[j]),
+                     i == j ? 1.0 : 0.0,
+                     1e-12,
+                     0,
+                     "spectral basis preserves Euclidean orthonormality");
+        }
+        coarse_round_trip(m);
+    });
     const std::vector<std::pair<std::string, ElasticMesh>> meshes{
         {"uniform", grid(4, 3, 3)},
         {"graded", grid(axis(4, 1, 1.5), axis(3, 0.7, 1.3), axis(3, 0.4, 1.4))},

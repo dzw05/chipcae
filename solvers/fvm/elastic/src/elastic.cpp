@@ -1341,66 +1341,133 @@ void reconstruct(const ElasticMesh& m,
 // A small algebraic Ritz solve supplies a polynomial initial iterate. This is
 // particularly useful for long thin bodies: Jacobi alone damps bending modes
 // slowly. No beam equations or reference solution enter this coarse space.
-struct CoarseCholesky {
+// A uniform symmetric scaling preserves the Euclidean remove_rigid gauge and
+// orthonormality of Z. Unlike per-column diagonal equilibration it never divides
+// by the roundoff-sized diagonal of a discrete zero-energy mode.
+struct CoarseSpectrum {
+    static constexpr double zero_relative = 1e-12, required_gap = 1e3;
     int columns = 0;
-    std::vector<double> lower, scale;
-    void factor(const std::vector<double>& matrix, int size, PetscObject diagnostic = nullptr) {
+    double scale = 1;
+    std::vector<double> values, vectors;
+    std::vector<int> retained;
+    void factor(const std::vector<double>& matrix,
+                int size,
+                PetscObject diagnostic = nullptr,
+                bool allow_kernel = false) {
         require(size > 0 && matrix.size() == static_cast<std::size_t>(size) * size &&
                     finite(matrix),
                 "FVM_ELASTIC_COARSE invalid matrix");
         columns = size;
-        lower.assign(matrix.size(), 0);
-        scale.resize(static_cast<std::size_t>(size));
+        scale = 0;
+        for (double value : matrix)
+            scale = std::max(scale, std::abs(value));
+        if (scale == 0)
+            scale = 1;
+        std::vector<double> a(matrix.size());
+        vectors.assign(matrix.size(), 0);
+        retained.clear();
         for (int i = 0; i < size; ++i) {
-            require(matrix[size * i + i] > 0, "FVM_ELASTIC_COARSE nonpositive diagonal");
-            scale[i] = std::sqrt(matrix[size * i + i]);
-        }
-        double smallest = std::numeric_limits<double>::infinity(), largest = 0;
-        for (int i = 0; i < size; ++i)
+            vectors[size * i + i] = 1;
             for (int j = 0; j <= i; ++j) {
-                const double a = matrix[size * i + j] / scale[i] / scale[j];
-                const double b = matrix[size * j + i] / scale[j] / scale[i];
-                require(std::isfinite(a) && std::isfinite(b) && std::abs(a - b) <= 1e-12,
+                const double x = matrix[size * i + j] / scale;
+                const double y = matrix[size * j + i] / scale;
+                require(std::abs(x - y) <= 1e-12,
                         "FVM_ELASTIC_COARSE nonfinite or asymmetric scaled matrix");
-                double pivot = 0.5 * a + 0.5 * b;
-                for (int k = 0; k < j; ++k)
-                    pivot -= lower[size * i + k] * lower[size * j + k];
-                require(std::isfinite(pivot), "FVM_ELASTIC_COARSE nonfinite Cholesky pivot");
-                if (i == j) {
-                    require(pivot > 0, "FVM_ELASTIC_COARSE nonpositive Cholesky pivot");
-                    smallest = std::min(smallest, pivot);
-                    largest = std::max(largest, pivot);
-                    lower[size * i + j] = std::sqrt(pivot);
-                    petsc(PetscInfo(diagnostic,
-                                    "FVM_ELASTIC_COARSE Cholesky column=%d pivot=%.17g\n",
-                                    i,
-                                    pivot));
-                } else
-                    lower[size * i + j] = pivot / lower[size * j + j];
+                a[size * i + j] = a[size * j + i] = 0.5 * x + 0.5 * y;
             }
+        }
+        // Two-sided cyclic Jacobi applies the same orthogonal rotations to the
+        // symmetric operator and its eigenvectors; no normal equations or SVD.
+        const double epsilon = std::numeric_limits<double>::epsilon();
+        bool converged = false;
+        for (int sweep = 0; sweep < 80; ++sweep) {
+            double off = 0, diagonal = 0;
+            for (int p = 0; p < size; ++p) {
+                diagonal = std::max(diagonal, std::abs(a[size * p + p]));
+                for (int q = p + 1; q < size; ++q)
+                    off = std::max(off, std::abs(a[size * p + q]));
+            }
+            if (off <= epsilon * std::max(1.0, diagonal)) {
+                converged = true;
+                break;
+            }
+            for (int p = 0; p < size; ++p)
+                for (int q = p + 1; q < size; ++q) {
+                    const double apq = a[size * p + q];
+                    if (std::abs(apq) <= epsilon * std::max(1.0, diagonal))
+                        continue;
+                    const double tau = (a[size * q + q] - a[size * p + p]) / (2 * apq);
+                    const double tangent =
+                        std::copysign(1.0, tau) / (std::abs(tau) + std::hypot(1.0, tau));
+                    const double cs = 1 / std::hypot(1.0, tangent), sn = cs * tangent;
+                    a[size * p + p] -= tangent * apq;
+                    a[size * q + q] += tangent * apq;
+                    a[size * p + q] = a[size * q + p] = 0;
+                    for (int i = 0; i < size; ++i) {
+                        if (i != p && i != q) {
+                            const double x = a[size * i + p], y = a[size * i + q];
+                            a[size * i + p] = a[size * p + i] = cs * x - sn * y;
+                            a[size * i + q] = a[size * q + i] = sn * x + cs * y;
+                        }
+                        const double x = vectors[size * i + p], y = vectors[size * i + q];
+                        vectors[size * i + p] = cs * x - sn * y;
+                        vectors[size * i + q] = sn * x + cs * y;
+                    }
+                }
+        }
+        require(converged && finite(a) && finite(vectors),
+                "FVM_ELASTIC_COARSE symmetric eigensolve failed");
+        values.resize(static_cast<std::size_t>(size));
+        for (int i = 0; i < size; ++i)
+            values[i] = a[size * i + i];
+        const double largest = *std::max_element(values.begin(), values.end());
+        require(largest >= 0, "FVM_ELASTIC_COARSE negative stiffness spectrum");
+        std::vector<int> order(static_cast<std::size_t>(size));
+        std::iota(order.begin(), order.end(), 0);
+        std::stable_sort(
+            order.begin(), order.end(), [&](int i, int j) { return values[i] < values[j]; });
+        double removed = 0, smallest = std::numeric_limits<double>::infinity();
+        for (int i : order) {
+            const double relative = largest > 0 ? values[i] / largest : 0;
+            petsc(PetscInfo(diagnostic,
+                            "FVM_ELASTIC_COARSE eigen column=%d relative=%.17g retained=%d\n",
+                            i,
+                            relative,
+                            relative > zero_relative));
+            require(relative >= -zero_relative, "FVM_ELASTIC_COARSE negative stiffness eigenvalue");
+            if (relative > zero_relative) {
+                retained.push_back(i);
+                smallest = std::min(smallest, relative);
+            } else
+                removed = std::max(removed, std::abs(relative));
+        }
+        // Account for roundoff even for an exactly zero computed eigenvalue.
+        // A cutoff without a resolved gap must never silently remove stiffness.
+        const double gap = smallest / std::max(removed, size * epsilon);
         petsc(PetscInfo(diagnostic,
-                        "FVM_ELASTIC_COARSE Cholesky min_relative_pivot=%.17g\n",
-                        smallest / largest));
-        require(smallest >= 1e-12 * largest,
-                "FVM_ELASTIC_COARSE Cholesky pivot below relative threshold");
+                        "FVM_ELASTIC_COARSE spectral min_retained=%.17g max_removed=%.17g "
+                        "gap=%.17g retained=%d removed=%d\n",
+                        smallest,
+                        removed,
+                        gap,
+                        static_cast<int>(retained.size()),
+                        size - static_cast<int>(retained.size())));
+        require(retained.empty() || retained.size() == values.size() || gap >= required_gap,
+                "FVM_ELASTIC_COARSE unresolved retained/removed spectral gap");
+        require(allow_kernel || retained.size() == values.size(),
+                "FVM_ELASTIC_COARSE singular standalone coarse solve");
     }
     std::vector<double> solve(const std::vector<double>& rhs) const {
-        require(rhs.size() == scale.size() && finite(rhs), "FVM_ELASTIC_COARSE invalid rhs");
+        require(rhs.size() == values.size() && finite(rhs), "FVM_ELASTIC_COARSE invalid rhs");
         std::vector<double> x(rhs.size());
-        for (int i = 0; i < columns; ++i) {
-            double value = rhs[i] / scale[i];
-            for (int j = 0; j < i; ++j)
-                value -= lower[columns * i + j] * x[j];
-            x[i] = value / lower[columns * i + i];
+        for (int j : retained) {
+            double coefficient = 0;
+            for (int i = 0; i < columns; ++i)
+                coefficient += vectors[columns * i + j] * rhs[i];
+            coefficient = coefficient / values[j] / scale;
+            for (int i = 0; i < columns; ++i)
+                x[i] += vectors[columns * i + j] * coefficient;
         }
-        for (int i = columns; i-- > 0;) {
-            double value = x[i];
-            for (int j = i + 1; j < columns; ++j)
-                value -= lower[columns * j + i] * x[j];
-            x[i] = value / lower[columns * i + i];
-        }
-        for (int i = 0; i < columns; ++i)
-            x[i] /= scale[i];
         require(finite(x), "FVM_ELASTIC_COARSE nonfinite solution");
         return x;
     }
@@ -1412,11 +1479,20 @@ struct RitzSpace {
     std::vector<int> group;
     std::vector<std::array<double, max_terms>> phi;
     std::vector<double> inverse;
-    std::vector<std::vector<V>> basis;
-    CoarseCholesky cholesky;
+    // Cell-major storage keeps restriction/prolongation contiguous even when
+    // the coarse space has hundreds of columns on a large fine mesh.
+    std::vector<V> basis;
+    std::vector<double> eigenvalues;
     std::vector<double> solve(const std::vector<double>& rhs) const {
-        if (deflated)
-            return cholesky.solve(rhs);
+        if (deflated) {
+            require(rhs.size() == eigenvalues.size() && finite(rhs),
+                    "FVM_ELASTIC_COARSE invalid rhs");
+            std::vector<double> x(rhs.size());
+            for (int i = 0; i < columns; ++i)
+                x[i] = rhs[i] / eigenvalues[i];
+            require(finite(x), "FVM_ELASTIC_COARSE nonfinite solution");
+            return x;
+        }
         std::vector<double> x(static_cast<std::size_t>(columns));
         for (int i = 0; i < columns; ++i)
             for (int j = 0; j < columns; ++j)
@@ -1428,7 +1504,7 @@ struct RitzSpace {
         if (deflated) {
             for (int j = 0; j < columns; ++j)
                 for (int i = 0; i < 3; ++i)
-                    v[i] += basis[j][cell][i] * coefficients[j];
+                    v[i] += basis[cell * columns + j][i] * coefficients[j];
             return v;
         }
         for (int i = 0; i < 3; ++i)
@@ -1439,7 +1515,7 @@ struct RitzSpace {
     void accumulate(std::vector<double>& load, std::size_t cell, const V& v) const {
         if (deflated) {
             for (int j = 0; j < columns; ++j)
-                load[j] += dot(basis[j][cell], v);
+                load[j] += dot(basis[cell * columns + j], v);
         } else {
             const int base = 3 * terms * group[cell];
             for (int i = 0; i < 3; ++i)
@@ -1452,6 +1528,7 @@ void deflate_ritz(RitzSpace& space,
                   const ElasticMesh& m,
                   const ElasticAssembly& a,
                   PetscObject diagnostic) {
+    std::vector<std::vector<V>> basis;
     bool full_body = false;
     const auto rigid = rigid_basis(m, full_body);
     const int raw = space.columns;
@@ -1500,7 +1577,7 @@ void deflate_ritz(RitzSpace& space,
         auto& v = candidates[k];
         for (int pass = 0; pass < 2; ++pass) {
             remove_rigid(v, rigid);
-            for (const auto& z : space.basis) {
+            for (const auto& z : basis) {
                 const double coefficient = inner(v, z);
                 for (std::size_t c = 0; c < n; ++c)
                     for (int i = 0; i < 3; ++i)
@@ -1524,10 +1601,10 @@ void deflate_ritz(RitzSpace& space,
                     for (int i = 0; i < 3; ++i)
                         candidates[j][c][i] -= coefficient * v[c][i];
             }
-        space.basis.push_back(std::move(v));
+        basis.push_back(std::move(v));
     }
     space.deflated = true;
-    space.columns = static_cast<int>(space.basis.size());
+    space.columns = static_cast<int>(basis.size());
     space.discarded = raw - space.columns;
     const int columns = space.columns;
     // A body with only rigid DOFs (for example one cell) has no deformation
@@ -1547,22 +1624,23 @@ void deflate_ritz(RitzSpace& space,
             for (int j = 0; j < columns; ++j)
                 for (int i = 0; i < 3; ++i)
                     for (int k = 0; k < 3; ++k)
-                        product[j][i] += b.value[3 * i + k] * space.basis[j][b.column][k];
+                        product[j][i] += b.value[3 * i + k] * basis[j][b.column][k];
         }
         for (int i = 0; i < columns; ++i)
             for (int j = 0; j < columns; ++j)
-                coarse[columns * i + j] += dot(space.basis[i][row], product[j]);
+                coarse[columns * i + j] += dot(basis[i][row], product[j]);
     }
-    space.cholesky.factor(coarse, columns, diagnostic);
+    CoarseSpectrum spectrum;
+    spectrum.factor(coarse, columns, diagnostic, true);
     // Euclidean MGS defines geometric rank and preserves the remove_rigid gauge;
     // it cannot by itself justify dropping small columns when stiffness varies.
     // Audit the discarded residual matrix R in the physical bilinear form:
     //   ||A^(1/2) R||_2^2 <= sum_j ||r_j||_2 ||A r_j||_2,
-    //   lambda_min(Z^T A Z) >= 1 / trace((Z^T A Z)^-1).
-    // Thus the bound below compares *all* discarded energy with the weakest
-    // retained stiffness, using the same 1e-12 relative threshold as Cholesky.
-    // It is invariant under uniform stiffness scaling. Unsafe geometric rank
-    // decisions fail closed instead of silently losing stiff deformation modes.
+    //   lambda_min(E_retained) >= 1 / sum_j (1 / lambda_j).
+    // Only the retained positive spectrum enters this geometric-rank guard.
+    // Discrete zero-energy eigenvectors are handled by the spectral gap above,
+    // never inverted and never charged as discarded stiffness. This separate
+    // conservative bound still rejects genuinely stiff geometric rank loss.
     double discarded_energy_bound = 0;
     std::vector<V> residual_product(n);
     for (int j = columns; j < raw; ++j) {
@@ -1577,19 +1655,35 @@ void deflate_ritz(RitzSpace& space,
             (std::sqrt(inner(residual_product, residual_product)) / reference);
     }
     double inverse_trace = 0;
-    std::vector<double> unit(static_cast<std::size_t>(columns));
-    for (int j = 0; j < columns; ++j) {
-        unit[j] = 1;
-        inverse_trace += space.cholesky.solve(unit)[j];
-        unit[j] = 0;
-    }
+    for (int j : spectrum.retained)
+        inverse_trace += 1 / spectrum.values[j] / spectrum.scale;
     const double relative_energy_bound = discarded_energy_bound * inverse_trace;
     petsc(PetscInfo(diagnostic,
-                    "FVM_ELASTIC_COARSE discarded relative_energy_bound=%.17g\n",
+                    "FVM_ELASTIC_COARSE geometric discarded relative_energy_bound=%.17g\n",
                     relative_energy_bound));
-    require(std::isfinite(inverse_trace) && inverse_trace > 0 &&
-                std::isfinite(relative_energy_bound) && relative_energy_bound <= 1e-12,
+    require(std::isfinite(inverse_trace) && std::isfinite(relative_energy_bound) &&
+                relative_energy_bound <= CoarseSpectrum::zero_relative &&
+                (inverse_trace > 0 || discarded_energy_bound == 0),
             "FVM_ELASTIC_COARSE discarded stiffness exceeds relative threshold");
+    std::vector<std::vector<V>> retained;
+    for (int j : spectrum.retained) {
+        std::vector<V> column(n);
+        for (int i = 0; i < columns; ++i)
+            for (std::size_t c = 0; c < n; ++c)
+                for (int k = 0; k < 3; ++k)
+                    column[c][k] += spectrum.vectors[columns * i + j] * basis[i][c][k];
+        const double eigenvalue = spectrum.values[j] * spectrum.scale;
+        require(std::isfinite(eigenvalue) && eigenvalue > 0,
+                "FVM_ELASTIC_COARSE invalid retained eigenvalue");
+        space.eigenvalues.push_back(eigenvalue);
+        retained.push_back(std::move(column));
+    }
+    space.columns = static_cast<int>(retained.size());
+    space.basis.resize(n * space.columns);
+    for (std::size_t c = 0; c < n; ++c)
+        for (int j = 0; j < space.columns; ++j)
+            space.basis[c * space.columns + j] = retained[j][c];
+    space.discarded = raw - space.columns;
 }
 RitzSpace ritz_space(const ElasticMesh& m,
                      const ElasticAssembly& a,
@@ -2191,15 +2285,14 @@ elastic_coarse_basis_test_probe(const ElasticMesh& m,
         rigid = rigid_basis(m, full_body);
         const auto space = ritz_space(m, a.value(), p);
         discarded = space.discarded;
-        if (space.deflated)
-            return space.basis;
         std::vector<std::vector<ElasticVector>> basis(static_cast<std::size_t>(space.columns),
                                                       std::vector<ElasticVector>(m.volume.size()));
         std::vector<double> unit(static_cast<std::size_t>(space.columns));
         for (int j = 0; j < space.columns; ++j) {
             unit[j] = 1;
             for (std::size_t c = 0; c < m.volume.size(); ++c)
-                basis[j][c] = space.value(c, unit);
+                basis[j][c] =
+                    space.deflated ? space.basis[c * space.columns + j] : space.value(c, unit);
             unit[j] = 0;
         }
         return basis;
@@ -2225,7 +2318,7 @@ Expected<std::vector<double>> elastic_coarse_factor_test_probe(const std::vector
     try {
         require(rhs.size() <= static_cast<std::size_t>(std::numeric_limits<int>::max()),
                 "FVM_ELASTIC_COARSE rhs too large");
-        CoarseCholesky factor;
+        CoarseSpectrum factor;
         factor.factor(matrix, static_cast<int>(rhs.size()));
         return factor.solve(rhs);
     } catch (const std::exception& e) {
