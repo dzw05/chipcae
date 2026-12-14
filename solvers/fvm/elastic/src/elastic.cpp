@@ -1491,7 +1491,9 @@ void deflate_ritz(RitzSpace& space,
             for (int j = k; j < raw; ++j)
                 petsc(PetscInfo(diagnostic,
                                 "FVM_ELASTIC_COARSE discarded relative_norm=%.17g\n",
-                                std::sqrt(inner(candidates[j], candidates[j])) / reference));
+                                reference > 0
+                                    ? std::sqrt(inner(candidates[j], candidates[j])) / reference
+                                    : 0));
             break;
         }
         std::swap(candidates[k], candidates[pivot]);
@@ -1552,6 +1554,42 @@ void deflate_ritz(RitzSpace& space,
                 coarse[columns * i + j] += dot(space.basis[i][row], product[j]);
     }
     space.cholesky.factor(coarse, columns, diagnostic);
+    // Euclidean MGS defines geometric rank and preserves the remove_rigid gauge;
+    // it cannot by itself justify dropping small columns when stiffness varies.
+    // Audit the discarded residual matrix R in the physical bilinear form:
+    //   ||A^(1/2) R||_2^2 <= sum_j ||r_j||_2 ||A r_j||_2,
+    //   lambda_min(Z^T A Z) >= 1 / trace((Z^T A Z)^-1).
+    // Thus the bound below compares *all* discarded energy with the weakest
+    // retained stiffness, using the same 1e-12 relative threshold as Cholesky.
+    // It is invariant under uniform stiffness scaling. Unsafe geometric rank
+    // decisions fail closed instead of silently losing stiff deformation modes.
+    double discarded_energy_bound = 0;
+    std::vector<V> residual_product(n);
+    for (int j = columns; j < raw; ++j) {
+        const auto& residual = candidates[j];
+        std::fill(residual_product.begin(), residual_product.end(), V{});
+        for (const auto& b : a.blocks)
+            for (int i = 0; i < 3; ++i)
+                for (int k = 0; k < 3; ++k)
+                    residual_product[b.row][i] += b.value[3 * i + k] * residual[b.column][k];
+        discarded_energy_bound +=
+            (std::sqrt(inner(residual, residual)) / reference) *
+            (std::sqrt(inner(residual_product, residual_product)) / reference);
+    }
+    double inverse_trace = 0;
+    std::vector<double> unit(static_cast<std::size_t>(columns));
+    for (int j = 0; j < columns; ++j) {
+        unit[j] = 1;
+        inverse_trace += space.cholesky.solve(unit)[j];
+        unit[j] = 0;
+    }
+    const double relative_energy_bound = discarded_energy_bound * inverse_trace;
+    petsc(PetscInfo(diagnostic,
+                    "FVM_ELASTIC_COARSE discarded relative_energy_bound=%.17g\n",
+                    relative_energy_bound));
+    require(std::isfinite(inverse_trace) && inverse_trace > 0 &&
+                std::isfinite(relative_energy_bound) && relative_energy_bound <= 1e-12,
+            "FVM_ELASTIC_COARSE discarded stiffness exceeds relative threshold");
 }
 RitzSpace ritz_space(const ElasticMesh& m,
                      const ElasticAssembly& a,

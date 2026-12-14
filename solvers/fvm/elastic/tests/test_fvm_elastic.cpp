@@ -1013,6 +1013,82 @@ void coarse_acceptance(Suite& s) {
         coarse_physical_convergence(m, p, r);
         require(r.warpage_pv > 1e-8 * length(m), "bilayer exercises non-affine bending");
     });
+    for (double contrast : {1.0, 1e4})
+        s.run("coarse deflation disconnected unloaded uniform-temperature stiffness contrast=" +
+                  std::to_string(contrast),
+              [&] {
+                  const auto m = coarse_disconnected_grid();
+                  auto p = problem(m);
+                  for (std::size_t c = m.volume.size() / 2; c < m.volume.size(); ++c)
+                      for (auto& value : p.C[c])
+                          value *= contrast;
+                  const auto r = solve(m, p, MPI_COMM_SELF);
+                  coarse_physical_convergence(m, p, r);
+                  traction(m, p, r, 1e-10);
+              });
+    s.run("coarse deflation one cell has only three rigid displacement modes", [] {
+        const auto m = grid(1, 1, 1);
+        std::vector<std::vector<V>> rigid;
+        int discarded = 0;
+        const auto basis =
+            detail::elastic_coarse_basis_test_probe(m, problem(m), MPI_COMM_SELF, rigid, discarded);
+        require(static_cast<bool>(basis),
+                basis ? "" : "one-cell coarse space: " + basis.error().reason);
+        require(basis.value().empty() && rigid.size() == 3 && discarded > 0,
+                "one-cell rigid basis spans every displacement DOF without rotation columns");
+    });
+    for (double stiffness_scale : {1e-6, 1.0, 1e6})
+        for (double contrast : {1e-6, 1.0, 1e6})
+            s.run(
+                "coarse geometric rank checks discarded stiffness scale=" +
+                    std::to_string(stiffness_scale) + " contrast=" + std::to_string(contrast),
+                [&] {
+                    auto m = grid(4, 3, 3);
+                    const auto first_body = m.volume.size();
+                    // This body's extension is tiny in the global polynomial coordinates,
+                    // but its stiffness grows as area / length. Raising its modulus must
+                    // not silently discard a direction with significant stiffness energy.
+                    const auto body = grid(std::vector<double>{3, 3 + 1e-13, 3 + 2e-13},
+                                           std::vector<double>{0, 1},
+                                           std::vector<double>{0, 1});
+                    for (std::size_t c = 0; c < body.volume.size(); ++c) {
+                        m.volume.push_back(body.volume[c]);
+                        m.centroid.push_back(body.centroid[c]);
+                        m.gid.push_back(2000000 + static_cast<std::int64_t>(c));
+                        m.layer.push_back(0);
+                        m.rank.push_back(0);
+                    }
+                    for (std::size_t k = 0; k < body.faces.size(); ++k) {
+                        auto f = body.faces[k];
+                        f.lo += static_cast<std::int64_t>(first_body);
+                        if (f.hi >= 0)
+                            f.hi += static_cast<std::int64_t>(first_body);
+                        m.faces.push_back(f);
+                        m.is_embedded.push_back(body.is_embedded[k]);
+                    }
+                    auto p = problem(m, isotropic(stiffness_scale, 0));
+                    for (std::size_t c = first_body; c < m.volume.size(); ++c)
+                        p.C[c] = isotropic(stiffness_scale * contrast, 0).C;
+                    // Also establish that rejection is from the coarse metric guard,
+                    // rather than invalid geometry or constitutive data.
+                    (void)assembly(m, p);
+                    std::vector<std::vector<V>> rigid;
+                    int discarded = 0;
+                    const auto basis = detail::elastic_coarse_basis_test_probe(
+                        m, p, MPI_COMM_SELF, rigid, discarded);
+                    if (contrast < 1e-3) {
+                        require(static_cast<bool>(basis),
+                                basis ? "" : "safe geometric cutoff: " + basis.error().reason);
+                        require(!basis.value().empty() && discarded > 0,
+                                "safe cutoff retains the coarse complement and discards dependent "
+                                "columns");
+                    } else {
+                        require(!basis, "energetically significant discarded column fails closed");
+                        require(basis.error().reason.find(
+                                    "FVM_ELASTIC_COARSE discarded stiffness") != std::string::npos,
+                                "discarded stiffness failure: " + basis.error().reason);
+                    }
+                });
 }
 } // namespace
 int main(int argc, char** argv) {
