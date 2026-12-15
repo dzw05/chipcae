@@ -4,7 +4,10 @@
 #include "chipcae/solvers/fvm/thermal.hpp"
 #include "fvm_test_util.hpp"
 
+#include <algorithm>
+#include <bit>
 #include <chrono>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
