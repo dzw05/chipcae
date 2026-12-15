@@ -649,11 +649,14 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
                 points.push_back({c.source_cv, q.point, q.weight * p.heat_capacity[c.source_cv]});
             offsets.push_back(points.size());
         }
+        // Preserve the absolute-temperature map for reporting. Both linear maps use
+        // the same read-only quadrature points and return values in that order.
         auto mapped =
             fvm::map_temperature(grid, thermal.T_cell, thermal.T_face, p.heat_capacity, points);
         if (!mapped)
             return mapped.error();
-        // Subtract at the source so a uniform reference field maps to exact zero.
+        // Subtract at the source so a uniform reference field maps to exact zero;
+        // mapping absolute temperatures first would retain reference-temperature roundoff.
         auto delta_cells = thermal.T_cell;
         auto delta_faces = thermal.T_face;
         for (auto& t : delta_cells)
@@ -1279,6 +1282,8 @@ mesh::Expected<std::vector<K2ProjectedGradient>> k2_projected_gradients(const Pr
     try {
         if (r.cell_nodes.size() != p.cells.size())
             return Error{"vem/k2/accessor", "result does not match the problem cells"};
+        // Recovery needs the process-local mapped rise retained by solve(); absolute
+        // temperatures alone cannot reconstruct the same thermal load.
         if (r.temperature_delta.size() != r.temperature.size())
             return Error{"vem/k2/accessor", "temperature rise size mismatch"};
         std::vector<K2ProjectedGradient> out;
