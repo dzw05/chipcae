@@ -1019,6 +1019,82 @@ PrismFragmentBatch adapt_cut(const ProductionCut& input) {
 void bits_equal(Real a, Real b, const std::string& what) {
     require(std::bit_cast<std::uint64_t>(a) == std::bit_cast<std::uint64_t>(b), what);
 }
+// Independent cap oracle: count undirected edge incidence, then walk the
+// degree-two boundary. Production must instead cancel directed ID pairs.
+Ring2 exported_cap(const ProductionCut& input, std::size_t p, bool top, std::size_t faces) {
+    const auto& poly = *input.cut.polyhedra;
+    const auto nz = static_cast<Index>(input.mesh.axes[2].size() - 1);
+    const auto k = static_cast<std::size_t>(poly.parent_elem_gid[p] % nz);
+    const auto z = input.mesh.axes[2][k + (top ? 1 : 0)];
+    std::map<std::pair<Index, Index>, int> incidence;
+    std::size_t count = 0;
+    for (Index q = poly.poly_off[p]; q < poly.poly_off[p + 1]; ++q) {
+        const auto f = static_cast<std::size_t>(poly.poly_faces[q]);
+        const auto begin = poly.face_off[f], end = poly.face_off[f + 1];
+        bool horizontal = true;
+        for (Index v = begin; v < end; ++v)
+            horizontal = horizontal && z_bits(poly.points[3 * poly.face_conn[v] + 2]) == z_bits(z);
+        if (!horizontal)
+            continue;
+        ++count;
+        for (Index v = begin; v < end; ++v) {
+            const auto a = poly.face_conn[v];
+            const auto b = poly.face_conn[v + 1 == end ? begin : v + 1];
+            ++incidence[std::minmax(a, b)];
+        }
+    }
+    require(count == faces, "exported horizontal cap face count");
+    std::map<Index, std::vector<Index>> adjacent;
+    for (const auto& [edge, n] : incidence) {
+        require(n == 1 || n == 2, "cap edge incidence is manifold");
+        if (n == 1) {
+            adjacent[edge.first].push_back(edge.second);
+            adjacent[edge.second].push_back(edge.first);
+        }
+    }
+    require(adjacent.size() >= 3, "cap boundary is nonempty");
+    for (const auto& [v, neighbors] : adjacent) {
+        (void)v;
+        require(neighbors.size() == 2, "cap boundary degree two");
+    }
+    std::set<Index> visited;
+    Ring2 ring;
+    const auto start = adjacent.begin()->first;
+    Index previous = -1, current = start;
+    do {
+        require(visited.insert(current).second, "cap boundary visits each vertex once");
+        ring.push_back({poly.points[3 * current], poly.points[3 * current + 1]});
+        const auto& neighbors = adjacent.at(current);
+        const auto next = neighbors[0] == previous ? neighbors[1] : neighbors[0];
+        previous = current;
+        current = next;
+    } while (current != start);
+    require(visited.size() == adjacent.size() && !check_simple(ring),
+            "all cap faces form exactly one simple boundary loop");
+    // Preserve every collinear boundary vertex until the raw cap comparison.
+    const auto rotate = [](Ring2 r) {
+        for (auto& point : r)
+            for (auto& x : point)
+                if (x == 0)
+                    x = 0;
+        std::rotate(r.begin(), std::min_element(r.begin(), r.end()), r.end());
+        return r;
+    };
+    auto forward = rotate(ring);
+    std::reverse(ring.begin(), ring.end());
+    return std::min(forward, rotate(std::move(ring)));
+}
+void exported_caps(const ProductionCut& input, std::size_t p, std::size_t faces) {
+    const auto bottom = exported_cap(input, p, false, faces);
+    const auto top = exported_cap(input, p, true, faces);
+    require(bottom.size() == top.size(), "raw combined cap vertex counts agree");
+    for (std::size_t v = 0; v < bottom.size(); ++v)
+        for (std::size_t d = 0; d < 2; ++d)
+            bits_equal(bottom[v][d], top[v][d], "raw combined cap XY bits agree");
+    std::cout << "CAPS gid=" << input.cut.polyhedra->parent_elem_gid[p] << " bottom_faces=" << faces
+              << " top_faces=" << faces << " bottom_loops=1 top_loops=1 vertices=" << bottom.size()
+              << '\n';
+}
 void batch_bits(const PrismFragmentBatch& a, const PrismFragmentBatch& b) {
     bits_equal(a.h_f, b.h_f, "deterministic h_f bits");
     require(a.cut_fragments == b.cut_fragments && a.neighbor_fragments == b.neighbor_fragments &&
@@ -1142,6 +1218,7 @@ void analytic_cut(bool slant, bool noop, HexMeshArrays mesh = cut_background()) 
                                   slant,
                                   0,
                                   std::move(mesh));
+    exported_caps(input, 0, 1);
     const auto batch = adapt_cut(input);
     const Index per_cut = slant ? 9 : 8, per_neighbor = slant ? 3 : 8;
     const Index per_merges = slant ? 5 : noop ? 0 : 8;
@@ -1352,6 +1429,55 @@ std::vector<cut::Plane> ring_planes(const Ring2& ring, BodyId body) {
     }
     return planes;
 }
+// Adapter-only inputs: disconnected solids in one cell are unreachable through
+// the frozen production cutter; these two defensive cases are brief-authorized.
+ProductionCut disconnected_cut() {
+    ProductionCut input{cut_background(), {}};
+    const auto body = input.mesh.attr_table.bodies.at("solid");
+    // Retain only column zero, as the unreachable U-shaped geometry would.
+    input.mesh.elem_gid.resize(4);
+    input.mesh.attribute.resize(4);
+    input.mesh.hex.resize(32);
+    input.cut.polyhedra.emplace();
+    auto& out = *input.cut.polyhedra;
+    for (Index k = 0; k < 4; ++k) {
+        input.cut.cut_elem.push_back(static_cast<Local>(k));
+        input.cut.cut_elem_gid.push_back(k);
+        // Reverse occurrence order on alternating intervals to exercise
+        // matching by footprint rather than incidental producer order.
+        for (int c = 0; c < 2; ++c) {
+            const bool left = (k % 2 == 0 ? c == 0 : c == 1);
+            const auto ring = rectangle(
+                (left ? .1 : .6) * cut_h, (left ? .2 : .8) * cut_h, 0, (left ? .3 : .9) * cut_h);
+            const auto base = static_cast<Index>(out.points.size() / 3);
+            for (int top = 0; top < 2; ++top)
+                for (const auto& xy : ring) {
+                    out.points.insert(out.points.end(),
+                                      {xy[0], xy[1], input.mesh.axes[2][k + top]});
+                    out.point_xi.insert(out.point_xi.end(), {0, 0, 0});
+                    out.point_parent_elem.push_back(static_cast<Local>(k));
+                }
+            const std::vector<std::vector<Index>> faces{
+                {0, 3, 2, 1}, {4, 5, 6, 7}, {0, 1, 5, 4}, {1, 2, 6, 5}, {2, 3, 7, 6}, {3, 0, 4, 7}};
+            for (const auto& face : faces) {
+                out.poly_faces.push_back(static_cast<Index>(out.face_off.size() - 1));
+                for (const auto v : face)
+                    out.face_conn.push_back(base + v);
+                out.face_off.push_back(static_cast<Index>(out.face_conn.size()));
+            }
+            out.poly_off.push_back(static_cast<Index>(out.poly_faces.size()));
+            out.parent_elem_gid.push_back(k);
+            out.body.push_back(body);
+            out.layer_id.push_back(static_cast<Local>(k / 2 + 1));
+            out.material_id.push_back(static_cast<Local>(k / 2 + 1));
+            out.cell_kind.push_back(1);
+            out.volume.push_back(static_cast<Real>(area(ring)) *
+                                 (input.mesh.axes[2][k + 1] - input.mesh.axes[2][k]));
+            out.volfrac_ref.push_back(left ? .03 : .18);
+        }
+    }
+    return input;
+}
 void test_from_cut_invalid() {
     CutSubcases cases;
     cases.run("missing polyhedra", [] {
@@ -1390,6 +1516,7 @@ void test_from_cut_invalid() {
         geometry.planes = {halfspace(body, {1, 0, 0}, .005 * cut_h),
                            halfspace(body, {0, 1, 0}, .5 * cut_h)};
         const auto input = production_cut(std::move(mesh), geometry);
+        exported_caps(input, 0, 1);
         const auto batch = adapt_cut(input);
         require(batch.cut_fragments == 2 && batch.neighbor_fragments == 0 &&
                     batch.fragments.size() == 2,
@@ -1420,56 +1547,7 @@ void test_from_cut_invalid() {
     // Adapter-only defensive input: the frozen production cutter rejects
     // disconnected solids in one cell. The brief explicitly permits this case.
     cases.run("disconnected same-parent components", [] {
-        ProductionCut input{cut_background(), {}};
-        const auto body = input.mesh.attr_table.bodies.at("solid");
-        // Retain only column zero, as the unreachable U-shaped geometry would.
-        input.mesh.elem_gid.resize(4);
-        input.mesh.attribute.resize(4);
-        input.mesh.hex.resize(32);
-        input.cut.polyhedra.emplace();
-        auto& out = *input.cut.polyhedra;
-        for (Index k = 0; k < 4; ++k) {
-            input.cut.cut_elem.push_back(static_cast<Local>(k));
-            input.cut.cut_elem_gid.push_back(k);
-            // Reverse occurrence order on alternating intervals to exercise
-            // matching by footprint rather than incidental producer order.
-            for (int c = 0; c < 2; ++c) {
-                const bool left = (k % 2 == 0 ? c == 0 : c == 1);
-                const auto ring = rectangle((left ? .1 : .6) * cut_h,
-                                            (left ? .2 : .8) * cut_h,
-                                            0,
-                                            (left ? .3 : .9) * cut_h);
-                const auto base = static_cast<Index>(out.points.size() / 3);
-                for (int top = 0; top < 2; ++top)
-                    for (const auto& xy : ring) {
-                        out.points.insert(out.points.end(),
-                                          {xy[0], xy[1], input.mesh.axes[2][k + top]});
-                        out.point_xi.insert(out.point_xi.end(), {0, 0, 0});
-                        out.point_parent_elem.push_back(static_cast<Local>(k));
-                    }
-                const std::vector<std::vector<Index>> faces{{0, 3, 2, 1},
-                                                            {4, 5, 6, 7},
-                                                            {0, 1, 5, 4},
-                                                            {1, 2, 6, 5},
-                                                            {2, 3, 7, 6},
-                                                            {3, 0, 4, 7}};
-                for (const auto& face : faces) {
-                    out.poly_faces.push_back(static_cast<Index>(out.face_off.size() - 1));
-                    for (const auto v : face)
-                        out.face_conn.push_back(base + v);
-                    out.face_off.push_back(static_cast<Index>(out.face_conn.size()));
-                }
-                out.poly_off.push_back(static_cast<Index>(out.poly_faces.size()));
-                out.parent_elem_gid.push_back(k);
-                out.body.push_back(body);
-                out.layer_id.push_back(static_cast<Local>(k / 2 + 1));
-                out.material_id.push_back(static_cast<Local>(k / 2 + 1));
-                out.cell_kind.push_back(1);
-                out.volume.push_back(static_cast<Real>(area(ring)) *
-                                     (input.mesh.axes[2][k + 1] - input.mesh.axes[2][k]));
-                out.volfrac_ref.push_back(left ? .03 : .18);
-            }
-        }
+        const auto input = disconnected_cut();
         std::map<Index, int> multiplicity;
         for (const auto gid : input.cut.polyhedra->parent_elem_gid)
             ++multiplicity[gid];
@@ -1507,6 +1585,30 @@ void test_from_cut_invalid() {
         require(result.cells.size() == 8, "separate disconnected component extrusions");
         counters(result, 0, 0, .42L * cut_h * cut_h);
         relative(result.area_after, .42L * cut_h * cut_h, 1e-12L);
+    });
+    cases.run("coplanar caps form two loops", [] {
+        auto input = disconnected_cut();
+        auto& poly = *input.cut.polyhedra;
+        // Join the two components' face lists into one polyhedron per parent.
+        // Its two disjoint bottom/top loops must never become a footprint.
+        poly.poly_off = {0};
+        for (std::size_t k = 0; k < 4; ++k) {
+            poly.poly_off.push_back(static_cast<Index>((k + 1) * 12));
+            poly.parent_elem_gid[k] = poly.parent_elem_gid[2 * k];
+            poly.body[k] = poly.body[2 * k];
+            poly.layer_id[k] = poly.layer_id[2 * k];
+            poly.material_id[k] = poly.material_id[2 * k];
+            poly.volume[k] = poly.volume[2 * k] + poly.volume[2 * k + 1];
+            poly.volfrac_ref[k] = poly.volfrac_ref[2 * k] + poly.volfrac_ref[2 * k + 1];
+        }
+        poly.parent_elem_gid.resize(4);
+        poly.body.resize(4);
+        poly.layer_id.resize(4);
+        poly.material_id.resize(4);
+        poly.cell_kind.resize(4);
+        poly.volume.resize(4);
+        poly.volfrac_ref.resize(4);
+        adapter_error(input);
     });
     cases.finish();
 }
@@ -1555,6 +1657,13 @@ void test_from_cut_fixture() {
             cut::CutGeometry geometry;
             geometry.unions.push_back(u);
             const auto input = production_cut(std::move(mesh), geometry);
+            if (name == "l_shape") {
+                const auto& gids = input.cut.polyhedra->parent_elem_gid;
+                const auto found = std::find(gids.begin(), gids.end(), Index{100});
+                require(found != gids.end(), "l_shape exports parent gid=100");
+                exported_caps(input, static_cast<std::size_t>(found - gids.begin()), 2);
+            } else if (name == "v_shape")
+                exported_caps(input, 0, 1);
             const auto batch = adapt_cut(input);
             const auto nz = static_cast<Index>(input.mesh.axes[2].size() - 1);
             const std::set<Index> cut_gids(input.cut.cut_elem_gid.begin(),

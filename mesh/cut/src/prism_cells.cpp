@@ -771,6 +771,54 @@ Ring2 cap_cycle(Ring2 ring) {
     std::reverse(ring.begin(), ring.end());
     return std::min(forward, canonical(std::move(ring)));
 }
+struct CapEdgeHash {
+    std::size_t operator()(const std::pair<Index, Index>& edge) const {
+        const auto a = std::hash<Index>{}(edge.first), b = std::hash<Index>{}(edge.second);
+        return a ^ (b + (a << 6) + (a >> 2));
+    }
+};
+// Cancel only reverse edges with identical exported vertex IDs. Coordinates
+// never decide cap incidence, and no collinear vertex is removed here.
+Expected<Ring2> join_cap(const CutPolyhedra& poly, const std::vector<std::size_t>& faces) {
+    std::unordered_set<std::pair<Index, Index>, CapEdgeHash> edges;
+    for (const auto face : faces) {
+        const auto begin = static_cast<std::size_t>(poly.face_off[face]);
+        const auto end = static_cast<std::size_t>(poly.face_off[face + 1]);
+        std::unordered_set<Index> vertices;
+        for (auto v = begin; v < end; ++v) {
+            const auto a = poly.face_conn[v];
+            const auto b = poly.face_conn[v + 1 == end ? begin : v + 1];
+            if (!vertices.insert(a).second || !edges.emplace(a, b).second)
+                return input("repeated cap vertex or directed edge");
+        }
+    }
+    std::unordered_map<Index, Index> next;
+    std::unordered_set<Index> incoming;
+    Index start = std::numeric_limits<Index>::max();
+    for (const auto& [a, b] : edges) {
+        if (edges.contains({b, a}))
+            continue;
+        if (!next.emplace(a, b).second || !incoming.insert(b).second)
+            return input("cap boundary has a pinch or unbalanced incidence");
+        start = std::min(start, a);
+    }
+    if (next.size() < 3)
+        return input("cap has no boundary loop");
+    Ring2 ring;
+    auto current = start;
+    do {
+        const auto found = next.find(current);
+        if (found == next.end() || ring.size() == next.size())
+            return input("cap boundary is not closed");
+        const auto id = static_cast<std::size_t>(current);
+        ring.push_back(
+            {positive_zero(poly.points[3 * id]), positive_zero(poly.points[3 * id + 1])});
+        current = found->second;
+    } while (current != start);
+    if (ring.size() != next.size() || check_simple(ring))
+        return input("cap boundary must be exactly one simple loop without holes");
+    return cap_cycle(std::move(ring));
+}
 template <class T>
 bool valid_csr(const std::vector<T>& offsets, std::size_t rows, std::size_t entries) {
     if (rows == std::numeric_limits<std::size_t>::max() || offsets.size() != rows + 1 ||
@@ -970,9 +1018,8 @@ Expected<PrismFragmentBatch> prism_fragments_from_cut(const HexMeshArrays& mesh,
         }
         if (!same_bits(zlo, mesh.axes[2][k]) || !same_bits(zhi, mesh.axes[2][k + 1]))
             return input("polyhedron does not cover the background thickness interval");
-        Ring2 bottom, top;
-        std::size_t bottoms = 0, tops = 0;
-        std::set<Point2> vertices;
+        std::vector<std::size_t> bottom_faces, top_faces;
+        std::set<Point2> vertices, bottom_vertices, top_vertices;
         for (auto q = begin; q < end; ++q) {
             const auto face = static_cast<std::size_t>(poly.poly_faces[q]);
             Ring2 ring;
@@ -992,30 +1039,24 @@ Expected<PrismFragmentBatch> prism_fragments_from_cut(const HexMeshArrays& mesh,
                 ring.push_back(point);
             }
             if (low) {
-                ++bottoms;
-                bottom = cap_cycle(ring);
+                bottom_faces.push_back(face);
+                bottom_vertices.insert(ring.begin(), ring.end());
             }
             if (high) {
-                ++tops;
-                top = cap_cycle(std::move(ring));
+                top_faces.push_back(face);
+                top_vertices.insert(ring.begin(), ring.end());
             }
         }
-        if (bottoms != 1 || tops != 1 || bottom != top ||
-            vertices != std::set<Point2>(bottom.begin(), bottom.end())) {
-            std::string reason =
-                "caps must have exactly the same raw XY cycle; poly=" + std::to_string(p) +
-                " gid=" + std::to_string(gid) + " bottom_faces=" + std::to_string(bottoms) +
-                " top_faces=" + std::to_string(tops);
-            for (const auto& [label, ring] :
-                 {std::pair{" bottom_bits=", bottom}, std::pair{" top_bits=", top}}) {
-                reason += label;
-                for (const auto& point : ring)
-                    reason += "(" + std::to_string(std::bit_cast<std::uint64_t>(point[0])) + "," +
-                              std::to_string(std::bit_cast<std::uint64_t>(point[1])) + ")";
-            }
-            return Error{"prism/input", std::move(reason)};
-        }
-        const auto ring = add_ring(std::move(bottom));
+        auto bottom = join_cap(poly, bottom_faces);
+        if (!bottom)
+            return bottom.error();
+        auto top = join_cap(poly, top_faces);
+        if (!top)
+            return top.error();
+        if (bottom.value() != top.value() || vertices != bottom_vertices ||
+            vertices != top_vertices)
+            return input("caps must have exactly the same raw XY cycle and corresponding vertices");
+        const auto ring = add_ring(std::move(bottom.value()));
         records[{poly.layer_id[p], static_cast<std::size_t>(gid) / nz}].push_back(
             {k, p, ring, poly.body[p], poly.material_id[p]});
     }
