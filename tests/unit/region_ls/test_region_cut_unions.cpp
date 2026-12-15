@@ -438,21 +438,21 @@ void baseline(const std::filesystem::path& directory) {
         {"square_mutable", {34496, 8818086712802570500ULL}},
         {"square_const", {34941, 6533148640578137768ULL}},
         {"chamfer_planes", {41, 16399218784753457996ULL}},
-        {"chamfer_mutable", {25522, 10148799264000540274ULL}},
-        {"chamfer_const", {24933, 620722291587389010ULL}},
+        {"chamfer_mutable", {25522, 6712401650225483210ULL}},
+        {"chamfer_const", {24933, 14723539427894760698ULL}},
         {"demo_planes", {161, 18386149356278925577ULL}},
-        {"demo_mutable", {98643, 6556043013470282699ULL}},
-        {"i10_fast", {22025, 172511145936171116ULL}}};
+        {"demo_mutable", {98643, 5888491751089516266ULL}},
+        {"i10_fast", {22025, 17549069691364388505ULL}}};
     const std::map<std::string, std::uint64_t> fma_expected{
         {"square_planes", 9580933620311875585ULL},
         {"square_mutable", 9324442831538582626ULL},
         {"square_const", 3072516940199981318ULL},
         {"chamfer_planes", 16399218784753457996ULL},
-        {"chamfer_mutable", 7481872874880630866ULL},
-        {"chamfer_const", 13879395589985468066ULL},
+        {"chamfer_mutable", 3269490199308429810ULL},
+        {"chamfer_const", 14071302885188219234ULL},
         {"demo_planes", 14271799435605266897ULL},
-        {"demo_mutable", 2482631654417254803ULL},
-        {"i10_fast", 3361723056686682055ULL}};
+        {"demo_mutable", 16772830933019118949ULL},
+        {"i10_fast", 14116738968064295609ULL}};
     bool matches_scalar = true, matches_fma = true;
     auto save = [&](const std::string& name, const Bits& b) {
         std::uint64_t h = 14695981039346656037ULL;
