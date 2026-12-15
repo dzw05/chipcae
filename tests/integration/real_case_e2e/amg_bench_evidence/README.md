@@ -292,6 +292,29 @@ thermal：本轮 D 未观察到负 reason，三项对照实验未触发；实际
 | warpage | {'nx0': 4, 'ny0': 4, 'L': 0, 'padded_cells': 0, 'void_cells': 0, 'nz': 5, 'mesh_sha256': '7672298e3c5b75c6557d348d4ff2724efda6b97aed8fd30b5acbc3d143c5ae6f'} | fr4_eq: conductivity=0.3 W/(m·K), E=[25000000000.0] Pa |
 | assembly | {'nx0': 20, 'ny0': 10, 'L': 2, 'padded_cells': 0, 'void_cells': 5568, 'nz': 5, 'mesh_sha256': 'bbb394ee58b82e93fbb1307e2cc370f21f9ef4f2407a1280a06bac59f0f453f2'} | copper: conductivity=394 W/(m·K), E=[127000000000] Pa<br>fr4_eq: conductivity=3.1 W/(m·K), E=[25000000000.0] Pa |
 
+#### assembly 请求网格与实际网格的核对（2026-12-15 review 复核）
+
+**结论：27 次基准均使用规定测试生成的合成夹具；其中九次 assembly 的输入请求始终为 nx=4、ny=4、levels=0。实际 assembly 最细平面网格为 80×40，manifest 的 nx0=20、ny0=10 是粗层尺寸，L=2 是自动选择结果。** 这里的“4×4”描述输入请求；本报告的 assembly 数字对应实际 80×40×5 背景网格。
+
+读码结论（均针对固定测量源码 a70dd6f）：`test_real_case_assembly.py:12–47` 的 `assembly_params` 生成 board_2layer.xml、铜 lid/stiffener 和上述 mesh；`tools/vv/real_case_e2e.py:_case` 原样复制 mesh；`apps/chipcae-solve/src/case_loader.cpp:342–355` 将 nx/ny/levels 传给 GridOptions。`mesh/background/src/tensor_grid.cpp:394–455` 先加入各 region 的 box 边界，再按最短特征区间和请求 nx/ny 细分；请求值并非最终整板单元数。冻结 stack 的 x/y 最短特征区间均约 0.0005 m，除以 4 得约 0.000125 m 间距，0.01×0.005 m 板对应 80×40。`GridOptions::levels=0` 表示自动选择（`mesh/background/include/chipcae/mesh/background/tensor_grid.hpp`）；`tensor_grid.cpp:587–616` 选 L 并将最细尺寸除以 2^L 得 nx0/ny0。该装配自动选 L=2，因此粗层为 20×10、层数为 3；`apps/chipcae-solve/src/fvm_pipeline.cpp:474–476` 写出的 L 为层数减一。
+
+实测证据链：`fixtures/assembly/params.json` → `generation/assembly/20261215_a70dd6f/assembly/inputs/` → `frozen/assembly/` → `variants/assembly/{J,D,G}/` → 九份 `bench/assembly/{J,D,G}/{np1_r1,np1_r2,np2_r1}/invocation.json` 的 `--case`、`--profile`、`--out`。复核逐文件确认生成输入、冻结输入与变体的所有非 case 文件 SHA-256 相同，case 仅 linear 不同；冻结的 `dependencies/board.xml` 与固定源码的 board_2layer.xml 相同，lid/stiffener STEP 与 assembly_params 生成文件相同。仅比较 case hash 不足以识别夹具，因为各夹具 case 都通过相对路径引用 stack/materials，必须同时核对这些引用文件。
+
+| assembly 输入 | 实测 SHA-256（九次调用均核对） |
+|---|---|
+| J / case.json | `11db92e38914a76cb67be75ee4b1e5a119b0c36a657b36f30dee0a0759afadbd` |
+| D / case.json | `3920b46cefce8f4c9dac15233ce76f087606f6c0726d2e51215169ae2aa648ca` |
+| G / case.json | `99013037bf4c9cf05b50073feb0cc676139e3ca8d03de10de2496036c144a31c` |
+| stack.json（含 lid/stiffener regions） | `5db7e24d76d75a725b2d1677f70eb85b6a4e27bf5d4e2ef53a252c97c61cabf7` |
+| stack.polyset | `91a27a8af1912499ca7c8bb63de006b3bf52c6b30e4174d1440168d9ba13d450` |
+| dependencies/board.xml | `da058630423f24f39835ed39dc383294b6d0a5d22e68c5015ac6946e763c3518` |
+
+九次 assembly stderr（包括三次 J 不收敛调用）均记录 `levels=auto(L=2, rule=1)` 与 `run_config levels=3 n0=20x10 ... coarse=200`，np 字段分别对应 1/2。九份 manifest 的 nx0/ny0/L/nz、padded_cells=0、void_cells=5568 和 mesh_sha256 均与上表一致；即使 J 没有完整场输出，网格元数据仍已写出。背景单元数 80×40×5=16000，扣除 5568 个 void 后为 10432，对应 thermal DoFs=10432、elastic DoFs=31296，与生成记录相符。
+
+本次只读脚本 `python3 S/review-mesh/audit_mesh.py` 退出 0；逐次核对完整 27 唯一键、原 params 到生成 case、冻结文件 hash、实际 argv、stderr 网格配置和 manifest，结果在 `review-mesh/mesh-audit.json`：thermal/warpage/assembly 各九次，assembly 九份 manifest 和九组 stderr 全部相符。thermal/warpage 的实际 nx0=4、ny0=4、L=0 也逐次核对。该复核解释了请求与输出的差异，未替换输入、重新计量或改变原 27 次收敛结果。
+
+Review 验证仍使用上述 Release 构建（本分支相对固定测量 SHA 只有本 README 差异，导出源码工作树干净）。`cmake --build "$BENCH_BUILD" --target chipcae-solve chipcae-import chipcae-preview sp4_step_fixtures -j2` 退出 0；related-tests.sh 本卡未找到关联测试，因此按 brief 只复跑三个既有 E2E：`ctest --test-dir "$BENCH_BUILD" -R '^(realcase_real_case_thermal|realcase_real_case_warpage|realcase_real_case_assembly)$' --output-on-failure -j1` 为 3/3 Passed，assembly/thermal/warpage 分别 22.90/7.28/12.51 s（`review-mesh/ctest/`）。`verify.py` 和 `evidence_audit.py` 再次退出 0（`review-mesh/verify.log`、`review-mesh/evidence-audit.log`）。仅改本 README，clang-format 23.1.5 已核版本，无 C/C++ 文件可执行 -i / --dry-run --Werror；未运行完整 CTest。
+
 thermal/warpage 的当前 4×4 粗网格输出只有 fr4_eq，虽然库中存在 cu，不能据库参数声称矩阵具有铜/FR4 的导热对比。assembly 在实际输出含 copper 与 fr4_eq 时，冻结参数的导热系数比为 394/3.1≈127.10，E 比为 127/25=5.08；两者材料分布与结构均不同。相同夹具内 J/D/G 的材料与约束完全相同；夹具之间的差异不能单独确立 AMG 失败根因。
 
 ## 未决问题与建议归属
@@ -305,7 +328,7 @@ thermal/warpage 的当前 4×4 粗网格输出只有 fr4_eq，虽然库中存在
 | 同一夹具变体的网格、材料、载荷、3-2-1 约束及其余 case 字段相同，唯一可写位置是 linear；D 的有效 rtol 与 J/G 不同。 | M3-LS / vv |
 | thermal：请求 mesh={'type': 'aligned_cartesian_cut', 'nx': 4, 'ny': 4, 'levels': 0, 'max_ratio': 100, 'min_elems_per_layer': 1}；DoFs thermal=80、elastic=240（generation/thermal/20261215_a70dd6f/thermal/run_record.json）；约束={'rigid': '3-2-1'}。输入 hash 在 input-inventory.json。 | vv / M3-LS |
 | warpage：请求 mesh={'type': 'aligned_cartesian_cut', 'nx': 4, 'ny': 4, 'levels': 0, 'max_ratio': 100, 'min_elems_per_layer': 1}；DoFs thermal=80、elastic=240（generation/warpage/20261215_a70dd6f/warpage/run_record.json）；约束={'rigid': '3-2-1'}。输入 hash 在 input-inventory.json。 | vv / M3-LS |
-| assembly：请求 mesh={'type': 'aligned_cartesian_cut', 'nx': 4, 'ny': 4, 'levels': 0, 'max_ratio': 100, 'min_elems_per_layer': 1}；DoFs thermal=10432、elastic=31296（generation/assembly/20261215_a70dd6f/assembly/run_record.json）；约束={'rigid': '3-2-1'}。输入 hash 在 input-inventory.json。 | vv / M3-LS |
+| assembly：请求 mesh={'type': 'aligned_cartesian_cut', 'nx': 4, 'ny': 4, 'levels': 0, 'max_ratio': 100, 'min_elems_per_layer': 1}；region 特征细分后最细平面网格 80×40，自动层级 L=2、粗层 20×10，核对见上节；DoFs thermal=10432、elastic=31296（generation/assembly/20261215_a70dd6f/assembly/run_record.json）；约束={'rigid': '3-2-1'}。输入 hash 在 input-inventory.json。 | vv / M3-LS |
 | thermal 与 warpage 使用相同 board_4layer.xml/map fixture；assembly 使用 board_2layer.xml 并加铜 lid/stiffener、fr4_eq/copper 材料库。示意材料只证明链路；不同夹具的材料空间分布不能视为相同矩阵。 | vv / M3-LS |
 | 成功事件无正 KSP reason；失败场常无实际 PC 事件；cut 控制体未知数缺导出契约时 DoFs 不可获得。报告保持缺项，未添加接口补日志。 | M3-LS / IO |
 | 两处 assembly 测试侧修复已在固定 main；本轮无 scratch 补丁，不修改现有测试。 | vv / INT |
