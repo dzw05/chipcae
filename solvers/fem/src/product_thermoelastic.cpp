@@ -1144,7 +1144,13 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
                         petsc.options, "-vem_pc_hypre_boomeramg_vec_interp_variant", "3"));
                     check(PCSetFromOptions(pc));
                 }
-                check(KSPSetTolerances(petsc.ksp, kRtol, 0, PETSC_DEFAULT, kMaxIterations));
+                const double rtol_eff = p.rtol.value_or(kRtol);
+                const int max_iter_eff = p.max_iter.value_or(kMaxIterations);
+                if (!std::isfinite(rtol_eff) || rtol_eff <= 0)
+                    return Error{"vem/input", "rtol must be finite and positive"};
+                if (max_iter_eff < 1)
+                    return Error{"vem/input", "max_iter must be positive"};
+                check(KSPSetTolerances(petsc.ksp, rtol_eff, 0, PETSC_DEFAULT, max_iter_eff));
                 // Preserve the explicit PC configuration and its original parsing
                 // order; only the KSP's approved observational options are parsed.
                 check(KSPSetSkipPCSetFromOptions(petsc.ksp, PETSC_TRUE));
