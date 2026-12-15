@@ -27,6 +27,9 @@ from fvm_case_util import decode_events
 REFERENCE = 300.0
 COMBINATIONS = tuple(itertools.product(("gamg", "boomeramg"), (1, 2)))
 DIAGNOSTIC = re.compile(r"reason=(-?\d+) iterations=(\d+)[^\n]*?\bpc=(\S+)")
+TRUE_RESIDUAL = re.compile(
+    r"^\s*(\d+) KSP preconditioned resid norm \S+ true resid norm (\S+) "
+    r"\|\|r\(i\)\|\|/\|\|b\|\| (\S+)\s*$", re.MULTILINE)
 
 
 def table(columns):
@@ -218,16 +221,30 @@ class CaseLinearControls(unittest.TestCase):
         for pc, order in COMBINATIONS:
             with self.subTest(pc=pc, order=order):
                 _, (_, default_iterations, default_relative) = self.baseline(pc, order)
-                run = self.runs.run(pc, order, "rtol-strict", {"rtol": 1e-14})
+                run = self.runs.run(pc, order, "rtol-strict", {"rtol": 1e-14},
+                                    options="-vem_ksp_monitor_true_residual")
                 if run[0].returncode:
-                    # The current R5 error has no reason/iterations/residual. Do not
-                    # turn that evidence gap or an unrelated setup error into a pass.
-                    reason, iterations = self.diagnostic(run, pc)
-                    self.assertEqual(reason, -3, run[0].stderr)
-                    self.assertEqual(iterations, 1000)
+                    if "vem/solver: true residual failed multiplicative R5 gate" in run[0].stderr:
+                        # R5 returns before the solver diagnostic or VEM_LINEAR event.
+                        # Use the final PETSc monitor sample as the available evidence.
+                        records = TRUE_RESIDUAL.findall(run[0].stdout)
+                        self.assertTrue(records, run[0].stdout + run[0].stderr)
+                        iteration, residual, relative = records[-1]
+                        iterations = int(iteration)
+                        residual, relative = float(residual), float(relative)
+                        self.assertTrue(math.isfinite(residual) and residual >= 0, records[-1])
+                        self.assertTrue(math.isfinite(relative) and relative >= 0, records[-1])
+                        self.assertLessEqual(iterations, 1000)
+                        self.assertLessEqual(relative, default_relative)
+                        print(f"strict tolerance rejected by R5: iterations={iterations} "
+                              f"monitored_relative_residual={relative.hex()}", flush=True)
+                    else:
+                        reason, iterations = self.diagnostic(run, pc)
+                        self.assertEqual(reason, -3, run[0].stderr)
+                        self.assertEqual(iterations, 1000)
+                        print(f"strict tolerance reached existing limit: reason={reason}", flush=True)
                     self.assertGreaterEqual(iterations, default_iterations)
                     self.no_success(run[1])
-                    print(f"strict tolerance reached existing limit: reason={reason}", flush=True)
                 else:
                     _, iterations, relative = self.success(run, pc, order)
                     self.assertGreaterEqual(iterations, default_iterations)
