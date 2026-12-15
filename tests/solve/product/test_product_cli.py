@@ -95,7 +95,8 @@ with tempfile.TemporaryDirectory() as tmp:
                   for target in ["face:xmin", "face:xmax"]]
     result, output = run(c, stack, "coupled")
     assert result.returncode == 0, result.stdout + result.stderr
-    for name, pc in [("missing", None), ("direct", "direct"), ("colagg", "pmg_colagg")]:
+    coupled = copy.deepcopy(c)
+    for name, pc in [("missing", None), ("direct", "direct")]:
         c = copy.deepcopy(case)
         if pc is None:
             del c["solver"]["linear"]["preconditioner"]
@@ -105,3 +106,52 @@ with tempfile.TemporaryDirectory() as tmp:
         assert result.returncode != 0, f"{name} must fail closed"
         if pc is None:
             assert "missing preconditioner for fem_vem.solid" in result.stderr + result.stdout
+
+    def colagg_displacement(output):
+        errors = []
+        with h5py.File(output / "out" / "step-0.vtkhdf") as h5:
+            def check_field(name, node):
+                if isinstance(node, h5py.Group) and "Points" in node and "PointData/U" in node:
+                    points = np.asarray(node["Points"]).reshape(-1, 3)
+                    u = np.asarray(node["PointData/U"]).reshape(-1, 3)
+                    if points.size:
+                        errors.append(float(np.max(np.abs(u - K_ALPHA*K_RISE*points))))
+            h5.visititems(check_field)
+        assert errors, "missing colagg product displacement"
+        assert max(errors) <= K_DISPLACEMENT_DOOR, errors
+        events = (output / "events.bin").read_bytes()
+        assert b'pmg_colagg' in events
+        compact = events.replace(b' ', b'')
+        assert b'"pc_requested":"pmg_colagg"' in compact
+        assert b'"pc_used":"pmg_colagg"' in compact
+        for pc in [b'gamg', b'boomeramg', b'direct']:
+            assert b'"pc_used":"' + pc + b'"' not in compact, "silent colagg substitution"
+        return max(errors)
+
+    c = copy.deepcopy(coupled)
+    c["solver"]["linear"]["preconditioner"] = "pmg_colagg"
+    result, output = run(c, stack, "colagg-coupled")
+    assert result.returncode == 0, result.stdout + result.stderr
+    print(f"colagg coupled max displacement error={colagg_displacement(output):.17g}")
+
+    for order in [1, 2]:
+        c = copy.deepcopy(case)
+        c["x-vem-order"] = order
+        c["solver"]["linear"]["preconditioner"] = "pmg_colagg"
+        s = copy.deepcopy(stack)
+        s["outline"]["polygon"] = [[0, 0], [.9, 0], [.9, 1], [0, 1]]
+        result, output = run(c, s, f"colagg-cut-{order}")
+        if result.returncode == 0:
+            print(f"colagg cut order={order}, max displacement error="
+                  f"{colagg_displacement(output):.17g}")
+        else:
+            message = result.stdout + result.stderr
+            assert ("pmg_colagg unsupported: " in message or "pmg_colagg failed: " in message or
+                    ("KSP/PC failed explicit product solver contract" in message and
+                     "pc=pmg_colagg" in message)), message
+            assert not (output / "out" / "step-0.vtkhdf").exists(), "failed colagg published displacement"
+            if (output / "events.bin").exists():
+                compact = (output / "events.bin").read_bytes().replace(b' ', b'')
+                for pc in [b'gamg', b'boomeramg', b'direct']:
+                    assert b'"pc_used":"' + pc + b'"' not in compact, "failed colagg fell back"
+            print(f"colagg cut order={order}, fail-closed: {message.strip()}")

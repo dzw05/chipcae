@@ -1,6 +1,7 @@
 #include "cached_hex_elasticity.hpp"
 #include "cached_hex_load.hpp"
 #include "chipcae/io/event_log.hpp"
+#include "chipcae/io/io_stats_export.hpp"
 #include "chipcae/io/vtkhdf_results.hpp"
 #include "chipcae/material/copper_laminate.hpp"
 #include "chipcae/solve/case_loader.hpp"
@@ -1397,6 +1398,16 @@ int run(const RunInputs& inputs, const std::filesystem::path& output) {
         writer.add_summary("T_max", tmax, "K", 0);
         writer.add_summary("U_mag_max", umax, "m", 0, mechanical ? "" : thermal_only);
         writer.finalize();
+        const auto io_stats = io::write_io_stats_json(output, writer.io_stats());
+        if (rank == 0) {
+            for (const auto& warning : io_stats.warnings)
+                std::fprintf(stderr, "chipcae-solve: warning: %s\n", warning.c_str());
+            if (!io_stats.written)
+                std::fprintf(stderr,
+                             "chipcae-solve: warning: io_stats.json export failed: %s\n",
+                             io_stats.error.empty() ? "error details unavailable"
+                                                    : io_stats.error.c_str());
+        }
         emit(io::OutputAvailable{window,
                                  0,
                                  "out/step-0.vtkhdf",
