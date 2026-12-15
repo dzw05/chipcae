@@ -71,6 +71,20 @@ int main(int argc, char** argv) {
         return fail(chipcae::ErrorCode::INPUT_INVALID,
                     "expected exactly --case <path> --profile <path> --out <path>");
 #ifdef CHIPCAE_SOLVE_INPUTS
+    auto exception_exit = [&](int code, const std::string& message) {
+        fail(code, message);
+#ifdef CHIPCAE_ENABLE_MPI
+        int initialized = 0;
+        MPI_Initialized(&initialized);
+        if (initialized) {
+            int finalized = 0;
+            MPI_Finalized(&finalized);
+            if (!finalized && mpi.size > 1)
+                MPI_Abort(MPI_COMM_WORLD, code);
+        }
+#endif
+        return code;
+    };
     try {
         auto inputs =
             chipcae::solve::load_inputs(args.at("--case"), args.at("--profile"), mpi.size);
@@ -100,9 +114,9 @@ int main(int argc, char** argv) {
         (void)inputs;
 #endif
     } catch (const chipcae::solve::InputError& error) {
-        return fail(error.code, error.what());
+        return exception_exit(error.code, error.what());
     } catch (const std::exception& error) {
-        return fail(1, error.what());
+        return exception_exit(chipcae::ErrorCode::INTERNAL, error.what());
     }
 #endif
     return fail(chipcae::ErrorCode::NOT_IMPLEMENTED,

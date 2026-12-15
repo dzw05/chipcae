@@ -162,6 +162,8 @@ def build_adapter_probe(root, source, contract=None):
 # JSON exposes actual adapter outputs; the Python tests derive their own oracle.
 ADAPTER_PROBE = r'''
 #include CHIPCAE_FVM_ADAPTER_SOURCE
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 
 using namespace chipcae;
@@ -536,8 +538,23 @@ int main(int argc, char** argv) {
         } else {
             throw std::runtime_error("unknown adapter probe mode");
         }
-        if (Communicator::world().rank() == 0)
-            std::cout << out << '\n';
+        if (Communicator::world().rank() == 0) {
+            if (mode == "snapshot" && argc > 4) {
+                std::ofstream output(std::filesystem::path(argv[4]),
+                                     std::ios::binary | std::ios::out | std::ios::trunc);
+                if (!output.is_open())
+                    throw std::runtime_error("cannot open snapshot output file");
+                output << out << '\n';
+                output.flush();
+                if (!output.good())
+                    throw std::runtime_error("cannot flush snapshot output file");
+                output.close();
+                if (output.fail())
+                    throw std::runtime_error("cannot close snapshot output file");
+            } else {
+                std::cout << out << '\n';
+            }
+        }
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         return 1;
@@ -1410,11 +1427,35 @@ def json_output(result):
         raise AssertionError(f'{diagnostic}\ninvalid JSON: {error}') from error
 
 
+def json_file_output(result, path):
+    diagnostic = (f'{shlex.join(map(str, result.args))}\nexit={result.returncode}\n'
+                  f'stdout:\n{result.stdout}\nstderr:\n{result.stderr}\nfile: {path}')
+    try:
+        payload = Path(path).read_bytes()
+    except OSError as error:
+        size = 'missing' if isinstance(error, FileNotFoundError) else 'unreadable'
+        raise AssertionError(f'{diagnostic}\nbytes={size}\nfile access failed: {error}') from error
+    diagnostic += f'\nbytes={len(payload)}'
+    assert result.returncode == 0, diagnostic
+    try:
+        content = payload.decode('utf-8')
+    except UnicodeDecodeError as error:
+        raise AssertionError(f'{diagnostic}\ninvalid UTF-8: {error}') from error
+    assert content.strip(), diagnostic
+    try:
+        return json.loads(content)
+    except json.JSONDecodeError as error:
+        raise AssertionError(f'{diagnostic}\ninvalid JSON: {error}') from error
+
+
 def direct_elastic(root, case, name, adapter, replay, ranks=1):
     inputs, _ = probe(root, case, ranks=ranks)
+    snapshot_path = root / f'{name}-snapshot-r{ranks}.json'
+    snapshot_path.unlink(missing_ok=True)
     captured = command(mpi_command([adapter, 'snapshot', root / 'case.json',
-                                    root / f'profile{ranks}.json'], ranks), root)
-    snapshot = json_output(captured)
+                                    root / f'profile{ranks}.json', snapshot_path], ranks),
+                       root, expected=None)
+    snapshot = json_file_output(captured, snapshot_path)
     check_replay_input(snapshot, inputs)
     path = root / (name + '-elastic-input.json')
     write_json(path, snapshot)
