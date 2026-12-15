@@ -125,3 +125,164 @@ in case JSON.
 extract these fields and implement file hashing using the schema's exact byte
 ordering. The schemas are copied into the build directory by CMake; packaging
 must relocate these resources and their lookup for an installed application.
+
+## 结果查看与故障恢复
+
+本节记录当前源码可证实的行为与恢复建议，不新增接口或验收标准。
+2026-12-15（UTC+8）只读核对：本地工作基线为
+`c2b815f81b8d8ff4c5758e3f1e87347f5a3abcbf`，本地 `origin/main` 与远端 main 均为
+`4cb2398165ce3d88dd9c8ed3f941255332c5b090`。
+[两提交的比较](https://github.com/dzw05/chipcae/compare/c2b815f81b8d8ff4c5758e3f1e87347f5a3abcbf...4cb2398165ce3d88dd9c8ed3f941255332c5b090)
+仅含一个 mesh 相关提交，desktop 文件未变；以下链接和行号据此核对。
+实际交互、权限失败和渲染效果均**未实跑核实**；本节不表示 FVM 桌面、真实板或 Mac
+已经验收。前文 2026-11-17 的历史测试记录保留原日期，不是本次测试通过证据。
+
+### 四个入口：操作、可见结果与下一步
+
+1. **菜单 `Open Results…`**
+   - **操作**：选择结果包内的 `manifest.json`。
+   - **可见结果**：会话打开、首步加载及网格摘要确认成功后，替换结果视图并显示
+     `Result controls`。打开或首步加载失败时，警告框显示 `openResultsErrorText`
+     中的具体原因，旧结果视图保留；不要把旧图当作新包已打开的证据。
+   - **失败后下一步**：按下表确认包路径、清单和步文件；修复或重新取得完整结果包后，
+     再从菜单选择清单。取消文件选择不会调用打开流程。网格摘要对话框的 Cancel
+     也会保留旧视图，但属于用户取消，不能据此认定结果损坏，也不弹结果打开失败警告。
+   - **源码依据**：[菜单处理](src/MainWindow.cpp#L170)、
+     [MainWindow::openResultsPath](src/MainWindow.cpp#L640)；摘要确认在替换旧视图之前。
+
+2. **作业完成自动打开（含失败时预计算兜底）**
+   - **操作**：提交作业并观察运行监控；`monitorRun` 在首次处理终态时，若状态为
+     `JOB_STATE_COMPLETED`，尝试打开作业结果目录内的 `manifest.json`。
+   - **可见结果**：成功后显示结果视图与控件；失败原因保存于该监控面板，并持续附在
+     后续刷新的监控状态行。若作业为 `JOB_STATE_FAILED`，仅在已配置的预计算目录非空
+     且存在 `manifest.json` 时尝试兜底；成功后显示失败兜底横幅，失败且原因非空时附加
+     `预计算兜底未能打开：` 和具体原因，同时保留求解失败原因。
+     未配置兜底目录或缺少清单时，不保证出现该前缀；网格摘要 Cancel 的空原因也不追加。
+   - **失败后下一步**：先看运行日志和状态行中的求解、打开原因，确认现场结果或预计算包
+     是否完整。文件修复后从 `Open Results…` 重开；首次终态处理已有 `opened` 守卫，
+     不承诺监控自动重试。
+   - **源码依据**：[MainWindow::monitorRun](src/MainWindow.cpp#L321)，
+     首次终态及兜底分支在 [413 行](src/MainWindow.cpp#L413)，
+     持续显示原因在 [462 行](src/MainWindow.cpp#L462)；
+     [MainWindow::sourceBannerText](src/MainWindow.cpp#L882) 定义兜底横幅。
+
+3. **结果面板“步”**
+   - **操作**：在 `Result controls` 的“步”下拉框选择清单中的步号 `n`，不是数组下标。
+   - **可见结果**：成功后更新该步结果；失败时，`stepFailureLabel` 显示可自动换行的
+     具体原因，加载失败会清空结果几何，不能继续依赖原步画面。切回可用步后，
+     失败标签清空并隐藏。
+   - **失败后下一步**：可先切回已能加载的步；等待求解完成或重新取得完整结果包后，
+     从菜单重开。切步使用会话已读入的清单，不承诺自动刷新后来发布的 `manifest.json`，
+     因此仅在磁盘上更新 `complete` 后切步未必能恢复。
+   - **源码依据**：[ResultControls 的步号及接线](viewer/ResultControls.cpp#L91)、
+     [失败标签处理](viewer/ResultControls.cpp#L122)、
+     [ResultView::loadStep 的清理分支](viewer/ResultView.cpp#L322)。
+
+4. **“导出 PNG”**
+   - **操作**：已打开结果后，点击面板“导出 PNG”，在“导出截图”中选择目标路径。
+     MainWindow 的接线会为没有后缀的路径追加 `.png`；取消选择时不导出。
+   - **可见结果**：捕获链成功时写出带当前来源水印信息的 PNG；当前按钮没有明确的
+     导出失败反馈，不能将没有报错当作成功。
+   - **失败后下一步**：检查目标文件是否存在、大小是否大于零，并尝试打开。
+     已有同名文件可能是旧截图，存在且非空不能单独证明本次导出成功；建议选新的文件名，
+     若未生成可打开的新图，检查目标目录及写入权限，再选择可写位置重试。
+     权限失败及重试交互**未实跑核实**。
+   - **源码依据**：[ResultControls 默认处理器](viewer/ResultControls.cpp#L154)、
+     [MainWindow 重接按钮](src/MainWindow.cpp#L719)、
+     [MainWindow::captureResults](src/MainWindow.cpp#L905)、
+     [writeCapturedPng](provenance/Provenance.cpp#L36)。
+
+### 错误原文与恢复决策（源码结论）
+
+打开顺序为 `ResultSession::open` 校验会话与清单，再加载清单首项的 `n`；
+合法但空的 `steps` 在加载前被 MainWindow 拒绝。`ResultSession::loadStep`
+定位 `n` 后依次检查 `complete`、步文件是否存在、非空 `checksum` 的 SHA-256 匹配，
+再做 VTKHDF 预检和读取；同一步有多个问题时按这个顺序返回。
+依据：[ResultSession::open](io/ResultSession.cpp#L231)、
+[MainWindow::openResultsPath](src/MainWindow.cpp#L650)、
+[ResultSession::loadStep](io/ResultSession.cpp#L502)。
+
+首步和切步失败均优先采用 `view.error()`；为空时才把 warning
+`step file missing; waiting for publication` 或
+`step incomplete; waiting for publication` 映射为中文，仍无对应原因则用 `原因未知`。
+首次打开检查会话末条 warning；面板切步先记下 warning 数量，只检查本次新增的末条
+warning，避免误用旧 warning。下表的 `%1` 会替换为清单中的 `n`（十进制），不是数组下标。
+依据：[首步原因选择](src/MainWindow.cpp#L669)、
+[切步原因选择](viewer/ResultControls.cpp#L129)。
+
+| 条件 | 产品现有错误原文（保留占位符） | 恢复动作与源码依据 |
+| --- | --- | --- |
+| 结果目录不存在 | `无法打开结果：结果目录不存在` | 确认结果包路径和父目录；[open 的目录检查](io/ResultSession.cpp#L258)、[中文映射](src/MainWindow.cpp#L652)。 |
+| 目录中缺清单 | `无法打开结果：目录中没有 manifest.json` | 确认选中正确结果包且包含清单；[open 的缺清单分支](io/ResultSession.cpp#L312)、[中文映射](src/MainWindow.cpp#L654)。 |
+| 非法 JSON（包括零字节清单） | `无法打开结果：manifest.json 不是合法 JSON` | 重新取得可完整解析的结果包；[JSON 检查](io/ResultSession.cpp#L261)、[中文映射](src/MainWindow.cpp#L656)。 |
+| 合法清单且 `steps` 为空 | `无法打开结果：清单中没有任何结果步（steps 为空），求解可能未完成或已失败，请查看运行日志` | 查看运行日志，等求解完成后重开；[空步检查](src/MainWindow.cpp#L661)。 |
+| 步文件不存在 | `无法载入第 %1 步结果：该步的 VTKHDF 文件不存在，求解可能未完成或已失败` | 确认清单 `file` 对应文件，检查日志，等求解完成或取得完整包后重开；[文件检查](io/ResultSession.cpp#L518)、[warning 映射](viewer/ResultControls.cpp#L138)。 |
+| `complete=false` | `无法载入第 %1 步结果：该步尚未写完（complete=false），请等求解结束后再打开` | 等求解完成后从菜单重开；[complete 检查](io/ResultSession.cpp#L514)、[warning 映射](viewer/ResultControls.cpp#L141)。 |
+| 非空 `checksum` 不匹配 | `无法载入第 %1 步结果：step checksum mismatch` | 重新取得文件与清单完整且匹配的结果包；[校验和检查](io/ResultSession.cpp#L523)、[view.error 传递](viewer/ResultView.cpp#L323)。 |
+| 无具体错误且无可映射 warning | `无法载入第 %1 步结果：原因未知` | 检查运行日志与结果包，保留错误现场供排查，不据此推定单一原因；[兜底原因](viewer/ResultControls.cpp#L132)。 |
+| 缺少 `steps` / `fields` 或二者不是数组 | `无法打开结果：manifest requires steps and fields arrays` | 取得格式完整的结果包；[数组检查](io/ResultSession.cpp#L267)、[打开错误前缀](src/MainWindow.cpp#L658)。 |
+
+不要手改 `complete` 或校验和来绕过检查。零字节清单、合法空 `steps`、缺少
+`steps` / `fields` 是三种不同分支；缺字段沿用现有英文原因，并不自动归入“无结果步”。
+其他 VTKHDF 预检或读取错误也可能沿用英文 `view.error()`，本表不穷举全部错误。
+
+同一路径成功重开仍会新建会话，重建结果视图和控件，并读取当前磁盘清单；
+不是复用旧视图或保证后台刷新。失败时旧视图保留与切步失败时几何清空是两个入口的不同
+行为。依据：[新建会话和视图](src/MainWindow.cpp#L649)、
+[替换视图及控件](src/MainWindow.cpp#L708)、[切步清理](viewer/ResultView.cpp#L324)。
+
+### 来源标识与 PNG 的可观测边界
+
+以下映射来自 [Provenance::read / label / watermark](provenance/Provenance.cpp#L15)，
+来源文件为结果包中的 `provenance.json`，已识别的 `schema` 为 `chipcae.provenance/0.1`。
+MainWindow 的[来源标识](src/MainWindow.cpp#L876)与
+[捕获链](src/MainWindow.cpp#L895)使用这些返回值。
+
+| `source` | 来源标识（`label()`） | MainWindow PNG 水印（`watermark()`） |
+| --- | --- | --- |
+| `mock` | `MOCK 模拟数据` | `MOCK` |
+| `precomputed` | `预计算结果` | `预计算` |
+| `real` | `真实计算` | 空字符串 |
+| 缺失或未知（含文件不可读或 schema 未识别） | `来源未知` | `MOCK` |
+
+来源未知时的 `MOCK` 是该捕获链的兜底水印，不能据此认定数据确实来自 mock。
+[writeCapturedPng](provenance/Provenance.cpp#L36) 先调用 `view.capture(path)`，
+对非空水印再绘制文字，并写入键为 `chipcae.watermark` 的 PNG `tEXt` 文本字段；
+`real` 不绘制水印文字，成功导出的该字段值为空。这里描述的是来源标注行为，
+不是对结果真实性的独立验证。
+
+导出提示缺口仍在：
+[ResultControls.cpp 第 160 行](viewer/ResultControls.cpp#L160) 的默认处理器直接调用
+`view.capture(path)` 并丢弃 bool。MainWindow 创建控件后会断开这个处理器，
+重接到 [MainWindow.cpp 第 733 行](src/MainWindow.cpp#L733) 的 `captureResults(path)`；
+后者调用 `writeCapturedPng`，但按钮处理器同样丢弃 bool。因此只修默认处理器不能覆盖
+当前 MainWindow 实际按钮链，也不能声称当前已有导出失败提示。上述文件存在、大小和
+可打开检查是用户排查建议，不能替代本次捕获成功的明确反馈。
+
+### 历史证据、后续建议与未核实项
+
+以下为 2026-12-15（UTC+8）经 GitHub 连接器只读查询的最新状态快照；每个 PR 仅列一次。
+PR 合并与其历史测试记录不等于本次运行通过。
+
+| PR | 已合入内容 / 证据用途 | `state` | `merged` | 完整合并提交 SHA |
+| --- | --- | --- | --- | --- |
+| [#438](https://github.com/dzw05/chipcae/pull/438) | 打开失败的可读原因 | `closed` | `true` | `2a6d71979fa026752d302cad8de4fe6f1358f8f1` |
+| [#451](https://github.com/dzw05/chipcae/pull/451) | 自动打开失败原因持续显示 | `closed` | `true` | `2da2daa6e1b1eef63615a0bd77bf1649b81ff21c` |
+| [#460](https://github.com/dzw05/chipcae/pull/460) | PNG 按钮接入来源水印捕获链 | `closed` | `true` | `16a2207a2b81ad0158911fc8c9e051d4693d58f0` |
+| [#463](https://github.com/dzw05/chipcae/pull/463) | 切步失败标签及恢复清理 | `closed` | `true` | `7c1ca98c20f161efdfff96fab20ecd77cea237bd` |
+| [#501](https://github.com/dzw05/chipcae/pull/501) | 本节工作基线定位（求解配置提交） | `closed` | `true` | `c2b815f81b8d8ff4c5758e3f1e87347f5a3abcbf` |
+
+只读参照既有断言：[window_wire_test.cpp](tests/window_wire_test.cpp) 覆盖打开错误、
+旧视图保留、网格摘要取消、按钮水印和重复打开；
+[window_submit_test.cpp](tests/window_submit_test.cpp#L2360) 覆盖完成自动打开失败及失败兜底原因；
+[viewer_test.cpp](tests/viewer_test.cpp#L3238) 覆盖切步失败、几何清理及成功切回后的标签隐藏。
+这些是源码证据，本节没有新增或修改自动化测试，也没有将其写成本次 CTest 通过。
+
+**后续实现候选（仅建议）**：处理 MainWindow 实际“导出 PNG”按钮捕获链的 false
+返回，范围围绕该按钮的失败反馈与重试。复现前提为已打开合成结果、选择无法写入的
+目标；建议验收现象为明确失败反馈且可继续重试，成功导出与取消选择不误报。
+这里不预设错误文案，不创建新卡，不改现有实现。
+
+**未实跑核实**：菜单和对话框实际交互、监控状态行实际显示、文件发布后的恢复操作、
+写入权限失败、PNG 渲染及水印视觉效果；FVM 桌面、真实板和 Mac 验收均未实跑核实。
+以上恢复动作是基于源码的操作建议，不是已经执行过的交互或平台验证记录。
