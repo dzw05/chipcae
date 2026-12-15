@@ -68,7 +68,7 @@ inline bool csr_symmetric(int n, const int* row_ptr, const int* columns, const d
             if (column == row)
                 continue;
             double other = 0;
-            summed(column, row, other);
+            (void)summed(column, row, other);
             const double scale = std::max(std::abs(sum), std::abs(other));
             if (std::abs(sum - other) > 1e-14 + 1e-8 * scale)
                 return false;
