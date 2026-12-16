@@ -425,6 +425,11 @@ StackModel region_stack(const Ring& ring) {
 }
 void baseline(const std::filesystem::path& directory) {
     // Captured from fc719ece before any public data stub or implementation edit.
+    // demo_mutable (scalar) was recaptured for #469's nearest-integer plan_axes from
+    // untouched 7fb79a35 sources linked with 2b4c8dbc's tensor_grid.cpp; the same program
+    // with 7fb79a35's tensor_grid.cpp reproduced every former scalar fingerprint. Its FMA
+    // value was recaptured the same way with Ubuntu GNU 15.2.0 (amd64v3, FMA by default),
+    // which first reproduced the former FMA demo_mutable fingerprint from 7fb79a35 sources.
     // FMA-enabled builds have different rounding even on that untouched source.
     // Keep both complete reference profiles: every case must match the same profile,
     // and every word remains a recursively serialized field, never object padding.
@@ -433,21 +438,21 @@ void baseline(const std::filesystem::path& directory) {
         {"square_mutable", {34496, 8818086712802570500ULL}},
         {"square_const", {34941, 6533148640578137768ULL}},
         {"chamfer_planes", {41, 16399218784753457996ULL}},
-        {"chamfer_mutable", {25522, 10148799264000540274ULL}},
-        {"chamfer_const", {24933, 620722291587389010ULL}},
+        {"chamfer_mutable", {25522, 6712401650225483210ULL}},
+        {"chamfer_const", {24933, 14723539427894760698ULL}},
         {"demo_planes", {161, 18386149356278925577ULL}},
-        {"demo_mutable", {95021, 7991104722107197424ULL}},
-        {"i10_fast", {22025, 172511145936171116ULL}}};
+        {"demo_mutable", {98643, 5888491751089516266ULL}},
+        {"i10_fast", {22025, 17549069691364388505ULL}}};
     const std::map<std::string, std::uint64_t> fma_expected{
         {"square_planes", 9580933620311875585ULL},
         {"square_mutable", 9324442831538582626ULL},
         {"square_const", 3072516940199981318ULL},
         {"chamfer_planes", 16399218784753457996ULL},
-        {"chamfer_mutable", 7481872874880630866ULL},
-        {"chamfer_const", 13879395589985468066ULL},
+        {"chamfer_mutable", 3269490199308429810ULL},
+        {"chamfer_const", 14071302885188219234ULL},
         {"demo_planes", 14271799435605266897ULL},
-        {"demo_mutable", 6487608655526811246ULL},
-        {"i10_fast", 3361723056686682055ULL}};
+        {"demo_mutable", 16772830933019118949ULL},
+        {"i10_fast", 14116738968064295609ULL}};
     bool matches_scalar = true, matches_fma = true;
     auto save = [&](const std::string& name, const Bits& b) {
         std::uint64_t h = 14695981039346656037ULL;
@@ -513,9 +518,11 @@ void baseline(const std::filesystem::path& directory) {
     save("demo_planes", p);
     auto c = value(build_cut_layer(m, g, options()), "demo baseline");
     const auto digest = chipcae::preview::detail::digest(m);
-    require(digest.cells == 1728 && digest.nodes == 2261 && c.cut_elem.size() == 66,
+    // plan_axes' nearest-integer rounding: 16x16x6, uniform 1.25 mm columns;
+    // 4 corners * 3 chamfer columns * 6 layers cut, no cell or node removed.
+    require(digest.cells == 1536 && digest.nodes == 2023 && c.cut_elem.size() == 72,
             "demo gate counts");
-    require(digest.sha256 == "efc79a629779602538239635706a9f4293e897f8e46b3c2aeb43c22c6b6b9f4e",
+    require(digest.sha256 == "715bcf32a6a548bd483f7f2628add6b7022f67b8b374214f1da657a324d70005",
             "demo gate digest");
     std::cout << "DEMO cells=" << digest.cells << " nodes=" << digest.nodes
               << " cut=" << c.cut_elem.size() << " sha256=" << digest.sha256 << '\n';

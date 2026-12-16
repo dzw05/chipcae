@@ -928,13 +928,10 @@ const Snapshot kicad4l{
         {"IMPORT_UNSUPPORTED_ELEMENT", "StandardPrimitiveRef", 1344},
         {"IMPORT_UNSUPPORTED_ELEMENT", "PinRef", 1345},
         {"IMPORT_UNSUPPORTED_ELEMENT", "Features", 1351},
-        {"IMPORT_UNSUPPORTED_ELEMENT", "SlotCavity", 1376},
-        {"IMPORT_UNSUPPORTED_ELEMENT", "Xform", 1378},
-        {"IMPORT_UNSUPPORTED_ELEMENT", "Oval", 1379},
         {"IMPORT_UNSUPPORTED_ELEMENT", "Avl", 1386},
         {"IMPORT_UNSUPPORTED_ELEMENT", "AvlHeader", 1387},
         {"IMPORT_UNSUPPORTED_ELEMENT", "AvlItem", 1388},
-        {"IMPORT_UNSUPPORTED_ELEMENT", "ViaPlatingMissing:F.Cu:B.Cu:1", 0},
+        {"IMPORT_UNSUPPORTED_ELEMENT", "ViaPlatingMissing:F.Cu:B.Cu:2", 0},
     },
     kicad4l_deletions,
     {
@@ -990,9 +987,9 @@ const Snapshot kicad4l{
           7.7284500000000001e-07,
           7.7284500000000001e-07}},
     },
-    {0, 101, 41, 3},
+    {0, 101, 39, 2},
     // BEGIN kicad4l rejected
-    R"REPORT({"schema_version":"import-report/1.0","L":0,"t_min":0,"eps_weld":0,"tau_A":0,"tau_B":0,"delta_f":0,"tier_counts":{"Weld":0,"A":101,"B":41,"C":3},"b_tier_accepted":null,"defects":[
+    R"REPORT({"schema_version":"import-report/1.0","L":0,"t_min":0,"eps_weld":0,"tau_A":0,"tau_B":0,"delta_f":0,"tier_counts":{"Weld":0,"A":101,"B":39,"C":2},"b_tier_accepted":null,"defects":[
 {"defect_id":"board/SolderMask%3AF.Mask/0","tier":"B","kind":"IMPORT_UNSUPPORTED_ELEMENT","reason":0,"dimension":"element","size":1,"size_unit":"1","suggestion":"solder mask not modeled","action":"","rejection_reason":"tier B defect requires explicit confirmation","material_ambiguous":false},
 {"defect_id":"board/SolderMask%3AB.Mask/0","tier":"B","kind":"IMPORT_UNSUPPORTED_ELEMENT","reason":0,"dimension":"element","size":1,"size_unit":"1","suggestion":"solder mask not modeled","action":"","rejection_reason":"tier B defect requires explicit confirmation","material_ambiguous":false},
 {"defect_id":"board/FunctionMode/4","tier":"A","kind":"IMPORT_UNSUPPORTED_ELEMENT","reason":0,"dimension":"element","size":1,"size_unit":"1","suggestion":"non-physical metadata ignored","action":"non-physical metadata ignored","rejection_reason":"","material_ambiguous":false},
@@ -1131,16 +1128,13 @@ const Snapshot kicad4l{
 {"defect_id":"board/StandardPrimitiveRef/1344","tier":"B","kind":"IMPORT_UNSUPPORTED_ELEMENT","reason":0,"dimension":"element","size":1,"size_unit":"1","suggestion":"confirm omitted metadata, components or text","action":"","rejection_reason":"tier B defect requires explicit confirmation","material_ambiguous":false},
 {"defect_id":"board/PinRef/1345","tier":"A","kind":"IMPORT_UNSUPPORTED_ELEMENT","reason":0,"dimension":"element","size":1,"size_unit":"1","suggestion":"non-physical metadata ignored","action":"non-physical metadata ignored","rejection_reason":"","material_ambiguous":false},
 {"defect_id":"board/Features/1351","tier":"A","kind":"IMPORT_UNSUPPORTED_ELEMENT","reason":0,"dimension":"element","size":1,"size_unit":"1","suggestion":"non-physical metadata ignored","action":"non-physical metadata ignored","rejection_reason":"","material_ambiguous":false},
-{"defect_id":"board/SlotCavity/1376","tier":"B","kind":"IMPORT_UNSUPPORTED_ELEMENT","reason":0,"dimension":"element","size":1,"size_unit":"1","suggestion":"confirm omitted metadata, components or text","action":"","rejection_reason":"tier B defect requires explicit confirmation","material_ambiguous":false},
-{"defect_id":"board/Xform/1378","tier":"B","kind":"IMPORT_UNSUPPORTED_ELEMENT","reason":0,"dimension":"element","size":1,"size_unit":"1","suggestion":"confirm omitted metadata, components or text","action":"","rejection_reason":"tier B defect requires explicit confirmation","material_ambiguous":false},
-{"defect_id":"board/Oval/1379","tier":"C","kind":"IMPORT_UNSUPPORTED_ELEMENT","reason":0,"dimension":"element","size":1,"size_unit":"1","suggestion":"unsupported geometry must be modeled before import","action":"","rejection_reason":"tier C defect is rejected","material_ambiguous":false},
 {"defect_id":"board/Avl/1386","tier":"A","kind":"IMPORT_UNSUPPORTED_ELEMENT","reason":0,"dimension":"element","size":1,"size_unit":"1","suggestion":"non-physical metadata ignored","action":"non-physical metadata ignored","rejection_reason":"","material_ambiguous":false},
 {"defect_id":"board/AvlHeader/1387","tier":"A","kind":"IMPORT_UNSUPPORTED_ELEMENT","reason":0,"dimension":"element","size":1,"size_unit":"1","suggestion":"non-physical metadata ignored","action":"non-physical metadata ignored","rejection_reason":"","material_ambiguous":false},
 {"defect_id":"board/AvlItem/1388","tier":"A","kind":"IMPORT_UNSUPPORTED_ELEMENT","reason":0,"dimension":"element","size":1,"size_unit":"1","suggestion":"non-physical metadata ignored","action":"non-physical metadata ignored","rejection_reason":"","material_ambiguous":false},
-{"defect_id":"board/via_plating_missing/F.Cu-B.Cu","tier":"B","kind":"IMPORT_UNSUPPORTED_ELEMENT","reason":0,"dimension":"element","size":1,"size_unit":"1","suggestion":"confirm missing via plating","action":"","rejection_reason":"tier B defect requires explicit confirmation","material_ambiguous":false}]})REPORT",
+{"defect_id":"board/via_plating_missing/F.Cu-B.Cu","tier":"B","kind":"IMPORT_UNSUPPORTED_ELEMENT","reason":0,"dimension":"element","size":2,"size_unit":"1","suggestion":"confirm missing via plating","action":"","rejection_reason":"tier B defect requires explicit confirmation","material_ambiguous":false}]})REPORT",
     // END kicad4l rejected
     // BEGIN kicad4l accepted
-    R"REPORT({"schema_version":"import-report/1.0","L":0,"t_min":0,"eps_weld":0,"tau_A":0,"tau_B":0,"delta_f":0,"tier_counts":{"Weld":0,"A":101,"B":41,"C":3},"b_tier_accepted":null,"defects":[
+    R"REPORT({"schema_version":"import-report/1.0","L":0,"t_min":0,"eps_weld":0,"tau_A":0,"tau_B":0,"delta_f":0,"tier_counts":{"Weld":0,"A":101,"B":39,"C":2},"b_tier_accepted":null,"defects":[
 {"defect_id":"board/SolderMask%3AF.Mask/0","tier":"B","kind":"IMPORT_UNSUPPORTED_ELEMENT","reason":0,"dimension":"element","size":1,"size_unit":"1","suggestion":"solder mask not modeled","action":"solder mask not modeled","rejection_reason":"","material_ambiguous":false},
 {"defect_id":"board/SolderMask%3AB.Mask/0","tier":"B","kind":"IMPORT_UNSUPPORTED_ELEMENT","reason":0,"dimension":"element","size":1,"size_unit":"1","suggestion":"solder mask not modeled","action":"solder mask not modeled","rejection_reason":"","material_ambiguous":false},
 {"defect_id":"board/FunctionMode/4","tier":"A","kind":"IMPORT_UNSUPPORTED_ELEMENT","reason":0,"dimension":"element","size":1,"size_unit":"1","suggestion":"non-physical metadata ignored","action":"non-physical metadata ignored","rejection_reason":"","material_ambiguous":false},
@@ -1279,13 +1273,10 @@ const Snapshot kicad4l{
 {"defect_id":"board/StandardPrimitiveRef/1344","tier":"B","kind":"IMPORT_UNSUPPORTED_ELEMENT","reason":0,"dimension":"element","size":1,"size_unit":"1","suggestion":"confirm omitted metadata, components or text","action":"confirm omitted metadata, components or text","rejection_reason":"","material_ambiguous":false},
 {"defect_id":"board/PinRef/1345","tier":"A","kind":"IMPORT_UNSUPPORTED_ELEMENT","reason":0,"dimension":"element","size":1,"size_unit":"1","suggestion":"non-physical metadata ignored","action":"non-physical metadata ignored","rejection_reason":"","material_ambiguous":false},
 {"defect_id":"board/Features/1351","tier":"A","kind":"IMPORT_UNSUPPORTED_ELEMENT","reason":0,"dimension":"element","size":1,"size_unit":"1","suggestion":"non-physical metadata ignored","action":"non-physical metadata ignored","rejection_reason":"","material_ambiguous":false},
-{"defect_id":"board/SlotCavity/1376","tier":"B","kind":"IMPORT_UNSUPPORTED_ELEMENT","reason":0,"dimension":"element","size":1,"size_unit":"1","suggestion":"confirm omitted metadata, components or text","action":"confirm omitted metadata, components or text","rejection_reason":"","material_ambiguous":false},
-{"defect_id":"board/Xform/1378","tier":"B","kind":"IMPORT_UNSUPPORTED_ELEMENT","reason":0,"dimension":"element","size":1,"size_unit":"1","suggestion":"confirm omitted metadata, components or text","action":"confirm omitted metadata, components or text","rejection_reason":"","material_ambiguous":false},
-{"defect_id":"board/Oval/1379","tier":"C","kind":"IMPORT_UNSUPPORTED_ELEMENT","reason":0,"dimension":"element","size":1,"size_unit":"1","suggestion":"unsupported geometry must be modeled before import","action":"","rejection_reason":"tier C defect is rejected","material_ambiguous":false},
 {"defect_id":"board/Avl/1386","tier":"A","kind":"IMPORT_UNSUPPORTED_ELEMENT","reason":0,"dimension":"element","size":1,"size_unit":"1","suggestion":"non-physical metadata ignored","action":"non-physical metadata ignored","rejection_reason":"","material_ambiguous":false},
 {"defect_id":"board/AvlHeader/1387","tier":"A","kind":"IMPORT_UNSUPPORTED_ELEMENT","reason":0,"dimension":"element","size":1,"size_unit":"1","suggestion":"non-physical metadata ignored","action":"non-physical metadata ignored","rejection_reason":"","material_ambiguous":false},
 {"defect_id":"board/AvlItem/1388","tier":"A","kind":"IMPORT_UNSUPPORTED_ELEMENT","reason":0,"dimension":"element","size":1,"size_unit":"1","suggestion":"non-physical metadata ignored","action":"non-physical metadata ignored","rejection_reason":"","material_ambiguous":false},
-{"defect_id":"board/via_plating_missing/F.Cu-B.Cu","tier":"B","kind":"IMPORT_UNSUPPORTED_ELEMENT","reason":0,"dimension":"element","size":1,"size_unit":"1","suggestion":"confirm missing via plating","action":"confirm missing via plating","rejection_reason":"","material_ambiguous":false}]})REPORT"
+{"defect_id":"board/via_plating_missing/F.Cu-B.Cu","tier":"B","kind":"IMPORT_UNSUPPORTED_ELEMENT","reason":0,"dimension":"element","size":2,"size_unit":"1","suggestion":"confirm missing via plating","action":"confirm missing via plating","rejection_reason":"","material_ambiguous":false}]})REPORT"
     // END kicad4l accepted
 };
 

@@ -1,16 +1,25 @@
 #include "chipcae/geometry/ecad/ipc2581.hpp"
 #include "chipcae/geometry/import_report.hpp"
 #include "soldermask_opening_internal.hpp"
+#include "via_rings.hpp"
 
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
+#include <locale.h>
 #include <map>
+#include <optional>
+#include <regex>
+#include <set>
 #include <sstream>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#ifdef __APPLE__
+#include <xlocale.h>
+#endif
 
 namespace chipcae::geometry::ecad {
 namespace {
@@ -42,6 +51,56 @@ bool parse_string(const std::string& s, std::size_t& p, std::string& out) {
             if (p == s.size())
                 return false;
             const char escaped = s[p++];
+            if (escaped == 'u') {
+                auto hex4 = [&](unsigned& value) {
+                    value = 0;
+                    for (int i = 0; i < 4; ++i) {
+                        if (p == s.size())
+                            return false;
+                        const char h = s[p++];
+                        const int d = h >= '0' && h <= '9'   ? h - '0'
+                                      : h >= 'a' && h <= 'f' ? h - 'a' + 10
+                                      : h >= 'A' && h <= 'F' ? h - 'A' + 10
+                                                             : -1;
+                        if (d < 0)
+                            return false;
+                        value = 16 * value + static_cast<unsigned>(d);
+                    }
+                    return true;
+                };
+                unsigned value;
+                if (!hex4(value))
+                    return false;
+                if (value >= 0xd800 && value <= 0xdbff) {
+                    if (p + 2 > s.size() || s[p++] != '\\' || s[p++] != 'u')
+                        return false;
+                    unsigned low;
+                    if (!hex4(low) || low < 0xdc00 || low > 0xdfff)
+                        return false;
+                    value = 0x10000 + (value - 0xd800) * 1024 + low - 0xdc00;
+                } else if (value >= 0xdc00 && value <= 0xdfff)
+                    return false;
+                if (value < 0x80)
+                    out.push_back(static_cast<char>(value));
+                else {
+                    if (value >= 0x10000)
+                        out.push_back(static_cast<char>(0xf0 | (value >> 18)));
+                    if (value >= 0x800)
+                        out.push_back(static_cast<char>((value >= 0x10000 ? 0x80 : 0xe0) |
+                                                        ((value >> 12) & 0x3f)));
+                    out.push_back(
+                        static_cast<char>((value >= 0x800 ? 0x80 : 0xc0) | ((value >> 6) & 0x3f)));
+                    out.push_back(static_cast<char>(0x80 | (value & 0x3f)));
+                }
+                continue;
+            }
+            const std::string escapes = "\"\\/bfnrt";
+            const std::string decoded = "\"\\/\b\f\n\r\t";
+            const auto index = escapes.find(escaped);
+            if (index != std::string::npos) {
+                out.push_back(decoded[index]);
+                continue;
+            }
             if (escaped != '"' && escaped != '\\' && escaped != '/')
                 return false;
             out.push_back(escaped);
@@ -57,9 +116,42 @@ void whitespace(const std::string& s, std::size_t& p) {
     while (p < s.size() && std::isspace(static_cast<unsigned char>(s[p])))
         ++p;
 }
+struct ViaMapEntry {
+    std::string key, start, end;
+    std::optional<double> diameter;
+    double thickness = 0;
+};
 struct MaterialMap {
     std::map<std::string, std::string> mapping, bases;
+    std::map<std::string, ViaMapEntry> via;
+    std::string via_source;
 };
+// ASCII JSON-number grammar and locale-independent binary64 conversion, with full consumption.
+bool positive_number(std::string_view text, double& value) {
+    static const std::regex grammar(R"(-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?)",
+                                    std::regex::ECMAScript);
+    if (!std::regex_match(text.begin(), text.end(), grammar))
+        return false;
+    // Older Apple libc++ lacks floating-point from_chars. Bound strtod_l to this token.
+    const std::string token(text);
+    char* end = nullptr;
+#ifdef _WIN32
+    const auto locale = _create_locale(LC_NUMERIC, "C");
+    if (!locale)
+        return false;
+    value = _strtod_l(token.c_str(), &end, locale);
+    _free_locale(locale);
+#else
+    const auto locale = newlocale(LC_NUMERIC_MASK, "C", nullptr);
+    if (!locale)
+        return false;
+    value = strtod_l(token.c_str(), &end, locale);
+    freelocale(locale);
+#endif
+    // ERANGE can also indicate a representable subnormal.
+    return end == token.c_str() + token.size() && std::isfinite(value) && value > 0;
+}
+
 bool read_material_map(const std::filesystem::path& file, MaterialMap& map, std::string* error) {
     auto fail = [&](std::string message) {
         if (error)
@@ -85,15 +177,50 @@ bool read_material_map(const std::filesystem::path& file, MaterialMap& map, std:
         if (p == text.size() || text[p++] != ':')
             return fail("invalid material map: expected ':'");
         whitespace(text, p);
-        if (!parse_string(text, p, id) || name.empty() || id.empty())
-            return fail("invalid material map: material names and IDs must be nonempty strings");
-        // Reserved base keys never participate in source-material lookup. Repeated
-        // reserved keys use the last value; ordinary duplicate keys remain errors.
-        if (name == "copper_base" || name.starts_with("copper_base@") ||
-            name == "soldermask_opening")
-            bases.insert_or_assign(std::move(name), std::move(id));
-        else if (!mapping.emplace(std::move(name), std::move(id)).second)
-            return fail("invalid material map: duplicate material name");
+        if (name == "via_plating_standard" || name.starts_with("via_plating_standard@"))
+            return fail("invalid material map: via_plating_standard is not supported: " + name);
+        if (name == "via_plating_thickness_m" || name.starts_with("via_plating_thickness_m@")) {
+            ViaMapEntry entry;
+            entry.key = name;
+            const auto start = p;
+            while (p < text.size() && text[p] != ',' && text[p] != '}' &&
+                   !std::isspace(static_cast<unsigned char>(text[p])))
+                ++p;
+            if (!positive_number(std::string_view(text).substr(start, p - start), entry.thickness))
+                return fail("invalid material map: invalid via plating thickness: " + name);
+            if (name != "via_plating_thickness_m") {
+                const auto pair = name.substr(std::string("via_plating_thickness_m@").size());
+                const auto pipe = pair.find('|'), hash = pair.find('#');
+                if (pipe == std::string::npos || pipe == 0 || pipe + 1 >= pair.size() ||
+                    pair.find('|', pipe + 1) != std::string::npos ||
+                    (hash != std::string::npos && hash <= pipe + 1))
+                    return fail("invalid material map: invalid via layer pair: " + name);
+                entry.start = pair.substr(0, pipe);
+                entry.end =
+                    pair.substr(pipe + 1, hash == std::string::npos ? hash : hash - pipe - 1);
+                if (hash != std::string::npos) {
+                    double diameter;
+                    if (!positive_number(std::string_view(pair).substr(hash + 1), diameter))
+                        return fail("invalid material map: invalid via diameter: " + name);
+                    entry.diameter = diameter;
+                }
+            }
+            map.via.insert_or_assign(name, std::move(entry));
+        } else if (name == "via_plating_thickness_source") {
+            if (!parse_string(text, p, map.via_source) || map.via_source.empty())
+                return fail("invalid material map: via plating source must be a nonempty string");
+        } else {
+            if (!parse_string(text, p, id) || name.empty() || id.empty())
+                return fail(
+                    "invalid material map: material names and IDs must be nonempty strings");
+            // Reserved base keys never participate in source-material lookup. Repeated
+            // reserved keys use the last value; ordinary duplicate keys remain errors.
+            if (name == "copper_base" || name.starts_with("copper_base@") ||
+                name == "soldermask_opening")
+                bases.insert_or_assign(std::move(name), std::move(id));
+            else if (!mapping.emplace(std::move(name), std::move(id)).second)
+                return fail("invalid material map: duplicate material name");
+        }
         whitespace(text, p);
         if (p < text.size() && text[p] == ',') {
             ++p;
@@ -108,6 +235,8 @@ bool read_material_map(const std::filesystem::path& file, MaterialMap& map, std:
     if (p != text.size())
         return fail("invalid material map: trailing data");
 
+    if (!map.via.empty() && map.via_source.empty())
+        return fail("invalid material map: missing via_plating_thickness_source");
     return true;
 }
 std::string folded(std::string s) {
@@ -159,6 +288,155 @@ lookup_material(const EcadLayer& layer, const MaterialMap& map, bool copper_fall
     if (found != mapping.end())
         result.id = &found->second;
     return result;
+}
+bool apply_via_map(EcadModel& model, const MaterialMap& map, std::string* error) {
+    auto fail = [&](std::string message) {
+        if (error)
+            *error = "invalid material map: " + message;
+        return false;
+    };
+    if (map.via.empty())
+        return true;
+    struct Hole {
+        std::string id, start, end;
+        double diameter;
+        std::size_t index;
+        bool file, slot;
+        const ViaMapEntry* selected = nullptr;
+    };
+    std::vector<Hole> holes;
+    for (const auto& via : model.vias)
+        holes.push_back({via.id,
+                         via.start_layer,
+                         via.end_layer,
+                         2 * via.outer_radius_dbu * model.dbu_m,
+                         via.parse_index,
+                         via.plating_source == "file",
+                         via.slot_length_dbu > 0});
+    for (const auto& via : model.vias_missing_plating)
+        holes.push_back({via.id,
+                         via.start_layer,
+                         via.end_layer,
+                         via.diameter_dbu * model.dbu_m,
+                         via.parse_index,
+                         false,
+                         via.slot_length_dbu > 0});
+    std::stable_sort(
+        holes.begin(), holes.end(), [](const auto& a, const auto& b) { return a.index < b.index; });
+    std::set<std::string> accounted_for;
+    for (auto& hole : holes) {
+        std::vector<const ViaMapEntry*> specific;
+        for (const auto& [key, entry] : map.via) {
+            if (!entry.start.empty() && (entry.start != hole.start || entry.end != hole.end))
+                continue;
+            if (entry.diameter) {
+                // Compare against closed endpoints, avoiding cancellation at half-DBU boundaries.
+                if (*entry.diameter < hole.diameter - .5 * model.dbu_m ||
+                    *entry.diameter > hole.diameter + .5 * model.dbu_m)
+                    continue;
+                if (hole.slot) {
+                    // A pair override may be accompanied by a round-hole key at the
+                    // slot width. Tolerate that key but never select it for the slot.
+                    if (map.via.contains(key.substr(0, key.find('#'))))
+                        accounted_for.insert(key);
+                    continue;
+                }
+                specific.push_back(&entry);
+                accounted_for.insert(key);
+            } else if (!hole.selected || !entry.start.empty())
+                hole.selected = &entry;
+        }
+        if (specific.size() > 1) {
+            std::string message =
+                "multiple via_plating_thickness_m keys match via " + hole.id + ": ";
+            for (std::size_t i = 0; i < specific.size(); ++i)
+                message += (i ? ", " : "") + specific[i]->key;
+            return fail(message);
+        }
+        if (!specific.empty())
+            hole.selected = specific[0];
+    }
+    for (const auto& hole : holes)
+        if (!hole.file && hole.selected &&
+            hole.selected->thickness >= hole.diameter / 2 - .5 * model.dbu_m)
+            return fail("via plating thickness >= hole radius: via " + hole.id + " key " +
+                        hole.selected->key);
+    // Unused keys must not mask a multiple match or an invalid effective thickness.
+    for (const auto& [key, entry] : map.via)
+        if (entry.diameter && !accounted_for.contains(key))
+            return fail("via diameter key matches no hole: " + key);
+    std::vector<PendingVia> remaining;
+    for (const auto& pending : model.vias_missing_plating) {
+        const auto hole = std::find_if(holes.begin(), holes.end(), [&](const auto& h) {
+            return h.index == pending.parse_index;
+        });
+        if (hole == holes.end() || !hole->selected) {
+            remaining.push_back(pending);
+            continue;
+        }
+        Via via;
+        via.id = pending.id;
+        via.start_layer = pending.start_layer;
+        via.end_layer = pending.end_layer;
+        via.position = pending.position;
+        via.parse_index = pending.parse_index;
+        via.slot_length_dbu = pending.slot_length_dbu;
+        via.slot_angle_rad = pending.slot_angle_rad;
+        via.outer_radius_dbu = pending.diameter_dbu / 2;
+        via.inner_radius_dbu = (hole->diameter / 2 - hole->selected->thickness) / model.dbu_m;
+        via.plating_thickness_m = hole->selected->thickness;
+        via.plating_source = "map";
+        via.plating_reference = "map:" + map.via_source;
+        auto find_layer = [&](const auto& name) {
+            return std::find_if(model.layers.begin(),
+                                model.layers.end(),
+                                [&](const auto& layer) { return layer.name == name; }) -
+                   model.layers.begin();
+        };
+        const auto a = find_layer(via.start_layer), b = find_layer(via.end_layer);
+        for (auto i = std::min(a, b) + 1; i < std::max(a, b); ++i)
+            if (!model.layers[static_cast<std::size_t>(i)].copper)
+                via.dielectric_layers.push_back(static_cast<std::size_t>(i));
+        model.vias.push_back(std::move(via));
+    }
+    const bool restored = remaining.size() != model.vias_missing_plating.size();
+    model.vias_missing_plating = std::move(remaining);
+    // Preserve source order when previously pending holes precede file-sourced holes.
+    std::stable_sort(model.vias.begin(), model.vias.end(), [](const auto& a, const auto& b) {
+        return a.parse_index < b.parse_index;
+    });
+    if (restored && !detail::rebuild_via_fractions(model, error))
+        return false;
+    std::map<std::pair<std::size_t, std::size_t>, std::size_t> counts;
+    for (const auto& pending : model.vias_missing_plating) {
+        auto index = [&](const auto& name) {
+            return static_cast<std::size_t>(
+                std::find_if(model.layers.begin(),
+                             model.layers.end(),
+                             [&](const auto& layer) { return layer.name == name; }) -
+                model.layers.begin());
+        };
+        ++counts[{index(pending.start_layer), index(pending.end_layer)}];
+    }
+    std::vector<UnsupportedElement> replacements;
+    for (const auto& [pair, count] : counts) {
+        UnsupportedElement item{};
+        item.element = "ViaPlatingMissing:" + model.layers[pair.first].name + ":" +
+                       model.layers[pair.second].name + ":" + std::to_string(count);
+        replacements.push_back(std::move(item));
+    }
+    auto& report = model.report.unsupported;
+    auto missing = [](const auto& item) {
+        return item.code == "IMPORT_UNSUPPORTED_ELEMENT" &&
+               item.element.starts_with("ViaPlatingMissing:");
+    };
+    const auto first = std::find_if(report.begin(), report.end(), missing);
+    const auto position = static_cast<std::size_t>(first - report.begin());
+    std::erase_if(report, missing);
+    report.insert(report.begin() + static_cast<std::ptrdiff_t>(std::min(position, report.size())),
+                  replacements.begin(),
+                  replacements.end());
+    return true;
 }
 bool restore_solder_masks_impl(EcadModel& model, const MaterialMap& map) {
     // Duplicate capture names share diagnostics, so neither capture can be restored safely.
@@ -253,6 +531,11 @@ bool restore_solder_masks_impl(EcadModel& model, const MaterialMap& map) {
     return true;
 }
 } // namespace
+
+bool detail::validate_material_map_file(const std::filesystem::path& file, std::string* error) {
+    MaterialMap map;
+    return read_material_map(file, map, error);
+}
 
 bool restore_solder_masks(EcadModel& model,
                           const std::filesystem::path& material_map,
@@ -416,7 +699,7 @@ bool apply_material_map(EcadModel& model, const std::filesystem::path& file, std
             message += (i ? "; " : "") + missing[i];
         return fail(message);
     }
-    return true;
+    return apply_via_map(model, map, error);
 }
 bool validate_mapped_targets(const EcadModel& model, std::string* error) {
     auto fail = [&](const EcadLayer& layer,

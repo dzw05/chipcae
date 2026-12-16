@@ -1034,6 +1034,293 @@ int main(int argc, char** argv) {
         require(r.error.starts_with("IMPORT_REJECTED: duplicate archive entry matrix/matrix"),
                 r.error);
     });
+    test("odbpp_archive_common_root", [&] {
+        const auto root = temp / "common-root";
+        minimal(root / "source");
+        const std::string matrix =
+            "UNITS=MM\nSTEP {\nCOL=1\nNAME=pcb\n}\nLAYER {\nROW=1\nNAME=top\nTYPE=SIGNAL\n}\n";
+        const std::string profile =
+            "UNITS=MM\nS P 0\nOB 0 0 I\nOS 1 0\nOS 1 1\nOS 0 1\nOS 0 0\nOE\nSE\n";
+        const std::map<std::string, std::string> payloads{{"matrix/matrix", matrix},
+                                                          {"steps/pcb/profile", profile}};
+        require(archive(root / "source") == payloads, "literal minimal job payloads");
+        const auto generator = root / "generate.py";
+        write(generator, R"PY(
+import io
+from pathlib import Path
+import sys
+import tarfile
+import zipfile
+
+root = Path(sys.argv[1])
+m = (root/'source/matrix/matrix').read_bytes()
+p = (root/'source/steps/pcb/profile').read_bytes()
+# None denotes an explicit directory. Preserve this handwritten transport order.
+plain = [('matrix/', None), ('matrix/matrix', m), ('steps/', None),
+         ('steps/pcb/', None), ('steps/pcb/profile', p)]
+files = [('matrix/matrix', m), ('steps/pcb/profile', p)]
+cases = {
+    'plain-dirs': plain,
+    'plain-files': files,
+    'wrapped-dirs': [('job/', None)] + [('job/'+n, v) for n, v in plain],
+    'wrapped-files': [('job/'+n, v) for n, v in files],
+    'canonical': [('./job//', None), ('./job//matrix//matrix', m),
+                  ('./job//steps//pcb//profile', p)],
+    'multiple': [('a/', None), ('a/matrix/matrix', m),
+                 ('b/', None), ('b/matrix/matrix', b'other matrix\n')],
+    'nested': [('job/', None), ('job/inner/matrix/matrix', m),
+               ('job/inner/steps/pcb/profile', p)],
+    'readme': [('job/', None), ('job/matrix/matrix', m),
+               ('job/steps/pcb/profile', p), ('readme.txt', b'read me\n')],
+    'absent': [('job/', None), ('job/steps/pcb/profile', p)],
+    'directory-marker': [('job/', None), ('job/matrix/matrix/', None),
+                         ('job/steps/pcb/profile', p)],
+    'top-matrix': [('matrix/matrix', m), ('job/matrix/matrix', b'wrapped matrix\n')],
+    'guard-a': [('matrix/matrix', m), ('matrix/matrix/matrix', b'nested matrix\n')],
+    'guard-dir': [('matrix/', None), ('matrix/matrix/', None),
+                  ('matrix/matrix/matrix', b'nested matrix\n')],
+    'repeat': [('matrix/', None), ('matrix/matrix/matrix', m)],
+    'case-component': [('job/Matrix/matrix', m), ('job/steps/pcb/profile', p)],
+    'case-leaf': [('job/matrix/Matrix', m), ('job/steps/pcb/profile', p)],
+    'case-root': [('Job/matrix/matrix', m), ('job/steps/pcb/profile', p)],
+    'other-dir': [('job/matrix/matrix', m), ('unrelated/', None)],
+    'feature-Z': [('job/', None), ('job/matrix/matrix', m),
+                  ('job/steps/pcb/layers/f.cu/features.Z', b'compressed feature\n')],
+}
+for suffix in ('.Z', '.z'):
+    cases['marker'+suffix] = [('job/', None), ('job/matrix/matrix'+suffix, b'compressed\n'),
+                             ('job/steps/pcb/profile', p)]
+    cases['guard'+suffix] = [('matrix/matrix'+suffix, b'compressed\n'),
+                            ('matrix/matrix/matrix', m)]
+for label, entries in cases.items():
+    with tarfile.open(root/(label+'.tgz'), 'w:gz', format=tarfile.USTAR_FORMAT) as t:
+        for name, value in entries:
+            e = tarfile.TarInfo(name)
+            e.type = tarfile.DIRTYPE if value is None else tarfile.REGTYPE
+            e.size = 0 if value is None else len(value)
+            t.addfile(e, None if value is None else io.BytesIO(value))
+    with zipfile.ZipFile(root/(label+'.zip'), 'w') as z:
+        for name, value in entries:
+            z.writestr(name, b'' if value is None else value)
+# Unsupported-method diagnostics precede the existing .Z pass, in entry order.
+for prefix, label in (('', 'method-plain'), ('job/', 'method-wrapped')):
+    with zipfile.ZipFile(root/(label+'.zip'), 'w') as z:
+        if prefix:
+            z.writestr(prefix, b'')
+        z.writestr(prefix+'matrix/matrix', m)
+        z.writestr(prefix+'steps/pcb/layers/f.cu/features.Z', b'compressed feature\n')
+        z.writestr(prefix+'unsupported-a', b'first', compress_type=zipfile.ZIP_BZIP2)
+        z.writestr(prefix+'steps/pcb/profile', p)
+        z.writestr(prefix+'unsupported-b', b'second', compress_type=zipfile.ZIP_BZIP2)
+)PY");
+        require(std::system(("python3 " + quote(generator) + " " + quote(root)).c_str()) == 0,
+                "common-root archive generator failed");
+        using Row = std::tuple<std::string, bool, std::uint64_t>;
+        const auto table = [&](const ArchiveReader& reader, const std::vector<Row>& expected) {
+            require(reader.open_error().empty(), reader.open_error());
+            std::vector<Row> actual;
+            for (const auto& e : reader.entries())
+                actual.emplace_back(e.path, e.is_dir, e.size);
+            require(actual == expected, "ordered paths, directory flags and file sizes changed");
+        };
+        const auto missing = [&](const ArchiveReader& reader) {
+            std::string out, error;
+            require(!reader.read_bytes("matrix/matrix", out, error) &&
+                        error == "IMPORT_REJECTED: missing file matrix/matrix",
+                    "expected unchanged missing matrix diagnostic, got: " + error);
+        };
+        const auto diagnostics = [&](const ArchiveReader& reader,
+                                     const std::vector<std::string>& expected) {
+            std::vector<std::string> actual;
+            for (const auto& e : reader.unsupported()) {
+                require(e.code == "IMPORT_UNSUPPORTED_ELEMENT" && e.line == 0,
+                        "archive unsupported code/line changed");
+                actual.push_back(e.element);
+            }
+            require(actual == expected, "unsupported element text/order differs");
+        };
+        // Keep every scenario observable in the red pass, including both transports.
+        std::string failures;
+        const auto scenario = [&](const std::string& name, const std::function<void()>& fn) {
+            try {
+                fn();
+                std::cout << "PASS common-root/" << name << '\n';
+            } catch (const std::exception& e) {
+                failures += "\n  " + name + ": " + e.what();
+            }
+        };
+        for (const std::string ext : {".tgz", ".zip"}) {
+            for (const bool dirs : {false, true}) {
+                const auto label = std::string(dirs ? "plain-dirs" : "plain-files") + ext;
+                scenario(label, [&] {
+                    ArchiveReader reader(root / label);
+                    if (dirs)
+                        table(reader,
+                              {{"matrix", true, 0},
+                               {"matrix/matrix", false, matrix.size()},
+                               {"steps", true, 0},
+                               {"steps/pcb", true, 0},
+                               {"steps/pcb/profile", false, profile.size()}});
+                    else
+                        table(reader,
+                              {{"matrix/matrix", false, matrix.size()},
+                               {"steps/pcb/profile", false, profile.size()}});
+                    require(archive(root / label) == payloads, "unwrapped literal payload map");
+                });
+                const auto wrapped = std::string(dirs ? "wrapped-dirs" : "wrapped-files") + ext;
+                scenario(wrapped, [&] {
+                    ArchiveReader reader(root / wrapped);
+                    require(reader.open_error().empty(), reader.open_error());
+                    std::string out, error;
+                    const bool read = reader.read_bytes("matrix/matrix", out, error);
+                    require(read && out == matrix,
+                            "normalized matrix payload must be readable: " + error);
+                    if (dirs)
+                        table(reader,
+                              {{"matrix", true, 0},
+                               {"matrix/matrix", false, matrix.size()},
+                               {"steps", true, 0},
+                               {"steps/pcb", true, 0},
+                               {"steps/pcb/profile", false, profile.size()}});
+                    else
+                        table(reader,
+                              {{"matrix/matrix", false, matrix.size()},
+                               {"steps/pcb/profile", false, profile.size()}});
+                    for (const auto& e : reader.entries())
+                        require(e.path != "job" && !e.path.starts_with("job/"),
+                                "wrapped root entry survived");
+                    require(archive(root / wrapped) == payloads,
+                            "exact file set and both payloads after offset/index compaction");
+                });
+            }
+            scenario("canonical" + ext, [&] {
+                ArchiveReader reader(root / ("canonical" + ext));
+                table(reader,
+                      {{"matrix/matrix", false, matrix.size()},
+                       {"steps/pcb/profile", false, profile.size()}});
+                require(archive(root / ("canonical" + ext)) == payloads,
+                        "canonicalization must precede common-root detection");
+            });
+            const std::vector<std::pair<std::string, std::vector<Row>>> unchanged{
+                {"multiple",
+                 {{"a", true, 0},
+                  {"a/matrix/matrix", false, matrix.size()},
+                  {"b", true, 0},
+                  {"b/matrix/matrix", false, 13}}},
+                {"nested",
+                 {{"job", true, 0},
+                  {"job/inner/matrix/matrix", false, matrix.size()},
+                  {"job/inner/steps/pcb/profile", false, profile.size()}}},
+                {"readme",
+                 {{"job", true, 0},
+                  {"job/matrix/matrix", false, matrix.size()},
+                  {"job/steps/pcb/profile", false, profile.size()},
+                  {"readme.txt", false, 8}}},
+                {"absent", {{"job", true, 0}, {"job/steps/pcb/profile", false, profile.size()}}},
+                {"directory-marker",
+                 {{"job", true, 0},
+                  {"job/matrix/matrix", true, 0},
+                  {"job/steps/pcb/profile", false, profile.size()}}},
+                {"case-component",
+                 {{"job/Matrix/matrix", false, matrix.size()},
+                  {"job/steps/pcb/profile", false, profile.size()}}},
+                {"case-leaf",
+                 {{"job/matrix/Matrix", false, matrix.size()},
+                  {"job/steps/pcb/profile", false, profile.size()}}},
+                {"case-root",
+                 {{"Job/matrix/matrix", false, matrix.size()},
+                  {"job/steps/pcb/profile", false, profile.size()}}},
+                {"other-dir",
+                 {{"job/matrix/matrix", false, matrix.size()}, {"unrelated", true, 0}}},
+                {"guard-dir",
+                 {{"matrix", true, 0},
+                  {"matrix/matrix", true, 0},
+                  {"matrix/matrix/matrix", false, 14}}}};
+            for (const auto& [label, expected] : unchanged)
+                scenario(label + ext, [&] {
+                    ArchiveReader reader(root / (label + ext));
+                    table(reader, expected);
+                    missing(reader);
+                });
+            for (const std::string label : {"top-matrix", "guard-a"})
+                scenario(label + ext, [&] {
+                    const auto nested =
+                        label == "guard-a" ? "matrix/matrix/matrix" : "job/matrix/matrix";
+                    const auto value = label == "guard-a" ? "nested matrix\n" : "wrapped matrix\n";
+                    ArchiveReader reader(root / (label + ext));
+                    table(reader,
+                          {{"matrix/matrix", false, matrix.size()},
+                           {nested, false, std::string(value).size()}});
+                    require(archive(root / (label + ext)) ==
+                                (std::map<std::string, std::string>{{"matrix/matrix", matrix},
+                                                                    {nested, value}}),
+                            "top-level matrix and distinct nested payload must survive guard (a)");
+                });
+            scenario("repeat" + ext, [&] {
+                ArchiveReader reader(root / ("repeat" + ext));
+                table(reader, {{"matrix/matrix", false, matrix.size()}});
+                require(archive(root / ("repeat" + ext)) ==
+                            (std::map<std::string, std::string>{{"matrix/matrix", matrix}}),
+                        "repeated root name must lose exactly one component");
+            });
+            for (const std::string suffix : {".Z", ".z"}) {
+                scenario("marker" + suffix + ext, [&] {
+                    ArchiveReader reader(root / ("marker" + suffix + ext));
+                    table(reader,
+                          {{"matrix/matrix" + suffix, false, 11},
+                           {"steps/pcb/profile", false, profile.size()}});
+                    require(!reader.is_supported("matrix/matrix" + suffix),
+                            "normalized compressed matrix must remain unsupported");
+                    diagnostics(reader, {"matrix/matrix" + suffix + ": .Z compression"});
+                    std::string out, error;
+                    const bool read = reader.read_bytes("matrix/matrix", out, error);
+                    require(!read && error == "IMPORT_REJECTED: required file uses unsupported .Z "
+                                              "compression matrix/matrix" +
+                                                  suffix,
+                            "normalized required matrix compression diagnostic: " + error);
+                });
+                scenario("guard" + suffix + ext, [&] {
+                    ArchiveReader reader(root / ("guard" + suffix + ext));
+                    table(reader,
+                          {{"matrix/matrix" + suffix, false, 11},
+                           {"matrix/matrix/matrix", false, matrix.size()}});
+                    diagnostics(reader, {"matrix/matrix" + suffix + ": .Z compression"});
+                });
+            }
+            scenario("feature-Z" + ext, [&] {
+                ArchiveReader reader(root / ("feature-Z" + ext));
+                require(reader.open_error().empty(), reader.open_error());
+                diagnostics(reader, {"steps/pcb/layers/f.cu/features.Z: .Z compression"});
+                require(!reader.is_supported("steps/pcb/layers/f.cu/features.Z"),
+                        "normalized feature .Z must remain unsupported");
+            });
+        }
+        for (const std::string label : {"method-plain", "method-wrapped"})
+            scenario(label, [&] {
+                ArchiveReader reader(root / (label + ".zip"));
+                require(reader.open_error().empty(), reader.open_error());
+                diagnostics(reader,
+                            {"unsupported-a: zip compression method",
+                             "unsupported-b: zip compression method",
+                             "steps/pcb/layers/f.cu/features.Z: .Z compression"});
+                for (const std::string name : {"unsupported-a", "unsupported-b"}) {
+                    require(!reader.is_supported(name), "ZIP support flag lost during compaction");
+                    std::string out, error;
+                    const bool read = reader.read_bytes(name, out, error);
+                    require(!read && error == "IMPORT_REJECTED: required file uses unsupported "
+                                              "zip compression method " +
+                                                  name,
+                            "ZIP unsupported-read reason changed: " + error);
+                }
+                for (const auto& [name, expected] : payloads) {
+                    std::string out, error;
+                    const bool read = reader.read_bytes(name, out, error);
+                    require(read && out == expected,
+                            "ZIP readable payload/transport index changed: " + name + ": " + error);
+                }
+            });
+        require(failures.empty(), "common-root acceptance failures:" + failures);
+    });
     test("odbpp_archive_normalized", [&] {
         const auto files = archive(temp / "normalized.tgz");
         require(files.size() == 1 && files.at("matrix/matrix") == "normalized",

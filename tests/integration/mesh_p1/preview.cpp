@@ -101,7 +101,7 @@ int main(int argc, char** argv) {
                             params.at("L").as<int>() ==
                                     (expected_levels < 0 ? (argc == 4 ? 0 : 1) : expected_levels) &&
                                 params.at("n0").as<std::string>() ==
-                                    (expected_n0.empty() ? (argc == 4 ? "9x9" : "5x5")
+                                    (expected_n0.empty() ? (argc == 4 ? "8x8" : "4x4")
                                                          : expected_n0),
                             "effective hierarchy");
                         for (const auto& field : params.object_range())
