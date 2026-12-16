@@ -73,7 +73,7 @@ def selected_pc(out, process, checks, name, expected):
               math.isfinite(record['residual']) and record['residual'] >= 0
               for record in records), records)
     check(checks, name + ' preconditioner', bool(records) and
-          all(record.get('pc') == expected for record in records),
+          all(record.get('pc') == expected.get(record.get('field')) for record in records),
           f'expected pc={expected}; diagnostics={records!r}\n{text}')
 
 
@@ -82,6 +82,7 @@ def main():
     parser.add_argument('exe')
     parser.add_argument('mpiexec')
     parser.add_argument('--failure-only', action='store_true')
+    parser.add_argument('--have-hypre', type=int, choices=(0, 1), required=True)
     args = parser.parse_args()
     configure(args.exe, args.mpiexec)
     checks = []
@@ -110,9 +111,11 @@ def main():
             default = deepcopy(case)
             del default['solver']['linear']['preconditioner']
             out, process = solve(root, default, 'default', expected=None)
-            selected_pc(out, process, checks, 'default', 'gamg')
+            selected_pc(out, process, checks, 'default',
+                        dict(thermal='hypre' if args.have_hypre else 'gamg', elastic='gamg'))
             out, process = solve(root, case, 'explicit-jacobi', expected=None)
-            selected_pc(out, process, checks, 'explicit-jacobi', 'jacobi')
+            selected_pc(out, process, checks, 'explicit-jacobi',
+                        dict(thermal='jacobi', elastic='jacobi'))
     failures = [name for name, passed in checks if not passed]
     assert not failures, 'Failed acceptance assertions: ' + ', '.join(failures)
 

@@ -16,8 +16,8 @@ Expected<double> geometry_defect(const FvGrid& g, std::size_t c) {
     if (c >= g.cv_volume.size() || c >= g.cv_elem_gid.size())
         return mesh::Error{"fvm/mfd", "INTERNAL: invalid CV index"};
     if (g.cv_face_off.size() != g.cv_volume.size() + 1 ||
-        g.cv_centroid.size() != g.cv_volume.size() || g.cv_face_off[c] < 0 ||
-        g.cv_face_off[c + 1] < g.cv_face_off[c] ||
+        g.cv_centroid.size() != g.cv_volume.size() || g.r_f.size() != g.cv_faces.size() ||
+        g.cv_face_off[c] < 0 || g.cv_face_off[c + 1] < g.cv_face_off[c] ||
         static_cast<std::size_t>(g.cv_face_off[c + 1]) > g.cv_faces.size())
         return failure(g, c, "invalid CSR");
     const long double v = g.cv_volume[c];
@@ -35,18 +35,17 @@ Expected<double> geometry_defect(const FvGrid& g, std::size_t c) {
         for (int a = 0; a < 3; ++a)
             for (int b = 0; b < 3; ++b) {
                 if (!std::isfinite(f.area_vector[a]) || !std::isfinite(f.centroid[b]) ||
-                    !std::isfinite(g.cv_centroid[c][b]))
+                    !std::isfinite(g.cv_centroid[c][b]) || !std::isfinite(g.r_f[j][b]))
                     return failure(g, c, "nonfinite geometry");
                 nr[a][b] += (f.lo == static_cast<std::int64_t>(c) ? 1 : -1) *
-                            static_cast<long double>(f.area_vector[a]) *
-                            (static_cast<long double>(f.centroid[b]) - g.cv_centroid[c][b]);
+                            static_cast<long double>(f.area_vector[a]) * g.r_f[j][b];
             }
     }
     long double defect = 0;
     for (int a = 0; a < 3; ++a)
         for (int b = 0; b < 3; ++b)
             defect = std::max(defect, std::abs(nr[a][b] - (a == b ? v : 0)) / v);
-    if (defect > 1e-10L) {
+    if (defect > kGeometryIdentityTolerance) {
         std::ostringstream s;
         s << std::setprecision(17) << "geometry defect=" << defect;
         return failure(g, c, s.str());
@@ -86,7 +85,7 @@ Expected<LocalMfd> build_local_mfd(const FvGrid& g,
     for (std::size_t i = 0; i < n; ++i) {
         const auto& f = g.faces[g.cv_faces[g.cv_face_off[c] + static_cast<std::int64_t>(i)]];
         for (int d = 0; d < 3; ++d) {
-            r[i * 3 + d] = static_cast<long double>(f.centroid[d]) - g.cv_centroid[c][d];
+            r[i * 3 + d] = g.r_f[g.cv_face_off[c] + static_cast<std::int64_t>(i)][d];
             Q[i * 3 + d] = (f.lo == static_cast<std::int64_t>(c) ? 1 : -1) *
                            static_cast<long double>(f.area_vector[d]);
         }

@@ -14,6 +14,8 @@ import tempfile
 import time
 import unittest
 
+from preview_event_stream import EventStreamError, check_serial_stdout, read_events, stdout_mixed
+
 import h5py
 import numpy as np
 
@@ -99,9 +101,10 @@ class PreviewOutlineNonconvex(unittest.TestCase):
         source = self.root / f'{name}.json'
         source.write_text(json.dumps(stack), encoding='utf-8')
         stem = self.root / name
+        event_path = self.root / f'events-{name}.jsonl'
         command = [*launcher, str(self.preview), *prefix_flags, str(source), '--nx', str(n),
                    '--ny', str(n), '--levels', '1', '--max-ratio', '10',
-                   '-o', str(stem), *flags]
+                   '-o', str(stem), '--events-file', str(event_path), *flags]
         env = dict(os.environ, OMPI_ALLOW_RUN_AS_ROOT='1',
                    OMPI_ALLOW_RUN_AS_ROOT_CONFIRM='1')
         start = time.perf_counter()
@@ -120,9 +123,14 @@ class PreviewOutlineNonconvex(unittest.TestCase):
         if result.returncode == 0:
             self.timings[name] = elapsed
         try:
-            events = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
-        except json.JSONDecodeError as error:
-            self.fail(f'invalid stdout JSON: {error}{diagnostics(result)}')
+            events = read_events(event_path)
+            if launcher:
+                if stdout_mixed(result.stdout, event_path):
+                    print(f'PREVIEW_STDOUT_MIXED: {self.id()}', file=sys.stderr)
+            else:
+                check_serial_stdout(result.stdout, event_path)
+        except EventStreamError as error:
+            self.fail(f'invalid events-file JSON: {error}{diagnostics(result)}')
         return result, events, stem
 
     def success(self, result, events):
@@ -264,8 +272,10 @@ class PreviewOutlineNonconvex(unittest.TestCase):
         for name, stack, n, counts, digest in (
                 ('square', stack_s(OUTLINES['square']), 8, (128, 243, 0),
                  '7d19af16125c39b50e2bd548a21401dd517a3acb53dd7d3a2b80eecefd3cc466'),
-                ('D', stack_d(), 4, (1728, 2261, 66),
-                 'efc79a629779602538239635706a9f4293e897f8e46b3c2aeb43c22c6b6b9f4e'),
+                # plan_axes' nearest-integer rounding: 16x16x6, uniform 1.25 mm columns;
+                # 4 corners * 3 chamfer columns * 6 layers cut, no cell removed.
+                ('D', stack_d(), 4, (1536, 2023, 72),
+                 '715bcf32a6a548bd483f7f2628add6b7022f67b8b374214f1da657a324d70005'),
                 ('A', stack_a(), 4, (64, 125, 8),
                  '81c516de6ef3a198571e31e7662b27024c7187df29e26ced386d3dc63204228f')):
             with self.subTest(stack=name):

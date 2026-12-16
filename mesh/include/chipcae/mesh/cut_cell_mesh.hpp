@@ -35,7 +35,6 @@ public:
 
 private:
     std::array<Index, 3> extents_{0, 0, 0};
-    std::array<Real, 3> origin_{0, 0, 0};
     std::array<Real, 3> spacing_{1, 1, 1};
     std::vector<ControlVolume> volumes_;
     std::vector<std::size_t> offsets_{0};

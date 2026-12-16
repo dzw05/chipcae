@@ -1,0 +1,190 @@
+name: Mac PR482 coarse LU
+
+# 一次性实测：PR482（solve-ls-femvem-pmg-colagg-product）在实板分辨率（64x48，levels=0，np1）下的粗层 LU 内存与耗时。
+# 授权：Zhiwei 2026-12-12 20:27 「可以 mac 实测」，20:30 批准新增本工作流（只改 .github 的 PR，CI 全绿后合入，再在 Mac 跑一次）。
+# 仅手动触发，输入是两个完整 40 位提交哈希：产品提交（PR482 头，原样，不打补丁）和证据提交
+# （evidence/pr482-coarse-lu-mac：只含输入与 Mac 版驱动，无产品代码）。
+# 不改任何现有工作流和门；门值与停线逻辑在证据分支的 run_monitored_mac.py 里：超门即停，不换小网格、不改参数、
+# 不自动重试、不择优重跑。信息性运行，不属于 ci-ok，也不是必需检查。
+
+on:
+  workflow_dispatch:
+    inputs:
+      product_ref:
+        description: "产品提交：PR482 头的完整 40 位 SHA（原样，不打补丁）"
+        required: true
+        type: string
+      evidence_ref:
+        description: "证据提交：evidence/pr482-coarse-lu-mac 的完整 40 位 SHA"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-selfhosted
+  cancel-in-progress: false
+
+env:
+  CMAKE_BUILD_PARALLEL_LEVEL: "6"
+  OMP_NUM_THREADS: "1"
+  OPENBLAS_NUM_THREADS: "1"
+
+jobs:
+  measure:
+    name: Mac PR482 coarse LU measurement
+    if: github.repository == 'dzw05/chipcae'
+    runs-on: [self-hosted, macOS, ARM64]
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Validate inputs
+        env:
+          PRODUCT_REF: ${{ inputs.product_ref }}
+          EVIDENCE_REF: ${{ inputs.evidence_ref }}
+        run: |
+          set -euo pipefail
+          for v in "$PRODUCT_REF" "$EVIDENCE_REF"; do
+            printf '%s' "$v" | grep -Eq '^[0-9a-f]{40}$' || { echo "输入必须是完整 40 位小写十六进制提交哈希：$v"; exit 1; }
+          done
+          echo "product_ref=$PRODUCT_REF"
+          echo "evidence_ref=$EVIDENCE_REF"
+
+      - name: Checkout product (PR482 head, unmodified)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.product_ref }}
+          path: product
+          persist-credentials: false
+
+      - name: Checkout evidence (inputs and Mac driver only)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.evidence_ref }}
+          path: evidence
+          persist-credentials: false
+
+      - name: Record checked-out commits
+        run: |
+          set -euo pipefail
+          git -C product log -1 --format='product %H %s'
+          git -C evidence log -1 --format='evidence %H %s'
+          test -z "$(git -C product status --porcelain)" || { echo "产品工作树不干净"; exit 1; }
+
+      - name: Activate toolchain
+        run: |
+          set -euo pipefail
+          env_prefix="$HOME/chipcae-env/env"
+          test -x "$env_prefix/bin/cmake" || { echo "missing $env_prefix; repair the existing environment first"; exit 1; }
+          if [ -x "$env_prefix/bin/clang++" ]; then
+            cc="$env_prefix/bin/clang"
+            cxx="$env_prefix/bin/clang++"
+          else
+            cc=$(ls "$env_prefix"/bin/*-clang)
+            cxx=$(ls "$env_prefix"/bin/*-clang++)
+          fi
+          test -x "$cc" && test -x "$cxx"
+          {
+            echo "CONDA_PREFIX=$env_prefix"
+            echo "CC=$cc"
+            echo "CXX=$cxx"
+          } >> "$GITHUB_ENV"
+          echo "$env_prefix/bin" >> "$GITHUB_PATH"
+
+      - name: Toolchain versions
+        run: |
+          set -euo pipefail
+          cmake --version | head -1
+          ninja --version
+          "$CXX" --version | head -1
+          mpicxx --showme:version 2>/dev/null || true
+          sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
+
+      - name: Configure
+        run: |
+          set -euo pipefail
+          cmake -S product -B product/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCHIPCAE_BUILD_TESTS=OFF \
+            -DCHIPCAE_ENABLE_MPI=ON -DCHIPCAE_ENABLE_HDF5=ON \
+            -DCHIPCAE_ENABLE_MFEM=ON -DCHIPCAE_ENABLE_JSONCONS=ON -DCHIPCAE_ENABLE_ECAD=ON \
+            -DCMAKE_PREFIX_PATH="$HOME/chipcae-env/env;$HOME/chipcae-mac/deps/mfem;$HOME/chipcae-mac/deps/jsoncons" \
+            -DHDF5_NO_FIND_PACKAGE_CONFIG_FILE=ON \
+            -DCMAKE_IGNORE_PREFIX_PATH="$HOME/chipcae-ci/env" \
+            -DCMAKE_EXE_LINKER_FLAGS="-L$HOME/chipcae-env/env/lib -llapack -lblas"
+
+      - name: Guard CMakeCache against chipcae-ci
+        run: |
+          set -euo pipefail
+          matches=$(grep 'chipcae-ci' product/build/CMakeCache.txt | grep -Ev '^CMAKE_IGNORE_PREFIX_PATH|CHIPCAE_CCACHE_EXECUTABLE|CMAKE_.*_COMPILER_LAUNCHER' || true)
+          if [ -n "$matches" ]; then
+            printf '%s\n' "$matches"
+            exit 1
+          fi
+
+      - name: Build chipcae-solve
+        run: |
+          set -euo pipefail
+          start=$(date +%s)
+          status=0
+          cmake --build product/build --target chipcae-solve --parallel 6 || status=$?
+          echo "build seconds: $(( $(date +%s) - start )); exit status: $status"
+          exit "$status"
+
+      - name: Measure coarse LU (single run, no retry)
+        id: measure
+        run: |
+          set -uo pipefail
+          out="$RUNNER_TEMP/pr482-coarse-lu-run"
+          rm -rf "$out"
+          status=0
+          bash evidence/evidence/pr482-coarse-lu-mac/mac/run.sh "$PWD/product/build/apps/chipcae-solve/chipcae-solve" "$out" || status=$?
+          echo "run_dir=$out" >> "$GITHUB_OUTPUT"
+          echo "exit_status=$status" >> "$GITHUB_OUTPUT"
+          exit "$status"
+
+      - name: Summarize raw log
+        if: ${{ always() }}
+        run: |
+          set -uo pipefail
+          out="$RUNNER_TEMP/pr482-coarse-lu-run"
+          test -d "$out" || { echo "无运行目录"; exit 0; }
+          python3 evidence/evidence/pr482-coarse-lu-mac/mac/summarize.py "$out" || true
+
+      - name: Stage artifact files (raw logs and small result files only)
+        if: ${{ always() }}
+        run: |
+          set -uo pipefail
+          python3 - <<'PYEOF'
+          import os
+          import shutil
+          from pathlib import Path
+          temp = Path(os.environ["RUNNER_TEMP"])
+          out = temp / "pr482-coarse-lu-run"
+          stage = temp / "pr482-coarse-lu-artifact"
+          shutil.rmtree(stage, ignore_errors=True)
+          stage.mkdir(parents=True)
+          if out.is_dir():
+              for f in out.iterdir():
+                  if f.is_file():
+                      shutil.copy2(f, stage / f.name)
+              result_dir = out / "output"
+              for f in result_dir.rglob("*") if result_dir.is_dir() else []:
+                  if f.is_file() and f.suffix in (".json", ".jsonl", ".log", ".txt", ".csv") and f.stat().st_size < 20 * 1024 * 1024:
+                      target = stage / "output" / f.relative_to(result_dir)
+                      target.parent.mkdir(parents=True, exist_ok=True)
+                      shutil.copy2(f, target)
+          PYEOF
+          git -C product rev-parse HEAD > "$RUNNER_TEMP/pr482-coarse-lu-artifact/product-sha.txt"
+          git -C evidence rev-parse HEAD > "$RUNNER_TEMP/pr482-coarse-lu-artifact/evidence-sha.txt"
+          ls -la "$RUNNER_TEMP/pr482-coarse-lu-artifact"
+
+      - name: Upload raw logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-pr482-coarse-lu-${{ github.run_id }}
+          retention-days: 14
+          if-no-files-found: warn
+          path: ${{ runner.temp }}/pr482-coarse-lu-artifact

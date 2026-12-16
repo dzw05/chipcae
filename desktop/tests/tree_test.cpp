@@ -311,6 +311,219 @@ static void heatSourceAddedAcceptance() {
     requireHeatSourceRejected(tree, "die_layer", 1.0);
 }
 
+static void heatSourceMalformedLoadsAcceptance() {
+    struct LoadsCase {
+        const char* name;
+        const char* json;
+    };
+    const LoadsCase cases[] = {
+        {"missing", nullptr},
+        {"null", "null"},
+        {"object", "{}"},
+        {"string", R"("")"},
+        {"number", "0"},
+        {"number element", "[1]"},
+        {"null element", "[null]"},
+        {"duplicate followed by non-object",
+         R"([{"type":"heat_source","target":"layer:die_layer","power":1.0},1])"},
+        {"boundary followed by non-object",
+         R"([{"type":"fixed_temperature","target":"face:zmin","T":298.15},1])"}};
+    const auto convection =
+        Json::parse(R"({"type":"convection","target":"face:zmax","h":2,"T_inf":300})");
+    int failures = 0;
+    for (const auto& item : cases) {
+        for (const bool directLoad : {false, true}) {
+            // addLoad's contract rejects missing/non-array loads; element checks belong to
+            // addHeatSource.
+            if (directLoad && item.json && Json::parse(item.json).is_array())
+                continue;
+            const auto* api = directLoad ? "addLoad" : "addHeatSource";
+            try {
+                CaseDocument doc;
+                loadHeatSourceFixture(doc);
+                CaseTreeModel tree(&doc);
+                tree.setThermalMode(true);
+                require(doc.validate().empty(), "malformed loads fixture starts valid and thermal");
+                auto injected = doc.toJson();
+                auto withoutBoundary = injected;
+                withoutBoundary["loads"] = Json::array();
+                doc.applyJson(withoutBoundary);
+                require(doc.toJson() == withoutBoundary, "error seed injection is exact");
+                requireHeatSourceRejected(tree, "die_layer", 1.0);
+                require(tree.lastError() ==
+                            QStringLiteral("须先设置固定温度或对流边界，才能添加热源"),
+                        "seed boundary error before malformed loads rejection");
+                if (item.json)
+                    injected["loads"] = Json::parse(item.json);
+                else
+                    injected.erase("loads");
+                doc.applyJson(injected);
+                require(doc.toJson() == injected, "malformed loads injection is exact");
+                if (directLoad) {
+                    const auto before = doc.toJson();
+                    require(tree.addLoad(convection).isEmpty(),
+                            "rejected convection load returns empty identity");
+                    require(doc.toJson() == before,
+                            "rejected convection load leaves document unchanged");
+                } else {
+                    requireHeatSourceRejected(tree, "die_layer", 1.0);
+                }
+                require(tree.lastError().isEmpty(), "malformed loads clear any boundary error");
+                std::cout << "PASS D14o-1 " << api << " loads " << item.name << '\n';
+            } catch (const std::exception& error) {
+                ++failures;
+                std::cerr << "FAIL D14o-1 " << api << " loads " << item.name << ": " << error.what()
+                          << '\n';
+            } catch (...) {
+                ++failures;
+                std::cerr << "FAIL D14o-1 " << api << " loads " << item.name
+                          << ": unexpected exception\n";
+            }
+        }
+    }
+
+    require(failures == 0, "D14o-1 malformed loads acceptance failures");
+}
+
+static void heatSourceBoundaryAcceptance() {
+    const char* withoutBoundary[] = {
+        "[]",
+        R"([{"type":"heat_source","target":"layer:substrate","power":1.0}])",
+        R"([{"type":"heat_source","target":"layer:die_layer","power":1.0}])",
+        R"([{"type":"uniform_temperature","T_ref":298.15,"T_target":398.15}])",
+        R"([{"type":"Fixed_temperature","target":"face:zmin","T":298.15}])",
+        R"([{"type":"Convection","target":"face:zmax","h":10,"T_inf":298.15}])",
+        R"([{"type":1}])",
+        "[{}]"};
+    for (const auto* loads : withoutBoundary) {
+        CaseDocument doc;
+        loadHeatSourceFixture(doc);
+        CaseTreeModel tree(&doc);
+        require(tree.lastError().isEmpty(), "new model has no boundary error");
+        tree.setThermalMode(true);
+        require(doc.validate().empty(), "boundary rejection fixture starts valid and thermal");
+        auto injected = doc.toJson();
+        injected["loads"] = Json::parse(loads);
+        doc.applyJson(injected);
+        require(doc.toJson() == injected, "boundary rejection injection is exact");
+        requireHeatSourceRejected(tree, "die_layer", 1.0);
+        require(tree.lastError() == QStringLiteral("须先设置固定温度或对流边界，才能添加热源"),
+                "object arrays without thermal boundary report exact readable error");
+    }
+
+    const char* boundaries[] = {
+        R"([{"type":"fixed_temperature","target":"face:zmin","T":298.15}])",
+        R"([{"type":"convection","target":"face:zmax","h":10,"T_inf":298.15}])"};
+    for (const auto* loads : boundaries) {
+        CaseDocument doc;
+        loadHeatSourceFixture(doc);
+        CaseTreeModel tree(&doc);
+        tree.setThermalMode(true);
+        require(doc.validate().empty(), "boundary success fixture starts valid and thermal");
+        auto injected = doc.toJson();
+        injected["loads"] = Json::array();
+        doc.applyJson(injected);
+        require(doc.toJson() == injected, "empty loads injection is exact");
+        requireHeatSourceRejected(tree, "die_layer", 1.0);
+        require(tree.lastError() == QStringLiteral("须先设置固定温度或对流边界，才能添加热源"),
+                "empty loads report boundary error before success");
+
+        injected["loads"] = Json::parse(loads);
+        doc.applyJson(injected);
+        require(doc.toJson() == injected, "thermal boundary injection is exact");
+        require(doc.validate().empty(), "literal thermal boundary fixture is valid");
+        const auto identity = tree.addHeatSource("die_layer", 1.0);
+        requireHeatSourceAdded(
+            doc,
+            identity,
+            1,
+            Json::parse(R"({"type":"heat_source","target":"layer:die_layer","power":1.0})"));
+        require(doc.toJson().at("loads").at(0) == injected.at("loads").at(0),
+                "heat source addition preserves existing thermal boundary");
+        require(tree.lastError().isEmpty(), "successful heat source clears boundary error");
+        requireHeatSourceRejected(tree, "die_layer", 1.0);
+        require(tree.lastError().isEmpty(), "duplicate with thermal boundary has no error text");
+    }
+}
+
+static void heatSourceLastErrorResetAcceptance() {
+    struct ResetCase {
+        const char* name;
+        void (*call)(CaseTreeModel&);
+    };
+    const ResetCase cases[] = {
+        {"unknown layer",
+         [](auto& tree) { requireHeatSourceRejected(tree, "unknown_layer", 1.0); }},
+        {"case-sensitive layer",
+         [](auto& tree) { requireHeatSourceRejected(tree, "Die_layer", 1.0); }},
+        {"empty layer", [](auto& tree) { requireHeatSourceRejected(tree, "", 1.0); }},
+        {"NaN power",
+         [](auto& tree) {
+             requireHeatSourceRejected(tree, "die_layer", std::numeric_limits<double>::quiet_NaN());
+         }},
+        {"infinite power",
+         [](auto& tree) {
+             requireHeatSourceRejected(tree, "die_layer", std::numeric_limits<double>::infinity());
+         }},
+        {"addLoad rejection",
+         [](auto& tree) {
+             const auto before = tree.document()->toJson();
+             require(tree.addLoad(Json::object()).isEmpty(), "invalid load is rejected");
+             require(tree.document()->toJson() == before, "invalid load leaves document unchanged");
+         }},
+        {"addLoad success",
+         [](auto& tree) {
+             require(
+                 !tree
+                      .addLoad(Json::parse(
+                          R"({"type":"convection","target":"face:zmax","h":10,"T_inf":298.15})"))
+                      .isEmpty(),
+                 "direct convection load succeeds after boundary error");
+         }},
+        {"addFixedFace",
+         [](auto& tree) {
+             require(!tree.addFixedFace("face:zmin").isEmpty(), "fixed face succeeds");
+         }},
+        {"remove",
+         [](auto& tree) {
+             require(!tree.remove("case:missing"), "unknown identity cannot be removed");
+         }},
+        {"edit",
+         [](auto& tree) {
+             require(!tree.edit("case:missing", Json::object()),
+                     "unknown identity cannot be edited");
+         }},
+        {"setThermalMode no-op", [](auto& tree) { tree.setThermalMode(true); }},
+        {"setThermalMode change", [](auto& tree) { tree.setThermalMode(false); }},
+        {"nonthermal heat source", [](auto& tree) {
+             const auto before = tree.document()->toJson();
+             auto nonthermal = before;
+             nonthermal["physics"] = Json::parse(R"([{"id":"mech","solver":"fem.solid"}])");
+             tree.document()->applyJson(nonthermal);
+             require(tree.document()->toJson() == nonthermal, "nonthermal injection is exact");
+             requireHeatSourceRejected(tree, "die_layer", 1.0);
+         }}};
+    for (const auto& item : cases) {
+        CaseDocument doc;
+        loadHeatSourceFixture(doc);
+        CaseTreeModel tree(&doc);
+        tree.setThermalMode(true);
+        const auto thermal = doc.toJson();
+        require(doc.validate().empty(), "error reset fixture starts valid and thermal");
+        auto injected = thermal;
+        injected["loads"] = Json::array();
+        doc.applyJson(injected);
+        require(doc.toJson() == injected, "error reset seed injection is exact");
+        requireHeatSourceRejected(tree, "die_layer", 1.0);
+        require(tree.lastError() == QStringLiteral("须先设置固定温度或对流边界，才能添加热源"),
+                "seed boundary error before each reset operation");
+        doc.applyJson(thermal);
+        require(doc.toJson() == thermal, "error reset restores exact valid thermal fixture");
+        item.call(tree);
+        require(tree.lastError().isEmpty(), item.name);
+    }
+}
+
 static void heatSourceEdgeCasesAcceptance() {
     CaseDocument doc;
     loadHeatSourceFixture(doc);
@@ -517,6 +730,9 @@ static void heatSourceAcceptance() {
     const Test tests[] = {
         {"heat source rejected outside thermal mode", heatSourceOutsideThermalAcceptance},
         {"heat source added on layer", heatSourceAddedAcceptance},
+        {"heat source malformed loads", heatSourceMalformedLoadsAcceptance},
+        {"heat source thermal boundary", heatSourceBoundaryAcceptance},
+        {"heat source error reset", heatSourceLastErrorResetAcceptance},
         {"heat source edge cases", heatSourceEdgeCasesAcceptance},
         {"heat source volumetric duplicate", heatSourceVolumetricDuplicateAcceptance},
         {"heat source missing layers", heatSourceMissingLayersAcceptance},
@@ -538,6 +754,202 @@ static void heatSourceAcceptance() {
         }
     }
     require(failures == 0, "D14i-1 heat source acceptance failures");
+}
+
+// A schema-valid fem_vem fixture ensures schema rejection cannot mask a missing guard.
+static void femVemThermalAcceptance() {
+    const QString root = CHIPCAE_REPOSITORY;
+    QTemporaryDir schemas;
+    require(schemas.isValid(), "fem_vem temporary schema directory");
+    auto schema = SchemaValidator::read(root + "/schema/case-1.0.schema.json");
+    bool foundMech = false;
+    for (auto& branch : schema["properties"]["physics"]["items"]["oneOf"].array_range()) {
+        const auto& properties = branch.at("properties");
+        if (properties.at("id").at("const") != "mech")
+            continue;
+        foundMech = true;
+        auto& solvers = branch["properties"]["solver"]["enum"];
+        bool present = false;
+        for (const auto& solver : solvers.array_range())
+            present = present || solver == "fem_vem.solid";
+        if (!present)
+            solvers.push_back("fem_vem.solid");
+    }
+    require(foundMech, "official schema contains mech oneOf branch");
+    const auto schemaPath = schemas.filePath("case-1.0.schema.json");
+    QFile file(schemaPath);
+    require(file.open(QIODevice::WriteOnly), "open fem_vem schema copy");
+    const auto bytes = QByteArray::fromStdString(schema.to_string());
+    require(file.write(bytes) == bytes.size(), "write complete fem_vem schema copy");
+    file.close();
+    require(QFile::copy(root + "/schema/parameters.schema.json",
+                        schemas.filePath("parameters.schema.json")),
+            "copy external parameters schema dependency");
+    const SchemaValidator validator(schemaPath);
+    const auto femVem = Json::parse(R"({
+        "schema":"chipcae.case/1.0",
+        "stack":{"ref":"fcbga_demo.stack.json"},
+        "materials":{"ref":"fcbga_demo.materials.json"},
+        "mesh":{"type":"aligned_cartesian_cut","nx":2,"ny":2,"max_ratio":10,
+                "levels":1,"cut":{"stabilization":"ghost_penalty"}},
+        "physics":[{"id":"mech","solver":"fem_vem.solid"}],
+        "loads":[{"id":"uniform","type":"uniform_temperature","T_ref":298.15,"T_target":398.15}],
+        "constraints":{"rigid":"3-2-1"},
+        "output":{"format":"vtkhdf","warpage":{"standard":"JESD22-B112","remove_rigid":"best_fit_plane"}}
+    })");
+    require(validator.validate(femVem).empty(),
+            "fem_vem guard fixture validates against extended schema");
+    const auto enabledFem = Json::parse(R"({
+        "schema":"chipcae.case/1.0",
+        "stack":{"ref":"fcbga_demo.stack.json"},
+        "materials":{"ref":"fcbga_demo.materials.json"},
+        "mesh":{"type":"aligned_cartesian_cut","nx":2,"ny":2,"max_ratio":10,
+                "levels":1,"cut":{"stabilization":"ghost_penalty"}},
+        "physics":[{"id":"mech","solver":"fem.solid","temp_from":"thermal","T_ref":298.15},
+                   {"id":"thermal","solver":"fem.conduction","mode":"steady"}],
+        "loads":[{"id":"fixed","type":"fixed_temperature","target":"face:zmin","T":310}],
+        "constraints":{"rigid":"3-2-1"},
+        "output":{"format":"vtkhdf","warpage":{"standard":"JESD22-B112","remove_rigid":"best_fit_plane"},
+                  "fields":["T","U","layer_id","material_id","cell_kind","elem_gid"]}
+    })");
+    auto enabledFvm = enabledFem;
+    enabledFvm["physics"] = Json::parse(R"([
+        {"id":"mech","solver":"fvm.solid","temp_from":"thermal","T_ref":298.15},
+        {"id":"thermal","solver":"fem.conduction","mode":"steady"}
+    ])");
+    auto stage = [&](CaseDocument& doc, const Json& input) {
+        require(doc.load(root + "/schema/examples/fcbga_demo.case.json"),
+                "load assets before staging thermal fixture");
+        doc.applyJson(input);
+        require(doc.toJson() == input,
+                "literal thermal fixture staged without changing asset references");
+    };
+    int failures = 0;
+    auto run = [&](const char* name, auto test) {
+        try {
+            test();
+            std::cout << "PASS D14n-1 " << name << '\n';
+        } catch (const std::exception& error) {
+            ++failures;
+            std::cerr << "FAIL D14n-1 " << name << ": " << error.what() << '\n';
+        }
+    };
+    run("fem.solid thermal enable preserves literal expected behavior", [&] {
+        auto staged = femVem;
+        staged["physics"] = Json::parse(R"([{"id":"mech","solver":"fem.solid"}])");
+        staged["loads"] = Json::parse(
+            R"([{"id":"fixed","type":"fixed_temperature","target":"face:zmin","T":310}])");
+        // This staged state intentionally lacks the nonthermal uniform load. Its fixed ID
+        // avoids the random fallback ID during enabling; the expected final state is valid.
+        require(!validator.validate(staged).empty(),
+                "positive fixture is explicitly staged and schema-invalid");
+        require(validator.validate(enabledFem).empty(),
+                "literal expected FEM thermal result validates");
+        CaseDocument doc;
+        stage(doc, staged);
+        CaseTreeModel tree(&doc);
+        tree.setCaseSchemaPath(schemaPath);
+        tree.setThermalMode(true);
+        require(doc.toJson() == enabledFem,
+                "FEM enabled document equals whole literal expectation");
+    });
+    run("fvm.solid thermal enable preserves literal expected behavior", [&] {
+        auto staged = femVem;
+        staged["physics"] = Json::parse(R"([{"id":"mech","solver":"fvm.solid"}])");
+        staged["loads"] = Json::parse(
+            R"([{"id":"fixed","type":"fixed_temperature","target":"face:zmin","T":310}])");
+        require(!validator.validate(staged).empty(),
+                "FVM positive fixture is explicitly schema-invalid");
+        require(validator.validate(enabledFvm).empty(),
+                "literal expected FVM thermal result validates");
+        CaseDocument doc;
+        stage(doc, staged);
+        CaseTreeModel tree(&doc);
+        tree.setCaseSchemaPath(schemaPath);
+        tree.setThermalMode(true);
+        require(doc.toJson() == enabledFvm,
+                "FVM enabled document equals whole literal expectation");
+    });
+    run("fem_vem rejects repeated thermal enabling without any mutation", [&] {
+        CaseDocument doc;
+        stage(doc, femVem);
+        CaseTreeModel tree(&doc);
+        tree.setCaseSchemaPath(schemaPath);
+        const auto before = doc.toJson();
+        int mutations = 0;
+        bool conduction = false;
+        for (int i = 0; i < 2; ++i) {
+            tree.setThermalMode(true);
+            if (doc.toJson() != before)
+                ++mutations;
+            const auto physics = doc.toJson().at("physics");
+            for (const auto& entry : physics.array_range())
+                conduction = conduction || entry.at("solver") == "fem.conduction";
+        }
+        require(mutations == 0, "each fem_vem enable must preserve the complete pre-call document");
+        require(!conduction, "neither fem_vem enable adds fem.conduction");
+    });
+    run("disabling nonthermal fem_vem leaves complete document unchanged", [&] {
+        CaseDocument doc;
+        stage(doc, femVem);
+        CaseTreeModel tree(&doc);
+        tree.setCaseSchemaPath(schemaPath);
+        const auto before = doc.toJson();
+        tree.setThermalMode(false);
+        require(doc.toJson() == before, "nonthermal fem_vem disable is an exact no-op");
+    });
+    run("disabling already thermal fem_vem remains supported", [&] {
+        auto thermal = enabledFem;
+        thermal["physics"] = Json::parse(R"([
+            {"id":"mech","solver":"fem_vem.solid","temp_from":"thermal","T_ref":298.15},
+            {"id":"thermal","solver":"fem.conduction","mode":"steady"}
+        ])");
+        require(validator.validate(thermal).empty(),
+                "already thermal fem_vem fixture is schema-valid");
+        const auto expected = Json::parse(R"({
+            "schema":"chipcae.case/1.0",
+            "stack":{"ref":"fcbga_demo.stack.json"},
+            "materials":{"ref":"fcbga_demo.materials.json"},
+            "mesh":{"type":"aligned_cartesian_cut","nx":2,"ny":2,"max_ratio":10,
+                    "levels":1,"cut":{"stabilization":"ghost_penalty"}},
+            "physics":[{"id":"mech","solver":"fem_vem.solid","T_ref":298.15}],
+            "loads":[{"type":"uniform_temperature","T_ref":298.15,"T_target":398.15}],
+            "constraints":{"rigid":"3-2-1"},
+            "output":{"format":"vtkhdf","warpage":{"standard":"JESD22-B112","remove_rigid":"best_fit_plane"},
+                      "fields":["T","U","layer_id","material_id","cell_kind","elem_gid"]}
+        })");
+        CaseDocument doc;
+        stage(doc, thermal);
+        CaseTreeModel tree(&doc);
+        tree.setCaseSchemaPath(schemaPath);
+        tree.setThermalMode(false);
+        auto actual = doc.toJson();
+        require(validator.validate(actual).empty(), "disabled fem_vem document validates");
+        require(actual.at("loads").size() == 1,
+                "disable creates exactly one fallback uniform load");
+        auto& load = actual["loads"][0];
+        require(load.contains("id") && load.at("id").is_string(), "fallback load has string id");
+        require(QRegularExpression("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
+                    .match(QString::fromStdString(load.at("id").as<std::string>()))
+                    .hasMatch(),
+                "fallback load id has UUID format");
+        // The only nondeterministic value is checked independently before normalization.
+        load.erase("id");
+        require(actual == expected,
+                "disabled fem_vem equals literal document apart from generated UUID");
+    });
+    run("missing physics thermal enable is unchanged", [&] {
+        auto missingPhysics = femVem;
+        missingPhysics.erase("physics");
+        CaseDocument doc;
+        stage(doc, missingPhysics);
+        CaseTreeModel tree(&doc);
+        tree.setCaseSchemaPath(schemaPath);
+        const auto before = doc.toJson();
+        tree.setThermalMode(true);
+        require(doc.toJson() == before, "missing physics enable preserves complete document");
+    });
+    require(failures == 0, "D14n-1 fem_vem thermal acceptance failures");
 }
 
 int main(int argc, char** argv) {
@@ -649,6 +1061,7 @@ int main(int argc, char** argv) {
         caseSchemaPathAcceptance();
         std::cout << "tree tests passed\n";
         heatSourceAcceptance();
+        femVemThermalAcceptance();
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         return 1;

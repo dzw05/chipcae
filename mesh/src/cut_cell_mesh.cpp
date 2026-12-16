@@ -6,9 +6,9 @@
 namespace chipcae::mesh {
 
 CutCellMesh::CutCellMesh(std::array<Index, 3> extents,
-                         std::array<Real, 3> origin,
+                         std::array<Real, 3>,
                          std::array<Real, 3> spacing)
-    : extents_(extents), origin_(origin), spacing_(spacing) {
+    : extents_(extents), spacing_(spacing) {
     if (extents_[0] <= 0 || extents_[1] <= 0 || extents_[2] <= 0) {
         throw std::invalid_argument("CutCellMesh extents must be positive");
     }

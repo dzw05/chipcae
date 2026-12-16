@@ -69,7 +69,7 @@ def frozen_report():
         if defect["defect_id"] in residual_ids:
             defect.update(tier="A", suggestion="non-physical metadata ignored",
                           action="non-physical metadata ignored")
-    report["tier_counts"] = {"Weld": 0, "A": 88, "B": 39, "C": 3}
+    report["tier_counts"] = {"Weld": 0, "A": 88, "B": 37, "C": 2}
     return report
 
 
@@ -87,7 +87,7 @@ def expected_report(accept):
                           rejection_reason="")
         if defect["tier"] == "B" and not accept:
             defect.update(action="", rejection_reason="tier B defect requires explicit confirmation")
-    report["tier_counts"] = {"Weld": 0, "A": 101, "B": 15, "C": 1}
+    report["tier_counts"] = {"Weld": 0, "A": 101, "B": 13, "C": 0}
     report["b_tier_accepted"] = "all" if accept else None
     return report
 
@@ -145,12 +145,13 @@ class OvalPadCLI(unittest.TestCase):
     def test_kicad4l_exact_ordered_report_for_both_policies(self):
         for accept, (process, report, directory) in self.fixture.items():
             with self.subTest(accept_b=accept):
-                self.assertEqual(process.returncode, 7, process.stderr)
-                self.assertEqual(process.stderr, "IMPORT_REJECTED: unsupported board geometry\n")
+                self.assertEqual(process.returncode, 0 if accept else 6, process.stderr)
+                self.assertEqual(process.stderr, "" if accept else
+                                 "IMPORT_CONFIRMATION_REQUIRED: tier B defects require confirmation\n")
                 self.assertEqual(report, expected_report(accept))
                 self.assertEqual(json.loads((directory / "defects.json").read_text())["defects"], [])
-                self.assertFalse((directory / "board.polyset").exists())
-                self.assertFalse((directory / "stack.json").exists())
+                for name in ("board.polyset", "stack.json", "import_layers.json"):
+                    self.assertEqual((directory / name).exists(), accept)
 
     def test_kicad4l_each_removed_promoted_and_retained_record(self):
         _, report, _ = self.fixture[True]
@@ -175,11 +176,12 @@ class OvalPadCLI(unittest.TestCase):
         for line in (605, 610, 849, 854):
             self.assertIn(f"board/StandardPrimitiveRef/{line}", indexed)
 
-    def test_kicad4l_only_slot_cavity_remains_c(self):
+    def test_kicad4l_plated_slot_consumed(self):
         _, report, _ = self.fixture[True]
-        self.assertEqual([d["defect_id"] for d in report["defects"] if d["tier"] == "C"],
-                         ["board/Oval/1379"])
-        self.assertEqual(report["tier_counts"], {"Weld": 0, "A": 101, "B": 15, "C": 1})
+        ids = {d["defect_id"] for d in report["defects"]}
+        self.assertFalse(ids & {"board/SlotCavity/1376", "board/Xform/1378", "board/Oval/1379"})
+        self.assertEqual([d for d in report["defects"] if d["tier"] == "C"], [])
+        self.assertEqual(report["tier_counts"], {"Weld": 0, "A": 101, "B": 13, "C": 0})
 
     def test_synthetic_oval_success_and_258_vertex_copper_polyset(self):
         source = self.directory / "oval.xml"

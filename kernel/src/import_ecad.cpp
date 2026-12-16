@@ -2,6 +2,8 @@
 #include "import_common.hpp"
 #include "stack_override.hpp"
 #ifdef CHIPCAE_ENABLE_ECAD
+#include "../../geometry/ecad/src/soldermask_opening_internal.hpp"
+#include "../../geometry/ecad/src/via_rings.hpp"
 #include "chipcae/geometry/ecad/ipc2581.hpp"
 #include "chipcae/geometry/ecad/odbpp.hpp"
 #include "chipcae/geometry/import_accept.hpp"
@@ -68,6 +70,7 @@ bool write_layers(const std::filesystem::path& file,
     for (std::size_t i = 0; i < warnings.size(); ++i)
         out << (i ? "," : "") << json_string(warnings[i]);
     out << "],\"layers\":[";
+    const auto via_layers = ecad::detail::build_via_rings(model);
     bool first = true;
     for (std::size_t i = 0; i < model.layers.size(); ++i) {
         const auto& layer = model.layers[i];
@@ -88,6 +91,29 @@ bool write_layers(const std::filesystem::path& file,
             });
             if (record != records->end() && record->odb_value_m)
                 out << ",\"odb_value_m\":" << *record->odb_value_m;
+        }
+        const auto& vias = via_layers[i];
+        if (vias.count) {
+            if (!vias.deviations.empty()) {
+                out << ",\"via_ring_vertex_deviation_m\":[";
+                for (std::size_t d = 0; d < vias.deviations.size(); ++d) {
+                    const auto& record = vias.deviations[d];
+                    out << (d ? "," : "") << "{\"radius_m\":" << record.radius_m
+                        << ",\"n\":" << record.n
+                        << ",\"max_deviation_m\":" << record.max_deviation_m << '}';
+                }
+                out << ']';
+            }
+            out << ",\"via_plating_source\":"
+                << json_string(vias.file_source ? vias.map_source ? "mixed" : "file" : "map");
+            if (vias.thickness_m)
+                out << ",\"via_plating_thickness_m\":" << *vias.thickness_m;
+            out << ",\"via_annulus_count\":" << vias.count << ",\"via_plating_reference\":[";
+            for (std::size_t r = 0; r < vias.references.size(); ++r)
+                out << (r ? "," : "") << json_string(vias.references[r]);
+            out << ']';
+            if (vias.map_source)
+                out << ",\"via_plating_note\":" << json_string("壁厚来自映射、近似");
         }
         out << '}';
     }
@@ -197,8 +223,9 @@ int run_ecad(const ImportOptions& options) {
         }
         const bool odb = odb_input(options.input);
         std::vector<ecad::ThicknessRecord> records;
+        ecad::detail::SoldermaskOpeningContext openings;
         auto imported = odb ? ecad::read_odbpp(options.input, {overrides.thicknesses}, &records)
-                            : ecad::read_ipc2581(options.input);
+                            : ecad::detail::read_ipc2581_openings(options.input, openings);
         if (!imported)
             return reject(imported.error);
         auto& model = imported.model;
@@ -212,11 +239,13 @@ int run_ecad(const ImportOptions& options) {
                 original_names.insert(layer.name);
             // A failed map read leaves the model unchanged. Defer its rejection to
             // apply_material_map below, preserving the original thickness-error precedence.
-            if (ecad::restore_solder_masks(model, options.material_map))
+            if (ecad::detail::restore_solder_masks_openings(model, options.material_map, openings))
                 for (const auto& layer : model.layers)
                     if (!original_names.contains(layer.name))
                         mask_notices.push_back(
-                            "solder mask modeled as full-coverage homogenized layer: " +
+                            (ecad::detail::enabled_opening(&openings, layer.name)
+                                 ? "solder mask modeled as patterned layer with openings: "
+                                 : "solder mask modeled as full-coverage homogenized layer: ") +
                             layer.name);
         }
         std::vector<LayerSourceRow> rows;
@@ -274,12 +303,9 @@ int run_ecad(const ImportOptions& options) {
         if (!overrides.materials.empty()) {
             // Validate the original object before appending overrides, preserving
             // malformed-map and ordinary duplicate-key diagnostics.
-            ecad::EcadModel empty;
             std::string error;
-            if (!ecad::apply_material_map(empty, map_file, &error))
+            if (!ecad::detail::validate_material_map_file(map_file, &error))
                 return reject(error, error.starts_with("MATERIAL_MAPPING_MISSING"));
-            if (!ecad::validate_mapped_targets(empty, &error))
-                return reject(error);
             std::ifstream input(map_file);
             std::string text((std::istreambuf_iterator<char>(input)), {});
             const auto end = text.find_last_of('}');
@@ -326,7 +352,8 @@ int run_ecad(const ImportOptions& options) {
         std::string error;
         if (!ecad::apply_material_map(model, map_file, &error))
             return reject(error, error.find("MATERIAL_MAPPING_MISSING") != std::string::npos);
-        if (!ecad::validate_mapped_targets(model, &error))
+        if (!(odb ? ecad::validate_mapped_targets(model, &error)
+                  : ecad::detail::validate_mapped_targets_openings(model, openings, &error)))
             return reject(error);
         for (std::size_t i = 0; i < rows.size(); ++i)
             rows[i].material_id = rows[i].material_key.empty() && !material_overridden[i]
@@ -335,8 +362,21 @@ int run_ecad(const ImportOptions& options) {
                                              ? model.layers[i].metal
                                              : model.layers[i].material);
 
+        if (!odb) {
+            const auto via_layers = ecad::detail::build_via_rings(model);
+            for (std::size_t i = 0; i < via_layers.size(); ++i)
+                if (via_layers[i].mixed_metal) {
+                    ecad::UnsupportedElement item{};
+                    item.element = "ViaMixedMetal:" + model.layers[i].name;
+                    item.line = 0;
+                    model.report.unsupported.push_back(std::move(item));
+                }
+        }
         std::vector<SkippedRow> skipped;
         auto defects = classify_unsupported(model.report, skipped, odb);
+        // Keep surviving source identities stable before acceptance and report serialization.
+        if (!odb)
+            ecad::detail::restore_soldermask_opening_defect_ids(defects, openings);
         std::vector<std::string> accepted;
         if (!options.accept_file.empty()) {
             const auto list =
@@ -376,7 +416,8 @@ int run_ecad(const ImportOptions& options) {
         const auto stack = outputs.add(options.output);
         const auto layers =
             outputs.add(import_report_directory(options.output) / "import_layers.json");
-        if (!ecad::to_stack(model, stack, polyset, &error))
+        if (!(odb ? ecad::to_stack(model, stack, polyset, &error)
+                  : ecad::detail::to_stack_openings(model, openings, stack, polyset, &error)))
             return reject("IMPORT_REJECTED: " + error);
         if (!write_layers(
                 layers, model, rows, skipped, odb ? &records : nullptr, overrides.source, warnings))

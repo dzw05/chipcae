@@ -77,6 +77,7 @@ HexMeshArrays grid(unsigned nx, unsigned ny, unsigned nz, int levels = 1) {
             for (unsigned k = 0; k < nz; ++k) {
                 for (const auto& p : corners) {
                     m.hex.push_back(static_cast<Local>(m.vertices.size() / 3));
+                    m.node_gid.push_back(m.hex.back());
                     m.vertices.insert(m.vertices.end(),
                                       {Real(i + p[0]), Real(j + p[1]), Real(k + p[2])});
                 }

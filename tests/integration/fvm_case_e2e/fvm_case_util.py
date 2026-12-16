@@ -15,6 +15,7 @@ import sys
 import tempfile
 import threading
 import time
+import unittest
 import zlib
 
 THERMAL_ONLY = 'not solved: fvm thermal-only stage'
@@ -23,6 +24,23 @@ ELASTIC_PREFIX = 'FVM_ELASTIC '
 WARPAGE_METHOD = 'FVM top-face centroids; least-squares plane removal'
 DISPLACEMENT_METHOD = 'FVM cell centers'
 REQUIRE_COPPER_FIELDS = False
+
+
+def _option_tokens(tokens):
+    """Keep driver options and their operands together before CMake sees them."""
+    paired = {'-arch', '-target', '--target', '-framework', '-Xlinker', '-isysroot',
+              '--sysroot', '-F', '-L', '-iframework', '-isystem', '-I', '-iquote',
+              '-o', '-c', '-MT', '-MF', '-MQ'}
+    options = iter(tokens)
+    for flag in options:
+        if flag in paired:
+            try:
+                value = next(options)
+            except StopIteration:
+                raise ValueError(f'missing argument for {flag}') from None
+            yield (flag, value)
+        else:
+            yield (flag,)
 
 
 def build_adapter_probe(root, source, contract=None):
@@ -56,30 +74,42 @@ def build_adapter_probe(root, source, contract=None):
         compile_flags = shlex.split(' '.join(variables[key] for key in
                                             ('CXX_DEFINES', 'CXX_INCLUDES', 'CXX_FLAGS')))
     flags = []
-    options = iter(compile_flags)
-    for flag in options:
+    for option in _option_tokens(compile_flags):
+        flag = option[0]
         if flag in ('-o', '-c', '-MT', '-MF', '-MQ'):
-            next(options)
+            continue
         elif flag in ('-MD', '-MMD'):
             continue
         elif flag in ('-isystem', '-I', '-iquote'):
             # CMake de-duplicates options; keep each include flag with its path.
-            flags.append(flag + next(options))
+            flags.append(flag + option[1])
+        elif len(option) == 2:
+            flags.append('SHELL:' + shlex.join(option))
         else:
             flags.append(flag)
     libraries = []
-    skip = False
-    for flag in link[1:]:
-        if skip:
-            skip = False
-        elif flag == '-o':
-            skip = True
-        elif flag.startswith('-Wl,--dependency-file='):
+    link_options = []
+    linker_controls = {'--start-group', '--end-group', '--whole-archive', '--no-whole-archive',
+                       '--push-state', '--pop-state', '--as-needed', '--no-as-needed',
+                       '-Bstatic', '-Bdynamic'}
+    for option in _option_tokens(link[1:]):
+        flag = option[0]
+        if flag == '-o' or (len(option) == 1 and flag.endswith(('.o', '.obj'))):
+            continue
+        if flag.startswith('-Wl,--dependency-file='):
             # CMake generates a fresh linker depfile for each probe target.
             # The CLI's relative output path belongs to its original build tree.
             continue
-        elif not flag.endswith(('.o', '.obj')):
+        # These controls must stay between their libraries. LINK_OPTIONS would
+        # move them ahead of every archive and change the meaning of the link.
+        if (flag in linker_controls or
+                (flag.startswith('-Wl,') and linker_controls.intersection(flag[4:].split(','))) or
+                (flag == '-Xlinker' and option[1] in linker_controls)):
+            libraries.append(shlex.join(option) if len(option) == 2 else flag)
+        elif flag.startswith('-l') or not flag.startswith('-'):
             libraries.append(str(binary / flag) if (binary / flag).is_file() else flag)
+        else:
+            link_options.append('SHELL:' + shlex.join(option) if len(option) == 2 else flag)
     quote = lambda value: '[=[' + str(value) + ']=]'
     # The linked loader resolves installed schemas relative to its executable.
     schemas = root / 'share/chipcae/schema'
@@ -112,6 +142,12 @@ def build_adapter_probe(root, source, contract=None):
         cmake += ['add_executable(contract_probe ' + quote(contract / 'dump_actual.cpp') + ')',
                   'target_compile_options(contract_probe PRIVATE ' + ' '.join(map(quote, flags)) + ')',
                   'target_link_libraries(contract_probe PRIVATE ' + ' '.join(map(quote, libraries)) + ')']
+    probe_targets = ['adapter_probe', 'elastic_replay', 'pipeline_failure_probe']
+    if contract is not None:
+        probe_targets.append('contract_probe')
+    for probe in probe_targets:
+        cmake.append('target_link_options(' + probe + ' PRIVATE ' +
+                     ' '.join(map(quote, link_options)) + ')')
     (root / 'CMakeLists.txt').write_text('\n'.join(cmake) + '\n', encoding='utf-8')
     build = root / 'build'
     for args in (['cmake', '-G', 'Ninja', '-S', str(root), '-B', str(build), '-DCMAKE_BUILD_TYPE=Release',
@@ -126,6 +162,8 @@ def build_adapter_probe(root, source, contract=None):
 # JSON exposes actual adapter outputs; the Python tests derive their own oracle.
 ADAPTER_PROBE = r'''
 #include CHIPCAE_FVM_ADAPTER_SOURCE
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 
 using namespace chipcae;
@@ -177,6 +215,8 @@ struct Fixture {
 
 int main(int argc, char** argv) {
     PetscSession session;
+    // Keep solver diagnostics separate from the JSON protocol on std::cout.
+    PETSC_STDOUT = PETSC_STDERR;
     try {
         const std::string mode = argv[1];
         Fixture f;
@@ -498,8 +538,23 @@ int main(int argc, char** argv) {
         } else {
             throw std::runtime_error("unknown adapter probe mode");
         }
-        if (Communicator::world().rank() == 0)
-            std::cout << out << '\n';
+        if (Communicator::world().rank() == 0) {
+            if (mode == "snapshot" && argc > 4) {
+                std::ofstream output(std::filesystem::path(argv[4]),
+                                     std::ios::binary | std::ios::out | std::ios::trunc);
+                if (!output.is_open())
+                    throw std::runtime_error("cannot open snapshot output file");
+                output << out << '\n';
+                output.flush();
+                if (!output.good())
+                    throw std::runtime_error("cannot flush snapshot output file");
+                output.close();
+                if (output.fail())
+                    throw std::runtime_error("cannot close snapshot output file");
+            } else {
+                std::cout << out << '\n';
+            }
+        }
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         return 1;
@@ -773,7 +828,61 @@ def normalize_paths(value, root):
         return {k: normalize_paths(v, root) for k, v in value.items()}
     if isinstance(value, list):
         return [normalize_paths(v, root) for v in value]
-    return value.replace(str(root.resolve()), '<fixture>') if isinstance(value, str) else value
+    if isinstance(value, str) and os.path.isabs(value):
+        path = os.path.realpath(value)
+        fixture = os.path.realpath(root)
+        if path == fixture:
+            return '<fixture>'
+        prefix = os.path.join(fixture, '')
+        if path.startswith(prefix):
+            return '<fixture>' + os.sep + path[len(prefix):]
+    return value
+
+
+class NormalizePathsAcceptance(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix='normalize-paths-')
+        self.addCleanup(temporary.cleanup)
+        self.parent = Path(temporary.name).resolve()
+        self.real = self.parent / 'private' / 'var' / 'fixture'
+        self.real.mkdir(parents=True)
+        self.alias = self.parent / 'var'
+        self.alias.symlink_to(self.real.parent, target_is_directory=True)
+        self.link = self.alias / 'fixture'
+
+    def test_real_and_symlink_paths_have_identical_placeholders(self):
+        for root in (self.real, self.link):
+            for path in (self.real, self.link):
+                with self.subTest(root=str(root), path=str(path)):
+                    self.assertEqual(normalize_paths(str(path / 'case.json'), root),
+                                     '<fixture>/case.json')
+                    self.assertEqual(normalize_paths(str(path), root), '<fixture>')
+
+    def test_nested_values_repeat_and_idempotence(self):
+        key = str(self.real / 'key.json')
+        value = {key: [str(self.link / 'case.json'),
+                       {'path': str(self.real / 'profile.json')}],
+                 'unchanged': ['direct', 'inf', 7, 1.5, True, False, None]}
+        expected = {key: ['<fixture>/case.json', {'path': '<fixture>/profile.json'}],
+                    'unchanged': ['direct', 'inf', 7, 1.5, True, False, None]}
+        first = normalize_paths(value, self.link)
+        second = normalize_paths(value, self.link)
+        self.assertEqual(first, expected)
+        self.assertEqual(second, expected)
+        self.assertEqual(normalize_paths(first, self.link), expected)
+        self.assertEqual(value[key][0], str(self.link / 'case.json'))
+
+    def test_sibling_prefix_and_embedded_text_stay_unchanged(self):
+        for value in (str(self.real) + '-sibling/case.json',
+                      'path=' + str(self.real / 'case.json'),
+                      'relative/' + str(self.real).lstrip('/') + '/case.json',
+                      str(self.parent / 'elsewhere' / 'case.json')):
+            with self.subTest(value=value):
+                self.assertEqual(normalize_paths(value, self.real), value)
+
+    def test_path_case_is_not_folded(self):
+        value = str(self.real / 'case.json').replace('/fixture/', '/Fixture/')
+        self.assertEqual(normalize_paths(value, self.real), value)
 
 
 def snapshot_fixture(root, name):
@@ -1308,16 +1417,50 @@ def check_replay_input(snapshot, inputs):
                                       if name == target[6:] or name.startswith(target[6:]+'#')]
 
 
+def json_output(result):
+    diagnostic = (f'{shlex.join(map(str, result.args))}\nexit={result.returncode}\n'
+                  f'stdout:\n{result.stdout}\nstderr:\n{result.stderr}')
+    assert result.returncode == 0 and result.stdout.strip(), diagnostic
+    try:
+        return json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        raise AssertionError(f'{diagnostic}\ninvalid JSON: {error}') from error
+
+
+def json_file_output(result, path):
+    diagnostic = (f'{shlex.join(map(str, result.args))}\nexit={result.returncode}\n'
+                  f'stdout:\n{result.stdout}\nstderr:\n{result.stderr}\nfile: {path}')
+    try:
+        payload = Path(path).read_bytes()
+    except OSError as error:
+        size = 'missing' if isinstance(error, FileNotFoundError) else 'unreadable'
+        raise AssertionError(f'{diagnostic}\nbytes={size}\nfile access failed: {error}') from error
+    diagnostic += f'\nbytes={len(payload)}'
+    assert result.returncode == 0, diagnostic
+    try:
+        content = payload.decode('utf-8')
+    except UnicodeDecodeError as error:
+        raise AssertionError(f'{diagnostic}\ninvalid UTF-8: {error}') from error
+    assert content.strip(), diagnostic
+    try:
+        return json.loads(content)
+    except json.JSONDecodeError as error:
+        raise AssertionError(f'{diagnostic}\ninvalid JSON: {error}') from error
+
+
 def direct_elastic(root, case, name, adapter, replay, ranks=1):
     inputs, _ = probe(root, case, ranks=ranks)
+    snapshot_path = root / f'{name}-snapshot-r{ranks}.json'
+    snapshot_path.unlink(missing_ok=True)
     captured = command(mpi_command([adapter, 'snapshot', root / 'case.json',
-                                    root / f'profile{ranks}.json'], ranks), root)
-    snapshot = json.loads(captured.stdout)
+                                    root / f'profile{ranks}.json', snapshot_path], ranks),
+                       root, expected=None)
+    snapshot = json_file_output(captured, snapshot_path)
     check_replay_input(snapshot, inputs)
     path = root / (name + '-elastic-input.json')
     write_json(path, snapshot)
     result = command(mpi_command([replay, path], ranks), root)
-    return json.loads(result.stdout)
+    return json_output(result)
 
 
 def compare_replay(manifest, direct):

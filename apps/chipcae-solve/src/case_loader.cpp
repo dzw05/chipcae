@@ -219,7 +219,7 @@ RunInputs load_inputs(const std::filesystem::path& case_path,
         bool mechanical = false, temp_from = false;
         std::exception_ptr physics_error;
         try {
-            bool thermal = false, saw_fem = false, saw_fvm = false;
+            bool thermal = false, saw_fem = false, saw_fvm = false, saw_vem = false;
             double T_ref = out.T_ref;
             for (const auto& physics : c.at("physics").array_range()) {
                 const auto id = physics.at("id").as<std::string>();
@@ -232,7 +232,7 @@ RunInputs load_inputs(const std::filesystem::path& case_path,
                     thermal = true;
                 } else if (id == "mech" && !mechanical) {
                     solver = physics.at("solver").as<std::string>();
-                    if (solver != "fem.solid" && solver != "fvm.solid")
+                    if (solver != "fem.solid" && solver != "fvm.solid" && solver != "fem_vem.solid")
                         invalid("invalid or duplicate physics");
                     mechanical = true;
                     if (physics.contains("temp_from")) {
@@ -245,12 +245,25 @@ RunInputs load_inputs(const std::filesystem::path& case_path,
                     invalid("invalid or duplicate physics");
                 saw_fem |= solver.starts_with("fem.");
                 saw_fvm |= solver.starts_with("fvm.");
+                saw_vem |= solver == "fem_vem.solid";
             }
+            if (saw_vem && saw_fem)
+                invalid("fem_vem.solid requires fvm.conduction for thermal loading");
             if (saw_fem && saw_fvm)
                 invalid("mixed fem/fvm physics not supported in case/1.0");
             if (saw_fvm) {
                 out.family = "fvm";
                 out.linear.preconditioner = "gamg";
+            }
+            if (saw_vem) {
+                out.family = "fem_vem";
+                out.linear.preconditioner.clear();
+                if (c.contains("x-vem-order")) {
+                    out.vem_order = integer(c, "x-vem-order", 1);
+                    if (out.vem_order > 2)
+                        invalid("x-vem-order must be 1 or 2");
+                }
+                out.cut_options.export_polyhedra = true;
             }
             out.thermal = thermal;
             out.T_ref = T_ref;
@@ -290,7 +303,7 @@ RunInputs load_inputs(const std::filesystem::path& case_path,
                     }
         for (const auto& layer : out.stack.layers)
             for (const auto& region : layer.regions)
-                if (!region.footprint.polygon.empty())
+                if (!layer.material.empty() && !region.footprint.polygon.empty())
                     throw InputError(ErrorCode::CUT_UNSUPPORTED,
                                      "internal material cuts are not supported");
 
@@ -303,13 +316,20 @@ RunInputs load_inputs(const std::filesystem::path& case_path,
                 invalid("mesh.cut must be an object");
             for (const auto& item : co.object_range())
                 if (item.key() != "quad_degree" && item.key() != "gamma_g" &&
-                    item.key() != "stabilization" && !item.key().starts_with("x-"))
+                    item.key() != "stabilization" && item.key() != "small_sub_vf" &&
+                    !item.key().starts_with("x-"))
                     invalid("unknown mesh.cut option");
             if (co.contains("quad_degree"))
                 out.cut_options.quad_degree = integer(co, "quad_degree", 2);
             if (out.cut_options.quad_degree != 2 && out.cut_options.quad_degree != 4 &&
                 out.cut_options.quad_degree != 6 && out.cut_options.quad_degree != 8)
                 invalid("cut quad_degree must be 2, 4, 6 or 8");
+            if (co.contains("small_sub_vf")) {
+                const auto value = finite(co, "small_sub_vf");
+                if (value < 0 || value >= 1)
+                    invalid("small_sub_vf must be in [0,1)");
+                out.cut_options.small_sub_vf = value;
+            }
             if (out.family == "fem" && co.contains("gamma_g")) {
                 out.ghost_penalty = finite(co, "gamma_g");
                 if (out.ghost_penalty < 0)
@@ -442,18 +462,32 @@ RunInputs load_inputs(const std::filesystem::path& case_path,
             invalid("process is not supported in case/1.0");
         if (c.contains("solver") && c.at("solver").contains("linear")) {
             const auto& linear = c.at("solver").at("linear");
-            if (linear.contains("rtol"))
+            if (linear.contains("rtol")) {
                 out.linear.rtol = finite(linear, "rtol", true);
-            if (linear.contains("max_iter"))
+                out.linear.rtol_present = true;
+            }
+            if (linear.contains("max_iter")) {
                 out.linear.max_iter = integer(linear, "max_iter", 1);
+                out.linear.max_iter_present = true;
+            }
             if (linear.contains("preconditioner"))
                 out.linear.preconditioner = linear.at("preconditioner").as<std::string>();
-            if (out.family == "fvm"
-                    ? (out.linear.preconditioner != "jacobi" && out.linear.preconditioner != "gamg")
-                    : (out.linear.preconditioner != "direct" &&
-                       out.linear.preconditioner != "column_gmg"))
+            if (out.family == "fem_vem") {
+                if (!linear.contains("preconditioner"))
+                    invalid("missing preconditioner for fem_vem.solid (X2-b): allowed pmg_colagg, "
+                            "gamg, boomeramg");
+                if (out.linear.preconditioner != "pmg_colagg" &&
+                    out.linear.preconditioner != "gamg" && out.linear.preconditioner != "boomeramg")
+                    invalid("invalid preconditioner");
+            } else if (out.family == "fvm" ? (out.linear.preconditioner != "jacobi" &&
+                                              out.linear.preconditioner != "gamg")
+                                           : (out.linear.preconditioner != "direct" &&
+                                              out.linear.preconditioner != "column_gmg"))
                 invalid("invalid preconditioner");
-        }
+        } else if (out.family == "fem_vem")
+            invalid("missing preconditioner for fem_vem.solid (X2-b): allowed pmg_colagg, gamg, "
+                    "boomeramg");
+
         const auto& output = c.at("output");
         if (output.at("format").as<std::string>() != "vtkhdf")
             invalid("invalid output format");

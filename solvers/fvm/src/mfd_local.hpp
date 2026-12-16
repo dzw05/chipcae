@@ -18,6 +18,9 @@ struct LocalMfd {
     std::int64_t gamma_floor_count = 0;
     Dense apply(const Dense&) const;
 };
+// Tightened to match the thermal affine / transfer doors (1e-12). A looser
+// gate would accept cells whose N^T R = V I defect already exceeds those doors.
+constexpr long double kGeometryIdentityTolerance = 1e-12L;
 Expected<double> geometry_defect(const FvGrid&, std::size_t);
 Expected<LocalMfd>
 build_local_mfd(const FvGrid&, std::size_t, const std::array<double, 3>&, const std::string&);

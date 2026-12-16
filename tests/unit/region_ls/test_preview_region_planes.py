@@ -10,6 +10,8 @@ import sys
 import tempfile
 import unittest
 
+from preview_event_stream import EventStreamError, check_serial_stdout, read_events, stdout_mixed
+
 import h5py
 import numpy as np
 
@@ -73,8 +75,10 @@ class PreviewRegionPlanes(unittest.TestCase):
         source = self.root / f'{name}.json'
         source.write_text(json.dumps(stack), encoding='utf-8')
         stem = self.root / name
+        event_path = self.root / f'events-{name}.jsonl'
         command = [*launcher, str(self.preview), str(source), '--nx', str(n),
-                   '--ny', str(n), '--levels', '1', '--max-ratio', '10', '-o', str(stem)]
+                   '--ny', str(n), '--levels', '1', '--max-ratio', '10', '-o', str(stem),
+                   '--events-file', str(event_path)]
         env = dict(os.environ, OMPI_ALLOW_RUN_AS_ROOT='1',
                    OMPI_ALLOW_RUN_AS_ROOT_CONFIRM='1')
         try:
@@ -84,9 +88,14 @@ class PreviewRegionPlanes(unittest.TestCase):
             self.fail(f'command timed out: {shlex.join(command)}'
                       f'\nstdout:\n{error.stdout}\nstderr:\n{error.stderr}')
         try:
-            events = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
-        except json.JSONDecodeError as error:
-            self.fail(f'invalid stdout JSON: {error}{diagnostics(result)}')
+            events = read_events(event_path)
+            if launcher:
+                if stdout_mixed(result.stdout, event_path):
+                    print(f'PREVIEW_STDOUT_MIXED: {self.id()}', file=sys.stderr)
+            else:
+                check_serial_stdout(result.stdout, event_path)
+        except EventStreamError as error:
+            self.fail(f'invalid events-file JSON: {error}{diagnostics(result)}')
         return result, events, stem
 
     def success(self, result, events):
@@ -154,9 +163,11 @@ class PreviewRegionPlanes(unittest.TestCase):
     def test_region_planes_demo_gate_unchanged(self):
         result, events, _ = self.invoke('demo-gate', demo_gate(), 4)
         summary = self.success(result, events)
+        # plan_axes' nearest-integer rounding: 16x16x6, uniform 1.25 mm columns;
+        # 4 corners * 3 chamfer columns * 6 layers cut, no cell removed.
         self.check_fields(summary, dict(
-            cell_count=1728, node_count=2261, cut_cell_count=66,
-            mesh_sha256='efc79a629779602538239635706a9f4293e897f8e46b3c2aeb43c22c6b6b9f4e'),
+            cell_count=1536, node_count=2023, cut_cell_count=72,
+            mesh_sha256='715bcf32a6a548bd483f7f2628add6b7022f67b8b374214f1da657a324d70005'),
             diagnostics(result))
 
     def test_region_planes_mpi(self):

@@ -86,13 +86,40 @@ Plugin get_plugin(const Bytes& b, std::size_t& p) {
     plugin.version = get_string(b, p);
     return plugin;
 }
+constexpr auto make_crc32_tables() {
+    std::array<std::array<std::uint32_t, 256>, 8> tables{};
+    for (std::size_t i = 0; i < tables[0].size(); ++i) {
+        auto crc = static_cast<std::uint32_t>(i);
+        for (unsigned bit = 0; bit < 8; ++bit)
+            crc = (crc >> 1) ^ ((crc & 1u) ? 0xEDB88320u : 0u);
+        tables[0][i] = crc;
+    }
+    for (std::size_t table = 1; table < tables.size(); ++table) {
+        for (std::size_t i = 0; i < tables[table].size(); ++i) {
+            const auto crc = tables[table - 1][i];
+            tables[table][i] = (crc >> 8) ^ tables[0][crc & 255u];
+        }
+    }
+    return tables;
+}
+constexpr auto crc32_tables = make_crc32_tables();
+
 std::uint32_t crc32(const Bytes& b) {
     std::uint32_t crc = 0xFFFFFFFFu;
-    for (const auto byte : b) {
-        crc ^= byte;
-        for (int bit = 0; bit < 8; ++bit)
-            crc = (crc >> 1) ^ ((crc & 1u) ? 0xEDB88320u : 0u);
+    std::size_t i = 0;
+    for (; b.size() - i >= 8; i += 8) {
+        // Assemble little-endian bytes explicitly, independent of alignment and host endianness.
+        const auto word = crc ^ static_cast<std::uint32_t>(b[i]) ^
+                          (static_cast<std::uint32_t>(b[i + 1]) << 8) ^
+                          (static_cast<std::uint32_t>(b[i + 2]) << 16) ^
+                          (static_cast<std::uint32_t>(b[i + 3]) << 24);
+        crc = crc32_tables[7][word & 255u] ^ crc32_tables[6][(word >> 8) & 255u] ^
+              crc32_tables[5][(word >> 16) & 255u] ^ crc32_tables[4][word >> 24] ^
+              crc32_tables[3][b[i + 4]] ^ crc32_tables[2][b[i + 5]] ^ crc32_tables[1][b[i + 6]] ^
+              crc32_tables[0][b[i + 7]];
     }
+    for (; i < b.size(); ++i)
+        crc = (crc >> 8) ^ crc32_tables[0][(crc ^ b[i]) & 255u];
     return crc ^ 0xFFFFFFFFu;
 }
 Bytes encode(const Event& e) {
@@ -428,39 +455,77 @@ void EventLogWriter::close() {
 }
 EventLogReader::EventLogReader(std::filesystem::path p) : path_(std::move(p)) {}
 std::vector<Event> EventLogReader::read_from(std::uint64_t seq, std::uint64_t* next_offset) const {
+    std::vector<Event> result;
+    // Preserve the caller's cursor if traversal or event collection throws.
+    auto offset = next_offset ? *next_offset : 0;
+    for_each(seq, &offset, [&](const Event& event) {
+        result.push_back(event);
+        return true;
+    });
+    if (next_offset)
+        *next_offset = offset;
+    return result;
+}
+void EventLogReader::for_each(std::uint64_t seq,
+                              std::uint64_t* next_offset,
+                              const std::function<bool(const Event&)>& fn) const {
+    traverse(seq, next_offset, fn, CursorCache::retain);
+}
+std::optional<KernelExit> EventLogReader::last_kernel_exit() const {
+    std::optional<KernelExit> result;
+    traverse(
+        0,
+        nullptr,
+        [&](const Event& event) {
+            if (const auto* exit = std::get_if<KernelExit>(&event.payload))
+                result = *exit;
+            return true;
+        },
+        CursorCache::bypass);
+    return result;
+}
+void EventLogReader::traverse(std::uint64_t seq,
+                              std::uint64_t* next_offset,
+                              const std::function<bool(const Event&)>& fn,
+                              CursorCache cache) const {
     std::ifstream in(path_, std::ios::binary);
     if (!in) {
         if (!std::filesystem::exists(path_)) {
             if (next_offset)
                 *next_offset = 0;
-            return {};
+            return;
         }
         throw std::runtime_error("cannot open event log");
     }
-    const auto file_size = std::filesystem::file_size(path_);
-    if (!boundaries_.empty() && file_size < *boundaries_.rbegin())
-        boundaries_ = {0};
     std::uint64_t offset = 0;
-    const auto requested = next_offset ? *next_offset : 0;
-    if (requested != 0 && !boundaries_.contains(requested)) {
-        Event event;
-        while (offset < requested && read_record(in, event, offset))
-            boundaries_.insert(offset);
-        in.clear();
+    // Completion scans always start at zero. They neither validate a supplied
+    // cursor nor grow the per-record boundary cache, keeping scan storage bounded.
+    if (cache == CursorCache::retain) {
+        const auto file_size = std::filesystem::file_size(path_);
+        if (!boundaries_.empty() && file_size < *boundaries_.rbegin())
+            boundaries_ = {0};
+        const auto requested = next_offset ? *next_offset : 0;
+        if (requested != 0 && !boundaries_.contains(requested)) {
+            Event event;
+            while (offset < requested && read_record(in, event, offset))
+                boundaries_.insert(offset);
+            in.clear();
+        }
+        offset = boundaries_.contains(requested) && requested <= std::filesystem::file_size(path_)
+                     ? requested
+                     : 0;
     }
-    offset = boundaries_.contains(requested) && requested <= std::filesystem::file_size(path_)
-                 ? requested
-                 : 0;
     in.seekg(static_cast<std::streamoff>(offset));
-    std::vector<Event> result;
     Event event;
     while (read_record(in, event, offset)) {
-        boundaries_.insert(offset);
-        if (event.seq >= seq)
-            result.push_back(std::move(event));
+        if (cache == CursorCache::retain)
+            boundaries_.insert(offset);
+        if (next_offset)
+            *next_offset = offset;
+        if (event.seq >= seq && !fn(event))
+            return;
     }
     if (next_offset)
         *next_offset = offset;
-    return result;
 }
 } // namespace chipcae::io

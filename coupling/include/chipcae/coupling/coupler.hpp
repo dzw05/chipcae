@@ -1,9 +1,7 @@
 #pragma once
 
 #include "chipcae/core/field.hpp"
-#include "chipcae/coupling/field_mapper.hpp"
 
-#include <string>
 #include <vector>
 
 namespace chipcae::coupling {
@@ -16,7 +14,6 @@ public:
     std::size_t field_count() const noexcept { return fields_.size(); }
 
 private:
-    FieldMapper mapper_{};
     std::vector<const Field*> fields_{};
 };
 

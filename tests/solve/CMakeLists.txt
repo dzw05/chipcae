@@ -85,6 +85,12 @@ if(_solve_backend)
     add_test(NAME solve_pipeline COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/test_pipeline.py $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE})
     set_tests_properties(solve_pipeline PROPERTIES TIMEOUT 600)
+    add_test(NAME solve_np2_rerun_rank_exit COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_np2_rerun_rank_exit.py
+        $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE})
+    set_tests_properties(solve_np2_rerun_rank_exit PROPERTIES
+        TIMEOUT 300 PROCESSORS 2 LABELS "solve;mpi;io;numerical;tierA"
+        ENVIRONMENT "OMP_NUM_THREADS=2;OPENBLAS_NUM_THREADS=1;OMPI_ALLOW_RUN_AS_ROOT=1;OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1")
 endif()
 
 # Compare the public solver and preview canonical mesh contracts at np=1 and np=2.
@@ -102,6 +108,18 @@ if(_solve_backend AND TARGET chipcae_material)
     target_link_libraries(chipcae_test_solve_mixture PRIVATE chipcae_solve_inputs chipcae_material mfem)
     add_test(NAME solve_material_mixture COMMAND chipcae_test_solve_mixture)
 
+    add_executable(chipcae_test_via_vertical_mixing test_via_vertical_mixing.cpp)
+    target_include_directories(chipcae_test_via_vertical_mixing PRIVATE
+        ${PROJECT_SOURCE_DIR}/apps/chipcae-solve/include
+        ${PROJECT_SOURCE_DIR}/apps/chipcae-solve/src)
+    target_link_libraries(chipcae_test_via_vertical_mixing PRIVATE
+        chipcae_solve_inputs chipcae_material mfem)
+    chipcae_set_warnings(chipcae_test_via_vertical_mixing)
+    add_test(NAME solve_via_vertical_mixing COMMAND chipcae_test_via_vertical_mixing
+        ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/via-vertical-mixing/inputs.json)
+    set_tests_properties(solve_via_vertical_mixing PROPERTIES
+        TIMEOUT 60 LABELS "solve;material;numerical;tierA")
+
     add_executable(chipcae_test_copper_trace_map test_copper_trace_map.cpp)
     target_include_directories(chipcae_test_copper_trace_map PRIVATE ${PROJECT_SOURCE_DIR}/apps/chipcae-solve/include)
     target_link_libraries(chipcae_test_copper_trace_map PRIVATE chipcae_solve_inputs chipcae_material mfem)
@@ -109,7 +127,7 @@ if(_solve_backend AND TARGET chipcae_material)
     add_test(NAME solve_copper_trace_map COMMAND chipcae_test_copper_trace_map)
     set_tests_properties(solve_copper_trace_map PROPERTIES TIMEOUT 60 LABELS "solve;material;tierA")
 endif()
-if(_solve_backend)
+if(_solve_backend AND CHIPCAE_ENABLE_ECAD)
     add_test(NAME solve_copper_trace_map_paths COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/test_copper_trace_map.py
         $<TARGET_FILE:chipcae-solve> ${PROJECT_SOURCE_DIR})
@@ -172,6 +190,19 @@ if(TARGET chipcae_cut_bilayer)
 endif()
 
 if(_solve_backend AND TARGET chipcae-solve AND MFEM_USE_PETSC)
+    add_executable(chipcae_test_colgmg_highar_wire colgmg_highar_wire_unit.cpp)
+    target_include_directories(chipcae_test_colgmg_highar_wire PRIVATE
+        ${PROJECT_SOURCE_DIR}/solvers/fem/src ${PROJECT_SOURCE_DIR}/apps/chipcae-solve/src)
+    target_link_libraries(chipcae_test_colgmg_highar_wire PRIVATE chipcae::fem mfem MPI::MPI_CXX)
+    chipcae_set_warnings(chipcae_test_colgmg_highar_wire)
+    foreach(_highar_wire_sub IN ITEMS classify eligibility adapter contract stack)
+        add_test(NAME solve_colgmg_highar_wire_${_highar_wire_sub}
+            COMMAND chipcae_test_colgmg_highar_wire ${_highar_wire_sub})
+        set_tests_properties(solve_colgmg_highar_wire_${_highar_wire_sub} PROPERTIES
+            TIMEOUT 900 LABELS "solve;numerical"
+            ENVIRONMENT "OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1")
+    endforeach()
+
     add_executable(chipcae_test_column_gmg column_gmg_unit.cpp)
     target_include_directories(chipcae_test_column_gmg PRIVATE
         ${PROJECT_SOURCE_DIR}/solvers/fem/src ${PROJECT_SOURCE_DIR}/apps/chipcae-solve/src)
@@ -179,6 +210,9 @@ if(_solve_backend AND TARGET chipcae-solve AND MFEM_USE_PETSC)
     chipcae_set_warnings(chipcae_test_column_gmg)
     add_test(NAME solve_column_gmg_prolongation COMMAND chipcae_test_column_gmg prolongation)
     add_test(NAME solve_column_gmg_unsupported COMMAND chipcae_test_column_gmg unsupported)
+    add_test(NAME solve_column_gmg_coarse_321 COMMAND chipcae_test_column_gmg coarse_321)
+    set_tests_properties(solve_column_gmg_coarse_321
+        PROPERTIES TIMEOUT 120 LABELS "gmg;numerical")
     add_test(NAME solve_column_gmg_fcbga COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/test_column_gmg.py
         $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE} ${PROJECT_SOURCE_DIR}
@@ -282,9 +316,16 @@ if(TARGET chipcae_solve_inputs)
         endforeach()
     endif()
 
-    # B is written today and remains disabled until region cutting is integrated.
-    foreach(_parts_case IN ITEMS solve_ring_rotated_c pending_covered pending_missing
-            pending_missing_reverse region_cut_receiver)
+    # SP6-B stage 1: coverage-gate cases run independently of region polygon support.
+    foreach(_parts_case IN ITEMS pending_missing pending_missing_reverse)
+        _parts_test(${_parts_case})
+        set_tests_properties(solve_parts_${_parts_case} PROPERTIES
+            LABELS "solve;parts;cut;sp6-b")
+    endforeach()
+    # Void-layer polygon support from solve-region-piece-union-finish is integrated.
+    # Keep the remaining eight B cases disabled until the architect freezes the
+    # solve_ring_rotated_c exit code and diagnostic for parts-disabled-restore stage 2.
+    foreach(_parts_case IN ITEMS solve_ring_rotated_c pending_covered region_cut_receiver)
         _parts_test(${_parts_case})
         set_tests_properties(solve_parts_${_parts_case} PROPERTIES
             DISABLED TRUE LABELS "solve;parts;cut;sp6-b")
@@ -299,12 +340,12 @@ if(TARGET chipcae_solve_inputs)
     endif()
 endif()
 
-if(_solve_backend)
+if(_solve_backend AND CHIPCAE_ENABLE_ECAD)
     add_test(NAME solve_fem_thermal_bow COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/test_fem_thermal_bow.py
         $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE})
     set_tests_properties(solve_fem_thermal_bow PROPERTIES
-        TIMEOUT 600 LABELS "solve;numerical" SKIP_RETURN_CODE 77)
+        TIMEOUT 600 LABELS "solve;numerical")
 endif()
 
 # Nonconvex outline acceptance; containment needs no numerical backend.
@@ -315,6 +356,28 @@ target_include_directories(chipcae_test_solve_outline_contains PRIVATE
 chipcae_set_warnings(chipcae_test_solve_outline_contains)
 add_test(NAME solve_outline_contains COMMAND chipcae_test_solve_outline_contains)
 set_tests_properties(solve_outline_contains PROPERTIES TIMEOUT 30 LABELS "solve;cut")
+
+add_executable(chipcae_test_solve_fvm_thermal_pc_select test_fvm_thermal_pc_select.cpp)
+target_compile_features(chipcae_test_solve_fvm_thermal_pc_select PRIVATE cxx_std_20)
+target_include_directories(chipcae_test_solve_fvm_thermal_pc_select PRIVATE
+    ${PROJECT_SOURCE_DIR}/apps/chipcae-solve/src)
+chipcae_set_warnings(chipcae_test_solve_fvm_thermal_pc_select)
+add_test(NAME solve_fvm_thermal_pc_select COMMAND chipcae_test_solve_fvm_thermal_pc_select)
+set_tests_properties(solve_fvm_thermal_pc_select PROPERTIES TIMEOUT 30 LABELS "solve;fvm")
+
+# Expectations use the configured capability, independently of solver logs.
+if(_solve_backend AND TARGET chipcae_fvm)
+    get_target_property(_solve_fvm_effective_hypre chipcae_fvm CHIPCAE_FVM_HAVE_HYPRE)
+    add_test(NAME solve_fvm_default_amg COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_fvm_default_amg.py
+        $<TARGET_FILE:chipcae-solve> "${MPIEXEC_EXECUTABLE}"
+        --have-hypre ${_solve_fvm_effective_hypre}
+        --numproc-flag=${MPIEXEC_NUMPROC_FLAG}
+        "--mpi-preflags=${MPIEXEC_PREFLAGS}" "--mpi-postflags=${MPIEXEC_POSTFLAGS}")
+    set_tests_properties(solve_fvm_default_amg PROPERTIES
+        TIMEOUT 900 LABELS "solve;fvm;numerical;mpi"
+        ENVIRONMENT "OMP_NUM_THREADS=2;OPENBLAS_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()
 
 if(_solve_backend)
     add_executable(chipcae_test_solve_cutgeom_nc_consume_outline test_cutgeom_nc_consume_outline.cpp)
@@ -328,10 +391,11 @@ if(_solve_backend)
         TIMEOUT 180 LABELS "cut;contract")
 endif()
 
-if(TARGET chipcae_solve_inputs AND _solve_backend)
+if(TARGET chipcae_solve_inputs AND _solve_backend AND TARGET chipcae_fvm)
     add_test(NAME solve_fvm_solver_convergence COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/test_fvm_solver_convergence.py
-        $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE})
+        $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE}
+        --have-hypre ${_solve_fvm_effective_hypre})
     set_tests_properties(solve_fvm_solver_convergence PROPERTIES
         TIMEOUT 600 LABELS "solve;fvm;numerical;mpi"
         ENVIRONMENT "OMP_NUM_THREADS=2;OPENBLAS_NUM_THREADS=1")
@@ -342,7 +406,7 @@ if(TARGET chipcae_solve_inputs AND _solve_backend)
         ${CMAKE_CURRENT_SOURCE_DIR}/test_fvm_elastic_convergence.py
         $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE})
     set_tests_properties(solve_fvm_elastic_convergence PROPERTIES
-        TIMEOUT 600 SKIP_RETURN_CODE 77 LABELS "solve;fvm;numerical"
+        TIMEOUT 600 LABELS "solve;fvm;numerical"
         ENVIRONMENT "OMP_NUM_THREADS=2;OPENBLAS_NUM_THREADS=1")
 endif()
 
@@ -351,7 +415,7 @@ if(_solve_backend AND TARGET chipcae-solve AND MFEM_USE_PETSC)
         ${CMAKE_CURRENT_SOURCE_DIR}/test_fvm_cut_vertex_recon.py $<TARGET_FILE:chipcae-solve>
         ${PROJECT_SOURCE_DIR} --with-fem)
     set_tests_properties(solve_fvm_cut_vertex_recon PROPERTIES
-        TIMEOUT 1200 LABELS "solve;numerical;cut" SKIP_RETURN_CODE 77)
+        TIMEOUT 1200 LABELS "solve;numerical;cut")
 endif()
 
 if(_solve_backend)
@@ -361,8 +425,31 @@ if(_solve_backend)
     chipcae_set_warnings(chipcae_test_direct_refine)
     add_test(NAME solve_direct_refine COMMAND chipcae_test_direct_refine)
     set_tests_properties(solve_direct_refine PROPERTIES TIMEOUT 120 LABELS "solve;numerical")
+    add_executable(chipcae_test_supernodal_direct test_supernodal_direct.cpp)
+    target_include_directories(chipcae_test_supernodal_direct PRIVATE
+        ${PROJECT_SOURCE_DIR}/apps/chipcae-solve/src)
+    target_link_libraries(chipcae_test_supernodal_direct PRIVATE chipcae::fem mfem)
+    if(MFEM_USE_METIS)
+        target_include_directories(chipcae_test_supernodal_direct PRIVATE
+            ${CHIPCAE_SOLVE_METIS_INCLUDE_DIR})
+        target_link_libraries(chipcae_test_supernodal_direct PRIVATE ${CHIPCAE_SOLVE_METIS_LIBRARY})
+    endif()
+    chipcae_set_warnings(chipcae_test_supernodal_direct)
+    add_test(NAME solve_supernodal_direct COMMAND chipcae_test_supernodal_direct)
+    set_tests_properties(solve_supernodal_direct PROPERTIES
+        TIMEOUT 180 LABELS "solve;numerical;module;owner:M3"
+        ENVIRONMENT "OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1")
+    add_test(NAME solve_fem_direct_memory_guard COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_fem_direct_memory.py
+        $<TARGET_FILE:chipcae-solve>
+        --have-metis $<BOOL:${MFEM_USE_METIS}>
+        --evidence-dir ${CMAKE_CURRENT_BINARY_DIR}/fem-direct-memory-guard)
+    set_tests_properties(solve_fem_direct_memory_guard PROPERTIES
+        TIMEOUT 300 PROCESSORS 2 LABELS "solve;numerical;owner:M3"
+        ENVIRONMENT "OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1"
+        RESOURCE_LOCK chipcae_highmem)
 endif()
-if(_solve_backend AND TARGET chipcae-import AND TARGET chipcae-preview)
+if(_solve_backend AND CHIPCAE_ENABLE_ECAD AND TARGET chipcae-import AND TARGET chipcae-preview)
     add_test(NAME solve_lu_refine_floor COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/test_lu_refine_floor.py
         $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE}
@@ -370,10 +457,262 @@ if(_solve_backend AND TARGET chipcae-import AND TARGET chipcae-preview)
     set_tests_properties(solve_lu_refine_floor PROPERTIES TIMEOUT 600 LABELS "solve;numerical;mpi;io"
         ENVIRONMENT "OMP_NUM_THREADS=2;OPENBLAS_NUM_THREADS=1;OMPI_ALLOW_RUN_AS_ROOT=1;OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1")
 endif()
-if(_solve_backend)
+if(_solve_backend AND CHIPCAE_ENABLE_ECAD)
     add_test(NAME solve_fvm_trace_map COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/test_fvm_trace_map.py
         $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE})
     set_tests_properties(solve_fvm_trace_map PROPERTIES
-        TIMEOUT 900 LABELS "fvm;numerical" SKIP_RETURN_CODE 77)
+        TIMEOUT 900 LABELS "fvm;numerical")
+endif()
+
+# Registration acceptance runs even when the optional solve inputs are absent.
+add_test(NAME solve_ecad_test_registration
+    COMMAND cmake
+        "-DBUILD_DIR=${CMAKE_BINARY_DIR}"
+        "-DGENERATOR=${CMAKE_GENERATOR}"
+        "-DCONFIG=$<CONFIG>"
+        "-DECAD=$<BOOL:${CHIPCAE_ENABLE_ECAD}>"
+        "-DSOLVE_BACKEND=$<BOOL:${_solve_backend}>"
+        "-DHAS_IMPORT=$<TARGET_EXISTS:chipcae-import>"
+        "-DHAS_PREVIEW=$<TARGET_EXISTS:chipcae-preview>"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/check_ecad_test_registration.cmake")
+set_tests_properties(solve_ecad_test_registration PROPERTIES
+    TIMEOUT 60 LABELS "solve;configuration;unit;owner:M3")
+
+if(_solve_backend)
+    add_executable(chipcae_test_q2_export test_q2_export.cpp)
+    target_include_directories(chipcae_test_q2_export PRIVATE ${PROJECT_SOURCE_DIR}/apps/chipcae-solve/src)
+    target_link_libraries(chipcae_test_q2_export PRIVATE chipcae_solve_inputs chipcae::fem chipcae::io mfem)
+    chipcae_set_warnings(chipcae_test_q2_export)
+    add_test(NAME solve_q2_export_unit COMMAND chipcae_test_q2_export)
+    add_test(NAME solve_q2_export_pipeline COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_q2_export_pipeline.py $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE})
+    set_tests_properties(solve_q2_export_unit solve_q2_export_pipeline PROPERTIES
+        TIMEOUT 600 LABELS "solve;numerical;io")
+endif()
+
+if(_solve_backend AND TARGET chipcae-preview)
+    add_test(NAME solve_n8_geometry COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_n8_geometry.py $<TARGET_FILE:chipcae-preview>)
+    set_tests_properties(solve_n8_geometry PROPERTIES
+        TIMEOUT 300 LABELS "solve;mesh;cut;geometry")
+endif()
+
+if(_solve_backend)
+    add_executable(chipcae_test_k1_stop test_k1_stop.cpp)
+    target_include_directories(chipcae_test_k1_stop PRIVATE ${PROJECT_SOURCE_DIR}/apps/chipcae-solve/src)
+    target_link_libraries(chipcae_test_k1_stop PRIVATE chipcae_solve_k1_stop)
+    # The independent Thomas and long-double oracles also require sequential rounding.
+    target_compile_options(chipcae_test_k1_stop PRIVATE
+        $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-ffp-contract=off>
+        $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-fno-fast-math>)
+    chipcae_set_warnings(chipcae_test_k1_stop)
+    add_test(NAME solve_k1_stop COMMAND chipcae_test_k1_stop)
+    set_tests_properties(solve_k1_stop PROPERTIES TIMEOUT 120 LABELS "solve;numerical")
+endif()
+if(_solve_backend AND Python3_EXECUTABLE)
+    add_test(NAME solve_k1_stop_e2e COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_k1_stop_e2e.py
+        $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE} ${PROJECT_SOURCE_DIR})
+    set_tests_properties(solve_k1_stop_e2e PROPERTIES TIMEOUT 900 LABELS "solve;numerical;mpi"
+        ENVIRONMENT "OMP_NUM_THREADS=2;OPENBLAS_NUM_THREADS=1;OMPI_ALLOW_RUN_AS_ROOT=1;OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1")
+endif()
+
+if(_solve_backend AND TARGET chipcae_test_solve_parts)
+    # The generated parts harness includes pipeline.cpp and needs its backend dependencies.
+    target_link_libraries(chipcae_test_solve_parts PRIVATE chipcae_solve_backend)
+endif()
+
+if(_solve_backend AND MFEM_USE_PETSC)
+    add_executable(chipcae_test_fvm_thermal_ksp_guard test_fvm_thermal_ksp_guard.cpp)
+    target_link_libraries(chipcae_test_fvm_thermal_ksp_guard PRIVATE chipcae::fvm chipcae::mesh)
+    target_include_directories(chipcae_test_fvm_thermal_ksp_guard PRIVATE
+        ${PROJECT_SOURCE_DIR}/solvers/fvm/tests ${PROJECT_SOURCE_DIR}/solvers/fvm/src)
+    chipcae_set_warnings(chipcae_test_fvm_thermal_ksp_guard)
+    add_test(NAME solve_fvm_thermal_ksp_guard COMMAND chipcae_test_fvm_thermal_ksp_guard)
+    set_tests_properties(solve_fvm_thermal_ksp_guard PROPERTIES
+        LABELS "solve;numerical;fvm" TIMEOUT 900
+        ENVIRONMENT "OMP_NUM_THREADS=2;OPENBLAS_NUM_THREADS=1")
+    if(CHIPCAE_ENABLE_MPI)
+        add_test(NAME solve_fvm_thermal_ksp_guard_np2
+            COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS}
+                $<TARGET_FILE:chipcae_test_fvm_thermal_ksp_guard> --mpi-only ${MPIEXEC_POSTFLAGS})
+        set_tests_properties(solve_fvm_thermal_ksp_guard_np2 PROPERTIES
+            LABELS "solve;numerical;fvm" TIMEOUT 900 PROCESSORS 2
+            ENVIRONMENT "OMP_NUM_THREADS=2;OPENBLAS_NUM_THREADS=1;OMPI_ALLOW_RUN_AS_ROOT=1;OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1")
+    endif()
+endif()
+
+if(_solve_backend AND MFEM_USE_PETSC)
+    add_executable(chipcae_test_fvm_thermal_dd test_fvm_thermal_dd.cpp)
+    target_link_libraries(chipcae_test_fvm_thermal_dd PRIVATE chipcae::fvm chipcae::mesh)
+    target_include_directories(chipcae_test_fvm_thermal_dd PRIVATE
+        ${PROJECT_SOURCE_DIR}/solvers/fvm/tests ${PROJECT_SOURCE_DIR}/solvers/fvm/src)
+    chipcae_set_warnings(chipcae_test_fvm_thermal_dd)
+    add_test(NAME solve_fvm_thermal_dd COMMAND chipcae_test_fvm_thermal_dd)
+    set_tests_properties(solve_fvm_thermal_dd PROPERTIES
+        LABELS "solve;numerical;fvm" TIMEOUT 900
+        ENVIRONMENT "OMP_NUM_THREADS=2;OPENBLAS_NUM_THREADS=1")
+    add_executable(chipcae_test_fvm_thermal_floor test_fvm_thermal_floor.cpp)
+    target_link_libraries(chipcae_test_fvm_thermal_floor PRIVATE chipcae::fvm chipcae::mesh)
+    target_include_directories(chipcae_test_fvm_thermal_floor PRIVATE
+        ${PROJECT_SOURCE_DIR}/solvers/fvm/tests ${PROJECT_SOURCE_DIR}/solvers/fvm/src)
+    chipcae_set_warnings(chipcae_test_fvm_thermal_floor)
+    add_test(NAME solve_fvm_thermal_floor COMMAND chipcae_test_fvm_thermal_floor)
+    set_tests_properties(solve_fvm_thermal_floor PROPERTIES
+        LABELS "solve;numerical;fvm" TIMEOUT 900
+        ENVIRONMENT "OMP_NUM_THREADS=2;OPENBLAS_NUM_THREADS=1")
+    if(CHIPCAE_ENABLE_MPI)
+        add_test(NAME solve_fvm_thermal_floor_np2
+            COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS}
+                $<TARGET_FILE:chipcae_test_fvm_thermal_floor> --mpi-only ${MPIEXEC_POSTFLAGS})
+        set_tests_properties(solve_fvm_thermal_floor_np2 PROPERTIES
+            LABELS "solve;numerical;fvm" TIMEOUT 900 PROCESSORS 2
+            ENVIRONMENT "OMP_NUM_THREADS=2;OPENBLAS_NUM_THREADS=1;OMPI_ALLOW_RUN_AS_ROOT=1;OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1")
+    endif()
+endif()
+
+if(_solve_backend)
+    # Compile the real private Direct implementation in a separate PETSc regression harness.
+    add_executable(chipcae_test_k1_stop_petsc test_k1_stop.cpp)
+    target_compile_definitions(chipcae_test_k1_stop_petsc PRIVATE CHIPCAE_K1_PETSC_TEST=1)
+    target_include_directories(chipcae_test_k1_stop_petsc PRIVATE
+        ${PROJECT_SOURCE_DIR}/apps/chipcae-solve/src ${PROJECT_SOURCE_DIR}/schema/src
+        ${PROJECT_SOURCE_DIR}/material/include)
+    target_link_libraries(chipcae_test_k1_stop_petsc PRIVATE chipcae_solve_backend)
+    chipcae_set_warnings(chipcae_test_k1_stop_petsc)
+    add_test(NAME solve_k1_stop_petsc COMMAND chipcae_test_k1_stop_petsc)
+    set_tests_properties(solve_k1_stop_petsc PROPERTIES TIMEOUT 120 LABELS "solve;numerical"
+        ENVIRONMENT "CHIPCAE_K1_STOP=ir;OMP_NUM_THREADS=2;OPENBLAS_NUM_THREADS=1")
+endif()
+
+# Body PieceUnion acceptance through the public CLI and region consumer API.
+set(CHIPCAE_REGION_UNION_CTEST_TIMEOUT "900" CACHE STRING
+    "CTest timeout in seconds for region PieceUnion acceptance")
+if(NOT CHIPCAE_REGION_UNION_CTEST_TIMEOUT MATCHES "^[0-9]+$" OR
+   NOT CHIPCAE_REGION_UNION_CTEST_TIMEOUT MATCHES "[1-9]")
+    message(FATAL_ERROR
+        "CHIPCAE_REGION_UNION_CTEST_TIMEOUT='${CHIPCAE_REGION_UNION_CTEST_TIMEOUT}' must be a positive integer")
+endif()
+if(_solve_backend)
+    add_test(NAME solve_region_piece_union COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_region_piece_union.py
+        $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE} ${PROJECT_SOURCE_DIR})
+    set_tests_properties(solve_region_piece_union PROPERTIES
+        TIMEOUT ${CHIPCAE_REGION_UNION_CTEST_TIMEOUT} LABELS "cut;numerical;parts")
+    set_tests_properties(solve_region_piece_union PROPERTIES RESOURCE_LOCK chipcae_highmem)
+    set_property(TEST solve_region_piece_union APPEND PROPERTY LABELS highmem)
+
+    add_executable(chipcae_test_solve_cutgeom_nc_consume_region test_cutgeom_nc_consume_region.cpp)
+    target_link_libraries(chipcae_test_solve_cutgeom_nc_consume_region PRIVATE
+        chipcae_mesh_cut jsoncons)
+    chipcae_set_warnings(chipcae_test_solve_cutgeom_nc_consume_region)
+    add_test(NAME solve_cutgeom_nc_consume_region
+        COMMAND chipcae_test_solve_cutgeom_nc_consume_region
+        ${PROJECT_SOURCE_DIR}/tests/contract/fixtures/cutgeom-nc-1.0)
+    set_tests_properties(solve_cutgeom_nc_consume_region PROPERTIES
+        TIMEOUT 180 LABELS "cut;contract")
+endif()
+
+# Test the real thermal adapter, including malformed attribute-table diagnostics.
+if(_solve_backend AND TARGET chipcae::fvm AND TARGET chipcae::fvm_elastic)
+    add_executable(chipcae_test_region_thermal_mapping test_cutgeom_nc_consume_region.cpp)
+    target_include_directories(chipcae_test_region_thermal_mapping PRIVATE ${PROJECT_SOURCE_DIR}/schema/src)
+    target_compile_definitions(chipcae_test_region_thermal_mapping PRIVATE CHIPCAE_REGION_THERMAL_MAPPING_TEST=1)
+    target_link_libraries(chipcae_test_region_thermal_mapping PRIVATE
+        chipcae_solve_inputs chipcae::fvm chipcae::fvm_elastic chipcae::io chipcae::fem mfem)
+    chipcae_set_warnings(chipcae_test_region_thermal_mapping)
+    add_test(NAME solve_region_thermal_mapping COMMAND chipcae_test_region_thermal_mapping)
+    set_tests_properties(solve_region_thermal_mapping PROPERTIES TIMEOUT 60 LABELS "solve;cut;unit")
+endif()
+
+if(_solve_backend)
+    target_link_libraries(chipcae_test_solve_cutgeom_nc_consume_region PRIVATE chipcae_solve_inputs)
+endif()
+
+if(_solve_backend)
+    add_test(NAME solve_region_piece_union_fvm_baselines COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_region_piece_union.py
+        $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE} ${PROJECT_SOURCE_DIR}
+        --fvm-baselines-only
+        --baseline-output ${CMAKE_CURRENT_BINARY_DIR}/region-union-fvm-baselines/baselines.json)
+    set_tests_properties(solve_region_piece_union_fvm_baselines PROPERTIES
+        TIMEOUT ${CHIPCAE_REGION_UNION_CTEST_TIMEOUT} LABELS "cut;numerical;parts")
+    set_tests_properties(solve_region_piece_union_fvm_baselines PROPERTIES RESOURCE_LOCK chipcae_highmem)
+    set_property(TEST solve_region_piece_union_fvm_baselines APPEND PROPERTY LABELS highmem)
+endif()
+
+# Persist the independent main reference in both CTest environments.
+if(_solve_backend)
+    set(CHIPCAE_REGION_UNION_MAIN_EXECUTABLE "$ENV{CHIPCAE_REGION_UNION_MAIN_EXECUTABLE}"
+        CACHE FILEPATH "Main solver built at the PieceUnion comparison base")
+    set(CHIPCAE_REGION_UNION_CONVEX_REFERENCE "$ENV{CHIPCAE_REGION_UNION_CONVEX_REFERENCE}"
+        CACHE FILEPATH "Saved main FEM/FVM PieceUnion comparison baselines")
+    set(CHIPCAE_REGION_UNION_COMPARISON_BASE "$ENV{CHIPCAE_REGION_UNION_COMPARISON_BASE}"
+        CACHE STRING "Common main SHA for PieceUnion reference comparisons")
+    # Configure-only fixtures use an imported solver and never execute these tests.
+    get_target_property(_region_union_solver_imported chipcae-solve IMPORTED)
+    if(NOT _region_union_solver_imported)
+        if((NOT CHIPCAE_REGION_UNION_MAIN_EXECUTABLE AND NOT CHIPCAE_REGION_UNION_CONVEX_REFERENCE)
+                OR NOT CHIPCAE_REGION_UNION_COMPARISON_BASE)
+            message(FATAL_ERROR "PieceUnion main bitwise gates require "
+                "-DCHIPCAE_REGION_UNION_MAIN_EXECUTABLE=<main-solver> or "
+                "-DCHIPCAE_REGION_UNION_CONVEX_REFERENCE=<saved-baselines>, and "
+                "-DCHIPCAE_REGION_UNION_COMPARISON_BASE=<main-sha>")
+        endif()
+        foreach(_region_union_reference IN ITEMS CHIPCAE_REGION_UNION_MAIN_EXECUTABLE CHIPCAE_REGION_UNION_CONVEX_REFERENCE)
+            if(${_region_union_reference} AND NOT EXISTS "${${_region_union_reference}}")
+                message(FATAL_ERROR "${_region_union_reference} does not exist: ${${_region_union_reference}}")
+            endif()
+        endforeach()
+    endif()
+    foreach(_region_union_test IN ITEMS solve_region_piece_union solve_region_piece_union_fvm_baselines)
+        set_property(TEST ${_region_union_test} APPEND PROPERTY ENVIRONMENT
+            "CHIPCAE_REGION_UNION_MAIN_EXECUTABLE=${CHIPCAE_REGION_UNION_MAIN_EXECUTABLE}"
+            "CHIPCAE_REGION_UNION_CONVEX_REFERENCE=${CHIPCAE_REGION_UNION_CONVEX_REFERENCE}"
+            "CHIPCAE_REGION_UNION_COMPARISON_BASE=${CHIPCAE_REGION_UNION_COMPARISON_BASE}")
+    endforeach()
+endif()
+
+# Stage 2 acceptance is independent of the optional numerical backend.
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+set(_noskip_thermal_ksp_args)
+if(TARGET chipcae_test_fvm_thermal_ksp_guard)
+    list(APPEND _noskip_thermal_ksp_args
+        --thermal-ksp-guard $<TARGET_FILE:chipcae_test_fvm_thermal_ksp_guard>)
+endif()
+add_test(NAME solve_noskip_stage2_skip77 COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_noskip_stage2_skip77.py
+    ${PROJECT_SOURCE_DIR} ${PROJECT_BINARY_DIR} --config $<CONFIG>
+    --mode solve --ecad $<BOOL:${CHIPCAE_ENABLE_ECAD}> ${_noskip_thermal_ksp_args})
+set_tests_properties(solve_noskip_stage2_skip77 PROPERTIES
+    TIMEOUT 60 LABELS "solve;configuration;unit;owner:M3")
+
+if(_solve_backend)
+    add_test(NAME solve_fvm_psf_remainder_ring COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_fvm_psf_remainder_ring.py
+        $<TARGET_FILE:chipcae-solve> ${PROJECT_SOURCE_DIR})
+    set_tests_properties(solve_fvm_psf_remainder_ring PROPERTIES
+        TIMEOUT 300 LABELS "solve;numerical;cut")
+endif()
+
+add_test(NAME solve_region_union_timeout_config COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_region_union_timeout_config.py)
+set_tests_properties(solve_region_union_timeout_config PROPERTIES
+    TIMEOUT 60 LABELS "solve;configuration;unit;tierA;owner:M3")
+
+if(TARGET chipcae_solve_inputs AND _solve_backend)
+    add_test(NAME solve_fvm_layout_determinism COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_fvm_layout_determinism.py
+        $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE})
+    set_tests_properties(solve_fvm_layout_determinism PROPERTIES
+        TIMEOUT 600 LABELS "solve;fvm;numerical")
+    foreach(_elastic_check IN ITEMS diagnostics-jacobi diagnostics-gamg failure inner
+            pc_type ksp_type ksp_pc_side ksp_norm_type numerical option-state)
+        add_test(NAME solve_fvm_elastic_ksp_${_elastic_check} COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/test_fvm_layout_determinism.py
+            $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE} --check ${_elastic_check})
+        set_tests_properties(solve_fvm_elastic_ksp_${_elastic_check} PROPERTIES
+            TIMEOUT 600 LABELS "solve;fvm;numerical")
+    endforeach()
 endif()

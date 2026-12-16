@@ -2,6 +2,7 @@
 import copy
 from functools import wraps
 import hashlib
+import inspect
 import json
 import math
 import os
@@ -26,6 +27,9 @@ from tools.vv import real_case_e2e as driver
 from tools.vv.check_result_data_class import check_file
 from test_real_case_warpage import W5Acceptance
 
+FAKE_CHILD_TIMEOUT_S = 120
+FAKE_TIMEOUT_MODE_S = 5
+
 THERMAL_ONLY = "not solved: fvm thermal-only stage"
 WARPAGE_METHOD = "FVM top-face centroids; least-squares plane removal"
 QOIS = ("warpage_pv", "T_max", "U_mag_max")
@@ -34,6 +38,11 @@ DEFAULT_LOADS = [
     {"type": "convection", "target": "face:zmax", "h": 1000, "T_inf": 348.15},
 ]
 ENERGY = {"heat_in": 1., "heat_out": 1., "imbalance": 1e-9, "iterations": 7}
+FEMVEM = "fem_vem.solid"
+FEMVEM_WARPAGE = "Hex27 Q2 + prism VEM k=1 top point DOFs; least-squares plane removal"
+VEM_LINEAR = {"order": 1, "reason": 2, "residual_norm": 1e-12, "rhs_norm": 1.,
+              "pc_requested": "gamg", "pc_used": "gamg"}
+THERMAL_LINEAR = {"field": "thermal", "pc": "gamg", "its": 7, "residual": 1.0493e-12}
 
 
 def require_h5py():
@@ -65,6 +74,33 @@ def stage_runtime():
     })
 
 
+def symlink_tmpdir(test):
+    """Repeat the same contract with a fresh fixture below a symlinked temp root."""
+    @wraps(test)
+    def run(self):
+        with self.subTest(tmpdir="default"):
+            test(self)
+        with self.subTest(tmpdir="symlink"):
+            with tempfile.TemporaryDirectory(prefix="chipcae-linked-tmp-") as tmp:
+                real = Path(tmp).resolve() / "real"
+                real.mkdir()
+                link = real.parent / "link"
+                link.symlink_to(real, target_is_directory=True)
+                linked = type(self)(test.__name__)
+                # Use unittest's setUp/cleanup lifecycle without recursing into this wrapper.
+                setattr(linked, test.__name__, lambda: test(linked))
+                result = unittest.TestResult()
+                # tempfile caches its root; TMPDIR also reaches any child interpreters.
+                with patch.object(tempfile, "tempdir", str(link)), \
+                        patch.dict(os.environ, {"TMPDIR": str(link)}):
+                    linked.run(result)
+                details = "\n".join(trace for _, trace in result.failures + result.errors)
+                self.assertTrue(result.wasSuccessful(), details)
+                for _, reason in result.skipped:
+                    self.skipTest(reason)
+    return run
+
+
 def write_json(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value), encoding="utf-8")
@@ -93,28 +129,45 @@ def residual_frame(points, seq=1):
     return frame(18, payload + struct.pack("<I", 0), seq)
 
 
-def log_frame(message, level=1, seq=2):
-    return frame(20, struct.pack("<ii", level, 0) + string(message)
+def log_frame(message, level=1, seq=2, rank=0):
+    return frame(20, struct.pack("<ii", level, rank) + string(message)
                  + string("") + struct.pack("<I", 0), seq)
 
 
-def event_bytes(solid=True, energy=None):
+def event_bytes(solid=True, energy=None, *, mechanics="fvm.solid", iterations=9,
+                vem_linear=None, thermal_linear=None):
     points = [("fvm.conduction", "T", 7, 1e-13)]
     if solid:
-        points.append(("fvm.solid", "U", 9, 2e-13))
-    return (residual_frame(points)
-            + log_frame("FVM_ENERGY " + json.dumps(ENERGY if energy is None else energy)))
+        points.append((mechanics, "U", iterations, 2e-13))
+    raw = (residual_frame(points)
+           + log_frame("FVM_ENERGY " + json.dumps(ENERGY if energy is None else energy)))
+    if mechanics == FEMVEM and solid:
+        raw += log_frame("VEM_LINEAR " + json.dumps(
+            VEM_LINEAR if vem_linear is None else vem_linear), seq=3)
+        raw += log_frame("FVM_LINEAR " + json.dumps(
+            THERMAL_LINEAR if thermal_linear is None else thermal_linear), seq=4)
+    return raw
 
 
-def decoded_fixture(solid=True, energy=None):
+def decoded_fixture(solid=True, energy=None, *, mechanics="fvm.solid", iterations=9,
+                    vem_linear=None, thermal_linear=None):
     points = [{"solver": "fvm.conduction", "field": "T", "iterations": 7, "residual": 1e-13}]
     if solid:
-        points.append({"solver": "fvm.solid", "field": "U", "iterations": 9, "residual": 2e-13})
-    return points + [{"level": 1, "rank": 0,
-                      "message": "FVM_ENERGY " + json.dumps(ENERGY if energy is None else energy)}]
+        points.append({"solver": mechanics, "field": "U", "iterations": iterations, "residual": 2e-13})
+    events = points + [{"level": 1, "rank": 0,
+                       "message": "FVM_ENERGY " + json.dumps(ENERGY if energy is None else energy)}]
+    if mechanics == FEMVEM and solid:
+        for event in events:
+            event["kind"] = 18 if "solver" in event else 20
+        for name, diagnostic in (("VEM_LINEAR", VEM_LINEAR if vem_linear is None else vem_linear),
+                                 ("FVM_LINEAR", THERMAL_LINEAR if thermal_linear is None else thermal_linear)):
+            events.append({"kind": 20, "level": 1, "rank": 0,
+                           "message": name + " " + json.dumps(diagnostic)})
+    return events
 
 
-def make_run(root, *, thermal_only=False, endian="<", compressed=False):
+def make_run(root, *, thermal_only=False, endian="<", compressed=False,
+             mechanics="fvm.solid", iterations=9, vem_linear=None, thermal_linear=None):
     """Two hex control volumes, an empty cut block and valid exporter metadata."""
     h5py = require_h5py()
     root.mkdir(parents=True, exist_ok=True)
@@ -167,12 +220,16 @@ def make_run(root, *, thermal_only=False, endian="<", compressed=False):
         {"name": "U_mag_max", "value": 0. if thermal_only else 2e-5, "unit": "m",
          "method": THERMAL_ONLY if thermal_only else "FVM cell centers"},
     ]
+    if mechanics == FEMVEM and not thermal_only:
+        summary[0]["method"] = FEMVEM_WARPAGE
+        summary[2]["method"] = "Hex27/prism point DOFs"
     manifest = {"schema_version": "chipcae.results/1.0", "steps": [{"n": 0, "file": "out/step-0.vtkhdf"}],
                 "summary": summary, "mesh": {"nx0": 2, "ny0": 1, "L": 0, "nz": 1,
                                             "padded_cells": 2, "mesh_sha256": "a" * 64},
                 "partitions": {"per_step": [1], "solver_fixed_per_run": True}}
     write_json(root / "manifest.json", manifest)
-    raw = event_bytes(solid=not thermal_only)
+    raw = event_bytes(solid=not thermal_only, mechanics=mechanics, iterations=iterations,
+                      vem_linear=vem_linear, thermal_linear=thermal_linear)
     if thermal_only:
         raw += log_frame(THERMAL_ONLY, level=2, seq=3)
     (root / "events.bin").write_bytes(raw)
@@ -196,7 +253,7 @@ class ContractTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="chipcae-realcase-test-")
         self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
+        self.root = Path(self.tmp.name).resolve()
 
     @property
     def h5py(self):
@@ -235,8 +292,9 @@ class PeakRssUnits(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="chipcae-peak-rss-test-")
         self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
+        self.root = Path(self.tmp.name).resolve()
 
+    @symlink_tmpdir
     def test_linux_measured_rss_preserves_kib(self):
         real_wait4 = os.wait4
 
@@ -254,6 +312,7 @@ class PeakRssUnits(unittest.TestCase):
         self.assertIs(type(entry["peak_rss_kib"]), int)
         self.assertEqual(entry["peak_rss_kib"], 2097152)
 
+    @symlink_tmpdir
     def test_darwin_measured_rss_converts_bytes(self):
         real_wait4 = os.wait4
 
@@ -292,6 +351,15 @@ class FixtureValidity(ContractTest):
         self.assertIsInstance(summarize(self.fixture_run), dict)
         path = write_json(self.root / "result.json", result_fixture())
         self.assertEqual(check_file(path), [])
+
+    def test_femvem_thermal_only_fixture_has_no_solid_branch_linear_logs(self):
+        run = make_run(self.root / "thermal-only", mechanics=FEMVEM, thermal_only=True)
+        events = driver.decode_events(run / "events.bin")
+        self.assertEqual([event["seq"] for event in events], [1, 2, 3])
+        for fixture in (events, decoded_fixture(solid=False, mechanics=FEMVEM)):
+            with self.subTest(fixture=fixture):
+                self.assertFalse(any(event.get("message", "").startswith(
+                    ("VEM_LINEAR ", "FVM_LINEAR ")) for event in fixture))
 
 
 class DigestContracts(ContractTest):
@@ -568,6 +636,68 @@ class ThermalChecks(ContractTest):
 
 
 class WarpageChecks(ContractTest):
+    def uniform_run(self, T_ref=298.15, mechanics="fvm.solid"):
+        run = make_run(self.root / "uniform", mechanics=mechanics)
+        self.edit_manifest(lambda m: [q.update(value=T_ref if q["name"] == "T_max" else 0.)
+                                     for q in m["summary"]], run)
+        with self.h5py.File(vtk_path(run), "r+") as output:
+            for block in ("hex", "cut"):
+                output[f"VTKHDF/{block}/PointData/T"][...] = T_ref
+                output[f"VTKHDF/{block}/CellData/T_cell"][...] = T_ref
+        return run, driver.decode_events(run / "events.bin")
+
+    def perturb_uniform_temperature(self, run, field, value):
+        if field == "summary":
+            self.edit_manifest(lambda m: next(q for q in m["summary"] if q["name"] == "T_max")
+                               .update(value=value), run)
+        else:
+            with self.h5py.File(vtk_path(run), "r+") as output:
+                output["VTKHDF/hex/" + field][0] = value
+
+    def test_w4_uniform_temperature_accepts_zero_two_and_four_ulps(self):
+        for mechanics in ("fvm.solid", FEMVEM):
+            for T_ref in (298.15, 256.):
+                for field in ("summary", "PointData/T", "CellData/T_cell"):
+                    for ulps in (0, -2, 2, -4, 4):
+                        with self.subTest(mechanics=mechanics, T_ref=T_ref, field=field, ulps=ulps):
+                            run, events = self.uniform_run(T_ref, mechanics)
+                            self.perturb_uniform_temperature(run, field, T_ref + ulps * math.ulp(T_ref))
+                            self.assertIs(driver._check_w4(run, events, T_ref, mechanics), True)
+
+    def test_w4_uniform_temperature_rejects_five_ulps(self):
+        for mechanics in ("fvm.solid", FEMVEM):
+            for T_ref in (298.15, 256.):
+                for field in ("summary", "PointData/T", "CellData/T_cell"):
+                    for ulps in (-5, 5):
+                        with self.subTest(mechanics=mechanics, T_ref=T_ref, field=field, ulps=ulps):
+                            run, events = self.uniform_run(T_ref, mechanics)
+                            self.perturb_uniform_temperature(run, field, T_ref + ulps * math.ulp(T_ref))
+                            self.assertIs(driver._check_w4(run, events, T_ref, mechanics), False)
+
+    def test_w4_uniform_temperature_rejects_nonfinite_values_and_reference(self):
+        for value in (math.nan, math.inf, -math.inf):
+            for field in ("summary", "PointData/T", "CellData/T_cell", "T_ref"):
+                with self.subTest(field=field, value=value):
+                    run, events = self.uniform_run()
+                    T_ref = value if field == "T_ref" else 298.15
+                    if field != "T_ref":
+                        self.perturb_uniform_temperature(run, field, value)
+                    self.assertIs(driver._check_w4(run, events, T_ref), False)
+
+    def test_w4_with_four_ulp_temperature_still_requires_exact_zero_mechanics(self):
+        for field in ("PointData/U", "warpage_pv", "U_mag_max"):
+            with self.subTest(field=field):
+                run, events = self.uniform_run()
+                self.perturb_uniform_temperature(run, "PointData/T", 298.15 + 4 * math.ulp(298.15))
+                self.assertIs(driver._check_w4(run, events, 298.15), True)
+                if field == "PointData/U":
+                    with self.h5py.File(vtk_path(run), "r+") as output:
+                        output["VTKHDF/hex/PointData/U"][0, 2] = 1e-30
+                else:
+                    self.edit_manifest(lambda m: next(q for q in m["summary"] if q["name"] == field)
+                                       .update(value=1e-30), run)
+                self.assertIs(driver._check_w4(run, events, 298.15), False)
+
     def test_w1_requires_solid_residual_and_both_fvm_methods(self):
         self.assertIs(driver._check_w1(self.fixture_run, self.events()), True)
         self.assertIs(driver._check_w1(self.fixture_run, decoded_fixture(solid=False)), False)
@@ -757,7 +887,8 @@ class RecordChecks(ContractTest):
                 self.assertIs(driver._check_c9(record), False)
 
     def test_missing_rejects_unsupported_schema_instead_of_assuming_byte_rules(self):
-        for schema in (None, "CHIPCAE.vv_real_case_run/0.2", "chipcae.vv_real_case_run/0.3"):
+        for schema in (None, "CHIPCAE.vv_real_case_run/0.2",
+                       "chipcae.vv_real_case_run/0.3", "chipcae.vv_real_case_run/0.4"):
             with self.subTest(schema=schema):
                 record = complete_record()
                 if schema is None:
@@ -1007,7 +1138,8 @@ class RunRecordValidation(ContractTest):
     def test_validator_rejects_writer_schema_other_than_exact_0_2(self):
         validate = self.validator()
         for schema in ("omitted", None, "chipcae.vv_real_case_run/0.1",
-                       "CHIPCAE.vv_real_case_run/0.2", "chipcae.vv_real_case_run/0.3"):
+                       "CHIPCAE.vv_real_case_run/0.2", "chipcae.vv_real_case_run/0.3",
+                       "chipcae.vv_real_case_run/0.4"):
             with self.subTest(schema=schema):
                 record = complete_record()
                 if schema == "omitted":
@@ -1077,6 +1209,7 @@ class IOByteContracts(ContractTest):
         paths[1].write_bytes(b"12345678")
         self.assertEqual(count(paths[0].parent), expected + 1)
 
+    @symlink_tmpdir
     def test_i6_deduplicates_resolved_paths_and_follows_symlink_target(self):
         target = self.root / "field.vtkhdf"
         target.write_bytes(b"1234567")
@@ -1115,6 +1248,7 @@ class IOByteContracts(ContractTest):
         record["commands"][0]["bytes_out"] = value
         self.assertNotIn("commands[0].bytes_out", driver._missing(record))
 
+    @symlink_tmpdir
     def test_i6_invalid_or_unstatable_collection_returns_no_partial_total(self):
         count = self.byte_helper("_i6_bytes")
         regular = self.byte_helper("_regular_file_bytes")
@@ -1140,9 +1274,19 @@ class IOByteContracts(ContractTest):
                 elif mode == "invalid_file":
                     paths[0].write_bytes(b'{"steps":[{"file":17}]}')
                 original_stat = os.stat
+                resolving = False
 
                 def stat(path, *args, **kwargs):
-                    if mode == "stat_error" and Path(path) == paths[2]:
+                    nonlocal resolving
+                    # resolve() can call os.stat; nested calls must use the real stat.
+                    if resolving:
+                        return original_stat(path, *args, **kwargs)
+                    resolving = True
+                    try:
+                        matches = mode == "stat_error" and Path(path).resolve() == paths[2].resolve()
+                    finally:
+                        resolving = False
+                    if matches:
                         raise PermissionError("synthetic target stat failure")
                     return original_stat(path, *args, **kwargs)
 
@@ -1151,6 +1295,7 @@ class IOByteContracts(ContractTest):
                     if mode in ("target_missing", "directory", "stat_error"):
                         self.assertIsNone(regular(paths[1:]))
 
+    @symlink_tmpdir
     def test_regular_file_size_comes_from_following_stat_not_content_length(self):
         target = self.root / "field"
         target.write_bytes(b"1234567")
@@ -1158,10 +1303,20 @@ class IOByteContracts(ContractTest):
         alias.symlink_to(target.name)
         count = self.byte_helper("_regular_file_bytes")
         original_stat = os.stat
+        resolving = False
 
         def stat(path, *args, **kwargs):
+            nonlocal resolving
             result = original_stat(path, *args, **kwargs)
-            if Path(path) in (target, alias):
+            # Keep stat calls made by resolve() outside the size override.
+            if resolving:
+                return result
+            resolving = True
+            try:
+                matches = Path(path).resolve() in (target.resolve(), alias.resolve())
+            finally:
+                resolving = False
+            if matches:
                 fields = list(result)
                 fields[6] = 101  # st_size; a distinct oracle from the seven-byte content.
                 return os.stat_result(fields)
@@ -1219,6 +1374,7 @@ class IOByteContracts(ContractTest):
                           "Path(sys.argv[sys.argv.index('-o')+1]).write_text('{}')\n")
         return inputs, {"solve": str(solver)}, self.root / "source"
 
+    @symlink_tmpdir
     def test_solve_and_started_readback_record_unavailable_i6_as_exact_missing_paths(self):
         inputs, exes, source = self.solve_fixture()
         template = self.root / "template"
@@ -1235,9 +1391,20 @@ class IOByteContracts(ContractTest):
                         paths[2].mkdir()
                 output = self.root / mode
                 original_stat = os.stat
+                resolving = False
 
                 def stat(path, *args, **kwargs):
-                    if mode == "stat_error" and Path(path) == output / "out/step-1.vtkhdf":
+                    nonlocal resolving
+                    # resolve() can call os.stat; nested calls must use the real stat.
+                    if resolving:
+                        return original_stat(path, *args, **kwargs)
+                    resolving = True
+                    try:
+                        matches = (mode == "stat_error" and Path(path).resolve()
+                                   == (output / "out/step-1.vtkhdf").resolve())
+                    finally:
+                        resolving = False
+                    if matches:
                         raise PermissionError("synthetic output stat failure")
                     return original_stat(path, *args, **kwargs)
 
@@ -1377,6 +1544,11 @@ import json, os, pathlib, shutil, signal, sys, time
 root = pathlib.Path(os.environ['REALCASE_TEST_ROOT'])
 args = sys.argv[1:]
 name = pathlib.Path(sys.argv[0]).name
+start_delay = os.environ.get('REALCASE_TEST_START_DELAY', '')
+if start_delay:
+    delayed_command, seconds = start_delay.split(':')
+    if delayed_command == name:
+        time.sleep(float(seconds))
 trace = root / 'calls.jsonl'
 previous = trace.read_text().splitlines() if trace.exists() else []
 with trace.open('a') as stream:
@@ -1421,20 +1593,37 @@ elif name == 'fake-solve':
         stream.write(json.dumps({'case': case, 'profile': profile, 'out': str(arg('--out'))}) + '\n')
     if mode.startswith('rc'):
         sys.exit(int(mode[2:]))
+    if mode == 'leftover_i6_rc14':
+        out = arg('--out')
+        out.mkdir(parents=True, exist_ok=True)
+        (out / 'manifest.json').write_bytes(b'{"steps":[{"file":"step.vtkhdf"}]}')
+        (out / 'step.vtkhdf').write_bytes(b'12345678')
+        sys.exit(14)
     if mode == 'timeout':
         time.sleep(30)
     if mode == 'signal':
         os.kill(os.getpid(), signal.SIGTERM)
     out = arg('--out')
+    if mode == 'femvem_empty_failure':
+        out.mkdir(parents=True, exist_ok=True)
+        write(out / 'manifest.json', {'schema_version': 'chipcae.results/1.0',
+                                      'steps': [], 'summary': []})
+        shutil.copyfile(root / 'thermal-before-failure.bin', out / 'events.bin')
+        sys.stderr.write('vem/solver: KSP/PC failed explicit product solver contract\n')
+        sys.exit(1)
     fail_run = (out.name == os.environ.get('REALCASE_TEST_FAIL_RUN')
                 and not {'attempt_2', 'auxiliary'} & set(out.parts))
     if fail_run and mode == 'fail_solve':
+        if os.environ.get('REALCASE_TEST_MKDIR_BEFORE_FAIL') == '1':
+            out.mkdir(parents=True, exist_ok=True)
         sys.exit(14)
     if fail_run and mode == 'fail_signal':
         os.kill(os.getpid(), signal.SIGTERM)
     shutil.copytree(root / 'template', out, dirs_exist_ok=True)
     if fail_run and mode == 'fail_events':
         (out / 'events.bin').write_bytes(b'invalid event log')
+    if fail_run and mode == 'femvem_gate_failure':
+        shutil.copyfile(root / 'femvem-bad-events.bin', out / 'events.bin')
     manifest_path = out / 'manifest.json'
     manifest = json.loads(manifest_path.read_text())
     ranks = profile['ranks']
@@ -1571,7 +1760,7 @@ class DriverControlFlow(ContractTest):
                        "input": str(SOURCE / "tests/integration/ecad/data/board_4layer.xml"),
                        "material_map": str(SOURCE / "tests/integration/f1130_uncut_cli/material_map.json"),
                        "materials": None, "mesh": {"nx": 4, "ny": 4, "levels": 0,
-                       "max_ratio": 100, "min_elems_per_layer": 1}, "timeout_s": 3}
+                       "max_ratio": 100, "min_elems_per_layer": 1}, "timeout_s": FAKE_CHILD_TIMEOUT_S}
         self.out = self.root / "outputs"
 
     def calls(self, name=None):
@@ -1606,6 +1795,176 @@ class DriverControlFlow(ContractTest):
         self.assertTrue((folder / "run_record.md").is_file())
         self.assertTrue((folder / "result.json").is_file())
         return folder
+
+    def prepare_femvem(self, *, fvm_unready=False):
+        make_run(self.root / "template", mechanics=FEMVEM)
+        product = self.source / "solvers/fem/src/product_thermoelastic.cpp"
+        product.parent.mkdir(parents=True)
+        product.touch()
+        if fvm_unready:
+            self.pipeline.write_text(THERMAL_ONLY)
+            (self.source / "solvers/fvm/elastic/include/chipcae/solvers/fvm/elastic.hpp").unlink()
+        return dict(self.params, mechanics=FEMVEM, linear={"preconditioner": "gamg"})
+
+    def assert_femvem_pending_checks(self, record):
+        for check in ("W3", "W5"):
+            self.assertIn(check, record["checks"])
+            self.assertIs(record["checks"][check], False)
+            self.assertNotIn("checks." + check, record["missing"])
+            self.assertTrue(any(note.startswith(check + ":")
+                                and "not covered under fem_vem" in note
+                                and "fem_vem 实现未补齐，另开卡补" in note
+                                for note in record["notes"]), record["notes"])
+
+    def test_femvem_pending_checks_survive_usage_error(self):
+        params = self.prepare_femvem()
+        record = self.invoke("warpage", params=dict(params, linear={}))
+        self.assertEqual(record["exit_code"], 2)
+        self.assertTrue(any("usage error" in note for note in record["notes"]))
+        self.assert_femvem_pending_checks(record)
+        self.assertEqual(self.calls(), [])
+        self.persisted(record)
+
+    def test_femvem_pending_checks_survive_readiness_exit(self):
+        params = self.prepare_femvem()
+        (self.source / "solvers/fem/src/product_thermoelastic.cpp").unlink()
+        record = self.invoke("warpage", params=params)
+        self.assertFalse(record["readiness"]["ready"])
+        self.assertTrue(record["needs_attention"])
+        self.assert_femvem_pending_checks(record)
+        self.assertEqual(record["verdict"], "fail")
+        self.assertEqual(record["exit_code"], 1)
+        self.assertEqual(self.calls(), [])
+        self.persisted(record)
+
+    def test_femvem_pending_checks_survive_import_and_preview_exits(self):
+        params = self.prepare_femvem()
+        for mode, stage in (("import7", "import"), ("preview_budget", "preview")):
+            with self.subTest(stage=stage):
+                os.environ["REALCASE_TEST_MODE"] = mode
+                record = self.invoke("warpage", params=params)
+                self.assertEqual(record["commands"][-1]["stage"], stage)
+                self.assertIs(record["checks"]["C1"], False)
+                self.assert_femvem_pending_checks(record)
+                self.assertEqual(record["exit_code"], 1)
+                self.persisted(record)
+
+    def test_femvem_pipeline_recomputes_readiness_checks_and_mechanical_eligibility(self):
+        params = self.prepare_femvem(fvm_unready=True)
+        self.assertFalse(driver.readiness("warpage", self.source)[0])
+        record = self.invoke("warpage", params=params, nps=[1, 2])
+        with self.subTest(part="readiness and applicability"):
+            self.assertTrue(record["readiness"]["ready"], record["notes"])
+            self.assertEqual(set(record["checks"]),
+                             {"C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10",
+                              "W1", "W2", "W3", "W4", "W5"})
+        with self.subTest(part="only W4 launches"):
+            outputs = [Path(c["args"][c["args"].index("--out") + 1]) for c in self.calls("solve")]
+            self.assertEqual([p.name for p in outputs[:3]], ["np1_r1", "np1_r2", "np2_r1"])
+            self.assertEqual([p.parent.name for p in outputs if "auxiliary" in p.parts], ["W4"])
+        with self.subTest(part="independent checks and QoI eligibility"):
+            for check in ("C1", "C2", "C3", "C5", "C7", "C8", "C9", "W1", "W4"):
+                self.assertIs(record["checks"][check], True, (check, record["notes"]))
+            self.assertTrue(record.get("mechanical_qoi_eligible"), record["notes"])
+            self.assertEqual(record["dofs"]["mech"], 48)
+        self.assert_femvem_pending_checks(record)
+        self.assertEqual(record["verdict"], "fail")
+        self.assertEqual(record["exit_code"], 1)
+        # Unimplemented W3/W5 must force failure even when every implemented check passes.
+        otherwise_passing = copy.deepcopy(record)
+        for check in otherwise_passing["checks"]:
+            if check not in ("W3", "W5"):
+                otherwise_passing["checks"][check] = True
+        driver._set_verdict(otherwise_passing, False)
+        self.assertEqual(otherwise_passing["verdict"], "fail")
+        self.assertEqual(otherwise_passing["exit_code"], 1)
+        self.persisted(record)
+
+    def test_femvem_failed_gate_in_each_primary_run_survives_later_success(self):
+        params = self.prepare_femvem()
+        (self.root / "femvem-bad-events.bin").write_bytes(event_bytes(
+            mechanics=FEMVEM, vem_linear=dict(VEM_LINEAR, reason=-3)))
+        for failed in ("np1_r1", "np1_r2", "np2_r1"):
+            with self.subTest(failed=failed):
+                os.environ.update(REALCASE_TEST_MODE="femvem_gate_failure", REALCASE_TEST_FAIL_RUN=failed)
+                record = self.invoke("warpage", params=params, nps=[1, 2])
+                self.assertIs(record["checks"]["C1"], False, record["notes"])
+                self.assertEqual(record["exit_code"], 1)
+                self.assertTrue(any("reason" in note for note in record["notes"]), record["notes"])
+                for check in ("C2", "C3", "C5", "C7", "C8", "W1", "W4"):
+                    self.assertIs(record["checks"][check], True, (check, record["notes"]))
+                self.assertEqual([s["preconditioner"] for s in record["solver"]], ["gamg", "gamg"])
+                self.assertTrue(record.get("mechanical_qoi_eligible"))
+                self.assert_femvem_pending_checks(record)
+                self.persisted(record)
+
+    def test_femvem_nonzero_product_exit_with_empty_results_fails_closed(self):
+        params = self.prepare_femvem()
+        partial = (residual_frame([("fvm.conduction", "T", 7, 1e-13)])
+                   + log_frame("FVM_LINEAR " + json.dumps(THERMAL_LINEAR)))
+        (self.root / "thermal-before-failure.bin").write_bytes(partial)
+        os.environ["REALCASE_TEST_MODE"] = "femvem_empty_failure"
+        record = self.invoke("warpage", params=params, nps=[1, 2])
+        self.assertEqual(record["exit_code"], 1)
+        self.assertEqual(record["verdict"], "fail")
+        self.assert_femvem_pending_checks(record)
+        self.assertIs(record["checks"]["C1"], False)
+        self.assertIs(record["checks"]["C9"], False)
+        for check in ("C2", "W1", "C3", "C5", "C7", "C8"):
+            self.assertIsNone(record["checks"][check], (check, record["notes"]))
+        self.assertEqual(record["solver"], [])
+        self.assertEqual(record["digests"], {})
+        self.assertFalse(record.get("mechanical_qoi_eligible"))
+        self.assertFalse(any("driver exception" in note for note in record["notes"]))
+        self.assertFalse(any(c["stage"].startswith("readback_") for c in record["commands"]))
+        folder = self.persisted(record)
+        for name in ("np1_r1", "np1_r2", "np2_r1"):
+            self.assertEqual(read_json(folder / name / "manifest.json")["steps"], [])
+            self.assertTrue(any(name in note and "exit 1" in note for note in record["notes"]))
+
+    def test_femvem_real_auxiliary_keeps_w3_w5_false_without_launching(self):
+        params = self.prepare_femvem()
+        case = driver._case(params)
+        # Isolate _auxiliary from the case-selector feature.
+        case["physics"][1]["solver"] = FEMVEM
+        record = driver._blank_record("warpage", dict(params, data_class="real"), self.source, True)
+        record["checks"].update(W1=True, W2=True, W4=None)
+        inputs = self.root / "inputs"
+        inputs.mkdir()
+        driver._auxiliary(record, self.root, inputs, case, {}, None, 3, self.source,
+                          self.root / "template")
+        self.assertEqual(self.calls("solve"), [])
+        self.assert_femvem_pending_checks(record)
+
+    def test_femvem_pipeline_initializes_checks_before_executable_dependency_exit(self):
+        params = self.prepare_femvem(fvm_unready=True)
+        with patch.dict(os.environ, {"CHIPCAE_SOLVE_EXE": str(self.root / "missing-solve")}):
+            record = self.invoke("warpage", params=params)
+        self.assertTrue(record["readiness"]["ready"], record["notes"])
+        self.assertTrue(any("SOLVE_EXE" in d["reason"] for d in record["needs_attention"]),
+                        record["needs_attention"])
+        self.assertEqual(set(record["checks"]),
+                         {"C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10",
+                          "W1", "W2", "W3", "W4", "W5"})
+        self.assert_femvem_pending_checks(record)
+        self.assertEqual(record["verdict"], "fail")
+        self.assertEqual(record["exit_code"], 1)
+        self.assertEqual(self.calls(), [])
+        self.persisted(record)
+
+    def test_femvem_assembly_keeps_assembly_checks_and_recomputes_w_readiness(self):
+        self.prepare_femvem(fvm_unready=True)
+        params = dict(self.assembly_params(), mechanics=FEMVEM, linear={"preconditioner": "gamg"})
+        record = self.invoke("assembly", params=params, repeat=1)
+        self.assertEqual(set(record["checks"]),
+                         {"C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10",
+                          "A1", "A2", "A3", "W1", "W2", "W4"})
+        self.assertTrue(record.get("mechanical_qoi_eligible"), record["notes"])
+        for check in ("A1", "A2", "A3", "C1", "C9", "W1", "W4"):
+            self.assertIs(record["checks"][check], True, (check, record["notes"]))
+        outputs = [Path(c["args"][c["args"].index("--out") + 1]) for c in self.calls("solve")]
+        self.assertEqual([p.parent.name for p in outputs if "auxiliary" in p.parts], ["W4"])
+        self.persisted(record)
 
     def test_cli_rejects_invalid_writer_bytes_as_internal_error_without_persisting(self):
         params = write_json(self.root / "params.json", self.params)
@@ -1786,6 +2145,54 @@ raise SystemExit(driver.main(sys.argv[2:]))
         self.assertGreaterEqual(solve["wall_s"], 0)
         self.assertIs(type(solve["peak_rss_kib"]), int)
         self.persisted(record)
+
+    @stage_runtime()
+    def test_failed_solve_with_leftover_i6_keeps_bytes_out_null(self):
+        # Specification: residual total is 42 bytes; it must not populate bytes_out.
+        # Timeout, signal termination and assembly exit 13 share _solve_run's
+        # failure early return with this nonzero solve exit.
+        os.environ["REALCASE_TEST_MODE"] = "leftover_i6_rc14"
+        with patch.object(driver, "_i6_bytes", wraps=driver._i6_bytes) as i6_bytes:
+            record = self.invoke(repeat=1)
+        self.assertEqual(record["exit_code"], 1)
+        solves = [(index, entry) for index, entry in enumerate(record["commands"])
+                  if entry["stage"] == "solve_np1_r1"]
+        self.assertEqual(len(solves), 1)
+        index, solve = solves[0]
+        self.assertEqual(solve["exit_code"], 14)
+        output = Path(solve["argv"][solve["argv"].index("--out") + 1])
+        calls = self.calls("solve")
+        self.assertEqual(len(calls), 1)
+        args = calls[0]["args"]
+        self.assertEqual(Path(args[args.index("--out") + 1]), output)
+        manifest, step = output / "manifest.json", output / "step.vtkhdf"
+        self.assertTrue(manifest.is_file())
+        self.assertTrue(step.is_file())
+        self.assertEqual(manifest.read_bytes(), b'{"steps":[{"file":"step.vtkhdf"}]}')
+        self.assertEqual(step.read_bytes(), b'12345678')
+        self.assertEqual(manifest.stat().st_size, 34)
+        self.assertEqual(step.stat().st_size, 8)
+        self.assertEqual(read_json(manifest), {"steps": [{"file": "step.vtkhdf"}]})
+        self.assertIn("bytes_out", solve)
+        self.assertIsNone(solve["bytes_out"])
+        self.assertNotEqual(solve["bytes_out"], 42)
+        self.assertIn(f"commands[{index}].bytes_out", record["missing"])
+        i6_bytes.assert_not_called()
+        self.assertFalse(any(entry["stage"] == "readback_np1_r1" for entry in record["commands"]))
+
+        folder = self.persisted(record)
+        persisted = read_json(folder / "run_record.json")
+        persisted_solves = [(i, entry) for i, entry in enumerate(persisted["commands"])
+                            if entry["stage"] == "solve_np1_r1"]
+        self.assertEqual(len(persisted_solves), 1)
+        persisted_index, persisted_solve = persisted_solves[0]
+        self.assertEqual(persisted_index, index)
+        self.assertEqual(persisted_solve["exit_code"], 14)
+        self.assertIn("bytes_out", persisted_solve)
+        self.assertIsNone(persisted_solve["bytes_out"])
+        self.assertNotEqual(persisted_solve["bytes_out"], 42)
+        self.assertFalse(any(entry["stage"] == "readback_np1_r1" for entry in persisted["commands"]))
+        self.assertIn(f"commands[{persisted_index}].bytes_out", persisted["missing"])
 
     @hdf5_fixture
     def test_success_bytes_pair_primary_repeat_parallel_and_auxiliary_outputs_without_modifying_i6(self):
@@ -2628,7 +3035,7 @@ raise SystemExit(driver.main(sys.argv[2:]))
             with self.subTest(mode=mode):
                 (self.root / "calls.jsonl").unlink(missing_ok=True)
                 os.environ["REALCASE_TEST_MODE"] = mode
-                record = self.invoke(params=dict(self.params, timeout_s=.2), repeat=1)
+                record = self.invoke(params=dict(self.params, timeout_s=FAKE_TIMEOUT_MODE_S if mode == "timeout" else FAKE_CHILD_TIMEOUT_S), repeat=1)
                 self.assertEqual(record["exit_code"], 1)
                 self.assertEqual(record["status_detail"], detail)
                 self.assertEqual(record["attempts"], [])
@@ -2659,7 +3066,7 @@ raise SystemExit(driver.main(sys.argv[2:]))
                 (self.root / "calls.jsonl").unlink(missing_ok=True)
                 (self.root / "cases.jsonl").unlink(missing_ok=True)
                 os.environ["REALCASE_TEST_MODE"] = mode
-                params = dict(self.params, data_class="real", timeout_s=.2)
+                params = dict(self.params, data_class="real", timeout_s=FAKE_TIMEOUT_MODE_S if mode == "timeout" else FAKE_CHILD_TIMEOUT_S)
                 record = self.invoke(params=params, repeat=1)
                 self.assertEqual(record["exit_code"], 1)
                 self.assertEqual(record["verdict"], "fail")
@@ -2728,6 +3135,7 @@ raise SystemExit(driver.main(sys.argv[2:]))
                 self.assertEqual(read_json(paths[0])["exit_code"], result.returncode)
                 self.assertEqual(self.calls(), [])
 
+    @symlink_tmpdir
     def test_malformed_cli_allocates_exactly_one_usage_record(self):
         params_path = self.root / "params.json"
         variants = (("{", []), ("[]", []), (json.dumps(self.params), ["--unknown"]),
@@ -2776,6 +3184,7 @@ raise SystemExit(driver.main(sys.argv[2:]))
                 self.assertEqual(check_file(paths[0].parent / "result.json"), [])
                 self.assertEqual(self.calls(), [])
 
+    @symlink_tmpdir
     def test_malformed_cli_finalizes_once_with_usage_diagnostics(self):
         params_path = self.root / "params.json"
         variants = (("{", []), ("[]", []), (json.dumps(self.params), ["--unknown"]),
@@ -2872,6 +3281,1300 @@ raise SystemExit(driver.main(sys.argv[2:]))
                 self.assertTrue(record["needs_attention"])
                 self.assertEqual(self.calls(), [])
                 self.assertTrue(list(out.rglob("run_record.json")))
+
+
+    @hdf5_fixture
+    def test_delayed_mpi_start_preserves_primary_solve_calls_and_applicable_checks(self):
+        with patch.dict(os.environ, {
+                "REALCASE_TEST_START_DELAY": "fake-mpi:3.5",
+                "REALCASE_TEST_MODE": "fail_solve",
+                "REALCASE_TEST_FAIL_RUN": "np2_r1"}):
+            record = self.invoke("thermal", nps=[1, 2])
+        self.assertEqual(record["exit_code"], 1)
+        self.assertEqual(len(self.calls("solve")), 3)
+        self.assertIs(record["checks"]["C1"], False)
+        self.assertTrue(any("np2_r1" in note for note in record["notes"]))
+        for check in ("C2", "C3", "C4", "C5", "C6", "C10"):
+            self.assertIs(record["checks"][check], True, (check, record["notes"]))
+        self.assertEqual(set(record["digests"]), {"np1_r1", "np1_r2"})
+        self.assertIs(record["checks"]["C7"], True)
+        self.assertIsNone(record["checks"]["C8"])
+        self.assertAlmostEqual(record["summary"]["T_max"], 320., delta=1e-10)
+        self.persisted(record)
+
+    def test_delayed_signal_start_preserves_signal_detail_and_solve_call(self):
+        invoke = self.invoke
+
+        def invoke_with_delay(*args, **kwargs):
+            delay = "fake-solve:0.35" if os.environ["REALCASE_TEST_MODE"] == "signal" else ""
+            with patch.dict(os.environ, {"REALCASE_TEST_START_DELAY": delay}):
+                return invoke(*args, **kwargs)
+
+        with patch.object(self, "invoke", side_effect=invoke_with_delay):
+            self.test_timeout_and_signal_record_metrics_and_synthetic_has_no_retry()
+
+    def test_delayed_timeout_start_records_solve_call_before_watchdog(self):
+        invoke = self.invoke
+
+        def invoke_with_delay(*args, **kwargs):
+            delay = "fake-solve:0.35" if os.environ["REALCASE_TEST_MODE"] == "timeout" else ""
+            with patch.dict(os.environ, {"REALCASE_TEST_START_DELAY": delay}):
+                return invoke(*args, **kwargs)
+
+        with patch.object(self, "invoke", side_effect=invoke_with_delay):
+            self.test_timeout_and_signal_record_metrics_and_synthetic_has_no_retry()
+
+
+    def reset_resource_retry_trace(self, name):
+        for filename in ("calls.jsonl", "cases.jsonl"):
+            (self.root / filename).unlink(missing_ok=True)
+        self.out = self.root / ("resource-retry-" + name)
+
+    def invoke_resource_retry_cli(self, params, *, expected_exit, extra=(), nps=(1, 2), repeat=2):
+        params_path = write_json(self.root / "resource-retry-params.json", params)
+        with patch("builtins.print"):
+            exit_code = driver.main([
+                "thermal", "--params", str(params_path), "--source-root", str(self.source),
+                "--out-root", str(self.out), "--np", *(str(n) for n in nps),
+                "--repeat", str(repeat), *extra])
+        paths = list(self.out.rglob("run_record.json"))
+        self.assertEqual(len(paths), 1)
+        record = read_json(paths[0])
+        self.assertEqual(record["exit_code"], exit_code)
+        self.persisted(record)
+        self.assertEqual(exit_code, expected_exit, record["notes"])
+        return record
+
+    def resource_retry_meshes(self):
+        cases = [json.loads(line) for line in (self.root / "cases.jsonl").read_text().splitlines()]
+        return [(row["case"]["mesh"]["nx"], row["case"]["mesh"]["ny"]) for row in cases]
+
+    def assert_first_fault_persisted(self, record):
+        folder = self.persisted(record)
+        markdown = (folder / "run_record.md").read_text(encoding="utf-8")
+        embedded = json.loads(markdown.split("\n```json\n", 1)[1].split("\n```", 1)[0])
+        self.assertEqual(embedded, record)
+        return folder
+
+    def first_fault_success(self):
+        self.reset_resource_retry_trace("first-fault-ok")
+        with patch.dict(os.environ, {"REALCASE_TEST_MODE": "ok"}):
+            record = self.invoke_resource_retry_cli(
+                dict(self.params, data_class="real"), expected_exit=0,
+                extra=("--no-resource-retry",))
+        self.assertIs(type(record["exit_code"]), int)
+        self.assertEqual(record["verdict"], "pass")
+        self.assertIs(record["checks"]["C1"], True)
+        self.assertEqual(record["resource_retry"], "disabled")
+        self.assertIsNone(record["stop_reason"])
+        self.assertEqual(record["attempts"], [])
+        self.assertEqual([c["stage"] for c in record["commands"]
+                          if c["stage"].startswith("solve_")],
+                         ["solve_np1_r1", "solve_np1_r2", "solve_np2_r1"])
+        self.assertEqual(len(self.calls("solve")), 3)
+        self.assertEqual(self.resource_retry_meshes(), [(4, 4)] * 3)
+        self.assertEqual(set(record["digests"]), {"np1_r1", "np1_r2", "np2_r1"})
+        self.assert_first_fault_persisted(record)
+        return record
+
+    def assert_first_fault_stop(self, record, failed_run, failed_stage, exit_code, detail,
+                                successful, auxiliary):
+        runs = ["np1_r1", "np1_r2", "np2_r1"]
+        index = runs.index(failed_run)
+        prefix = runs[:index + 1]
+        self.assertEqual(record["stop_reason"], {
+            "stage": failed_stage, "exit_code": exit_code, "status_detail": detail},
+            f"executed stages: {[c['stage'] for c in record['commands']]}")
+        self.assertIs(type(record["stop_reason"]["exit_code"]), type(exit_code))
+        self.assertIs(type(record["exit_code"]), int)
+        self.assertEqual(record["exit_code"], 1)
+        self.assertEqual(record["verdict"], "fail")
+        self.assertIs(record["checks"]["C1"], False)
+        self.assertEqual(record["attempts"], [])
+        self.assertEqual(record["resource_retry"], "disabled")
+        self.assertEqual(len(self.calls("solve")), len(prefix))
+        self.assertEqual(self.resource_retry_meshes(), [(4, 4)] * len(prefix))
+        expected_stages = ["import", "preview"]
+        for name in prefix:
+            expected_stages.append("solve_" + name)
+            if name != failed_run or failed_stage.startswith("readback_"):
+                expected_stages.append("readback_" + name)
+        self.assertEqual([c["stage"] for c in record["commands"]], expected_stages)
+        for command in record["commands"][:-1]:
+            self.assertIs(type(command["exit_code"]), int, command["stage"])
+            self.assertEqual(command["exit_code"], 0, command["stage"])
+        stopped = record["commands"][-1]
+        self.assertIs(type(stopped["exit_code"]), type(exit_code))
+        self.assertEqual({key: stopped[key] for key in ("stage", "exit_code", "status_detail")},
+                         record["stop_reason"])
+        self.assertEqual(record["digests"], {name: successful["digests"][name]
+                                             for name in runs[:index]})
+        self.assertEqual(auxiliary.call_count, 0)
+        folder = self.assert_first_fault_persisted(record)
+        self.assertFalse((folder / "attempt_2").exists())
+        self.assertFalse((folder / "auxiliary").exists())
+        for name in runs:
+            self.assertEqual((folder / name).is_dir(), name in prefix, name)
+        self.assertEqual(read_json(folder / "inputs/case.json")["mesh"],
+                         dict(type="aligned_cartesian_cut", **self.params["mesh"]))
+
+    @hdf5_fixture
+    def test_no_resource_retry_stops_on_plain_nonzero_exit(self):
+        successful = self.first_fault_success()
+        runs = ("np1_r1", "np1_r2", "np2_r1")
+        for failed_run in runs:
+            for detail in (None, "", "ordinary solver failure"):
+                with self.subTest(failed_run=failed_run, detail=detail):
+                    self.reset_resource_retry_trace("plain-" + failed_run + "-" + str(detail))
+                    measured = driver._measured
+
+                    def nonresource_detail(argv, stage, *args, **kwargs):
+                        entry = measured(argv, stage, *args, **kwargs)
+                        if stage == "solve_" + failed_run:
+                            entry["status_detail"] = detail
+                        return entry
+
+                    with patch.object(driver, "_measured", side_effect=nonresource_detail), \
+                            self.resource_retry_stage_failures({"solve_" + failed_run: "fail_solve"}), \
+                            patch.dict(os.environ, {"REALCASE_TEST_MKDIR_BEFORE_FAIL": "1"}), \
+                            patch.object(driver, "_auxiliary", wraps=driver._auxiliary) as auxiliary:
+                        record = self.invoke_resource_retry_cli(
+                            dict(self.params, data_class="real"), expected_exit=1,
+                            extra=("--no-resource-retry",))
+                    failed = next(c for c in record["commands"] if c["stage"] == "solve_" + failed_run)
+                    self.assertIs(type(failed["exit_code"]), int)
+                    self.assertEqual(failed["exit_code"], 14)
+                    self.assertEqual(failed["status_detail"], detail)
+                    self.assert_first_fault_stop(record, failed_run, "solve_" + failed_run,
+                                                 14, detail, successful, auxiliary)
+
+        with self.subTest(failures="every scheduled primary solve"):
+            self.reset_resource_retry_trace("plain-repeated")
+            with self.resource_retry_stage_failures({"solve_" + name: "fail_solve" for name in runs}), \
+                    patch.dict(os.environ, {"REALCASE_TEST_MKDIR_BEFORE_FAIL": "1"}), \
+                    patch.object(driver, "_auxiliary", wraps=driver._auxiliary) as auxiliary:
+                record = self.invoke_resource_retry_cli(
+                    dict(self.params, data_class="real"), expected_exit=1,
+                    extra=("--no-resource-retry",))
+            self.assert_first_fault_stop(record, "np1_r1", "solve_np1_r1", 14, None,
+                                         successful, auxiliary)
+
+    @hdf5_fixture
+    def test_no_resource_retry_stops_on_readback_failure(self):
+        successful = self.first_fault_success()
+        runs = ("np1_r1", "np1_r2", "np2_r1")
+        cases = (("fail_readback", 12, None), ("timeout", "timeout", "timeout"),
+                 ("signal", -15, "signal:15"))
+        for mode, failed_exit, detail in cases:
+            for failed_run in runs:
+                with self.subTest(mode=mode, failed_run=failed_run):
+                    self.reset_resource_retry_trace("readback-" + mode + "-" + failed_run)
+                    # Missing VTK exercises the real reader; resource failures reuse #493's child.
+                    stage = ("solve_" if mode == "fail_readback" else "readback_") + failed_run
+                    with self.resource_retry_stage_failures({stage: mode}), \
+                            patch.object(driver, "_auxiliary", wraps=driver._auxiliary) as auxiliary:
+                        record = self.invoke_resource_retry_cli(
+                            dict(self.params, data_class="real", timeout_s=(
+                                FAKE_TIMEOUT_MODE_S if mode == "timeout" else FAKE_CHILD_TIMEOUT_S)),
+                            expected_exit=1, extra=("--no-resource-retry",))
+                    solve = next(c for c in record["commands"] if c["stage"] == "solve_" + failed_run)
+                    self.assertIs(type(solve["exit_code"]), int)
+                    self.assertEqual(solve["exit_code"], 0)
+                    self.assertIsNone(solve["status_detail"])
+                    readback = next(c for c in record["commands"] if c["stage"] == "readback_" + failed_run)
+                    self.assertIs(type(readback["exit_code"]), type(failed_exit))
+                    self.assertEqual(readback["exit_code"], failed_exit)
+                    self.assertEqual(readback["status_detail"], detail)
+                    self.assert_first_fault_stop(record, failed_run, "readback_" + failed_run,
+                                                 failed_exit, detail, successful, auxiliary)
+
+            with self.subTest(mode=mode, failures="every scheduled primary readback"):
+                self.reset_resource_retry_trace("readback-repeated-" + mode)
+                prefix = "solve_" if mode == "fail_readback" else "readback_"
+                with self.resource_retry_stage_failures({prefix + name: mode for name in runs}), \
+                        patch.object(driver, "_auxiliary", wraps=driver._auxiliary) as auxiliary:
+                    record = self.invoke_resource_retry_cli(
+                        dict(self.params, data_class="real", timeout_s=(
+                            FAKE_TIMEOUT_MODE_S if mode == "timeout" else FAKE_CHILD_TIMEOUT_S)),
+                        expected_exit=1, extra=("--no-resource-retry",))
+                self.assert_first_fault_stop(record, "np1_r1", "readback_np1_r1", failed_exit,
+                                             detail, successful, auxiliary)
+
+    @hdf5_fixture
+    def test_default_continues_on_plain_nonzero_and_readback_failure(self):
+        runs = ("np1_r1", "np1_r2", "np2_r1")
+        for mode in ("fail_solve", "fail_readback"):
+            for failed_run in runs:
+                with self.subTest(mode=mode, failed_run=failed_run):
+                    self.reset_resource_retry_trace("default-" + mode + "-" + failed_run)
+                    with self.resource_retry_stage_failures({"solve_" + failed_run: mode}), \
+                            patch.dict(os.environ, {"REALCASE_TEST_MKDIR_BEFORE_FAIL": "1"}), \
+                            patch.object(driver, "_auxiliary", wraps=driver._auxiliary) as auxiliary:
+                        record = self.invoke_resource_retry_cli(
+                            dict(self.params, data_class="real"), expected_exit=1)
+                    self.assertIs(type(record["exit_code"]), int)
+                    self.assertEqual(record["exit_code"], 1)
+                    self.assertEqual([c["stage"] for c in record["commands"]
+                                      if c["stage"].startswith("solve_")], ["solve_" + name for name in runs])
+                    self.assertEqual(len(self.calls("solve")), 3)
+                    self.assertEqual(self.resource_retry_meshes(), [(4, 4)] * 3)
+                    self.assertEqual(record["attempts"], [])
+                    self.assertNotIn("resource_retry", record)
+                    self.assertNotIn("stop_reason", record)
+                    self.assertEqual(record["verdict"], "fail")
+                    self.assertIs(record["checks"]["C1"], False)
+                    self.assertEqual(set(record["digests"]), set(runs) - {failed_run})
+                    self.assertEqual(auxiliary.call_count, 1)
+                    folder = self.assert_first_fault_persisted(record)
+                    self.assertFalse((folder / "attempt_2").exists())
+                    for name in runs:
+                        self.assertTrue((folder / name).is_dir(), name)
+
+    def first_fault_comparable(self, value, out_root):
+        if isinstance(value, dict):
+            return {key: self.first_fault_comparable(item, out_root) for key, item in value.items()
+                    if key not in ("wall_s", "peak_rss_kib")}
+        if isinstance(value, list):
+            return [self.first_fault_comparable(item, out_root) for item in value]
+        if isinstance(value, str):
+            return value.replace(str(out_root), "<OUT>")
+        return value
+
+    @hdf5_fixture
+    def test_no_resource_retry_nonreal_unchanged(self):
+        for mode in ("timeout", "signal", "rc14", "fail_readback", "ok"):
+            with self.subTest(mode=mode):
+                paired = []
+                fixed_date = driver.datetime.now()
+                for enabled in (False, True):
+                    self.reset_resource_retry_trace("nonreal-" + mode + "-" + str(enabled))
+                    with patch.dict(os.environ, {"REALCASE_TEST_MODE": mode,
+                                                 "REALCASE_TEST_FAIL_RUN": "np1_r1"}), \
+                            patch.object(driver, "datetime", SimpleNamespace(now=lambda: fixed_date)):
+                        record = self.invoke_resource_retry_cli(
+                            dict(self.params, timeout_s=(FAKE_TIMEOUT_MODE_S if mode == "timeout"
+                                                         else FAKE_CHILD_TIMEOUT_S)),
+                            expected_exit=0 if mode == "ok" else 1,
+                            extra=("--no-resource-retry",) if enabled else ())
+                    self.assertIs(type(record["exit_code"]), int)
+                    self.assertEqual(record["exit_code"], 0 if mode == "ok" else 1)
+                    self.assertEqual([c["stage"] for c in record["commands"]
+                                      if c["stage"].startswith("solve_")],
+                                     ["solve_np1_r1", "solve_np1_r2", "solve_np2_r1"])
+                    self.assertEqual(len(self.calls("solve")), 3)
+                    self.assertEqual(self.resource_retry_meshes(), [(4, 4)] * 3)
+                    self.assertEqual(record["attempts"], [])
+                    folder = self.assert_first_fault_persisted(record)
+                    self.assertFalse((folder / "attempt_2").exists())
+                    comparable = copy.deepcopy(record)
+                    if enabled:
+                        self.assertEqual(comparable.pop("resource_retry"), "disabled")
+                        self.assertIsNone(comparable.pop("stop_reason"))
+                    else:
+                        self.assertNotIn("resource_retry", comparable)
+                        self.assertNotIn("stop_reason", comparable)
+                    paired.append(self.first_fault_comparable(comparable, folder))
+                # Retain dates, commits, checks, outcomes, notes, hashes and all other fields.
+                self.assertEqual(*paired)
+
+    @hdf5_fixture
+    def test_no_resource_retry_stops_real_timeout_and_signal_at_first_failed_solve(self):
+        cases = (
+            ("timeout", "np1_r1", "timeout", "timeout", ["solve_np1_r1"]),
+            ("signal", "np1_r1", -15, "signal:15", ["solve_np1_r1"]),
+            ("fail_signal", "np1_r2", -15, "signal:15", ["solve_np1_r1", "solve_np1_r2"]),
+            ("fail_signal", "np2_r1", -15, "signal:15",
+             ["solve_np1_r1", "solve_np1_r2", "solve_np2_r1"]),
+        )
+        for mode, failed_run, failed_exit, detail, stages in cases:
+            with self.subTest(mode=mode, failed_run=failed_run):
+                self.reset_resource_retry_trace(mode + "-" + failed_run)
+                params = dict(self.params, data_class="real", timeout_s=(
+                    FAKE_TIMEOUT_MODE_S if mode == "timeout" else FAKE_CHILD_TIMEOUT_S))
+                original_mesh = copy.deepcopy(params["mesh"])
+                with patch.dict(os.environ, {"REALCASE_TEST_MODE": mode,
+                                             "REALCASE_TEST_FAIL_RUN": failed_run}), \
+                        patch.object(driver, "_auxiliary", wraps=driver._auxiliary) as auxiliary:
+                    record = self.invoke_resource_retry_cli(
+                        params, expected_exit=1, extra=("--no-resource-retry",))
+                self.assertEqual(len(self.calls("solve")), len(stages))
+                self.assertEqual(self.resource_retry_meshes(), [(4, 4)] * len(stages))
+                self.assertEqual(params["mesh"], original_mesh)
+                self.assertEqual(self.params["mesh"], original_mesh)
+                self.assertEqual(record["attempts"], [])
+                self.assertEqual(record["verdict"], "fail")
+                self.assertIs(record["checks"]["C1"], False)
+                self.assertEqual(record["status_detail"], detail)
+                self.assertEqual(record["resource_retry"], "disabled")
+                self.assertEqual(record["stop_reason"], {
+                    "stage": "solve_" + failed_run, "exit_code": failed_exit,
+                    "status_detail": detail})
+                self.assertEqual([c["stage"] for c in record["commands"]
+                                  if c["stage"].startswith("solve_")], stages)
+                stopped = next(c for c in record["commands"] if c["stage"] == stages[-1])
+                self.assertEqual({key: stopped[key] for key in ("stage", "exit_code", "status_detail")},
+                                 record["stop_reason"])
+                self.assertEqual(auxiliary.call_count, 0)
+                folder = self.persisted(record)
+                self.assertFalse((folder / "attempt_2").exists())
+                self.assertEqual(read_json(folder / "inputs/case.json")["mesh"],
+                                 dict(type="aligned_cartesian_cut", **original_mesh))
+
+        for later_signal in ("np1_r2", "np2_r1"):
+            with self.subTest(earlier_error="solve_np1_r1", later_signal=later_signal):
+                self.reset_resource_retry_trace("earlier-error-" + later_signal)
+                with self.resource_retry_stage_failures({
+                        "solve_np1_r1": "fail_solve", "solve_" + later_signal: "fail_signal"}), \
+                        patch.object(driver, "_auxiliary", wraps=driver._auxiliary) as auxiliary:
+                    record = self.invoke_resource_retry_cli(
+                        dict(self.params, data_class="real"), expected_exit=1,
+                        extra=("--no-resource-retry",))
+                stages = ["solve_np1_r1"]
+                self.assertEqual(len(self.calls("solve")), len(stages))
+                self.assertEqual(self.resource_retry_meshes(), [(4, 4)] * len(stages))
+                self.assertEqual([c["stage"] for c in record["commands"]
+                                  if c["stage"].startswith("solve_")], stages)
+                self.assertEqual(record["status_detail"], "error")
+                self.assertEqual(record["resource_retry"], "disabled")
+                self.assertEqual(record["stop_reason"], {
+                    "stage": "solve_np1_r1", "exit_code": 14, "status_detail": None})
+                first = next(c for c in record["commands"] if c["stage"] == "solve_np1_r1")
+                self.assertEqual(first["exit_code"], 14)
+                self.assertIsNone(first["status_detail"])
+                stopped = record["commands"][-1]
+                self.assertEqual({key: stopped[key] for key in ("stage", "exit_code", "status_detail")},
+                                 record["stop_reason"])
+                self.assertEqual(record["digests"], {})
+                self.assertEqual(record["attempts"], [])
+                self.assertEqual(record["verdict"], "fail")
+                self.assertIs(record["checks"]["C1"], False)
+                self.assertEqual(auxiliary.call_count, 0)
+                self.assertFalse((self.persisted(record) / "attempt_2").exists())
+
+    @stage_runtime()
+    def test_default_resource_retry_keeps_halved_mesh_attempts_and_primary_runs(self):
+        cases = (
+            ("timeout", [1], 1, [(4, 4), (2, 2)], ["solve_np1_r1", "solve_attempt_2"]),
+            ("signal", [1], 1, [(4, 4), (2, 2)], ["solve_np1_r1", "solve_attempt_2"]),
+            ("signal", [1, 2], 2, [(4, 4), (2, 2), (4, 4), (4, 4)],
+             ["solve_np1_r1", "solve_attempt_2", "solve_np1_r2", "solve_np2_r1"]),
+        )
+        for index, (mode, nps, repeat, meshes, stages) in enumerate(cases):
+            with self.subTest(mode=mode, nps=nps, repeat=repeat):
+                self.reset_resource_retry_trace("default-" + str(index))
+                params = dict(self.params, data_class="real", timeout_s=(
+                    FAKE_TIMEOUT_MODE_S if mode == "timeout" else FAKE_CHILD_TIMEOUT_S))
+                with patch.dict(os.environ, {"REALCASE_TEST_MODE": mode}):
+                    record = self.invoke(params=params, nps=nps, repeat=repeat)
+                self.assertEqual(record["exit_code"], 1)
+                self.assertEqual(record["verdict"], "fail")
+                self.assertEqual(len(self.calls("solve")), len(meshes))
+                self.assertEqual(self.resource_retry_meshes(), meshes)
+                self.assertEqual(len(record["attempts"]), 2)
+                self.assertEqual([(a["mesh"]["nx"], a["mesh"]["ny"])
+                                  for a in record["attempts"]], [(4, 4), (2, 2)])
+                self.assertEqual([c["stage"] for c in record["commands"]
+                                  if c["stage"].startswith("solve_")], stages)
+                self.assertNotIn("resource_retry", record)
+                self.assertNotIn("stop_reason", record)
+                self.persisted(record)
+
+    @hdf5_fixture
+    def test_no_resource_retry_preserves_runs_without_a_real_solve_resource_failure(self):
+        stages = ["solve_np1_r1", "solve_np1_r2", "solve_np2_r1"]
+        params = dict(self.params, data_class="real")
+        with self.subTest(mode="ok"):
+            paired = []
+            for enabled in (False, True):
+                self.reset_resource_retry_trace("ok-" + str(enabled))
+                with patch.dict(os.environ, {"REALCASE_TEST_MODE": "ok"}), \
+                        self.controlled_resource_retry_measurements():
+                    record = self.invoke_resource_retry_cli(
+                        params, expected_exit=0,
+                        extra=("--no-resource-retry",) if enabled else ())
+                self.assertEqual(len(self.calls("solve")), 3)
+                self.assertEqual([c["stage"] for c in record["commands"]
+                                  if c["stage"].startswith("solve_")], stages)
+                self.assertEqual(self.resource_retry_meshes(), [(4, 4)] * 3)
+                self.assertEqual(record["attempts"], [])
+                paired.append((record, self.persisted(record)))
+            (default, default_folder), (enabled, enabled_folder) = paired
+            self.assertNotIn("resource_retry", default)
+            self.assertNotIn("stop_reason", default)
+            self.assertEqual(enabled["resource_retry"], "disabled")
+            self.assertIsNone(enabled["stop_reason"])
+            comparable = []
+            for record, folder in ((default, default_folder), (enabled, enabled_folder)):
+                normalized = copy.deepcopy(record)
+                normalized.pop("date")
+                if record is enabled:
+                    normalized.pop("resource_retry")
+                    normalized.pop("stop_reason")
+                for entry in normalized["commands"]:
+                    entry["argv"] = [arg.replace(str(folder), "<OUT>") for arg in entry["argv"]]
+                    entry["command"] = entry["command"].replace(str(folder), "<OUT>")
+                # Retain metrics, relative logs, hashes, checks, notes and all other fields.
+                comparable.append(normalized)
+            self.assertEqual(comparable[0], comparable[1])
+
+        cases = (("real", "rc14"), ("real", "fail_readback"), ("synthetic", "signal"))
+        for data_class, mode in cases:
+            with self.subTest(data_class=data_class, mode=mode):
+                self.reset_resource_retry_trace(data_class + "-" + mode)
+                with patch.dict(os.environ, {"REALCASE_TEST_MODE": mode,
+                                             "REALCASE_TEST_FAIL_RUN": "np1_r1"}):
+                    record = self.invoke_resource_retry_cli(
+                        dict(self.params, data_class=data_class), expected_exit=1,
+                        extra=("--no-resource-retry",))
+                expected_stages = stages[:1] if data_class == "real" else stages
+                self.assertEqual(len(self.calls("solve")), len(expected_stages))
+                self.assertEqual([c["stage"] for c in record["commands"]
+                                  if c["stage"].startswith("solve_")], expected_stages)
+                self.assertEqual(self.resource_retry_meshes(), [(4, 4)] * len(expected_stages))
+                self.assertEqual(record["attempts"], [])
+                self.assertEqual(record["verdict"], "fail")
+                self.assertIs(record["checks"]["C1"], False)
+                self.assertEqual(record["resource_retry"], "disabled")
+                if data_class == "real":
+                    failed_stage, failed_exit = (("solve_np1_r1", 14) if mode == "rc14"
+                                                 else ("readback_np1_r1", 12))
+                    self.assertEqual(record["stop_reason"], {
+                        "stage": failed_stage, "exit_code": failed_exit, "status_detail": None})
+                    stopped = record["commands"][-1]
+                    self.assertEqual({key: stopped[key] for key in ("stage", "exit_code", "status_detail")},
+                                     record["stop_reason"])
+                    self.assertEqual(record["digests"], {})
+                else:
+                    self.assertIsNone(record["stop_reason"])
+                folder = self.persisted(record)
+                self.assertFalse((folder / "attempt_2").exists())
+                if mode == "fail_readback":
+                    self.assertEqual(record["status_detail"], "error")
+                    self.assertEqual(record["commands"][2]["exit_code"], 0)
+                    self.assertIsNone(record["commands"][2]["status_detail"])
+                    self.assertEqual(record["commands"][3]["stage"], "readback_np1_r1")
+                    self.assertNotEqual(record["commands"][3]["exit_code"], 0)
+
+        for mode, failed_exit, detail in (("timeout", "timeout", "timeout"),
+                                          ("signal", -15, "signal:15")):
+            for enabled in (False, True):
+                with self.subTest(readback=mode, enabled=enabled):
+                    self.reset_resource_retry_trace("readback-" + mode + "-" + str(enabled))
+                    with self.resource_retry_stage_failures({"readback_np1_r1": mode}), \
+                            patch.object(driver, "_auxiliary", wraps=driver._auxiliary) as auxiliary:
+                        record = self.invoke_resource_retry_cli(
+                            dict(params, timeout_s=(FAKE_TIMEOUT_MODE_S if mode == "timeout"
+                                                   else FAKE_CHILD_TIMEOUT_S)), expected_exit=1,
+                            extra=("--no-resource-retry",) if enabled else ())
+                    expected_stages = stages[:1] if enabled else stages
+                    self.assertEqual(len(self.calls("solve")), len(expected_stages))
+                    self.assertEqual(self.resource_retry_meshes(), [(4, 4)] * len(expected_stages))
+                    self.assertEqual([c["stage"] for c in record["commands"]
+                                      if c["stage"].startswith("solve_")], expected_stages)
+                    solve = next(c for c in record["commands"] if c["stage"] == "solve_np1_r1")
+                    self.assertEqual(solve["exit_code"], 0)
+                    self.assertIsNone(solve["status_detail"])
+                    readback = next(c for c in record["commands"]
+                                    if c["stage"] == "readback_np1_r1")
+                    self.assertEqual(readback["exit_code"], failed_exit)
+                    self.assertEqual(readback["status_detail"], detail)
+                    self.assertEqual(record["status_detail"], detail)
+                    self.assertEqual(record["attempts"], [])
+                    self.assertEqual(record["verdict"], "fail")
+                    self.assertIs(record["checks"]["C1"], False)
+                    self.assertNotIn("np1_r1", record["digests"])
+                    if enabled:
+                        self.assertEqual(auxiliary.call_count, 0)
+                        self.assertEqual(record["digests"], {})
+                        self.assertEqual(record["resource_retry"], "disabled")
+                        self.assertEqual(record["stop_reason"], {
+                            "stage": "readback_np1_r1", "exit_code": failed_exit, "status_detail": detail})
+                        self.assertIs(record["commands"][-1], readback)
+                    else:
+                        self.assertEqual(auxiliary.call_count, 1)
+                        self.assertEqual(set(record["digests"]), {"np1_r2", "np2_r1"})
+                        self.assertNotIn("resource_retry", record)
+                        self.assertNotIn("stop_reason", record)
+                    self.assertFalse((self.persisted(record) / "attempt_2").exists())
+
+        with self.subTest(option="--no-resource-retrry"):
+            self.reset_resource_retry_trace("misspelled-option")
+            record = self.invoke_resource_retry_cli(
+                params, expected_exit=2, extra=("--no-resource-retrry",))
+            self.assertEqual(record["verdict"], "fail")
+            self.assertEqual(self.calls(), [])
+            self.assertEqual(record["commands"], [])
+            self.assertTrue(any("unrecognized arguments: --no-resource-retrry" in note
+                                for note in record["notes"]))
+
+    def controlled_resource_retry_measurements(self):
+        measured = driver._measured
+
+        def controlled(argv, stage, folder, record, timeout_s, **kwargs):
+            # Control only measurement sources for whole-record equality. The child,
+            # wait4, logs, watchdog (threading's own clock) and classification stay real.
+            clock = SimpleNamespace(monotonic=iter((100., 100.25)).__next__)
+            with patch.object(driver, "time", clock), \
+                    patch.object(driver, "_rss_kib", return_value=1024):
+                return measured(argv, stage, folder, record, timeout_s, **kwargs)
+
+        return patch.object(driver, "_measured", side_effect=controlled)
+
+    def resource_retry_stage_failures(self, failures):
+        measured = driver._measured
+
+        def failing_child(argv, stage, folder, record, timeout_s, **kwargs):
+            if stage not in failures:
+                return measured(argv, stage, folder, record, timeout_s, **kwargs)
+            env = {"REALCASE_TEST_MODE": failures[stage],
+                   "REALCASE_TEST_FAIL_RUN": stage.removeprefix("solve_")}
+            if stage.startswith("readback_"):
+                # Reuse the timeout/signal fake child for this readback only. Its
+                # separate trace keeps primary solve counts and mesh evidence intact.
+                trace_root = self.root / "readback-resource-children"
+                trace_root.mkdir(exist_ok=True)
+                env["REALCASE_TEST_ROOT"] = str(trace_root)
+                solve_stage = "solve_" + stage.removeprefix("readback_")
+                argv = next(c["argv"] for c in record["commands"] if c["stage"] == solve_stage)
+            with patch.dict(os.environ, env):
+                return measured(argv, stage, folder, record, timeout_s, **kwargs)
+
+        return patch.object(driver, "_measured", side_effect=failing_child)
+
+
+from test_real_case_assembly import assert_parts_are_boxes
+
+
+class AssemblyPartsAreBoxes(unittest.TestCase):
+    def setUp(self):
+        stack = {"layers": [{"regions": [
+            {"name": "lid", "material": "copper", "body": "lid",
+             "footprint": {"box": [0, 0, 2, 2]}},
+            {"name": "stiffener", "material": "copper", "body": "stiffener",
+             "footprint": {"box": [0, 0, 1, 2]}},
+        ]}]}
+        regions = [region for layer in stack["layers"] for region in layer.get("regions", [])]
+        self.parts = [region for region in regions if region.get("body") in ("lid", "stiffener")]
+
+    def test_assembly_parts_are_boxes_valid(self):
+        self.assertIsNone(assert_parts_are_boxes(self.parts))
+
+    def test_assembly_parts_are_boxes_polygon(self):
+        self.parts[1]["footprint"]["polygon"] = [[0, 0], [1, 0], [0, 1]]
+        with self.assertRaises(AssertionError) as raised:
+            assert_parts_are_boxes(self.parts)
+        self.assertEqual(raised.exception.args, (self.parts,))
+
+    def test_assembly_parts_are_boxes_missing_footprint(self):
+        del self.parts[1]["footprint"]
+        with self.assertRaises(KeyError) as raised:
+            assert_parts_are_boxes(self.parts)
+        self.assertEqual(raised.exception.args, ("footprint",))
+
+    def test_assembly_parts_are_boxes_legacy_top_level_box(self):
+        self.parts[1]["box"] = self.parts[1].pop("footprint")["box"]
+        with self.assertRaises(KeyError) as raised:
+            assert_parts_are_boxes(self.parts)
+        self.assertEqual(raised.exception.args, ("footprint",))
+
+
+import test_real_case_assembly as assembly_fixture
+
+
+def assembly_single_temperature_material(material):
+    """Expected fixture content, derived from the input library, not generated output."""
+    expected = copy.deepcopy(material)
+    for section in ("elastic", "thermal_expansion"):
+        table = material[section]["table"]
+        expected[section]["table"] = {
+            **table, "temperatures": [table["temperatures"][0]],
+            "columns": {key: [values[0]] for key, values in table["columns"].items()},
+            "interpolation": "constant", "extrapolation": "clamp",
+        }
+    return expected
+
+
+class AssemblyFixtureAcceptance(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="assembly-fixture-unit-")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.source = self.root / "source"
+        self.fixture = self.root / "fixture"
+        self.fixture.mkdir()
+        self.library_path = self.source / "schema/examples/fcbga_demo.materials.json"
+        self.library = read_json(SOURCE / "schema/examples/fcbga_demo.materials.json")
+        write_json(self.library_path, self.library)
+        board = self.source / "tests/integration/ecad/data/board_2layer.xml"
+        board.parent.mkdir(parents=True)
+        shutil.copyfile(SOURCE / "tests/integration/ecad/data/board_2layer.xml", board)
+        self.generator = self.root / "step-generator"
+        self.importer = self.root / "board-importer"
+        self.generator.touch()
+        self.importer.touch()
+
+    def make_params(self):
+        # Only external CAD generation/import is replaced. All fixture JSON and
+        # library transformations run through the real assembly_params function.
+        def generate_or_import(argv, **kwargs):
+            if argv[0] == str(self.generator):
+                for part in ("lid", "stiffener"):
+                    (Path(argv[1]) / (part + ".step")).write_text("synthetic STEP placeholder")
+            elif argv[0] == str(self.importer):
+                write_json(Path(argv[argv.index("-o") + 1]),
+                           {"layers": [{"name": "bottom"}, {"name": "top"}]})
+            else:
+                raise AssertionError(f"unexpected fixture subprocess: {argv}")
+            return subprocess.CompletedProcess(argv, 0)
+
+        with patch.dict(os.environ, {"SP4_FIXTURE_GENERATOR": str(self.generator),
+                                     "CHIPCAE_IMPORT_EXE": str(self.importer)}), \
+                patch.object(assembly_fixture.subprocess, "run", side_effect=generate_or_import):
+            params = assembly_fixture.assembly_params(self.fixture, self.source)
+        self.assertIsInstance(params, dict)
+        return params
+
+    def test_demo_library_adds_only_missing_fr4_eq(self):
+        self.make_params()
+        materials = read_json(self.fixture / "materials.json")["materials"]
+        ids = [material["id"] for material in materials]
+        self.assertEqual(ids, [material["id"] for material in self.library["materials"]] + ["fr4_eq"])
+        self.assertEqual(ids.count("copper"), 1)
+        self.assertEqual(ids.count("fr4_eq"), 1)
+        expected_fr4 = assembly_single_temperature_material(self.library["materials"][0])
+        expected_fr4["id"] = "fr4_eq"
+        self.assertEqual(materials[-1], expected_fr4)
+
+    def test_demo_copper_preserves_original_content_after_temperature_truncation(self):
+        original = next(material for material in self.library["materials"]
+                        if material["id"] == "copper")
+        expected = assembly_single_temperature_material(original)
+        self.make_params()
+        copper = [material for material in read_json(self.fixture / "materials.json")["materials"]
+                  if material["id"] == "copper"]
+        self.assertEqual(copper, [expected])
+
+    def test_existing_fr4_eq_and_copper_keep_order_count_and_all_content(self):
+        fr4 = copy.deepcopy(self.library["materials"][0])
+        fr4.update(id="fr4_eq", density=1810, conductivity=0.42)
+        copper = copy.deepcopy(self.library["materials"][-1])
+        copper.update(density=8900, conductivity=390)
+        self.library["materials"] = [fr4, copper]
+        write_json(self.library_path, self.library)
+        expected = [assembly_single_temperature_material(material) for material in (fr4, copper)]
+        self.make_params()
+        actual = read_json(self.fixture / "materials.json")["materials"]
+        self.assertEqual(len(actual), 2)
+        self.assertEqual([material["id"] for material in actual], ["fr4_eq", "copper"])
+        self.assertEqual(actual, expected)
+
+    def test_material_id_matching_is_case_sensitive(self):
+        self.library["materials"][-1]["id"] = "Copper"
+        write_json(self.library_path, self.library)
+        self.make_params()
+        ids = [material["id"] for material in read_json(self.fixture / "materials.json")["materials"]]
+        self.assertEqual(ids, [material["id"] for material in self.library["materials"]]
+                         + ["fr4_eq", "copper"])
+        self.assertEqual(ids.count("Copper"), 1)
+        self.assertEqual(ids.count("copper"), 1)
+
+    def test_linear_is_exact_gamg_contract_without_iteration_override(self):
+        params = self.make_params()
+        self.assertEqual(params.get("linear"), {"preconditioner": "gamg", "rtol": 1e-12})
+        self.assertNotIn("max_iter", params["linear"])
+
+    def test_generated_assembly_params_validate_with_np1_np2_and_repeat(self):
+        params = self.make_params()
+        resolved = driver._validate("assembly", params, self.root / "outputs", [1, 2], 2)
+        self.assertEqual(resolved["input"], (self.fixture / "assembly.json").resolve())
+        self.assertEqual(resolved["materials"], (self.fixture / "materials.json").resolve())
+        self.assertEqual(params.get("linear"), {"preconditioner": "gamg", "rtol": 1e-12})
+
+
+class AssemblyExpectedMaterialsAcceptance(unittest.TestCase):
+    def test_region_only_layer_with_default_board_body(self):
+        stack = {"layers": [{"regions": [{"material": "fr4_eq"}, {"material": "copper"}]}]}
+        self.assertEqual(driver._expected_materials(stack, []), {"fr4_eq", "copper"})
+
+    def test_explicit_board_regions_deduplicate_materials(self):
+        stack = {"layers": [{"body": "board", "regions": [
+            {"material": "copper"}, {"material": "fr4_eq"}, {"material": "copper"}]}]}
+        self.assertEqual(driver._expected_materials(stack, []), {"fr4_eq", "copper"})
+
+    def test_layer_material_takes_precedence_over_regions(self):
+        stack = {"layers": [{"material": "board_mat", "regions": [{"material": "region_mat"}]}]}
+        self.assertEqual(driver._expected_materials(stack, []), {"board_mat"})
+
+    def test_non_board_layers_are_excluded_but_requested_parts_are_included(self):
+        stack = {"layers": [
+            {"body": "lid", "material": "excluded_layer"},
+            {"body": "stiffener", "regions": [{"material": "excluded_region"}]},
+            {"material": "board_mat"},
+        ]}
+        parts = [{"material": "part_mat"}, {"material": "part_mat"}]
+        self.assertEqual(driver._expected_materials(stack, parts), {"board_mat", "part_mat"})
+
+
+class FemVemContracts(ContractTest):
+    """Handwritten product methods and diagnostic boundaries from the LS brief."""
+
+    def params(self, **updates):
+        return {"case_id": "generated-board", "data_class": "synthetic",
+                "input": str(SOURCE / "tests/integration/ecad/data/board_4layer.xml"),
+                "material_map": str(SOURCE / "tests/integration/f1130_uncut_cli/material_map.json"),
+                "materials": None, "mesh": {"nx": 4, "ny": 4, "levels": 0,
+                "max_ratio": 100, "min_elems_per_layer": 1}, **updates}
+
+    def fem_case(self, pc="gamg"):
+        # Supply the requested case independently of the still-unimplemented selector.
+        return {"schema": "chipcae.case/1.0", "stack": {"ref": "stack.json"},
+                "materials": {"ref": "materials.json"},
+                "mesh": {"type": "aligned_cartesian_cut", "nx": 4, "ny": 4, "levels": 0,
+                         "max_ratio": 100, "min_elems_per_layer": 1},
+                "physics": [{"id": "thermal", "solver": "fvm.conduction", "mode": "steady"},
+                            {"id": "mech", "solver": "fem_vem.solid", "temp_from": "thermal",
+                             "T_ref": 298.15}],
+                "loads": copy.deepcopy(DEFAULT_LOADS), "constraints": {"rigid": "3-2-1"},
+                "solver": {"linear": {"preconditioner": pc, "rtol": 1e-12}},
+                "output": {"format": "vtkhdf"}}
+
+    def mechanics_call(self, name, *args):
+        function = getattr(driver, name)
+        self.assertIn("mechanics", inspect.signature(function).parameters,
+                      name + " must accept the optional mechanics selector")
+        return function(*args, mechanics=FEMVEM)
+
+    def gate(self, events, pc="gamg"):
+        function = getattr(driver, "_check_femvem_linear", None)
+        self.assertTrue(callable(function), "missing FEM/VEM linear convergence gate")
+        result = function(events, pc)
+        self.assertIsInstance(result, tuple)
+        self.assertEqual(len(result), 3)
+        self.assertIs(type(result[0]), bool)
+        self.assertIsInstance(result[1], list)
+        self.assertIsInstance(result[2], dict)
+        return result
+
+    def log(self, events, prefix):
+        return next(e for e in events if e.get("message", "").startswith(prefix + " "))
+
+    def record(self):
+        record = complete_record()
+        record.update(kind="warpage")
+        record["checks"].update(C1=None, W1=None, W2=None, W4=True)
+        return record
+
+    def test_default_case_matches_complete_handwritten_legacy_case(self):
+        legacy = {
+            "schema": "chipcae.case/1.0", "stack": {"ref": "stack.json"},
+            "materials": {"ref": "materials.json"},
+            "mesh": {"type": "aligned_cartesian_cut", "nx": 4, "ny": 4, "levels": 0,
+                     "max_ratio": 100, "min_elems_per_layer": 1},
+            "physics": [{"id": "thermal", "solver": "fvm.conduction", "mode": "steady"},
+                        {"id": "mech", "solver": "fvm.solid", "temp_from": "thermal", "T_ref": 298.15}],
+            "loads": [{"type": "fixed_temperature", "target": "face:zmin", "T": 298.15},
+                      {"type": "convection", "target": "face:zmax", "h": 1000, "T_inf": 348.15}],
+            "constraints": {"rigid": "3-2-1"},
+            "solver": {"linear": {"preconditioner": "jacobi", "rtol": 1e-12}},
+            "output": {"format": "vtkhdf"}}
+        self.assertEqual(driver._case(self.params()), legacy)
+        self.assertEqual(driver._case(self.params(mechanics="fvm.solid")), legacy)
+
+    def test_femvem_case_selects_literal_physics_and_copies_other_fields(self):
+        params = self.params(mechanics=FEMVEM, T_ref=300., loads=copy.deepcopy(DEFAULT_LOADS),
+                             constraints={"rigid": "3-2-1"},
+                             linear={"preconditioner": "boomeramg", "rtol": 1e-7, "max_iter": 12})
+        before = copy.deepcopy(params)
+        case = driver._case(params)
+        with self.subTest(part="physics"):
+            self.assertEqual(case["physics"], [
+                {"id": "thermal", "solver": "fvm.conduction", "mode": "steady"},
+                {"id": "mech", "solver": "fem_vem.solid", "temp_from": "thermal", "T_ref": 300.}])
+        for key, actual in (("mesh", case["mesh"]), ("loads", case["loads"]),
+                            ("constraints", case["constraints"]), ("linear", case["solver"]["linear"])):
+            with self.subTest(part=key):
+                expected = dict(type="aligned_cartesian_cut", **before[key]) if key == "mesh" else before[key]
+                self.assertEqual(actual, expected)
+                self.assertIsNot(actual, params[key])
+                if key == "loads":
+                    actual[0]["T"] = 100.
+                    self.assertEqual(params[key], before[key])
+                actual.clear()
+                self.assertEqual(params[key], before[key])
+
+    def test_default_and_explicit_fvm_validate_identically(self):
+        params = self.params()
+        expected = driver._validate("warpage", params, self.root, [1], 2)
+        self.assertEqual(driver._validate("warpage", dict(params, mechanics="fvm.solid"),
+                                          self.root, [1], 2), expected)
+
+    def test_invalid_mechanics_is_usage_error(self):
+        for mechanics in (None, "", "fem.solid", "FEM_VEM.solid", 1, [], {}):
+            with self.subTest(mechanics=mechanics):
+                with self.assertRaisesRegex(driver._UsageError, "mechanics"):
+                    driver._validate("warpage", self.params(mechanics=mechanics), self.root, [1], 2)
+
+    def test_femvem_requires_explicit_supported_preconditioner(self):
+        for linear in (None, {}, {"rtol": 1e-12}, *({"preconditioner": pc}
+                        for pc in ("jacobi", "direct", "none", "", "hypre", None))):
+            params = self.params(mechanics=FEMVEM)
+            if linear is not None:
+                params["linear"] = linear
+            with self.subTest(linear=linear):
+                with self.assertRaisesRegex(driver._UsageError, "preconditioner"):
+                    driver._validate("warpage", params, self.root, [1], 2)
+
+    def test_femvem_accepts_all_three_preconditioners(self):
+        for pc in ("pmg_colagg", "gamg", "boomeramg"):
+            with self.subTest(pc=pc):
+                try:
+                    resolved = driver._validate("warpage", self.params(
+                        mechanics=FEMVEM, linear={"preconditioner": pc}), self.root, [1], 2)
+                except driver._UsageError as exc:
+                    self.fail(f"FEM/VEM must accept explicit {pc}: {exc}")
+                self.assertEqual(resolved["input"], Path(self.params()["input"]).resolve())
+
+    def test_femvem_rejects_fixed_or_absent_rigid_constraints(self):
+        for constraints in ({"fixed": [{"target": "face:zmin"}]}, {}, {"rigid": "other"}):
+            with self.subTest(constraints=constraints):
+                with self.assertRaisesRegex(driver._UsageError, "rigid|3-2-1|fixed"):
+                    driver._validate("warpage", self.params(mechanics=FEMVEM,
+                        constraints=constraints, linear={"preconditioner": "gamg"}), self.root, [1], 2)
+
+    def test_femvem_still_validates_declared_positive_tolerance_and_iteration_limit(self):
+        for key, value in (("rtol", 0), ("rtol", -1.), ("rtol", True), ("rtol", math.inf),
+                           ("max_iter", 0), ("max_iter", -1), ("max_iter", 1.5), ("max_iter", True)):
+            with self.subTest(key=key, value=value):
+                with self.assertRaisesRegex(driver._UsageError, key):
+                    driver._validate("warpage", self.params(mechanics=FEMVEM,
+                        linear={"preconditioner": "gamg", key: value}), self.root, [1], 2)
+
+    def test_valid_methods_and_decoded_events_pass_c2_w1_c3(self):
+        run = make_run(self.root / "fem", mechanics=FEMVEM)
+        events = driver.decode_events(run / "events.bin")
+        for name in ("_check_c2", "_check_w1"):
+            with self.subTest(check=name):
+                self.assertTrue(self.mechanics_call(name, run, events))
+        self.assertTrue(driver._check_c3(events))
+        for order in ("2", "12"):
+            self.edit_manifest(lambda m: m["summary"][0].update(
+                method=f"Hex27 Q2 + prism VEM k={order} top point DOFs; least-squares plane removal"), run)
+            with self.subTest(order=order):
+                self.assertTrue(self.mechanics_call("_check_c2", run, events))
+                self.assertTrue(self.mechanics_call("_check_w1", run, events))
+
+    def test_methods_reject_independent_corruption_suffix_and_newline(self):
+        methods = {"T_max": "FVM cell centers", "warpage_pv": FEMVEM_WARPAGE,
+                   "U_mag_max": "Hex27/prism point DOFs"}
+        for key, method in methods.items():
+            corruptions = [method + " suffix", method + "\n", "wrong"]
+            if key == "warpage_pv":
+                corruptions += [method.replace("top ", ""), method.replace("k=1", "k=x")]
+            if key == "U_mag_max":
+                corruptions.append("FVM cell centers")
+            for corrupt in corruptions:
+                with self.subTest(qoi=key, method=corrupt):
+                    run = make_run(self.root / "corrupt", mechanics=FEMVEM)
+                    self.edit_manifest(lambda m: next(q for q in m["summary"] if q["name"] == key)
+                                       .update(method=corrupt), run)
+                    events = driver.decode_events(run / "events.bin")
+                    self.assertFalse(self.mechanics_call("_check_c2", run, events))
+                    if key != "T_max":
+                        self.assertFalse(self.mechanics_call("_check_w1", run, events))
+
+    def test_c2_retains_schema_qoi_thermal_only_and_dataset_requirements(self):
+        for fault in ("schema", "qoi", "thermal_only", "thermal_only_event", "thermal_only_value",
+                      "PointData/T", "PointData/U", "CellData/layer_id", "CellData/material_id",
+                      "CellData/cell_kind", "CellData/elem_gid", "CellData/volume"):
+            with self.subTest(fault=fault):
+                thermal = fault.startswith("thermal_only")
+                run = make_run(self.root / "required", mechanics=FEMVEM, thermal_only=thermal)
+                events = driver.decode_events(run / "events.bin")
+                if fault == "schema":
+                    self.edit_manifest(lambda m: m.update(schema_version="wrong"), run)
+                elif fault == "qoi":
+                    self.edit_manifest(lambda m: m["summary"].pop(), run)
+                elif fault == "thermal_only":
+                    self.assertTrue(self.mechanics_call("_check_c2", run, events))
+                    continue
+                elif fault == "thermal_only_event":
+                    events = [e for e in events if e.get("message") != THERMAL_ONLY]
+                elif fault == "thermal_only_value":
+                    self.edit_manifest(lambda m: m["summary"][0].update(value=1.), run)
+                else:
+                    with self.h5py.File(vtk_path(run), "r+") as output:
+                        del output["VTKHDF/cut/" + fault]
+                self.assertFalse(self.mechanics_call("_check_c2", run, events))
+
+    def test_w1_and_c1_require_explicit_kind18_femvem_event(self):
+        run = make_run(self.root / "events", mechanics=FEMVEM)
+        for fault in ("missing", "fvm.solid", "kind11", "no_kind"):
+            with self.subTest(fault=fault):
+                events = decoded_fixture(mechanics=FEMVEM)
+                mechanical = next(e for e in events if e.get("solver") == FEMVEM)
+                if fault == "missing":
+                    events.remove(mechanical)
+                elif fault == "fvm.solid":
+                    mechanical["solver"] = fault
+                elif fault == "kind11":
+                    mechanical["kind"] = 11
+                else:
+                    del mechanical["kind"]
+                # C2's contract covers methods/datasets; event-only corruption belongs to W1/C1.
+                self.assertTrue(self.mechanics_call("_check_c2", run, events))
+                self.assertFalse(self.mechanics_call("_check_w1", run, events))
+                record = self.record()
+                driver._primary_checks(record, run, events, self.fem_case(), True, set())
+                self.assertIs(record["checks"]["C1"], False)
+                self.assertRegex(" ".join(record["notes"]), "fem_vem|iterations|event")
+
+    def test_fvm_fixture_cannot_satisfy_femvem_methods_or_w1(self):
+        run = self.fixture_run
+        events = driver.decode_events(run / "events.bin")
+        for name in ("_check_c2", "_check_w1"):
+            with self.subTest(check=name):
+                self.assertFalse(self.mechanics_call(name, run, events))
+
+    def test_linear_gate_inclusive_boundaries_and_zero_iterations(self):
+        for iterations in (0, 500):
+            with self.subTest(iterations=iterations):
+                passed, notes, _ = self.gate(decoded_fixture(mechanics=FEMVEM, iterations=iterations))
+                self.assertTrue(passed, notes)
+
+    def test_linear_gate_rejects_outside_boundaries_with_specific_notes(self):
+        cases = [("residual_norm", math.nextafter(1e-12, 1.), "residual"),
+                 ("reason", 0, "reason"), ("reason", -3, "reason"),
+                 ("rhs_norm", 0., "零右端|zero.*[Rr][Hh][Ss]"),
+                 ("pc_requested", "boomeramg", "pc_requested|requested"),
+                 *(("pc_used", pc, "pc_used|preconditioner") for pc in ("boomeramg", "none", "direct", ""))]
+        for key, value, note in cases:
+            with self.subTest(key=key, value=value):
+                passed, notes, _ = self.gate(decoded_fixture(
+                    mechanics=FEMVEM, vem_linear=dict(VEM_LINEAR, **{key: value})))
+                self.assertFalse(passed)
+                self.assertRegex(" ".join(notes), note)
+        passed, notes, _ = self.gate(decoded_fixture(mechanics=FEMVEM, iterations=501))
+        self.assertFalse(passed)
+        self.assertRegex(" ".join(notes), "iterations|500")
+
+    def test_linear_gate_rejects_missing_duplicate_malformed_and_nonobject_logs(self):
+        for fault in ("missing", "duplicate", "{broken", "[]", "null", "42", '"string"'):
+            with self.subTest(fault=fault):
+                events = decoded_fixture(mechanics=FEMVEM)
+                log = self.log(events, "VEM_LINEAR")
+                if fault == "missing":
+                    events.remove(log)
+                elif fault == "duplicate":
+                    events.append(copy.deepcopy(log))
+                else:
+                    log["message"] = "VEM_LINEAR " + fault
+                passed, notes, _ = self.gate(events)
+                self.assertFalse(passed)
+                self.assertRegex(" ".join(notes), "VEM_LINEAR")
+
+    def test_linear_gate_rejects_each_missing_required_key(self):
+        for key in ("reason", "residual_norm", "rhs_norm", "pc_requested", "pc_used"):
+            with self.subTest(key=key):
+                diagnostic = dict(VEM_LINEAR)
+                del diagnostic[key]
+                passed, notes, _ = self.gate(decoded_fixture(mechanics=FEMVEM, vem_linear=diagnostic))
+                self.assertFalse(passed)
+                self.assertIn(key, " ".join(notes))
+
+    def test_linear_gate_rejects_wrong_numeric_types_and_nonfinite_values(self):
+        for key in ("reason", "rhs_norm", "residual_norm"):
+            for value in ("1", True, None, [], {}, math.nan, math.inf, -math.inf):
+                with self.subTest(key=key, value=value):
+                    passed, notes, _ = self.gate(decoded_fixture(mechanics=FEMVEM,
+                        vem_linear=dict(VEM_LINEAR, **{key: value})))
+                    self.assertFalse(passed)
+                    self.assertIn(key, " ".join(notes))
+        for key in ("pc_requested", "pc_used"):
+            for value in (None, True, 1, [], {}):
+                with self.subTest(key=key, value=value):
+                    passed, notes, _ = self.gate(decoded_fixture(mechanics=FEMVEM,
+                        vem_linear=dict(VEM_LINEAR, **{key: value})))
+                    self.assertFalse(passed)
+                    self.assertIn(key, " ".join(notes))
+
+    def test_linear_gate_only_consumes_rank_zero_level_one_kind20_logs(self):
+        for key, value in (("rank", 1), ("level", 2), ("kind", 10)):
+            with self.subTest(key=key, value=value):
+                events = decoded_fixture(mechanics=FEMVEM)
+                extra = dict(self.log(events, "VEM_LINEAR"), **{key: value})
+                extra["message"] = "VEM_LINEAR {broken"
+                events.append(extra)
+                self.assertTrue(self.gate(events)[0], "unrelated log must not count as duplicate")
+                events.remove(self.log(events, "VEM_LINEAR"))
+                passed, notes, _ = self.gate(events)
+                self.assertFalse(passed, "wrong rank/level/kind cannot replace the required log")
+                self.assertIn("VEM_LINEAR", " ".join(notes))
+
+    def test_thermal_diagnostic_residual_does_not_apply_mechanical_threshold(self):
+        events = decoded_fixture(mechanics=FEMVEM)
+        passed, notes, _ = self.gate(events)
+        self.assertTrue(passed, notes)
+        run = make_run(self.root / "thermal-diagnostic", mechanics=FEMVEM)
+        record = self.record()
+        driver._primary_checks(record, run, events, self.fem_case(), True, set())
+        self.assertIs(record["checks"]["C1"], True, record["notes"])
+
+    def test_thermal_requires_one_gamg_log_and_residual_event(self):
+        for fault in ("hypre", "missing", "duplicate", "event", "wrong_kind", "malformed"):
+            with self.subTest(fault=fault):
+                events = decoded_fixture(mechanics=FEMVEM)
+                log = self.log(events, "FVM_LINEAR")
+                if fault == "hypre":
+                    log["message"] = "FVM_LINEAR " + json.dumps(dict(THERMAL_LINEAR, pc="hypre"))
+                elif fault == "missing":
+                    events.remove(log)
+                elif fault == "duplicate":
+                    events.append(copy.deepcopy(log))
+                elif fault == "event":
+                    events = [e for e in events if e.get("solver") != "fvm.conduction"]
+                elif fault == "wrong_kind":
+                    next(e for e in events if e.get("solver") == "fvm.conduction")["kind"] = 11
+                else:
+                    log["message"] = "FVM_LINEAR {broken"
+                passed, notes, _ = self.gate(events)
+                self.assertFalse(passed)
+                self.assertRegex(" ".join(notes), "thermal|fvm.conduction|FVM_LINEAR")
+
+    def test_thermal_ignores_unrelated_elastic_log(self):
+        events = decoded_fixture(mechanics=FEMVEM)
+        events.append({"kind": 20, "level": 1, "rank": 0,
+                       "message": 'FVM_LINEAR {"field":"elastic","pc":"jacobi","its":9,"residual":0.1}'})
+        passed, notes, _ = self.gate(events)
+        self.assertTrue(passed, notes)
+
+    def test_all_supported_effective_pcs_can_pass_gate(self):
+        for pc in ("gamg", "boomeramg", "pmg_colagg"):
+            with self.subTest(pc=pc):
+                passed, notes, _ = self.gate(decoded_fixture(mechanics=FEMVEM,
+                    vem_linear=dict(VEM_LINEAR, pc_requested=pc, pc_used=pc)), pc)
+                self.assertTrue(passed, notes)
+
+    def test_collect_records_effective_pcs_event_iterations_and_true_norm_ratio(self):
+        diagnostic = dict(VEM_LINEAR, pc_requested="boomeramg", residual_norm=2e-12, rhs_norm=4.)
+        run = make_run(self.root / "effective", mechanics=FEMVEM, iterations=13,
+                       vem_linear=diagnostic, thermal_linear=dict(THERMAL_LINEAR, its=70))
+        events = driver.decode_events(run / "events.bin")
+        case, record = self.fem_case("boomeramg"), self.record()
+        case["solver"]["linear"]["rtol"] = 1e-7
+        driver._collect_primary(record, run, events, case, True)
+        solvers = record["solver"]
+        with self.subTest(part="effective PCs and physics order"):
+            self.assertEqual([(s["name"], s["preconditioner"], s["iterations"]) for s in solvers],
+                             [("fvm.conduction", "gamg", 7), ("fem_vem.solid", "gamg", 13)])
+        with self.subTest(part="record schema and residual semantics"):
+            for solver, residual in zip(solvers, (1e-13, 5e-13)):
+                self.assertEqual(set(solver), {"name", "preconditioner", "rtol", "iterations", "final_residual"})
+                self.assertTrue(math.isclose(solver["rtol"], 1e-7, rel_tol=1e-14, abs_tol=0.))
+                self.assertTrue(math.isclose(solver["final_residual"], residual, rel_tol=1e-14, abs_tol=0.))
+        driver._primary_checks(record, run, events, case, True, set())
+        self.assertIs(record["checks"]["C1"], False, "effective/requested PC disagreement must fail C1")
+        self.assertRegex(" ".join(record["notes"]), "pc_used|preconditioner")
+
+    def test_missing_effective_pc_never_falls_back_and_other_pc_remains_available(self):
+        run = make_run(self.root / "missing-pc", mechanics=FEMVEM)
+        for absent in ("VEM_LINEAR", "FVM_LINEAR"):
+            with self.subTest(absent=absent):
+                events = decoded_fixture(mechanics=FEMVEM)
+                events.remove(self.log(events, absent))
+                record = self.record()
+                driver._collect_primary(record, run, events, self.fem_case("boomeramg"), True)
+                by_name = {s["name"]: s for s in record["solver"]}
+                missing, available = ((FEMVEM, "fvm.conduction") if absent == "VEM_LINEAR"
+                                      else ("fvm.conduction", FEMVEM))
+                self.assertIsNone(by_name[missing].get("preconditioner"))
+                self.assertEqual(by_name[available]["preconditioner"], "gamg")
+                self.assertTrue(any(p.startswith("solver[") for p in driver._missing(record)))
+                driver._primary_checks(record, run, events, self.fem_case("boomeramg"), True, set())
+                self.assertIs(record["checks"]["C1"], False)
+                record["missing"] = []
+                self.assertIs(driver._check_c9(record), False)
+
+    def test_missing_residual_events_do_not_substitute_log_iterations(self):
+        run = make_run(self.root / "missing-event", mechanics=FEMVEM)
+        for solver in ("fvm.conduction", FEMVEM):
+            with self.subTest(solver=solver):
+                events = [e for e in decoded_fixture(mechanics=FEMVEM) if e.get("solver") != solver]
+                record = self.record()
+                driver._collect_primary(record, run, events, self.fem_case(), True)
+                entry = next(s for s in record["solver"] if s["name"] == solver)
+                self.assertIsNone(entry["iterations"])
+                self.assertEqual(entry["preconditioner"], "gamg")
+                if solver == "fvm.conduction":
+                    self.assertIsNone(entry["final_residual"])
+                driver._primary_checks(record, run, events, self.fem_case(), True, set())
+                self.assertIs(record["checks"]["C1"], False)
+                self.assertIs(driver._check_c9(record), False)
+
+    def test_bad_reason_or_norm_preserves_independently_available_effective_pc(self):
+        run = make_run(self.root / "independent", mechanics=FEMVEM)
+        for key, value in (("reason", -3), ("residual_norm", math.nan), ("rhs_norm", 0.)):
+            with self.subTest(key=key):
+                events = decoded_fixture(mechanics=FEMVEM, vem_linear=dict(VEM_LINEAR, **{key: value}))
+                record = self.record()
+                driver._collect_primary(record, run, events, self.fem_case(), True)
+                self.assertEqual([s["preconditioner"] for s in record["solver"]], ["gamg", "gamg"])
+                driver._primary_checks(record, run, events, self.fem_case(), True, set())
+                self.assertIs(record["checks"]["C1"], False)
+
+    def test_femvem_output_point_dofs_complete_record_and_finalized_c9(self):
+        run = make_run(self.root / "complete", mechanics=FEMVEM)
+        events = driver.decode_events(run / "events.bin")
+        record = self.record()
+        driver._collect_primary(record, run, events, self.fem_case(), True)
+        driver._primary_checks(record, run, events, self.fem_case(), True, set())
+        with self.subTest(part="output points"):
+            self.assertEqual(record["dofs"]["mech"], 48)  # 16 hex U rows + 0 cut U rows, times 3.
+            self.assertEqual(record["dofs"]["thermal"], 2)
+            self.assertNotEqual(record["dofs"]["source"],
+                                "derived: FVM, thermal 1 / mech 3 unknowns per control volume")
+            self.assertIn("不是产品内部自由度数", " ".join(record["notes"]))
+        with self.subTest(part="missing paths"):
+            self.assertFalse([p for p in driver._missing(record) if p.startswith(("solver", "dofs"))])
+        folder = self.root / "finalized"
+        folder.mkdir()
+        finalized = driver._finalize(record, folder, False)
+        with self.subTest(part="finalized C9"):
+            self.assertIs(finalized["checks"]["C9"], True, finalized["missing"])
+
+    def test_legacy_fvm_collect_preserves_declared_pcs_solver_keys_and_cell_dofs(self):
+        record = self.record()
+        case = driver._case(self.params(linear={"preconditioner": "gamg", "rtol": 1e-9}))
+        driver._collect_primary(record, self.fixture_run, self.events(), case, True)
+        self.assertEqual(record["solver"], [
+            {"name": "fvm.conduction", "preconditioner": "gamg", "rtol": 1e-9,
+             "iterations": 7, "final_residual": 1e-13},
+            {"name": "fvm.solid", "preconditioner": "gamg", "rtol": 1e-9,
+             "iterations": 9, "final_residual": 2e-13}])
+        self.assertEqual(record["dofs"], {"thermal": 2, "mech": 6,
+            "source": "derived: FVM, thermal 1 / mech 3 unknowns per control volume"})
+
+    def test_femvem_dofs_include_cut_output_points_and_preserve_thermal_uncertainty(self):
+        run = make_run(self.root / "with-cut", mechanics=FEMVEM)
+        with self.h5py.File(vtk_path(run), "r+") as output:
+            del output["VTKHDF/cut"]
+            output.copy("VTKHDF/hex", "VTKHDF/cut")
+            output["VTKHDF/cut"].attrs["Index"] = 1
+            output["VTKHDF/cut/CellData/cell_kind"][...] = 1
+        record = self.record()
+        record["dofs"].update(thermal=None, mech=None)
+        driver._collect_primary(record, run, driver.decode_events(run / "events.bin"), self.fem_case(), True)
+        self.assertEqual(record["dofs"]["mech"], 96)  # (16 hex + 16 cut) output U rows times 3.
+        self.assertIsNone(record["dofs"]["thermal"], "cut counts do not prove FVM independent unknowns")
+        self.assertTrue(any("cut-case" in note for note in record["notes"]), record["notes"])
+
+    def test_primary_gate_ignores_case_tolerances_and_keeps_failure_sticky(self):
+        run = make_run(self.root / "sticky", mechanics=FEMVEM)
+        case, record = self.fem_case(), self.record()
+        case["solver"]["linear"].update(rtol=.5, max_iter=1)
+        bad = decoded_fixture(mechanics=FEMVEM, vem_linear=dict(VEM_LINEAR, residual_norm=2e-12))
+        driver._primary_checks(record, run, bad, case, True, set())
+        self.assertIs(record["checks"]["C1"], False, "case rtol must not weaken the true-residual gate")
+        driver._primary_checks(record, run, decoded_fixture(mechanics=FEMVEM), case, True, set())
+        self.assertIs(record["checks"]["C1"], False, "later success must not erase an earlier gate failure")
+        notes = " ".join(record["notes"])
+        self.assertRegex(notes, "rtol.*max_iter")
+        self.assertIn("product_thermoelastic.cpp:61-62", notes)
+        fresh = self.record()
+        driver._primary_checks(fresh, run, decoded_fixture(mechanics=FEMVEM, iterations=500), case, True, set())
+        self.assertIs(fresh["checks"]["C1"], True, "case max_iter=1 must not replace the 500-iteration gate")
+
+    def test_femvem_readiness_requires_product_source_and_bypasses_fvm_only_markers(self):
+        source = self.root / "source"
+        pipeline = source / "apps/chipcae-solve/src/fvm_pipeline.cpp"
+        product = source / "solvers/fem/src/product_thermoelastic.cpp"
+        self.assertFalse(self.mechanics_call("readiness", "warpage", source)[0])
+        pipeline.parent.mkdir(parents=True)
+        pipeline.write_text(THERMAL_ONLY)
+        state = self.mechanics_call("readiness", "warpage", source)
+        self.assertFalse(state[0])
+        self.assertIn("product_thermoelastic.cpp", state[1])
+        product.parent.mkdir(parents=True)
+        product.touch()
+        self.assertTrue(self.mechanics_call("readiness", "warpage", source)[0])
+        self.assertFalse(driver.readiness("warpage", source)[0])
+        pipeline.unlink()
+        self.assertFalse(self.mechanics_call("readiness", "warpage", source)[0])
+
+    def test_femvem_check_applicability_preserves_assembly_rule(self):
+        common = ["C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10"]
+        for kind, ready, extra in (("thermal", False, []),
+                                   ("warpage", False, ["W1", "W2", "W3", "W4", "W5"]),
+                                   ("warpage", True, ["W1", "W2", "W3", "W4", "W5"]),
+                                   ("assembly", False, ["A1", "A2", "A3"]),
+                                   ("assembly", True, ["A1", "A2", "A3", "W1", "W2", "W4"])):
+            with self.subTest(kind=kind, ready=ready):
+                self.assertEqual(self.mechanics_call("_check_names", kind, ready), common + extra)
+                self.assertEqual(self.mechanics_call("_check_names", kind, ready),
+                                 driver._check_names(kind, ready))
+
+    def test_femvem_pending_checks_force_finalized_failure_with_other_checks_passing(self):
+        for null_check in (None, "W3", "W5"):
+            with self.subTest(null_check=null_check):
+                initial = driver._blank_record("warpage", self.params(mechanics=FEMVEM), SOURCE, True)
+                record = complete_record()
+                record.update(kind="warpage", checks=initial["checks"], notes=initial["notes"],
+                              displacement=dict(U_fixed_face_max_abs=0., U_mean=[0., 0., 0.],
+                                                warpage_pv_vertex_recompute=0.))
+                for check in record["checks"]:
+                    if check not in ("W3", "W5"):
+                        record["checks"][check] = True
+                if null_check:
+                    record["checks"][null_check] = None
+                folder = self.root / (null_check or "false-checks")
+                folder.mkdir()
+                finalized = driver._finalize(record, folder, False)
+                self.assertEqual(finalized["verdict"], "fail")
+                self.assertEqual(finalized["exit_code"], 1)
+                persisted = read_json(folder / "run_record.json")
+                self.assertEqual(persisted, finalized)
+                self.assertEqual(read_json(folder / "result.json")["verdict"], "fail")
+                self.assertEqual(persisted["schema"], "chipcae.vv_real_case_run/0.2")
+                for check in ("W3", "W5"):
+                    self.assertIn(check, persisted["checks"])
+                    if check == null_check:
+                        self.assertIsNone(persisted["checks"][check])
+                        self.assertIn("checks." + check, persisted["missing"])
+                    else:
+                        self.assertIs(persisted["checks"][check], False)
+                        self.assertNotIn("checks." + check, persisted["missing"])
+                if null_check is None:
+                    self.assertIs(persisted["checks"]["C9"], True, persisted["missing"])
+                    self.assertTrue(all(value is True for check, value in persisted["checks"].items()
+                                        if check not in ("W3", "W5")))
+
+    def test_w4_zero_rhs_does_not_use_primary_linear_gate_and_retains_exact_assertions(self):
+        self.assertTrue(callable(getattr(driver, "_check_femvem_linear", None)),
+                        "missing FEM/VEM linear convergence gate")
+        for fault in (None, "vertex_T", "cell_T", "U", "summary_T", "summary_U", "warpage"):
+            with self.subTest(fault=fault):
+                run = make_run(self.root / "uniform", mechanics=FEMVEM,
+                               vem_linear=dict(VEM_LINEAR, rhs_norm=0., residual_norm=0.))
+                self.edit_manifest(lambda m: [q.update(value=298.15 if q["name"] == "T_max" else 0.)
+                                             for q in m["summary"]], run)
+                with self.h5py.File(vtk_path(run), "r+") as output:
+                    for block in ("hex", "cut"):
+                        output[f"VTKHDF/{block}/PointData/T"][...] = 298.15
+                        output[f"VTKHDF/{block}/CellData/T_cell"][...] = 298.15
+                    if fault in ("vertex_T", "cell_T", "U"):
+                        path = {"vertex_T": "PointData/T", "cell_T": "CellData/T_cell", "U": "PointData/U"}[fault]
+                        data = output["VTKHDF/hex/" + path]
+                        if fault == "U":
+                            data[0, 2] = 1e-30
+                        else:
+                            data[0] = 298.15 + 5 * math.ulp(298.15)
+                if fault in ("summary_T", "summary_U", "warpage"):
+                    key = {"summary_T": "T_max", "summary_U": "U_mag_max", "warpage": "warpage_pv"}[fault]
+                    self.edit_manifest(lambda m: next(q for q in m["summary"] if q["name"] == key)
+                                       .update(value=298.15 + 5 * math.ulp(298.15) if key == "T_max" else 1e-30), run)
+                events = driver.decode_events(run / "events.bin")
+                with patch.object(driver, "_check_femvem_linear", side_effect=AssertionError(
+                        "W4 zero RHS is outside the primary convergence gate")):
+                    self.assertIs(self.mechanics_call("_check_w4", run, events, 298.15), fault is None)
 
 
 if __name__ == "__main__":

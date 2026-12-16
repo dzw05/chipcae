@@ -181,6 +181,68 @@ int main(int argc, char** argv) {
             saveProfile();
             auto failed = wait(service, service.Submit(launch, casePath, profilePath));
             check(failed.failure().category() == jobs::FAILURE_CATEGORY_INTERNAL, "abnormal exit");
+            check(failed.state() == jobs::JOB_STATE_FAILED, "abnormal exit fails the job");
+            check(failed.failure().message() == "Solver/launcher exited abnormally",
+                  "abnormal exit preserves the exact failure message without stderr");
+            check(failed.failure().exit_code() == 9, "abnormal exit preserves exit code 9");
+            check(service.lastStderrLine("no-such-run") == QString(),
+                  "unknown run has no stderr and does not throw");
+            check(service.lastStderrLine(done.run_id()) == QString(),
+                  "successful job without stderr has no last line");
+            auto submitStderrFailure = [&](int exitCode, const QString& stderrText) {
+                launch.set_client_request_id(uuid());
+                profile["x-mock-exit"] = exitCode;
+                if (stderrText.isNull())
+                    profile.remove("x-mock-stderr");
+                else
+                    profile["x-mock-stderr"] = stderrText;
+                saveProfile();
+                auto job = wait(service, service.Submit(launch, casePath, profilePath));
+                check(job.state() == jobs::JOB_STATE_FAILED, "stderr fixture failed state");
+                check(job.failure().category() == jobs::FAILURE_CATEGORY_INTERNAL,
+                      "stderr fixture preserves abnormal exit category");
+                check(job.failure().message() == "Solver/launcher exited abnormally",
+                      "stderr fixture preserves abnormal exit message exactly");
+                check(job.failure().exit_code() == exitCode,
+                      "stderr fixture preserves abnormal exit code");
+                return job;
+            };
+            auto multiline = submitStderrFailure(
+                14, "first\nchipcae-solve: backend=cuda requires gpus>=1\n\n   \n");
+            check(service.lastStderrLine(multiline.run_id()) ==
+                      "chipcae-solve: backend=cuda requires gpus>=1",
+                  "last stderr line ignores trailing empty and whitespace-only lines");
+            auto unterminated = submitStderrFailure(2, "tail-without-newline");
+            check(service.lastStderrLine(unterminated.run_id()) == "tail-without-newline",
+                  "last stderr line flushes unterminated final fragment");
+            auto longLine = submitStderrFailure(9, QString(600, 'a'));
+            check(service.lastStderrLine(longLine.run_id()) == QString(512, 'a'),
+                  "last stderr line is truncated to exactly 512 QChar");
+            const auto emoji = QString::fromUtf8("\xF0\x9F\x98\x80");
+            auto splitPair = submitStderrFailure(9, QString(511, 'a') + emoji + "tail");
+            check(service.lastStderrLine(splitPair.run_id()) == QString(511, 'a'),
+                  "last stderr line truncation drops a surrogate pair crossing the limit");
+            auto completePair = submitStderrFailure(9, QString(510, 'a') + emoji + "tail");
+            check(service.lastStderrLine(completePair.run_id()) == QString(510, 'a') + emoji,
+                  "last stderr line preserves a complete surrogate pair at the limit");
+            auto shortPair = submitStderrFailure(9, "short " + emoji);
+            check(service.lastStderrLine(shortPair.run_id()) == "short " + emoji,
+                  "last stderr line preserves a surrogate pair below the limit");
+            auto empty = submitStderrFailure(9, QString());
+            check(service.lastStderrLine(empty.run_id()) == QString(),
+                  "failed job without stderr has no last line");
+            auto firstRun = submitStderrFailure(14, "chipcae-solve: first run\n");
+            check(service.lastStderrLine(firstRun.run_id()) == "chipcae-solve: first run",
+                  "first failed run captures its stderr");
+            auto secondRun = submitStderrFailure(9, QString());
+            check(service.lastStderrLine(secondRun.run_id()) == QString(),
+                  "second failed run does not inherit first run stderr");
+            check(service.lastStderrLine(firstRun.run_id()) == "chipcae-solve: first run",
+                  "first failed run retains stderr after second run");
+            auto mixedCase = submitStderrFailure(2, "  ChipCAE: MixedCase  \n");
+            check(service.lastStderrLine(mixedCase.run_id()) == "ChipCAE: MixedCase",
+                  "last stderr line trims padding and preserves case");
+            profile.remove("x-mock-stderr");
             profile.remove("x-mock-exit");
             profile["x-mock-missing-exit"] = true;
             saveProfile();

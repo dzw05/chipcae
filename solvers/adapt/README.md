@@ -1,0 +1,214 @@
+# Adaptive estimator and stopping module
+
+`chipcae::adapt` is a C++20 library with no numerical backend dependency. The
+repository adds it from `solvers/fem/CMakeLists.txt`; it can also be configured
+on its own to build only the new verification targets. It does not change M2
+interfaces or wire an adaptive loop into the application CLI.
+
+## Reconstruction and goal error
+
+An adapter supplies coefficients of an H(div) polynomial flux/stress space,
+its complementary-energy Gram matrix M, and independent constraints B s = b.
+B must include elementwise divergence, normal continuity across *all* internal
+faces, and prescribed Neumann data. Elastic stress basis tensors must be
+symmetric. Material interfaces use the same shared normal traction, with
+constitutive compliance integrated on each material piece. Essential data are
+represented in the conforming primal field; boundary/constitutive moments may
+also be added to B when available. Redundant constraints must be removed by the
+adapter; rank-deficient systems fail rather than receiving a regularization.
+
+The reconstruction minimizes
+
+    (s* - s_h)^T M (s* - s_h), subject to B s* = b.
+
+Writing R=b-B s_h gives
+
+    delta_s = M^-1 B^T (B M^-1 B^T)^-1 R.
+
+Scaled Cholesky solves the small dense patch systems. Equilibrium validation
+uses max_i |(Bs-b)_i| / (|b_i| + ||B_i||_1 ||s||_infinity), so homogeneous rows
+are checked relative to the field scale without an absolute floor. Nonfinite
+evaluations fail. These are patch solves,
+not a dense replacement for a global PDE solver. Heat uses M=(k^-1 phi_i,phi_j).
+Elasticity uses M=(C^-1 Phi_i,Phi_j), including both symmetric shear entries.
+Prager–Synge then bounds conforming primal energy error by ||delta_s||_M,
+plus the separately supplied data oscillation bound. No degree-robustness claim
+is made for arbitrary adapter-supplied bases or quadratures.
+
+Energy error is **not** substituted for a QoI error. A certified dual
+representation supplies coefficient pairing weights w, a bound eta_z on the
+unrepresented dual energy error, a known signed output correction c, and a
+nonnegative bound R_J on all uncertain nonlinear remainder terms:
+
+    eta_Q_eq = |delta_s . w + c| + ||delta_s||_M eta_z
+               + osc (||w||_(M^-1) + eta_z) + R_J.
+
+This follows by pairing with a dual field and applying Cauchy–Schwarz only to
+the unresolved dual part. The caller must establish that w is such a dual
+representation, not an arbitrary output vector. Zero eta_z/R_J must be supplied
+explicitly; missing bounds fail. Data oscillation is a distinct term and zero
+is justified in the polynomial manufactured examples.
+
+DWR computes |R(z+ - I_h z+) + c| + R_J, retaining signed contributions before
+taking the absolute value. Volume, face, boundary and algebraic residuals must
+all be represented. If Galerkin orthogonality is unavailable, retain the coarse
+adjoint residual too (equivalently pass the full enriched adjoint). Squared
+basis/residual contributions are returned in input order; an adapter sums them
+over its cell ownership before using them for marking.
+
+A point maximum in 3D and an L2 stress trace are not bounded functionals of the
+plain H1 energy space. A general adapter therefore needs a regularized or
+stronger-space dual and a certified extremum/trace remainder. The module never
+invents such a stability constant. The verification fields below lie in an
+invariant extruded polynomial subspace, where these duals are finite and exact.
+Their effectivity evidence is not certification of an arbitrary packaging case.
+
+## Private background adapter
+
+`private_adapter::Background` is the permitted temporary Cartesian interface.
+A root box supports in-plane quadtree splits, thickness bisection and combined
+octree splits. All touching closed cells, including edges/corners, satisfy
+|delta level_xy|<=1 and |delta level_z|<=1. Balance closure has no exemption for
+cut, sliver or inactive cells. Cell budget, identifier exhaustion, invalid
+state, unresolved floating-point bisection, or recut failure rejects the entire
+transaction. IDs are unique monotone keys, never reused; leaves sort by ID.
+Missing/duplicate request/state IDs fail.
+
+Every output leaf is recut by a callback after balance, including unchanged
+leaves. An exact implicit axis-plane callback is included. Geometry fractions
+are never interpolated. T, source, material fraction and all displacement
+components are P0 cell averages over the whole background volume; refinement
+injects the parent average into its children, conserving each volume integral.
+`material_fraction` is transferred state and `cut_fraction` is recomputed
+geometry. This adapter does not claim heat-capacity-weighted conservation,
+conservative restriction/coarsening, a mixed material displacement trace, or
+arbitrary-geometry clipping. M2 can replace it behind the callback/state
+boundary without changing estimator or stop semantics. An interface FYI was
+prepended to the mesh and architect handoff inboxes.
+
+## Dimensionless stop
+
+All physical inputs, tol_rel, GCI order policies, effectivity bands and RSS
+records are explicit. Missing/nonfinite inputs fail closed. Confirmed test
+constants are temperature rise 0.01, warpage PV 0.02 and traction L2 0.05.
+I_eff bands [1,3] for equilibration and [0.5,2] for DWR are **suggested, pending
+final I_eff confirmation**. They are named test constants, not inferred from
+observed errors. DWR effectivity must approach one within an explicit arithmetic
+roundoff allowance. Only analytic/manufactured reference origins are accepted.
+
+Scales are max(|Q|, characteristic), with thermal P/(k_min L_xy), zero-source
+Dirichlet rise, warpage delta_alpha * thermal_scale * L_xy, and traction
+E_min * delta_alpha * thermal_scale * sqrt(interface_area). P is the integral
+of absolute volumetric source; E_min is the smaller interface-side Young's
+modulus and delta_alpha is the maximum participating layer contrast. The caller
+computes these from case input, not fitted output.
+
+Effective h=N^(-1/3) uses control volumes for heat and actual free coefficients
+for mechanics. Unequal-ratio p solves
+
+    delta_coarse/delta_fine = r_fine^p (r_coarse^p-1)/(r_fine^p-1).
+
+The positive root is bracketed inside the explicitly declared order range.
+At least three monotone levels and an order in the declared theoretical
+neighborhood give Fs=1.25; two levels or an out-of-neighborhood positive order
+give Fs=3.0. Missing roots, nonpositive order, stagnant/oscillating Q or
+nondecreasing h fail. Fine GCI is Fs |delta_fine|/[Q_scale (r_fine^p-1)].
+Both estimator ratios and GCI must satisfy tol_rel for **all three** outputs.
+Any recorded peak RSS above 15360 MiB returns a terminal failure; the caller
+must stop refinement. Linux/macOS process peak RSS measurement is provided;
+other platforms must supply a measured peak rather than assume zero. This
+process measurement does not account for other MPI ranks: a distributed driver
+must reduce the appropriate job peak before recording it.
+
+## Independent verification
+
+Tests derive all exact values from these unit-box fields, with k=mu=1,
+nu=0 (E=2), absolute source power P=2 and predeclared expansion contrast 1:
+thermal_scale=2, warpage_scale=2 and traction_scale=4. These are separate
+manufactured heat/elasticity verification problems, not a coupled thermal
+loading validation.
+
+* Heat: T=1-(x-1/3)^2, f=2, T_ref=0. Exact maximum rise is 1.
+* Elasticity: u=(0,0,g(x)), g=(x-1/3)^2(x-2/3)^2,
+  f_z=-g'', sigma_xz=sigma_zx=g'. The field is symmetric about x=1/2;
+  its least-squares plane has zero slope, so plane removal changes only a
+  constant and exact warpage PV is g(0)-g(1/3)=4/81.
+* The unit-area material interface is x=1/4, with equal elastic moduli and
+  manufactured loading. Its traction norm is |g'(1/4)|=5/144.
+
+A test-owned Galerkin assembly integrates the forcing with independent Gaussian
+quadrature. The linear interpolant equals the analytic nodal values in this
+invariant subspace. Separate constrained polynomial heat/stress patches use
+only forcing, continuity and the essential-data constitutive mean, without
+supplying exact flux coefficients. A test-owned Gaussian solver constructs the
+mixed enriched adjoint B^T z=w; the production solver instead uses complementary
+energy/Cholesky. Moving-extremum offsets are explicitly evaluated. The
+polynomial enriched space contains the exact flux/stress, so both goal
+estimators have analytic effectivity one, subject to arithmetic roundoff.
+
+The common marking theta=1 is fixed before all MMS runs; it gives uniform bulk
+refinement for a mesh-phase-independent analytic check, from 64 to 512 to 4096
+background cells. Selective directional refinement and unconditional 2:1
+closure are tested separately. Mechanics has n_x-1 free coefficients in this
+constrained anti-plane subspace (maximum 15), not invented full-3D DOF counts;
+the prescribed d=3 GCI still applies and its conservative safety branch can be
+used when the effective order differs from the predeclared order two.
+The tests print scales, true errors, effectivities and measured RSS. Negative
+tests cover missing tolerances/bounds, oscillation, nonpositive order, memory,
+rank, indefinite metrics, conservation, recut rollback and invalid state.
+
+Target-only verification with the production M2 builders (only these targets):
+
+```sh
+cmake -S solvers/adapt -B build-adapt -G Ninja -DCHIPCAE_WARNINGS_AS_ERRORS=ON
+cmake --build build-adapt --target chipcae_test_adapt_marking chipcae_test_adapt_contracts chipcae_test_adapt_background chipcae_test_adapt_manufactured -j2
+ctest --test-dir build-adapt -R '^adapt_' -j1 --output-on-failure
+```
+
+`cmake --build build-adapt --target chipcae_adapt_check -j2` performs the same
+new-target build and serial verbose CTest run within a single queued slot.
+Use the task's build-slot shims and memory guard when running these commands.
+
+## References
+
+* Prager–Synge (1947), *Approximations in Elasticity Based on the Concept of
+  Function Space*, QAM 5:241–269, [doi:10.1090/qam/25902](https://doi.org/10.1090/qam/25902).
+* Ern–Vohralik (2015), *Polynomial-degree-robust a posteriori estimates in a
+  unified setting for conforming, nonconforming, discontinuous Galerkin, and
+  mixed discretizations*, [doi:10.1137/130950100](https://doi.org/10.1137/130950100).
+* Becker–Rannacher (2001), Acta Numerica 10:1–102,
+  [doi:10.1017/S0962492901000010](https://doi.org/10.1017/S0962492901000010).
+* Giles–Suli (2002), Acta Numerica 11:145–236,
+  [author manuscript](https://people.maths.ox.ac.uk/~gilesm/files/acta02.pdf).
+* Dorfler (1996), SINUM 33:1106–1124,
+  [doi:10.1137/0733054](https://doi.org/10.1137/0733054).
+* Roache (1998), *Verification of Codes and Calculations*, AIAA J. 36:696–702,
+  [doi:10.2514/2.457](https://doi.org/10.2514/2.457).
+
+The supplied historical reference headers were read for interface context only;
+no source code or numerical output was copied from them or a Python prototype.
+
+
+## Production recut adapter
+
+`m2_recut.hpp` supplies `CutModel` and retained per-leaf `CutCell` data.
+`Background::create/refine(..., CutModel)` calls the existing M2 plane, outline
+and region builders; no private mesh implementation headers are included and no
+M2 public contracts change. Refinement first finishes unconditional 2:1 closure,
+then recuts every output leaf and installs geometry/state transactionally.
+The compatibility `axis_plane_cut` now calls M2 too; it contains no analytic
+fraction stand-in. P0 fields retain the documented whole-background conservation
+semantics, while cut fractions are freshly integrated geometry.
+
+This is an M3 adapter, not an assertion that M2 already exports an adaptive
+forest. Leaf IDs identify retained one-parent CutLayerArrays; local M2 GIDs are
+local to that leaf. Shared global face identities, hanging-face mechanics traces,
+merged prism export and global material-interface AMR connectivity remain deferred.
+The gap was registered in the mesh and architect handoff inboxes. The new oblique
+half-space and concave L-outline test has analytic solid volumes 1/2 and 3/4,
+respectively, and checks conservation, closure, fresh retained cuts and rollback.
+
+`Background::from_tensor_grid` seeds deterministic roots from existing homogeneous
+affine M2 HexMeshArrays. It rejects duplicate GIDs, overlapping boxes, invalid
+connectivity, mismatched directional sizes and budget overflow, and recuts every
+root. This provides a bounded starting mesh without claiming a new M2 AMR API.

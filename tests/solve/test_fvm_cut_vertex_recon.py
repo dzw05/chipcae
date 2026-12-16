@@ -21,10 +21,17 @@ from pathlib import Path
 
 try:
     import h5py
+except ImportError as error:
+    missing = (error.name or 'h5py').split('.')[0]
+    print(f'NOSKIP77 missing {missing}: {error}', file=sys.stderr, flush=True)
+    sys.exit(1)
+
+try:
     import numpy as np  # noqa: F401
 except ImportError as error:
-    print(f"未执行: {error}")
-    sys.exit(77)
+    missing = (error.name or 'numpy').split('.')[0]
+    print(f'NOSKIP77 missing {missing}: {error}', file=sys.stderr, flush=True)
+    sys.exit(1)
 
 DEMO_GATE_RISE_RTOL = 0.01
 

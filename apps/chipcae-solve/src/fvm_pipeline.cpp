@@ -2,11 +2,15 @@
 
 #include "chipcae/core/communicator.hpp"
 #include "chipcae/io/event_log.hpp"
+#include "chipcae/io/io_stats_export.hpp"
 #include "chipcae/io/vtkhdf_results.hpp"
 #include "chipcae/material/copper_laminate.hpp"
 #include "chipcae/solve/mixture.hpp"
 #include "chipcae/solvers/fvm/elastic.hpp"
 #include "chipcae/solvers/fvm/thermal.hpp"
+#include "copper_guard.hpp"
+#include "fvm_thermal_pc.hpp"
+#include "product_pipeline.hpp"
 #include "sha256.hpp"
 
 #include <algorithm>
@@ -14,6 +18,7 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <fstream>
 #include <iomanip>
 #include <jsoncons/json.hpp>
@@ -26,12 +31,27 @@
 #include <set>
 #include <sstream>
 #include <utility>
+#include <yaml-cpp/yaml.h>
+
+namespace chipcae::solvers::fvm::detail {
+// Internal diagnostic entry point, intentionally outside the public solver headers.
+Expected<ThermalResult> solve_thermal_with_pc(const FvGrid&,
+                                              const mesh::HexMeshArrays&,
+                                              const ThermalProblem&,
+                                              const Communicator&,
+                                              std::string* actual_pc);
+} // namespace chipcae::solvers::fvm::detail
 
 namespace chipcae::solve {
 namespace {
 namespace fv = solvers::fvm;
 using Point = std::array<double, 3>;
 using CellKey = std::pair<Index, int>;
+#if defined(PETSC_HAVE_HYPRE) && !defined(CHIPCAE_FVM_FORCE_NO_HYPRE)
+constexpr bool kFvmHaveHypre = true;
+#else
+constexpr bool kFvmHaveHypre = false;
+#endif
 
 void check(PetscErrorCode code) {
     if (code)
@@ -99,14 +119,57 @@ fv::ThermalProblem thermal_problem(const RunInputs& inputs,
     fv::ThermalProblem problem;
     problem.rtol = inputs.linear.rtol;
     problem.max_iter = inputs.linear.max_iter;
-    problem.preconditioner = inputs.linear.preconditioner;
+    problem.preconditioner =
+        inputs.family == "fem_vem"
+            ? "gamg"
+            : detail::fvm_thermal_pc_for(inputs.linear.preconditioner, kFvmHaveHypre).pc;
     problem.T_ref = inputs.T_ref;
     const auto nc = grid.cv_volume.size();
     problem.k.resize(nc);
     problem.q_vol.resize(nc, 0);
     std::map<MaterialId, const Material*> materials;
+    std::map<MaterialId, std::string> material_names;
     for (const auto& [name, id] : arrays.attr_table.materials)
-        materials.emplace(id, &inputs.materials.at(name));
+        material_names.emplace(id, name);
+    for (auto attribute : grid.cv_attribute) {
+        const auto& record = arrays.attr_table.entries.at(attribute - 1);
+        const auto id = record.material;
+        if (materials.contains(id))
+            continue;
+        const auto found = material_names.find(id);
+        if (found == material_names.end() || found->second.empty()) {
+            // Missing IDs and empty names must identify the referenced layer/region.
+            std::string name;
+            const auto layer = std::find_if(inputs.stack.layers.begin(),
+                                            inputs.stack.layers.end(),
+                                            [&](const auto& l) { return l.name == record.layer; });
+            if (layer != inputs.stack.layers.end()) {
+                if (record.region.empty())
+                    name = layer->material;
+                else {
+                    const auto region =
+                        std::find_if(layer->regions.begin(),
+                                     layer->regions.end(),
+                                     [&](const auto& r) { return r.name == record.region; });
+                    if (region != layer->regions.end())
+                        name = region->material;
+                }
+            }
+            if (name.empty()) {
+                name = record.layer;
+                if (!record.region.empty())
+                    name += "/" + record.region;
+            }
+            throw InputError(ErrorCode::MATERIAL_MAPPING_MISSING,
+                             "material mapping missing: " + name);
+        }
+        const auto& name = found->second;
+        const auto material = inputs.materials.find(name);
+        if (material == inputs.materials.end())
+            throw InputError(ErrorCode::MATERIAL_MAPPING_MISSING,
+                             "material mapping missing: " + name);
+        materials.emplace(id, &material->second);
+    }
     for (std::size_t c = 0; c < nc; ++c) {
         const auto& record = arrays.attr_table.entries.at(grid.cv_attribute[c] - 1);
         const auto& base = *materials.at(record.material);
@@ -118,6 +181,7 @@ fv::ThermalProblem thermal_problem(const RunInputs& inputs,
         // load_inputs already evaluates E/nu/alpha with interpolate_property at
         // T_ref. Thermal conductivity is scalar; mechanical mixture() is deferred.
         problem.k[c] = {base.k, base.k, base.k};
+        detail::require_planar_metal_copper(*layer);
         if (layer->copper)
             material::copper_laminate_conductivity(base.k,
                                                    inputs.materials.at(layer->copper->metal).k,
@@ -273,8 +337,48 @@ fv::ElasticProblem to_elastic_problem(const RunInputs& inputs,
         uniform = found->T;
     }
     std::map<MaterialId, const Material*> materials;
+    std::map<MaterialId, std::string> material_names;
     for (const auto& [name, id] : arrays.attr_table.materials)
-        materials.emplace(id, &inputs.materials.at(name));
+        material_names.emplace(id, name);
+    for (auto attribute : grid.cv_attribute) {
+        const auto& record = arrays.attr_table.entries.at(attribute - 1);
+        const auto id = record.material;
+        if (materials.contains(id))
+            continue;
+        const auto found = material_names.find(id);
+        if (found == material_names.end() || found->second.empty()) {
+            // Missing IDs and empty names must identify the referenced layer/region.
+            std::string name;
+            const auto layer = std::find_if(inputs.stack.layers.begin(),
+                                            inputs.stack.layers.end(),
+                                            [&](const auto& l) { return l.name == record.layer; });
+            if (layer != inputs.stack.layers.end()) {
+                if (record.region.empty())
+                    name = layer->material;
+                else {
+                    const auto region =
+                        std::find_if(layer->regions.begin(),
+                                     layer->regions.end(),
+                                     [&](const auto& r) { return r.name == record.region; });
+                    if (region != layer->regions.end())
+                        name = region->material;
+                }
+            }
+            if (name.empty()) {
+                name = record.layer;
+                if (!record.region.empty())
+                    name += "/" + record.region;
+            }
+            throw InputError(ErrorCode::MATERIAL_MAPPING_MISSING,
+                             "material mapping missing: " + name);
+        }
+        const auto& name = found->second;
+        const auto material = inputs.materials.find(name);
+        if (material == inputs.materials.end())
+            throw InputError(ErrorCode::MATERIAL_MAPPING_MISSING,
+                             "material mapping missing: " + name);
+        materials.emplace(id, &material->second);
+    }
     problem.C.resize(nc);
     problem.alpha.resize(nc);
     problem.dT.resize(nc);
@@ -282,6 +386,7 @@ fv::ElasticProblem to_elastic_problem(const RunInputs& inputs,
         const auto& record = arrays.attr_table.entries.at(grid.cv_attribute[c] - 1);
         const auto& base = *materials.at(record.material);
         const auto& layer = inputs.stack.layers.at(stack_layer(inputs, record.layer));
+        detail::require_planar_metal_copper(layer);
         const auto& metal = layer.copper ? inputs.materials.at(layer.copper->metal) : base;
         const auto constitutive = mixture(base, metal, fractions[c]);
         for (int i = 0; i < 6; ++i)
@@ -656,10 +761,21 @@ std::map<PointKey, Point> vertex_U(const mesh::HexMeshArrays& arrays,
                     on_ring(ring.front(), ring, face, tolerance))
                     rings[f].push_back(ring);
         } else {
-            if (face.side < 0 || face.side >= 6)
+            auto side = face.side;
+            if (side == 6) {
+                int axis = -1, nonzero = 0;
+                for (int d = 0; d < 3; ++d)
+                    if (face.area_vector[d] != 0) {
+                        axis = d;
+                        ++nonzero;
+                    }
+                if (nonzero == 1)
+                    side = 2 * axis + (face.area_vector[axis] > 0 ? 1 : 0);
+            }
+            if (side < 0 || side >= 6)
                 throw InputError(ErrorCode::INTERNAL, "missing embedded boundary ring");
             Ring ring;
-            for (const auto corner : corners[face.side]) {
+            for (const auto corner : corners[side]) {
                 const auto v = arrays.hex.at(8 * e + corner);
                 ring.push_back({arrays.vertices[3 * v],
                                 arrays.vertices[3 * v + 1],
@@ -963,6 +1079,15 @@ int run_fvm(const RunInputs& inputs, const std::filesystem::path& output) {
         MPI_Comm_size(MPI_COMM_WORLD, &ranks);
         if (inputs.grid.ranks != ranks)
             throw InputError(ErrorCode::INTERNAL, "grid ranks do not match MPI communicator size");
+        // YAML accepts both case formats already validated by load_inputs.
+        // Keep the selection private, as in the FEM pipeline, without extending RunInputs.
+        const auto case_data = YAML::Load(file_bytes(inputs.case_path));
+        const auto physics = case_data["physics"];
+        const bool mechanical =
+            std::any_of(physics.begin(), physics.end(), [](const YAML::Node& entry) {
+                const auto solver = entry["solver"].as<std::string>();
+                return solver == "fvm.solid" || solver == "fem_vem.solid";
+            });
         std::optional<mesh::cut::CutLayerArrays> clipped;
         auto arrays = build_mesh(inputs, &clipped);
         auto built = fv::build_grid(arrays, clipped ? &*clipped : nullptr);
@@ -977,7 +1102,10 @@ int run_fvm(const RunInputs& inputs, const std::filesystem::path& output) {
         for (const auto& [name, id] : arrays.attr_table.materials)
             materials.at(id - 1) = name;
         auto fields = inputs.fields;
-        diagnostic_fields<io::ResultsPartition>(fields);
+        if (inputs.family == "fem_vem")
+            fields = {"T", "U", "layer_id", "material_id", "cell_kind", "elem_gid"};
+        else
+            diagnostic_fields<io::ResultsPartition>(fields);
         if (std::find(fields.begin(), fields.end(), "volume") == fields.end())
             fields.push_back("volume");
         io::ResultsWriter writer(output, inputs.stack_path, layers, materials, fields);
@@ -985,7 +1113,9 @@ int run_fvm(const RunInputs& inputs, const std::filesystem::path& output) {
         state(io::State::Value::running);
         fv::ThermalResult thermal;
         if (inputs.thermal) {
-            auto solved = fv::solve_thermal(grid, arrays, problem, world);
+            std::string thermal_pc;
+            auto solved =
+                fv::detail::solve_thermal_with_pc(grid, arrays, problem, world, &thermal_pc);
             if (!solved)
                 fail(solved.error());
             thermal = std::move(solved.value());
@@ -1014,7 +1144,17 @@ int run_fvm(const RunInputs& inputs, const std::filesystem::path& output) {
                      << ",\"iterations\":" << thermal.iterations << '}';
                 emit(io::LogLine{1, 0, line.str(), "", 0});
                 line.str("");
-                line << "FVM_LINEAR {\"field\":\"thermal\",\"pc\":\"" << problem.preconditioner
+                if (inputs.family != "fem_vem" && thermal_pc == "gamg" &&
+                    detail::fvm_thermal_pc_for(inputs.linear.preconditioner, kFvmHaveHypre)
+                        .fallback)
+                    emit(io::LogLine{
+                        1,
+                        0,
+                        "FVM_LINEAR_FALLBACK {\"field\":\"thermal\",\"wanted\":\"hypre\","
+                        "\"used\":\"gamg\",\"reason\":\"PETSc built without hypre\"}",
+                        "",
+                        0});
+                line << "FVM_LINEAR {\"field\":\"thermal\",\"pc\":\"" << thermal_pc
                      << "\",\"its\":" << thermal.iterations << ",\"residual\":" << thermal.residual
                      << '}';
                 emit(io::LogLine{1, 0, line.str(), "", 0});
@@ -1032,43 +1172,119 @@ int run_fvm(const RunInputs& inputs, const std::filesystem::path& output) {
         }
         if (stop())
             return 0;
-        const auto elastic_mesh = to_elastic_mesh(grid, inputs, arrays);
-        const auto elastic_problem = to_elastic_problem(
-            inputs, grid, inputs.thermal ? &thermal : nullptr, arrays, fractions);
-        auto solved = fv::solve_elastic(elastic_mesh, elastic_problem, MPI_COMM_WORLD);
-        // Match FEM checkpoints: STOP received during the collective solve wins
-        // over either failure handling or successful mechanics publication.
-        if (stop())
-            return 0;
-        // I14 1.0 exposes no structured failure residual and prohibits parsing
-        // its numerical error text. Failure ResidualBatch needs a producer API patch.
-        if (!solved)
-            fail(solved.error(), true);
-        const auto& elastic = solved.value();
-        validate_elastic_result(elastic_mesh, elastic);
-        ++window;
-        emit(io::ResidualBatch{window,
+        if (inputs.family == "fem_vem") {
+            const auto mechanics =
+                product::problem(inputs, arrays, clipped ? &*clipped : nullptr, grid);
+            auto solved = solvers::fem::product::solve(grid, thermal, mechanics);
+            if (stop())
+                return 0;
+            if (!solved)
+                fail(solved.error(), true);
+            const auto& result = solved.value();
+            ++window;
+            emit(io::ResidualBatch{
+                window,
+                0,
+                {{"fem_vem.solid",
+                  "U",
+                  static_cast<std::uint32_t>(result.iterations),
+                  result.rhs_norm > 0 ? result.residual_norm / result.rhs_norm : 0,
+                  64,
+                  static_cast<std::uint32_t>(result.iterations),
+                  0}},
+                0});
+            if (rank == 0) {
+                std::ostringstream line;
+                line << std::setprecision(17) << "VEM_LINEAR {\"order\":" << inputs.vem_order
+                     << ",\"pc_requested\":\"" << result.pc_requested << "\",\"pc_used\":\""
+                     << result.pc_used << "\",\"reason\":" << result.reason
+                     << ",\"residual_norm\":" << result.residual_norm
+                     << ",\"rhs_norm\":" << result.rhs_norm << '}';
+                emit(io::LogLine{1, 0, line.str(), "", 0});
+            }
+            writer.write_step(
+                0, 0, product::results(mechanics, result, arrays, grid, thermal, rank));
+            writer.add_summary("T_max",
+                               *std::max_element(thermal.T_cell.begin(), thermal.T_cell.end()),
+                               "K",
                                0,
-                               {{"fvm.solid",
-                                 "U",
-                                 static_cast<std::uint32_t>(elastic.iterations),
-                                 elastic.residual,
-                                 64,
-                                 static_cast<std::uint32_t>(elastic.iterations),
-                                 0}},
-                               0});
-        if (rank == 0) {
-            std::ostringstream line;
-            line.imbue(std::locale::classic());
-            line << std::setprecision(17) << "FVM_ELASTIC {\"iterations\":" << elastic.iterations
-                 << ",\"residual\":" << elastic.residual << ",\"warpage_pv\":" << elastic.warpage_pv
-                 << ",\"U_mag_max\":" << elastic.U_mag_max << '}';
-            emit(io::LogLine{1, 0, line.str(), "", 0});
-            line.str("");
-            line << "FVM_LINEAR {\"field\":\"elastic\",\"pc\":\"" << elastic_problem.preconditioner
-                 << "\",\"its\":" << elastic.iterations << ",\"residual\":" << elastic.residual
-                 << '}';
-            emit(io::LogLine{1, 0, line.str(), "", 0});
+                               "FVM cell centers");
+            const auto [warpage, umax] = product::mechanical_qois(mechanics, result);
+            writer.add_summary("warpage_pv",
+                               warpage,
+                               "m",
+                               0,
+                               "Hex27 Q2 + prism VEM k=" + std::to_string(inputs.vem_order) +
+                                   " top point DOFs; least-squares plane removal");
+            writer.add_summary("U_mag_max", umax, "m", 0, "Hex27/prism point DOFs");
+            writer.finalize();
+            const auto io_stats = io::write_io_stats_json(output, writer.io_stats());
+            if (rank == 0) {
+                for (const auto& warning : io_stats.warnings)
+                    std::fprintf(stderr, "chipcae-solve: warning: %s\n", warning.c_str());
+                if (!io_stats.written)
+                    std::fprintf(stderr,
+                                 "chipcae-solve: warning: io_stats.json export failed: %s\n",
+                                 io_stats.error.empty() ? "error details unavailable"
+                                                        : io_stats.error.c_str());
+            }
+            emit(io::OutputAvailable{
+                window,
+                0,
+                "out/step-0.vtkhdf",
+                rank == 0 ? mesh::sha256(file_bytes(output / "out/step-0.vtkhdf")) : ""});
+            state(io::State::Value::completed);
+            emit(io::KernelExit{0, window, "end_reached"});
+            return 0;
+        }
+        fv::ElasticResult elastic;
+        if (mechanical) {
+            const auto elastic_mesh = to_elastic_mesh(grid, inputs, arrays);
+            const auto elastic_problem = to_elastic_problem(
+                inputs, grid, inputs.thermal ? &thermal : nullptr, arrays, fractions);
+            auto solved = fv::solve_elastic(elastic_mesh, elastic_problem, MPI_COMM_WORLD);
+            // Match FEM checkpoints: STOP received during the collective solve wins
+            // over either failure handling or successful mechanics publication.
+            if (stop())
+                return 0;
+            // I14 1.0 exposes no structured failure residual and prohibits parsing
+            // its numerical error text. Failure ResidualBatch needs a producer API patch.
+            if (!solved)
+                fail(solved.error(), true);
+            elastic = std::move(solved.value());
+            validate_elastic_result(elastic_mesh, elastic);
+            ++window;
+            emit(io::ResidualBatch{window,
+                                   0,
+                                   {{"fvm.solid",
+                                     "U",
+                                     static_cast<std::uint32_t>(elastic.iterations),
+                                     elastic.residual,
+                                     64,
+                                     static_cast<std::uint32_t>(elastic.iterations),
+                                     0}},
+                                   0});
+            if (rank == 0) {
+                std::ostringstream line;
+                line.imbue(std::locale::classic());
+                line << std::setprecision(17)
+                     << "FVM_ELASTIC {\"iterations\":" << elastic.iterations
+                     << ",\"residual\":" << elastic.residual
+                     << ",\"warpage_pv\":" << elastic.warpage_pv
+                     << ",\"U_mag_max\":" << elastic.U_mag_max << '}';
+                emit(io::LogLine{1, 0, line.str(), "", 0});
+                line.str("");
+                line << "FVM_LINEAR {\"field\":\"elastic\",\"pc\":\""
+                     << elastic_problem.preconditioner << "\",\"its\":" << elastic.iterations
+                     << ",\"residual\":" << elastic.residual << '}';
+                emit(io::LogLine{1, 0, line.str(), "", 0});
+            }
+        } else {
+            elastic.U_cell.resize(grid.cv_volume.size());
+            elastic.U_face.resize(grid.faces.size());
+            elastic.face_prescribed.resize(grid.faces.size(), 0);
+            elastic.warpage_method = "mechanical physics disabled; zero displacement";
+            elastic.U_mag_method = elastic.warpage_method;
         }
         const auto step = results(inputs,
                                   arrays,
@@ -1088,6 +1304,16 @@ int run_fvm(const RunInputs& inputs, const std::filesystem::path& output) {
         writer.add_summary("warpage_pv", elastic.warpage_pv, "m", 0, elastic.warpage_method);
         writer.add_summary("U_mag_max", elastic.U_mag_max, "m", 0, elastic.U_mag_method);
         writer.finalize();
+        const auto io_stats = io::write_io_stats_json(output, writer.io_stats());
+        if (rank == 0) {
+            for (const auto& warning : io_stats.warnings)
+                std::fprintf(stderr, "chipcae-solve: warning: %s\n", warning.c_str());
+            if (!io_stats.written)
+                std::fprintf(stderr,
+                             "chipcae-solve: warning: io_stats.json export failed: %s\n",
+                             io_stats.error.empty() ? "error details unavailable"
+                                                    : io_stats.error.c_str());
+        }
         emit(io::OutputAvailable{window,
                                  0,
                                  "out/step-0.vtkhdf",

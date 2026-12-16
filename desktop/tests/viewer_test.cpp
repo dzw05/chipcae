@@ -2293,6 +2293,359 @@ int autoWarpageScaleAcceptance(const QDir& root) {
             });
     return failures;
 }
+// D14k-1 exercises viewport props and Qt summary text against literal acceptance values.
+int warpageOverlayAcceptance(const QDir& root) {
+    int failures = 0;
+    QString context;
+    auto run = [&](const char* name, auto test) {
+        const auto before = failures;
+        context.clear();
+        auto check = [&](bool ok, const char* message) {
+            if (!ok) {
+                ++failures;
+                std::cerr << "FAIL D14k-1 " << name << " [" << context.toStdString()
+                          << "]: " << message << '\n';
+            }
+        };
+        try {
+            test(check);
+        } catch (const std::exception& e) {
+            check(false, e.what());
+        }
+        if (before == failures)
+            std::cout << "PASS D14k-1 " << name << '\n';
+    };
+    auto scaleActorCount = [](ResultView& view) {
+        int count = 0;
+        auto props = view.renderWindow()->GetRenderers()->GetFirstRenderer()->GetViewProps();
+        props->InitTraversal();
+        while (auto prop = props->GetNextProp())
+            if (auto text = vtkTextActor::SafeDownCast(prop))
+                if (QString::fromUtf8(text->GetInput()).startsWith("Warpage scale x"))
+                    ++count;
+        return count;
+    };
+    auto checkOverlay = [&](auto check, ResultView& view, const QString& expected) {
+        check(view.warpageScaleText() == expected, "warpageScaleText differs from literal");
+        const auto actors = matchingTextActors(view, expected, false);
+        check(actors.size() == 1, "expected exactly one scale actor, including hidden props");
+        check(scaleActorCount(view) == 1, "stale or duplicate scale actor in renderer");
+        if (actors.size() == 1) {
+            auto actor = actors.front();
+            check(QString::fromUtf8(actor->GetInput()) == expected, "scale actor input differs");
+            check(actor->GetVisibility() == 1, "scale actor must be visible");
+            check(actor->GetPositionCoordinate()->GetCoordinateSystem() == VTK_NORMALIZED_VIEWPORT,
+                  "scale position must use normalized viewport coordinates");
+            const auto position = actor->GetPositionCoordinate()->GetValue();
+            near(position[0], 0.02);
+            near(position[1], 0.92);
+            check(actor->GetTextProperty()->GetFontSize() == 18, "scale font size must be 18");
+            check(actor->GetPickable() == 0, "scale actor must not intercept picking");
+        }
+    };
+    auto checkNoOverlay = [&](auto check, ResultView& view) {
+        check(view.warpageScaleText().isEmpty(), "unavailable scale text must be empty");
+        check(matchingTextActors(view, "Warpage scale x10", false).size() == 0,
+              "unavailable scale actor must be removed, including hidden props");
+        check(scaleActorCount(view) == 0, "unexpected scale prefix actor");
+    };
+    run("warpage scale overlay hidden at unit scale", [&](auto check) {
+        ResultSession session;
+        require(session.open(root.filePath("viewer_mixed")), qPrintable(session.error()));
+        ResultView view;
+        require(view.loadStep(session, 0), qPrintable(view.error()));
+        check(view.warpageScaleText().isEmpty(), "default scale text must be empty");
+        check(scaleActorCount(view) == 0, "default scale must not add any scale text prop");
+    });
+    run("warpage scale overlay text", [&](auto check) {
+        ResultSession session;
+        require(session.open(root.filePath("viewer_mixed")), qPrintable(session.error()));
+        ResultView view;
+        require(view.loadStep(session, 0), qPrintable(view.error()));
+        struct ScaleCase {
+            double scale;
+            QString expected;
+        };
+        const std::array cases = {ScaleCase{7.5, "Warpage scale x7.5"},
+                                  ScaleCase{1000, "Warpage scale x1000"},
+                                  ScaleCase{0, "Warpage scale x0"},
+                                  ScaleCase{-2, "Warpage scale x-2"}};
+        for (const auto& item : cases) {
+            context = item.expected;
+            view.setWarpageScale(item.scale);
+            checkOverlay(check, view, item.expected);
+            view.setWarpageScale(item.scale);
+            checkOverlay(check, view, item.expected);
+        }
+        context = "back to unit scale";
+        view.setWarpageScale(1.0);
+        checkNoOverlay(check, view);
+    });
+    run("warpage scale overlay follows auto scale", [&](auto check) {
+        QTemporaryDir temp;
+        int selected = 0;
+        writeSummaryFixture(
+            root,
+            temp,
+            {QJsonObject{{"step", 0}, {"name", "U_mag_max"}, {"value", 0.125}, {"unit", "m"}}},
+            [&](auto grid) { selected += prepareAutoWarpageFixture(grid, {0, 0, 0.125}); });
+        require(selected == 1, "axial fixture must select original point (5,1,1) exactly once");
+        ResultSession session;
+        require(session.open(temp.path()), qPrintable(session.error()));
+        ResultView view;
+        require(view.loadStep(session, 0), qPrintable(view.error()));
+        ResultControls controls(view, session);
+        require(autoWarpageButton(controls)->isEnabled(), "axial auto scale button disabled");
+        autoWarpageButton(controls)->click();
+        checkOverlay(check, view, "Warpage scale x7.5");
+    });
+    run("warpage scale overlay without numeric mechanics summary", [&](auto check) {
+        struct SummaryCase {
+            QString name;
+            QJsonArray summary;
+        };
+        const std::array cases = {
+            SummaryCase{"empty mechanics summary with PointData U", {}},
+            SummaryCase{
+                "other-step mechanics summary with PointData U",
+                {QJsonObject{
+                    {"step", 1}, {"name", "warpage_pv"}, {"value", 1.25e-06}, {"unit", "m"}}}},
+            SummaryCase{"nonnumeric mechanics summary with PointData U",
+                        {QJsonObject{{"step", 0},
+                                     {"name", "warpage_pv"},
+                                     {"value", "unavailable"},
+                                     {"unit", "m"}}}}};
+        for (const auto& item : cases) {
+            context = item.name;
+            QTemporaryDir temp;
+            writeSummaryFixture(root, temp, item.summary, [](auto grid) {
+                require(grid->GetPointData()->GetArray("U"),
+                        "summary fixture must retain PointData U");
+            });
+            ResultSession session;
+            require(session.open(temp.path()), qPrintable(session.error()));
+            ResultView view;
+            require(view.loadStep(session, 0), qPrintable(view.error()));
+            view.setWarpageScale(10);
+            checkOverlay(check, view, "Warpage scale x10");
+        }
+    });
+    run("warpage scale overlay hidden when unavailable", [&](auto check) {
+        ResultView empty;
+        context = "not loaded";
+        empty.setWarpageScale(10);
+        checkNoOverlay(check, empty);
+        const QJsonObject solved{
+            {"step", 0}, {"name", "warpage_pv"}, {"value", 1.25e-06}, {"unit", "m"}};
+        struct UnavailableCase {
+            QString name;
+            QJsonArray summary;
+            bool noU = false;
+        };
+        const std::array cases = {
+            UnavailableCase{"no PointData U", {solved}, true},
+            UnavailableCase{
+                "warpage_pv not_solved",
+                {QJsonObject{
+                    {"step", 0}, {"name", "warpage_pv"}, {"value", 0}, {"method", "not_solved"}}}},
+            UnavailableCase{
+                "U_mag_max not_solved with solved warpage_pv",
+                {solved,
+                 QJsonObject{
+                     {"step", 0}, {"name", "U_mag_max"}, {"value", 0}, {"method", "not_solved"}}}},
+            UnavailableCase{"warpage_pv not solved: fvm thermal-only stage with PointData U",
+                            {QJsonObject{{"step", 0},
+                                         {"name", "warpage_pv"},
+                                         {"value", 0},
+                                         {"method", "not solved: fvm thermal-only stage"}}}},
+            UnavailableCase{"U_mag_max not solved: fvm thermal-only stage with solved warpage_pv",
+                            {solved,
+                             QJsonObject{{"step", 0},
+                                         {"name", "U_mag_max"},
+                                         {"value", 0},
+                                         {"method", "not solved: fvm thermal-only stage"}}}}};
+        for (const auto& item : cases) {
+            context = item.name;
+            QTemporaryDir temp;
+            writeSummaryFixture(root, temp, item.summary, [&](auto grid) {
+                if (item.noU)
+                    grid->GetPointData()->RemoveArray("U");
+                else
+                    require(grid->GetPointData()->GetArray("U"),
+                            "unavailable summary fixture must retain PointData U");
+            });
+            ResultSession session;
+            require(session.open(temp.path()), qPrintable(session.error()));
+            ResultView view;
+            require(view.loadStep(session, 0), qPrintable(view.error()));
+            view.setWarpageScale(10);
+            checkNoOverlay(check, view);
+        }
+        context = "failed load clears previously visible overlay";
+        ResultSession session;
+        require(session.open(root.filePath("viewer_mixed")), qPrintable(session.error()));
+        ResultView view;
+        require(view.loadStep(session, 0), qPrintable(view.error()));
+        view.setWarpageScale(10);
+        checkOverlay(check, view, "Warpage scale x10");
+        require(!view.loadStep(session, 999), "nonexistent step must fail to load");
+        checkNoOverlay(check, view);
+        view.setWarpageScale(10);
+        checkNoOverlay(check, view);
+    });
+    run("warpage scale overlay in capture scene", [&](auto check) {
+        ResultSession session;
+        require(session.open(root.filePath("viewer_mixed")), qPrintable(session.error()));
+        ResultView view;
+        require(view.loadStep(session, 0), qPrintable(view.error()));
+        view.setWarpageScale(7.5);
+        context = "before capture";
+        checkOverlay(check, view, "Warpage scale x7.5");
+        QTemporaryDir temp;
+        require(temp.isValid(), "capture temporary directory");
+        check(view.capture(temp.filePath("scale.png")) == true, "scale capture must succeed");
+        context = "after capture";
+        checkOverlay(check, view, "Warpage scale x7.5");
+    });
+    run("warpage micrometer text", [&](auto check) {
+        const QJsonObject first{
+            {"step", 0}, {"name", "warpage_pv"}, {"value", 1.25e-06}, {"unit", "m"}};
+        auto second = first;
+        second["value"] = 3.21e-05;
+        auto zero = first;
+        zero["value"] = 0;
+        auto mm = first;
+        mm["unit"] = "mm";
+        auto upper = first;
+        upper["unit"] = "M";
+        auto missingUnit = first;
+        missingUnit.remove("unit");
+        auto unsolved = first;
+        unsolved["method"] = "not_solved";
+        auto wrongStep = second;
+        wrongStep["step"] = 1;
+        auto nonnumeric = first;
+        nonnumeric["value"] = "1.25e-06";
+        auto wrongName = second;
+        wrongName["name"] = "U_mag_max";
+        struct MicrometerCase {
+            QString name;
+            QJsonArray summary;
+            QString expected;
+        };
+        const std::vector<MicrometerCase> cases = {
+            {"1.25e-06 m", {first}, QStringLiteral("翘曲 PV = 1.250 µm")},
+            {"3.21e-05 m", {second}, QStringLiteral("翘曲 PV = 32.100 µm")},
+            {"zero m", {zero}, QStringLiteral("翘曲 PV = 0.000 µm")},
+            {"mm", {mm}, {}},
+            {"uppercase M", {upper}, {}},
+            {"missing unit", {missingUnit}, {}},
+            {"absent entry", {}, {}},
+            {"not_solved", {unsolved}, {}},
+            {"wrong step only", {wrongStep}, {}},
+            {"nonnumeric only", {nonnumeric}, {}},
+            {"wrong name only", {wrongName}, {}},
+            {"skip nonmatching entries",
+             {wrongStep, nonnumeric, wrongName, first},
+             QStringLiteral("翘曲 PV = 1.250 µm")},
+            {"first numeric duplicate wins", {first, second}, QStringLiteral("翘曲 PV = 1.250 µm")},
+            {"do not skip first duplicate in mm", {mm, first}, {}},
+            {"do not skip first duplicate without unit", {missingUnit, first}, {}}};
+        for (const auto& item : cases) {
+            context = item.name;
+            QTemporaryDir temp;
+            writeSummaryFixture(root, temp, item.summary);
+            ResultSession session;
+            require(session.open(temp.path()), qPrintable(session.error()));
+            ResultView view;
+            require(view.loadStep(session, 0), qPrintable(view.error()));
+            check(view.warpageMicrometerText() == item.expected,
+                  "micrometer text differs from hand-converted literal");
+            if (item.name == "1.25e-06 m") {
+                require(!view.loadStep(session, 999), "missing micrometer step must fail");
+                check(view.warpageMicrometerText().isEmpty(),
+                      "failed load retained micrometer text");
+            }
+        }
+        ResultView empty;
+        context = "not loaded";
+        check(empty.warpageMicrometerText().isEmpty(), "unloaded micrometer text must be empty");
+    });
+    run("summary label appends micrometer line", [&](auto check) {
+        auto checkLabel = [&](ResultControls& controls, ResultView& view, const QString& expected) {
+            QLabel* summaryLabel = nullptr;
+            for (auto label : controls.findChildren<QLabel*>())
+                if (label->text().startsWith(view.tmaxText() + "\n")) {
+                    require(!summaryLabel, "multiple summary labels");
+                    summaryLabel = label;
+                }
+            require(summaryLabel, "summary label missing");
+            const auto lines = summaryLabel->text().split('\n');
+            check(lines.size() == (expected.isEmpty() ? 4 : 5),
+                  "summary must have exactly 4 or 5 lines");
+            require(lines.size() >= 4, "original four summary lines missing");
+            const auto range = view.colorRange();
+            const auto field = range.valid ? QString("%1: min=%2 max=%3")
+                                                 .arg(view.colorBarTitle())
+                                                 .arg(range.min, 0, 'g', 16)
+                                                 .arg(range.max, 0, 'g', 16)
+                                           : QStringLiteral("无温度场");
+            check(lines[0] == view.tmaxText(), "first summary line changed");
+            check(lines[1] == field, "second summary line changed");
+            check(lines[2] == view.summary("warpage_pv"), "third summary line changed");
+            check(lines[3] == view.summary("U_mag_max"), "fourth summary line changed");
+            check(view.warpageMicrometerText() == expected, "summary micrometer accessor differs");
+            if (lines.size() == 5) {
+                check(lines[4] == expected,
+                      "fifth summary line differs from hand-converted literal");
+                check(lines[4] == view.warpageMicrometerText(),
+                      "fifth summary line differs from accessor");
+            }
+            if (range.valid)
+                checkSummaryLabel(controls, view);
+        };
+        QTemporaryDir temp, absent;
+        writeSummaryFixture(
+            root,
+            temp,
+            {QJsonObject{{"step", 0}, {"name", "warpage_pv"}, {"value", 1.25e-06}, {"unit", "m"}},
+             QJsonObject{{"step", 1}, {"name", "warpage_pv"}, {"value", 3.21e-05}, {"unit", "m"}}});
+        // Both steps share synthetic geometry; summary values are independently specified above.
+        QFile manifest(temp.filePath("manifest.json"));
+        require(manifest.open(QIODevice::ReadOnly), "two-step manifest read");
+        auto object = QJsonDocument::fromJson(manifest.readAll()).object();
+        manifest.close();
+        auto steps = object["steps"].toArray();
+        steps.append(QJsonObject{{"n", 1}, {"time", 1}, {"file", "step.vtkhdf"}});
+        object["steps"] = steps;
+        require(manifest.open(QIODevice::WriteOnly | QIODevice::Truncate),
+                "two-step manifest write");
+        const auto bytes = QJsonDocument(object).toJson();
+        require(manifest.write(bytes) == bytes.size(), "two-step manifest write incomplete");
+        manifest.close();
+        writeSummaryFixture(root, absent, {});
+        ResultSession session, absentSession;
+        require(session.open(temp.path()), qPrintable(session.error()));
+        require(absentSession.open(absent.path()), qPrintable(absentSession.error()));
+        ResultView view;
+        ResultControls controls(view, session);
+        context = "before loading";
+        checkLabel(controls, view, {});
+        require(view.loadStep(session, 0), qPrintable(view.error()));
+        context = "loaded step 0";
+        checkLabel(controls, view, QStringLiteral("翘曲 PV = 1.250 µm"));
+        context = "changed to step 1";
+        require(view.loadStep(session, 1), qPrintable(view.error()));
+        checkLabel(controls, view, QStringLiteral("翘曲 PV = 32.100 µm"));
+        context = "failed load";
+        require(!view.loadStep(session, 999), "nonexistent summary step must fail");
+        checkLabel(controls, view, {});
+        context = "no warpage_pv entry";
+        require(view.loadStep(absentSession, 0), qPrintable(view.error()));
+        checkLabel(controls, view, {});
+    });
+    return failures;
+}
 int acceptance(const QDir& root) {
     int failures = 0;
     auto run = [&](const char* name, auto test) {
@@ -2841,6 +3194,125 @@ with h5py.File(sys.argv[1], 'r+') as f:
         require(view.tmaxText() != previousTmax, "step combo did not load the next step");
         checkSummaryLabel(controls, view);
     });
+    run("step switch failure reason", [&] {
+        ResultSession source;
+        require(source.open(root.filePath("default")), qPrintable(source.error()));
+        const auto original = source.manifest();
+        QTemporaryDir temp;
+        require(temp.isValid(), "temporary step failure directory");
+        for (auto value : original["steps"].toArray()) {
+            const auto relative = value.toObject()["file"].toString();
+            const auto target = temp.filePath(relative);
+            require(QDir().mkpath(QFileInfo(target).absolutePath()), "temporary step directory");
+            if (!QFileInfo::exists(target))
+                require(
+                    QFile::copy(QDir(root.filePath("default")).absoluteFilePath(relative), target),
+                    "temporary step copy");
+        }
+        auto writeManifest = [&](const QJsonObject& manifest) {
+            QFile file(temp.filePath("manifest.json"));
+            require(file.open(QIODevice::WriteOnly | QIODevice::Truncate),
+                    "temporary step failure manifest open");
+            const auto bytes = QJsonDocument(manifest).toJson();
+            require(file.write(bytes) == bytes.size(), "temporary step failure manifest write");
+            file.close();
+        };
+        auto secondStepManifest = [&](const QJsonObject& changes, bool removeChecksum = false) {
+            auto manifest = original;
+            auto entries = manifest["steps"].toArray();
+            bool modified = false;
+            for (int i = 0; i < entries.size(); ++i) {
+                auto entry = entries[i].toObject();
+                if (entry["n"].toInteger(-1) != 1)
+                    continue;
+                for (auto it = changes.begin(); it != changes.end(); ++it)
+                    entry[it.key()] = it.value();
+                if (removeChecksum)
+                    entry.remove("checksum");
+                entries[i] = entry;
+                modified = true;
+            }
+            require(modified, "fixture step n=1 missing");
+            manifest["steps"] = entries;
+            return manifest;
+        };
+        auto checkSwitch = [&](const QJsonObject& manifest,
+                               const QString& expectedText,
+                               const QString& expectedError,
+                               bool repeatFailure = false) {
+            writeManifest(manifest);
+            ResultSession session;
+            require(session.open(temp.path()), qPrintable(session.error()));
+            ResultView view;
+            require(view.loadStep(session, 0), qPrintable(view.error()));
+            const auto previousTmax = view.tmaxText();
+            ResultControls controls(view, session);
+            QComboBox* steps = nullptr;
+            for (auto combo : controls.findChildren<QComboBox*>())
+                if (combo->count() > 1 && combo->itemText(0) == "0" && combo->itemText(1) == "1")
+                    steps = combo;
+            require(steps, "step combo missing for failure reason");
+            auto label = controls.findChild<QLabel*>("stepFailureLabel");
+            require(label, "stepFailureLabel missing");
+            require(label->wordWrap(), "step failure reason must wrap");
+            require(label->text().isEmpty() && label->isHidden(),
+                    "step failure reason must start empty and hidden");
+            controls.show();
+            controls.layout()->activate();
+            require(label->text().isEmpty() && label->isHidden(),
+                    "showing controls exposed an initial failure reason");
+            if (expectedText.isEmpty())
+                return;
+            auto checkFailure = [&] {
+                require(label->text() == expectedText, "step failure reason text mismatch");
+                require(label->isVisible(), "step failure reason must be visible");
+                require(view.error() == expectedError, "step failure changed view error");
+                require(view.error() == session.error(), "step failure changed session error");
+                checkClearedResultScene(view);
+            };
+            steps->setCurrentIndex(1);
+            checkFailure();
+            steps->setCurrentIndex(0);
+            require(label->text().isEmpty() && label->isHidden(),
+                    "successful step switch retained failure reason");
+            require(view.tmaxText() == previousTmax, "step switch did not restore step 0 T_max");
+            if (repeatFailure) {
+                steps->setCurrentIndex(1);
+                checkFailure();
+            }
+        };
+        checkSwitch(original, {}, {});
+        checkSwitch(
+            secondStepManifest({{"complete", false}}),
+            QStringLiteral(
+                "无法载入第 1 步结果：该步尚未写完（complete=false），请等求解结束后再打开"),
+            {});
+        checkSwitch(
+            secondStepManifest({{"file", "absent.vtkhdf"}}, true),
+            QStringLiteral("无法载入第 1 步结果：该步的 VTKHDF 文件不存在，求解可能未完成或已失败"),
+            {},
+            true);
+        checkSwitch(secondStepManifest({{"checksum", QString(64, QLatin1Char('0'))}}),
+                    QStringLiteral("无法载入第 1 步结果：step checksum mismatch"),
+                    QStringLiteral("step checksum mismatch"));
+
+        auto empty = original;
+        empty["steps"] = QJsonArray{};
+        writeManifest(empty);
+        ResultSession session;
+        require(session.open(temp.path()), qPrintable(session.error()));
+        require(session.steps().isEmpty(), "empty step fixture was not empty");
+        ResultView view;
+        ResultControls controls(view, session);
+        auto label = controls.findChild<QLabel*>("stepFailureLabel");
+        require(label, "stepFailureLabel missing for empty steps");
+        require(label->text().isEmpty() && label->isHidden(),
+                "empty steps must leave failure reason empty and hidden");
+        controls.show();
+        controls.layout()->activate();
+        require(label->text().isEmpty() && label->isHidden(),
+                "showing empty step controls exposed a failure reason");
+    });
     run("optional T_max location", [&] {
         ResultSession source;
         require(source.open(root.filePath("default")), qPrintable(source.error()));
@@ -3369,5 +3841,6 @@ int main(int argc, char** argv) {
     failures += acceptance(root);
     failures += obliqueAndTemperatureAcceptance(root);
     failures += autoWarpageScaleAcceptance(root);
+    failures += warpageOverlayAcceptance(root);
     return failures ? 1 : 0;
 }

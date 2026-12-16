@@ -2,6 +2,7 @@
 #include "ImportController.hpp"
 #include "ImportSourceDialog.hpp"
 #include "MainWindow.hpp"
+#include "PreviewController.hpp"
 #include "ResultControls.hpp"
 #include "ResultView.hpp"
 #include "StackEditor.hpp"
@@ -18,8 +19,11 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
+#include <QLineEdit>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSurfaceFormat>
@@ -144,7 +148,12 @@ void wiring(Window& w, const QString& samples) {
             "summary readable");
     require(w.openResultsPath(samples + "/hex_only/manifest.json"), "open uncut results again");
     require(w.resultView()->error().isEmpty(), "uncut result view");
+    auto* previousView = w.resultView();
     require(!w.openResultsPath(samples + "/missing/manifest.json"), "invalid results rejected");
+    require(w.resultView() == previousView, "failed open keeps the previous result view");
+    require(w.property("openResultsErrorText").toString() ==
+                QStringLiteral("无法打开结果：结果目录不存在"),
+            "missing directory has exact Chinese openResultsErrorText");
     require(w.centralWidget() == w.resultView(), "preserve results on failure");
 }
 void selectableEcadFilters(MainWindow& w) {
@@ -220,6 +229,118 @@ void assemblyWiring(MainWindow& w) {
     import(upper);
 }
 namespace {
+int convectionDefaultAcceptance() {
+    int failures = 0;
+    const auto run = [&](const char* name, auto test) {
+        try {
+            test();
+            std::cout << "PASS convection default: " << name << '\n';
+        } catch (const std::exception& e) {
+            ++failures;
+            std::cerr << "FAIL convection default: " << name << ": " << e.what() << '\n';
+        }
+    };
+    const auto action = [](MainWindow& window, const QString& text) {
+        for (auto* candidate : window.findChildren<QAction*>())
+            if (candidate->text() == text)
+                return candidate;
+        require(false, qPrintable(QString("missing exact menu action: ") + text));
+        return static_cast<QAction*>(nullptr);
+    };
+    const auto countLoads = [](const Json& document, const char* type) {
+        std::size_t count = 0;
+        if (document.contains("loads"))
+            for (const auto& load : document.at("loads").array_range())
+                if (load.at("type") == type)
+                    ++count;
+        return count;
+    };
+    run("empty window", [&] {
+        MainWindow window;
+        auto* convection = action(window, QString("Add convection load (zmax)"));
+        const auto before = window.document()->toJson();
+        convection->trigger();
+        const auto after = window.document()->toJson();
+        require(after == before, "convection action preserves empty document");
+        require(countLoads(after, "convection") == 0, "empty window has no convection load");
+    });
+    run("nonthermal rejection and thermal insertions", [&] {
+        MainWindow window;
+        require(
+            window.openCase(QString(CHIPCAE_REPOSITORY) + "/schema/examples/fcbga_demo.case.json"),
+            "open convection acceptance case");
+        auto* thermal = action(window, QString("Thermal"));
+        auto* convection = action(window, QString("Add convection load (zmax)"));
+        const auto nonthermal = window.document()->toJson();
+        convection->trigger();
+        const auto rejected = window.document()->toJson();
+        require(rejected == nonthermal, "convection action preserves nonthermal document");
+        require(countLoads(rejected, "convection") == 0, "nonthermal case has no convection load");
+
+        thermal->trigger();
+        const auto thermalDocument = window.document()->toJson();
+        bool hasThermal = false;
+        for (const auto& physics : thermalDocument.at("physics").array_range())
+            hasThermal |= physics.at("id") == "thermal";
+        require(hasThermal, "Thermal action enables thermal physics");
+        require(countLoads(thermalDocument, "uniform_temperature") == 0,
+                "Thermal action removes uniform temperature");
+        require(countLoads(thermalDocument, "fixed_temperature") > 0,
+                "Thermal action supplies a fixed-temperature boundary");
+        require(countLoads(thermalDocument, "convection") == 0,
+                "Thermal action does not create convection before the menu trigger");
+        const auto beforeLoads = thermalDocument.at("loads");
+        const auto count = beforeLoads.size();
+        convection->trigger();
+        const auto firstLoads = window.document()->toJson().at("loads");
+        require(firstLoads.size() == count + 1, "first convection action appends exactly one load");
+        require(countLoads(window.document()->toJson(), "convection") == 1,
+                "first convection action creates exactly one convection load");
+        for (std::size_t i = 0; i < count; ++i)
+            require(firstLoads.at(i) == beforeLoads.at(i), "first insertion preserves prior loads");
+        const auto first = firstLoads.at(count);
+        require(first.at("type") == "convection", "first appended load has exact convection type");
+        require(first.contains("id") && first.at("id").is_string() && !first.at("id").empty(),
+                "first appended convection has a generated nonempty ID");
+        require(window.document()->validate().empty(), "first convection insertion validates");
+
+        convection->trigger();
+        const auto secondLoads = window.document()->toJson().at("loads");
+        require(secondLoads.size() == count + 2,
+                "repeated convection action appends exactly one more load");
+        require(countLoads(window.document()->toJson(), "convection") == 2,
+                "repeated convection action leaves exactly two convection loads");
+        for (std::size_t i = 0; i < firstLoads.size(); ++i)
+            require(secondLoads.at(i) == firstLoads.at(i),
+                    "repeated insertion preserves all previous loads");
+        const auto second = secondLoads.at(count + 1);
+        require(second.at("type") == "convection",
+                "second appended load has exact convection type");
+        require(second.contains("id") && second.at("id").is_string() && !second.at("id").empty(),
+                "second appended convection has a generated nonempty ID");
+        require(second.at("id") != first.at("id"), "repeated insertions generate distinct IDs");
+        require(window.document()->validate().empty(), "repeated convection insertion validates");
+
+        // Specification literal from the brief and demo_gate, independent of the menu callback.
+        const auto expected =
+            Json::parse(R"({"type":"convection","target":"face:zmax","h":10,"T_inf":298.15})");
+        for (const auto& loads : {firstLoads, secondLoads})
+            for (std::size_t i = count; i < loads.size(); ++i) {
+                auto appended = loads.at(i);
+                appended.erase("id");
+                run("appended default object", [&] {
+                    if (appended != expected)
+                        std::cerr << "expected " << expected << ", got " << appended << '\n';
+                    require(appended == expected, "appended convection must match specification");
+                });
+                run("numeric h is exactly 10", [&] {
+                    require(appended.at("h").is_number(), "convection h must be a JSON number");
+                    require(appended.at("h") == Json(10), "convection h must equal JSON number 10");
+                });
+            }
+    });
+    return failures;
+}
 void writeBytes(const QString& path, const QByteArray& bytes) {
     require(QDir().mkpath(QFileInfo(path).absolutePath()), "create fixture parent");
     QFile file(path);
@@ -235,6 +356,184 @@ void copyResults(const QString& source, const QString& target) {
         require(QDir().mkpath(QFileInfo(destination).absolutePath()), "create result subdirectory");
         require(QFile::copy(path, destination), "copy synthetic result fixture");
     }
+}
+int resultsErrorAcceptance(const QString& samples) {
+    int failures = 0;
+    const auto run = [&](const QString& name, auto test) {
+        const int before = failures;
+        try {
+            test();
+            if (failures == before)
+                std::cout << "PASS results error: " << name.toStdString() << '\n';
+        } catch (const std::exception& e) {
+            ++failures;
+            std::cerr << "FAIL results error: " << name.toStdString() << ": " << e.what() << '\n';
+        }
+    };
+    const auto expectText = [&](MainWindow& window, const QString& expected) {
+        const auto actual = window.property("openResultsErrorText");
+        require(actual.metaType().id() == QMetaType::QString && actual.toString() == expected,
+                qPrintable(QString("openResultsErrorText: valid=%1, expected=[%2], actual=[%3]")
+                               .arg(actual.isValid())
+                               .arg(expected, actual.toString())));
+    };
+    QTemporaryDir temp;
+    require(temp.isValid(), "results error temporary directory");
+    const auto defaultManifest = samples + "/default/manifest.json";
+    const auto readManifest = [&](const QString& path) {
+        QFile file(path);
+        require(file.open(QIODevice::ReadOnly), "read error fixture manifest");
+        QJsonParseError error;
+        const auto document = QJsonDocument::fromJson(file.readAll(), &error);
+        require(error.error == QJsonParseError::NoError && document.isObject(),
+                "error fixture manifest parses as JSON object");
+        return document.object();
+    };
+    run("failure reasons, repeated failure and successful recovery", [&] {
+        MainWindow window;
+        require(window.openResultsPath(defaultManifest), "open results before error cases");
+        const auto checkFailure =
+            [&](const QString& name, const QString& path, const QString& expected) {
+                for (int attempt = 1; attempt <= 2; ++attempt) {
+                    auto* previousView = window.resultView();
+                    require(previousView != nullptr, "error case starts with an existing view");
+                    require(!window.openResultsPath(path), "invalid results return false");
+                    require(window.resultView() == previousView &&
+                                window.centralWidget() == previousView,
+                            "failed replacement preserves old result view and central widget");
+                    run(QString("%1 attempt %2").arg(name).arg(attempt),
+                        [&] { expectText(window, expected); });
+                }
+                run(name + " recovery", [&] {
+                    require(window.openResultsPath(defaultManifest),
+                            "valid results recover after error");
+                    expectText(window, QStringLiteral(""));
+                });
+            };
+        checkFailure("missing directory",
+                     temp.filePath("absent/manifest.json"),
+                     QStringLiteral("无法打开结果：结果目录不存在"));
+        const auto noManifest = temp.filePath("no-manifest");
+        require(QDir().mkpath(noManifest), "create directory without manifest");
+        checkFailure("missing manifest",
+                     noManifest + "/manifest.json",
+                     QStringLiteral("无法打开结果：目录中没有 manifest.json"));
+        const auto emptyManifest = temp.filePath("empty-manifest/manifest.json");
+        writeBytes(emptyManifest, {});
+        checkFailure("zero-byte manifest",
+                     emptyManifest,
+                     QStringLiteral("无法打开结果：manifest.json 不是合法 JSON"));
+        for (const auto& name : {"empty-steps", "missing-step", "incomplete-step"}) {
+            const auto pack = temp.filePath(name);
+            copyResults(samples + "/default", pack);
+            const auto path = pack + "/manifest.json";
+            auto manifest = readManifest(path);
+            auto steps = manifest["steps"].toArray();
+            require(!steps.isEmpty() && steps.first().isObject(), "default has a first step");
+            QString expected;
+            if (QString(name) == "empty-steps") {
+                steps = QJsonArray{};
+                expected = QStringLiteral("无法打开结果：清单中没有任何结果步（steps 为空），"
+                                          "求解可能未完成或已失败，请查看运行日志");
+            } else {
+                auto step = steps.first().toObject();
+                // Nonzero, wider-than-int n catches array-index and narrowing mistakes.
+                step["n"] = qint64{4294967313};
+                const auto n = step["n"].toInteger();
+                if (QString(name) == "missing-step") {
+                    step["file"] = "absent.vtkhdf";
+                    step.remove("checksum");
+                    expected = QStringLiteral("无法载入第 %1 步结果：该步的 VTKHDF 文件不存在，"
+                                              "求解可能未完成或已失败")
+                                   .arg(n);
+                } else {
+                    step["complete"] = false;
+                    expected =
+                        QStringLiteral("无法载入第 %1 步结果：该步尚未写完（complete=false），"
+                                       "请等求解结束后再打开")
+                            .arg(n);
+                }
+                steps[0] = step;
+            }
+            manifest["steps"] = steps;
+            writeBytes(path, QJsonDocument(manifest).toJson());
+            checkFailure(name, path, expected);
+        }
+        checkFailure(
+            "unmapped session error",
+            samples + "/unsupported/manifest.json",
+            QStringLiteral("无法打开结果：unsupported event_log_format (only 1 supported)"));
+        const auto badChecksum = samples + "/bad_checksum/manifest.json";
+        const auto n =
+            readManifest(badChecksum)["steps"].toArray().first().toObject()["n"].toInteger();
+        checkFailure("view error takes precedence over warnings",
+                     badChecksum,
+                     QStringLiteral("无法载入第 %1 步结果：step checksum mismatch").arg(n));
+    });
+    run("mesh digest Cancel clears a previous error and preserves results", [&] {
+        MainWindow window;
+        require(
+            window.openCase(QString(CHIPCAE_REPOSITORY) + "/schema/examples/fcbga_demo.case.json"),
+            "open case for digest cancellation");
+        const auto controllers = window.findChildren<PreviewController*>();
+        require(controllers.size() == 1, "window owns a preview controller");
+        auto* controller = controllers.first();
+        const auto input = temp.filePath("preview-input.json");
+        writeBytes(input,
+                   QJsonDocument(
+                       QJsonObject{{"mock", QJsonObject{{"fixture", samples + "/legacy.vtkhdf"}}}})
+                       .toJson());
+        QEventLoop loop;
+        bool finished = false, success = false;
+        QObject::connect(controller, &PreviewController::finished, &loop, [&](bool ok) {
+            finished = true;
+            success = ok;
+            loop.quit();
+        });
+        QTimer::singleShot(5000, &loop, &QEventLoop::quit);
+        // Exercise the window's real preview completion handler with the existing CLI mock.
+        require(controller->start(window.document(),
+                                  input,
+                                  temp.filePath("preview.vtkhdf"),
+                                  {},
+                                  PYTHON_EXECUTABLE,
+                                  {QString(CHIPCAE_REPOSITORY) + "/desktop/tools/mock_preview.py"}),
+                "start digest preview");
+        if (!finished)
+            loop.exec();
+        require(finished && success && controller->digest().has_value() && window.previewView(),
+                "real preview finishes successfully with mesh digest and displayed view");
+        window.setMeshDigestDialogChoice(MainWindow::MeshDigestDialogChoice::Accept);
+        require(window.openResultsPath(defaultManifest), "open old result after preview");
+        const auto pack = temp.filePath("digest-mismatch");
+        copyResults(samples + "/default", pack);
+        const auto path = pack + "/manifest.json";
+        auto manifest = readManifest(path);
+        auto hash = QString::fromStdString(controller->digest()->mesh_sha256);
+        require(!hash.isEmpty(), "preview digest is nonempty");
+        hash[0] = hash[0] == 'a' ? 'b' : 'a';
+        manifest.remove("mesh_sha256");
+        auto mesh = manifest["mesh"].toObject();
+        mesh["mesh_sha256"] = hash;
+        manifest["mesh"] = mesh;
+        writeBytes(path, QJsonDocument(manifest).toJson());
+        auto* previousView = window.resultView();
+        require(!window.openResultsPath(temp.filePath("before-cancel/manifest.json")),
+                "produce an ordinary error before digest cancellation");
+        require(window.resultView() == previousView && window.centralWidget() == previousView,
+                "ordinary failure before Cancel preserves old result view");
+        run("error before Cancel",
+            [&] { expectText(window, QStringLiteral("无法打开结果：结果目录不存在")); });
+        window.setMeshDigestDialogChoice(MainWindow::MeshDigestDialogChoice::Cancel);
+        require(!window.openResultsPath(path), "digest Cancel returns false");
+        require(window.lastMeshDigestCompare() == MeshSha256Compare::Mismatch &&
+                    window.lastOpenCancelledForMeshDigest(),
+                "Cancel is due to a real digest mismatch");
+        require(window.resultView() == previousView && window.centralWidget() == previousView,
+                "digest Cancel preserves old result view and central widget");
+        expectText(window, QStringLiteral(""));
+    });
+    return failures;
 }
 Json resultStack() {
     return Json::parse(R"({"id":"result_stack","unit":"m","outline":{"box":[0,0,0.02,0.02]},
@@ -275,6 +574,243 @@ ResultControls* resultControls(MainWindow& window) {
         if (auto* controls = dynamic_cast<ResultControls*>(widget))
             return controls;
     return nullptr;
+}
+QByteArray readExportPng(const QString& path) {
+    require(QFileInfo::exists(path) && QFileInfo(path).size() > 0,
+            "export PNG exists and is nonempty");
+    QFile file(path);
+    require(file.open(QIODevice::ReadOnly), "read exported PNG");
+    return file.readAll();
+}
+QByteArray exportWatermark(const QByteArray& bytes) {
+    require(bytes.startsWith(QByteArray::fromHex("89504e470d0a1a0a")), "PNG signature");
+    bool found = false;
+    QByteArray value;
+    for (qsizetype pos = 8; pos < bytes.size();) {
+        require(bytes.size() - pos >= 12, "PNG chunk header and CRC bounds");
+        quint32 length = 0;
+        for (int i = 0; i < 4; ++i)
+            length = (length << 8) | static_cast<unsigned char>(bytes[pos + i]);
+        require(length <= static_cast<quint64>(bytes.size() - pos - 12), "PNG chunk bounds");
+        if (bytes.mid(pos + 4, 4) == "tEXt") {
+            const auto text = bytes.mid(pos + 8, length);
+            const auto separator = text.indexOf('\0');
+            if (separator >= 0 && text.left(separator) == "chipcae.watermark") {
+                require(!found, "exactly one chipcae.watermark tEXt chunk");
+                found = true;
+                value = text.mid(separator + 1);
+            }
+        }
+        pos += static_cast<qsizetype>(length) + 12;
+    }
+    require(found, "missing chipcae.watermark tEXt chunk");
+    return value;
+}
+QPushButton* exportPngButton(MainWindow& window) {
+    auto* controls = resultControls(window);
+    require(controls != nullptr, "export result controls exist");
+    QList<QPushButton*> matches;
+    for (auto* button : controls->findChildren<QPushButton*>())
+        if (button->text() == QStringLiteral("导出 PNG"))
+            matches.append(button);
+    require(matches.size() == 1, "exactly one button titled 导出 PNG");
+    return matches.front();
+}
+int exportPngAcceptance(const QString& samples) {
+    int failures = 0;
+    const auto run = [&](const QString& name, auto test) {
+        try {
+            test();
+            std::cout << "PASS export PNG: " << name.toStdString() << '\n';
+        } catch (const std::exception& e) {
+            ++failures;
+            std::cerr << "FAIL export PNG: " << name.toStdString() << ": " << e.what() << '\n';
+        }
+    };
+    const bool nativeDialogsDisabled = QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    run("export PNG button routes through captureResults", [&] {
+        QTemporaryDir temp;
+        require(temp.isValid(), "export PNG temporary directory");
+        const auto packA = temp.filePath("mock");
+        const auto packB = temp.filePath("precomputed");
+        const auto packC = temp.filePath("real");
+        for (const auto& pack : {packA, packB, packC})
+            copyResults(samples + "/default", pack);
+        require(!QFileInfo::exists(packA + "/provenance.json"), "MOCK fixture has no provenance");
+        const auto writeProvenance = [&](const QString& pack, const QString& source) {
+            writeBytes(pack + "/provenance.json",
+                       QJsonDocument(QJsonObject{{"schema", "chipcae.provenance/0.1"},
+                                                 {"source", source},
+                                                 {"generated_at", "2026-12-01T00:00:00Z"}})
+                           .toJson());
+        };
+        writeProvenance(packB, "precomputed");
+        writeProvenance(packC, "real");
+        const auto clickExport =
+            [&](MainWindow& window, const QString& png, const QByteArray& expected) {
+                auto* button = exportPngButton(window);
+                window.setProperty("exportScreenshotPath", png);
+                // The unfixed button ignores the property and opens a modal dialog. Drive that
+                // real path too, so RED reports missing metadata rather than a modal timeout.
+                bool openedDialog = false;
+                QTimer dialogDriver;
+                QObject::connect(&dialogDriver, &QTimer::timeout, &dialogDriver, [&] {
+                    for (auto* widget : QApplication::topLevelWidgets()) {
+                        if (auto* dialog = qobject_cast<QFileDialog*>(widget);
+                            dialog && dialog->isVisible()) {
+                            openedDialog = true;
+                            if (auto* edit = dialog->findChild<QLineEdit*>("fileNameEdit")) {
+                                edit->setText(png);
+                                QMetaObject::invokeMethod(dialog, "accept", Qt::DirectConnection);
+                            } else {
+                                dialog->reject();
+                            }
+                        }
+                    }
+                });
+                dialogDriver.start(10);
+                button->click();
+                dialogDriver.stop();
+                const auto bytes = readExportPng(png);
+                require(exportWatermark(bytes) == expected, "button watermark UTF-8 equality");
+                require(window.property("exportScreenshotPath").toString().isEmpty(),
+                        "exportScreenshotPath is consumed and cleared");
+                require(!openedDialog, "nonempty exportScreenshotPath bypasses the file dialog");
+                return bytes;
+            };
+        MainWindow window;
+        require(window.openResultsPath(packA + "/manifest.json"), "open MOCK export results");
+        const auto pngA = temp.filePath("mock.png");
+        const auto firstBytes = clickExport(window, pngA, QByteArray("MOCK"));
+        MainWindow precomputedWindow;
+        require(precomputedWindow.openResultsPath(packB + "/manifest.json"),
+                "open precomputed export results");
+        clickExport(
+            precomputedWindow, temp.filePath("precomputed.png"), QStringLiteral("预计算").toUtf8());
+        MainWindow realWindow;
+        require(realWindow.openResultsPath(packC + "/manifest.json"), "open real export results");
+        clickExport(realWindow, temp.filePath("real.png"), QByteArray{});
+        require(window.openResultsPath(packB + "/manifest.json"),
+                "reopen with precomputed results");
+        const auto reopenedBytes =
+            clickExport(window, temp.filePath("reopened.png"), QStringLiteral("预计算").toUtf8());
+        require(readExportPng(pngA) == firstBytes, "reopened export preserves all first PNG bytes");
+        const auto pngMenu = temp.filePath("menu.png");
+        require(window.captureResults(pngMenu), "menu captureResults succeeds");
+        require(exportWatermark(readExportPng(pngMenu)) == exportWatermark(reopenedBytes),
+                "menu and button watermark bytes match for the same results");
+    });
+    run("export PNG appends a suffix only when the selected path has none", [&] {
+        QTemporaryDir temp;
+        require(temp.isValid(), "export suffix temporary directory");
+        const auto pack = temp.filePath("results");
+        copyResults(samples + "/default", pack);
+        MainWindow window;
+        require(window.openResultsPath(pack + "/manifest.json"), "open export suffix results");
+        auto* button = exportPngButton(window);
+        const struct {
+            const char* selected;
+            const char* expected;
+        } paths[] = {{"bare", "bare.png"},
+                     {"existing.png", "existing.png"},
+                     {"existing.custom", "existing.custom"}};
+        for (const auto& path : paths) {
+            const auto selected = temp.filePath(path.selected);
+            const auto expected = temp.filePath(path.expected);
+            window.setProperty("exportScreenshotPath", selected);
+            button->click();
+            require(QFileInfo::exists(expected), "export adds .png only for a suffixless path");
+            require(exportWatermark(readExportPng(expected)) == "MOCK",
+                    "normalized export path retains the watermark");
+            require(!QFileInfo::exists(expected + ".png"), "export does not duplicate the suffix");
+            if (selected != expected)
+                require(!QFileInfo::exists(selected), "export does not leave a suffixless file");
+            require(window.property("exportScreenshotPath").toString().isEmpty(),
+                    "suffix normalization consumes the export path property");
+        }
+        const auto selected = temp.filePath("dialog-bare");
+        bool sawDialog = false;
+        QTimer dialogDriver;
+        QObject::connect(&dialogDriver, &QTimer::timeout, &dialogDriver, [&] {
+            for (auto* widget : QApplication::topLevelWidgets()) {
+                if (auto* dialog = qobject_cast<QFileDialog*>(widget);
+                    dialog && dialog->isVisible()) {
+                    sawDialog = true;
+                    // selectFile() can leave the focused filename field empty on a visible dialog.
+                    if (auto* edit = dialog->findChild<QLineEdit*>("fileNameEdit")) {
+                        edit->setText(selected);
+                        QMetaObject::invokeMethod(dialog, "accept", Qt::DirectConnection);
+                    } else {
+                        dialog->reject();
+                    }
+                }
+            }
+        });
+        dialogDriver.start(10);
+        QTimer watchdog;
+        watchdog.setSingleShot(true);
+        QObject::connect(&watchdog, &QTimer::timeout, &watchdog, [] {
+            for (auto* widget : QApplication::topLevelWidgets())
+                if (auto* dialog = qobject_cast<QDialog*>(widget); dialog && dialog->isVisible())
+                    dialog->reject();
+        });
+        watchdog.start(5000);
+        button->click();
+        dialogDriver.stop();
+        const bool returnedBeforeWatchdog = watchdog.isActive();
+        watchdog.stop();
+        require(returnedBeforeWatchdog, "save dialog accepts the filename before the watchdog");
+        require(sawDialog, "empty property opens the export save dialog");
+        require(QFileInfo::exists(selected + ".png"), "dialog bare filename gets a .png suffix");
+        require(!QFileInfo::exists(selected), "dialog export does not leave a suffixless file");
+        require(exportWatermark(readExportPng(selected + ".png")) == "MOCK",
+                "dialog export retains the watermark");
+    });
+    run("empty export path and cancelled dialog leave no output or error popup", [&] {
+        QTemporaryDir temp;
+        require(temp.isValid(), "cancel export temporary directory");
+        const auto pack = temp.filePath("results");
+        copyResults(samples + "/default", pack);
+        const auto output = temp.filePath("output");
+        require(QDir().mkpath(output), "create empty export directory");
+        MainWindow window;
+        require(window.openResultsPath(pack + "/manifest.json"), "open cancel export results");
+        auto* button = exportPngButton(window);
+        window.setProperty("exportScreenshotPath", QString{});
+        const auto before = QDir(output).entryList(QDir::AllEntries | QDir::Hidden);
+        bool sawDialog = false, correctTitle = false, correctFilter = false, sawError = false;
+        QTimer dialogDriver;
+        QObject::connect(&dialogDriver, &QTimer::timeout, &dialogDriver, [&] {
+            for (auto* widget : QApplication::topLevelWidgets()) {
+                if (!widget->isVisible())
+                    continue;
+                if (auto* dialog = qobject_cast<QFileDialog*>(widget)) {
+                    sawDialog = true;
+                    correctTitle = dialog->windowTitle() == QStringLiteral("导出截图");
+                    correctFilter = dialog->nameFilters() == QStringList{"PNG (*.png)"};
+                    dialog->setDirectory(output);
+                    dialog->reject();
+                } else if (auto* error = qobject_cast<QMessageBox*>(widget)) {
+                    sawError = true;
+                    error->reject();
+                }
+            }
+        });
+        dialogDriver.start(10);
+        button->click();
+        QApplication::processEvents();
+        dialogDriver.stop();
+        require(sawDialog && correctTitle && correctFilter,
+                "empty property opens 导出截图 dialog with PNG (*.png) filter");
+        require(QDir(output).entryList(QDir::AllEntries | QDir::Hidden) == before,
+                "cancel export preserves output directory entries");
+        require(!sawError, "cancel export does not show an error popup");
+        require(window.property("exportScreenshotPath").toString().isEmpty(),
+                "cancel export leaves the path empty");
+    });
+    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, nativeDialogsDisabled);
+    return failures;
 }
 int resultsStackAcceptance(const QString& samples) {
     int failures = 0;
@@ -683,7 +1219,11 @@ int main(int argc, char** argv) {
         std::cerr << e.what() << '\n';
         ++failures;
     }
-    if (argc > 1)
+    failures += convectionDefaultAcceptance();
+    if (argc > 1) {
         failures += resultsStackAcceptance(QString::fromLocal8Bit(argv[1]));
+        failures += resultsErrorAcceptance(QString::fromLocal8Bit(argv[1]));
+        failures += exportPngAcceptance(QString::fromLocal8Bit(argv[1]));
+    }
     return failures ? 1 : 0;
 }

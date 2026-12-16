@@ -69,6 +69,63 @@ struct ArchiveReader::State {
             mz_zip_reader_end(&zip);
     }
 };
+namespace {
+bool matrix_path(std::string_view path) {
+    return path == "matrix/matrix" || path == "matrix/matrix.Z" || path == "matrix/matrix.z";
+}
+void normalize_common_root(std::vector<ArchiveEntry>& entries,
+                           std::vector<std::uint64_t>& offsets,
+                           std::vector<mz_uint>& zip_indices,
+                           std::vector<bool>& zip_supported,
+                           std::vector<std::string>& zip_reasons,
+                           bool zipped) {
+    if (entries.empty())
+        return;
+    const auto root = entries.front().path.substr(0, entries.front().path.find('/'));
+    bool has_matrix = false;
+    // Inspect canonical indexed paths without changing transport validation or accounting.
+    for (const auto& entry : entries) {
+        const std::string_view path = entry.path;
+        if (matrix_path(path))
+            return;
+        const auto slash = path.find('/');
+        if (path.substr(0, slash) != root || (!entry.is_dir && slash == std::string_view::npos))
+            return;
+        if (!entry.is_dir && matrix_path(path.substr(slash + 1)))
+            has_matrix = true;
+    }
+    if (!has_matrix)
+        return;
+
+    // Strip exactly one level; compact every active transport array in the same stable order.
+    std::size_t retained = 0;
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        auto& entry = entries[i];
+        if (entry.is_dir && entry.path == root)
+            continue;
+        entry.path.erase(0, root.size() + 1);
+        if (retained != i) {
+            entries[retained] = std::move(entry);
+            if (zipped) {
+                zip_indices[retained] = zip_indices[i];
+                zip_supported[retained] = zip_supported[i];
+                zip_reasons[retained] = std::move(zip_reasons[i]);
+            } else {
+                offsets[retained] = offsets[i];
+            }
+        }
+        ++retained;
+    }
+    entries.resize(retained);
+    if (zipped) {
+        zip_indices.resize(retained);
+        zip_supported.resize(retained);
+        zip_reasons.resize(retained);
+    } else {
+        offsets.resize(retained);
+    }
+}
+} // namespace
 ArchiveReader::ArchiveReader(const std::filesystem::path& input)
     : ArchiveReader(input, ArchiveLimits{}) {}
 ArchiveReader::ArchiveReader(const std::filesystem::path& input, const ArchiveLimits& limits)
@@ -291,9 +348,6 @@ ArchiveReader::ArchiveReader(const std::filesystem::path& input, const ArchiveLi
                                                : st.m_is_encrypted ? "zip encryption"
                                                : supported         ? ""
                                                                    : "zip compression method";
-                    if (!supported)
-                        s.unsupported.push_back(
-                            {"IMPORT_UNSUPPORTED_ELEMENT", rel + ": " + reason, 0});
                     s.zip_reasons.push_back(reason);
                     s.entries.push_back(
                         {rel, st.m_uncomp_size, st.m_is_directory != 0, st.m_comp_size});
@@ -304,6 +358,16 @@ ArchiveReader::ArchiveReader(const std::filesystem::path& input, const ArchiveLi
                 fail("unsupported archive extension");
                 return;
             }
+        }
+        if (!s.directory)
+            normalize_common_root(
+                s.entries, s.offsets, s.zip_indices, s.zip_supported, s.zip_reasons, s.zipped);
+        if (s.zipped) {
+            for (std::size_t i = 0; i < s.entries.size(); ++i)
+                if (!s.zip_supported[i])
+                    s.unsupported.push_back({"IMPORT_UNSUPPORTED_ELEMENT",
+                                             s.entries[i].path + ": " + s.zip_reasons[i],
+                                             0});
         }
         for (const auto& entry : s.entries) {
             if (!entry.is_dir && lower(entry.path).ends_with(".z"))

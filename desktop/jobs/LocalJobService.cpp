@@ -131,6 +131,10 @@ LocalJobService::~LocalJobService() {
         }
     }
 }
+QString LocalJobService::lastStderrLine(const std::string& runId) const {
+    auto it = runs_.find(runId);
+    return it != runs_.end() ? it->second->lastStderr : QString();
+}
 LocalJobService::Run& LocalJobService::run(const std::string& id) {
     auto it = runs_.find(id);
     if (it == runs_.end())
@@ -218,6 +222,20 @@ jobs::Job LocalJobService::Submit(const jobs::SubmitRequest& request,
                                               QString::fromStdString(j.result_dir()));
         active.mpi = command.program == config_.mpi;
         active.worker = std::make_unique<PreviewWorker>();
+        connect(active.worker.get(),
+                &PreviewWorker::stderrLine,
+                this,
+                [this, id](const QByteArray& line) {
+                    const QString s = QString::fromUtf8(line).trimmed();
+                    if (!s.isEmpty()) {
+                        qsizetype length = 512;
+                        // Use 511 QChars if the 512-QChar limit would split a surrogate pair.
+                        if (s.size() > length && s.at(length - 1).isHighSurrogate() &&
+                            s.at(length).isLowSurrogate())
+                            --length;
+                        run(id).lastStderr = s.left(length);
+                    }
+                });
         connect(active.worker.get(), &PreviewWorker::started, this, [this, id](qint64 pid) {
             auto& r = run(id);
             if (terminal(r.job.state()))

@@ -143,6 +143,7 @@ solve 补齐错误名和原因属 M3 后续产品工作，本 PR 不改产品代
 该输入故意在 silicon 层中放置旋转 copper region；copper 卡尚未入库，不能捏造参数。
 
 `box_parts_regions.stack.json` 是独立手写基准；STEP 和 regions 使用相同 case。
+圆角帽盖由两层无孔凸圆角截面叠成：下层是 44×32×1 mm、圆角半径 2 mm 的实心圆角块（无矩形内腔），上层是 36×24×0.5 mm、圆角半径 2 mm 的较小实心圆角盖。
 圆角帽盖和旋转 15° 的有孔环是 v1.0 的 C 级负例：分别要求 PART_NOT_PRISMATIC，
 details 前缀分别为 `cut_unsupported: multiple distinct cut sections` 和
 `cut_unsupported: holed non-rectilinear section`。正例由轴对齐方环和凸八边形盖板承担。
