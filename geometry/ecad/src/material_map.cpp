@@ -5,9 +5,10 @@
 
 #include <algorithm>
 #include <cctype>
-#include <charconv>
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
+#include <locale.h>
 #include <map>
 #include <optional>
 #include <regex>
@@ -16,6 +17,9 @@
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#ifdef __APPLE__
+#include <xlocale.h>
+#endif
 
 namespace chipcae::geometry::ecad {
 namespace {
@@ -128,9 +132,24 @@ bool positive_number(std::string_view text, double& value) {
                                     std::regex::ECMAScript);
     if (!std::regex_match(text.begin(), text.end(), grammar))
         return false;
-    const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
-    return parsed.ec == std::errc{} && parsed.ptr == text.data() + text.size() &&
-           std::isfinite(value) && value > 0;
+    // Older Apple libc++ lacks floating-point from_chars. Bound strtod_l to this token.
+    const std::string token(text);
+    char* end = nullptr;
+#ifdef _WIN32
+    const auto locale = _create_locale(LC_NUMERIC, "C");
+    if (!locale)
+        return false;
+    value = _strtod_l(token.c_str(), &end, locale);
+    _free_locale(locale);
+#else
+    const auto locale = newlocale(LC_NUMERIC_MASK, "C", nullptr);
+    if (!locale)
+        return false;
+    value = strtod_l(token.c_str(), &end, locale);
+    freelocale(locale);
+#endif
+    // ERANGE can also indicate a representable subnormal.
+    return end == token.c_str() + token.size() && std::isfinite(value) && value > 0;
 }
 
 bool read_material_map(const std::filesystem::path& file, MaterialMap& map, std::string* error) {
