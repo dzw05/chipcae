@@ -368,11 +368,37 @@ bool apply_via_map(EcadModel& model, const MaterialMap& map, std::string* error)
                 via.dielectric_layers.push_back(static_cast<std::size_t>(i));
         model.vias.push_back(std::move(via));
     }
+    const bool restored = remaining.size() != model.vias_missing_plating.size();
     model.vias_missing_plating = std::move(remaining);
     // Preserve source order when previously pending holes precede file-sourced holes.
     std::stable_sort(model.vias.begin(), model.vias.end(), [](const auto& a, const auto& b) {
         return a.parse_index < b.parse_index;
     });
+    if (restored) {
+        // Rebuild the reader's bounding cells: mapped vias can add crossed layers or
+        // extend beyond the bounds of the file-sourced vias used during import.
+        model.via_fractions.clear();
+        for (std::size_t i = 0; i < model.layers.size(); ++i) {
+            ViaFraction cell;
+            cell.layer = i;
+            bool found = false;
+            for (const auto& via : model.vias) {
+                if (std::find(via.dielectric_layers.begin(), via.dielectric_layers.end(), i) ==
+                    via.dielectric_layers.end())
+                    continue;
+                for (std::size_t axis = 0; axis < 2; ++axis) {
+                    const double lo = via.position[axis] - via.outer_radius_dbu,
+                                 hi = via.position[axis] + via.outer_radius_dbu;
+                    cell.lower[axis] = found ? std::min(cell.lower[axis], lo) : lo;
+                    cell.upper[axis] = found ? std::max(cell.upper[axis], hi) : hi;
+                }
+                found = true;
+            }
+            if (found)
+                model.via_fractions.push_back(cell);
+        }
+        rasterize_vias(model, model.via_fractions);
+    }
     std::map<std::pair<std::size_t, std::size_t>, std::size_t> counts;
     for (const auto& pending : model.vias_missing_plating) {
         auto index = [&](const auto& name) {

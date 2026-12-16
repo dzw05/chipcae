@@ -30,6 +30,92 @@ std::vector<std::string> diagnostics(const ecad::EcadModel& model) {
         result.push_back(entry.element);
     return result;
 }
+void fractions(const ecad::EcadModel& imported) {
+    // Nonoverlapping fixture holes have an analytic sum of annular conductor areas.
+    const double pi = std::acos(-1.0);
+    const double file_area = 3 * pi * (2.5e-4 * 2.5e-4 - 2.3e-4 * 2.3e-4);
+    const double pair_area = pi * (2.5e-4 * 2.5e-4 - 2.25e-4 * 2.25e-4);
+    const double global_area = pi * (2.5e-4 * 2.5e-4 - 2.4e-4 * 2.4e-4);
+    for (const bool all_pending : {false, true}) {
+        auto model = imported;
+        if (all_pending) {
+            model.vias.clear();
+            model.via_fractions.clear();
+        }
+        model.vias_missing_plating[1].start_layer = "B.Cu";
+        model.vias_missing_plating[1].end_layer = "F.Cu";
+        auto check = [&](std::size_t count, double area, bool complete) {
+            require(model.via_fractions.size() == 1,
+                    "mapped vias must initialize one fraction cell per crossed dielectric");
+            const auto& cell = model.via_fractions.front();
+            require(cell.layer == 1 && cell.via_count == count,
+                    "fraction cell must include every restored via on its dielectric");
+            const std::array<double, 2> lower = {-2.5e-4, all_pending ? 3.75e-3 : 7.5e-4};
+            const std::array<double, 2> upper = {
+                all_pending ? (complete ? 2.25e-3 : 2.5e-4) : 4.25e-3, 4.25e-3};
+            for (std::size_t axis = 0; axis < 2; ++axis)
+                require(std::abs(cell.lower[axis] * model.dbu_m - lower[axis]) < 1e-10 &&
+                            std::abs(cell.upper[axis] * model.dbu_m - upper[axis]) < 1e-10,
+                        "fraction bounds must expand to contain restored vias");
+            const double expected = area / ((upper[0] - lower[0]) * (upper[1] - lower[1]));
+            // Absolute 1e-10 plus relative 5.5e-6 tolerance includes circle rasterization error.
+            require(std::abs(cell.fraction - expected) <= 1e-10 + 5.5e-6 * expected,
+                    "mapped fraction must match the analytic annular conductor area");
+        };
+        write(
+            "{" + base +
+            R"(,"via_plating_thickness_m@F.Cu|B.Cu":0.000025,"via_plating_thickness_source":"API fixture"})");
+        std::string error;
+        require(ecad::apply_material_map(model, "api-map.json", &error), error.c_str());
+        check(all_pending ? 1 : 4, (all_pending ? 0 : file_area) + pair_area, false);
+        require(ecad::apply_material_map(model, "api-map.json", &error), error.c_str());
+        check(all_pending ? 1 : 4, (all_pending ? 0 : file_area) + pair_area, false);
+        write(
+            "{" + base +
+            R"(,"via_plating_thickness_m":0.00001,"via_plating_thickness_source":"API fixture"})");
+        require(ecad::apply_material_map(model, "api-map.json", &error), error.c_str());
+        check(all_pending ? 2 : 5, (all_pending ? 0 : file_area) + pair_area + global_area, true);
+        require(ecad::apply_material_map(model, "api-map.json", &error), error.c_str());
+        check(all_pending ? 2 : 5, (all_pending ? 0 : file_area) + pair_area + global_area, true);
+    }
+}
+void same_layer(const std::filesystem::path& input) {
+    std::ifstream source(input);
+    const std::string original((std::istreambuf_iterator<char>(source)), {});
+    const std::string span = R"(<Span fromLayer="F.Cu" toLayer="B.Cu"/>)";
+    for (const std::string layer : {"F.Cu", "B.Cu"}) {
+        auto text = original;
+        const auto replacement = "<Span fromLayer=\"" + layer + "\" toLayer=\"" + layer + "\"/>";
+        std::size_t position = 0, replaced = 0;
+        while ((position = text.find(span, position)) != std::string::npos) {
+            text.replace(position, span.size(), replacement);
+            position += replacement.size();
+            ++replaced;
+        }
+        require(replaced == 2, "same-layer fixture must cover file and missing plating");
+        std::ofstream("api-same-layer.xml") << text;
+        auto imported = ecad::read_ipc2581("api-same-layer.xml");
+        require(static_cast<bool>(imported), imported.error.c_str());
+        auto& model = imported.model;
+        require(model.vias.empty() && model.vias_missing_plating.empty() &&
+                    model.via_fractions.empty(),
+                "same-layer spans must be rejected before accepting or deferring vias");
+        const std::vector<std::string> expected = {"ViaGeometry:#0",
+                                                   "ViaGeometry:#1",
+                                                   "ViaGeometry:#2",
+                                                   "ViaGeometry:#3",
+                                                   "ViaGeometry:#4"};
+        require(diagnostics(model) == expected,
+                "same-layer spans must use ViaGeometry instead of missing-plating diagnostics");
+        write(
+            "{" + base +
+            R"(,"via_plating_thickness_m":0.00002,"via_plating_thickness_source":"API fixture"})");
+        std::string error;
+        require(ecad::apply_material_map(model, "api-map.json", &error), error.c_str());
+        require(model.vias.empty() && model.via_fractions.empty() && diagnostics(model) == expected,
+                "explicit plating must not restore rejected same-layer vias");
+    }
+}
 void priority(const ecad::EcadModel& imported) {
     // A matching pair must override global, and a diameter key must override the pair.
     for (const bool diameter_specific : {false, true}) {
@@ -186,6 +272,8 @@ int main() {
                            "tests/integration/ecad/data/kicad_like/via_plating_mixed.xml";
         auto imported = ecad::read_ipc2581(input);
         require(static_cast<bool>(imported), imported.error.c_str());
+        fractions(imported.model);
+        same_layer(input);
         priority(imported.model);
         state(imported.model);
         boundaries(imported.model);

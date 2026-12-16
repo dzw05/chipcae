@@ -842,8 +842,8 @@ const std::vector<Case> inputs = {
 
 <CadHeader units="MILLIMETER"><Spec name="S"><General type="MATERIAL"><Property name="PLATING_THICKNESS" value="25" unit="MICRON"/></General></Spec></CadHeader>
 <CadData>
-<Layer name="Cu" layerFunction="CONDUCTOR"/><Layer name="Drill" layerFunction="DRILL"><Span fromLayer="Cu" toLayer="Cu"/></Layer>
-<Stackup><StackupGroup><StackupLayer layerOrGroupRef="Cu" thickness="0.035" matDes="FR4"/></StackupGroup></Stackup>
+<Layer name="Cu" layerFunction="CONDUCTOR"/><Layer name="CuBack" layerFunction="CONDUCTOR"/><Layer name="Drill" layerFunction="DRILL"><Span fromLayer="Cu" toLayer="CuBack"/></Layer>
+<Stackup><StackupGroup><StackupLayer layerOrGroupRef="Cu" thickness="0.035" matDes="FR4"/><StackupLayer layerOrGroupRef="CuBack" thickness="0.035" matDes="FR4"/></StackupGroup></Stackup>
 <Step name="residual">
 <Profile><Polygon><PolyBegin x="0" y="0"/><PolyStepSegment x="4" y="0"/><PolyStepSegment x="4" y="3"/><PolyStepSegment x="0" y="3"/></Polygon></Profile>
 <LayerFeature layerRef="Drill"><Set><Hole name="V" diameter="1" x="2" y="2"><SpecRef id="S"/></Hole></Set></LayerFeature>
@@ -2067,9 +2067,13 @@ void verify(const Case& item) {
     if (item.name == "plating_consumed") {
         check(result.model.report.unsupported.empty(), "plating consumed without diagnostic");
         check(result.model.vias.size() == 1, "consumed plating still models the via");
-        if (!result.model.vias.empty())
+        if (!result.model.vias.empty()) {
+            check(result.model.vias[0].start_layer == "Cu" &&
+                      result.model.vias[0].end_layer == "CuBack",
+                  "consumed plating fixture spans distinct copper layers");
             check(std::abs(result.model.vias[0].inner_radius_dbu - 475) <= 1e-10,
                   "plating radius remains 475 dbu, absolute tolerance 1e-10");
+        }
     }
 }
 void verify_sibling_generals() {

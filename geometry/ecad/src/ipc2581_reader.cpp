@@ -450,7 +450,7 @@ struct Parser {
             }
             auto a = layer_index.find(p.via.start_layer), b = layer_index.find(p.via.end_layer);
             auto thickness = plating.find(p.spec.empty() ? layer_specs[p.layer] : p.spec);
-            if (a == layer_index.end() || b == layer_index.end() ||
+            if (a == layer_index.end() || b == layer_index.end() || a->second == b->second ||
                 !model.layers[a->second].copper || !model.layers[b->second].copper ||
                 p.diameter <= 0 || (thickness != plating.end() && thickness->second <= 0)) {
                 model.report.unsupported.push_back(
