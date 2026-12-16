@@ -3362,6 +3362,7 @@ raise SystemExit(driver.main(sys.argv[2:]))
             record = self.invoke_resource_retry_cli(
                 dict(self.params, data_class="real"), expected_exit=0,
                 extra=("--no-resource-retry",))
+        self.assertIs(type(record["exit_code"]), int)
         self.assertEqual(record["verdict"], "pass")
         self.assertIs(record["checks"]["C1"], True)
         self.assertEqual(record["resource_retry"], "disabled")
@@ -3384,6 +3385,8 @@ raise SystemExit(driver.main(sys.argv[2:]))
         self.assertEqual(record["stop_reason"], {
             "stage": failed_stage, "exit_code": exit_code, "status_detail": detail},
             f"executed stages: {[c['stage'] for c in record['commands']]}")
+        self.assertIs(type(record["stop_reason"]["exit_code"]), type(exit_code))
+        self.assertIs(type(record["exit_code"]), int)
         self.assertEqual(record["exit_code"], 1)
         self.assertEqual(record["verdict"], "fail")
         self.assertIs(record["checks"]["C1"], False)
@@ -3397,7 +3400,11 @@ raise SystemExit(driver.main(sys.argv[2:]))
             if name != failed_run or failed_stage.startswith("readback_"):
                 expected_stages.append("readback_" + name)
         self.assertEqual([c["stage"] for c in record["commands"]], expected_stages)
+        for command in record["commands"][:-1]:
+            self.assertIs(type(command["exit_code"]), int, command["stage"])
+            self.assertEqual(command["exit_code"], 0, command["stage"])
         stopped = record["commands"][-1]
+        self.assertIs(type(stopped["exit_code"]), type(exit_code))
         self.assertEqual({key: stopped[key] for key in ("stage", "exit_code", "status_detail")},
                          record["stop_reason"])
         self.assertEqual(record["digests"], {name: successful["digests"][name]
@@ -3416,7 +3423,7 @@ raise SystemExit(driver.main(sys.argv[2:]))
         successful = self.first_fault_success()
         runs = ("np1_r1", "np1_r2", "np2_r1")
         for failed_run in runs:
-            for detail in (None, "ordinary solver failure"):
+            for detail in (None, "", "ordinary solver failure"):
                 with self.subTest(failed_run=failed_run, detail=detail):
                     self.reset_resource_retry_trace("plain-" + failed_run + "-" + str(detail))
                     measured = driver._measured
@@ -3435,6 +3442,7 @@ raise SystemExit(driver.main(sys.argv[2:]))
                             dict(self.params, data_class="real"), expected_exit=1,
                             extra=("--no-resource-retry",))
                     failed = next(c for c in record["commands"] if c["stage"] == "solve_" + failed_run)
+                    self.assertIs(type(failed["exit_code"]), int)
                     self.assertEqual(failed["exit_code"], 14)
                     self.assertEqual(failed["status_detail"], detail)
                     self.assert_first_fault_stop(record, failed_run, "solve_" + failed_run,
@@ -3470,9 +3478,11 @@ raise SystemExit(driver.main(sys.argv[2:]))
                                 FAKE_TIMEOUT_MODE_S if mode == "timeout" else FAKE_CHILD_TIMEOUT_S)),
                             expected_exit=1, extra=("--no-resource-retry",))
                     solve = next(c for c in record["commands"] if c["stage"] == "solve_" + failed_run)
+                    self.assertIs(type(solve["exit_code"]), int)
                     self.assertEqual(solve["exit_code"], 0)
                     self.assertIsNone(solve["status_detail"])
                     readback = next(c for c in record["commands"] if c["stage"] == "readback_" + failed_run)
+                    self.assertIs(type(readback["exit_code"]), type(failed_exit))
                     self.assertEqual(readback["exit_code"], failed_exit)
                     self.assertEqual(readback["status_detail"], detail)
                     self.assert_first_fault_stop(record, failed_run, "readback_" + failed_run,
@@ -3502,6 +3512,8 @@ raise SystemExit(driver.main(sys.argv[2:]))
                             patch.object(driver, "_auxiliary", wraps=driver._auxiliary) as auxiliary:
                         record = self.invoke_resource_retry_cli(
                             dict(self.params, data_class="real"), expected_exit=1)
+                    self.assertIs(type(record["exit_code"]), int)
+                    self.assertEqual(record["exit_code"], 1)
                     self.assertEqual([c["stage"] for c in record["commands"]
                                       if c["stage"].startswith("solve_")], ["solve_" + name for name in runs])
                     self.assertEqual(len(self.calls("solve")), 3)
@@ -3544,6 +3556,8 @@ raise SystemExit(driver.main(sys.argv[2:]))
                                                          else FAKE_CHILD_TIMEOUT_S)),
                             expected_exit=0 if mode == "ok" else 1,
                             extra=("--no-resource-retry",) if enabled else ())
+                    self.assertIs(type(record["exit_code"]), int)
+                    self.assertEqual(record["exit_code"], 0 if mode == "ok" else 1)
                     self.assertEqual([c["stage"] for c in record["commands"]
                                       if c["stage"].startswith("solve_")],
                                      ["solve_np1_r1", "solve_np1_r2", "solve_np2_r1"])
