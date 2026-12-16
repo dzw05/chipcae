@@ -3,6 +3,7 @@
 #include "stack_override.hpp"
 #ifdef CHIPCAE_ENABLE_ECAD
 #include "../../geometry/ecad/src/soldermask_opening_internal.hpp"
+#include "../../geometry/ecad/src/via_rings.hpp"
 #include "chipcae/geometry/ecad/ipc2581.hpp"
 #include "chipcae/geometry/ecad/odbpp.hpp"
 #include "chipcae/geometry/import_accept.hpp"
@@ -69,6 +70,7 @@ bool write_layers(const std::filesystem::path& file,
     for (std::size_t i = 0; i < warnings.size(); ++i)
         out << (i ? "," : "") << json_string(warnings[i]);
     out << "],\"layers\":[";
+    const auto via_layers = ecad::detail::build_via_rings(model);
     bool first = true;
     for (std::size_t i = 0; i < model.layers.size(); ++i) {
         const auto& layer = model.layers[i];
@@ -89,6 +91,29 @@ bool write_layers(const std::filesystem::path& file,
             });
             if (record != records->end() && record->odb_value_m)
                 out << ",\"odb_value_m\":" << *record->odb_value_m;
+        }
+        const auto& vias = via_layers[i];
+        if (vias.count) {
+            if (!vias.deviations.empty()) {
+                out << ",\"via_ring_vertex_deviation_m\":[";
+                for (std::size_t d = 0; d < vias.deviations.size(); ++d) {
+                    const auto& record = vias.deviations[d];
+                    out << (d ? "," : "") << "{\"radius_m\":" << record.radius_m
+                        << ",\"n\":" << record.n
+                        << ",\"max_deviation_m\":" << record.max_deviation_m << '}';
+                }
+                out << ']';
+            }
+            out << ",\"via_plating_source\":"
+                << json_string(vias.file_source ? vias.map_source ? "mixed" : "file" : "map");
+            if (vias.thickness_m)
+                out << ",\"via_plating_thickness_m\":" << *vias.thickness_m;
+            out << ",\"via_annulus_count\":" << vias.count << ",\"via_plating_reference\":[";
+            for (std::size_t r = 0; r < vias.references.size(); ++r)
+                out << (r ? "," : "") << json_string(vias.references[r]);
+            out << ']';
+            if (vias.map_source)
+                out << ",\"via_plating_note\":" << json_string("壁厚来自映射、近似");
         }
         out << '}';
     }
@@ -278,12 +303,9 @@ int run_ecad(const ImportOptions& options) {
         if (!overrides.materials.empty()) {
             // Validate the original object before appending overrides, preserving
             // malformed-map and ordinary duplicate-key diagnostics.
-            ecad::EcadModel empty;
             std::string error;
-            if (!ecad::apply_material_map(empty, map_file, &error))
+            if (!ecad::detail::validate_material_map_file(map_file, &error))
                 return reject(error, error.starts_with("MATERIAL_MAPPING_MISSING"));
-            if (!ecad::validate_mapped_targets(empty, &error))
-                return reject(error);
             std::ifstream input(map_file);
             std::string text((std::istreambuf_iterator<char>(input)), {});
             const auto end = text.find_last_of('}');
@@ -340,6 +362,16 @@ int run_ecad(const ImportOptions& options) {
                                              ? model.layers[i].metal
                                              : model.layers[i].material);
 
+        if (!odb) {
+            const auto via_layers = ecad::detail::build_via_rings(model);
+            for (std::size_t i = 0; i < via_layers.size(); ++i)
+                if (via_layers[i].mixed_metal) {
+                    ecad::UnsupportedElement item{};
+                    item.element = "ViaMixedMetal:" + model.layers[i].name;
+                    item.line = 0;
+                    model.report.unsupported.push_back(std::move(item));
+                }
+        }
         std::vector<SkippedRow> skipped;
         auto defects = classify_unsupported(model.report, skipped, odb);
         // Keep surviving source identities stable before acceptance and report serialization.

@@ -1,0 +1,29 @@
+#pragma once
+
+#include "chipcae/geometry/ecad/ipc2581.hpp"
+
+#include <optional>
+#include <vector>
+
+namespace chipcae::geometry::ecad::detail {
+struct ViaRingDeviation {
+    double radius_m = 0;
+    int n = 0;
+    double max_deviation_m = 0;
+};
+struct ViaRingLayer {
+    std::vector<Polygon> polygons;
+    std::string metal;
+    bool mixed_metal = false;
+    bool file_source = false, map_source = false;
+    std::size_t count = 0;
+    std::optional<double> thickness_m;
+    std::vector<std::string> references;
+    std::vector<ViaRingDeviation> deviations;
+};
+// Syntax-only validation for staging material overrides before a model is mapped.
+bool validate_material_map_file(const std::filesystem::path& file, std::string* error);
+void normalize_via_ring(Polygon& polygon, bool hole);
+// All coordinates use the file-wide 0.1um DBU. Pure function: pending vias are ignored.
+std::vector<ViaRingLayer> build_via_rings(const EcadModel& model);
+} // namespace chipcae::geometry::ecad::detail

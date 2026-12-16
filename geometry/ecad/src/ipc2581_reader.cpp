@@ -53,6 +53,7 @@ struct Parser {
     std::map<std::string, std::pair<std::string, std::string>> spans;
     std::map<std::string, std::string> layer_specs;
     std::map<std::string, double> plating;
+    std::map<std::string, double> plating_m;
     std::string definition_layer, package, padstack, spec;
     struct Pending {
         Via via;
@@ -420,6 +421,8 @@ struct Parser {
                 c.pads[i].position = transform(package_pins[c.package][i]);
         }
         std::map<std::pair<std::size_t, std::size_t>, std::size_t> missing_plating;
+        std::size_t via_index = 0;
+        std::set<std::string> via_names;
         for (auto& p : pending) {
             // Copper pad instances describe artwork, not additional drilled vias.
             if (p.artwork)
@@ -436,6 +439,10 @@ struct Parser {
             }
             if (!p.plated)
                 continue;
+            p.via.parse_index = via_index++;
+            const auto raw_name = p.via.id;
+            if (raw_name.empty() || !via_names.insert(raw_name).second)
+                p.via.id = raw_name + "#" + std::to_string(p.via.parse_index);
             auto span = spans.find(p.layer);
             if (span != spans.end()) {
                 p.via.start_layer = span->second.first;
@@ -452,8 +459,18 @@ struct Parser {
             }
             if (thickness == plating.end()) {
                 ++missing_plating[{a->second, b->second}];
+                model.vias_missing_plating.push_back({p.via.id,
+                                                      p.via.start_layer,
+                                                      p.via.end_layer,
+                                                      p.via.position,
+                                                      p.diameter,
+                                                      p.via.parse_index});
                 continue;
             }
+            p.via.plating_source = "file";
+            const auto& selected_spec = p.spec.empty() ? layer_specs[p.layer] : p.spec;
+            p.via.plating_reference = "file:" + selected_spec;
+            p.via.plating_thickness_m = plating_m.at(selected_spec);
             p.via.outer_radius_dbu = p.diameter / 2;
             p.via.inner_radius_dbu = std::max(0.0, p.diameter / 2 - thickness->second);
             for (auto i = std::min(a->second, b->second) + 1; i < std::max(a->second, b->second);
@@ -1323,8 +1340,6 @@ struct Parser {
             Pending p;
             p.layer = current_layer;
             p.via.id = value(a, "name");
-            if (p.via.id.empty())
-                p.via.id = "via" + std::to_string(pending.size());
             p.via.padstack = value(a, "padstackDefRef");
             p.via.position = point(a);
             p.source_center_m = {number(attr(a, "x")) * units_to_m,
@@ -1367,7 +1382,8 @@ struct Parser {
                 unit = 0.0254;
             else if (u == "MILLIMETER")
                 unit = 1e-3;
-            plating[spec] = number(attr(a, "value")) * unit / model.dbu_m;
+            plating_m[spec] = number(attr(a, "value")) * unit;
+            plating[spec] = plating_m[spec] / model.dbu_m;
         } else if (name == "SpecRef") {
             if (in_hole)
                 pending.back().spec = value(a, "id");
