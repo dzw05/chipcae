@@ -510,7 +510,10 @@ def _check_w4(run_dir: Path, events: list[dict], T_ref: float, mechanics: str = 
         return False
     try:
         summary = _summary(run_dir)
-        if (summary["T_max"]["value"] != T_ref
+        # Uniform temperature readback allows at most four ULPs of T_ref.
+        temperature_atol = 4 * math.ulp(T_ref)
+        if (not math.isfinite(T_ref)
+                or not abs(summary["T_max"]["value"] - T_ref) <= temperature_atol
                 or any(summary[key]["value"] != 0 for key in ("warpage_pv", "U_mag_max"))):
             return False
         has_temperature = False
@@ -518,9 +521,11 @@ def _check_w4(run_dir: Path, events: list[dict], T_ref: float, mechanics: str = 
             for block in _volume_blocks(output):
                 temperature = block["PointData/T"][...]
                 has_temperature |= bool(temperature.size)
-                if not np.all(temperature == T_ref) or not np.all(block["PointData/U"][...] == 0):
+                if (not np.all(np.abs(temperature - T_ref) <= temperature_atol)
+                        or not np.all(block["PointData/U"][...] == 0)):
                     return False
-                if "CellData/T_cell" in block and not np.all(block["CellData/T_cell"][...] == T_ref):
+                if ("CellData/T_cell" in block
+                        and not np.all(np.abs(block["CellData/T_cell"][...] - T_ref) <= temperature_atol)):
                     return False
         return has_temperature
     except (OSError, ValueError, KeyError, TypeError):
@@ -1562,7 +1567,8 @@ def _auxiliary(record, folder, inputs, case, exes, mpi, timeout_s, source_root, 
             record["notes"].append(name + " auxiliary assertion failed")
 
 
-def _pipeline(record, folder, kind, params, resolved, nps, repeat, source_root, w_ready):
+def _pipeline(record, folder, kind, params, resolved, nps, repeat, source_root, w_ready, *,
+              no_resource_retry=False):
     mechanics = params.get("mechanics", "fvm.solid")
     if mechanics == "fem_vem.solid":
         w_ready = readiness("warpage", source_root, mechanics)[0]
@@ -1653,6 +1659,12 @@ def _pipeline(record, folder, kind, params, resolved, nps, repeat, source_root, 
             try:
                 entry, events = _solve_run(record, folder, inputs, out, name, ranks, exes, mpi, timeout_s, source_root)
                 if events is None:
+                    if no_resource_retry and record["data_class"] == "real":
+                        # A successful solve with no events means its just-recorded readback failed.
+                        failed = entry if entry["exit_code"] else record["commands"][-1]
+                        record["stop_reason"] = {key: failed[key]
+                                                 for key in ("stage", "exit_code", "status_detail")}
+                        return
                     _resource_retry(record, entry, folder, inputs, case, exes, mpi, timeout_s, source_root)
                     continue
                 _primary_checks(record, out, events, case, mechanical, expected_materials)
@@ -1855,11 +1867,42 @@ def run_item(kind: str, params: dict, out_root: Path, nps: list[int], repeat: in
     return _run_item(kind, params, out_root, nps, repeat, source_root)[0]
 
 
-def _run_item(kind, params, out_root, nps, repeat, source_root, *, usage_error=None):
-    """Keep the CLI's output location separate from the persisted run record."""
+def _run_item(kind, params, out_root, nps, repeat, source_root, *, usage_error=None,
+              no_resource_retry=False):
+    """Keep the CLI's output location separate from the persisted run record.
+
+    Run-record compatibility (chipcae.vv_real_case_run/0.2):
+    ``resource_retry`` and ``stop_reason`` are optional, backward-compatible
+    top-level fields in run_record.json and the JSON embedded in run_record.md.
+    They do not require a schema version bump or change existing required fields
+    or their meanings. Downstream 0.2 readers must accept records with or without
+    these fields and ignore unrecognized optional fields.
+
+    Both fields are emitted only with --no-resource-retry; default invocations
+    and older records omit them. An absent ``resource_retry`` denotes the legacy
+    policy: an eligible real solve timeout/signal may retry once with halved
+    nx/ny. The string ``"disabled"`` records the opt-in policy for any data_class
+    or outcome, even when no resource failure occurs.
+
+    ``stop_reason`` is null unless this policy stops the pipeline when a real
+    primary solve or its readback fails, including ordinary nonzero exits,
+    timeouts and signals. Null does not imply success: synthetic failures retain
+    their usual behavior. On a qualifying stop, it is an object copied from the
+    failing command's commands[] entry: ``stage`` is the exact stage string
+    (e.g. ``"solve_np1_r1"`` or ``"readback_np1_r1"``), ``exit_code`` is the
+    observed exit code (an integer or ``"timeout"``), and ``status_detail`` is
+    copied unchanged, including null or a nonresource detail string. No retry,
+    mesh halving, or later primary/auxiliary solve follows. The top-level
+    ``status_detail`` still describes the first failure,
+    which may precede this stop; ``exit_code`` and ``verdict`` retain the existing
+    run outcome semantics.
+    """
     source_root = Path(source_root).resolve()
     w_ready = readiness("warpage", source_root)[0]
     record = _blank_record(kind, params, source_root, w_ready)
+    if no_resource_retry:
+        record["resource_retry"] = "disabled"
+        record["stop_reason"] = None
     usage = False
     try:
         out_root = Path(out_root).resolve() if out_root is not None else _safe_temp_root()
@@ -1888,7 +1931,8 @@ def _run_item(kind, params, out_root, nps, repeat, source_root, *, usage_error=N
         if record["materials_provenance"] == "illustrative":
             record["notes"].append(ILLUSTRATIVE_NOTE)
         try:
-            _pipeline(record, folder, kind, params, resolved, nps, repeat, source_root, w_ready)
+            _pipeline(record, folder, kind, params, resolved, nps, repeat, source_root, w_ready,
+                      no_resource_retry=no_resource_retry)
         except Exception as exc:
             record["checks"]["C1"] = False
             record["status_detail"] = record["status_detail"] or "error"
@@ -1910,6 +1954,8 @@ def main(argv=None):
     parser.add_argument("--out-root", type=Path)
     parser.add_argument("--np", type=int, nargs="+", default=[1], dest="nps")
     parser.add_argument("--repeat", type=int, default=2)
+    parser.add_argument("--no-resource-retry", action="store_true",
+                        help="stop on the first real solve timeout or signal without retrying")
     try:
         args = parser.parse_args(argv)
         params = _json(args.params)
@@ -1919,7 +1965,8 @@ def main(argv=None):
         for key in ("input", "material_map", "materials"):
             if isinstance(params.get(key), str):
                 params[key] = str((args.params.resolve().parent / params[key]).resolve())
-        record, folder = _run_item(args.kind, params, args.out_root, args.nps, args.repeat, args.source_root)
+        record, folder = _run_item(args.kind, params, args.out_root, args.nps, args.repeat, args.source_root,
+                                   no_resource_retry=args.no_resource_retry)
     except (OSError, ValueError, TypeError) as exc:
         def flag(name, default=None):
             # Match argparse's equals syntax and last-value rule even when an
