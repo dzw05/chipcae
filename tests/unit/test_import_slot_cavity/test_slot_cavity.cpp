@@ -84,6 +84,14 @@ void model_case(const fs::path& dir) {
         check(bool(result), result.error);
         return std::move(result.model);
     };
+    const double slot_area = std::numbers::pi * (.5 * .5 - .475 * .475) + 2 * .025;
+    auto check_cell = [](const ecad::ViaFraction& cell, std::size_t count, double area_mm2) {
+        const double box_mm2 =
+            (cell.upper[0] - cell.lower[0]) * (cell.upper[1] - cell.lower[1]) * 1e-6;
+        check(cell.via_count == count &&
+                  std::abs(cell.fraction * box_mm2 - area_mm2) <= 1e-4 * area_mm2,
+              "automatic fraction must include slot straight sides and union coincident walls");
+    };
     for (bool round : {false, true}) {
         const std::string width = round ? "1" : "2";
         const auto file =
@@ -94,6 +102,10 @@ void model_case(const fs::path& dir) {
                   file.report.unsupported.empty(),
               "expected one file-plated slot and no diagnostics");
         check_shape(file.vias.front(), file.dbu_m, round);
+        if (!round) {
+            check(file.via_fractions.size() == 1, "file-plated slot needs one fraction cell");
+            check_cell(file.via_fractions.front(), 1, slot_area);
+        }
     }
     // Coincident slots surround a file-plated Hole in source order.
     auto model = read(R"XML(<SlotCavity name="S1" platingStatus="PLATED"><Location x="10" y="10"/>
@@ -143,6 +155,7 @@ void model_case(const fs::path& dir) {
               std::abs(cell.lower[1] * model.dbu_m - .00925) < 1e-12 &&
               std::abs(cell.upper[1] * model.dbu_m - .01075) < 1e-12,
           "restored slots must expand the dielectric cell along both axes");
+    check_cell(cell, 3, slot_area + std::numbers::pi * (.5 * .5 - .48 * .48));
     check(ecad::to_stack(model, dir / "stack.json", dir / "stack.polyset", &error), error);
     check(fs::file_size(dir / "stack.polyset") > 20, "missing via polyset");
 }
@@ -497,6 +510,19 @@ class Slots(unittest.TestCase):
         slot_geometry(out, -45, width=.001, height=.002)
 
     def mixed(self):
+        # Equal radius and n share a single worst-case deviation, independent of source order.
+        short = slot()
+        long = slot(loc='<Location x="4" y="10"/>', transform='',
+                    oval='<Oval width="3" height="1"/>', name='S2')
+        for name, features in [('short_first', short + long), ('long_first', long + short)]:
+            with self.subTest(order=name):
+                row, _ = layer(run(name, board(features, .025)), 2)
+                records = row['via_ring_vertex_deviation_m']
+                self.assertEqual(len(records), 2)
+                for record, r in zip(records, (.000475, .0005)):
+                    close(record['radius_m'], r)
+                    close(record['max_deviation_m'], max(template(r, s)[1] - r for s in (.001, .002)))
+
         with self.subTest(features='coincident slots'):
             _, repeated = layer(run('coincident', board(slot() + slot(name='S2'), .025)), 2)
             self.assertEqual(len(repeated), 4)
