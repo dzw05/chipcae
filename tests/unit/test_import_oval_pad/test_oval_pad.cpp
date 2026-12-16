@@ -375,7 +375,9 @@ void fixture_report() {
         ++counts[static_cast<std::size_t>(i)];
     }
     const std::vector<std::pair<std::string, std::vector<int>>> removed{
-        {"Oval", {33, 36}},
+        {"Oval", {33, 36, 1379}},
+        {"SlotCavity", {1376}},
+        {"Xform", {1378}},
         {"EntryStandard", {32, 35}},
         {"DictionaryStandard", {31}},
         {"StandardPrimitiveRef", {591, 596, 835, 840, 1079, 1084, 1339, 1344}}};
@@ -397,8 +399,8 @@ void fixture_report() {
                       d.suggestion == "definition expressed by modeled instances",
                   "Oval definition did not become A: " + id);
         }
-    check(c == std::vector<std::string>{"board/Oval/1379"}, "only SlotCavity Oval must remain C");
-    check(counts == std::array<int, 4>{0, 101, 15, 1}, "fixture (Weld,A,B,C) must be (0,101,15,1)");
+    check(c.empty(), "modeled plated slot must leave no C defects");
+    check(counts == std::array<int, 4>{0, 101, 13, 0}, "fixture (Weld,A,B,C) must be (0,101,13,0)");
     for (const auto line : {605, 610, 849, 854})
         check(indexed.contains("board/StandardPrimitiveRef/" + std::to_string(line)),
               "mask SPR lost");
