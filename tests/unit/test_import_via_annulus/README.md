@@ -24,14 +24,16 @@ by acceptance.py. Runtime inputs, STEP fixtures and outputs live under the build
 `acceptance.py` inspects the actual CLI stack, binary polyset, layer report and I3 reports.
 Analytic geometry comes from the public fixture and synthetic XML dimensions in the brief.
 `test_via_annulus_api.cpp` inspects owned pending state, idempotence, missing diagnostics,
-exact half-DBU matching boundaries and the unquantized 0.55um inner radius. It also checks
-restored-via fraction counts, expanded bounds and analytic annular areas after partial,
-complete and repeated mappings, including imports with only pending vias. Same-layer
-spans must produce `ViaGeometry:` diagnostics with either file or missing plating and
-remain rejected after an explicit material map. The polygon's
-integer area cannot encode that small radius to the same relative tolerance; the CLI test
-checks its winding, existence and the full annulus area. It also tests the production
-winding normalization with the existing NonZero rasterizer.
+exact half-DBU matching boundaries and the unquantized 0.55um inner radius. The polygon's
+integer area cannot encode that small radius to the same relative tolerance, so the CLI
+test checks the hole's existence and winding and the full annulus area. The API test also
+checks production winding normalization with the existing NonZero rasterizer.
+
+The API test checks restored-via fraction counts, expanded bounds and analytic annular
+areas after partial, complete and repeated mappings, including imports with only pending
+vias. For same-layer spans, the reader retains file-plated vias and keeps holes with
+missing plating pending until a map supplies the thickness. These spans cross no
+dielectric layers, so they produce no via fractions or annuli.
 
 Local shared-box verification uses the task's related-test selection and
 `ctest --test-dir <build> -R '^import_via_annulus_' --output-on-failure` in Release.
@@ -96,18 +98,14 @@ origin/main `844cf2e3fafbcd2f3a7de9c347a01c4564e06254` with the same dependencie
 With MFEM/MPI enabled, `odbcli_odbpp_cli_e2e` passed its one- and two-rank checks.
 No acceptance assertions or byte-regression assets changed during this verification.
 
-On 2026-12-16, the review fix passed all 20 via acceptance tests in Release. The task's
-related selection had 76 passed, 4 skipped and 0 failed tests. Each new API regression
-failed before its corresponding production fix and passed afterward. The two metadata
-fixture targets compiled; their execution is left to CI under the local test-selection
-restriction. Full-suite baseline/PR failed sets have not been measured for this fix.
+The 2026-12-16 Release run on `23993fdd` (实测) covered the related selection, the via
+API test and both metadata tests. Of 83 tests, 79 passed, 4 were skipped and none
+failed. All 20 via tests and both metadata tests passed with the original `Cu` to `Cu`
+spans in the two `plating_consumed` fixtures.
 
 Recorded implementation deviations
 ----------------------------------
 
-* Same-layer spans are rejected through `ViaGeometry:` before plating selection. The two
-  metadata plating fixtures now span distinct copper layers; their existing report, via
-  count and radius expectations remain unchanged.
 * Via additionally owns the selected `plating_thickness_m` binary64 value, because
   subtracting its radii cannot recover the exact source value required by the layer report.
 * IDs and parse indices are finalized while resolving deferred padstack definitions in
