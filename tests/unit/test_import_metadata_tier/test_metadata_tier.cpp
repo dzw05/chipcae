@@ -1130,7 +1130,7 @@ const std::map<std::string, Frozen> snapshots =
                  {"IMPORT_UNSUPPORTED_ELEMENT", "Avl", 1386},
                  {"IMPORT_UNSUPPORTED_ELEMENT", "AvlHeader", 1387},
                  {"IMPORT_UNSUPPORTED_ELEMENT", "AvlItem", 1388},
-                 {"IMPORT_UNSUPPORTED_ELEMENT", "ViaPlatingMissing:F.Cu:B.Cu:1", 0},
+                 {"IMPORT_UNSUPPORTED_ELEMENT", "ViaPlatingMissing:F.Cu:B.Cu:2", 0},
              },
              {0, 0, 114, 0},
              // BEGIN kicad4l accepted
@@ -1248,7 +1248,7 @@ const std::map<std::string, Frozen> snapshots =
 {"defect_id":"board/Avl/1386","tier":"B","kind":"IMPORT_UNSUPPORTED_ELEMENT","reason":0,"dimension":"element","size":1,"size_unit":"1","suggestion":"confirm omitted metadata, components or text","action":"confirm omitted metadata, components or text","rejection_reason":"","material_ambiguous":false},
 {"defect_id":"board/AvlHeader/1387","tier":"B","kind":"IMPORT_UNSUPPORTED_ELEMENT","reason":0,"dimension":"element","size":1,"size_unit":"1","suggestion":"confirm omitted metadata, components or text","action":"confirm omitted metadata, components or text","rejection_reason":"","material_ambiguous":false},
 {"defect_id":"board/AvlItem/1388","tier":"B","kind":"IMPORT_UNSUPPORTED_ELEMENT","reason":0,"dimension":"element","size":1,"size_unit":"1","suggestion":"confirm omitted metadata, components or text","action":"confirm omitted metadata, components or text","rejection_reason":"","material_ambiguous":false},
-{"defect_id":"board/via_plating_missing/F.Cu-B.Cu","tier":"B","kind":"IMPORT_UNSUPPORTED_ELEMENT","reason":0,"dimension":"element","size":1,"size_unit":"1","suggestion":"confirm missing via plating","action":"confirm missing via plating","rejection_reason":"","material_ambiguous":false}]})REPORT",
+{"defect_id":"board/via_plating_missing/F.Cu-B.Cu","tier":"B","kind":"IMPORT_UNSUPPORTED_ELEMENT","reason":0,"dimension":"element","size":2,"size_unit":"1","suggestion":"confirm missing via plating","action":"confirm missing via plating","rejection_reason":"","material_ambiguous":false}]})REPORT",
              // END kicad4l accepted
              // BEGIN kicad4l promotions
              {
@@ -1355,7 +1355,7 @@ const std::map<std::string, Frozen> snapshots =
                  {"board/Property/192", "spec-text"},
              },
              // END kicad4l promotions
-             "97a6149cd79e3da630ec42816ac293cf1415b35e4ff0a5ab8f5b73f5fa3e572d",
+             "b9a776fe3d8fc67c925d9fd3c7b048d686773f74303ea3bc9e341159043de4d1",
          }},
         {"mixed_dictionary_entries",
          {

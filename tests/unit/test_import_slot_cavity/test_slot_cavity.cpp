@@ -494,13 +494,13 @@ class Slots(unittest.TestCase):
         self.assertFalse(ids & {'board/SlotCavity/1376', 'board/Xform/1378', 'board/Oval/1379'})
         self.assertIn(MISSING, ids)
         self.assertEqual(report['tier_counts'], {'Weld': 0, 'A': 101, 'B': 13, 'C': 0})
-        # 75a30e767545, same public fixture and map, no acceptance flags. Delete only
-        # the three rows above before hashing all sorted objects and the remaining CSV.
+        # 75a30e767545, same public fixture and map, no acceptance flags. Remove the
+        # three slot rows and count both H1 and SLOT1 in the missing-plating row.
         encoded = json.dumps(rows, sort_keys=True, separators=(',', ':')).encode()
         self.assertEqual(hashlib.sha256(encoded).hexdigest(),
-                         '07f115360cf1fe3473c2443f7a2ff704d952778292216afb7553f3eb1345a7b8')
+                         'bb416dc15fee936bf2f71da072addf66ecf636ed7b764d26de2e7cf9b7d130eb')
         self.assertEqual(hashlib.sha256((out / 'import_report.csv').read_bytes()).hexdigest(),
-                         '565af6b1efaca7ae4641a032ea925f8830934b8e7c142512c396bcf3e1077a7c')
+                         'e0fab59d2b9f4b4e678ac8bd6bf00c8bf92d2d22e2f3790bd5238ca84459a62e')
 
     def inch_drill(self):
         feature = slot(loc=f'<Location x="{10/25.4}" y="{10/25.4}"/>',

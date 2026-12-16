@@ -1681,7 +1681,7 @@ FROZEN = json.loads(r'''{
           "kind": "IMPORT_UNSUPPORTED_ELEMENT",
           "reason": 0,
           "dimension": "element",
-          "size": 1,
+          "size": 2,
           "size_unit": "1",
           "suggestion": "confirm missing via plating",
           "action": "confirm missing via plating",

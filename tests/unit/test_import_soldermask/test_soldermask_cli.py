@@ -250,9 +250,7 @@ class SoldermaskCLI(unittest.TestCase):
         self.assertEqual(layers[-2]["material"], "mask_eq")
         self.assert_no_masks(products)
 
-    def test_raw_fixture_keeps_existing_oval_rejections_and_removes_mask_defects(self):
-        # The untouched public fixture retains one C-tier SlotCavity Oval record.
-        # Mask restoration must preserve these records and the rejection exit code.
+    def test_raw_fixture_preserves_b_confirmation_and_removes_mask_defects(self):
         for accept in (False, True):
             with self.subTest(accept=accept):
                 baseline_process, baseline = invoke(
@@ -260,11 +258,11 @@ class SoldermaskCLI(unittest.TestCase):
                 process, products = invoke(
                     self.executable, self.directory / f"raw-mapped-{accept}",
                     dict(BASE_MAP, SOLDERMASK="mask_eq"), accept)
-                self.assertEqual(baseline_process.returncode, 7)
+                self.assertEqual(baseline_process.returncode, 0 if accept else 6)
                 self.assertEqual(process.returncode, baseline_process.returncode)
                 raw = document(baseline, "import_report.json")
                 current = document(products, "import_report.json")
-                self.assertEqual(raw["tier_counts"]["C"], 1)
+                self.assertEqual(raw["tier_counts"]["C"], 0)
                 self.assertEqual([d for d in current["defects"] if d["tier"] == "C"],
                                  [d for d in raw["defects"] if d["tier"] == "C"])
                 self.assert_defect_delta(products, baseline)
