@@ -232,6 +232,7 @@ if(CHIPCAE_ENABLE_JSONCONS)
   target_compile_definitions(k1_small_cell_distribution PRIVATE CHIPCAE_TEST_JSONCONS=1)
 endif()
 chipcae_set_warnings(k1_small_cell_distribution)
+add_dependencies(k1_background k1_small_cell_distribution)
 add_test(NAME mesh_small_cell_distribution COMMAND k1_small_cell_distribution)
 set_tests_properties(mesh_small_cell_distribution PROPERTIES LABELS "mesh;tierA" TIMEOUT 120)
 
