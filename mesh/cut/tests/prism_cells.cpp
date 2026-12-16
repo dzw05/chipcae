@@ -1866,6 +1866,9 @@ void test_robustness() {
 int main(int argc, char** argv) {
     const auto start = Clock::now();
     try {
+#ifdef CHIPCAE_ENABLE_KOKKOS
+        Kokkos::ScopeGuard guard(argc, argv);
+#endif
         executable = std::filesystem::absolute(argv[0]).string();
         std::cout << std::setprecision(12);
         require(argc >= 2, "expected case argument");
