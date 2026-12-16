@@ -1633,10 +1633,10 @@ def _pipeline(record, folder, kind, params, resolved, nps, repeat, source_root, 
             try:
                 entry, events = _solve_run(record, folder, inputs, out, name, ranks, exes, mpi, timeout_s, source_root)
                 if events is None:
-                    if (no_resource_retry and record["data_class"] == "real"
-                            and (entry.get("status_detail") == "timeout"
-                                 or (entry.get("status_detail") or "").startswith("signal:"))):
-                        record["stop_reason"] = {key: entry[key]
+                    if no_resource_retry and record["data_class"] == "real":
+                        # A successful solve with no events means its just-recorded readback failed.
+                        failed = entry if entry["exit_code"] else record["commands"][-1]
+                        record["stop_reason"] = {key: failed[key]
                                                  for key in ("stage", "exit_code", "status_detail")}
                         return
                     _resource_retry(record, entry, folder, inputs, case, exes, mpi, timeout_s, source_root)
@@ -1858,15 +1858,16 @@ def _run_item(kind, params, out_root, nps, repeat, source_root, *, usage_error=N
     nx/ny. The string ``"disabled"`` records the opt-in policy for any data_class
     or outcome, even when no resource failure occurs.
 
-    ``stop_reason`` is null unless this policy stops the pipeline at a real
-    primary solve timeout/signal. Null does not imply success: ordinary nonzero
-    exits, readback failures and synthetic failures retain their usual behavior.
-    On a qualifying stop, it is an object copied from that solve's commands[]
-    entry: ``stage`` is the exact stage string (e.g. ``"solve_np1_r1"``),
-    ``exit_code`` is ``"timeout"`` or the negative integer signal number (e.g.
-    -15), and ``status_detail`` is ``"timeout"`` or ``"signal:N"`` (e.g.
-    ``"signal:15"``). No retry, mesh halving, or later primary/auxiliary solve
-    follows. The top-level ``status_detail`` still describes the first failure,
+    ``stop_reason`` is null unless this policy stops the pipeline when a real
+    primary solve or its readback fails, including ordinary nonzero exits,
+    timeouts and signals. Null does not imply success: synthetic failures retain
+    their usual behavior. On a qualifying stop, it is an object copied from the
+    failing command's commands[] entry: ``stage`` is the exact stage string
+    (e.g. ``"solve_np1_r1"`` or ``"readback_np1_r1"``), ``exit_code`` is the
+    observed exit code (an integer or ``"timeout"``), and ``status_detail`` is
+    copied unchanged, including null or a nonresource detail string. No retry,
+    mesh halving, or later primary/auxiliary solve follows. The top-level
+    ``status_detail`` still describes the first failure,
     which may precede this stop; ``exit_code`` and ``verdict`` retain the existing
     run outcome semantics.
     """
