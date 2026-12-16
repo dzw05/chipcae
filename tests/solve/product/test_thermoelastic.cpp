@@ -1,8 +1,16 @@
+#include "../../../solvers/fem/src/product_k2_stress.hpp"
 #include "chipcae/adapt/stop.hpp"
 #include "chipcae/solvers/fem/product_thermoelastic.hpp"
 #include "chipcae/solvers/fvm/thermal.hpp"
 #include "fvm_test_util.hpp"
 
+#include <algorithm>
+#include <bit>
+#include <chrono>
+#include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <petscksp.h>
 
 namespace chipcae::solvers::fem::product::internal {
@@ -322,6 +330,271 @@ void floating_body() {
     require(!result && result.error().path == "vem/constraints",
             "zero RHS cannot certify a floating disconnected body");
 }
+
+constexpr double kAbsoluteReference = 298.15;
+struct ThermalDeltaCase {
+    fv::FvGrid grid;
+    fv::ThermalResult thermal;
+    pf::Problem problem;
+};
+ThermalDeltaCase thermal_delta_case(pf::Kind kind, bool mixed, bool tensor, bool board = false) {
+    // Nonbinary cell measures and capacity expose conservative-mapping roundoff at T_ref.
+    const auto arrays =
+        boxes(board ? TestAxes{{0, .1, .3, .6, 1}, {0, .2, .45, .7, 1}, {0, .13, .37}}
+                    : TestAxes{{0, .3, 1}, {0, .4, 1}, {0, .13, .37}},
+              true);
+    ThermalDeltaCase test;
+    test.grid = take(fv::build_grid(arrays), "temperature-rise FV grid");
+    auto& p = test.problem;
+    p.reference_temperature = kAbsoluteReference;
+    p.preconditioner = board ? "pmg_colagg" : "gamg";
+    for (std::size_t cv = 0; cv < test.grid.cv_volume.size(); ++cv) {
+        const auto e = static_cast<std::size_t>(test.grid.cv_elem[cv]);
+        const auto lo = vertex(arrays, e, 0), hi = vertex(arrays, e, 6);
+        auto c = cell(mixed && lo[0] < .3 ? pf::Kind::Hex27 : kind, lo[0], hi[0], cv);
+        c.footprint = {{lo[0], lo[1]}, {hi[0], lo[1]}, {hi[0], hi[1]}, {lo[0], hi[1]}};
+        c.z0 = lo[2];
+        c.z1 = hi[2];
+        if (tensor) {
+            // SPD orthotropic stiffness with nonzero thermal expansion in all axes.
+            std::array<double, 36> C{};
+            C[0] = 2;
+            C[7] = 3;
+            C[14] = 4;
+            C[21] = .8;
+            C[28] = 1;
+            C[35] = 1.2;
+            C[1] = C[6] = C[2] = C[12] = C[8] = C[13] = .3;
+            c.material.C = C;
+            c.material.alpha3 = {kAlpha, kAlpha, kAlpha};
+        }
+        p.cells.push_back(c);
+        p.heat_capacity.push_back(1.85);
+    }
+    p.essential = [](const pf::Point& x, std::size_t d) -> std::optional<double> {
+        // Rigid 3-2-1 supports leave all thermal dilation modes free.
+        if (x == pf::Point{0, 0, 0} || (x == pf::Point{1, 0, 0} && d > 0) ||
+            (x == pf::Point{0, 1, 0} && d == 2))
+            return 0;
+        return std::nullopt;
+    };
+    test.thermal.T_cell.assign(test.grid.cv_volume.size(), kAbsoluteReference);
+    test.thermal.T_face.assign(test.grid.faces.size(), kAbsoluteReference);
+    return test;
+}
+
+void absolute_temperature_bits(const ThermalDeltaCase& test, const pf::Result& result) {
+    const auto expected = take(fv::map_temperature(test.grid,
+                                                   test.thermal.T_cell,
+                                                   test.thermal.T_face,
+                                                   test.problem.heat_capacity,
+                                                   result.temperature_points),
+                               "independent absolute-temperature mapping");
+    require(!expected.empty() && result.temperature.size() == expected.size(),
+            "absolute quadrature temperature count");
+    for (std::size_t q = 0; q < expected.size(); ++q)
+        require(std::bit_cast<std::uint64_t>(result.temperature[q]) ==
+                    std::bit_cast<std::uint64_t>(expected[q]),
+                "absolute quadrature temperature IEEE bits preserved at " + std::to_string(q));
+}
+
+void zero_temperature_rise(pf::Kind kind, bool mixed, bool tensor, bool board = false) {
+    const auto test = thermal_delta_case(kind, mixed, tensor, board);
+    const auto start = std::chrono::steady_clock::now();
+    const auto result = take(pf::solve(test.grid, test.thermal, test.problem), "zero-rise solve");
+    const auto seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start);
+    absolute_temperature_bits(test, result);
+    const auto [tmin, tmax] =
+        std::minmax_element(result.temperature.begin(), result.temperature.end());
+    std::size_t nonzero = 0;
+    double maximum = 0, wmin = 0, wmax = 0;
+    for (std::size_t i = 0; i < result.displacement.size(); ++i) {
+        const auto u = result.displacement[i];
+        require(std::isfinite(u), "finite zero-rise displacement");
+        nonzero += u != 0 ? 1 : 0;
+        maximum = std::max(maximum, std::abs(u));
+        if (i % 3 == 2) {
+            wmin = std::min(wmin, u);
+            wmax = std::max(wmax, u);
+        }
+    }
+    std::cout << std::setprecision(17) << "zero-rise kind=" << static_cast<int>(kind)
+              << " mixed=" << mixed << " tensor=" << tensor << " board4=" << board
+              << " nonzero=" << nonzero << " max_abs_U=" << maximum << " nodal_w_pv=" << wmax - wmin
+              << " rhs_norm=" << result.rhs_norm << " quadrature_T_min=" << *tmin
+              << " quadrature_T_max=" << *tmax << " wall_seconds=" << seconds.count() << '\n';
+    require(result.free_dofs > 0, "zero rise exercises free mechanical DOFs");
+    require(result.zero_rhs, "T == T_ref must select the exact zero-RHS branch");
+    require(result.rhs_norm == 0, "zero-rise RHS norm must be exactly zero");
+    require(result.residual_norm == 0, "zero-rise residual norm must be exactly zero");
+    require(result.iterations == 0, "zero rise must require no Krylov iterations");
+    require(result.pc_used == "none", "zero rise must require no preconditioner");
+    for (const auto u : result.displacement)
+        require(u == 0, "every zero-rise displacement component must be exactly zero");
+    require(wmax - wmin == 0, "zero-rise nodal peak-to-valley warpage must be exactly zero");
+}
+
+void zero_temperature_rise_recovery(bool tensor) {
+    const auto test = thermal_delta_case(pf::Kind::Prism2, false, tensor);
+    const auto result = take(pf::solve(test.grid, test.thermal, test.problem), "Prism2 zero rise");
+    absolute_temperature_bits(test, result);
+    const auto recovered = take(pf::internal::k2_projected_gradients(test.problem, result),
+                                "Prism2 zero-rise recovery");
+    require(recovered.size() == test.problem.cells.size(), "recover every Prism2 cell");
+    double maximum = 0;
+    for (const auto& g : recovered) {
+        for (const auto mean : g.mean)
+            maximum = std::max(maximum, std::abs(mean));
+        for (const auto& component : g.grad)
+            for (const auto& derivative : component)
+                for (const auto coefficient : derivative)
+                    maximum = std::max(maximum, std::abs(coefficient));
+    }
+    std::cout << std::setprecision(17) << "zero-rise recovery tensor=" << tensor
+              << " max_abs_coefficient=" << maximum << '\n';
+    for (const auto& g : recovered) {
+        for (const auto mean : g.mean)
+            require(mean == 0, "Prism2 zero-rise recovered mean must be exactly zero");
+        for (const auto& component : g.grad)
+            for (const auto& derivative : component)
+                for (const auto coefficient : derivative)
+                    require(coefficient == 0,
+                            "Prism2 zero-rise projected gradient must be exactly zero");
+    }
+}
+
+void signed_temperature_rise(pf::Kind kind, bool mixed, bool tensor, double rise) {
+    auto test = thermal_delta_case(kind, mixed, tensor);
+    std::fill(test.thermal.T_cell.begin(), test.thermal.T_cell.end(), kAbsoluteReference + rise);
+    std::fill(test.thermal.T_face.begin(), test.thermal.T_face.end(), kAbsoluteReference + rise);
+    const auto result = take(pf::solve(test.grid, test.thermal, test.problem), "signed-rise solve");
+    absolute_temperature_bits(test, result);
+    require(result.free_dofs > 0 && !result.zero_rhs && result.rhs_norm > 0,
+            "heating/cooling exercises nonzero free-DOF thermal load");
+    require(result.reason > 0, "heating/cooling has positive convergence reason");
+    require(result.residual_norm <= kResidualDoor * result.rhs_norm,
+            "heating/cooling satisfies unchanged multiplicative residual gate");
+    double error = 0;
+    for (std::size_t n = 0; n < result.nodes.size(); ++n)
+        for (std::size_t d = 0; d < 3; ++d) {
+            const auto u = result.displacement[3 * n + d];
+            require(std::isfinite(u), "finite heating/cooling displacement");
+            error = std::max(error, std::abs(u - kAlpha * rise * result.nodes[n][d]));
+        }
+    require(error <= kPatchDoor, "heating/cooling reproduces signed stress-free dilation");
+}
+
+void nonfinite_temperature(bool face, double value) {
+    auto test = thermal_delta_case(pf::Kind::Hex27, false, false);
+    (face ? test.thermal.T_face : test.thermal.T_cell).front() = value;
+    const auto result = pf::solve(test.grid, test.thermal, test.problem);
+    require(!result && result.error().path == "fvm/temperature_map",
+            "nonfinite source temperature must fail through fvm/temperature_map");
+}
+
+// Optional same-machine parent capture/check. Normal runs still exercise the
+// nonuniform solve and independent absolute-temperature contract. Capture with
+// CHIPCAE_THERMAL_DELTA_CAPTURE=1 and CHIPCAE_THERMAL_DELTA_BASELINE_DIR set;
+// remove CAPTURE to compare a later revision against those immutable files.
+void nonuniform_parent_comparison(const pf::Result& result, const std::string& name) {
+    const auto* directory = std::getenv("CHIPCAE_THERMAL_DELTA_BASELINE_DIR");
+    if (!directory || !*directory)
+        return;
+    const auto path = std::filesystem::path(directory) / (name + ".txt");
+    std::vector<std::uint64_t> signature;
+    const auto scalar = [&](double x) { signature.push_back(std::bit_cast<std::uint64_t>(x)); };
+    signature.push_back(result.nodes.size());
+    for (const auto& x : result.nodes)
+        for (const auto a : x)
+            scalar(a);
+    signature.push_back(result.cell_nodes.size());
+    for (const auto& ids : result.cell_nodes) {
+        signature.push_back(ids.size());
+        signature.insert(signature.end(), ids.begin(), ids.end());
+    }
+    signature.push_back(result.temperature_points.size());
+    for (const auto& q : result.temperature_points) {
+        signature.push_back(q.cv);
+        for (const auto a : q.position)
+            scalar(a);
+        scalar(q.capacity_weight);
+    }
+    signature.push_back(result.temperature.size());
+    for (const auto t : result.temperature)
+        scalar(t);
+    if (const auto* capture = std::getenv("CHIPCAE_THERMAL_DELTA_CAPTURE")) {
+        require(std::string(capture) == "1", "parent capture flag must be 1 or unset");
+        require(!std::filesystem::exists(path), "never overwrite the parent snapshot");
+        std::ofstream out(path);
+        out << signature.size() << ' ' << result.displacement.size() << '\n';
+        for (const auto word : signature)
+            out << word << '\n';
+        for (const auto u : result.displacement)
+            out << std::bit_cast<std::uint64_t>(u) << '\n';
+        out.close();
+        require(out.good(), "write complete parent snapshot");
+        return;
+    }
+    std::ifstream in(path);
+    std::size_t signatures{}, displacements{};
+    require(bool(in >> signatures >> displacements), "read parent snapshot header");
+    require(signatures == signature.size() && displacements == result.displacement.size(),
+            "parent/candidate field sizes agree");
+    for (const auto expected : signature) {
+        std::uint64_t word{};
+        require(bool(in >> word) && word == expected,
+                "parent topology, ordering and absolute-temperature IEEE bits agree");
+    }
+    double difference = 0, scale = 0;
+    for (const auto u : result.displacement) {
+        std::uint64_t word{};
+        require(bool(in >> word), "read parent displacement");
+        const auto parent = std::bit_cast<double>(word);
+        require(std::isfinite(parent) && std::isfinite(u), "finite comparison displacements");
+        difference = std::max(difference, std::abs(u - parent));
+        scale = std::max(scale, std::abs(parent));
+    }
+    in >> std::ws;
+    require(in.eof() && !in.bad(), "read complete parent snapshot without trailing data");
+    require(scale > 0, "nonuniform parent displacement denominator must be nonzero");
+    std::cout << std::setprecision(17) << "nonuniform parent comparison " << name
+              << " max_abs_difference=" << difference
+              << " relative_difference=" << difference / scale << '\n';
+    require(difference / scale <= 1e-8, "nonuniform displacement agrees with parent within 1e-8");
+}
+
+void nonuniform_temperature_rise(pf::Kind kind, bool mixed, bool tensor, const std::string& name) {
+    auto test = thermal_delta_case(kind, mixed, tensor);
+    const auto field = [](pf::Point x) {
+        return kAbsoluteReference + 3 + 2 * x[0] - x[1] + .5 * x[2];
+    };
+    for (std::size_t c = 0; c < test.grid.cv_volume.size(); ++c)
+        test.thermal.T_cell[c] = field(test.grid.cv_centroid[c]);
+    for (std::size_t f = 0; f < test.grid.faces.size(); ++f)
+        test.thermal.T_face[f] = field(test.grid.faces[f].centroid);
+    const auto result = take(pf::solve(test.grid, test.thermal, test.problem), "affine-rise solve");
+    absolute_temperature_bits(test, result);
+    require(result.free_dofs > 0 && !result.zero_rhs && result.rhs_norm > 0 && result.reason > 0,
+            "nonuniform rise solves a nonzero load on free DOFs");
+    require(result.residual_norm <= kResidualDoor * result.rhs_norm,
+            "nonuniform rise satisfies unchanged multiplicative residual gate");
+    nonuniform_parent_comparison(result, name);
+}
+
+void recovery_requires_temperature_delta() {
+    const auto test = thermal_delta_case(pf::Kind::Prism2, false, false);
+    const auto solved = take(pf::solve(test.grid, test.thermal, test.problem), "Prism2 solve");
+    // A result with only absolute temperatures cannot reconstruct the thermal load.
+    pf::Result incomplete;
+    incomplete.nodes = solved.nodes;
+    incomplete.displacement = solved.displacement;
+    incomplete.cell_nodes = solved.cell_nodes;
+    incomplete.temperature = solved.temperature;
+    incomplete.temperature_points = solved.temperature_points;
+    const auto recovered = pf::internal::k2_projected_gradients(test.problem, incomplete);
+    require(!recovered && recovered.error().path == "vem/k2/accessor",
+            "Prism2 recovery must reject a result without independently mapped temperature rise");
+}
 } // namespace
 int main(int argc, char** argv) {
     PetscSession petsc(argc, argv);
@@ -332,5 +605,35 @@ int main(int argc, char** argv) {
     suite.run("Hex27 + VEM k2 explicit BoomerAMG", [] { patch(pf::Kind::Prism2, "boomeramg"); });
     suite.run("explicit colagg product contract", colagg_product);
     suite.run("disconnected zero-RHS body guard", floating_body);
+    for (const auto kind : {pf::Kind::Hex27, pf::Kind::Prism1, pf::Kind::Prism2})
+        for (const auto mixed : {false, true}) {
+            if (mixed && kind == pf::Kind::Hex27)
+                continue;
+            for (const auto tensor : {false, true}) {
+                const auto name = "kind=" + std::to_string(static_cast<int>(kind)) +
+                                  " mixed=" + std::to_string(mixed) +
+                                  " tensor=" + std::to_string(tensor);
+                suite.run("exact zero temperature rise " + name,
+                          [&] { zero_temperature_rise(kind, mixed, tensor); });
+                for (const auto rise : {-kRise, kRise})
+                    suite.run("signed temperature rise " + std::to_string(rise) + " " + name,
+                              [&] { signed_temperature_rise(kind, mixed, tensor, rise); });
+                suite.run("nonuniform temperature rise " + name,
+                          [&] { nonuniform_temperature_rise(kind, mixed, tensor, name); });
+            }
+        }
+    suite.run("4x4 layered board exact zero rise with pmg_colagg",
+              [] { zero_temperature_rise(pf::Kind::Hex27, false, false, true); });
+    for (const auto tensor : {false, true})
+        suite.run("Prism2 exact zero-rise recovery tensor=" + std::to_string(tensor),
+                  [&] { zero_temperature_rise_recovery(tensor); });
+    for (const auto face : {false, true})
+        for (const auto value :
+             {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()})
+            suite.run("nonfinite temperature face=" + std::to_string(face) +
+                          (std::isnan(value) ? " NaN" : " Inf"),
+                      [&] { nonfinite_temperature(face, value); });
+    suite.run("Prism2 recovery requires independently mapped temperature rise",
+              recovery_requires_temperature_delta);
     return suite.finish();
 }
