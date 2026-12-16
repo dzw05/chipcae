@@ -3620,17 +3620,16 @@ raise SystemExit(driver.main(sys.argv[2:]))
                 self.assertEqual(read_json(folder / "inputs/case.json")["mesh"],
                                  dict(type="aligned_cartesian_cut", **original_mesh))
 
-        for failed_run, stages in (
-                ("np1_r2", ["solve_np1_r1", "solve_np1_r2"]),
-                ("np2_r1", ["solve_np1_r1", "solve_np1_r2", "solve_np2_r1"])):
-            with self.subTest(earlier_error="solve_np1_r1", later_signal=failed_run):
-                self.reset_resource_retry_trace("earlier-error-" + failed_run)
+        for later_signal in ("np1_r2", "np2_r1"):
+            with self.subTest(earlier_error="solve_np1_r1", later_signal=later_signal):
+                self.reset_resource_retry_trace("earlier-error-" + later_signal)
                 with self.resource_retry_stage_failures({
-                        "solve_np1_r1": "fail_solve", "solve_" + failed_run: "fail_signal"}), \
+                        "solve_np1_r1": "fail_solve", "solve_" + later_signal: "fail_signal"}), \
                         patch.object(driver, "_auxiliary", wraps=driver._auxiliary) as auxiliary:
                     record = self.invoke_resource_retry_cli(
                         dict(self.params, data_class="real"), expected_exit=1,
                         extra=("--no-resource-retry",))
+                stages = ["solve_np1_r1"]
                 self.assertEqual(len(self.calls("solve")), len(stages))
                 self.assertEqual(self.resource_retry_meshes(), [(4, 4)] * len(stages))
                 self.assertEqual([c["stage"] for c in record["commands"]
@@ -3638,14 +3637,14 @@ raise SystemExit(driver.main(sys.argv[2:]))
                 self.assertEqual(record["status_detail"], "error")
                 self.assertEqual(record["resource_retry"], "disabled")
                 self.assertEqual(record["stop_reason"], {
-                    "stage": "solve_" + failed_run, "exit_code": -15,
-                    "status_detail": "signal:15"})
+                    "stage": "solve_np1_r1", "exit_code": 14, "status_detail": None})
                 first = next(c for c in record["commands"] if c["stage"] == "solve_np1_r1")
                 self.assertEqual(first["exit_code"], 14)
                 self.assertIsNone(first["status_detail"])
-                stopped = next(c for c in record["commands"] if c["stage"] == stages[-1])
+                stopped = record["commands"][-1]
                 self.assertEqual({key: stopped[key] for key in ("stage", "exit_code", "status_detail")},
                                  record["stop_reason"])
+                self.assertEqual(record["digests"], {})
                 self.assertEqual(record["attempts"], [])
                 self.assertEqual(record["verdict"], "fail")
                 self.assertIs(record["checks"]["C1"], False)
@@ -3727,15 +3726,26 @@ raise SystemExit(driver.main(sys.argv[2:]))
                     record = self.invoke_resource_retry_cli(
                         dict(self.params, data_class=data_class), expected_exit=1,
                         extra=("--no-resource-retry",))
-                self.assertEqual(len(self.calls("solve")), 3)
+                expected_stages = stages[:1] if data_class == "real" else stages
+                self.assertEqual(len(self.calls("solve")), len(expected_stages))
                 self.assertEqual([c["stage"] for c in record["commands"]
-                                  if c["stage"].startswith("solve_")], stages)
-                self.assertEqual(self.resource_retry_meshes(), [(4, 4)] * 3)
+                                  if c["stage"].startswith("solve_")], expected_stages)
+                self.assertEqual(self.resource_retry_meshes(), [(4, 4)] * len(expected_stages))
                 self.assertEqual(record["attempts"], [])
                 self.assertEqual(record["verdict"], "fail")
                 self.assertIs(record["checks"]["C1"], False)
                 self.assertEqual(record["resource_retry"], "disabled")
-                self.assertIsNone(record["stop_reason"])
+                if data_class == "real":
+                    failed_stage, failed_exit = (("solve_np1_r1", 14) if mode == "rc14"
+                                                 else ("readback_np1_r1", 12))
+                    self.assertEqual(record["stop_reason"], {
+                        "stage": failed_stage, "exit_code": failed_exit, "status_detail": None})
+                    stopped = record["commands"][-1]
+                    self.assertEqual({key: stopped[key] for key in ("stage", "exit_code", "status_detail")},
+                                     record["stop_reason"])
+                    self.assertEqual(record["digests"], {})
+                else:
+                    self.assertIsNone(record["stop_reason"])
                 folder = self.persisted(record)
                 self.assertFalse((folder / "attempt_2").exists())
                 if mode == "fail_readback":
@@ -3756,10 +3766,11 @@ raise SystemExit(driver.main(sys.argv[2:]))
                             dict(params, timeout_s=(FAKE_TIMEOUT_MODE_S if mode == "timeout"
                                                    else FAKE_CHILD_TIMEOUT_S)), expected_exit=1,
                             extra=("--no-resource-retry",) if enabled else ())
-                    self.assertEqual(len(self.calls("solve")), 3)
-                    self.assertEqual(self.resource_retry_meshes(), [(4, 4)] * 3)
+                    expected_stages = stages[:1] if enabled else stages
+                    self.assertEqual(len(self.calls("solve")), len(expected_stages))
+                    self.assertEqual(self.resource_retry_meshes(), [(4, 4)] * len(expected_stages))
                     self.assertEqual([c["stage"] for c in record["commands"]
-                                      if c["stage"].startswith("solve_")], stages)
+                                      if c["stage"].startswith("solve_")], expected_stages)
                     solve = next(c for c in record["commands"] if c["stage"] == "solve_np1_r1")
                     self.assertEqual(solve["exit_code"], 0)
                     self.assertIsNone(solve["status_detail"])
@@ -3771,13 +3782,17 @@ raise SystemExit(driver.main(sys.argv[2:]))
                     self.assertEqual(record["attempts"], [])
                     self.assertEqual(record["verdict"], "fail")
                     self.assertIs(record["checks"]["C1"], False)
-                    self.assertEqual(auxiliary.call_count, 1)
                     self.assertNotIn("np1_r1", record["digests"])
-                    self.assertEqual(set(record["digests"]), {"np1_r2", "np2_r1"})
                     if enabled:
+                        self.assertEqual(auxiliary.call_count, 0)
+                        self.assertEqual(record["digests"], {})
                         self.assertEqual(record["resource_retry"], "disabled")
-                        self.assertIsNone(record["stop_reason"])
+                        self.assertEqual(record["stop_reason"], {
+                            "stage": "readback_np1_r1", "exit_code": failed_exit, "status_detail": detail})
+                        self.assertIs(record["commands"][-1], readback)
                     else:
+                        self.assertEqual(auxiliary.call_count, 1)
+                        self.assertEqual(set(record["digests"]), {"np1_r2", "np2_r1"})
                         self.assertNotIn("resource_retry", record)
                         self.assertNotIn("stop_reason", record)
                     self.assertFalse((self.persisted(record) / "attempt_2").exists())
