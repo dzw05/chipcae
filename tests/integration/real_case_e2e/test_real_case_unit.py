@@ -1614,6 +1614,8 @@ elif name == 'fake-solve':
     fail_run = (out.name == os.environ.get('REALCASE_TEST_FAIL_RUN')
                 and not {'attempt_2', 'auxiliary'} & set(out.parts))
     if fail_run and mode == 'fail_solve':
+        if os.environ.get('REALCASE_TEST_MKDIR_BEFORE_FAIL') == '1':
+            out.mkdir(parents=True, exist_ok=True)
         sys.exit(14)
     if fail_run and mode == 'fail_signal':
         os.kill(os.getpid(), signal.SIGTERM)
@@ -3346,6 +3348,220 @@ raise SystemExit(driver.main(sys.argv[2:]))
     def resource_retry_meshes(self):
         cases = [json.loads(line) for line in (self.root / "cases.jsonl").read_text().splitlines()]
         return [(row["case"]["mesh"]["nx"], row["case"]["mesh"]["ny"]) for row in cases]
+
+    def assert_first_fault_persisted(self, record):
+        folder = self.persisted(record)
+        markdown = (folder / "run_record.md").read_text(encoding="utf-8")
+        embedded = json.loads(markdown.split("\n```json\n", 1)[1].split("\n```", 1)[0])
+        self.assertEqual(embedded, record)
+        return folder
+
+    def first_fault_success(self):
+        self.reset_resource_retry_trace("first-fault-ok")
+        with patch.dict(os.environ, {"REALCASE_TEST_MODE": "ok"}):
+            record = self.invoke_resource_retry_cli(
+                dict(self.params, data_class="real"), expected_exit=0,
+                extra=("--no-resource-retry",))
+        self.assertEqual(record["verdict"], "pass")
+        self.assertIs(record["checks"]["C1"], True)
+        self.assertEqual(record["resource_retry"], "disabled")
+        self.assertIsNone(record["stop_reason"])
+        self.assertEqual(record["attempts"], [])
+        self.assertEqual([c["stage"] for c in record["commands"]
+                          if c["stage"].startswith("solve_")],
+                         ["solve_np1_r1", "solve_np1_r2", "solve_np2_r1"])
+        self.assertEqual(len(self.calls("solve")), 3)
+        self.assertEqual(self.resource_retry_meshes(), [(4, 4)] * 3)
+        self.assertEqual(set(record["digests"]), {"np1_r1", "np1_r2", "np2_r1"})
+        self.assert_first_fault_persisted(record)
+        return record
+
+    def assert_first_fault_stop(self, record, failed_run, failed_stage, exit_code, detail,
+                                successful, auxiliary):
+        runs = ["np1_r1", "np1_r2", "np2_r1"]
+        index = runs.index(failed_run)
+        prefix = runs[:index + 1]
+        self.assertEqual(record["stop_reason"], {
+            "stage": failed_stage, "exit_code": exit_code, "status_detail": detail},
+            f"executed stages: {[c['stage'] for c in record['commands']]}")
+        self.assertEqual(record["exit_code"], 1)
+        self.assertEqual(record["verdict"], "fail")
+        self.assertIs(record["checks"]["C1"], False)
+        self.assertEqual(record["attempts"], [])
+        self.assertEqual(record["resource_retry"], "disabled")
+        self.assertEqual(len(self.calls("solve")), len(prefix))
+        self.assertEqual(self.resource_retry_meshes(), [(4, 4)] * len(prefix))
+        expected_stages = ["import", "preview"]
+        for name in prefix:
+            expected_stages.append("solve_" + name)
+            if name != failed_run or failed_stage.startswith("readback_"):
+                expected_stages.append("readback_" + name)
+        self.assertEqual([c["stage"] for c in record["commands"]], expected_stages)
+        stopped = record["commands"][-1]
+        self.assertEqual({key: stopped[key] for key in ("stage", "exit_code", "status_detail")},
+                         record["stop_reason"])
+        self.assertEqual(record["digests"], {name: successful["digests"][name]
+                                             for name in runs[:index]})
+        self.assertEqual(auxiliary.call_count, 0)
+        folder = self.assert_first_fault_persisted(record)
+        self.assertFalse((folder / "attempt_2").exists())
+        self.assertFalse((folder / "auxiliary").exists())
+        for name in runs:
+            self.assertEqual((folder / name).is_dir(), name in prefix, name)
+        self.assertEqual(read_json(folder / "inputs/case.json")["mesh"],
+                         dict(type="aligned_cartesian_cut", **self.params["mesh"]))
+
+    @hdf5_fixture
+    def test_no_resource_retry_stops_on_plain_nonzero_exit(self):
+        successful = self.first_fault_success()
+        runs = ("np1_r1", "np1_r2", "np2_r1")
+        for failed_run in runs:
+            for detail in (None, "ordinary solver failure"):
+                with self.subTest(failed_run=failed_run, detail=detail):
+                    self.reset_resource_retry_trace("plain-" + failed_run + "-" + str(detail))
+                    measured = driver._measured
+
+                    def nonresource_detail(argv, stage, *args, **kwargs):
+                        entry = measured(argv, stage, *args, **kwargs)
+                        if stage == "solve_" + failed_run:
+                            entry["status_detail"] = detail
+                        return entry
+
+                    with patch.object(driver, "_measured", side_effect=nonresource_detail), \
+                            self.resource_retry_stage_failures({"solve_" + failed_run: "fail_solve"}), \
+                            patch.dict(os.environ, {"REALCASE_TEST_MKDIR_BEFORE_FAIL": "1"}), \
+                            patch.object(driver, "_auxiliary", wraps=driver._auxiliary) as auxiliary:
+                        record = self.invoke_resource_retry_cli(
+                            dict(self.params, data_class="real"), expected_exit=1,
+                            extra=("--no-resource-retry",))
+                    failed = next(c for c in record["commands"] if c["stage"] == "solve_" + failed_run)
+                    self.assertEqual(failed["exit_code"], 14)
+                    self.assertEqual(failed["status_detail"], detail)
+                    self.assert_first_fault_stop(record, failed_run, "solve_" + failed_run,
+                                                 14, detail, successful, auxiliary)
+
+        with self.subTest(failures="every scheduled primary solve"):
+            self.reset_resource_retry_trace("plain-repeated")
+            with self.resource_retry_stage_failures({"solve_" + name: "fail_solve" for name in runs}), \
+                    patch.dict(os.environ, {"REALCASE_TEST_MKDIR_BEFORE_FAIL": "1"}), \
+                    patch.object(driver, "_auxiliary", wraps=driver._auxiliary) as auxiliary:
+                record = self.invoke_resource_retry_cli(
+                    dict(self.params, data_class="real"), expected_exit=1,
+                    extra=("--no-resource-retry",))
+            self.assert_first_fault_stop(record, "np1_r1", "solve_np1_r1", 14, None,
+                                         successful, auxiliary)
+
+    @hdf5_fixture
+    def test_no_resource_retry_stops_on_readback_failure(self):
+        successful = self.first_fault_success()
+        runs = ("np1_r1", "np1_r2", "np2_r1")
+        cases = (("fail_readback", 12, None), ("timeout", "timeout", "timeout"),
+                 ("signal", -15, "signal:15"))
+        for mode, failed_exit, detail in cases:
+            for failed_run in runs:
+                with self.subTest(mode=mode, failed_run=failed_run):
+                    self.reset_resource_retry_trace("readback-" + mode + "-" + failed_run)
+                    # Missing VTK exercises the real reader; resource failures reuse #493's child.
+                    stage = ("solve_" if mode == "fail_readback" else "readback_") + failed_run
+                    with self.resource_retry_stage_failures({stage: mode}), \
+                            patch.object(driver, "_auxiliary", wraps=driver._auxiliary) as auxiliary:
+                        record = self.invoke_resource_retry_cli(
+                            dict(self.params, data_class="real", timeout_s=(
+                                FAKE_TIMEOUT_MODE_S if mode == "timeout" else FAKE_CHILD_TIMEOUT_S)),
+                            expected_exit=1, extra=("--no-resource-retry",))
+                    solve = next(c for c in record["commands"] if c["stage"] == "solve_" + failed_run)
+                    self.assertEqual(solve["exit_code"], 0)
+                    self.assertIsNone(solve["status_detail"])
+                    readback = next(c for c in record["commands"] if c["stage"] == "readback_" + failed_run)
+                    self.assertEqual(readback["exit_code"], failed_exit)
+                    self.assertEqual(readback["status_detail"], detail)
+                    self.assert_first_fault_stop(record, failed_run, "readback_" + failed_run,
+                                                 failed_exit, detail, successful, auxiliary)
+
+            with self.subTest(mode=mode, failures="every scheduled primary readback"):
+                self.reset_resource_retry_trace("readback-repeated-" + mode)
+                prefix = "solve_" if mode == "fail_readback" else "readback_"
+                with self.resource_retry_stage_failures({prefix + name: mode for name in runs}), \
+                        patch.object(driver, "_auxiliary", wraps=driver._auxiliary) as auxiliary:
+                    record = self.invoke_resource_retry_cli(
+                        dict(self.params, data_class="real", timeout_s=(
+                            FAKE_TIMEOUT_MODE_S if mode == "timeout" else FAKE_CHILD_TIMEOUT_S)),
+                        expected_exit=1, extra=("--no-resource-retry",))
+                self.assert_first_fault_stop(record, "np1_r1", "readback_np1_r1", failed_exit,
+                                             detail, successful, auxiliary)
+
+    @hdf5_fixture
+    def test_default_continues_on_plain_nonzero_and_readback_failure(self):
+        runs = ("np1_r1", "np1_r2", "np2_r1")
+        for mode in ("fail_solve", "fail_readback"):
+            for failed_run in runs:
+                with self.subTest(mode=mode, failed_run=failed_run):
+                    self.reset_resource_retry_trace("default-" + mode + "-" + failed_run)
+                    with self.resource_retry_stage_failures({"solve_" + failed_run: mode}), \
+                            patch.dict(os.environ, {"REALCASE_TEST_MKDIR_BEFORE_FAIL": "1"}), \
+                            patch.object(driver, "_auxiliary", wraps=driver._auxiliary) as auxiliary:
+                        record = self.invoke_resource_retry_cli(
+                            dict(self.params, data_class="real"), expected_exit=1)
+                    self.assertEqual([c["stage"] for c in record["commands"]
+                                      if c["stage"].startswith("solve_")], ["solve_" + name for name in runs])
+                    self.assertEqual(len(self.calls("solve")), 3)
+                    self.assertEqual(self.resource_retry_meshes(), [(4, 4)] * 3)
+                    self.assertEqual(record["attempts"], [])
+                    self.assertNotIn("resource_retry", record)
+                    self.assertNotIn("stop_reason", record)
+                    self.assertEqual(record["verdict"], "fail")
+                    self.assertIs(record["checks"]["C1"], False)
+                    self.assertEqual(set(record["digests"]), set(runs) - {failed_run})
+                    self.assertEqual(auxiliary.call_count, 1)
+                    folder = self.assert_first_fault_persisted(record)
+                    self.assertFalse((folder / "attempt_2").exists())
+                    for name in runs:
+                        self.assertTrue((folder / name).is_dir(), name)
+
+    def first_fault_comparable(self, value, out_root):
+        if isinstance(value, dict):
+            return {key: self.first_fault_comparable(item, out_root) for key, item in value.items()
+                    if key not in ("wall_s", "peak_rss_kib")}
+        if isinstance(value, list):
+            return [self.first_fault_comparable(item, out_root) for item in value]
+        if isinstance(value, str):
+            return value.replace(str(out_root), "<OUT>")
+        return value
+
+    @hdf5_fixture
+    def test_no_resource_retry_nonreal_unchanged(self):
+        for mode in ("timeout", "signal", "rc14", "fail_readback", "ok"):
+            with self.subTest(mode=mode):
+                paired = []
+                fixed_date = driver.datetime.now()
+                for enabled in (False, True):
+                    self.reset_resource_retry_trace("nonreal-" + mode + "-" + str(enabled))
+                    with patch.dict(os.environ, {"REALCASE_TEST_MODE": mode,
+                                                 "REALCASE_TEST_FAIL_RUN": "np1_r1"}), \
+                            patch.object(driver, "datetime", SimpleNamespace(now=lambda: fixed_date)):
+                        record = self.invoke_resource_retry_cli(
+                            dict(self.params, timeout_s=(FAKE_TIMEOUT_MODE_S if mode == "timeout"
+                                                         else FAKE_CHILD_TIMEOUT_S)),
+                            expected_exit=0 if mode == "ok" else 1,
+                            extra=("--no-resource-retry",) if enabled else ())
+                    self.assertEqual([c["stage"] for c in record["commands"]
+                                      if c["stage"].startswith("solve_")],
+                                     ["solve_np1_r1", "solve_np1_r2", "solve_np2_r1"])
+                    self.assertEqual(len(self.calls("solve")), 3)
+                    self.assertEqual(self.resource_retry_meshes(), [(4, 4)] * 3)
+                    self.assertEqual(record["attempts"], [])
+                    folder = self.assert_first_fault_persisted(record)
+                    self.assertFalse((folder / "attempt_2").exists())
+                    comparable = copy.deepcopy(record)
+                    if enabled:
+                        self.assertEqual(comparable.pop("resource_retry"), "disabled")
+                        self.assertIsNone(comparable.pop("stop_reason"))
+                    else:
+                        self.assertNotIn("resource_retry", comparable)
+                        self.assertNotIn("stop_reason", comparable)
+                    paired.append(self.first_fault_comparable(comparable, folder))
+                # Retain dates, commits, checks, outcomes, notes, hashes and all other fields.
+                self.assertEqual(*paired)
 
     @hdf5_fixture
     def test_no_resource_retry_stops_real_timeout_and_signal_at_first_failed_solve(self):
