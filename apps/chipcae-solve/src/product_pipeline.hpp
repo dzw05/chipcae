@@ -22,6 +22,10 @@ inline pf::Problem problem(const RunInputs& inputs,
                            const solvers::fvm::FvGrid& grid) {
     pf::Problem p;
     p.preconditioner = inputs.linear.preconditioner;
+    if (inputs.linear.rtol_present)
+        p.rtol = inputs.linear.rtol;
+    if (inputs.linear.max_iter_present)
+        p.max_iter = inputs.linear.max_iter;
     p.reference_temperature = inputs.T_ref;
     // The current material carrier has no rho/cp. Unit volumetric capacity is
     // explicit for steady temperature transfer; it cancels within every CV.

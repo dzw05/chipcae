@@ -358,3 +358,14 @@ if(CHIPCAE_MATERIAL_ENABLE_TESTS)
     set_tests_properties(material_library_sac305 PROPERTIES LABELS tierA TIMEOUT 60
         ENVIRONMENT "OMP_NUM_THREADS=2;OMP_PROC_BIND=false")
 endif()
+
+if(CHIPCAE_MATERIAL_ENABLE_TESTS)
+    add_executable(material_library_underfill_alpha_cu11_3127 tests/library_underfill_alpha_cu11_3127.cpp)
+    target_link_libraries(material_library_underfill_alpha_cu11_3127 PRIVATE chipcae_material)
+    target_include_directories(material_library_underfill_alpha_cu11_3127 SYSTEM PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../desktop/third_party/jsoncons/include)
+    add_test(NAME material_library_underfill_alpha_cu11_3127 COMMAND material_library_underfill_alpha_cu11_3127
+        ${CMAKE_CURRENT_SOURCE_DIR}/library/underfill_alpha_cu11_3127.materials.json)
+    set_tests_properties(material_library_underfill_alpha_cu11_3127 PROPERTIES LABELS tierA TIMEOUT 60
+        ENVIRONMENT "OMP_NUM_THREADS=2;OMP_PROC_BIND=false")
+endif()

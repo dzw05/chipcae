@@ -2,12 +2,14 @@
 
 #include "chipcae/core/communicator.hpp"
 #include "chipcae/io/event_log.hpp"
+#include "chipcae/io/io_stats_export.hpp"
 #include "chipcae/io/vtkhdf_results.hpp"
 #include "chipcae/material/copper_laminate.hpp"
 #include "chipcae/solve/mixture.hpp"
 #include "chipcae/solvers/fvm/elastic.hpp"
 #include "chipcae/solvers/fvm/thermal.hpp"
 #include "copper_guard.hpp"
+#include "fvm_thermal_pc.hpp"
 #include "product_pipeline.hpp"
 #include "sha256.hpp"
 
@@ -16,6 +18,7 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <fstream>
 #include <iomanip>
 #include <jsoncons/json.hpp>
@@ -30,11 +33,25 @@
 #include <utility>
 #include <yaml-cpp/yaml.h>
 
+namespace chipcae::solvers::fvm::detail {
+// Internal diagnostic entry point, intentionally outside the public solver headers.
+Expected<ThermalResult> solve_thermal_with_pc(const FvGrid&,
+                                              const mesh::HexMeshArrays&,
+                                              const ThermalProblem&,
+                                              const Communicator&,
+                                              std::string* actual_pc);
+} // namespace chipcae::solvers::fvm::detail
+
 namespace chipcae::solve {
 namespace {
 namespace fv = solvers::fvm;
 using Point = std::array<double, 3>;
 using CellKey = std::pair<Index, int>;
+#if defined(PETSC_HAVE_HYPRE) && !defined(CHIPCAE_FVM_FORCE_NO_HYPRE)
+constexpr bool kFvmHaveHypre = true;
+#else
+constexpr bool kFvmHaveHypre = false;
+#endif
 
 void check(PetscErrorCode code) {
     if (code)
@@ -102,7 +119,10 @@ fv::ThermalProblem thermal_problem(const RunInputs& inputs,
     fv::ThermalProblem problem;
     problem.rtol = inputs.linear.rtol;
     problem.max_iter = inputs.linear.max_iter;
-    problem.preconditioner = inputs.family == "fem_vem" ? "gamg" : inputs.linear.preconditioner;
+    problem.preconditioner =
+        inputs.family == "fem_vem"
+            ? "gamg"
+            : detail::fvm_thermal_pc_for(inputs.linear.preconditioner, kFvmHaveHypre).pc;
     problem.T_ref = inputs.T_ref;
     const auto nc = grid.cv_volume.size();
     problem.k.resize(nc);
@@ -1093,7 +1113,9 @@ int run_fvm(const RunInputs& inputs, const std::filesystem::path& output) {
         state(io::State::Value::running);
         fv::ThermalResult thermal;
         if (inputs.thermal) {
-            auto solved = fv::solve_thermal(grid, arrays, problem, world);
+            std::string thermal_pc;
+            auto solved =
+                fv::detail::solve_thermal_with_pc(grid, arrays, problem, world, &thermal_pc);
             if (!solved)
                 fail(solved.error());
             thermal = std::move(solved.value());
@@ -1122,7 +1144,17 @@ int run_fvm(const RunInputs& inputs, const std::filesystem::path& output) {
                      << ",\"iterations\":" << thermal.iterations << '}';
                 emit(io::LogLine{1, 0, line.str(), "", 0});
                 line.str("");
-                line << "FVM_LINEAR {\"field\":\"thermal\",\"pc\":\"" << problem.preconditioner
+                if (inputs.family != "fem_vem" && thermal_pc == "gamg" &&
+                    detail::fvm_thermal_pc_for(inputs.linear.preconditioner, kFvmHaveHypre)
+                        .fallback)
+                    emit(io::LogLine{
+                        1,
+                        0,
+                        "FVM_LINEAR_FALLBACK {\"field\":\"thermal\",\"wanted\":\"hypre\","
+                        "\"used\":\"gamg\",\"reason\":\"PETSc built without hypre\"}",
+                        "",
+                        0});
+                line << "FVM_LINEAR {\"field\":\"thermal\",\"pc\":\"" << thermal_pc
                      << "\",\"its\":" << thermal.iterations << ",\"residual\":" << thermal.residual
                      << '}';
                 emit(io::LogLine{1, 0, line.str(), "", 0});
@@ -1186,6 +1218,16 @@ int run_fvm(const RunInputs& inputs, const std::filesystem::path& output) {
                                    " top point DOFs; least-squares plane removal");
             writer.add_summary("U_mag_max", umax, "m", 0, "Hex27/prism point DOFs");
             writer.finalize();
+            const auto io_stats = io::write_io_stats_json(output, writer.io_stats());
+            if (rank == 0) {
+                for (const auto& warning : io_stats.warnings)
+                    std::fprintf(stderr, "chipcae-solve: warning: %s\n", warning.c_str());
+                if (!io_stats.written)
+                    std::fprintf(stderr,
+                                 "chipcae-solve: warning: io_stats.json export failed: %s\n",
+                                 io_stats.error.empty() ? "error details unavailable"
+                                                        : io_stats.error.c_str());
+            }
             emit(io::OutputAvailable{
                 window,
                 0,
@@ -1262,6 +1304,16 @@ int run_fvm(const RunInputs& inputs, const std::filesystem::path& output) {
         writer.add_summary("warpage_pv", elastic.warpage_pv, "m", 0, elastic.warpage_method);
         writer.add_summary("U_mag_max", elastic.U_mag_max, "m", 0, elastic.U_mag_method);
         writer.finalize();
+        const auto io_stats = io::write_io_stats_json(output, writer.io_stats());
+        if (rank == 0) {
+            for (const auto& warning : io_stats.warnings)
+                std::fprintf(stderr, "chipcae-solve: warning: %s\n", warning.c_str());
+            if (!io_stats.written)
+                std::fprintf(stderr,
+                             "chipcae-solve: warning: io_stats.json export failed: %s\n",
+                             io_stats.error.empty() ? "error details unavailable"
+                                                    : io_stats.error.c_str());
+        }
         emit(io::OutputAvailable{window,
                                  0,
                                  "out/step-0.vtkhdf",

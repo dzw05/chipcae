@@ -123,8 +123,12 @@ def rounded_parts(directory):
     from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
     from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
     from OCP.gp import gp_Trsf, gp_Ax1, gp_Pnt, gp_Dir
-    walls = BRepAlgoAPI_Cut(rounded_box(6, 6, 0, 44, 32, 1, 2), box(8, 8, 0, 40, 28, 1)).Shape()
-    hat = BRepAlgoAPI_Fuse(walls, rounded_box(6, 6, 1, 44, 32, .5, 2)).Shape()
+    # Two hole-free convex rounded sections of different plan sizes. The lower
+    # slab is a solid rounded block (no rectangular cavity); the upper cap is
+    # smaller, so the sections stay distinct.
+    base = rounded_box(6, 6, 0, 44, 32, 1, 2)
+    cap = rounded_box(10, 10, 1, 36, 24, .5, 2)
+    hat = BRepAlgoAPI_Fuse(base, cap).Shape()
     ring = BRepAlgoAPI_Cut(box(16, 16, 0, 24, 12, 1), box(18, 18, 0, 20, 8, 1)).Shape()
     rotation = gp_Trsf()
     rotation.SetRotation(gp_Ax1(gp_Pnt(28, 22, 0), gp_Dir(0, 0, 1)), math.radians(15))

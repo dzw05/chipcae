@@ -168,3 +168,18 @@ P/2 → 2P → P，返回报告按 level 0、1、2 排列。每档回调结束�
 三档保留胞数和总胞数均为零，此时 `cost_ratio` 定义为 0，避免零除。
 这与 preview 的 `--min-elems-per-layer`（逐层取 max 的下限）作用不同。
 GCI 公式、求解编排和 preview 序列选项由下游实现。
+
+preview 现提供 `--thickness-levels KZMIN`（[1, INT_MAX] 的整数），复用上述库入口，
+不设置 `GridOptions::kz_min`。先按 `--min-elems-per-layer M` 对各层取
+`P = max(n_elem_min, M)`，再检查 P 为偶数且 P/2 ≥ KZMIN；不自动抬高或降低 P。
+它与 `--kz-min`、`--surface` 互斥，仅支持单 MPI rank，其他网格、polyset、
+轮廓及事件选项可组合。`--cell-budget B` 指生产预算，三档由库按 ceil(B/2)、B、2B
+分配。执行顺序为 level 0 → 2 → 1；生产档写原 `-o` stem，辅助档写
+`<stem>-lv0`、`<stem>-lv2`，每档均有 `.vtkhdf` 与 `.eb.vtkhdf` 伴随文件。
+输出与事件路径（含 canonical 别名）须不同；辅助档失败不写生产档，已写文件保留。
+不带选项时输出不变；带选项时成功摘要仍取生产档，仅在全部现有业务键之后追加
+`thickness_levels`、`cost_ratio`，message 对象和顶层顺序一致（顶层仍以 `message` 收尾）。
+若有 `opening_area_m2`，它仍紧随 `copper_area_m2`，两个新键在它之后。
+`thickness_levels` 是按 level 0/1/2 排列的三个逐层 kz 整数数组；`cost_ratio` 是
+切割前库报告的总胞数与生产胞数之比，标准非空序列写 JSON number `3.5`，
+全空序列沿用库约定写 `0`。preview 不实现 GCI 公式或求解侧编排。

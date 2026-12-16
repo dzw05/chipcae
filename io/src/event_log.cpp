@@ -86,13 +86,40 @@ Plugin get_plugin(const Bytes& b, std::size_t& p) {
     plugin.version = get_string(b, p);
     return plugin;
 }
+constexpr auto make_crc32_tables() {
+    std::array<std::array<std::uint32_t, 256>, 8> tables{};
+    for (std::size_t i = 0; i < tables[0].size(); ++i) {
+        auto crc = static_cast<std::uint32_t>(i);
+        for (unsigned bit = 0; bit < 8; ++bit)
+            crc = (crc >> 1) ^ ((crc & 1u) ? 0xEDB88320u : 0u);
+        tables[0][i] = crc;
+    }
+    for (std::size_t table = 1; table < tables.size(); ++table) {
+        for (std::size_t i = 0; i < tables[table].size(); ++i) {
+            const auto crc = tables[table - 1][i];
+            tables[table][i] = (crc >> 8) ^ tables[0][crc & 255u];
+        }
+    }
+    return tables;
+}
+constexpr auto crc32_tables = make_crc32_tables();
+
 std::uint32_t crc32(const Bytes& b) {
     std::uint32_t crc = 0xFFFFFFFFu;
-    for (const auto byte : b) {
-        crc ^= byte;
-        for (int bit = 0; bit < 8; ++bit)
-            crc = (crc >> 1) ^ ((crc & 1u) ? 0xEDB88320u : 0u);
+    std::size_t i = 0;
+    for (; b.size() - i >= 8; i += 8) {
+        // Assemble little-endian bytes explicitly, independent of alignment and host endianness.
+        const auto word = crc ^ static_cast<std::uint32_t>(b[i]) ^
+                          (static_cast<std::uint32_t>(b[i + 1]) << 8) ^
+                          (static_cast<std::uint32_t>(b[i + 2]) << 16) ^
+                          (static_cast<std::uint32_t>(b[i + 3]) << 24);
+        crc = crc32_tables[7][word & 255u] ^ crc32_tables[6][(word >> 8) & 255u] ^
+              crc32_tables[5][(word >> 16) & 255u] ^ crc32_tables[4][word >> 24] ^
+              crc32_tables[3][b[i + 4]] ^ crc32_tables[2][b[i + 5]] ^ crc32_tables[1][b[i + 6]] ^
+              crc32_tables[0][b[i + 7]];
     }
+    for (; i < b.size(); ++i)
+        crc = (crc >> 8) ^ crc32_tables[0][(crc ^ b[i]) & 255u];
     return crc ^ 0xFFFFFFFFu;
 }
 Bytes encode(const Event& e) {

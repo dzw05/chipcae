@@ -1,3 +1,5 @@
+option(CHIPCAE_FVM_FORCE_NO_HYPRE "build FVM as if PETSc had no hypre" OFF)
+
 add_library(chipcae_fvm
     src/conjugate_heat_transfer.cpp
 )
@@ -10,8 +12,46 @@ target_include_directories(chipcae_fvm
 
 target_link_libraries(chipcae_fvm PUBLIC chipcae::core chipcae::mesh)
 chipcae_set_warnings(chipcae_fvm)
+if(CHIPCAE_FVM_FORCE_NO_HYPRE)
+    target_compile_definitions(chipcae_fvm PUBLIC CHIPCAE_FVM_FORCE_NO_HYPRE=1)
+endif()
 
 if(CHIPCAE_ENABLE_MFEM AND MFEM_USE_PETSC)
+    # Compile only; use the same transitive PETSc headers as the solver.
+    function(_chipcae_fvm_hypre_capability)
+        include(CMakePushCheckState)
+        include(CheckCXXSourceCompiles)
+        cmake_push_check_state(RESET)
+        set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+        set(CMAKE_REQUIRED_LIBRARIES mfem)
+        # Reconfiguration may supply a different PETSc through the MFEM target.
+        unset(_chipcae_fvm_petsc_have_hypre CACHE)
+        check_cxx_source_compiles("#include <petscconf.h>
+            #ifndef PETSC_HAVE_HYPRE
+            #error PETSc has no hypre
+            #endif
+            int main() { return 0; }" _chipcae_fvm_petsc_have_hypre)
+        cmake_pop_check_state()
+        set(_native 0)
+        set(_effective 0)
+        if(_chipcae_fvm_petsc_have_hypre)
+            set(_native 1)
+            if(NOT CHIPCAE_FVM_FORCE_NO_HYPRE)
+                set(_effective 1)
+            endif()
+        endif()
+        set_property(TARGET chipcae_fvm PROPERTY CHIPCAE_FVM_HAVE_HYPRE ${_effective})
+        message(STATUS "chipcae: FVM native PETSC_HAVE_HYPRE=${_native}")
+        if(CHIPCAE_FVM_FORCE_NO_HYPRE)
+            message(STATUS "chipcae: FVM thermal default PC = gamg (fallback: CHIPCAE_FVM_FORCE_NO_HYPRE)")
+        elseif(_effective)
+            message(STATUS "chipcae: FVM thermal default PC = hypre (PETSC_HAVE_HYPRE=${_native})")
+        else()
+            message(STATUS "chipcae: FVM thermal default PC = gamg (PETSC_HAVE_HYPRE=${_native})")
+        endif()
+    endfunction()
+    _chipcae_fvm_hypre_capability()
+
     # PETSc headers and link dependencies are supplied by the MFEM target.
     target_sources(chipcae_fvm PRIVATE
         src/grid.cpp src/thermal.cpp src/mfd_local.cpp src/hybrid_local.cpp src/temperature_map.cpp)

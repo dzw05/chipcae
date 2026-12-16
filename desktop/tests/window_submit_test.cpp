@@ -2357,6 +2357,60 @@ int main(int argc, char** argv) {
               "failed manifest preserves view");
         checkCanRestart(w, f);
     });
+    test("completed job with unopenable manifest shows reason", [&] {
+        Fixture f(argv[1]);
+        f.configure({}, false);
+        const auto emptyStepsDirectory = f.temp.filePath("empty-steps");
+        copyTree(f.samples + "/default", emptyStepsDirectory);
+        auto manifest =
+            QJsonDocument::fromJson(read(emptyStepsDirectory + "/manifest.json")).object();
+        manifest["steps"] = QJsonArray{};
+        write(emptyStepsDirectory + "/manifest.json", QJsonDocument(manifest).toJson());
+        const auto cleanup = qScopeGuard(
+            [&] { qputenv("D14B_FIXTURE_RESULTS", (f.samples + "/default").toUtf8()); });
+        qputenv("D14B_FIXTURE_RESULTS", emptyStepsDirectory.toUtf8());
+        MainWindow w;
+        f.openCase(w);
+        check(w.submitCurrentCase(), "unopenable manifest fixture submits");
+        f.release();
+        check(waitFor([&] { return persistedJob(f.root()).state() == jobs::JOB_STATE_COMPLETED; }),
+              "unopenable manifest fixture persisted COMPLETED");
+        check(waitFor([&] { return w.monitorStatusText().contains(" | Completed | "); }),
+              "unopenable manifest job monitor refreshed");
+        check(w.monitorStatusText().endsWith(
+                  QStringLiteral(" | 无法打开结果：清单中没有任何结果步（steps "
+                                 "为空），求解可能未完成或已失败，请查看运行日志")),
+              "completed auto-open failure shows exact reason");
+        check(w.resultView() == nullptr, "failed auto-open leaves no result view");
+    });
+    test("failed job with unopenable fallback shows both reasons", [&] {
+        const auto cleanup = qScopeGuard([] { qunsetenv("D14B_FIXTURE_STDERR"); });
+        qunsetenv("D14B_FIXTURE_STDERR");
+        Fixture f(argv[1]);
+        const auto emptyStepsDirectory = f.temp.filePath("empty-steps");
+        copyTree(f.samples + "/default", emptyStepsDirectory);
+        auto manifest =
+            QJsonDocument::fromJson(read(emptyStepsDirectory + "/manifest.json")).object();
+        manifest["steps"] = QJsonArray{};
+        write(emptyStepsDirectory + "/manifest.json", QJsonDocument(manifest).toJson());
+        f.configure(emptyStepsDirectory, true);
+        MainWindow w;
+        f.openCase(w);
+        check(w.submitCurrentCase(), "unopenable fallback fixture submits");
+        f.release();
+        check(waitFor([&] { return persistedJob(f.root()).state() == jobs::JOB_STATE_FAILED; }),
+              "unopenable fallback fixture persisted FAILED");
+        check(waitFor(
+                  [&] {
+                      return w.monitorStatusText().endsWith(QStringLiteral(
+                          " | 失败原因: Solver/launcher exited abnormally (exit 9) | "
+                          "预计算兜底未能打开：无法打开结果：清单中没有任何结果步（steps "
+                          "为空），求解可能未完成或已失败，请查看运行日志"));
+                  },
+                  2000),
+              "failed fallback monitor suffix shows exact solver and open-failure reasons");
+        check(w.resultView() == nullptr, "failed fallback auto-open leaves no result view");
+    });
     test("failed job status shows solver stderr", [&] {
         const auto cleanup = qScopeGuard([] { qunsetenv("D14B_FIXTURE_STDERR"); });
         Fixture f(argv[1]);
@@ -2407,6 +2461,8 @@ int main(int argc, char** argv) {
               "successful stderr job monitor refreshed");
         check(!w.monitorStatusText().contains("失败原因"),
               "successful job with stderr has no failure reason");
+        check(!w.monitorStatusText().contains("无法打开结果"),
+              "successful auto-open adds no open-failure suffix");
     });
     for (auto source : {"real", "mock", "precomputed", "missing", "REAL"}) {
         test((QString("provenance and screenshot ") + source).toUtf8().constData(), [&] {

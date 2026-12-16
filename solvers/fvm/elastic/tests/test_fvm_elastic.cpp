@@ -8,6 +8,22 @@
 #include <sstream>
 #include <sys/resource.h>
 
+namespace chipcae::solvers::fvm::detail {
+// Private, non-installed probes of the production Ritz basis and coarse solve.
+Expected<std::vector<std::vector<ElasticVector>>>
+elastic_coarse_basis_test_probe(const ElasticMesh&,
+                                const ElasticProblem&,
+                                MPI_Comm,
+                                std::vector<std::vector<ElasticVector>>& rigid,
+                                int& discarded);
+Expected<std::vector<double>> elastic_coarse_solve_test_probe(const ElasticMesh&,
+                                                              const ElasticProblem&,
+                                                              MPI_Comm,
+                                                              const std::vector<double>& rhs);
+Expected<std::vector<double>> elastic_coarse_factor_test_probe(const std::vector<double>& matrix,
+                                                               const std::vector<double>& rhs);
+} // namespace chipcae::solvers::fvm::detail
+
 using namespace elastic_test;
 namespace {
 std::vector<V> affine(const std::vector<V>& points, const M3& a, const V& b = {}) {
@@ -812,6 +828,314 @@ void benchmark(Suite& s) {
                       << '\n';
         });
 }
+
+ElasticMesh coarse_disconnected_grid() {
+    auto m = grid(4, 3, 3);
+    const auto body = m;
+    const auto cells = static_cast<std::int64_t>(body.volume.size());
+    for (std::size_t c = 0; c < body.volume.size(); ++c) {
+        m.volume.push_back(body.volume[c]);
+        m.centroid.push_back(add(body.centroid[c], {3, 0, 0}));
+        m.gid.push_back(body.gid[c] - 10000);
+        m.layer.push_back(body.layer[c]);
+        m.rank.push_back(0);
+    }
+    for (std::size_t k = 0; k < body.faces.size(); ++k) {
+        auto f = body.faces[k];
+        f.lo += cells;
+        if (f.hi >= 0)
+            f.hi += cells;
+        f.centroid = add(f.centroid, {3, 0, 0});
+        m.faces.push_back(f);
+        m.is_embedded.push_back(body.is_embedded[k]);
+    }
+    return m;
+}
+struct CoarseSnapshot {
+    std::vector<std::vector<V>> z, q;
+    int discarded = 0;
+};
+CoarseSnapshot coarse_snapshot(const ElasticMesh& m) {
+    CoarseSnapshot out;
+    auto z =
+        detail::elastic_coarse_basis_test_probe(m, problem(m), MPI_COMM_SELF, out.q, out.discarded);
+    require(static_cast<bool>(z), z ? "" : "coarse construction: " + z.error().reason);
+    out.z = std::move(z.value());
+    require(!out.z.empty(), "projected coarse complement has nonzero retained rank");
+    for (const auto& column : out.z) {
+        require(column.size() == m.volume.size(), "coarse column has one vector per cell");
+        for (const auto& v : column)
+            for (double x : v)
+                require(std::isfinite(x), "finite retained coarse basis coefficients");
+    }
+    return out;
+}
+double coarse_inner(const std::vector<V>& a, const std::vector<V>& b) {
+    require(a.size() == b.size(), "coarse inner product shape");
+    double value = 0;
+    for (std::size_t c = 0; c < a.size(); ++c)
+        value += dot(a[c], b[c]);
+    return value;
+}
+void coarse_round_trip(const ElasticMesh& m) {
+    const auto basis = coarse_snapshot(m);
+    const auto a = assembly(m, problem(m));
+    const auto n = basis.z.size();
+    std::vector<double> y(n), rhs(n);
+    for (std::size_t j = 0; j < n; ++j)
+        y[j] = (j % 2 == 0 ? 1.0 : -1.0) / static_cast<double>(j + 1);
+    // Form E*y independently from the sparse physical blocks and the exposed Z.
+    std::vector<V> zy(m.volume.size()), azy(m.volume.size());
+    for (std::size_t c = 0; c < zy.size(); ++c)
+        for (std::size_t j = 0; j < n; ++j)
+            zy[c] = add(zy[c], scale(basis.z[j][c], y[j]));
+    for (const auto& b : a.blocks)
+        azy[b.row] = add(azy[b.row], mul(b.value, zy[b.column]));
+    for (std::size_t i = 0; i < n; ++i)
+        rhs[i] = coarse_inner(basis.z[i], azy);
+    const auto x = detail::elastic_coarse_solve_test_probe(m, problem(m), MPI_COMM_SELF, rhs);
+    require(static_cast<bool>(x), x ? "" : "coarse solve: " + x.error().reason);
+    require(x.value().size() == n, "coarse solution uses retained rank");
+    double error2 = 0, reference2 = 0;
+    for (std::size_t i = 0; i < n; ++i) {
+        require(std::isfinite(x.value()[i]), "finite coarse solution coefficients");
+        error2 += (x.value()[i] - y[i]) * (x.value()[i] - y[i]);
+        reference2 += y[i] * y[i];
+    }
+    near(std::sqrt(error2 / reference2), 0, 1e-10, 0, "manufactured E*x=E*y relative error");
+}
+void coarse_physical_convergence(const ElasticMesh& m,
+                                 const ElasticProblem& p,
+                                 const ElasticResult& r) {
+    check_output(m, p, r);
+    require(r.iterations <= 500, "Rigid321 Jacobi solve converges within 500 iterations");
+    const auto [residual, rhs_norm] = physical_residual(m, p, r);
+    const auto a = assembly(m, p);
+    std::vector<V> row_sums(m.volume.size());
+    for (const auto& b : a.blocks)
+        for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 3; ++j)
+                row_sums[b.row][i] += std::abs(b.value[3 * i + j]);
+    double anorm = 0;
+    for (const auto& row : row_sums)
+        for (double x : row)
+            anorm = std::max(anorm, x);
+    const double xnorm = std::sqrt(coarse_inner(r.U_cell, r.U_cell));
+    // Same physical convergence criterion as solve_system, recomputed from returned fields.
+    const double attainable = std::max(
+        {1e-30, p.rtol * rhs_norm, 8 * std::numeric_limits<double>::epsilon() * anorm * xnorm});
+    require(std::isfinite(residual) && residual <= attainable,
+            "independent physical residual=" + std::to_string(residual) +
+                " <= attainable=" + std::to_string(attainable));
+}
+void coarse_acceptance(Suite& s) {
+    s.run("coarse spectral deflation rejects an unresolved energy gap", [] {
+        const auto x = detail::elastic_coarse_factor_test_probe({1, 0, 0, 0, 1e-10, 0, 0, 0, 5e-13},
+                                                                {1, 1, 1});
+        require(!x, "near-zero and positive modes separated by only 200 must fail closed");
+        require(
+            x.error().reason.find("FVM_ELASTIC_COARSE unresolved retained/removed spectral gap") !=
+                std::string::npos,
+            "unresolved gap is rejected before attempting a coarse solve");
+    });
+    s.run("coarse spectral deflation removes the single-layer non-rigid kernel", [] {
+        const auto m = grid(axis(4), axis(4), axis(1, 0.05));
+        const auto basis = coarse_snapshot(m);
+        require(basis.z.size() == 11, "single-layer coarse space retains eleven stiffness modes");
+        std::vector<V> kernel(m.volume.size());
+        const auto origin = center(m);
+        for (std::size_t c = 0; c < kernel.size(); ++c)
+            kernel[c][2] = (m.centroid[c][0] - origin[0]) * (m.centroid[c][1] - origin[1]);
+        const double kernel_norm = std::sqrt(coarse_inner(kernel, kernel));
+        for (std::size_t i = 0; i < basis.z.size(); ++i) {
+            near(std::abs(coarse_inner(basis.z[i], kernel)) / kernel_norm,
+                 0,
+                 1e-12,
+                 0,
+                 "retained basis is orthogonal to the discrete bilinear normal kernel");
+            for (std::size_t j = 0; j < basis.z.size(); ++j)
+                near(coarse_inner(basis.z[i], basis.z[j]),
+                     i == j ? 1.0 : 0.0,
+                     1e-12,
+                     0,
+                     "spectral basis preserves Euclidean orthonormality");
+        }
+        coarse_round_trip(m);
+    });
+    const std::vector<std::pair<std::string, ElasticMesh>> meshes{
+        {"uniform", grid(4, 3, 3)},
+        {"graded", grid(axis(4, 1, 1.5), axis(3, 0.7, 1.3), axis(3, 0.4, 1.4))},
+        {"slanted cut", slanted_cut()},
+        {"disconnected", coarse_disconnected_grid()}};
+    for (const auto& [name, m] : meshes) {
+        s.run("coarse deflation " + name + " orthogonal to every rigid mode", [&] {
+            const auto basis = coarse_snapshot(m);
+            require(basis.q.size() == (name == "disconnected" ? 12U : 6U),
+                    "actual rigid basis includes all six modes of every body");
+            for (const auto& z : basis.z)
+                for (const auto& q : basis.q) {
+                    require(q.size() == m.volume.size(), "rigid column covers every cell");
+                    const double denominator = std::sqrt(coarse_inner(q, q) * coarse_inner(z, z));
+                    require(denominator > 0, "retained coarse and rigid columns have nonzero norm");
+                    near(std::abs(coarse_inner(q, z)) / denominator,
+                         0,
+                         1e-12,
+                         0,
+                         "normalized rigid/coarse overlap");
+                }
+        });
+        s.run("coarse deflation " + name + " orthonormal retained basis", [&] {
+            const auto basis = coarse_snapshot(m);
+            double defect = 0;
+            for (std::size_t i = 0; i < basis.z.size(); ++i)
+                for (std::size_t j = 0; j < basis.z.size(); ++j)
+                    defect = std::max(
+                        defect,
+                        std::abs(coarse_inner(basis.z[i], basis.z[j]) - (i == j ? 1.0 : 0.0)));
+            near(defect, 0, 1e-12, 0, "max_abs(Z^T*Z-I)");
+        });
+        s.run("coarse deflation " + name + " deterministic rank and discarded count", [&] {
+            const auto first = coarse_snapshot(m), second = coarse_snapshot(m);
+            require(first.discarded > 0, "projected rigid columns are discarded");
+            require(first.z.size() == second.z.size() && first.discarded == second.discarded,
+                    "repeated construction retains identical rank and discarded count");
+        });
+        s.run("coarse deflation " + name + " manufactured coarse solve",
+              [&] { coarse_round_trip(m); });
+    }
+    s.run("coarse deflation single-layer plate uniform-temperature expansion", [] {
+        const auto m = grid(axis(4), axis(4), axis(1, 0.05));
+        const auto p = problem(m, isotropic(25e9, 0.3));
+        const auto r = solve(m, p, MPI_COMM_SELF);
+        coarse_physical_convergence(m, p, r);
+        const double strain = 80e-5;
+        const M3 expansion{strain, 0, 0, 0, strain, 0, 0, 0, strain};
+        field_near(r.U_cell,
+                   affine(m.centroid, expansion, scale(center(m), -strain)),
+                   1e-10 * length(m) * strain,
+                   0,
+                   "single-layer free expansion");
+    });
+    s.run("coarse Cholesky accepts SPD manufactured solve", [] {
+        const auto x = detail::elastic_coarse_factor_test_probe({4, 1, 1, 3}, {2, -3});
+        require(static_cast<bool>(x), x ? "" : "SPD coarse factor: " + x.error().reason);
+        require(x.value().size() == 2, "SPD coarse solution shape");
+        near(x.value()[0], 9.0 / 11, 0, 1e-10, "SPD coarse x[0]");
+        near(x.value()[1], -14.0 / 11, 0, 1e-10, "SPD coarse x[1]");
+    });
+    for (const auto& [name, matrix] : std::vector<std::pair<std::string, std::vector<double>>>{
+             {"indefinite with positive diagonal", {1, 2, 2, 1}},
+             // Diagonal equilibration gives off-diagonal 1-1e-14 and a pivot near 2e-14.
+             {"nearly singular after scaling", {1e-12, 1 - 1e-14, 1 - 1e-14, 1e12}}})
+        s.run("coarse Cholesky rejects " + name, [&] {
+            const auto x = detail::elastic_coarse_factor_test_probe(matrix, {1, -1});
+            require(!x,
+                    "unsafe coarse matrix must fail closed instead of returning an SVD solution");
+            require(x.error().reason.find("FVM_ELASTIC_COARSE") != std::string::npos,
+                    "coarse factor failure carries FVM_ELASTIC_COARSE: " + x.error().reason);
+        });
+    for (std::size_t k = 0; k < 3; ++k) {
+        const auto& [name, m] = meshes[k];
+        s.run("coarse deflation " + name + " unloaded uniform-temperature expansion", [&] {
+            const auto p = problem(m);
+            const auto r = solve(m, p, MPI_COMM_SELF);
+            coarse_physical_convergence(m, p, r);
+            const double strain = 80e-5, atol = 1e-10 * length(m) * strain;
+            const M3 a{strain, 0, 0, 0, strain, 0, 0, 0, strain};
+            const V b = scale(center(m), -strain);
+            field_near(r.U_cell, affine(m.centroid, a, b), atol, 0, "free expansion cells");
+            field_near(r.U_face, affine(face_points(m), a, b), atol, 0, "free expansion faces");
+            near(r.warpage_pv, 0, 4 * atol, 0, "free expansion plane removed");
+            traction(m, p, r, 1e-10);
+        });
+    }
+    s.run("coarse deflation non-affine uniform-temperature bilayer physical convergence", [] {
+        const auto m = grid(4, 3, 4);
+        auto p = problem(m);
+        for (std::size_t c = 0; c < m.volume.size(); ++c)
+            if (m.centroid[c][2] > 0.5)
+                p.alpha[c] = {17e-6, 17e-6, 17e-6};
+        const auto r = solve(m, p, MPI_COMM_SELF);
+        coarse_physical_convergence(m, p, r);
+        require(r.warpage_pv > 1e-8 * length(m), "bilayer exercises non-affine bending");
+    });
+    for (double contrast : {1.0, 1e4})
+        s.run("coarse deflation disconnected unloaded uniform-temperature stiffness contrast=" +
+                  std::to_string(contrast),
+              [&] {
+                  const auto m = coarse_disconnected_grid();
+                  auto p = problem(m);
+                  for (std::size_t c = m.volume.size() / 2; c < m.volume.size(); ++c)
+                      for (auto& value : p.C[c])
+                          value *= contrast;
+                  const auto r = solve(m, p, MPI_COMM_SELF);
+                  coarse_physical_convergence(m, p, r);
+                  traction(m, p, r, 1e-10);
+              });
+    s.run("coarse deflation one cell has only three rigid displacement modes", [] {
+        const auto m = grid(1, 1, 1);
+        std::vector<std::vector<V>> rigid;
+        int discarded = 0;
+        const auto basis =
+            detail::elastic_coarse_basis_test_probe(m, problem(m), MPI_COMM_SELF, rigid, discarded);
+        require(static_cast<bool>(basis),
+                basis ? "" : "one-cell coarse space: " + basis.error().reason);
+        require(basis.value().empty() && rigid.size() == 3 && discarded > 0,
+                "one-cell rigid basis spans every displacement DOF without rotation columns");
+    });
+    for (double stiffness_scale : {1e-6, 1.0, 1e6})
+        for (double contrast : {1e-6, 1.0, 1e6})
+            s.run(
+                "coarse geometric rank checks discarded stiffness scale=" +
+                    std::to_string(stiffness_scale) + " contrast=" + std::to_string(contrast),
+                [&] {
+                    auto m = grid(4, 3, 3);
+                    const auto first_body = m.volume.size();
+                    // This body's extension is tiny in the global polynomial coordinates,
+                    // but its stiffness grows as area / length. Raising its modulus must
+                    // not silently discard a direction with significant stiffness energy.
+                    const auto body = grid(std::vector<double>{3, 3 + 1e-13, 3 + 2e-13},
+                                           std::vector<double>{0, 1},
+                                           std::vector<double>{0, 1});
+                    for (std::size_t c = 0; c < body.volume.size(); ++c) {
+                        m.volume.push_back(body.volume[c]);
+                        m.centroid.push_back(body.centroid[c]);
+                        m.gid.push_back(2000000 + static_cast<std::int64_t>(c));
+                        m.layer.push_back(0);
+                        m.rank.push_back(0);
+                    }
+                    for (std::size_t k = 0; k < body.faces.size(); ++k) {
+                        auto f = body.faces[k];
+                        f.lo += static_cast<std::int64_t>(first_body);
+                        if (f.hi >= 0)
+                            f.hi += static_cast<std::int64_t>(first_body);
+                        m.faces.push_back(f);
+                        m.is_embedded.push_back(body.is_embedded[k]);
+                    }
+                    auto p = problem(m, isotropic(stiffness_scale, 0));
+                    for (std::size_t c = first_body; c < m.volume.size(); ++c)
+                        p.C[c] = isotropic(stiffness_scale * contrast, 0).C;
+                    // Also establish that rejection is from the coarse metric guard,
+                    // rather than invalid geometry or constitutive data.
+                    (void)assembly(m, p);
+                    std::vector<std::vector<V>> rigid;
+                    int discarded = 0;
+                    const auto basis = detail::elastic_coarse_basis_test_probe(
+                        m, p, MPI_COMM_SELF, rigid, discarded);
+                    if (contrast < 1e-3) {
+                        require(static_cast<bool>(basis),
+                                basis ? "" : "safe geometric cutoff: " + basis.error().reason);
+                        require(!basis.value().empty() && discarded > 0,
+                                "safe cutoff retains the coarse complement and discards dependent "
+                                "columns");
+                    } else {
+                        require(!basis, "energetically significant discarded column fails closed");
+                        require(basis.error().reason.find(
+                                    "FVM_ELASTIC_COARSE discarded stiffness") != std::string::npos,
+                                "discarded stiffness failure: " + basis.error().reason);
+                    }
+                });
+}
 } // namespace
 int main(int argc, char** argv) {
     std::cout << std::unitbuf;
@@ -923,6 +1247,7 @@ int main(int argc, char** argv) {
                        0,
                        "GAMG rigid near-nullspace expansion");
         });
+        coarse_acceptance(s);
     }
     const int result = s.finish();
     PetscFinalize();
