@@ -175,6 +175,18 @@ Geometry select_geometry(int n) {
     }
     throw std::runtime_error("ESCALATE: no candidate satisfies the brief's eta interval");
 }
+fv::FvGrid cut_grid(const Geometry& geometry, const fvm_test::mesh::HexMeshArrays& arrays) {
+    namespace cut = fvm_test::mesh::cut;
+    cut::CutGeometry domain;
+    domain.planes = {{0, {1, .5, 0}, geometry.c}};
+    cut::CutOptions options;
+    options.quad_degree = 2;
+    options.small_sub_vf = 0; // Retain every selected prism; do not merge the near-1% cells.
+    // The const overload preserves background parent indices and GIDs. Both solvers
+    // use the retained CVs, as required by the M3 thermal-grid correction.
+    const auto layer = take(cut::build_cut_layer(arrays, domain, options), "retained cut layer");
+    return take(fv::build_grid(arrays, &layer), "retained cut FV grid");
+}
 void populate_cells(Geometry& g,
                     const fvm_test::mesh::HexMeshArrays& arrays,
                     const fv::FvGrid& grid) {
@@ -199,7 +211,10 @@ void populate_cells(Geometry& g,
         require(source_cvs.insert(cv).second, "unique original source CV");
         require(area(cell.footprint) > 0 && cell.z1 > cell.z0, "positive CCW cell volume");
         require(cell.eta >= .01, "eta >= 0.01 including equality");
-        g.volume += area(cell.footprint) * (cell.z1 - cell.z0);
+        const auto volume = area(cell.footprint) * (cell.z1 - cell.z0);
+        require(std::abs(grid.cv_volume[cv] - volume) <= 1e-12 * volume,
+                "thermal CV volume matches independently clipped mechanical cell");
+        g.volume += volume;
         if (footprint.full)
             ++g.hexes;
         else {
@@ -216,6 +231,7 @@ void populate_cells(Geometry& g,
               << ',' << g.eta_bins[2] << ',' << g.eta_bins[3] << "] volume=" << g.volume
               << " volume_error=" << g.volume - (g.c - .25) << std::endl;
     require(g.prisms > 0 && g.hexes > 0 && g.small > 0, "mixed mesh including eta < .05");
+    require(g.cells.size() == grid.cv_volume.size(), "one mechanical cell per retained thermal CV");
     require(g.min_eta >= .01 && g.min_eta <= .05, "minimum eta in [.01,.05]");
     require(std::abs(g.volume - (g.c - .25)) <= 1e-12 * std::abs(g.c - .25),
             "analytic retained volume");
@@ -575,9 +591,10 @@ fv::ThermalResult solve_heat(const fv::FvGrid& grid, const fvm_test::mesh::HexMe
     heat.k.assign(grid.cv_volume.size(), {1, 1, 1});
     heat.q_vol.assign(grid.cv_volume.size(), 0);
     heat.T_ref = 0;
-    heat.rtol = kTransferDoor;
+    // Resolve conduction more tightly than the M3 absolute cell-temperature gate.
+    heat.rtol = 1e-13;
     for (std::size_t f = 0; f < grid.faces.size(); ++f)
-        if (grid.faces[f].hi < 0) {
+        if (grid.faces[f].hi < 0 && grid.faces[f].side >= 0 && grid.faces[f].side < 6) {
             fv::ThermalBc bc{};
             bc.kind = fv::ThermalBc::Kind::Dirichlet;
             bc.target = "layer:solid";
@@ -585,9 +602,13 @@ fv::ThermalResult solve_heat(const fv::FvGrid& grid, const fvm_test::mesh::HexMe
             bc.face = f;
             heat.bcs.push_back(bc);
         }
+    // M3 correction: the oblique embedded faces (side 6) use default insulation.
+    // With zero source and axial T=3, the unique exact solution remains uniform.
     auto thermal = take(fv::solve_thermal(grid, arrays, heat, chipcae::Communicator::world()),
-                        "uniform background conduction");
+                        "uniform retained-domain conduction");
     uniform_temperature(thermal.T_cell, "thermal CVs");
+    for (auto t : thermal.T_cell)
+        require(std::abs(t - kRise) <= 1e-11, "retained thermal CV absolute T=3 error <= 1e-11");
     uniform_temperature(thermal.T_face, "thermal faces");
     return thermal;
 }
@@ -615,7 +636,7 @@ void convergence(Clock::time_point start) {
         try {
             auto geometry = select_geometry(n);
             const auto arrays = cube(n);
-            const auto grid = take(fv::build_grid(arrays), "background FV grid");
+            const auto grid = cut_grid(geometry, arrays);
             populate_cells(geometry, arrays, grid);
             require(geometry.prisms > previous_prisms, "strict increase of Prism1 counts");
             previous_prisms = geometry.prisms;
