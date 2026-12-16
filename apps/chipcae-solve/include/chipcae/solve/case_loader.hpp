@@ -18,6 +18,8 @@ struct LinearOptions {
     double rtol = 1e-8;
     int max_iter = 500;
     std::string preconditioner = "column_gmg";
+    bool rtol_present = false;
+    bool max_iter_present = false;
 };
 struct Load {
     std::string type, target, id;

@@ -33,6 +33,8 @@ struct Problem {
     // integrated by the assembler. Partial essential faces fail closed.
     std::function<std::optional<double>(const Point&, std::size_t)> essential;
     std::function<Point(const Point&)> body;
+    std::optional<double> rtol = std::nullopt;
+    std::optional<int> max_iter = std::nullopt;
 };
 struct Result {
     std::vector<Point> nodes; // point DOFs or representative locations of means

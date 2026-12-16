@@ -462,10 +462,14 @@ RunInputs load_inputs(const std::filesystem::path& case_path,
             invalid("process is not supported in case/1.0");
         if (c.contains("solver") && c.at("solver").contains("linear")) {
             const auto& linear = c.at("solver").at("linear");
-            if (linear.contains("rtol"))
+            if (linear.contains("rtol")) {
                 out.linear.rtol = finite(linear, "rtol", true);
-            if (linear.contains("max_iter"))
+                out.linear.rtol_present = true;
+            }
+            if (linear.contains("max_iter")) {
                 out.linear.max_iter = integer(linear, "max_iter", 1);
+                out.linear.max_iter_present = true;
+            }
             if (linear.contains("preconditioner"))
                 out.linear.preconditioner = linear.at("preconditioner").as<std::string>();
             if (out.family == "fem_vem") {

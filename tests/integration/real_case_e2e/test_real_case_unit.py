@@ -74,6 +74,33 @@ def stage_runtime():
     })
 
 
+def symlink_tmpdir(test):
+    """Repeat the same contract with a fresh fixture below a symlinked temp root."""
+    @wraps(test)
+    def run(self):
+        with self.subTest(tmpdir="default"):
+            test(self)
+        with self.subTest(tmpdir="symlink"):
+            with tempfile.TemporaryDirectory(prefix="chipcae-linked-tmp-") as tmp:
+                real = Path(tmp).resolve() / "real"
+                real.mkdir()
+                link = real.parent / "link"
+                link.symlink_to(real, target_is_directory=True)
+                linked = type(self)(test.__name__)
+                # Use unittest's setUp/cleanup lifecycle without recursing into this wrapper.
+                setattr(linked, test.__name__, lambda: test(linked))
+                result = unittest.TestResult()
+                # tempfile caches its root; TMPDIR also reaches any child interpreters.
+                with patch.object(tempfile, "tempdir", str(link)), \
+                        patch.dict(os.environ, {"TMPDIR": str(link)}):
+                    linked.run(result)
+                details = "\n".join(trace for _, trace in result.failures + result.errors)
+                self.assertTrue(result.wasSuccessful(), details)
+                for _, reason in result.skipped:
+                    self.skipTest(reason)
+    return run
+
+
 def write_json(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value), encoding="utf-8")
@@ -226,7 +253,7 @@ class ContractTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="chipcae-realcase-test-")
         self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
+        self.root = Path(self.tmp.name).resolve()
 
     @property
     def h5py(self):
@@ -265,8 +292,9 @@ class PeakRssUnits(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="chipcae-peak-rss-test-")
         self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
+        self.root = Path(self.tmp.name).resolve()
 
+    @symlink_tmpdir
     def test_linux_measured_rss_preserves_kib(self):
         real_wait4 = os.wait4
 
@@ -284,6 +312,7 @@ class PeakRssUnits(unittest.TestCase):
         self.assertIs(type(entry["peak_rss_kib"]), int)
         self.assertEqual(entry["peak_rss_kib"], 2097152)
 
+    @symlink_tmpdir
     def test_darwin_measured_rss_converts_bytes(self):
         real_wait4 = os.wait4
 
@@ -607,6 +636,68 @@ class ThermalChecks(ContractTest):
 
 
 class WarpageChecks(ContractTest):
+    def uniform_run(self, T_ref=298.15, mechanics="fvm.solid"):
+        run = make_run(self.root / "uniform", mechanics=mechanics)
+        self.edit_manifest(lambda m: [q.update(value=T_ref if q["name"] == "T_max" else 0.)
+                                     for q in m["summary"]], run)
+        with self.h5py.File(vtk_path(run), "r+") as output:
+            for block in ("hex", "cut"):
+                output[f"VTKHDF/{block}/PointData/T"][...] = T_ref
+                output[f"VTKHDF/{block}/CellData/T_cell"][...] = T_ref
+        return run, driver.decode_events(run / "events.bin")
+
+    def perturb_uniform_temperature(self, run, field, value):
+        if field == "summary":
+            self.edit_manifest(lambda m: next(q for q in m["summary"] if q["name"] == "T_max")
+                               .update(value=value), run)
+        else:
+            with self.h5py.File(vtk_path(run), "r+") as output:
+                output["VTKHDF/hex/" + field][0] = value
+
+    def test_w4_uniform_temperature_accepts_zero_two_and_four_ulps(self):
+        for mechanics in ("fvm.solid", FEMVEM):
+            for T_ref in (298.15, 256.):
+                for field in ("summary", "PointData/T", "CellData/T_cell"):
+                    for ulps in (0, -2, 2, -4, 4):
+                        with self.subTest(mechanics=mechanics, T_ref=T_ref, field=field, ulps=ulps):
+                            run, events = self.uniform_run(T_ref, mechanics)
+                            self.perturb_uniform_temperature(run, field, T_ref + ulps * math.ulp(T_ref))
+                            self.assertIs(driver._check_w4(run, events, T_ref, mechanics), True)
+
+    def test_w4_uniform_temperature_rejects_five_ulps(self):
+        for mechanics in ("fvm.solid", FEMVEM):
+            for T_ref in (298.15, 256.):
+                for field in ("summary", "PointData/T", "CellData/T_cell"):
+                    for ulps in (-5, 5):
+                        with self.subTest(mechanics=mechanics, T_ref=T_ref, field=field, ulps=ulps):
+                            run, events = self.uniform_run(T_ref, mechanics)
+                            self.perturb_uniform_temperature(run, field, T_ref + ulps * math.ulp(T_ref))
+                            self.assertIs(driver._check_w4(run, events, T_ref, mechanics), False)
+
+    def test_w4_uniform_temperature_rejects_nonfinite_values_and_reference(self):
+        for value in (math.nan, math.inf, -math.inf):
+            for field in ("summary", "PointData/T", "CellData/T_cell", "T_ref"):
+                with self.subTest(field=field, value=value):
+                    run, events = self.uniform_run()
+                    T_ref = value if field == "T_ref" else 298.15
+                    if field != "T_ref":
+                        self.perturb_uniform_temperature(run, field, value)
+                    self.assertIs(driver._check_w4(run, events, T_ref), False)
+
+    def test_w4_with_four_ulp_temperature_still_requires_exact_zero_mechanics(self):
+        for field in ("PointData/U", "warpage_pv", "U_mag_max"):
+            with self.subTest(field=field):
+                run, events = self.uniform_run()
+                self.perturb_uniform_temperature(run, "PointData/T", 298.15 + 4 * math.ulp(298.15))
+                self.assertIs(driver._check_w4(run, events, 298.15), True)
+                if field == "PointData/U":
+                    with self.h5py.File(vtk_path(run), "r+") as output:
+                        output["VTKHDF/hex/PointData/U"][0, 2] = 1e-30
+                else:
+                    self.edit_manifest(lambda m: next(q for q in m["summary"] if q["name"] == field)
+                                       .update(value=1e-30), run)
+                self.assertIs(driver._check_w4(run, events, 298.15), False)
+
     def test_w1_requires_solid_residual_and_both_fvm_methods(self):
         self.assertIs(driver._check_w1(self.fixture_run, self.events()), True)
         self.assertIs(driver._check_w1(self.fixture_run, decoded_fixture(solid=False)), False)
@@ -1118,6 +1209,7 @@ class IOByteContracts(ContractTest):
         paths[1].write_bytes(b"12345678")
         self.assertEqual(count(paths[0].parent), expected + 1)
 
+    @symlink_tmpdir
     def test_i6_deduplicates_resolved_paths_and_follows_symlink_target(self):
         target = self.root / "field.vtkhdf"
         target.write_bytes(b"1234567")
@@ -1156,6 +1248,7 @@ class IOByteContracts(ContractTest):
         record["commands"][0]["bytes_out"] = value
         self.assertNotIn("commands[0].bytes_out", driver._missing(record))
 
+    @symlink_tmpdir
     def test_i6_invalid_or_unstatable_collection_returns_no_partial_total(self):
         count = self.byte_helper("_i6_bytes")
         regular = self.byte_helper("_regular_file_bytes")
@@ -1181,9 +1274,19 @@ class IOByteContracts(ContractTest):
                 elif mode == "invalid_file":
                     paths[0].write_bytes(b'{"steps":[{"file":17}]}')
                 original_stat = os.stat
+                resolving = False
 
                 def stat(path, *args, **kwargs):
-                    if mode == "stat_error" and Path(path) == paths[2]:
+                    nonlocal resolving
+                    # resolve() can call os.stat; nested calls must use the real stat.
+                    if resolving:
+                        return original_stat(path, *args, **kwargs)
+                    resolving = True
+                    try:
+                        matches = mode == "stat_error" and Path(path).resolve() == paths[2].resolve()
+                    finally:
+                        resolving = False
+                    if matches:
                         raise PermissionError("synthetic target stat failure")
                     return original_stat(path, *args, **kwargs)
 
@@ -1192,6 +1295,7 @@ class IOByteContracts(ContractTest):
                     if mode in ("target_missing", "directory", "stat_error"):
                         self.assertIsNone(regular(paths[1:]))
 
+    @symlink_tmpdir
     def test_regular_file_size_comes_from_following_stat_not_content_length(self):
         target = self.root / "field"
         target.write_bytes(b"1234567")
@@ -1199,10 +1303,20 @@ class IOByteContracts(ContractTest):
         alias.symlink_to(target.name)
         count = self.byte_helper("_regular_file_bytes")
         original_stat = os.stat
+        resolving = False
 
         def stat(path, *args, **kwargs):
+            nonlocal resolving
             result = original_stat(path, *args, **kwargs)
-            if Path(path) in (target, alias):
+            # Keep stat calls made by resolve() outside the size override.
+            if resolving:
+                return result
+            resolving = True
+            try:
+                matches = Path(path).resolve() in (target.resolve(), alias.resolve())
+            finally:
+                resolving = False
+            if matches:
                 fields = list(result)
                 fields[6] = 101  # st_size; a distinct oracle from the seven-byte content.
                 return os.stat_result(fields)
@@ -1260,6 +1374,7 @@ class IOByteContracts(ContractTest):
                           "Path(sys.argv[sys.argv.index('-o')+1]).write_text('{}')\n")
         return inputs, {"solve": str(solver)}, self.root / "source"
 
+    @symlink_tmpdir
     def test_solve_and_started_readback_record_unavailable_i6_as_exact_missing_paths(self):
         inputs, exes, source = self.solve_fixture()
         template = self.root / "template"
@@ -1276,9 +1391,20 @@ class IOByteContracts(ContractTest):
                         paths[2].mkdir()
                 output = self.root / mode
                 original_stat = os.stat
+                resolving = False
 
                 def stat(path, *args, **kwargs):
-                    if mode == "stat_error" and Path(path) == output / "out/step-1.vtkhdf":
+                    nonlocal resolving
+                    # resolve() can call os.stat; nested calls must use the real stat.
+                    if resolving:
+                        return original_stat(path, *args, **kwargs)
+                    resolving = True
+                    try:
+                        matches = (mode == "stat_error" and Path(path).resolve()
+                                   == (output / "out/step-1.vtkhdf").resolve())
+                    finally:
+                        resolving = False
+                    if matches:
                         raise PermissionError("synthetic output stat failure")
                     return original_stat(path, *args, **kwargs)
 
@@ -3007,6 +3133,7 @@ raise SystemExit(driver.main(sys.argv[2:]))
                 self.assertEqual(read_json(paths[0])["exit_code"], result.returncode)
                 self.assertEqual(self.calls(), [])
 
+    @symlink_tmpdir
     def test_malformed_cli_allocates_exactly_one_usage_record(self):
         params_path = self.root / "params.json"
         variants = (("{", []), ("[]", []), (json.dumps(self.params), ["--unknown"]),
@@ -3055,6 +3182,7 @@ raise SystemExit(driver.main(sys.argv[2:]))
                 self.assertEqual(check_file(paths[0].parent / "result.json"), [])
                 self.assertEqual(self.calls(), [])
 
+    @symlink_tmpdir
     def test_malformed_cli_finalizes_once_with_usage_diagnostics(self):
         params_path = self.root / "params.json"
         variants = (("{", []), ("[]", []), (json.dumps(self.params), ["--unknown"]),
@@ -4193,11 +4321,11 @@ class FemVemContracts(ContractTest):
                         if fault == "U":
                             data[0, 2] = 1e-30
                         else:
-                            data[0] = math.nextafter(298.15, math.inf)
+                            data[0] = 298.15 + 5 * math.ulp(298.15)
                 if fault in ("summary_T", "summary_U", "warpage"):
                     key = {"summary_T": "T_max", "summary_U": "U_mag_max", "warpage": "warpage_pv"}[fault]
                     self.edit_manifest(lambda m: next(q for q in m["summary"] if q["name"] == key)
-                                       .update(value=math.nextafter(298.15, math.inf) if key == "T_max" else 1e-30), run)
+                                       .update(value=298.15 + 5 * math.ulp(298.15) if key == "T_max" else 1e-30), run)
                 events = driver.decode_events(run / "events.bin")
                 with patch.object(driver, "_check_femvem_linear", side_effect=AssertionError(
                         "W4 zero RHS is outside the primary convergence gate")):

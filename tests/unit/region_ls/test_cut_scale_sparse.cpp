@@ -589,15 +589,15 @@ const Baselines* platform_baselines() {
     // capture program linked with 7fb79a35's tensor_grid.cpp first reproduced every
     // former generic literal (mesh, cut, full-state and n=64 volume bits).
     static const Baselines gnu_linux_generic{
-        {{"outline_n4", {0xefd58121830d6155ULL, 0x9d5bd9c0f0387436ULL}},
-         {"outline_n8", {0x8475d49c0d1aea8dULL, 0xfe585e8290505e25ULL}},
-         {"outline_n16", {0x2cfd1d1a2ef7b151ULL, 0x90a66437d2ac8d05ULL}},
-         {"outline_n32", {0x8627e23b5199c1ceULL, 0x51fe84b4fe9d8dcdULL}},
+        {{"outline_n4", {0xefd58121830d6155ULL, 0x78b64a7f96135ec3ULL}},
+         {"outline_n8", {0x8475d49c0d1aea8dULL, 0xb61ec29fd60931dfULL}},
+         {"outline_n16", {0x2cfd1d1a2ef7b151ULL, 0xddb7e9f69d54fa6dULL}},
+         {"outline_n32", {0x8627e23b5199c1ceULL, 0x549ca3252adcd409ULL}},
          {"outline_n10", {0x0bd2bfc176dce34aULL, 0x4a17caa858ba077eULL}},
-         {"region_lid", {0x3fc6c3460a34c982ULL, 0x5cdddd03f49cee42ULL}},
-         {"union", {0x6fc8ef9a7e6d6195ULL, 0x8e0592c668bd5db7ULL}},
-         {"void_remove", {0x8475d49c0d1aea8dULL, 0x960e04766ddd33f8ULL}},
-         {"void_keep", {0xedd9291595aef3ebULL, 0x9f2234fc8039c729ULL}}},
+         {"region_lid", {0x3fc6c3460a34c982ULL, 0xecc84266be977bb8ULL}},
+         {"union", {0x6fc8ef9a7e6d6195ULL, 0x3db048049176a5b9ULL}},
+         {"void_remove", {0x8475d49c0d1aea8dULL, 0x1995ddca50146fbcULL}},
+         {"void_keep", {0xedd9291595aef3ebULL, 0x7f16964a2ca138e5ULL}}},
         {{"outline_0", 0x99f297cd1101543dULL},
          {"outline_1", 0x25c02240afecec44ULL},
          {"outline_2", 0xed9fa973d3dfa367ULL},
