@@ -1101,6 +1101,16 @@ for fmt in ('odb', 'ipc'):
     def full_board_rejected(b, fmt=fmt):
         input = fixture/'kicad4l' if fmt == 'odb' else b.ipc
         for accepted in (False, True):
+            if fmt == 'ipc':
+                out,_,d = b.run(input, ['--accept-b-tier'] if accepted else [],
+                                expected=0 if accepted else 6, name=f'full{accepted}', prior=True)
+                check(load(d)['code'] == ('OK' if accepted else 'IMPORT_CONFIRMATION_REQUIRED'),
+                      'IPC full-board confirmation code')
+                ds = b.defect_rows(out)
+                check(not any(d['tier'] == 'C' for d in ds), 'IPC plated slot still rejected')
+                check(any(d['defect_id'] == 'board/via_plating_missing/F.Cu-B.Cu' and
+                          d['tier'] == 'B' for d in ds), 'missing plating must still require B')
+                continue
             out,_,d = b.run(input, ['--accept-b-tier'] if accepted else [], expected=7,
                             name=f'full{accepted}', prior=True)
             check(load(d)['code'] == 'IMPORT_REJECTED', 'full-board rejection code')
