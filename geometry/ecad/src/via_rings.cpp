@@ -7,6 +7,8 @@
 #include <numbers>
 #include <set>
 #include <stdexcept>
+#include <string_view>
+#include <utility>
 
 namespace chipcae::geometry::ecad::detail {
 namespace {
@@ -96,7 +98,9 @@ std::vector<ViaRingLayer> build_via_rings(const EcadModel& model) {
     std::vector<ViaRingLayer> result(model.layers.size());
     std::map<double, RingTemplate> templates;
     std::vector<std::set<double>> deviations(model.layers.size());
-    std::vector<std::set<std::string>> references(model.layers.size());
+    // Sort by whether the source is a map (file first), then by the full reference bytes.
+    using Reference = std::pair<bool, std::string_view>;
+    std::vector<std::set<Reference>> references(model.layers.size());
     std::vector<bool> uniform(model.layers.size(), true);
     auto layer_index = [&](const auto& name) {
         return static_cast<std::size_t>(
@@ -109,6 +113,7 @@ std::vector<ViaRingLayer> build_via_rings(const EcadModel& model) {
         const auto start = layer_index(via.start_layer), end = layer_index(via.end_layer);
         if (start == model.layers.size() || end == model.layers.size())
             continue;
+        const bool from_map = via.plating_source == "map";
         for (std::size_t i = std::min(start, end) + 1; i < std::max(start, end); ++i) {
             if (model.layers[i].copper)
                 continue;
@@ -124,8 +129,8 @@ std::vector<ViaRingLayer> build_via_rings(const EcadModel& model) {
                 uniform[i] = false;
             ++layer.count;
             layer.file_source |= via.plating_source == "file";
-            layer.map_source |= via.plating_source == "map";
-            references[i].insert(via.plating_reference);
+            layer.map_source |= from_map;
+            references[i].emplace(from_map, via.plating_reference);
             for (bool hole : {false, true}) {
                 const double radius =
                     (hole ? via.inner_radius_dbu : via.outer_radius_dbu) * model.dbu_m;
@@ -155,8 +160,9 @@ std::vector<ViaRingLayer> build_via_rings(const EcadModel& model) {
     for (std::size_t i = 0; i < result.size(); ++i) {
         if (!uniform[i])
             result[i].thickness_m.reset();
-        result[i].references.assign(references[i].begin(), references[i].end());
-        // "file:" precedes "map:"; each group is bytewise lexicographic and unique.
+        result[i].references.reserve(references[i].size());
+        for (const auto& [from_map, reference] : references[i])
+            result[i].references.emplace_back(reference);
         for (const auto radius : deviations[i])
             result[i].deviations.push_back(templates.at(radius).deviation);
     }

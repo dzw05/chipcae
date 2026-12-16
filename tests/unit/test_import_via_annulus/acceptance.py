@@ -232,7 +232,16 @@ def main(case, root):
         reject(root/'ac', {PAIR:2.5e-4,SOURCE_KEY:REF,'via_plating_standard':'x'},0,suffix='via_plating_standard')
         reject(root/'bc',multi,1,suffix='#0: '+', '.join(sorted(k for k in multi if '#' in k)))
         unmatched = PAIR + '#0.0007'
-        message = reject(root/'unmatched', {PAIR:2.5e-4, unmatched:2e-5, SOURCE_KEY:REF})
+        # A later ambiguous hole outranks an earlier thick wall. Both outrank unused keys.
+        combined = {**multi, PAIR:2.5e-4, unmatched:2e-5}
+        holes = xml(((.4,None,'thick'),(.5,None,'ambiguous')))
+        reject(root/'standard-unmatched', dict(combined, via_plating_standard='x'), 0,
+               holes, 'via_plating_standard')
+        reject(root/'multi-unmatched', combined, 1, holes,
+               'ambiguous: '+', '.join(sorted(k for k in multi if '#' in k)))
+        reject(root/'thick-unmatched', {PAIR:2.5e-4, unmatched:2e-5, SOURCE_KEY:REF}, 2,
+               suffix='#3 key '+PAIR)
+        message = reject(root/'unmatched', {**pair, unmatched:2e-5})
         assert message == 'invalid material map: via diameter key matches no hole: ' + unmatched, message
         reject(root/'pending',{PAIR:2.5e-4,SOURCE_KEY:REF},2,xml(((.5,None,''),(.5,None,''))),'#0 key '+PAIR)
         reject(root/'named',{PAIR:2.5e-4,SOURCE_KEY:REF},2,xml(((.5,None,'v'),(.5,None,''))),'v key '+PAIR)

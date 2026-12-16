@@ -11,6 +11,7 @@
 #include <iomanip>
 #include <limits>
 #include <sstream>
+#include <stdexcept>
 
 namespace chipcae::geometry::ecad {
 namespace {
@@ -47,7 +48,12 @@ bool to_stack_impl(const EcadModel& model,
     if (!(context ? detail::validate_mapped_targets_openings(model, *context, error)
                   : validate_mapped_targets(model, error)))
         return false;
-    const auto rings = detail::build_via_rings(model);
+    std::vector<detail::ViaRingLayer> rings;
+    try {
+        rings = detail::build_via_rings(model);
+    } catch (const std::invalid_argument& e) {
+        return fail(e.what());
+    }
     for (const auto& layer : rings)
         if (layer.mixed_metal)
             return fail("mixed via metals in dielectric layer");

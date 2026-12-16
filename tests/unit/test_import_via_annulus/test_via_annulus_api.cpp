@@ -218,6 +218,15 @@ void state(Model model) {
                 "fully replenished diagnostics");
         require(ecad::apply_material_map(model, "api-map.json", &error), error.c_str());
         require(model.vias.size() == 5 && model.vias_missing_plating.empty(), "repeat global map");
+
+        // Each source has two distinct references in reverse order, with a repeated file spec.
+        model.vias[0].plating_reference = "file:z";
+        model.vias[3].plating_reference = "map:z";
+        const auto rings = ecad::detail::build_via_rings(model);
+        const std::vector<std::string> expected = {
+            "file:plating", "file:z", "map:API fixture", "map:z"};
+        require(rings[1].references == expected,
+                "layer references must be unique and sorted within each source, file first");
     } else {
         require(false, "pending via state and source indices are missing");
     }
@@ -339,6 +348,16 @@ int main() {
             chipcae::mesh::rasterize_copper({-.001, .001}, {0, .002}, circular_paths())[0];
         require(std::abs(repaired - original) < 1e-10,
                 "normalization restores generated annulus raster area");
+
+        mapped.vias.front().position[0] = std::numeric_limits<std::int64_t>::max();
+        require(!ecad::to_stack(mapped, "invalid-stack.json", "invalid-polyset.json", &error) &&
+                    error == "via center exceeds representable polyset range",
+                "to_stack must return the via geometry error");
+        require(!ecad::to_stack(mapped, "invalid-stack.json", "invalid-polyset.json"),
+                "to_stack must reject invalid via geometry without an error sink");
+        require(!std::filesystem::exists("invalid-stack.json") &&
+                    !std::filesystem::exists("invalid-polyset.json"),
+                "invalid via geometry must not publish stack or polyset");
 
 #else
         require(false, "production ring normalization missing");

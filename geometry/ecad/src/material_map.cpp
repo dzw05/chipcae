@@ -328,14 +328,15 @@ bool apply_via_map(EcadModel& model, const MaterialMap& map, std::string* error)
         if (!specific.empty())
             hole.selected = specific[0];
     }
-    for (const auto& [key, entry] : map.via)
-        if (entry.diameter && !matched.contains(key))
-            return fail("via diameter key matches no hole: " + key);
     for (const auto& hole : holes)
         if (!hole.file && hole.selected &&
             hole.selected->thickness >= hole.diameter / 2 - .5 * model.dbu_m)
             return fail("via plating thickness >= hole radius: via " + hole.id + " key " +
                         hole.selected->key);
+    // Unused keys must not mask a multiple match or an invalid effective thickness.
+    for (const auto& [key, entry] : map.via)
+        if (entry.diameter && !matched.contains(key))
+            return fail("via diameter key matches no hole: " + key);
     std::vector<PendingVia> remaining;
     for (const auto& pending : model.vias_missing_plating) {
         const auto hole = std::find_if(holes.begin(), holes.end(), [&](const auto& h) {
