@@ -301,7 +301,7 @@ bool apply_via_map(EcadModel& model, const MaterialMap& map, std::string* error)
         std::string id, start, end;
         double diameter;
         std::size_t index;
-        bool file;
+        bool file, slot;
         const ViaMapEntry* selected = nullptr;
     };
     std::vector<Hole> holes;
@@ -311,17 +311,19 @@ bool apply_via_map(EcadModel& model, const MaterialMap& map, std::string* error)
                          via.end_layer,
                          2 * via.outer_radius_dbu * model.dbu_m,
                          via.parse_index,
-                         via.plating_source == "file"});
+                         via.plating_source == "file",
+                         via.slot_length_dbu > 0});
     for (const auto& via : model.vias_missing_plating)
         holes.push_back({via.id,
                          via.start_layer,
                          via.end_layer,
                          via.diameter_dbu * model.dbu_m,
                          via.parse_index,
-                         false});
+                         false,
+                         via.slot_length_dbu > 0});
     std::stable_sort(
         holes.begin(), holes.end(), [](const auto& a, const auto& b) { return a.index < b.index; });
-    std::set<std::string> matched;
+    std::set<std::string> accounted_for;
     for (auto& hole : holes) {
         std::vector<const ViaMapEntry*> specific;
         for (const auto& [key, entry] : map.via) {
@@ -332,8 +334,15 @@ bool apply_via_map(EcadModel& model, const MaterialMap& map, std::string* error)
                 if (*entry.diameter < hole.diameter - .5 * model.dbu_m ||
                     *entry.diameter > hole.diameter + .5 * model.dbu_m)
                     continue;
+                if (hole.slot) {
+                    // A pair override may be accompanied by a round-hole key at the
+                    // slot width. Tolerate that key but never select it for the slot.
+                    if (map.via.contains(key.substr(0, key.find('#'))))
+                        accounted_for.insert(key);
+                    continue;
+                }
                 specific.push_back(&entry);
-                matched.insert(key);
+                accounted_for.insert(key);
             } else if (!hole.selected || !entry.start.empty())
                 hole.selected = &entry;
         }
@@ -354,7 +363,7 @@ bool apply_via_map(EcadModel& model, const MaterialMap& map, std::string* error)
                         hole.selected->key);
     // Unused keys must not mask a multiple match or an invalid effective thickness.
     for (const auto& [key, entry] : map.via)
-        if (entry.diameter && !matched.contains(key))
+        if (entry.diameter && !accounted_for.contains(key))
             return fail("via diameter key matches no hole: " + key);
     std::vector<PendingVia> remaining;
     for (const auto& pending : model.vias_missing_plating) {
@@ -371,6 +380,8 @@ bool apply_via_map(EcadModel& model, const MaterialMap& map, std::string* error)
         via.end_layer = pending.end_layer;
         via.position = pending.position;
         via.parse_index = pending.parse_index;
+        via.slot_length_dbu = pending.slot_length_dbu;
+        via.slot_angle_rad = pending.slot_angle_rad;
         via.outer_radius_dbu = pending.diameter_dbu / 2;
         via.inner_radius_dbu = (hole->diameter / 2 - hole->selected->thickness) / model.dbu_m;
         via.plating_thickness_m = hole->selected->thickness;
@@ -394,31 +405,8 @@ bool apply_via_map(EcadModel& model, const MaterialMap& map, std::string* error)
     std::stable_sort(model.vias.begin(), model.vias.end(), [](const auto& a, const auto& b) {
         return a.parse_index < b.parse_index;
     });
-    if (restored) {
-        // Rebuild the reader's bounding cells: mapped vias can add crossed layers or
-        // extend beyond the bounds of the file-sourced vias used during import.
-        model.via_fractions.clear();
-        for (std::size_t i = 0; i < model.layers.size(); ++i) {
-            ViaFraction cell;
-            cell.layer = i;
-            bool found = false;
-            for (const auto& via : model.vias) {
-                if (std::find(via.dielectric_layers.begin(), via.dielectric_layers.end(), i) ==
-                    via.dielectric_layers.end())
-                    continue;
-                for (std::size_t axis = 0; axis < 2; ++axis) {
-                    const double lo = via.position[axis] - via.outer_radius_dbu,
-                                 hi = via.position[axis] + via.outer_radius_dbu;
-                    cell.lower[axis] = found ? std::min(cell.lower[axis], lo) : lo;
-                    cell.upper[axis] = found ? std::max(cell.upper[axis], hi) : hi;
-                }
-                found = true;
-            }
-            if (found)
-                model.via_fractions.push_back(cell);
-        }
-        rasterize_vias(model, model.via_fractions);
-    }
+    if (restored && !detail::rebuild_via_fractions(model, error))
+        return false;
     std::map<std::pair<std::size_t, std::size_t>, std::size_t> counts;
     for (const auto& pending : model.vias_missing_plating) {
         auto index = [&](const auto& name) {

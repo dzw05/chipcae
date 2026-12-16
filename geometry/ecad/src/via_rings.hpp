@@ -24,6 +24,8 @@ struct ViaRingLayer {
 // Syntax-only validation for staging material overrides before a model is mapped.
 bool validate_material_map_file(const std::filesystem::path& file, std::string* error);
 void normalize_via_ring(Polygon& polygon, bool hole);
+// Recompute the reader's bounding cells after file or map plating is resolved.
+bool rebuild_via_fractions(EcadModel& model, std::string* error);
 // All coordinates use the file-wide 0.1um DBU. Pure function: pending vias are ignored.
 std::vector<ViaRingLayer> build_via_rings(const EcadModel& model);
 } // namespace chipcae::geometry::ecad::detail

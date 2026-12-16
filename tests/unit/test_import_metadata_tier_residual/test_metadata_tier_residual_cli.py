@@ -1,8 +1,7 @@
 """Residual metadata acceptance, frozen before implementation at merged main.
 
-kicad4l retains its baseline C-tier rejection (one SlotCavity Oval), so it has no
-CLI geometry artifacts. A successful synthetic side-outline case additionally
-checks geometry bytes as required by the revised brief.
+kicad4l can emit geometry with B accepted once the plated slot is recognized.
+The side-outline case also checks geometry bytes.
 """
 import copy
 import hashlib
@@ -33,8 +32,8 @@ FROZEN = json.loads(r'''{
       "tier_counts": {
         "Weld": 0,
         "A": 74,
-        "B": 53,
-        "C": 3
+        "B": 51,
+        "C": 2
       },
       "b_tier_accepted": "all",
       "defects": [
@@ -1638,45 +1637,6 @@ FROZEN = json.loads(r'''{
           "material_ambiguous": false
         },
         {
-          "defect_id": "board/SlotCavity/1376",
-          "tier": "B",
-          "kind": "IMPORT_UNSUPPORTED_ELEMENT",
-          "reason": 0,
-          "dimension": "element",
-          "size": 1,
-          "size_unit": "1",
-          "suggestion": "confirm omitted metadata, components or text",
-          "action": "confirm omitted metadata, components or text",
-          "rejection_reason": "",
-          "material_ambiguous": false
-        },
-        {
-          "defect_id": "board/Xform/1378",
-          "tier": "B",
-          "kind": "IMPORT_UNSUPPORTED_ELEMENT",
-          "reason": 0,
-          "dimension": "element",
-          "size": 1,
-          "size_unit": "1",
-          "suggestion": "confirm omitted metadata, components or text",
-          "action": "confirm omitted metadata, components or text",
-          "rejection_reason": "",
-          "material_ambiguous": false
-        },
-        {
-          "defect_id": "board/Oval/1379",
-          "tier": "C",
-          "kind": "IMPORT_UNSUPPORTED_ELEMENT",
-          "reason": 0,
-          "dimension": "element",
-          "size": 1,
-          "size_unit": "1",
-          "suggestion": "unsupported geometry must be modeled before import",
-          "action": "",
-          "rejection_reason": "tier C defect is rejected",
-          "material_ambiguous": false
-        },
-        {
           "defect_id": "board/Avl/1386",
           "tier": "A",
           "kind": "IMPORT_UNSUPPORTED_ELEMENT",
@@ -1721,7 +1681,7 @@ FROZEN = json.loads(r'''{
           "kind": "IMPORT_UNSUPPORTED_ELEMENT",
           "reason": 0,
           "dimension": "element",
-          "size": 1,
+          "size": 2,
           "size_unit": "1",
           "suggestion": "confirm missing via plating",
           "action": "confirm missing via plating",
@@ -1854,20 +1814,20 @@ FROZEN = json.loads(r'''{
       "board/StandardPrimitiveRef/1344",
       "board/PinRef/1345",
       "board/Features/1351",
-      "board/SlotCavity/1376",
-      "board/Xform/1378",
-      "board/Oval/1379",
       "board/Avl/1386",
       "board/AvlHeader/1387",
       "board/AvlItem/1388",
       "board/via_plating_missing/F.Cu-B.Cu"
     ],
-    "id_sha": "6b1f9df488a3d289d416138a4440cb10934f8a1c6dfef2d510569f719b470090",
-    "exit_code": 7,
+    "id_sha": "d3482016163eb82f195130152971828b2c18f2e54d3141ebfca4ba3e491eae1b",
+    "exit_code": 0,
     "stdout": "",
-    "stderr": "IMPORT_REJECTED: unsupported board geometry\n",
+    "stderr": "",
     "input_sha": "01a01e4509435d445452b68d929ab76ff4a0632c9d0a1725b80b1fc152d74016",
-    "geometry": {}
+    "geometry": {
+      "stack.json": "a6d7113c18fe273232720f2325c29d8bad98543fabd2b9796eae025b1c0038bc",
+      "board.polyset": "224a713823aad14274341bc9ca0a2435305416b78f7b246af6636ae2f0d9a267"
+    }
   },
   "unsupported": {
     "report": {
@@ -2027,7 +1987,7 @@ def id_sha(ids):
 # Independently specified Oval delta; retain FROZEN as the pre-feature audit source.
 OVAL_REMOVED = {'board/StandardPrimitiveRef/835', 'board/StandardPrimitiveRef/1079', 'board/StandardPrimitiveRef/1344', 'board/StandardPrimitiveRef/840', 'board/DictionaryStandard/31', 'board/Oval/33', 'board/EntryStandard/35', 'board/StandardPrimitiveRef/1339', 'board/Oval/36', 'board/StandardPrimitiveRef/596', 'board/StandardPrimitiveRef/1084', 'board/EntryStandard/32', 'board/StandardPrimitiveRef/591'}
 OVAL_PROMOTED = {'board/PadstackPadDef/290', 'board/PadstackPadDef/297', 'board/PadstackPadDef/301', 'board/EntryUser/48', 'board/StandardPrimitiveRef/358', 'board/PadstackPadDef/305', 'board/PadstackPadDef/282', 'board/PadstackPadDef/278', 'board/PadstackPadDef/286', 'board/StandardPrimitiveRef/362', 'board/EntryUser/40', 'board/DictionaryUser/39', 'board/PadstackPadDef/309'}
-OVAL_ID_SHA = 'cc82f9df7da379dbf4191e048111b50446eb981225343ced49af0304ee8da783'
+OVAL_ID_SHA = '2e1a00926573e841c7a75eda149c4d1bed1d09135fa1521384a32c59c1cdb0b4'
 
 def expected(name):
     report = copy.deepcopy(FROZEN[name]['report'])
@@ -2116,9 +2076,16 @@ class ResidualMetadataCLI(unittest.TestCase):
                 self.assertEqual(process.stderr, original['stderr'].encode())
             for file in ('stack.json', 'board.polyset', 'import_layers.json'):
                 with self.subTest(case=name, artifact=file):
+                    if name == 'kicad4l':
+                        self.assertTrue((directory / file).is_file(), file)
                     if file in original['geometry']:
                         self.assertEqual(sha((directory / file).read_bytes()),
                                          original['geometry'][file])
+                    elif name == 'kicad4l' and file == 'import_layers.json':
+                        rows = json.loads((directory / file).read_bytes())['layers']
+                        stack = json.loads((directory / 'stack.json').read_bytes())
+                        self.assertEqual([r['name'] for r in rows if r['status'] == 'kept'],
+                                         [layer['name'] for layer in stack['layers']])
                     else:
                         self.assertFalse((directory / file).exists())
 

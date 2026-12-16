@@ -47,12 +47,18 @@ struct Via {
     std::size_t parse_index = 0;
     // Preserve the selected binary64 input; radius subtraction loses source precision.
     double plating_thickness_m = 0;
+    // Distance between the two end-arc centers. For slots the radii above are end-arc
+    // radii. Round holes have zero straight length and ignore the angle.
+    double slot_length_dbu = 0;
+    double slot_angle_rad = 0; // Major axis, counter-clockwise from +x.
 };
 struct PendingVia {
     std::string id, start_layer, end_layer;
     std::array<std::int64_t, 2> position{};
-    double diameter_dbu = 0;
+    double diameter_dbu = 0; // Twice the outer end-arc radius for slots.
     std::size_t parse_index = 0;
+    double slot_length_dbu = 0;
+    double slot_angle_rad = 0;
 };
 struct ComponentPad {
     std::string id;
