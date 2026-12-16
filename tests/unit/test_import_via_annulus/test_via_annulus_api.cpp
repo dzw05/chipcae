@@ -97,23 +97,23 @@ void same_layer(const std::filesystem::path& input) {
         auto imported = ecad::read_ipc2581("api-same-layer.xml");
         require(static_cast<bool>(imported), imported.error.c_str());
         auto& model = imported.model;
-        require(model.vias.empty() && model.vias_missing_plating.empty() &&
+        require(model.vias.size() == 3 && model.vias_missing_plating.size() == 2 &&
                     model.via_fractions.empty(),
-                "same-layer spans must be rejected before accepting or deferring vias");
-        const std::vector<std::string> expected = {"ViaGeometry:#0",
-                                                   "ViaGeometry:#1",
-                                                   "ViaGeometry:#2",
-                                                   "ViaGeometry:#3",
-                                                   "ViaGeometry:#4"};
-        require(diagnostics(model) == expected,
-                "same-layer spans must use ViaGeometry instead of missing-plating diagnostics");
+                "same-layer spans must preserve file and pending vias without fractions");
+        const std::vector<std::string> expected = {"ViaPlatingMissing:" + layer + ":" + layer +
+                                                   ":2"};
+        require(diagnostics(model) == expected, "missing same-layer plating diagnostic");
         write(
             "{" + base +
             R"(,"via_plating_thickness_m":0.00002,"via_plating_thickness_source":"API fixture"})");
         std::string error;
         require(ecad::apply_material_map(model, "api-map.json", &error), error.c_str());
-        require(model.vias.empty() && model.via_fractions.empty() && diagnostics(model) == expected,
-                "explicit plating must not restore rejected same-layer vias");
+        require(model.vias.size() == 5 && model.vias_missing_plating.empty() &&
+                    model.via_fractions.empty() && diagnostics(model).empty(),
+                "mapping must resolve same-layer plating without creating fractions");
+        for (const auto& rings : ecad::detail::build_via_rings(model))
+            require(rings.count == 0 && rings.polygons.empty(),
+                    "same-layer vias must not generate rings");
     }
 }
 void priority(const ecad::EcadModel& imported) {

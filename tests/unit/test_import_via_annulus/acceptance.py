@@ -231,6 +231,9 @@ def main(case, root):
         reject(root/'ab', dict(multi,via_plating_standard='x'),0,suffix='via_plating_standard')
         reject(root/'ac', {PAIR:2.5e-4,SOURCE_KEY:REF,'via_plating_standard':'x'},0,suffix='via_plating_standard')
         reject(root/'bc',multi,1,suffix='#0: '+', '.join(sorted(k for k in multi if '#' in k)))
+        unmatched = PAIR + '#0.0007'
+        message = reject(root/'unmatched', {PAIR:2.5e-4, unmatched:2e-5, SOURCE_KEY:REF})
+        assert message == 'invalid material map: via diameter key matches no hole: ' + unmatched, message
         reject(root/'pending',{PAIR:2.5e-4,SOURCE_KEY:REF},2,xml(((.5,None,''),(.5,None,''))),'#0 key '+PAIR)
         reject(root/'named',{PAIR:2.5e-4,SOURCE_KEY:REF},2,xml(((.5,None,'v'),(.5,None,''))),'v key '+PAIR)
         reject(root/'duplicate',{PAIR:2.5e-4,SOURCE_KEY:REF},2,xml(((.5,.02,'v'),(.5,None,'v'))),'v#1 key '+PAIR)
@@ -338,10 +341,12 @@ def main(case, root):
             (dest/'map.json').write_text(json.dumps(dict(BASE,**pair)))
             a.document['parts'][0]['placement']={'frame':'step','origin':[0,0,5e-5 if name=='DIELECTRIC_1' else 0]}
             a.save()
-            check(a.run('--accept-b-tier'),7)
+            check(a.run(),7)
             assert not a.output.exists()
-            defects=[d for d in a.import_report()['defects'] if '/copper_layer/'+name in d['defect_id']]
-            assert defects, a.import_report()
+            # The single box starts in the target layer, so its first slice is index 0.
+            expected_id = 'lid#0#0#0/copper_layer/' + name
+            defects = [d for d in a.import_report()['defects'] if d['defect_id'] == expected_id]
+            assert len(defects) == 1, a.import_report()
             for d in defects:
                 assert d['tier']=='C' and d['reason']==5  # DefectReason::PART_OVERLAP in I3 1.0
                 assert d['rejection_reason']=='tier C defect is rejected'

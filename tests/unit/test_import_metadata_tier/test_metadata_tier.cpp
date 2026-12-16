@@ -67,16 +67,13 @@ std::string board(const std::string& step,
                   const std::string& head = "",
                   const std::string& layers = "",
                   bool profile = true,
-                  const std::string& units = "MILLIMETER",
-                  const std::string& extra_stackup = "") {
+                  const std::string& units = "MILLIMETER") {
     return "<IPC-2581>\n" + top + "\n<CadHeader units=\"" + units + "\">" + head +
            "</CadHeader>\n<CadData>\n"
            "<Layer name=\"Cu\" layerFunction=\"CONDUCTOR\"/>\n" +
            layers +
            "\n<Stackup><StackupGroup><StackupLayer layerOrGroupRef=\"Cu\" thickness=\"0.035\" "
-           "matDes=\"FR4\"/>" +
-           extra_stackup +
-           "</StackupGroup></Stackup>\n"
+           "matDes=\"FR4\"/></StackupGroup></Stackup>\n"
            "<Step name=\"metadata\">\n" +
            (profile ? "<Profile>" + polygon() + "</Profile>\n" : "") + step +
            "\n</Step></CadData></IPC-2581>\n";
@@ -219,12 +216,8 @@ std::vector<Case> cases() {
               "<Spec name=\"S\"><General type=\"MATERIAL\">"
               "<Property name=\"PLATING_THICKNESS\" value=\"25\" unit=\"MICRON\"/>"
               "</General></Spec>",
-              "<Layer name=\"CuBack\" layerFunction=\"CONDUCTOR\"/>"
               "<Layer name=\"Drill\" layerFunction=\"DRILL\">"
-              "<Span fromLayer=\"Cu\" toLayer=\"CuBack\"/></Layer>",
-              true,
-              "MILLIMETER",
-              "<StackupLayer layerOrGroupRef=\"CuBack\" thickness=\"0.035\" matDes=\"FR4\"/>"));
+              "<Span fromLayer=\"Cu\" toLayer=\"Cu\"/></Layer>"));
     add("outline_one_dbu",
         board(features(polygon("4.001")),
               "",
@@ -2442,8 +2435,6 @@ void verify(const Case& item, const Frozen& frozen) {
               "PLATING_THICKNESS remains consumed, never promoted");
         check(model.vias.size() == 1, "plating Property continues to create a via");
         if (!model.vias.empty()) {
-            check(model.vias[0].start_layer == "Cu" && model.vias[0].end_layer == "CuBack",
-                  "consumed plating fixture spans distinct copper layers");
             check(std::abs(model.vias[0].outer_radius_dbu - 500) <= 1e-10 &&
                       std::abs(model.vias[0].inner_radius_dbu - 475) <= 1e-10,
                   "25 MICRON plating preserves outer/inner radii (absolute tolerance 1e-10 dbu)");
