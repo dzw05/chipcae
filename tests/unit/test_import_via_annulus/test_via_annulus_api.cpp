@@ -30,6 +30,57 @@ std::vector<std::string> diagnostics(const ecad::EcadModel& model) {
         result.push_back(entry.element);
     return result;
 }
+void priority(const ecad::EcadModel& imported) {
+    // A matching pair must override global, and a diameter key must override the pair.
+    for (const bool diameter_specific : {false, true}) {
+        auto model = imported;
+        require(model.vias.size() == 3 && model.vias_missing_plating.size() == 2,
+                "priority fixture must contain file and pending vias");
+        model.vias_missing_plating[1].start_layer = "B.Cu";
+        model.vias_missing_plating[1].end_layer = "F.Cu";
+        ecad::UnsupportedElement other{};
+        other.element = "preserve:unrelated";
+        model.report.unsupported.insert(model.report.unsupported.begin(), other);
+        const std::string diameter_key =
+            diameter_specific ? R"(,"via_plating_thickness_m@F.Cu|B.Cu#0.0005":0.00003)" : "";
+        write("{" + base +
+              R"(,"via_plating_thickness_m":0.00001,"via_plating_thickness_m@F.Cu|B.Cu":0.000025)" +
+              diameter_key + R"(,"via_plating_thickness_source":"API fixture"})");
+        std::string error;
+        require(ecad::apply_material_map(model, "api-map.json", &error), error.c_str());
+        require(model.vias.size() == 5 && model.vias_missing_plating.empty(),
+                "competing maps must replenish every pending via exactly once");
+        require(
+            diagnostics(model) == std::vector<std::string>{"preserve:unrelated"},
+            "priority mapping must remove missing summaries and preserve unrelated diagnostics");
+        const std::array<double, 5> thickness = {
+            2e-5, 2e-5, 2e-5, diameter_specific ? 3e-5 : 2.5e-5, 1e-5};
+        const std::array<double, 5> inner_radius = {
+            2.3e-4, 2.3e-4, 2.3e-4, diameter_specific ? 2.2e-4 : 2.25e-4, 2.4e-4};
+        // Absolute 1e-10 m plus relative 5.5e-6 tolerance for physical quantities.
+        auto close = [](double actual, double expected) {
+            return std::abs(actual - expected) <= 1e-10 + 5.5e-6 * std::abs(expected);
+        };
+        for (std::size_t i = 0; i < model.vias.size(); ++i) {
+            const auto& via = model.vias[i];
+            require(via.id == "#" + std::to_string(i) && via.parse_index == i,
+                    "priority mapping must preserve source IDs and order");
+            require(via.plating_source == (i < 3 ? "file" : "map"),
+                    "file plating must take priority over every mapping");
+            require(via.plating_reference == (i < 3 ? "file:plating" : "map:API fixture"),
+                    "priority mapping must preserve the selected plating reference");
+            require(close(via.plating_thickness_m, thickness[i]),
+                    "each via must retain its highest-priority plating thickness");
+            require(close(via.outer_radius_dbu * model.dbu_m, 2.5e-4) &&
+                        close(via.inner_radius_dbu * model.dbu_m, inner_radius[i]),
+                    "via radii must reflect the selected plating thickness");
+            require(via.start_layer == (i == 4 ? "B.Cu" : "F.Cu") &&
+                        via.end_layer == (i == 4 ? "F.Cu" : "B.Cu") &&
+                        via.dielectric_layers == std::vector<std::size_t>{1},
+                    "priority mapping must preserve directed spans and crossed dielectrics");
+        }
+    }
+}
 template <class Model>
 void state(Model model) {
     if constexpr (requires {
@@ -135,6 +186,7 @@ int main() {
                            "tests/integration/ecad/data/kicad_like/via_plating_mixed.xml";
         auto imported = ecad::read_ipc2581(input);
         require(static_cast<bool>(imported), imported.error.c_str());
+        priority(imported.model);
         state(imported.model);
         boundaries(imported.model);
 #ifdef HAS_VIA_RINGS
