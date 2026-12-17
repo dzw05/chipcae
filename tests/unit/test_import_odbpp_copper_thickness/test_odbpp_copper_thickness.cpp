@@ -156,6 +156,11 @@ int main() {
         odb(type, ".copper_weight=18.0\n.layer_dielectric=0.01\n", 18e-6);
     }
     odb("PoWeR_GrOuNd", coarse + ".copper_weight=35.123456789\n", 35.123456789e-6);
+    odb("SIGNAL", ".layer_dielectric=1.20\n.copper_weight=1205.25\n", 1205.25e-6);
+    odb("SIGNAL", coarse + ".copper_weight=0.0035125e+4\n", 35.125e-6);
+    odb("SIGNAL", coarse + ".copper_weight=35125E-3\n", 35.125e-6);
+    odb("SIGNAL", coarse + ".copper_weight=35e+\n", 30e-6);
+    odb("SIGNAL", coarse + ".copper_weight=35e-99999999999999999999\n", 30e-6);
     // The decimal just below 40 rounds to 40 in binary64 but still truncates to 0.03 mm.
     odb("SIGNAL", coarse + ".copper_weight=39.99999999999999999999\n", 39.99999999999999999999e-6);
     odb("SIGNAL", coarse + ".copper_weight=40.0\n", 30e-6);
@@ -205,6 +210,14 @@ int main() {
         std::vector<ThicknessRecord> records{{"stale", 1, "stale", {}}};
         const auto result = read_odbpp(job.root, {{{"fOiL", 35e-6}, {"foil", 70e-6}}}, &records);
         require(!result && records.empty(), "folded duplicates must reject and clear records");
+    });
+    run("single rounding of the recovered metre value", [&] {
+        // Just above the midpoint between 35e-6 and its next binary64 neighbour.
+        job.write("SIGNAL", coarse + ".copper_weight=35.000000000000000323\n");
+        const double original = std::nextafter(35e-6, std::numeric_limits<double>::infinity());
+        check_read(job.root, original, true);
+        check_read(job.root, 35e-6, true, {{{"foil", 35e-6}}}, original);
+        check_read(job.root, original, true, {{{"foil", original}}});
     });
     std::cout << passed << " passed, " << failures << " failed\n";
     return failures == 0 ? 0 : 1;

@@ -1,14 +1,111 @@
+#include "chipcae/core/parse_floating.hpp"
 #include "chipcae/geometry/ecad/odbpp.hpp"
 #include "map.hpp"
 #include "parser.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <clipper2/clipper.h>
 #include <cmath>
+#include <cstdint>
+#include <cstdlib>
 #include <exception>
+#include <map>
 #include <set>
+#include <string>
+#include <string_view>
+#include <utility>
 
 namespace chipcae::geometry::ecad {
+namespace {
+// In this KiCad encoding each hundredth of a millimetre accounts for ten
+// micrometres. Compare the tens and higher digits exactly, since a decimal
+// just below 40 can already have rounded to 40 in floating point.
+std::string refined_copper_mm(const std::string& mm, std::string_view weight) {
+    if (mm.size() < 4 || mm[mm.size() - 3] != '.')
+        return {};
+    auto hundredths = mm;
+    hundredths.erase(mm.size() - 3, 1);
+    hundredths.erase(0, hundredths.find_first_not_of('0'));
+    if (hundredths.empty() || hundredths.find_first_not_of("0123456789") != std::string::npos)
+        return {};
+
+    double microns = 0;
+    if (!parse_floating(weight, microns) || !std::isfinite(microns) || microns <= 0)
+        return {};
+    int exponent = 0;
+    if (const auto e = weight.find_first_of("eE"); e != std::string_view::npos) {
+        auto scale = weight.substr(e + 1);
+        if (scale.starts_with('+'))
+            scale.remove_prefix(1);
+        const auto end = scale.data() + scale.size();
+        const auto [ptr, error] = std::from_chars(scale.data(), end, exponent);
+        if (error != std::errc{} || ptr != end)
+            return {};
+        weight = weight.substr(0, e);
+    }
+    std::string digits(weight);
+    auto point = digits.find('.');
+    if (point == std::string::npos)
+        point = digits.size();
+    else
+        digits.erase(point, 1);
+    const auto first = digits.find_first_not_of('0');
+    // Archive lines are bounded to 1 MiB. Widen before applying the signed exponent.
+    const auto integer_digits =
+        static_cast<std::int64_t>(point) + exponent - static_cast<std::int64_t>(first);
+    digits.erase(0, first);
+    if (integer_digits != static_cast<std::int64_t>(hundredths.size()) + 1 ||
+        !digits.starts_with(hundredths) ||
+        digits.find_first_not_of('0', hundredths.size()) == std::string::npos)
+        return {};
+    // The remaining micrometre digits go immediately after the two decimal places.
+    return mm + digits.substr(hundredths.size());
+}
+
+// Match map_stackup's conversion, including its whole-token check.
+double mapped_thickness_m(const std::string& mm) {
+    char* end = nullptr;
+    const auto metres = std::strtold(mm.c_str(), &end) * 0.001L;
+    return end == mm.data() + mm.size() ? static_cast<double>(metres) : 0;
+}
+
+std::map<std::string, double> recover_copper_precision(detail::OdbJob& job) {
+    std::map<std::string, double> rounding_corrections;
+    if (job.units != detail::OdbUnits::mm)
+        return rounding_corrections;
+    for (const auto& layer : job.layers) {
+        const auto type = odbpp_detail::fold_ascii(layer.type);
+        if (type != "signal" && type != "power_ground")
+            continue;
+        auto attrs = job.attrs.layer.find(layer.name);
+        if (attrs == job.attrs.layer.end())
+            continue;
+        auto& fields = attrs->second;
+        auto thickness = fields.find(".layer_dielectric");
+        const auto weight = fields.find(".copper_weight");
+        if (thickness == fields.end() || weight == fields.end())
+            continue;
+        auto mm = refined_copper_mm(thickness->second, weight->second);
+        if (mm.empty())
+            continue;
+        const auto original = mapped_thickness_m(thickness->second);
+        const auto mapped = mapped_thickness_m(mm);
+        double metres = 0;
+        if (!(original > 0 && mapped > original && std::isfinite(mapped)) ||
+            !parse_floating(mm + "e-3", metres) || !std::isfinite(metres) || metres <= original)
+            continue;
+        thickness->second = std::move(mm);
+        // The mapper rounds first to long double in mm, then to double in m.
+        // Preserve a single rounding for exact public override comparisons,
+        // especially on platforms where long double is binary64.
+        if (std::abs(mapped - metres) > 0)
+            rounding_corrections.emplace(layer.name, metres);
+    }
+    return rounding_corrections;
+}
+} // namespace
+
 ImportResult read_odbpp(const std::filesystem::path& path) {
     return read_odbpp(path, OdbReadOptions{});
 }
@@ -23,6 +120,7 @@ ImportResult read_odbpp(const std::filesystem::path& path,
         auto result = detail::read_odbpp_job(path, job);
         if (!result)
             return result;
+        const auto rounding_corrections = recover_copper_precision(job);
         // The parser accepts retraced bridges between boundary loops. Resolve
         // straight-sided surfaces into simple rings before the strict mapper,
         // using its integer grid and winding rule. Curved contours stay intact.
@@ -92,6 +190,9 @@ ImportResult read_odbpp(const std::filesystem::path& path,
         // the public override-wins rule here; via fractions depend on XY area,
         // so replacing a layer thickness does not invalidate mapped geometry.
         for (auto& record : mapped_records) {
+            const auto corrected = rounding_corrections.find(record.layer);
+            if (corrected != rounding_corrections.end())
+                record.thickness_m = corrected->second;
             const auto match = std::find_if(overrides.begin(), overrides.end(), [&](const auto& e) {
                 return odbpp_detail::fold_ascii(e.first) == odbpp_detail::fold_ascii(record.layer);
             });
@@ -104,6 +205,9 @@ ImportResult read_odbpp(const std::filesystem::path& path,
             record.source = "override";
         }
         for (auto& layer : mapped.value().layers) {
+            const auto corrected = rounding_corrections.find(layer.name);
+            if (corrected != rounding_corrections.end())
+                layer.thickness_m = corrected->second;
             const auto match = std::find_if(overrides.begin(), overrides.end(), [&](const auto& e) {
                 return odbpp_detail::fold_ascii(e.first) == odbpp_detail::fold_ascii(layer.name);
             });
