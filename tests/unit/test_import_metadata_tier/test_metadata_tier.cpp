@@ -2259,7 +2259,7 @@ const std::map<std::string, int> fixture_promotions = {
     {"Textual", 1},
 };
 const std::map<std::string, std::string> fixture_geometry = {
-    {"stack.json", "a6d7113c18fe273232720f2325c29d8bad98543fabd2b9796eae025b1c0038bc"},
+    {"stack.json", "356484a22836e4031d64ece1248621afe6f14228c8313ca3dd329957344ec481"},
     {"board.polyset", "224a713823aad14274341bc9ca0a2435305416b78f7b246af6636ae2f0d9a267"},
 };
 const std::map<std::string, std::string> definition_geometry = {
