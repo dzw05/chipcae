@@ -14,7 +14,5 @@ if(CHIPCAE_ENABLE_ECAD AND TARGET chipcae-import)
             ENVIRONMENT "CHIPCAE_SOURCE_DIR=${PROJECT_SOURCE_DIR};CHIPCAE_BINARY_DIR=${PROJECT_BINARY_DIR};CHIPCAE_IMPORT_EXE=$<TARGET_FILE:chipcae-import>"
             WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
     endforeach()
-    # Assembly fixtures report unavailable optional OCCT support with exit 77.
-    set_tests_properties(import_via_annulus_assembly_part_overlap PROPERTIES SKIP_RETURN_CODE 77)
     set_tests_properties(import_via_annulus_api PROPERTIES WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 endif()
