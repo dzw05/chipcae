@@ -305,3 +305,8 @@ int main(int argc, char** argv) {
 // requested acceptance requires a level count (4); keep this assertion red until
 // that meaning is reconciled with the CLI/digest contract and its consumers.
 // A separate change must consider digest compatibility before altering this field.
+// Scope gate: satisfying this level-count assertion requires a preview production
+// change, outside this test-only card. Existing preview tests also consume L as
+// an index. Next card: reconcile success.L in preview/src/main.cpp with digest()
+// in preview/src/mesh_digest.hpp and those consumers; decide hash compatibility
+// separately. No original assembly reproduction or historical replay is claimed.
