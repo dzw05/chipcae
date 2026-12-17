@@ -129,3 +129,8 @@ int main() {
     }
     return 0;
 }
+
+// Single-process preview observations (wall time and peak RSS).
+// 56 x 44 x 17 selected L=3, then exited 14 because copper rasterization was unavailable
+// (3.382 s, 598.164 MiB).
+// 56 x 44 x 28 exited 14 at the xyz budget check before level selection (3.358 s, 598.234 MiB).
