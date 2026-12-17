@@ -289,7 +289,10 @@ lookup_material(const EcadLayer& layer, const MaterialMap& map, bool copper_fall
         result.id = &found->second;
     return result;
 }
-bool apply_via_map(EcadModel& model, const MaterialMap& map, std::string* error) {
+bool apply_via_map(EcadModel& model,
+                   const MaterialMap& map,
+                   std::string* error,
+                   detail::ViaFractionPolicy policy) {
     auto fail = [&](std::string message) {
         if (error)
             *error = "invalid material map: " + message;
@@ -405,7 +408,7 @@ bool apply_via_map(EcadModel& model, const MaterialMap& map, std::string* error)
     std::stable_sort(model.vias.begin(), model.vias.end(), [](const auto& a, const auto& b) {
         return a.parse_index < b.parse_index;
     });
-    if (restored && !detail::rebuild_via_fractions(model, error))
+    if (restored && !detail::rebuild_via_fractions(model, error, policy))
         return false;
     std::map<std::pair<std::size_t, std::size_t>, std::size_t> counts;
     for (const auto& pending : model.vias_missing_plating) {
@@ -624,7 +627,11 @@ void detail::restore_soldermask_opening_defect_ids(std::vector<Defect>& defects,
     }
 }
 
-bool apply_material_map(EcadModel& model, const std::filesystem::path& file, std::string* error) {
+namespace {
+bool apply_material_map_impl(EcadModel& model,
+                             const std::filesystem::path& file,
+                             std::string* error,
+                             detail::ViaFractionPolicy policy) {
     auto fail = [&](std::string message) {
         if (error)
             *error = std::move(message);
@@ -699,7 +706,16 @@ bool apply_material_map(EcadModel& model, const std::filesystem::path& file, std
             message += (i ? "; " : "") + missing[i];
         return fail(message);
     }
-    return apply_via_map(model, map, error);
+    return apply_via_map(model, map, error, policy);
+}
+} // namespace
+bool apply_material_map(EcadModel& model, const std::filesystem::path& file, std::string* error) {
+    return apply_material_map_impl(model, file, error, detail::ViaFractionPolicy::FullModel);
+}
+bool detail::apply_material_map_ipc_export(EcadModel& model,
+                                           const std::filesystem::path& file,
+                                           std::string* error) {
+    return apply_material_map_impl(model, file, error, ViaFractionPolicy::IpcFileExport);
 }
 bool validate_mapped_targets(const EcadModel& model, std::string* error) {
     auto fail = [&](const EcadLayer& layer,

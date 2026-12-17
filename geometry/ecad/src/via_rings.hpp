@@ -25,7 +25,13 @@ struct ViaRingLayer {
 bool validate_material_map_file(const std::filesystem::path& file, std::string* error);
 void normalize_via_ring(Polygon& polygon, bool hole);
 // Recompute the reader's bounding cells after file or map plating is resolved.
-bool rebuild_via_fractions(EcadModel& model, std::string* error);
+enum class ViaFractionPolicy { FullModel, IpcFileExport };
+bool rebuild_via_fractions(EcadModel& model,
+                           std::string* error,
+                           ViaFractionPolicy policy = ViaFractionPolicy::FullModel);
+bool apply_material_map_ipc_export(EcadModel& model,
+                                   const std::filesystem::path& file,
+                                   std::string* error);
 // All coordinates use the file-wide 0.1um DBU. Pure function: pending vias are ignored.
 std::vector<ViaRingLayer> build_via_rings(const EcadModel& model);
 } // namespace chipcae::geometry::ecad::detail
