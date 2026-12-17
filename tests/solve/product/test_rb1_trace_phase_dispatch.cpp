@@ -1,3 +1,5 @@
+#include "chipcae/io/event_log.hpp"
+#include "chipcae/io/vtkhdf_results_reader.hpp"
 #include "copper_guard.hpp"
 #include "fvm_pipeline.hpp"
 #include "fvm_test_util.hpp"
@@ -24,6 +26,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace {
@@ -219,17 +222,24 @@ struct Fixture {
     }
 };
 template <class F>
-void invalid(F&& fn, const std::string& message = {}) {
+app::InputError input_error(F&& fn) {
     try {
         fn();
     } catch (const app::InputError& e) {
-        require(e.code == chipcae::ErrorCode::INPUT_INVALID,
-                "wrong error code: " + std::string(e.what()));
-        require(std::string(e.what()).find(message) != std::string::npos,
-                "wrong diagnostic: " + std::string(e.what()));
-        return;
+        return e;
     }
-    throw std::runtime_error("expected InputError(INPUT_INVALID): " + message);
+    throw std::runtime_error("expected InputError, input was accepted");
+}
+void require_invalid(const app::InputError& e) {
+    require(e.code == chipcae::ErrorCode::INPUT_INVALID && e.code == 14,
+            "expected INPUT_INVALID (14), got " + std::to_string(e.code) + ": " + e.what());
+}
+template <class F>
+void invalid(F&& fn, const std::string& message = {}) {
+    const auto e = input_error(fn);
+    require_invalid(e);
+    require(std::string(e.what()).find(message) != std::string::npos,
+            "wrong diagnostic: " + std::string(e.what()));
 }
 struct Temporary {
     std::filesystem::path path;
@@ -243,28 +253,99 @@ struct Temporary {
         std::filesystem::remove_all(path, ec);
     }
 };
-void entry_rejections(Fixture& f, const std::string& field) {
+void legacy_rejection(const Fixture& f, const std::string& field) {
     const auto diagnostic =
         "layer L1 copper " + field + " not supported until solve-via-vertical-mixing";
     invalid([&] { app::detail::require_planar_metal_copper(f.in.stack.layers[1]); }, diagnostic);
-    invalid([&] { (void)app::product::problem(f.in, f.arrays, nullptr, f.grid); }, diagnostic);
+}
+
+struct FvmCase {
     Temporary temp;
-    f.in.thermal = true;
-    f.in.T_ref = 300;
-    f.in.case_path = temp.path / "case.yaml";
-    {
-        std::ofstream out(f.in.case_path);
-        out << "physics:\n"
-               "  - {id: thermal, solver: fvm.conduction, mode: steady}\n"
-               "  - {id: mech, solver: fvm.solid, temp_from: thermal, T_ref: 300}\n";
-        require(out.flush().good(), "write FVM case");
+    std::filesystem::path output = temp.path / "run";
+
+    explicit FvmCase(app::RunInputs& in, bool mechanical = false) {
+        in.thermal = !mechanical;
+        in.T_ref = 300;
+        in.case_path = temp.path / "case.yaml";
+        in.stack_path = temp.path / "stackup.json";
+        in.fields = {"layer_id", "elem_gid", "copper_fraction", "conductivity_diag"};
+        std::ofstream yaml(in.case_path);
+        if (mechanical) {
+            yaml << "physics: [{id: mech, solver: fvm.solid, T_ref: 300}]\n";
+            in.loads = {{"uniform_temperature", "", "rise", 300, 310}};
+        } else {
+            yaml << "physics: [{id: thermal, solver: fvm.conduction, mode: steady}]\n";
+            in.loads = {{"fixed_temperature", "face:zmin", "cold", 0, 300},
+                        {"fixed_temperature", "face:zmax", "hot", 0, 310}};
+        }
+        require(yaml.flush().good(), "write FVM case");
+
+        // run_fvm consumes the in-memory stack. ResultsWriter copies its metadata.
+        using Json = jsoncons::json;
+        auto stack = Json::parse(R"({"id":"synthetic","unit":"m","outline":{"box":[0,0,1,1]},
+                                     "symmetry":"none","package_type":"test","layers":[]})");
+        for (const auto& layer : in.stack.layers) {
+            auto item =
+                Json::parse(R"({"kind":"Homogenized","thickness":1,"n_elem_min":1,"grading":1})");
+            item["name"] = layer.name;
+            item["material"] = layer.material;
+            if (layer.copper) {
+                const auto& c = *layer.copper;
+                item["copper"]["role"] = c.role;
+                item["copper"]["orientation"] = c.orientation;
+                item["copper"]["metal"] = c.metal;
+                item["copper"]["fraction"] = c.fraction.value();
+            }
+            stack["layers"].push_back(item);
+        }
+        std::ofstream metadata(in.stack_path);
+        metadata << stack;
+        require(metadata.flush().good(), "write FVM stack metadata");
     }
-    invalid([&] { (void)app::run_fvm(f.in, temp.path / "fvm"); }, diagnostic);
-    // The current entry points create events.bin before validation. No result may be written.
-    for (const auto& file : std::filesystem::recursive_directory_iterator(temp.path))
-        require(!file.is_regular_file() || file.path().filename() == "case.yaml" ||
-                    file.path().filename() == "events.bin",
-                "rejected entry wrote solver results");
+
+    void no_results(bool mechanical = false) const {
+        namespace io = chipcae::io;
+        bool running = false;
+        for (const auto& event : io::EventLogReader(output / "events.bin").read_from(0)) {
+            require(!std::holds_alternative<io::OutputAvailable>(event.payload),
+                    "rejected FVM entry advertised a solve step");
+            if (const auto* state = std::get_if<io::State>(&event.payload))
+                running |= state->value == io::State::Value::running;
+        }
+        // Even a mechanical-only run constructs the thermal problem before entering
+        // the running state. Both old guards produce exactly the same diagnostic.
+        if (mechanical)
+            require(running, "thermal guard short-circuited the FVM mechanical probe");
+        if (!std::filesystem::exists(output))
+            return;
+        for (const auto& file : std::filesystem::recursive_directory_iterator(output)) {
+            if (!file.is_regular_file() || file.path() == output / "events.bin")
+                continue;
+            if (mechanical && file.path() == output / "stackup.json")
+                continue;
+            if (mechanical && file.path() == output / "manifest.json") {
+                std::ifstream manifest(file.path());
+                require(jsoncons::json::parse(manifest).at("steps").empty(),
+                        "rejected FVM mechanical entry published a solve step");
+                continue;
+            }
+            throw std::runtime_error("rejected FVM entry wrote " + file.path().string());
+        }
+    }
+};
+
+void mechanical_rejection(bool opening) {
+    Fixture f;
+    auto& copper = *f.in.stack.layers[1].copper;
+    if (opening)
+        copper.role = "opening";
+    else
+        copper.orientation = "vertical";
+    const FvmCase run(f.in, true);
+    const std::string field = opening ? "role opening" : "orientation vertical";
+    invalid([&] { (void)app::run_fvm(f.in, run.output); },
+            "layer L1 copper " + field + " not supported until solve-via-vertical-mixing");
+    run.no_results(true);
 }
 // FEM run() unconditionally finalizes PETSc. Fork before the parent initializes MPI,
 // so this real entry probe cannot finalize the numerical suite's session.
@@ -487,7 +568,7 @@ void thermal_column(double phi) {
 void vertical_guard_and_independent_reference() {
     Fixture f({0., .15, .5, .85, 1.});
     f.in.stack.layers[1].copper->orientation = "vertical";
-    entry_rejections(f, "orientation vertical");
+    legacy_rejection(f, "orientation vertical");
     const auto fractions = fv::copper_fraction(f.grid, f.arrays);
     const auto m = matrix_phase(), i = copper_phase();
     std::set<std::size_t> columns;
@@ -546,7 +627,7 @@ void opening_guard_and_endpoint_switch() {
         copper.metal = mask.id;
         copper.role = "opening";
         copper.orientation = orientation;
-        entry_rejections(f, "role opening");
+        legacy_rejection(f, "role opening");
     }
     for (double phi : {0., 1.}) {
         endpoint(m, mask, phi);
@@ -568,6 +649,244 @@ void opening_guard_and_endpoint_switch() {
         }
     }
 }
+enum class Entry { Planar, Vertical, Opening };
+
+Material fixture_phase(const jsoncons::json& data) {
+    Material m;
+    m.id = data.at("id").as<std::string>();
+    m.k = data.at("k").as<double>();
+    m.E = data.at("E").as<double>();
+    m.nu = data.at("nu").as<double>();
+    m.alpha = data.at("alpha").as<double>();
+    return m;
+}
+
+void check_component(double got, double reference, const std::string& field, bool exact, Real tol) {
+    require(std::isfinite(got) && std::isfinite(reference), field + ": non-finite component");
+    if (exact)
+        bytes(got, reference, field);
+    else
+        near(got, reference, field, tol);
+}
+
+void product_values(const Fixture& f,
+                    Entry entry,
+                    const Material& base,
+                    const Material& inclusion) {
+    const auto p = app::product::problem(f.in, f.arrays, nullptr, f.grid);
+    const auto count = 3 * f.arrays.copper_phi.size();
+    std::set<std::size_t> parents;
+    require(p.cells.size() == count, "one product cell per layer and column");
+    for (const auto& cell : p.cells) {
+        const auto gid = static_cast<std::size_t>(cell.parent_elem_gid);
+        require(gid < count && parents.insert(gid).second, "unique product parent GID");
+        if (gid % 3 != 1) {
+            require(!cell.material.C, "dielectric has scalar material");
+            bytes(cell.material.young, base.E, "dielectric E");
+            bytes(cell.material.poisson, base.nu, "dielectric nu");
+            bytes(cell.material.alpha, base.alpha, "dielectric alpha");
+            continue;
+        }
+        const double phi = f.arrays.copper_phi.at(gid / 3);
+        const bool vertical_interior = entry == Entry::Vertical && phi > 0 && phi < 1;
+        const bool exact = entry != Entry::Opening && !vertical_interior;
+        const auto ref = vertical_interior ? app::mixture_vertical(base, inclusion, phi)
+                                           : app::mixture(base, inclusion, phi);
+        require(cell.material.C.has_value(), "mixed product cell has a stiffness tensor");
+        for (int r = 0; r < 6; ++r)
+            for (int c = 0; c < 6; ++c)
+                check_component((*cell.material.C)[static_cast<std::size_t>(6 * r + c)],
+                                ref.C(r, c),
+                                "product C",
+                                exact,
+                                1e-12L);
+        for (int d = 0; d < 3; ++d)
+            check_component(cell.material.alpha3[d], ref.alpha[d], "product alpha3", exact, 1e-12L);
+    }
+}
+
+void thermal_values(Fixture& f, Entry entry, const Material& base, const Material& inclusion) {
+    // run_fvm rebuilds the mesh. Stack one layer per fraction between two dielectrics
+    // so the expected values follow global element IDs even if output order changes.
+    auto& in = f.in;
+    in.grid.nx = 1;
+    const auto mixed = in.stack.layers.at(1);
+    in.stack.layers.resize(1);
+    for (const double phi : f.arrays.copper_phi) {
+        auto layer = mixed;
+        layer.name = "L" + std::to_string(in.stack.layers.size());
+        layer.copper->fraction = phi;
+        in.stack.layers.push_back(layer);
+    }
+    auto last = in.stack.layers.front();
+    last.name = "L" + std::to_string(in.stack.layers.size());
+    in.stack.layers.push_back(last);
+
+    const FvmCase run(in);
+    require(app::run_fvm(in, run.output) == 0, "thermal-only run failed");
+    const chipcae::io::ResultsReader reader(run.output / "out" / "step-0.vtkhdf");
+    const auto cells = reader.read_hex(in.fields);
+    const auto count = in.stack.layers.size();
+    require(cells.elem_gid.size() == count && cells.layer_id.size() == count &&
+                cells.copper_fraction.size() == count &&
+                cells.conductivity_diag.size() == 3 * count,
+            "one GID, layer, fraction and three conductivities per thermal cell");
+    std::set<std::size_t> parents;
+    for (std::size_t cell = 0; cell < count; ++cell) {
+        const auto gid = static_cast<std::size_t>(cells.elem_gid[cell]);
+        require(gid < count && parents.insert(gid).second, "unique thermal parent GID");
+        require(static_cast<std::size_t>(cells.layer_id[cell]) == gid + 1, "thermal layer/GID");
+        const bool dielectric = gid == 0 || gid + 1 == count;
+        const double phi = dielectric ? 0 : f.arrays.copper_phi.at(gid - 1);
+        bytes(cells.copper_fraction[cell], phi, "thermal fraction by GID");
+        const bool vertical_interior = entry == Entry::Vertical && phi > 0 && phi < 1;
+        double ref[3]{base.k, base.k, base.k};
+        if (vertical_interior)
+            app::copper_vertical_conductivity(base.k, inclusion.k, phi, ref);
+        else if (!dielectric)
+            chipcae::material::copper_laminate_conductivity(base.k, inclusion.k, phi, ref);
+        const bool exact = dielectric || (entry != Entry::Opening && !vertical_interior);
+        for (std::size_t d = 0; d < 3; ++d)
+            check_component(cells.conductivity_diag[3 * cell + d],
+                            ref[d],
+                            "VTKHDF conductivity_diag",
+                            exact,
+                            1e-13L);
+    }
+}
+
+void entry_values(Entry entry, bool thermal) {
+    const auto path = std::filesystem::path(__FILE__).parent_path().parent_path() / "fixtures" /
+                      "via-vertical-mixing" / "inputs.json";
+    std::ifstream file(path);
+    require(file.good(), "open frozen mixing fixture");
+    const auto data = jsoncons::json::parse(file);
+    const auto fractions = data.at("volume_fractions").as<std::vector<double>>();
+    for (const auto* name : {"typical", "zero_contrast"}) {
+        const auto& phases = data.at("materials").at(name);
+        const auto base = fixture_phase(phases.at("matrix"));
+        auto inclusion = fixture_phase(phases.at("copper"));
+        Fixture f(fractions);
+        f.in.materials.at("synthetic") = base;
+        auto& c = *f.in.stack.layers[1].copper;
+        if (entry == Entry::Vertical)
+            c.orientation = "vertical";
+        if (entry == Entry::Opening) {
+            c.role = "opening";
+            c.metal = "test-fill";
+            inclusion.id = c.metal;
+            // Keep ordinary copper in the table as a decoy for a hard-coded lookup.
+            inclusion.E *= .01;
+            inclusion.k *= .001;
+            inclusion.alpha *= 2;
+        }
+        f.in.materials[c.metal] = inclusion;
+        if (thermal)
+            thermal_values(f, entry, base, inclusion);
+        else
+            product_values(f, entry, base, inclusion);
+    }
+}
+
+app::InputError rejected_entry(Fixture& f, bool thermal) {
+    if (!thermal)
+        return input_error([&] { (void)app::product::problem(f.in, f.arrays, nullptr, f.grid); });
+    const FvmCase run(f.in);
+    auto error = input_error([&] { (void)app::run_fvm(f.in, run.output); });
+    run.no_results();
+    return error;
+}
+
+struct InvalidEntry {
+    std::string role, orientation, field, value;
+    bool missing = false;
+};
+
+void entry_errors(fvm_test::Suite& suite, bool thermal) {
+    const std::string prefix = thermal ? "FVM thermal " : "product ";
+    const std::vector<InvalidEntry> cases{
+        {"via", "planar", "role", "via"},
+        {"unknown", "planar", "role", "unknown"},
+        {"Opening", "planar", "role", "Opening"},
+        {"", "planar", "role", ""},
+        {"metal", "diagonal", "orientation", "diagonal"},
+        {"metal", "unknown", "orientation", "unknown"},
+        {"metal", "Vertical", "orientation", "Vertical"},
+        {"metal", "", "orientation", ""},
+        {"opening", "vertical", "opening", "vertical"},
+        {"via", "diagonal", "role", "via"},
+        {"via", "planar", "role", "via", true},
+        {"metal", "diagonal", "orientation", "diagonal", true},
+        {"opening", "vertical", "opening", "vertical", true},
+    };
+    for (const auto& test : cases) {
+        suite.run(prefix + "reject " + test.role + "/" + test.orientation +
+                      (test.missing ? " with missing material" : ""),
+                  [&] {
+                      Fixture f;
+                      auto& c = *f.in.stack.layers[1].copper;
+                      c.role = test.role;
+                      c.orientation = test.orientation;
+                      if (test.missing)
+                          c.metal = "unmapped-fill";
+                      const auto error = rejected_entry(f, thermal);
+                      require_invalid(error);
+                      const std::string message(error.what());
+                      require(message.find("L1") != std::string::npos &&
+                                  message.find(test.field) != std::string::npos,
+                              "expected layer L1 and " + test.field + " in: " + message);
+                      // A hyphenated task name in a legacy diagnostic is not an enum value.
+                      if (!test.value.empty()) {
+                          const auto pos = message.find(test.value);
+                          require(pos != std::string::npos && (pos == 0 || message[pos - 1] != '-'),
+                                  "missing offending value '" + test.value + "' in: " + message);
+                      }
+                      if (c.role == "via" && c.orientation == "diagonal")
+                          require(message.find("role") < message.find("orientation"),
+                                  "role must be diagnosed first: " + message);
+                  });
+    }
+    suite.run(prefix + "missing opening fill", [&] {
+        Fixture f;
+        auto& c = *f.in.stack.layers[1].copper;
+        c.role = "opening";
+        c.metal = "unmapped-fill";
+        const auto error = rejected_entry(f, thermal);
+        require(error.code == chipcae::ErrorCode::MATERIAL_MAPPING_MISSING && error.code == 9,
+                "expected MATERIAL_MAPPING_MISSING (9), got " + std::to_string(error.code) + ": " +
+                    error.what());
+        require(error.what() == "material mapping missing: " + c.metal,
+                "wrong missing fill diagnostic: " + std::string(error.what()));
+    });
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+    for (bool opening : {false, true}) {
+        const auto label = prefix + (opening ? "opening" : "vertical");
+        Fixture valid;
+        auto& copper = *valid.in.stack.layers[1].copper;
+        if (opening)
+            copper.role = "opening";
+        else
+            copper.orientation = "vertical";
+        suite.run(label + " invalid inclusion at interior fraction", [&] {
+            auto f = valid;
+            auto& inclusion = f.in.materials.at(copper.metal);
+            if (thermal)
+                inclusion.k = 0;
+            else
+                inclusion.nu = .5;
+            require_invalid(rejected_entry(f, thermal));
+        });
+        for (double phi : {-0., -.1, 1.01, nan, inf, -inf})
+            suite.run(label + " invalid fraction " + std::to_string(phi), [&] {
+                auto f = valid;
+                f.in.stack.layers[1].copper->fraction = phi;
+                f.arrays.copper_phi[0] = phi;
+                require_invalid(rejected_entry(f, thermal));
+            });
+    }
+}
+
 void invalid_inputs_by_signature() {
     std::map<std::string, int> rejections;
     auto reject = [&](const std::string& category, auto&& call, const std::string& message = {}) {
@@ -595,10 +914,6 @@ void invalid_inputs_by_signature() {
             "require_planar_metal_copper role/orientation",
             [&] { app::detail::require_planar_metal_copper(f.in.stack.layers[1]); },
             diagnostic);
-        reject(
-            "product::problem role/orientation",
-            [&] { (void)app::product::problem(f.in, f.arrays, nullptr, f.grid); },
-            diagnostic);
     }
     const double nan = std::numeric_limits<double>::quiet_NaN(),
                  inf = std::numeric_limits<double>::infinity();
@@ -606,7 +921,7 @@ void invalid_inputs_by_signature() {
     double k[3]{};
     const double negative_zero = -0.0;
     require(std::signbit(negative_zero), "negative zero retains sign");
-    for (double phi : {negative_zero, -.1, 1.01, nan, inf}) {
+    for (double phi : {negative_zero, -.1, 1.01, nan, inf, -inf}) {
         reject("copper_vertical_conductivity fraction",
                [&] { app::copper_vertical_conductivity(m.k, i.k, phi, k); });
         reject("mixture_vertical fraction", [&] { (void)app::mixture_vertical(m, i, phi); });
@@ -650,40 +965,38 @@ int main(int argc, char** argv) {
     const auto fem_time = std::chrono::steady_clock::now() - start;
     fvm_test::PetscSession petsc(argc, argv);
     fvm_test::Suite suite;
-    for (const auto& [name, test] : std::array<std::pair<const char*, void (*)()>, 4>{
-             {{"planar_bitwise_regression", planar_bitwise_regression},
-              {"vertical_guard_and_independent_reference",
-               vertical_guard_and_independent_reference},
-              {"opening_guard_and_endpoint_switch", opening_guard_and_endpoint_switch},
-              {"invalid_inputs_by_signature", invalid_inputs_by_signature}}}) {
+    auto timed = [&](const std::string& name, auto test) {
         const auto begin = std::chrono::steady_clock::now();
-        suite.run(name, [&] {
-            if (test == vertical_guard_and_independent_reference)
-                require(fem_guard_ok,
-                        "isolated FEM entry must reject vertical copper with INPUT_INVALID");
-            test();
-        });
+        suite.run(name, test);
         std::cout << name << " wall_ms="
-                  << std::chrono::duration<double, std::milli>(
-                         std::chrono::steady_clock::now() - begin +
-                         (test == vertical_guard_and_independent_reference
-                              ? fem_time
-                              : std::chrono::steady_clock::duration::zero()))
+                  << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
+                                                               begin)
                          .count()
                   << '\n';
+    };
+    suite.run("isolated FEM guard", [&] {
+        require(fem_guard_ok, "isolated FEM entry must reject vertical copper with INPUT_INVALID");
+    });
+    std::cout << "isolated FEM guard wall_ms="
+              << std::chrono::duration<double, std::milli>(fem_time).count() << '\n';
+    timed("planar_bitwise_regression", planar_bitwise_regression);
+    timed("vertical_guard_and_independent_reference", vertical_guard_and_independent_reference);
+    timed("opening_guard_and_endpoint_switch", opening_guard_and_endpoint_switch);
+    timed("invalid_inputs_by_signature", invalid_inputs_by_signature);
+    for (bool thermal : {false, true}) {
+        const std::string prefix = thermal ? "FVM thermal " : "product ";
+        timed(prefix + "planar metal", [&] { entry_values(Entry::Planar, thermal); });
+        timed(prefix + "vertical metal", [&] { entry_values(Entry::Vertical, thermal); });
+        timed(prefix + "planar opening", [&] { entry_values(Entry::Opening, thermal); });
+        entry_errors(suite, thermal);
     }
-    std::cout
-        << "Entry rejection inventory:\n"
-           "apps/chipcae-solve/src/product_pipeline.hpp:87 exercised (product::problem, "
-           "guard now at product_pipeline.hpp:91)\n"
-           "apps/chipcae-solve/src/fvm_pipeline.cpp:184 exercised\n"
-           "apps/chipcae-solve/src/pipeline.cpp:833 exercised in isolated process (family=fem)\n"
-           "apps/chipcae-solve/src/fvm_pipeline.cpp:389 static reference; short-circuited by "
-           "thermal :184\n"
-           "Existing negative tests:\n"
-           "tests/solve/product/test_vem_copper.cpp:1725-1739 (role via, orientation vertical)\n"
-           "tests/unit/test_import_i1_copper_orientation/test_copper_orientation.cpp:385-399 "
-           "(vertical metal and both opening orientations)\n";
+    timed("FVM mechanical rejects vertical metal", [] { mechanical_rejection(false); });
+    timed("FVM mechanical rejects planar opening", [] { mechanical_rejection(true); });
+    std::cout << "Entry coverage:\n"
+                 "product::problem tensors and FVM thermal VTKHDF conductivity for planar metal, "
+                 "vertical metal and planar opening\n"
+                 "Both reject unknown enums, opening/vertical and missing fill\n"
+                 "Legacy guard, isolated FEM and mechanical-only FVM rejection probes\n";
     std::cout << "total wall_ms="
               << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start)
                      .count()

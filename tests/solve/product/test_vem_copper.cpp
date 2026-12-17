@@ -5,6 +5,7 @@
 #include "product_pipeline.hpp"
 #include "vem_prism.hpp"
 #include "vem_prism_k2.hpp"
+#include "vertical_mixing.hpp"
 
 #include <charconv>
 #include <chrono>
@@ -973,37 +974,47 @@ void lookup_missing() {
     missing.copper_phi.clear();
     near(app::product_copper_fraction(missing, 0, 3, 3, 2), 0, 0, 0, "missing map uses zero");
 }
-void lookup_adapter(pf::Kind kind, bool missing = false) {
-    LookupFixture f;
-    if (missing)
-        f.arrays.copper_phi.clear();
+// Return C11 at a fixed parent so two opening references can be compared at the same f.
+double check_lookup_adapter(LookupFixture& f,
+                            pf::Kind kind,
+                            const app::Material& inclusion,
+                            bool vertical) {
     f.in.vem_order = kind == pf::Kind::Prism1 ? 1 : 2;
     const auto cut = half_prisms(f.arrays);
     const auto p =
         app::product::problem(f.in, f.arrays, kind == pf::Kind::Hex27 ? nullptr : &cut, f.grid);
     require(p.cells.size() == 6, "all copper and spacer parent cells retained");
+    constexpr std::array<double, 6> fraction_by_gid{.75, 0, .125, .875, 0, .25};
+    std::array<bool, 6> seen{};
+    double c11 = 0;
+    bool differs_from_planar = false;
     for (const auto& c : p.cells) {
         const auto gid = static_cast<std::size_t>(c.parent_elem_gid);
+        require(gid < seen.size() && !seen[gid], "each parent GID appears exactly once");
+        seen[gid] = true;
         require(c.kind == kind, "requested adapter cell order");
-        require(
-            f.grid.constituent_gid[static_cast<std::size_t>(f.grid.constituent_off[c.source_cv])] ==
-                c.parent_elem_gid,
-            "original thermal CV identity survives element permutation");
+        require(f.grid.constituent_gid.at(static_cast<std::size_t>(
+                    f.grid.constituent_off.at(c.source_cv))) == c.parent_elem_gid,
+                "original thermal CV identity survives element permutation");
         if (gid % 3 == 1) {
             require(!c.material.C, "non-copper spacer keeps scalar material");
             continue;
         }
-        const double fraction =
-            missing ? 0 : (gid % 3 == 0 ? (gid < 3 ? .75 : .875) : (gid < 3 ? .125 : .25));
-        const auto want = app::mixture(base_material(), metal_material(), fraction);
+        const double fraction = f.arrays.copper_phi.empty() ? 0 : fraction_by_gid[gid];
+        const auto planar = app::mixture(base_material(), inclusion, fraction);
+        const auto want =
+            vertical ? app::mixture_vertical(base_material(), inclusion, fraction) : planar;
         require(c.material.C.has_value(), "copper adapter supplies full C");
-        for (std::size_t i = 0; i < 6; ++i)
-            for (std::size_t j = 0; j < 6; ++j)
-                near((*c.material.C)[6 * i + j],
-                     want.C(static_cast<int>(i), static_cast<int>(j)),
-                     0,
-                     kRelativeDoor,
-                     "row-major mixture C from parent GID");
+        if (gid == 5)
+            c11 = (*c.material.C)[0];
+        for (int i = 0; i < 6; ++i)
+            for (int j = 0; j < 6; ++j) {
+                const double got = (*c.material.C)[static_cast<std::size_t>(6 * i + j)];
+                near(got, want.C(i, j), 0, kRelativeDoor, "row-major mixture C from parent GID");
+                if (fraction > 0 && fraction < 1 &&
+                    std::abs(got - planar.C(i, j)) > kRelativeDoor * std::abs(planar.C(i, j)))
+                    differs_from_planar = true;
+            }
         for (std::size_t d = 0; d < 3; ++d)
             near(c.material.alpha3[d],
                  want.alpha[static_cast<int>(d)],
@@ -1012,6 +1023,48 @@ void lookup_adapter(pf::Kind kind, bool missing = false) {
                  "mixture alpha3 from parent GID");
         near(c.eta, kind == pf::Kind::Hex27 ? 1 : .5, 0, kRelativeDoor, "geometry eta retained");
     }
+    if (vertical)
+        require(differs_from_planar, "vertical stiffness must differ from the planar laminate");
+    return c11;
+}
+void lookup_adapter(pf::Kind kind, bool missing = false) {
+    LookupFixture f;
+    if (missing)
+        f.arrays.copper_phi.clear();
+    check_lookup_adapter(f, kind, metal_material(), false);
+}
+void lookup_vertical(pf::Kind kind) {
+    LookupFixture f;
+    for (auto& layer : f.in.stack.layers)
+        if (layer.copper)
+            layer.copper->orientation = "vertical";
+    check_lookup_adapter(f, kind, metal_material(), true);
+}
+void lookup_opening(pf::Kind kind) {
+    LookupFixture f;
+    auto soft = base_material();
+    soft.id = "soft-fill";
+    soft.E = .25;
+    soft.nu = .15;
+    soft.alpha = .04;
+    auto stiff = soft;
+    stiff.id = "stiff-fill";
+    stiff.E = 5;
+    stiff.alpha = .005;
+    f.in.materials.emplace(soft.id, soft);
+    f.in.materials.emplace(stiff.id, stiff);
+    auto with_fill = [&](const app::Material& fill) {
+        for (auto& layer : f.in.stack.layers)
+            if (layer.copper) {
+                layer.copper->role = "opening";
+                layer.copper->metal = fill.id;
+            }
+        return check_lookup_adapter(f, kind, fill, false);
+    };
+    const double soft_c11 = with_fill(soft);
+    const double stiff_c11 = with_fill(stiff);
+    require(std::abs(stiff_c11 - soft_c11) > kRelativeDoor * std::abs(soft_c11),
+            "changing only the opening material reference changes stiffness");
 }
 template <class F>
 void input_error(F&& operation, int code, const std::string& message) {
@@ -1599,6 +1652,9 @@ int main(int argc, char** argv) {
         timed(suite, "anisotropic free expansion " + label, [&] { expansion(kind); });
         timed(suite, "adapter parent-column mixture " + label, [&] { lookup_adapter(kind); });
         timed(suite, "adapter missing copper map " + label, [&] { lookup_adapter(kind, true); });
+        timed(
+            suite, "vertical metal parent-column mixture " + label, [&] { lookup_vertical(kind); });
+        timed(suite, "opening referenced fill mixture " + label, [&] { lookup_opening(kind); });
         for (double fraction : {0., 1.})
             timed(suite, "endpoint " + label + " f=" + std::to_string(fraction), [&] {
                 endpoint(kind, fraction);
@@ -1722,21 +1778,44 @@ int main(int argc, char** argv) {
                         chipcae::ErrorCode::INPUT_INVALID,
                         "invalid copper fraction");
         });
-    for (const std::string field : {"role", "orientation"})
-        timed(suite, "preserve copper guard " + field, [&] {
+    struct InvalidEntry {
+        std::string role, orientation, field, value;
+    };
+    for (const auto& entry :
+         std::array<InvalidEntry, 3>{{{"via", "planar", "role", "via"},
+                                      {"metal", "diagonal", "orientation", "diagonal"},
+                                      {"opening", "vertical", "opening", "vertical"}}})
+        timed(suite, "invalid copper " + entry.role + "/" + entry.orientation, [&] {
             LookupFixture f;
             // The permuted first parent belongs to L2.
             auto& copper = *f.in.stack.layers[2].copper;
-            if (field == "role")
-                copper.role = "via";
-            else
-                copper.orientation = "vertical";
-            const std::string value = field == "role" ? "via" : "vertical";
-            input_error([&] { (void)app::product::problem(f.in, f.arrays, nullptr, f.grid); },
-                        chipcae::ErrorCode::INPUT_INVALID,
-                        "INPUT_INVALID: layer L2 copper " + field + " " + value +
-                            " not supported until solve-via-vertical-mixing");
+            copper.role = entry.role;
+            copper.orientation = entry.orientation;
+            try {
+                (void)app::product::problem(f.in, f.arrays, nullptr, f.grid);
+            } catch (const app::InputError& error) {
+                const std::string message = error.what();
+                require(error.code == chipcae::ErrorCode::INPUT_INVALID && error.code == 14,
+                        "expected INPUT_INVALID (14): " + message);
+                for (const auto& token : {std::string("L2"), entry.field, entry.value}) {
+                    // "vertical" inside the old hyphenated task name is not a diagnostic.
+                    const auto pos = message.find(token);
+                    require(pos != std::string::npos && (pos == 0 || message[pos - 1] != '-'),
+                            "missing " + token + " in diagnostic: " + message);
+                }
+                return;
+            }
+            require(false, "invalid copper entry accepted");
         });
+    timed(suite, "missing opening fill", [&] {
+        LookupFixture f;
+        auto& copper = *f.in.stack.layers[2].copper;
+        copper.role = "opening";
+        copper.metal = "unmapped-fill";
+        input_error([&] { (void)app::product::problem(f.in, f.arrays, nullptr, f.grid); },
+                    chipcae::ErrorCode::MATERIAL_MAPPING_MISSING,
+                    "material mapping missing: unmapped-fill");
+    });
     timed(suite, "missing layer keeps original error", [&] {
         LookupFixture f;
         f.in.stack.layers[2].name = "absent";
