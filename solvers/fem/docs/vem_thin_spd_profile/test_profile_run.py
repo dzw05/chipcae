@@ -408,6 +408,78 @@ class ProfileAcceptance(unittest.TestCase):
         resources = self.required(self.report(samples=samples), "resources")
         self.assertIs(resources["within_limits"], False)
 
+    def test_recorded_target_resource_breach_vetoes_original_ctest_pass(self):
+        for overrides in ({"load1": 6.000001}, {"mem_available_kib": 4194303},
+                          {"vmhwm_kib": 4194305}, {"rss_kib": 4194305}):
+            with self.subTest(overrides=overrides):
+                report = self.report(samples=[sample(**overrides), sample(100_000_000)])
+                self.assertEqual(report["ctest"]["outcome"], "passed")
+                self.assertEqual(report["returncode"], 0)
+                self.assertTrue(report["gate"]["suite_complete"])
+                self.assertFalse(report["gate"]["passed"])
+                self.assertEqual(report["gate"]["classification"], "resource_interception")
+
+    def test_host_observations_veto_pass_without_inventing_target_memory(self):
+        for overrides, passed in (({}, True), ({"load1": 6.000001}, False),
+                                  ({"mem_available_kib": 4194303}, False)):
+            with self.subTest(overrides=overrides):
+                envelope = run_envelope()
+                envelope["host_samples"] = [
+                    {"run_id": IDENTITY["run_id"], "monotonic_ns": 0, "load1": 6,
+                     "mem_available_kib": 4194304, **overrides},
+                    {"run_id": IDENTITY["run_id"], "monotonic_ns": 100_000_000,
+                     "load1": 1, "mem_available_kib": 8388608}]
+                report = self.report(envelope, samples=[])
+                self.assertIs(report["gate"]["passed"], passed)
+                self.assertIs(report["resources"]["within_limits"], passed)
+                self.assertEqual(report["resources"]["host_sample_count"], 2)
+                self.assertIsNone(report["resources"]["current_rss_mib"])
+                self.assertIsNone(report["resources"]["lifetime_peak_rss_mib"])
+                self.assertTrue(report["resources"]["unavailable_reason"])
+
+    def test_healthy_target_samples_do_not_hide_host_breach(self):
+        envelope = run_envelope()
+        envelope["host_samples"] = [{"run_id": IDENTITY["run_id"], "monotonic_ns": 0,
+                                    "load1": 6.01, "mem_available_kib": 8388608}]
+        report = self.report(envelope)
+        self.assertFalse(report["gate"]["passed"])
+        self.assertEqual(report["resources"]["breach_timestamps_ns"], [0])
+
+    def test_host_samples_reject_cross_run_and_nonincreasing_timestamps(self):
+        host = {"run_id": IDENTITY["run_id"], "monotonic_ns": 0,
+                "load1": 1, "mem_available_kib": 8388608}
+        for rows in ([host | {"run_id": "other-run"}], [host, host],
+                     [host | {"monotonic_ns": 1}, host]):
+            with self.subTest(rows=rows), self.assertRaises(ValueError):
+                self.report(run_envelope() | {"host_samples": rows})
+
+    def test_validator_rejects_green_when_recorded_resources_failed(self):
+        report = self.report()
+        report["resources"]["within_limits"] = False
+        self.assertFalse(PROFILE.validate_evidence(report))
+
+    def test_offline_summarize_checks_legacy_baseline_host_jsonl_after_recovery(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "run.json").write_text(json.dumps(run_envelope()), encoding="utf-8")
+            # Earlier collectors wrote host records without run_id; the containing
+            # run directory binds them. No target probes exist in this baseline.
+            (root / "host.jsonl").write_text(
+                '{"monotonic_ns":0,"load1":6.01,"mem_available_kib":8388608}\n'
+                '{"monotonic_ns":100000000,"load1":1,"mem_available_kib":8388608}\n',
+                encoding="utf-8")
+            output = root / "summary.json"
+            result = subprocess.run([sys.executable, "-B", str(DIRECTORY / "profile_run.py"),
+                                     "summarize", "--run", str(root), "--out", str(output)],
+                                    capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            report = json.loads(output.read_text(encoding="utf-8"))
+        self.assertEqual(report["ctest"]["outcome"], "passed")
+        self.assertEqual(report["returncode"], 0)
+        self.assertFalse(report["gate"]["passed"])
+        self.assertEqual(report["gate"]["classification"], "resource_interception")
+        self.assertEqual(report["resources"]["host_sample_count"], 2)
+
     def test_current_rss_lifetime_peak_and_sampled_lower_bound_are_distinct(self):
         samples = [sample(0, rss_kib=204800, vmhwm_kib=614400),
                    sample(100_000_000, rss_kib=102400, vmhwm_kib=614400)]

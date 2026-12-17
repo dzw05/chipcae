@@ -4776,13 +4776,23 @@
   "remaining_budget_s": 209.87,
   "observed_overrun_bound_s": 0,
   "resources": {
-    "within_limits": null,
+    "within_limits": true,
+    "breach_timestamps_ns": [],
     "current_rss_mib": null,
     "lifetime_peak_rss_mib": null,
     "sampled_max_rss_mib": null,
     "sampled_max_is_lower_bound": true,
+    "sample_count": 0,
     "max_sample_gap_s": null,
-    "unavailable_reason": "no target-process samples"
+    "host_sample_count": 3877,
+    "max_host_sample_gap_s": 0.160802965,
+    "host_scope": "submission through CTest exit, including queue observations",
+    "min_load1": 2.75,
+    "max_load1": 4.68,
+    "min_mem_available_kib": 6581660,
+    "max_tasks": null,
+    "unavailable_reason": "no target-process samples; host limits only",
+    "uncertainty": "100 ms requested; actual gaps recorded; transient peaks can be missed"
   },
   "evidence_complete": false,
   "evidence_gaps": [
@@ -9925,7 +9935,10 @@
       "sampled_max_is_lower_bound": true,
       "sample_count": 3908,
       "max_sample_gap_s": 0.106676481,
-      "min_load1": 1.88,
+      "host_sample_count": 3910,
+      "max_host_sample_gap_s": 0.106825018,
+      "host_scope": "submission through CTest exit, including queue observations",
+      "min_load1": 1.69,
       "max_load1": 5.05,
       "min_mem_available_kib": 7065948,
       "max_tasks": 3,
@@ -12903,11 +12916,11 @@
   "tool_artifacts": [
     {
       "name": "solvers/fem/docs/vem_thin_spd_profile/profile_run.py",
-      "sha256": "428a0d9c94a96dd7a1feb57fa693ce880a312484f7d394953bd1a900e60e90eb"
+      "sha256": "a4c2b68e870275a58655d512024fe2d81e3ce1ce80bfb59b5fbfe15ef4f2d52e"
     },
     {
       "name": "solvers/fem/docs/vem_thin_spd_profile/test_profile_run.py",
-      "sha256": "b9b8d3c4ba567f7d6b0013787a1e6c94582ec698f66702b531ef2ad84888e388"
+      "sha256": "0360e922c6302f02502cad2dbb36743d98099ad0ae2ec73d5d96f9c4cacc5ae8"
     }
   ],
   "report_scope_verdict": {
@@ -12922,5 +12935,64 @@
     "No actual factor backend/dimension/nnz/fill exposed",
     "No causal UCX/BLAS/scaling claims",
     "No retry or budget extension"
-  ]
+  ],
+  "resource_gate_revision": {
+    "parent_sha": "078e8ed85c232d9f8ff80443aec7244551d4ca5c",
+    "raw_artifacts_unchanged": true,
+    "solver_rerun": false,
+    "host_samples_included_in_attribution": true,
+    "recorded_resource_breach_vetoes_gate": true,
+    "host_identity_policy": "new records require matching run_id; legacy unlabelled records scoped to containing run directory",
+    "resource_scope": "observed host and target limits; host submission-to-exit includes queue; no claim of continuous compliance",
+    "target_memory_without_samples": null,
+    "target_memory_unavailable_reason": "baseline has host samples only; target RSS/HWM remain unavailable",
+    "tests": {
+      "methods": 59,
+      "failures": 0,
+      "skips": 0,
+      "new_methods": 6,
+      "red_assertion_failures": 13,
+      "prior_assertions_unchanged": true
+    },
+    "tools": [
+      {
+        "name": "solvers/fem/docs/vem_thin_spd_profile/profile_run.py",
+        "sha256": "a4c2b68e870275a58655d512024fe2d81e3ce1ce80bfb59b5fbfe15ef4f2d52e"
+      },
+      {
+        "name": "solvers/fem/docs/vem_thin_spd_profile/test_profile_run.py",
+        "sha256": "0360e922c6302f02502cad2dbb36743d98099ad0ae2ec73d5d96f9c4cacc5ae8"
+      }
+    ],
+    "artifacts": [
+      {
+        "name": "acceptance-red.log",
+        "sha256": "ffaffd32cf1da267a859970b42777a172cc133470867aab2bdd9b1c4139182b0"
+      },
+      {
+        "name": "acceptance.log",
+        "sha256": "bae3293e093289f0e91e4d31b7d032a02c2b191dc2b9e71554c7fd9fd4f369e7"
+      },
+      {
+        "name": "baseline-summary.json",
+        "sha256": "70fd43304cb9a70f099613a6343570d95495f1a11b63ac534e64e7d387aba7b7"
+      },
+      {
+        "name": "build-precheck.json",
+        "sha256": "8a7bcb67df5ec29dfe308d9f2c0dc18e640e8c22f0c5a5fce63e0bc2591b2416"
+      },
+      {
+        "name": "build.log",
+        "sha256": "c2ed93ffd93c840755c0e91392ae593b1b52de9b7aaf6c208123feaceb1dde2e"
+      },
+      {
+        "name": "diagnostic-summary.json",
+        "sha256": "34faad0939bfbabe8f9c4663a67cd52ecb133131cb403df7a912894bbaa10c44"
+      },
+      {
+        "name": "shim-build.log",
+        "sha256": "c56a407c3410999dce2ae0b4b0fa0b6180b4bd3d718d3e9d3507c127e505e3a3"
+      }
+    ]
+  }
 }
