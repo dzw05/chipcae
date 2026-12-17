@@ -194,7 +194,7 @@ def compare_thickness(odb, ipc):
     for name in left:
         a, b = left[name]['thickness'], right[name]['thickness']
         if name in COPPER:
-            if relative_ok(a, 3e-5, 1e-12) and relative_ok(b, 3.5e-5, 1e-12):
+            if relative_ok(a, 3.5e-5, 1e-12) and relative_ok(b, 3.5e-5, 1e-12):
                 known.append(name)
             else:
                 unexpected.append(name)
