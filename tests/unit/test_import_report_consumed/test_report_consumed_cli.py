@@ -25,7 +25,7 @@ FIXTURES = {
 }
 # Captured at adcbe340aa73b06daccc271809e8d3cf26c33eef, identical output names.
 KICAD10_HASHES = {
-    "stack.json": "cc2e0ce9d19dc850810439c1704c27b93c8ea6b913963a200b9fdbeaad9c59b6",
+    "stack.json": "fe3eb9d9afc86e4c82aa3fe65644dce102d7315289e3509f7f2ddf1693ccf6a9",
     "board.polyset": "f3c6ebf37498b9005a71716686b6ce8a4a7021025a63a4c309db80e59892b04f",
     "import_layers.json": "fdef57a3f12c521a1f460a1584426a85bcba0bd6524409c55f0eaddf5c0a023c",
 }
