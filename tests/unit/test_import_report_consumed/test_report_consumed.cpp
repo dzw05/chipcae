@@ -1650,8 +1650,8 @@ void verify(const Snapshot& baseline) {
             throw std::runtime_error(baseline.name + ": " + error);
         const bool first = baseline.name == "kicad4l";
         check(chipcae::mesh::sha256(bytes(tmp.path / "stack.json")) ==
-                  (first ? "a6d7113c18fe273232720f2325c29d8bad98543fabd2b9796eae025b1c0038bc"
-                         : "fac500f5730339ccbac8ce7dd33c61f873c9f803bb8fe54940c6265b5261bc9a"),
+                  (first ? "356484a22836e4031d64ece1248621afe6f14228c8313ca3dd329957344ec481"
+                         : "cc2e0ce9d19dc850810439c1704c27b93c8ea6b913963a200b9fdbeaad9c59b6"),
               baseline.name + ": stack.json bytes retain baseline SHA-256");
         check(chipcae::mesh::sha256(bytes(tmp.path / "board.polyset")) ==
                   (first ? "224a713823aad14274341bc9ca0a2435305416b78f7b246af6636ae2f0d9a267"

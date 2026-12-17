@@ -23,6 +23,45 @@ void put(std::ostream& out, U x) {
 void put_i64(std::ostream& out, std::int64_t x) {
     put(out, std::bit_cast<std::uint64_t>(x));
 }
+bool uniform_layer_counts(const EcadModel& model, std::vector<mesh::Local>& counts) {
+    counts.assign(model.layers.size(), 1);
+    for (const auto& layer : model.layers)
+        if (!(layer.thickness_m > 0) || !std::isfinite(layer.thickness_m))
+            return false;
+
+    const auto dz = [&](std::size_t i) { return model.layers[i].thickness_m / counts[i]; };
+    bool changed;
+    do {
+        changed = false;
+        for (std::size_t i = 1; i < counts.size(); ++i) {
+            auto thick = i - 1;
+            auto thin = i;
+            if (dz(thick) < dz(thin))
+                std::swap(thick, thin);
+            const double limit = 2 * dz(thin);
+            if (dz(thick) <= limit)
+                continue;
+
+            // Find the first admissible count using the actual divided height.
+            // This avoids rounding a near-integer quotient across a ceil boundary.
+            const double thickness = model.layers[thick].thickness_m;
+            auto low = counts[thick];
+            auto high = std::numeric_limits<mesh::Local>::max();
+            if (thickness / high > limit)
+                return false;
+            while (high - low > 1) {
+                const auto mid = low + (high - low) / 2;
+                if (thickness / mid > limit)
+                    low = mid;
+                else
+                    high = mid;
+            }
+            counts[thick] = high;
+            changed = true;
+        }
+    } while (changed);
+    return true;
+}
 bool to_stack_impl(const EcadModel& model,
                    const detail::SoldermaskOpeningContext* context,
                    const std::filesystem::path& json_file,
@@ -48,6 +87,9 @@ bool to_stack_impl(const EcadModel& model,
     if (!(context ? detail::validate_mapped_targets_openings(model, *context, error)
                   : validate_mapped_targets(model, error)))
         return false;
+    std::vector<mesh::Local> counts;
+    if (!uniform_layer_counts(model, counts))
+        return fail("invalid layer thickness or required element count exceeds range");
     std::vector<detail::ViaRingLayer> rings;
     try {
         rings = detail::build_via_rings(model);
@@ -174,7 +216,7 @@ bool to_stack_impl(const EcadModel& model,
             out << ',';
         out << "{\"name\":\"" << l.name << "\",\"thickness\":" << l.thickness_m << ",\"kind\":\""
             << (l.copper || opening || rings[i].count ? "Patterned" : "Homogenized")
-            << "\",\"n_elem_min\":1,\"grading\":1,\"material\":\""
+            << "\",\"n_elem_min\":" << counts[i] << ",\"grading\":1,\"material\":\""
             << (l.material.empty() ? "dielectric" : l.material) << '"';
         if (l.copper || opening || rings[i].count) {
             out << ",\"copper\":{\"metal\":\""
