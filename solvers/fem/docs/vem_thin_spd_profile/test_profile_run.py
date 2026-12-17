@@ -479,6 +479,131 @@ class ProfileAcceptance(unittest.TestCase):
         self.assertAlmostEqual(report["groups"][4]["total_seconds"], 500.711522485, delta=1e-9)
         self.assertIsNone(report["groups"][5]["durations"]["lu_s"])
 
+    def test_collector_combined_ctest_log_is_not_counted_twice(self):
+        envelope = run_envelope()
+        combined = envelope["test_log"] + envelope["ctest_log"]
+        envelope["test_log"] = combined
+        envelope["ctest_log"] = combined
+        report = self.report(envelope)
+        self.assertTrue(report["gate"]["passed"])
+        duplicate = combined + ctest_text()
+        with self.assertRaises(ValueError):
+            PROFILE.parse_ctest(duplicate)
+
+    def test_nonfinite_failure_diagnostics_remain_strict_json_with_reason(self):
+        text = group_text(3.3, 1).replace("kappa_inf=1e9", "kappa_inf=inf")
+        report = self.report(run_envelope(text, outcome="***Failed", rc=8))
+        lu = report["groups"][0]["lu"]
+        self.assertIsNone(lu["kappa_inf"])
+        self.assertTrue(lu["kappa_inf_unavailable_reason"])
+        json.dumps(report, allow_nan=False)
+
+    def test_interrupted_stdout_only_has_candidate_interval_not_proven_active(self):
+        text = group_text(3.3, 1).split("spectrum", 1)[0]
+        report = self.report(run_envelope(text, outcome="***Timeout", rc=8, wall="600"))
+        interruption = self.required(report, "interruption")
+        self.assertIsNone(interruption["active_stage"])
+        self.assertTrue(interruption["candidate_interval"])
+        self.assertTrue(interruption["unobserved_work"])
+
+    def test_unobservable_subphases_have_null_duration_and_completion_proof(self):
+        report = self.report()
+        missing = self.required(report, "unavailable_measurements")
+        scan = next(s for s in missing if s["stage"] == "perturbation_scan" and s["case_index"] == 0)
+        self.assertEqual(scan["completion"], "complete")
+        self.assertIsNone(scan["duration_s"])
+        self.assertTrue(scan["unavailable_reason"])
+        self.assertTrue(scan["boundary_source"])
+        lu = next(s for s in missing if s["stage"] == "lu_factorization" and s["case_index"] == 0)
+        self.assertIsNone(lu["exclusive_s"])
+
+    def test_zombie_proc_sample_is_process_gone_not_infrastructure_failure(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            target = root / "42"
+            target.mkdir()
+            (target / "stat").write_text("42 (worker) Z " + "0 " * 18 + "12345 0\n")
+            (target / "status").write_text("State:\tZ (zombie)\nThreads:\t1\n")
+            with self.assertRaises(ProcessLookupError):
+                PROFILE.proc_sample(42, IDENTITY["run_id"], root)
+
+    def test_ctest_not_run_and_exception_preserve_original_wall_and_outcome(self):
+        not_run = PROFILE.parse_ctest(ctest_text("***Not Run", "0.00"))
+        self.assertEqual(not_run["classification"], "not_run")
+        self.assertTrue(not_run["original_test_found"])
+        crashed = PROFILE.parse_ctest(ctest_text("***Exception: SegFault", "3.25"))
+        self.assertEqual(crashed["classification"], "abnormal_exit")
+        self.assertAlmostEqual(crashed["wall_s"], 3.25, delta=1e-9)
+
+    def test_last_completed_log_stage_respects_second_branch_execution_order(self):
+        report = self.report(run_envelope(group_text(3.3, 1), wall="60"))
+        self.assertEqual(report["last_completed_stage"], "product_solve")
+
+    def test_trace_requires_real_parent_for_nested_wall_accounting(self):
+        events = [trace_event("enter", "a", "product", 0),
+                  trace_event("enter", "b", "setup", 2),
+                  trace_event("return", "b", "setup", 5),
+                  trace_event("return", "a", "product", 8)]
+        with self.assertRaises(ValueError):
+            self.report(run_envelope("", wall="20", trace=events))
+
+    def test_trace_open_stage_does_not_make_last_completed_log_timer_proven(self):
+        report = self.report(run_envelope(group_text(3.3, 1).split("spectrum", 1)[0],
+                                         outcome="***Timeout", rc=8, wall="600"))
+        self.assertIsNone(report["active_stage"])
+        self.assertEqual(report["last_completed_stage"], "symmetry_norm")
+
+    def test_validator_rejects_forged_green_and_reordered_group(self):
+        report = self.report()
+        invalid = copy.deepcopy(report)
+        invalid["returncode"] = 8
+        self.assertFalse(PROFILE.validate_evidence(invalid))
+        invalid = copy.deepcopy(report)
+        invalid["groups"][0], invalid["groups"][1] = invalid["groups"][1], invalid["groups"][0]
+        self.assertFalse(PROFILE.validate_evidence(invalid))
+
+    def test_sanitization_is_idempotent(self):
+        value = {"path": str(Path(tempfile.gettempdir()) / "private-run" / "run.log")}
+        self.assertEqual(PROFILE.sanitize(PROFILE.sanitize(value)), PROFILE.sanitize(value))
+
+    def test_registration_rejects_timeout_argument_label_and_thread_drift(self):
+        registration = {"tests": [{"name": "solve_vem_thin_amg_sym_spd",
+            "command": ["build/chipcae_test_vem_thin_amg", "sym_spd"],
+            "properties": [{"name": "TIMEOUT", "value": 600},
+                {"name": "LABELS", "value": ["solve", "numerical", "module", "owner:M3"]},
+                {"name": "ENVIRONMENT", "value": ["OPENBLAS_NUM_THREADS=1", "OMP_NUM_THREADS=1"]}]}]}
+        self.assertEqual(PROFILE.validate_registration(registration)[-1], "sym_spd")
+        for name, value in (("TIMEOUT", 601), ("LABELS", ["solve"]),
+                            ("ENVIRONMENT", ["OMP_NUM_THREADS=2"])):
+            changed = copy.deepcopy(registration)
+            next(p for p in changed["tests"][0]["properties"] if p["name"] == name)["value"] = value
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                PROFILE.validate_registration(changed)
+        changed = copy.deepcopy(registration)
+        changed["tests"][0]["command"][-1] = "diag"
+        with self.assertRaises(ValueError):
+            PROFILE.validate_registration(changed)
+        changed["tests"] *= 2
+        with self.assertRaises(ValueError):
+            PROFILE.validate_registration(changed)
+
+    def test_proc_sample_preserves_identity_current_peak_and_tasks(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            target = root / "42"
+            target.mkdir()
+            # stat fields 3..22; comm deliberately contains spaces and parentheses.
+            (target / "stat").write_text("42 (synthetic (worker)) S " + "0 " * 18 + "12345 0\n")
+            (target / "status").write_text("VmRSS:\t204800 kB\nVmHWM:\t614400 kB\nThreads:\t2\n")
+            (root / "loadavg").write_text("6.00 2.0 1.0 1/42 42\n")
+            (root / "meminfo").write_text("MemAvailable: 4194304 kB\n")
+            row = PROFILE.proc_sample(42, IDENTITY["run_id"], root)
+        self.assertEqual(row["process_start"], 12345)
+        self.assertEqual(row["rss_kib"], 204800)
+        self.assertEqual(row["vmhwm_kib"], 614400)
+        self.assertEqual(row["tasks"], 2)
+        self.assertIs(PROFILE.resource_report([row])["within_limits"], True)
+
     def test_offline_summarize_retains_nonzero_run_outcome(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
