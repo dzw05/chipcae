@@ -447,5 +447,10 @@ int main(int argc, char** argv) {
 }
 
 // Synthetic acceptance only: [2,4]/[4,8]/[8,16], 96/192/384 cells, total 672, ratio 3.5.
+// Recorded acceptance reached the library, sequence, replay and nested-geometry checks.
+// Acceptance remains blocked: the B=191 failure includes coarse-build diagnostics on stderr,
+// violating the exact error-only assertion. Correcting production diagnostics is out of scope.
+// Partial-output checks after that assertion and the zero-minimum case remain unverified here;
+// a separate persistent CLI evidence batch has not been collected.
 // These mesh checks do not supply Q2/VEM three-level QoI, observed order or GCI.
 // N8/RB-2 completion still requires downstream evidence with fixed physics and solver settings.
