@@ -884,35 +884,65 @@ void augment_drills(const OdbJob& job, const ImportReport& parser_report, EcadMo
                 id += '#';
             return id;
         };
+        const auto append_file_via = [&](Via&& via) {
+            via.parse_index = index++;
+            via.plating_thickness_m = *plating * units;
+            via.plating_source = "file";
+            via.plating_reference = "file:" + layer.name + ":.plating_thickness";
+            model.vias.push_back(std::move(via));
+        };
+        const auto circle_on_layer = [&] {
+            // Mapper::drill assigns "<drill layer>:<ordinal>" even for coincident spans.
+            return next != circles.end() &&
+                   std::string_view(next->id).substr(0, next->id.rfind(':')) == layer.name;
+        };
         bool pending_slot = false;
         for (const auto& pad : features->second.pads) {
             if (!pad.positive)
                 continue;
             const auto s = mapper.symbol(features->second, pad.sym);
             const bool circle = s.kind == "round";
-            if (!circle && (s.kind != "oval" || !s.two_dimensions))
+            if (circle && plating) {
+                // Use the mapper's integer DBU keys only. Its first dimension distinguishes
+                // coincident hits, regardless of a second dimension or pad rotation.
+                if (!circle_on_layer() || next->start_layer != start || next->end_layer != end)
+                    continue;
+                const auto same_dbu = [](double value, std::int64_t mapped) {
+                    return fits_dbu(value) && std::llround(value) == mapped;
+                };
+                if (same_dbu(pad.at.x * mapper.scale, next->position[0]) &&
+                    same_dbu(pad.at.y * mapper.scale, next->position[1]) &&
+                    same_dbu(s.w, static_cast<std::int64_t>(2 * next->outer_radius_dbu)))
+                    append_file_via(std::move(*next++));
                 continue;
-            if (circle && s.two_dimensions)
-                throw std::runtime_error("invalid circular drill aperture: " + layer.name);
-            if (!fits_dbu(s.w) || !fits_dbu(s.h) || !fits_dbu(pad.at.x * mapper.scale) ||
-                !fits_dbu(pad.at.y * mapper.scale) || !std::isfinite(pad.rot_deg))
+            }
+            if (!recover || (!circle && s.kind != "oval") || !fits_dbu(s.w))
                 continue;
+            const bool valid_dimensions = circle ? !s.two_dimensions : s.two_dimensions;
+            if (!valid_dimensions || !fits_dbu(s.h)) {
+                mapper.unsupported("Symbol:" + layer.name + ":" + std::to_string(pad.sym));
+                continue;
+            }
             const double diameter = std::min(s.w, s.h);
             const auto size = std::llround(diameter);
-            const auto tool = tools.match(size);
-            const bool existing = circle && plating.has_value();
-            // The mapper permits file-plated circles without a matching tool.
+            if (size <= 0) {
+                mapper.unsupported("ViaGeometry:" + layer.name);
+                continue;
+            }
             // Require explicit, unambiguous plating evidence for every new hit.
-            if (existing) {
-                if (tool.kind != ToolKind::plated && tool.kind != ToolKind::missing)
-                    continue;
-            } else if (!recover || size <= 0 || tool.kind != ToolKind::plated) {
+            if (tools.match(size).kind != ToolKind::plated)
+                continue;
+            if (!fits_dbu(pad.at.x * mapper.scale) || !fits_dbu(pad.at.y * mapper.scale) ||
+                !std::isfinite(pad.rot_deg)) {
+                mapper.unsupported("ViaGeometry:" + layer.name);
                 continue;
             }
             const auto pos = mapper.point(pad.at);
             const double length = std::abs(s.w - s.h);
-            if (!fits_via_grid(pos, diameter, length, model.dbu_m))
-                throw std::runtime_error("drill exceeds representable range: " + layer.name);
+            if (!fits_via_grid(pos, diameter, length, model.dbu_m)) {
+                mapper.unsupported("ViaGeometry:" + layer.name);
+                continue;
+            }
             const double angle = length > 0 ? slot_angle(pad, s) : 0;
             if (!plating) {
                 model.vias_missing_plating.push_back(
@@ -921,32 +951,20 @@ void augment_drills(const OdbJob& job, const ImportReport& parser_report, EcadMo
                 pending_slot |= !circle;
                 continue;
             }
-            const auto radii = annulus(existing ? static_cast<double>(size) : diameter, wall);
+            const auto radii = annulus(diameter, wall);
             if (!radii.valid()) {
-                if (!existing)
-                    mapper.unsupported("ViaGeometry:" + layer.name);
+                mapper.unsupported("ViaGeometry:" + layer.name);
                 continue;
             }
-            if (existing) {
-                if (next == circles.end() || next->position[0] != pos.x ||
-                    next->position[1] != pos.y || next->start_layer != start ||
-                    next->end_layer != end || std::abs(next->outer_radius_dbu - radii.outer) > 0 ||
-                    std::abs(next->inner_radius_dbu - radii.inner) > 0)
-                    throw std::runtime_error("inconsistent mapped drill: " + layer.name);
-                model.vias.push_back(std::move(*next++));
-            } else {
-                auto slot = mapper.file_via(*span, pos, radii);
-                slot.id = new_id();
-                slot.slot_length_dbu = length;
-                slot.slot_angle_rad = angle;
-                model.vias.push_back(std::move(slot));
-            }
-            auto& v = model.vias.back();
-            v.parse_index = index++;
-            v.plating_thickness_m = *plating * units;
-            v.plating_source = "file";
-            v.plating_reference = "file:" + layer.name + ":.plating_thickness";
+            auto slot = mapper.file_via(*span, pos, radii);
+            slot.id = new_id();
+            slot.slot_length_dbu = length;
+            slot.slot_angle_rad = angle;
+            append_file_via(std::move(slot));
         }
+        // A source match controls ordering only. Never discard a mapper-built circle.
+        while (plating && circle_on_layer())
+            append_file_via(std::move(*next++));
         if (pending_slot) {
             const auto missing = "ViaPlatingMissing:" + layer.name;
             const auto& report = model.report.unsupported;
@@ -956,8 +974,6 @@ void augment_drills(const OdbJob& job, const ImportReport& parser_report, EcadMo
                 mapper.unsupported(missing);
         }
     }
-    if (next != circles.end())
-        throw std::runtime_error("unmatched mapped drill: " + next->id);
     if (model.vias.size() != circles.size()) {
         std::string error;
         if (!detail::rebuild_via_fractions(model, &error))

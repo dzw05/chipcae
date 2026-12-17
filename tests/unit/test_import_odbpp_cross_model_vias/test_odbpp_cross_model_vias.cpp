@@ -4,6 +4,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -646,12 +647,30 @@ void malformed_cases(Suite& suite, const fs::path& positive) {
         invalid("tool " + value, {slot, tool("PLATED", value)});
     }
     invalid("DBU overflow", {"$0 r1000\nP 1e30 5 0 P 0 0\n"});
-    invalid("file plating cannot validate a two-dimensional round aperture",
-            {"$0 r1000x2000\nP 5 5 0 P 0 0\n", tool("PLATED"), ".plating_thickness=0.02\n"});
     // Both values fit int64 on the model grid, but exceed the via ring grid's range.
     invalid("slot length overflow", {"$0 oval1000x1e16\nP 5 5 0 P 0 0\n"});
     invalid("slot center overflow", {"$0 oval1000x2000\nP 1e15 5 0 P 0 0\n"});
     invalid("circle raster overflow", {"$0 r1000\nP 1e9 5 0 P 0 0\n"});
+    suite.run("bad candidates leave valid hits on the same layers usable", [&] {
+        const Drill pending{
+            "$0 r1000x2000\nP 3 5 0 P 0 0\n$1 r1000\nP 1e9 5 1 P 0 0\nP 5 5 1 P 0 0\n"};
+        const Drill file{"$0 oval1000x2000\nP 1e15 5 0 P 0 0\nP 10 5 0 P 0 0\n",
+                         tool("PLATED"),
+                         ".plating_thickness=0.02\n"};
+        auto result = synthetic({pending, file});
+        require(bool(result), result.error);
+        auto& m = result.model;
+        counts(m, 1, 1);
+        require(reported(m, "Symbol:D0:0") && reported(m, "ViaGeometry:D0") &&
+                    reported(m, "ViaGeometry:D1") && reported(m, "Slot:D1"),
+                "expected layer-specific diagnostics for discarded candidates");
+        shape(m, m.vias_missing_plating.front(), 5, 5, 1, 0, 0);
+        shape(m, m.vias.front(), 10, 5, 1, 1, 90);
+        apply_map(m, positive);
+        counts(m, 2, 0);
+        mapped_wall(m.vias.front());
+        require(m.vias.back().plating_source == "file", "lost file slot");
+    });
 }
 
 void transform_cases(Suite& suite, const fs::path& positive) {
@@ -729,6 +748,52 @@ void mixed_cases(Suite& suite, const fs::path& root) {
     constexpr double file_circle = pi * (.5 * .5 - .48 * .48);
     constexpr double file_pair = 2 * file_circle + 2 * 1 * (.5 - .48);
     const Drill plated{slot + circle, tool("PLATED"), ".plating_thickness=0.020\n"};
+    const auto mapped_circle =
+        [&](const std::string& name, const std::string& pad, std::int64_t x) {
+            suite.run(name, [&] {
+                auto result = synthetic({{pad, tool("PLATED"), ".plating_thickness=0.02\n"}});
+                require(bool(result), result.error);
+                auto& m = result.model;
+                counts(m, 1, 0);
+                const auto& via = m.vias.front();
+                require(via.id == "D0:0" && via.start_layer == "Top" && via.end_layer == "Bottom" &&
+                            via.dielectric_layers == std::vector<std::size_t>{1},
+                        "mapper circle identity or span changed");
+                require(m.report.unsupported.empty(), "additional diagnostic for a mapped circle");
+                require(via.position[0] == x && via.position[1] == 5000 &&
+                            near(via.outer_radius_dbu, 500) && near(via.slot_length_dbu, 0),
+                        "mapper circle geometry changed");
+                file_wall(via, m.dbu_m);
+                fractions(m, {1}, 1, file_circle);
+                const auto before = m;
+                apply_map(m, root / "positive.json");
+                same_holes(before, m);
+            });
+        };
+    mapped_circle("mapper uses the first dimension of a file-plated round aperture",
+                  "$0 r1000x2000\nP 5 5 0 P 0 0\n",
+                  5000);
+    // The outer edge is exactly 2^34 DBU, accepted by the mapper's circle rasterizer.
+    mapped_circle("file circle at the raster boundary",
+                  "$0 r1000\nP 17179868.684 5 0 P 0 0\n",
+                  17'179'868'684);
+    suite.run("skipped coincident pads cannot claim a later file circle", [&] {
+        const Drill skipped{circle, tool("NON-PLATED"), ".plating_thickness=0.03\n"};
+        const Drill hits{"$2 r2000\nP 5 5 2 P 0 0\n" + slot + circle,
+                         plated.tools + tool("NON-PLATED", "2", 2),
+                         plated.attributes};
+        auto result = synthetic({skipped, hits});
+        require(bool(result), result.error);
+        const auto& m = result.model;
+        counts(m, 2, 0);
+        shape(m, m.vias[0], 10, 5, 1, 1, 90);
+        shape(m, m.vias[1], 5, 5, 1, 0, 0);
+        require(m.vias[1].id == "D1:0" &&
+                    m.vias[1].plating_reference == "file:D1:.plating_thickness" &&
+                    m.vias[0].parse_index < m.vias[1].parse_index,
+                "wrong file layer or order");
+        file_wall(m.vias[1], m.dbu_m);
+    });
     suite.run("unreliable input only suppresses recovery on the affected layer", [&] {
         const Drill mismatch{circle + slot, "UNITS=INCH\n" + tool("PLATED")};
         const Drill unlinked{circle + slot, "", plated.attributes};
