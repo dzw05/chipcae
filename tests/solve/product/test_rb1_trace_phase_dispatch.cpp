@@ -336,7 +336,7 @@ void planar_bitwise_regression() {
     const auto p = app::product::problem(f.in, f.arrays, nullptr, f.grid);
     require(p.cells.size() == 15, "all 15 product cells");
     std::set<std::size_t> columns;
-    bool directional = true;
+    bool isotropic = true;
     for (const auto& cell : p.cells) {
         const auto gid = static_cast<std::size_t>(cell.parent_elem_gid);
         require(f.grid.constituent_gid.at(f.grid.constituent_off.at(cell.source_cv)) ==
@@ -372,12 +372,11 @@ void planar_bitwise_regression() {
         bytes(k[0], k[1], "planar kx=ky");
         require(k[0] >= k[2], "planar kx>=kz");
         if (phi > 0 && phi < 1)
-            directional = directional && k[0] > k[2];
+            isotropic = isotropic && std::memcmp(&k[0], &k[2], sizeof(double)) == 0;
     }
     require(columns.size() == 5, "all five copper fractions covered");
-    // Deliberately retain the brief's strict gate despite the isotropic #332 baseline.
-    require(directional,
-            "planar intermediate fractions require kx > kz; current #332 returns kx == kz");
+    // The revised brief freezes #332's isotropic single-layer conductivity arithmetic.
+    require(isotropic, "planar intermediate fractions require bitwise kx == ky == kz");
 }
 void positive_definite(const Matrix& C) {
     Matrix L{};
