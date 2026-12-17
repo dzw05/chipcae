@@ -1,452 +1,809 @@
-# #483 P1 隔离取证与独立主线装配回归
+# #483 合成装配隔离取证与主线回归
 
-取证日期：2026-12-17（box / CPU）。原始证据根目录：`/workspace/tasks/vv-int-hrv-p1-isolation-evidence`（以下索引均相对此目录）。仓库中仅保留本脱敏说明。
+**HOLD 保持。真实板、Mac 未验证。** 2026-12-17 在同一 Linux box 的干净 Release 构建上，A 夹具中的重复 copper 阻断了装配。P1 的标签轮装配及三次专跑均通过。两端标签命令仍均退出 8，保留既有的事件断言失败及两项跳过。
 
-前次实测状态（未重跑）：**BLOCKED-OUT-OF-SCOPE，HOLD 保持**。A 标签轮 32 Passed / 4 Failed / 2 Skipped；unit 专跑 Passed；M3 四项 Passed；assembly 三次 Failed。范围外事件断言触发用户停止规则，P1/M 数值验收未运行，不能声明 HRV 通过或 P1 因果。三端 Release 构建成功仅是构建证据。
+| 实测范围 | A | P1 | 变化 |
+| --- | --- | --- | --- |
+| vv（只排除两个指定 kind） | 34 Passed / 2 Failed / 2 Skipped | 35 Passed / 1 Failed / 2 Skipped | 仅装配 Failed → Passed |
+| realcase_real_case_unit 专跑 | Passed，151 项 | Passed，161 项 | 增加 10 个单测，注册名不变 |
+| realcase_real_case_assembly 专跑 | 3 次 Failed | 3 次 Passed | 3 次转绿 |
+| M3 四项专跑 | 4 Passed | 4 Passed | 无退化 |
 
-## 2026-12-17 续做复核（实测身份与存量证据；未重跑验收）
+独立主线 M 三次均 Failed。导入成功，预览返回 HIERARCHY_INVALID，未进入求解。M 单列，不用于 #483 归因。红项按修订简报保留，文档交付不等同于 HRV 通过。
 
-本次在既有实现与主线合并之上续做，起始 HEAD 为 `97799996c30bd9d99cc24b4ce8cb0b8a5165f045`；保留空 TDD 检查点 `eb3ae747cc2cad38bbeafccd100e2fe30562d5fc` 和前次报告提交 `583b3638351dfcd8d99fa0d435ab944557d545e1`，不重写历史、不新增 failing-acceptance 提交。brief 当前没有修订章节；唯一可改文件仍为本 README。文档卡不新增或修改测试断言。
+[逐名结果与异常](#results) · [逐轮装配和数值](#runs) · [身份与差异](#identity) · [环境与采集](#environment) · [资源、命令和注册原文](#commands) · [观察与缺口](#limits)
 
-本次开工实际刷新 origin/main，固定 **M_resume=`22bd8afb6e3223843cd97c01ad7ed1544dc3781f`**。下文原轮次的所有 M（包括路径 `M/`、配置、构建、注册及表格）均特指 **M_prior=`08d5f80525ba4a7169e9c56f2fa49721de869498`**，不能当作 M_resume 的证据。没有复用旧 M 构建来验证新 M。
+<a id="results"></a>
 
-| 本次对象/检查 | 结果 | 证据定位 |
+## 注册断言与比较范围（实测）
+
+A 和 P1 的 Nall 各 40 名，Nfilter 各 38 名。两端同轮同名，Nall 减 Nfilter 均恰为 realcase_real_case_thermal 与 realcase_real_case_warpage，反向差集为空。Npair 各恰为 unit 和 assembly 两名，Nm3 各恰为指定四名。M 仅 Nasm 一名。无追加排除或 -LE。
+
+单元计数见 `{A,P1}/logs/unit/Testing/LastTest.log:12–14`。标签内的 unit 是独立的一次运行。单元的模拟输出和 SKIP 字样不作为实跑装配或其它 CTest 的判据。
+
+## A 与 P1 按测试全名对照（实测）
+
+按两端注册名并集逐项比。Passed 变坏、原名消失、新名未 Passed 均列退化。缺注册和 NotRun 区分记录。保留退出 77、Skipped、Timeout 及其原因，只有实跑 Passed 计通过。日志列的两数依次定位 A、P1 同轮 out 的行号。相同测试不同轮分别记账。
+
+### vv 标签轮
+
+| 测试全名 | A 状态 | P1 状态 | 变化 | 日志定位 | 归属模块及依据 |
+| --- | --- | --- | --- | --- | --- |
+| `bimetal_fem_vem_timoshenko` | Passed | Passed | 保持通过 | `vv/out:34 / 34` | INT / M3 数值集成 |
+| `bimetal_timoshenko` | Passed | Passed | 保持通过 | `vv/out:30 / 30` | INT / M3 数值集成 |
+| `cutbim_cut_bimetal` | Passed | Passed | 保持通过 | `vv/out:40 / 40` | INT / M3 数值集成 |
+| `error_report_residual_multiplicative` | Passed | Passed | 保持通过 | `vv/out:22 / 22` | INT vv 工具注册 |
+| `error_report_sidecar_negative` | Passed | Passed | 保持通过 | `vv/out:28 / 28` | INT vv 工具注册 |
+| `f1130_uncut_cli_e2e` | Passed | Passed | 保持通过 | `vv/out:36 / 36` | INT / M3 数值集成 |
+| `f1130_uncut_cli_records` | Passed | Passed | 保持通过 | `vv/out:38 / 38` | INT vv 工具注册 |
+| `field_compare_fem_fvm` | Failed | Failed | 既有红 | `vv/out:52 / 50` | INT / M3 事件断言 |
+| `field_compare_outline_bbox` | Skipped | Skipped | 既有跳过 | `vv/out:66 / 66` | M3 column_gmg |
+| `field_compare_ranks` | Passed | Passed | 保持通过 | `vv/out:68 / 68` | INT / M3 数值集成 |
+| `field_compare_unit` | Passed | Passed | 保持通过 | `vv/out:74 / 74` | INT 场比较 |
+| `gci_ref_closed_form_vs_iterative` | Passed | Passed | 保持通过 | `vv/out:10 / 10` | INT GCI 参考 |
+| `gci_ref_failure_branches` | Passed | Passed | 保持通过 | `vv/out:20 / 20` | INT GCI 参考 |
+| `gci_ref_literature` | Passed | Passed | 保持通过 | `vv/out:8 / 8` | INT GCI 参考 |
+| `gci_ref_p_gates_b156159f` | Passed | Passed | 保持通过 | `vv/out:16 / 16` | INT GCI 参考 |
+| `gci_ref_poisson_mms` | Passed | Passed | 保持通过 | `vv/out:14 / 14` | INT GCI 参考 |
+| `gci_ref_power_law_mms` | Passed | Passed | 保持通过 | `vv/out:12 / 12` | INT GCI 参考 |
+| `odbcli_odbpp_cli_e2e` | Passed | Passed | 保持通过 | `vv/out:72 / 72` | M1 / INT 导入读回 |
+| `real_case_crosscheck_cli` | Passed | Passed | 保持通过 | `vv/out:125 / 78` | INT 交叉检查驱动 |
+| `real_case_crosscheck_gci` | Passed | Passed | 保持通过 | `vv/out:76 / 76` | INT 交叉检查驱动 |
+| `realcase_real_case_assembly` | Failed | Passed | 转绿 | `vv/out:78 / 89` | INT 装配夹具与驱动 |
+| `realcase_real_case_unit` | Passed | Passed | 保持通过 | `vv/out:134 / 80` | INT 装配夹具与驱动 |
+| `synth_board_gen_errors` | Passed | Passed | 保持通过 | `vv/out:131 / 86` | INT 合成夹具 |
+| `synth_board_gen_geometry` | Passed | Passed | 保持通过 | `vv/out:127 / 82` | M2 / INT 几何网格 |
+| `synth_board_gen_import_readback` | Passed | Passed | 保持通过 | `vv/out:133 / 88` | M1 / INT 导入读回 |
+| `synth_board_gen_params_table` | Passed | Passed | 保持通过 | `vv/out:129 / 84` | INT 合成夹具 |
+| `vv_ctest_skip_audit_unit` | Passed | Passed | 保持通过 | `vv/out:18 / 18` | INT vv 工具注册 |
+| `vv_f1130_rehearsal_unit` | Passed | Passed | 保持通过 | `vv/out:4 / 4` | INT vv 工具注册 |
+| `vv_fvm_warpage_scheme_a_unit` | Passed | Passed | 保持通过 | `vv/out:70 / 70` | INT 方案单测 |
+| `vv_mac_highmem_accept_unit` | Passed | Passed | 保持通过 | `vv/out:24 / 24` | INT vv 工具注册 |
+| `vv_n21_ci_ledger_unit` | Passed | Passed | 保持通过 | `vv/out:6 / 6` | INT vv 工具注册 |
+| `vv_q2ref_cli` | Passed | Passed | 保持通过 | `vv/out:50 / 64` | INT 参考解驱动 |
+| `vv_q2ref_mesh_errors` | Passed | Passed | 保持通过 | `vv/out:42 / 42` | M2 / INT 几何网格 |
+| `vv_q2ref_point_exact` | Passed | Passed | 保持通过 | `vv/out:44 / 44` | INT 参考解驱动 |
+| `vv_q2ref_richardson_dual` | Passed | Passed | 保持通过 | `vv/out:46 / 46` | INT 参考解驱动 |
+| `vv_q2ref_same_point_pv` | Passed | Passed | 保持通过 | `vv/out:48 / 48` | INT 参考解驱动 |
+| `vvccx_reference_json` | Passed | Passed | 保持通过 | `vv/out:26 / 26` | INT vv 工具注册 |
+| `vvccx_regen_l1` | Skipped | Skipped | 既有跳过 | `vv/out:32 / 32` | INFRA 外部 ccx |
+
+### 单元和装配专跑
+
+| 测试全名 | A 状态 | P1 状态 | 变化 | 日志定位 | 归属模块及依据 |
+| --- | --- | --- | --- | --- | --- |
+| `realcase_real_case_unit` | Passed | Passed | 保持通过 | `unit/out:3 / 3` | INT 装配夹具与驱动 |
+| `realcase_real_case_assembly` | Failed | Passed | 转绿 | `asm1/out:69 / 68` | INT 装配夹具与驱动 |
+| `realcase_real_case_assembly` | Failed | Passed | 转绿 | `asm2/out:69 / 68` | INT 装配夹具与驱动 |
+| `realcase_real_case_assembly` | Failed | Passed | 转绿 | `asm3/out:69 / 68` | INT 装配夹具与驱动 |
+
+### M3 专跑
+
+| 测试全名 | A 状态 | P1 状态 | 变化 | 日志定位 | 归属模块及依据 |
+| --- | --- | --- | --- | --- | --- |
+| `fvm_fvm_case_e2e` | Passed | Passed | 保持通过 | `m3/out:9 / 9` | M3 / INT 求解链 |
+| `solve_fvm_default_amg` | Passed | Passed | 保持通过 | `m3/out:7 / 7` | M3-LS 默认 AMG |
+| `solve_fvm_elastic` | Passed | Passed | 保持通过 | `m3/out:5 / 5` | M3 FVM 求解 |
+| `solve_fvm_thermal` | Passed | Passed | 保持通过 | `m3/out:3 / 3` | M3 FVM 求解 |
+
+### 既有失败与基线首错
+
+| 名称 | 原文和定位 | 归属、实测范围 |
 |---|---|---|
-| P1 唯一父提交=A，P2→A、A→P1、P1→H、H→M_resume、P1→M_resume | 全部 exit=0，身份符合 | `P1-parents/`、`P2-A/`、`A-P1/`、`P1-H/`、`H-M/`、`P1-M/` |
-| H 完整对象；A..H / P1..H | H 符合 brief，11 / 10 | `H-object/`、`A-H-count/`、`P1-H-count/` |
-| A..P1 完整 log/stat/diff | 仅 #483，3 文件 +144/−1 | `A-P1-{log,stat,diff}/` |
-| 既有 A/P1/M_prior 取证工作树 | SHA 各符合原固定值，porcelain 均空 | `{A,P1,M}-evidence-{head,status}/` |
-| 既有总索引复核 | 1239 文件全部存在且 SHA256 匹配；缺失/不匹配=0 | `prior-index-validation.json` |
-| 标签轮和三次专跑 assembly 归档 | 4 份各 17 文件；SHA256 全匹配，原临时目录已清理 | `archives-validation.json` |
-| 阻塞所涉夹具与事件源码 A→HEAD、A→M_resume | 两文件四次 diff 均空，exit=0 | `{fixture,events}-A-{HEAD,M}/` |
-| M_resume 独立空目录 Release 构建、注册检查、assembly 三次 | NotRun；未建立新取证树，未产生 CTest 退出码 | 既有范围外阻塞触发停止规则；INFRA 执行缺口，非 M3 数值失败 |
+| field_compare_fem_fvm | 两端 `tests/integration/field_compare/fixtures.py:244` 均要求 `assert any(b"3-2-1 constrained_dofs=6 (3+2+1)" in log for log in logs), logs`。首个异常为 `AssertionError`，载荷含 FVM_ENERGY、FVM_LINEAR 和 FVM_ELASTIC，缺所需事件。`A/logs/vv/out:61–63`、`P1/logs/vv/out:59–61` | INT 夹具 / M3 日志边界。该文案在 `apps/chipcae-solve/src/pipeline.cpp:932` 发出，当前 FVM 路径的日志没给这串文本。后续温升比较未到达，缺事件本身不能证明物理约束缺失。|
+| realcase_real_case_assembly | A 的 `usage error: invalid or duplicate material id`，见 `A/logs/vv/out:122` 和 `A/logs/asm{1,2,3}/out:68`。 | INT。四份材料档中 copper 均出现两次，触发 `tools/vv/real_case_e2e.py:569–582` 的 _material_content 校验。尚未执行组合装配导入或求解，M1、M2、M3、M3-LS 无失败证据。 |
 
-本节索引根目录为 `/workspace/tasks/vv-int-hrv-p1-isolation-resume-20261217`；正文原索引继续相对前次证据根目录。前次日志未覆盖；本次审计命令及独立哈希索引留在仓库外。存量日志复核不算本次 CTest 实跑或 Release 构建。
+### 新红及退化清单
 
-停止依据仍为 `A/vv/stdout.log:52–63` 的 `field_compare_fem_fvm` 失败：`tests/integration/field_compare/fixtures.py:244` 要求事件含 `3-2-1 constrained_dofs=6 (3+2+1)`，实际 FVM 事件缺该行。该断言与 `apps/chipcae-solve/src/pipeline.cpp` 自 A 至 HEAD、M_resume 均未改动。本次仅核对日志和源码，不由事件缺失推断物理约束或数值错误。归属 INT 夹具 / M3 事件边界；修复需改本 README 以外文件。按用户“stop iterating…Do not keep retrying”规则，不启动新的构建、CTest、辅助求解或环境重试，也不把旧构建/注册视为新 M 的通过证据。其余已知红项、跳过及全部未运行项保留原表。
+无。没有 Passed 变坏、原名消失或新增未 Passed。两端均未见 Timeout、xfail 或范围内缺注册。
 
-本次相对原计划的偏离：保留前次三个隔离环境与全部失败现场，仅更新身份与存量证据审计；未重建 A/P1/M_resume，未继续 P1 或 M_resume 验收。原计划执行不完整，HRV 未通过；此处没有新增红或新增跳过的实跑结果，新 M 全部未运行，不能作 P1 因果或当前主线回归判断。范围外阻塞交模块架构师；旧简报第 10 条及 HOLD 仍待首席与 vv 书面裁定。真实板、Mac 未验证。
+### 跳过清单
 
-本次完整只读 Git 命令（每条 exit=0；`cwd` 与原始 stdout/stderr 见各目录 `result.json`）：
+| 测试全名 | A / P1 | 原因原文 | 位置与归属 |
+|---|---|---|---|
+| vvccx_regen_l1 | Skipped / Skipped | `SKIP: ccx executable unavailable: ccx` | `{A,P1}/logs/vv/Testing/LastTest.log:582–585`，INFRA 外部依赖。单元内模拟的版本和包缺失诊断不作为实机首因。 |
+| field_compare_outline_bbox | Skipped / Skipped | `SKIP: BLOCKED-BY #205 (column_gmg rejects outline without cut cells)` | `{A,P1}/logs/vv/Testing/LastTest.log:1231`，M3 求解器适用条件。 |
 
-```bash
-git rev-parse HEAD
-git status --porcelain=v1
-git fetch origin main
-git rev-parse origin/main
-git rev-list --parents -1 4e048294db17e0de48293ada7cc6fb550c805ff6
-git rev-parse '0b975188babe4a21d5004570358cca0da7b7f010^{commit}'
-git merge-base --is-ancestor 4c9b1aa3bed903e05b5f654538fa32188033c2b5 3785413d42c53e312fdd984d6f38952a2bf049f2
-git merge-base --is-ancestor 3785413d42c53e312fdd984d6f38952a2bf049f2 4e048294db17e0de48293ada7cc6fb550c805ff6
-git merge-base --is-ancestor 4e048294db17e0de48293ada7cc6fb550c805ff6 0b975188babe4a21d5004570358cca0da7b7f010
-git merge-base --is-ancestor 0b975188babe4a21d5004570358cca0da7b7f010 22bd8afb6e3223843cd97c01ad7ed1544dc3781f
-git merge-base --is-ancestor 4e048294db17e0de48293ada7cc6fb550c805ff6 22bd8afb6e3223843cd97c01ad7ed1544dc3781f
-git log '--format=%H %P %s' 3785413d42c53e312fdd984d6f38952a2bf049f2..4e048294db17e0de48293ada7cc6fb550c805ff6
-git diff --stat 3785413d42c53e312fdd984d6f38952a2bf049f2 4e048294db17e0de48293ada7cc6fb550c805ff6
-git diff 3785413d42c53e312fdd984d6f38952a2bf049f2 4e048294db17e0de48293ada7cc6fb550c805ff6
-git rev-list --count 3785413d42c53e312fdd984d6f38952a2bf049f2..0b975188babe4a21d5004570358cca0da7b7f010
-git rev-list --count 4e048294db17e0de48293ada7cc6fb550c805ff6..0b975188babe4a21d5004570358cca0da7b7f010
-git rev-parse HEAD
-git status --porcelain=v1
-git rev-parse HEAD
-git status --porcelain=v1
-git rev-parse HEAD
-git status --porcelain=v1
-git diff 3785413d42c53e312fdd984d6f38952a2bf049f2 97799996c30bd9d99cc24b4ce8cb0b8a5165f045 -- tests/integration/field_compare/fixtures.py
-git diff 3785413d42c53e312fdd984d6f38952a2bf049f2 22bd8afb6e3223843cd97c01ad7ed1544dc3781f -- tests/integration/field_compare/fixtures.py
-git diff 3785413d42c53e312fdd984d6f38952a2bf049f2 97799996c30bd9d99cc24b4ce8cb0b8a5165f045 -- apps/chipcae-solve/src/pipeline.cpp
-git diff 3785413d42c53e312fdd984d6f38952a2bf049f2 22bd8afb6e3223843cd97c01ad7ed1544dc3781f -- apps/chipcae-solve/src/pipeline.cpp
-```
+### 未运行清单
 
-## 范围与证据口径
+两端过滤后应执行的注册和 M 单项中的 NotRun 均为无。下列两项是有意排除，另列下游未到达步骤。A 的 C10 仅检查失败 result 的分类。
 
-本卡仅新增本 README；未改源码、测试、CMake、接口、schema、参数、门值或冻结夹具。所有工作树、构建、采集脚本、原始日志及合成输入输出在仓库外。实测、读码、引用与未验证分别标注；注册与采集器自检不计为数值验收通过。
+| 测试全名或步骤 | 范围、原因和定位 | 归属 |
+|---|---|---|
+| realcase_real_case_thermal | 真实板 kind，本卡不运行，未验证，不算通过。A/P1 的 Nall 与 Nfilter 差集。 | INT 简报边界 |
+| realcase_real_case_warpage | 真实板 kind，本卡不运行，未验证，不算通过。A/P1 的 Nall 与 Nfilter 差集。 | INT 简报边界 |
+| A 标签与三次专跑的组合装配导入、预览、np1_r1、np1_r2、np2_r1、W4 及 inspect | 材料 ID 校验中止，四份 run_record 均为 commands=[]、digests={}。C1–C9、A1–A3、W1/W2/W4 未执行，未生成装配 stack、case/profile、manifest、事件或解。 | INT 首错。M1/M2/M3/M3-LS 后续阶段无数据。 |
+| field_compare_fem_fvm 下游比较 | 两端既有事件断言中止，首错和位置见上表。 | INT / M3 |
 
-真实板、Mac 未验证。`realcase_real_case_thermal`、`realcase_real_case_warpage` 各为「真实板 kind，本卡不运行，未验证，不算通过」。既有合成 assembly 入口保留热/力子求解与 W4 检查，本次 A 在材料校验中止，均未执行；没有调用两个独立真实板 kind。
+## 独立 M 主线装配回归（实测）
 
-HOLD 保持；本卡不写回 #497、不判解除、不触发 N3/RB-1、不恢复下游，不重启已关闭的 FVM 力学交叉验证。旧简报第 10 条关于“只差 P1”与“开工主线”的冲突，仍待首席与 vv 书面裁定。独立 M 结果不并入 A/P1，也不补齐任一侧缺证。
+仅列名 realcase_real_case_assembly 一项并连续专跑三次。无 vv、unit 或 M3 扩展。各次记录和检查值在下节的 M 小节单列。
 
-## 静态核查（读码）
+| 轮 | CTest | 退出 | 记录退出 | verdict | 装配判定满足 | 定位 | 归属 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| asm1 | Failed | 8 | 1 | fail | False | M/logs/asm1/out:69 | M2 网格预览，M1 导入已完成 |
+| asm2 | Failed | 8 | 1 | fail | False | M/logs/asm2/out:69 | M2 网格预览，M1 导入已完成 |
+| asm3 | Failed | 8 | 1 | fail | False | M/logs/asm3/out:69 | M2 网格预览，M1 导入已完成 |
 
-- `test_real_case_assembly.py::assembly_params(root, source)` 先沿既有规则把每种材料的 elastic/thermal_expansion 温度表及各列截取首项，设 constant/clamp；其它内容及材料顺序保留。P1 只在追加 fr4_eq/copper 前按大小写敏感 ID 查找；已有 ID 跳过，缺失项才从首材料深拷贝追加。`Copper` 与 `copper` 不合并。
-- A 未显式提供 linear，驱动因此请求 jacobi/1e-12；P1 显式请求 `{"preconditioner":"gamg","rtol":1e-12}`，仍不写 max_iter。这是 #483 的既有变更，不是本卡调参。请求值须与事件实际 PC 区分；本卡没有另做 jacobi、direct 或其它参数实验。
-- `tools/vv/real_case_e2e.py::_expected_materials(stack, parts)` 原来直接读 board 层 `material`；P1 在该键存在时继续优先读它，否则读取 `regions[*].material`，默认 body=board；非 board 层排除，请求的 parts 材料始终纳入，集合去重。没有改 A2 的包含关系。
-- `test_real_case_unit.py` 新增 137 行：6 个夹具用例覆盖缺失 fr4_eq、已有 copper 内容、已有两材料顺序/计数/全部内容、大小写敏感、精确 GAMG 合同及无 max_iter、np1/np2/repeat 参数验证；4 个材料期望用例覆盖仅 regions、regions 去重、layer material 优先、非 board 排除与请求 parts 纳入。其外部 CAD 子进程替身属于既有单元测试，本卡未新增替身或修改测试。
-- `test_real_case_thermal.py::run_synthetic(kind, source, make_params, inspect)` 的真实调用来自 assembly 脚本末尾：`run_synthetic("assembly", source_root(), assembly_params, inspect_assembly)`。readiness 在造夹具前检查；TemporaryDirectory 原生命周期保留；发现 MPI 后 nps=[1,2]，repeat=2，调用 `run_item(kind, params, out_root, nps, repeat, source_root)`，保留原 run_record、result 校验和 inspect。
-- real_case_e2e CMake 使用 `chipcae_auto_tests(PREFIX realcase_ LABELS "integration;numerical;vv" TIMEOUT 1800)`，unit 去 numerical 标签；自动收集器对 Python 退出 77 使用 SKIP_RETURN_CODE=77。导入器、预览器、求解器环境由 ECAD/目标/HDF5 条件注入，STEP 生成器由 sp4_step_fixtures 目标注入。没有改注册或超时。
-- M3 的 `solve_fvm_thermal` 来自 solvers/fvm，`solve_fvm_elastic` 来自 solvers/fvm/elastic，依赖 PETSc/MFEM 对应后端；`solve_fvm_default_amg` 在 tests/solve 由 `_solve_backend` 和 chipcae_fvm 条件注册；`fvm_fvm_case_e2e` 由 integration/fvm_case_e2e 自动收集，完整执行环境依赖 ECAD、MFEM、MPI、HDF5。四项均按原注册，不扩展力学校验。
+**M 红项**　三次原文均为 `HIERARCHY_INVALID: hierarchy padding violates budget or max_ratio`。见 `M/logs/asm{1,2,3}/out:68–69` 及各记录同级 `logs/preview.stderr.log:1`。三次 import 均退出 0，preview 均退出 4，记录退出 1，CTest 退出 8。M 无 Skipped 或 CTest NotRun。
 
-## 保持的断言和比较算法（读码；实测原值另表）
+**M 未到达**　每次只记录 import、preview 两条子命令。`tools/vv/real_case_e2e.py:1642–1648` 在预览失败后返回。主解、读回、W4、inspect 未执行。A2、求解后 cut 数、材料集合、热力迭代、实际 PC、残差和 KSP reason 均无数据。
 
-| 项目 | 原合同与本卡处理 |
-|---|---|
-| 装配三轮 | 每轮独立 CTest Passed、exit=0；无 SKIP/NEEDS-ATTENTION；record.verdict=pass、needs_attention=[]；缺证不通过 |
-| 检查值 | C1–C10、A1–A3 必须是布尔 True，warpage 就绪时 W1/W2/W4 也须 True；保留 notes、null、False 原值 |
-| C7 | np1_r1 与 np1_r2 的 digest 必须完全相同；缺任一重复不能通过；附 digest 摘要 |
-| C8 | 必须有 np2；每个串行重复分别对 np2_r1 核对网格 SHA、partitions=[1]/[2]、T_max 和适用的 warpage_pv；非零串行量 abs(parallel-serial)/abs(serial)<=1e-8；双零沿原实现通过，串行零而并行非零为未定义、不通过 |
-| 材料 | 原材料温度表只按既有规则截取；已有 ID 不重复、不替换；只追加缺失项；区域与材料期望不改 |
-| 几何 | lid/stiffener 均须存在；读 footprint.box，无 polygon；材料含 copper/fr4_eq；cut 单元数为 0；welded_interfaces 为整数 |
-| A2 | 原样 `set(expected) <= present`；material_id 必须为合法一基索引；记录 stack SHA、区域和实际材料集合 |
-| W4 | 就绪时原入口必须实际执行均匀 T_ref 辅助求解；warpage_pv==0，hex/cut 的每项位移均为 0；未到达则未验证 |
-| 求解与门 | rtol=1e-12；max_iter 未显式设置；保留 thermal.cpp 残差守卫、重复门、PARALLEL_RTOL=1e-8、energy_imbalance=1e-9、synthetic_noncut_warpage_rtol=0.05；TIMEOUT、SKIP 条件均未动 |
-| A/P1 状态 | 按测试全名并集比较；Passed 变 Failed/Skipped/NotRun、旧名消失、新名非 Passed 均算退化；保留既有红、跳过、超时与缺注册；只有实跑 Passed 计通过 |
-| 归属 | 驱动/夹具 INT，导入 M1，网格 M2，求解 M3，线性收敛 M3-LS，环境/资源 INFRA；按首错位置给依据，不据单侧失败推断 P1 因果 |
+**M 定位**　预览实参为 `--nx 4 --ny 4 --levels 0 --max-ratio 100`，未传 --cell-budget 或每层最少单元数选项。`mesh/background/include/chipcae/mesh/background/tensor_grid.hpp:15` 默认预算 50000。`mesh/background/src/tensor_grid.cpp:517–541,599–603` 在 prepare 失败或 within_budget 为假时共用该报错。按首错归 M2。仅凭日志不能区分具体分支或确定引入提交，未调参复试。
 
-## 隔离、资源与归档方法
+<a id="runs"></a>
 
-三个新 detached worktree 分别固定 A/P1/M，报告工作树独立。初始 build 目录均为空；每端前后保存 HEAD 与 `git status --porcelain=v1`，全程设置 PYTHONDONTWRITEBYTECODE=1。通过 full-ctest-env.sh 输出恢复环境；关键 CMake 有效值及选定环境归一化比较保存为 configuration-comparison.json、environment-comparison.json。没有把环境一致性等同于全部数值行为一致。
+## 装配逐轮原值、归档和独立复算（实测）
 
-构建与测试均用普通 `cmake`、`ctest`、`ninja`、`make` 名称，PATH 中 shim 位于最前；共享队列和 -j2 限制保留。shim 自带 ccache 编译器启动器；未复用任何 CMake 构建目录或已存在的验收二进制、运行输出。编译器缓存由共享 shim 默认管理，不当作新构建目录的数值证据。
+vv 行的退出码属于整个标签命令，记录退出码属于装配。asm1–3 是连续三次专跑。各轮恰有一份 assembly 记录，入口均为 synthetic、nps=[1,2]、repeat=2。warpage 就绪。归档核对源文件及副本哈希，清理后源临时目录均已消失。
 
-每次构建/测试/辅助求解前保存 UTC、MemAvailable(kB)、一分钟 load。MemAvailable<4194304 kB 或 load>6 时每 30 秒记录 deferred.jsonl，达标后才启动命令。每个测试轮有独立仓库外 TMPDIR。监测 /proc 子进程树，250 ms 采样每进程 RSS；若实际子进程超过 4096 MiB，终止该实跑并记录 PID/RSS，保留排队命令。报告将采样峰值与 GNU time 的 ru_maxrss 明确区分；轮次统计不作为性能门。
+### A 装配
 
-仓库外 sitecustomize 用 `sys.setprofile` 观察 tempfile.py 中 `TemporaryDirectory.cleanup` 的 call 入口，对 chipcae-realcase-e2e-* 临时树同步 copytree，完成后继续原函数；不替换函数、参数、返回值或异常。归档包括当时已存在的输入、stack、材料、case/profile、run_record、result、manifest、摘要、事件及 stdout/stderr，SHA256.json 逐文件索引。采集失败记 collector.jsonl；未生成文件不回填。正常退出、故意抛异常两种自检均完整复制含 NUL 字节的嵌套文件，且原目录随后消失（collector-selfcheck/PASS）。标签轮与专跑使用同一采集钩子。没有辅助复跑原入口来替代 CTest。
+| 轮 | CTest | 命令退出 | 记录退出 | verdict | needs_attention | notes | 文件数 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| vv | Failed | 8 | 2 | fail | `[]` | `["usage error: invalid or duplicate material id"]` | 17 |
+| asm1 | Failed | 8 | 2 | fail | `[]` | `["usage error: invalid or duplicate material id"]` | 17 |
+| asm2 | Failed | 8 | 2 | fail | `[]` | `["usage error: invalid or duplicate material id"]` | 17 |
+| asm3 | Failed | 8 | 2 | fail | `[]` | `["usage error: invalid or duplicate material id"]` | 17 |
 
-## 固定身份（实测）
+| 轮 | C1 | C2 | C3 | C4 | C5 | C6 | C7 | C8 | C9 | C10 | A1 | A2 | A3 | W1 | W2 | W4 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| vv | null | null | null | null | null | null | null | null | null | true | null | null | null | null | null | null |
+| asm1 | null | null | null | null | null | null | null | null | null | true | null | null | null | null | null | null |
+| asm2 | null | null | null | null | null | null | null | null | null | true | null | null | null | null | null | null |
+| asm3 | null | null | null | null | null | null | null | null | null | true | null | null | null | null | null | null |
 
-| 角色 | 完整 SHA |
-|---|---|
-| 报告起始 HEAD | `eb3ae747cc2cad38bbeafccd100e2fe30562d5fc` |
-| P2 #477 | `4c9b1aa3bed903e05b5f654538fa32188033c2b5` |
-| A | `3785413d42c53e312fdd984d6f38952a2bf049f2` |
-| P1 | `4e048294db17e0de48293ada7cc6fb550c805ff6` |
-| M | `08d5f80525ba4a7169e9c56f2fa49721de869498` |
-| 历史 H | `0b975188babe4a21d5004570358cca0da7b7f010` |
+| 轮 | run_record.json（相对该端） | 记录 SHA-256 |
+| --- | --- | --- |
+| vv | `archive/vv/chipcae-realcase-e2e-ywzj6c63/outputs/20261217_3785413/assembly/run_record.json` | `11fccd935a697892d09971df6c684e843a045ee7a877e31c35d685ac87084aff` |
+| asm1 | `archive/asm1/chipcae-realcase-e2e-quq0sc1d/outputs/20261217_3785413/assembly/run_record.json` | `11fccd935a697892d09971df6c684e843a045ee7a877e31c35d685ac87084aff` |
+| asm2 | `archive/asm2/chipcae-realcase-e2e-cmlzuxxa/outputs/20261217_3785413/assembly/run_record.json` | `11fccd935a697892d09971df6c684e843a045ee7a877e31c35d685ac87084aff` |
+| asm3 | `archive/asm3/chipcae-realcase-e2e-de1u5wyr/outputs/20261217_3785413/assembly/run_record.json` | `11fccd935a697892d09971df6c684e843a045ee7a877e31c35d685ac87084aff` |
 
-开工实际刷新 origin/main 后固定 M，第二次留档 fetch 确认相同；没有把规划值直接当成 M。P1 恰一父且等于 A；P2→A、P1→H→M、P1→M 的祖先检查 exit=0；A..H=11、P1..H=10。H 只是历史定位，不能充当单因素 P1 或本次 M。
+四轮均为相同首错。记录的 readiness.reason 为 `not evaluated: input validation pending`。入口未传 linear，参数校验先失败，jacobi 只是读码默认值。只有板级 board.stack.json，不能代替装配 stack.json。C10=true 仅说明诊断 result 的分类有效。以下“未到达”均指材料重复，实际 PC、迭代、残差、KSP reason、digest 和并行差值无数据。
 
-`git rev-parse '0b975188babe4a21d5004570358cca0da7b7f010^{commit}'` → exit 0；`identity/H-object/{stdout,stderr}.log`。
+| 轮 | np1_r1 热/力 | np1_r2 热/力 | np2_r1 热/力 | W4 热/力 | C7 / C8 复核 |
+| --- | --- | --- | --- | --- | --- |
+| vv | 未到达 | 未到达 | 未到达 | 未到达 | 缺重复 / 缺 np2，均不通过 |
+| asm1 | 未到达 | 未到达 | 未到达 | 未到达 | 缺重复 / 缺 np2，均不通过 |
+| asm2 | 未到达 | 未到达 | 未到达 | 未到达 | 缺重复 / 缺 np2，均不通过 |
+| asm3 | 未到达 | 未到达 | 未到达 | 未到达 | 缺重复 / 缺 np2，均不通过 |
 
-`git merge-base --is-ancestor 4e048294db17e0de48293ada7cc6fb550c805ff6 08d5f80525ba4a7169e9c56f2fa49721de869498` → exit 0；`identity/P1-ancestor-M/{stdout,stderr}.log`。
+### P1 装配
 
-`git rev-list --parents -1 4e048294db17e0de48293ada7cc6fb550c805ff6` → exit 0；`identity/check-0/{stdout,stderr}.log`。
+| 轮 | CTest | 命令退出 | 记录退出 | verdict | needs_attention | notes | 文件数 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| vv | Passed | 8 | 0 | pass | `[]` | `["示意材料参数（BT/TIM/胶），数值只证明链路，不作物理结论","T_cell optional field unavailable; cell extrema not measured","Rigid321: fixed-face diagnostic inapplicable; U_mean is diagnostic, threshold 待定"]` | 94 |
+| asm1 | Passed | 0 | 0 | pass | `[]` | `["示意材料参数（BT/TIM/胶），数值只证明链路，不作物理结论","T_cell optional field unavailable; cell extrema not measured","Rigid321: fixed-face diagnostic inapplicable; U_mean is diagnostic, threshold 待定"]` | 94 |
+| asm2 | Passed | 0 | 0 | pass | `[]` | `["示意材料参数（BT/TIM/胶），数值只证明链路，不作物理结论","T_cell optional field unavailable; cell extrema not measured","Rigid321: fixed-face diagnostic inapplicable; U_mean is diagnostic, threshold 待定"]` | 94 |
+| asm3 | Passed | 0 | 0 | pass | `[]` | `["示意材料参数（BT/TIM/胶），数值只证明链路，不作物理结论","T_cell optional field unavailable; cell extrema not measured","Rigid321: fixed-face diagnostic inapplicable; U_mean is diagnostic, threshold 待定"]` | 94 |
 
-`git merge-base --is-ancestor 4c9b1aa3bed903e05b5f654538fa32188033c2b5 3785413d42c53e312fdd984d6f38952a2bf049f2` → exit 0；`identity/check-1/{stdout,stderr}.log`。
+| 轮 | C1 | C2 | C3 | C4 | C5 | C6 | C7 | C8 | C9 | C10 | A1 | A2 | A3 | W1 | W2 | W4 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| vv | true | true | true | true | true | true | true | true | true | true | true | true | true | true | true | true |
+| asm1 | true | true | true | true | true | true | true | true | true | true | true | true | true | true | true | true |
+| asm2 | true | true | true | true | true | true | true | true | true | true | true | true | true | true | true | true |
+| asm3 | true | true | true | true | true | true | true | true | true | true | true | true | true | true | true | true |
 
-`git merge-base --is-ancestor 4e048294db17e0de48293ada7cc6fb550c805ff6 0b975188babe4a21d5004570358cca0da7b7f010` → exit 0；`identity/check-2/{stdout,stderr}.log`。
+| 轮 | run_record.json（相对该端） | 记录 SHA-256 |
+| --- | --- | --- |
+| vv | `archive/vv/chipcae-realcase-e2e-vlx9389v/outputs/20261217_4e04829/assembly/run_record.json` | `32c7bb2cf2ddc28f849f111ea619e37269c84b5b462e89487f53120204dfd24d` |
+| asm1 | `archive/asm1/chipcae-realcase-e2e-r6urd_yr/outputs/20261217_4e04829/assembly/run_record.json` | `b305442ac0791e2dc6aefcc376bc2323f079ccdcd56f580f411325a20abade7a` |
+| asm2 | `archive/asm2/chipcae-realcase-e2e-07odruef/outputs/20261217_4e04829/assembly/run_record.json` | `8c5b8094953c65dbf760a2af47e97c8e0b4a073a0353db41469195809a5e493c` |
+| asm3 | `archive/asm3/chipcae-realcase-e2e-xcdszo5n/outputs/20261217_4e04829/assembly/run_record.json` | `326d5e52f3276eb36787fb4bd9d046d8cd04b88b56205162906b1c7a268383fc` |
 
-`git merge-base --is-ancestor 0b975188babe4a21d5004570358cca0da7b7f010 08d5f80525ba4a7169e9c56f2fa49721de869498` → exit 0；`identity/check-3/{stdout,stderr}.log`。
+四轮的装配输出均无 SKIP 或 NEEDS-ATTENTION，16 项检查全为 true。标签轮的退出 8 来自 field_compare_fem_fvm。下表三个 digest 均由实存 manifest、VTKHDF 和事件复算，并与对应记录核对。C7 列为两次串行摘要比较。C8 列为两份串行逐一对并行的复核。
 
-`git log '--format=%H %P %s' 3785413d42c53e312fdd984d6f38952a2bf049f2..4e048294db17e0de48293ada7cc6fb550c805ff6` → exit 0；`identity/check-4/{stdout,stderr}.log`。
+| 轮 | np1_r1 SHA-256 | np1_r2 SHA-256 | np2_r1 SHA-256 | C7 | C8 |
+| --- | --- | --- | --- | --- | --- |
+| vv | `067916b9e2a2fa467283b2be90bb5c8db800ae7ba333a9d39c5a3c3b903ef3cb` | `067916b9e2a2fa467283b2be90bb5c8db800ae7ba333a9d39c5a3c3b903ef3cb` | `d4bcb22c183e8f1f41b5deb1a7ae9a9131cb08d3e2b203cae1ac4e9b9fccbca7` | True | True |
+| asm1 | `067916b9e2a2fa467283b2be90bb5c8db800ae7ba333a9d39c5a3c3b903ef3cb` | `067916b9e2a2fa467283b2be90bb5c8db800ae7ba333a9d39c5a3c3b903ef3cb` | `d4bcb22c183e8f1f41b5deb1a7ae9a9131cb08d3e2b203cae1ac4e9b9fccbca7` | True | True |
+| asm2 | `067916b9e2a2fa467283b2be90bb5c8db800ae7ba333a9d39c5a3c3b903ef3cb` | `067916b9e2a2fa467283b2be90bb5c8db800ae7ba333a9d39c5a3c3b903ef3cb` | `d4bcb22c183e8f1f41b5deb1a7ae9a9131cb08d3e2b203cae1ac4e9b9fccbca7` | True | True |
+| asm3 | `067916b9e2a2fa467283b2be90bb5c8db800ae7ba333a9d39c5a3c3b903ef3cb` | `067916b9e2a2fa467283b2be90bb5c8db800ae7ba333a9d39c5a3c3b903ef3cb` | `d4bcb22c183e8f1f41b5deb1a7ae9a9131cb08d3e2b203cae1ac4e9b9fccbca7` | True | True |
 
-`git diff --stat 3785413d42c53e312fdd984d6f38952a2bf049f2 4e048294db17e0de48293ada7cc6fb550c805ff6` → exit 0；`identity/check-5/{stdout,stderr}.log`。
+| 轮 | 对 np2_r1 | 量 | 串行 | 并行 | 绝对差 | 相对差 | 网格及分区 | ≤1e-8 且网格满足 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| vv | np1_r1 | T_max | 300.2984064902754 | 300.2984064902755 | 1.1368683772161603e-13 | 3.785795570823236e-16 | True | True |
+| vv | np1_r1 | warpage_pv | 1.4790910363415581e-07 | 1.4790910363634034e-07 | 2.1845244407484423e-18 | 1.4769371100725017e-11 | True | True |
+| vv | np1_r2 | T_max | 300.2984064902754 | 300.2984064902755 | 1.1368683772161603e-13 | 3.785795570823236e-16 | True | True |
+| vv | np1_r2 | warpage_pv | 1.4790910363415581e-07 | 1.4790910363634034e-07 | 2.1845244407484423e-18 | 1.4769371100725017e-11 | True | True |
+| asm1 | np1_r1 | T_max | 300.2984064902754 | 300.2984064902755 | 1.1368683772161603e-13 | 3.785795570823236e-16 | True | True |
+| asm1 | np1_r1 | warpage_pv | 1.4790910363415581e-07 | 1.4790910363634034e-07 | 2.1845244407484423e-18 | 1.4769371100725017e-11 | True | True |
+| asm1 | np1_r2 | T_max | 300.2984064902754 | 300.2984064902755 | 1.1368683772161603e-13 | 3.785795570823236e-16 | True | True |
+| asm1 | np1_r2 | warpage_pv | 1.4790910363415581e-07 | 1.4790910363634034e-07 | 2.1845244407484423e-18 | 1.4769371100725017e-11 | True | True |
+| asm2 | np1_r1 | T_max | 300.2984064902754 | 300.2984064902755 | 1.1368683772161603e-13 | 3.785795570823236e-16 | True | True |
+| asm2 | np1_r1 | warpage_pv | 1.4790910363415581e-07 | 1.4790910363634034e-07 | 2.1845244407484423e-18 | 1.4769371100725017e-11 | True | True |
+| asm2 | np1_r2 | T_max | 300.2984064902754 | 300.2984064902755 | 1.1368683772161603e-13 | 3.785795570823236e-16 | True | True |
+| asm2 | np1_r2 | warpage_pv | 1.4790910363415581e-07 | 1.4790910363634034e-07 | 2.1845244407484423e-18 | 1.4769371100725017e-11 | True | True |
+| asm3 | np1_r1 | T_max | 300.2984064902754 | 300.2984064902755 | 1.1368683772161603e-13 | 3.785795570823236e-16 | True | True |
+| asm3 | np1_r1 | warpage_pv | 1.4790910363415581e-07 | 1.4790910363634034e-07 | 2.1845244407484423e-18 | 1.4769371100725017e-11 | True | True |
+| asm3 | np1_r2 | T_max | 300.2984064902754 | 300.2984064902755 | 1.1368683772161603e-13 | 3.785795570823236e-16 | True | True |
+| asm3 | np1_r2 | warpage_pv | 1.4790910363415581e-07 | 1.4790910363634034e-07 | 2.1845244407484423e-18 | 1.4769371100725017e-11 | True | True |
 
-`git diff 3785413d42c53e312fdd984d6f38952a2bf049f2 4e048294db17e0de48293ada7cc6fb550c805ff6` → exit 0；`identity/check-6/{stdout,stderr}.log`。
+各次求解均列请求 PC 和 FVM_LINEAR 事件实际 PC。迭代和 final_residual 取对应字段末条 ResidualBatch，交叉核对 FVM_LINEAR，np1_r1 另核对记录 solver。KSP reason 未在成功事件或求解 stdout/stderr 中给出，不由 exit=0 推断编号。墙钟及峰值来自 run_record.commands，秒数显示至小数点后六位，np2 由 MPI 启动器执行。
 
-`git rev-list --count 3785413d42c53e312fdd984d6f38952a2bf049f2..0b975188babe4a21d5004570358cca0da7b7f010` → exit 0；`identity/check-7/{stdout,stderr}.log`。
+| 轮 | 求解 | 退出 | 请求 PC | 热 PC | 热迭代 | 热 final_residual | 力 PC | 力迭代 | 力 final_residual | 热 / 力 KSP reason | imbalance | 墙钟 s | RSS KiB |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| vv | np1_r1 | 0 | gamg | hypre | 15 | 7.177361605745808e-13 | gamg | 89 | 6.151935073135305e-12 | 未输出 / 未输出 | 9.37677755818327e-14 | 4.494881 | 232800 |
+| vv | np1_r2 | 0 | gamg | hypre | 15 | 7.177361605745808e-13 | gamg | 89 | 6.151935073135305e-12 | 未输出 / 未输出 | 9.37677755818327e-14 | 4.566788 | 232864 |
+| vv | np2_r1 | 0 | gamg | hypre | 16 | 4.0844024414772485e-13 | gamg | 90 | 6.412820922089788e-12 | 未输出 / 未输出 | 7.619732459102501e-14 | 3.849208 | 195064 |
+| vv | W4 | 0 | gamg | hypre | 0 | 0.0 | gamg | 0 | 0.0 | 未输出 / 未输出 | 0 | 2.851169 | 220664 |
+| asm1 | np1_r1 | 0 | gamg | hypre | 15 | 7.177361605745808e-13 | gamg | 89 | 6.151935073135305e-12 | 未输出 / 未输出 | 9.37677755818327e-14 | 4.309659 | 225496 |
+| asm1 | np1_r2 | 0 | gamg | hypre | 15 | 7.177361605745808e-13 | gamg | 89 | 6.151935073135305e-12 | 未输出 / 未输出 | 9.37677755818327e-14 | 4.419926 | 225552 |
+| asm1 | np2_r1 | 0 | gamg | hypre | 16 | 4.0844024414772485e-13 | gamg | 90 | 6.412820922089788e-12 | 未输出 / 未输出 | 7.619732459102501e-14 | 3.816412 | 194700 |
+| asm1 | W4 | 0 | gamg | hypre | 0 | 0.0 | gamg | 0 | 0.0 | 未输出 / 未输出 | 0 | 2.819467 | 220416 |
+| asm2 | np1_r1 | 0 | gamg | hypre | 15 | 7.177361605745808e-13 | gamg | 89 | 6.151935073135305e-12 | 未输出 / 未输出 | 9.37677755818327e-14 | 4.325285 | 225632 |
+| asm2 | np1_r2 | 0 | gamg | hypre | 15 | 7.177361605745808e-13 | gamg | 89 | 6.151935073135305e-12 | 未输出 / 未输出 | 9.37677755818327e-14 | 4.558902 | 225528 |
+| asm2 | np2_r1 | 0 | gamg | hypre | 16 | 4.0844024414772485e-13 | gamg | 90 | 6.412820922089788e-12 | 未输出 / 未输出 | 7.619732459102501e-14 | 3.855189 | 195184 |
+| asm2 | W4 | 0 | gamg | hypre | 0 | 0.0 | gamg | 0 | 0.0 | 未输出 / 未输出 | 0 | 2.851884 | 220468 |
+| asm3 | np1_r1 | 0 | gamg | hypre | 15 | 7.177361605745808e-13 | gamg | 89 | 6.151935073135305e-12 | 未输出 / 未输出 | 9.37677755818327e-14 | 4.591148 | 225524 |
+| asm3 | np1_r2 | 0 | gamg | hypre | 15 | 7.177361605745808e-13 | gamg | 89 | 6.151935073135305e-12 | 未输出 / 未输出 | 9.37677755818327e-14 | 4.897267 | 225572 |
+| asm3 | np2_r1 | 0 | gamg | hypre | 16 | 4.0844024414772485e-13 | gamg | 90 | 6.412820922089788e-12 | 未输出 / 未输出 | 7.619732459102501e-14 | 3.772278 | 194968 |
+| asm3 | W4 | 0 | gamg | hypre | 0 | 0.0 | gamg | 0 | 0.0 | 未输出 / 未输出 | 0 | 2.827246 | 220468 |
 
-`git rev-list --count 4e048294db17e0de48293ada7cc6fb550c805ff6..0b975188babe4a21d5004570358cca0da7b7f010` → exit 0；`identity/check-8/{stdout,stderr}.log`。
+以下为对应 solve 日志中的中间重启诊断。重启后该热求解退出 0，最终值见上一表。
 
-`git fetch origin main` → exit 0；`identity/fetch/{stdout,stderr}.log`。
+| 轮 | 求解 | 原文 |
+| --- | --- | --- |
+| vv | np2_r1 | `FVM_LINEAR_RESTART field=T k=1 true_residual=1.099550786807471e-12` |
+| asm1 | np2_r1 | `FVM_LINEAR_RESTART field=T k=1 true_residual=1.099550786807471e-12` |
+| asm2 | np2_r1 | `FVM_LINEAR_RESTART field=T k=1 true_residual=1.099550786807471e-12` |
+| asm3 | np2_r1 | `FVM_LINEAR_RESTART field=T k=1 true_residual=1.099550786807471e-12` |
 
-A..P1 完整提交展开：
+W4 均检查两面固定温度载荷。U 列为非零数 / 分量总数，T 列为与 T_ref 不完全相等的点数 / 点总数。空 cut 块不代替非空 hex 检查。
+
+| 轮 | 两面固定 T_ref | T_ref | T_max | warpage_pv | U_mag_max | hex U | cut U | hex T | cut T |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| vv | True | 298.15 | 298.15 | 0 | 0 | 0/42927 | 0/0 | 0/14309 | 0/0 |
+| asm1 | True | 298.15 | 298.15 | 0 | 0 | 0/42927 | 0/0 | 0/14309 | 0/0 |
+| asm2 | True | 298.15 | 298.15 | 0 | 0 | 0/42927 | 0/0 | 0/14309 | 0/0 |
+| asm3 | True | 298.15 | 298.15 | 0 | 0 | 0/42927 | 0/0 | 0/14309 | 0/0 |
+
+| 轮 | 内部求解 | 启动 UTC+8 | 可用 KiB | load1 | 门前暂缓次数 |
+| --- | --- | --- | --- | --- | --- |
+| vv | solve_np1_r1 | 12-17T17:25:47 | 8175780 | 5.93 | 32 |
+| vv | solve_np1_r2 | 12-17T17:25:52 | 8396068 | 5.62 | 0 |
+| vv | solve_np2_r1 | 12-17T17:25:57 | 8306036 | 5.81 | 0 |
+| vv | solve_W4 | 12-17T17:26:01 | 7971064 | 5.5 | 0 |
+| asm1 | solve_np1_r1 | 12-17T17:26:50 | 8647896 | 4.75 | 0 |
+| asm1 | solve_np1_r2 | 12-17T17:26:54 | 8540264 | 5.17 | 0 |
+| asm1 | solve_np2_r1 | 12-17T17:26:59 | 8576056 | 4.92 | 0 |
+| asm1 | solve_W4 | 12-17T17:27:03 | 8456828 | 4.92 | 0 |
+| asm2 | solve_np1_r1 | 12-17T17:27:08 | 8478868 | 5.16 | 0 |
+| asm2 | solve_np1_r2 | 12-17T17:27:13 | 8528772 | 4.99 | 0 |
+| asm2 | solve_np2_r1 | 12-17T17:27:18 | 8558492 | 4.83 | 0 |
+| asm2 | solve_W4 | 12-17T17:27:22 | 8743360 | 4.6 | 0 |
+| asm3 | solve_np1_r1 | 12-17T17:27:27 | 8794988 | 4.95 | 0 |
+| asm3 | solve_np1_r2 | 12-17T17:27:32 | 8845932 | 4.72 | 0 |
+| asm3 | solve_np2_r1 | 12-17T17:27:37 | 8917664 | 4.58 | 0 |
+| asm3 | solve_W4 | 12-17T17:27:41 | 8696016 | 4.21 | 0 |
+
+### M 独立主线
+
+| 轮 | CTest | 命令退出 | 记录退出 | verdict | needs_attention | notes | 文件数 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| asm1 | Failed | 8 | 1 | fail | `[]` | `["示意材料参数（BT/TIM/胶），数值只证明链路，不作物理结论","preview exit 4: HIERARCHY_INVALID: hierarchy padding violates budget or max_ratio","preview rejected input; its independent grid uses the default cell budget"]` | 37 |
+| asm2 | Failed | 8 | 1 | fail | `[]` | `["示意材料参数（BT/TIM/胶），数值只证明链路，不作物理结论","preview exit 4: HIERARCHY_INVALID: hierarchy padding violates budget or max_ratio","preview rejected input; its independent grid uses the default cell budget"]` | 37 |
+| asm3 | Failed | 8 | 1 | fail | `[]` | `["示意材料参数（BT/TIM/胶），数值只证明链路，不作物理结论","preview exit 4: HIERARCHY_INVALID: hierarchy padding violates budget or max_ratio","preview rejected input; its independent grid uses the default cell budget"]` | 37 |
+
+| 轮 | C1 | C2 | C3 | C4 | C5 | C6 | C7 | C8 | C9 | C10 | A1 | A2 | A3 | W1 | W2 | W4 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| asm1 | false | null | null | null | null | null | null | null | false | true | true | null | false | null | null | null |
+| asm2 | false | null | null | null | null | null | null | null | false | true | true | null | false | null | null | null |
+| asm3 | false | null | null | null | null | null | null | null | false | true | true | null | false | null | null | null |
+
+| 轮 | run_record.json（相对该端） | 记录 SHA-256 |
+| --- | --- | --- |
+| asm1 | `archive/asm1/chipcae-realcase-e2e-yfdoxqf4/outputs/20261217_e940205/assembly/run_record.json` | `50e72db945cd176fbb2b9438024fee66b9f177c9ba41185c7e07ca879c410b84` |
+| asm2 | `archive/asm2/chipcae-realcase-e2e-gtzh50vc/outputs/20261217_e940205/assembly/run_record.json` | `1cc9d8380d59ab5778f1c85ea2cd8d8ab625c08ff9204ab1fa54a298e573eb22` |
+| asm3 | `archive/asm3/chipcae-realcase-e2e-pf_zeepx/outputs/20261217_e940205/assembly/run_record.json` | `7b81342c2c32af1a120e67f28e72e7dcf4c9807ed0f212b71edc47b2fc00a301` |
+
+三轮的请求均为 gamg、rtol=1e-12，未设 max_iter。case 和两个 CPU profile 已生成，未启动求解。下列各列均受同一预览首错阻断，digests={}，C7 和 C8 均不通过。
+
+| 轮 | np1_r1 热/力 | np1_r2 热/力 | np2_r1 热/力 | W4 热/力 | C7 / C8 复核 |
+| --- | --- | --- | --- | --- | --- |
+| asm1 | 未到达 | 未到达 | 未到达 | 未到达 | 缺重复 / 缺 np2 |
+| asm2 | 未到达 | 未到达 | 未到达 | 未到达 | 缺重复 / 缺 np2 |
+| asm3 | 未到达 | 未到达 | 未到达 | 未到达 | 缺重复 / 缺 np2 |
+
+| 轮 | 导入退出 | 预览退出 | 预览墙钟 s | 预览 RSS KiB | 装配 stack.json SHA-256 | 焊接数 | 两部件均 box 无 polygon |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| asm1 | 0 | 4 | 1.499664 | 51660 | `d26f8202eca143aba2421dc2b0a061dafda5541c702e1b986f1de145a4d8e93f` | 1 | True |
+| asm2 | 0 | 4 | 1.500202 | 51600 | `d26f8202eca143aba2421dc2b0a061dafda5541c702e1b986f1de145a4d8e93f` | 1 | True |
+| asm3 | 0 | 4 | 1.495236 | 51660 | `d26f8202eca143aba2421dc2b0a061dafda5541c702e1b986f1de145a4d8e93f` | 1 | True |
+
+M 的三份已导入 stack 均有 5 层，依次为 F.Cu、Core、B.Cu、assembly#3、assembly#4，n_elem_min 为 [1,23,1,1,1]。后两层共 2 个 lid 和 4 个 stiffener 的 copper 区域，均有 box 且无 polygon。M1 已给出焊接整数 1。按原读法静态可得 expected={copper}，没有 VTKHDF 解来验证 present，不能据此判 A2 或 inspect 通过。
+
+### P1 预条件子与残差的解释（读码对照实测）
+
+每份实际 case 均为 gamg、rtol=1e-12，未显式给 max_iter。CPU profile 分别为 ranks=1、2，gpus=0。请求与实际 PC 由不同字段提供。`apps/chipcae-solve/src/fvm_thermal_pc.hpp:11–14` 在有 HYPRE 时把热端 gamg 映射到 hypre，FVM 的有效能力可见默认 AMG 注册的 --have-hypre 1。力学 FVM_LINEAR 报 gamg。标签轮中 P1 的首次主解在 17:20:27–17:25:37 共记录 32 次负载超 6，17:25:47 负载回到 5.93 后启动，整轮墙钟包含该等待，不能当成数值求解耗时。
+
+力学 final_residual 是物理残差绝对范数。`solvers/fvm/elastic/src/elastic.cpp:1806–1862` 要求 reason 为正且范数有限，限值取 1e-30、rtol × RHS 范数、8ε × 矩阵范数 × 解范数的最大值。仅将该绝对值和 1e-12 直接相比不能判定不收敛。未改守卫，也未加诊断选项获取 KSP reason。
+
+### 材料、区域、网格和容差
+
+各端逐轮核对夹具原材料内容及顺序，包含 elastic 与 thermal_expansion 的首温度和每列首值。下表按端合并完全相同的输入值。A 含额外的第二份 copper。板级 stack 与组合装配 stack 分列。
+
+| 端 | 轮数 | 完整 ID 顺序 | 原项保持 | 仅补缺项 | 材料 SHA-256 | board.stack.json SHA-256 |
+| --- | --- | --- | --- | --- | --- | --- |
+| A | 4 | `organic_eq, sac305_ball_eq, underfill, silicon, copper, fr4_eq, copper` | True | False | `bfa358f395e335af7ee0a0fb36baf5577033c697c74bb4a50d197d179bc640e8` | `794316ea857ec5077a07789a1cc5c27846389865af8296f9c439d79dd8236c03` |
+| P1 | 4 | `organic_eq, sac305_ball_eq, underfill, silicon, copper, fr4_eq` | True | True | `8b512f1ee563e6098887949be7f63d12bef9f9a4a562f50db23d932a3e702d38` | `794316ea857ec5077a07789a1cc5c27846389865af8296f9c439d79dd8236c03` |
+
+M 独立夹具记录
+
+| 端 | 轮数 | 完整 ID 顺序 | 原项保持 | 仅补缺项 | 材料 SHA-256 | board.stack.json SHA-256 |
+| --- | --- | --- | --- | --- | --- | --- |
+| M | 3 | `organic_eq, sac305_ball_eq, underfill, silicon, copper, fr4_eq` | True | True | `8b512f1ee563e6098887949be7f63d12bef9f9a4a562f50db23d932a3e702d38` | `b0f78a85f39a2a272b49c9c98c100217bd0072770f1e05f7cf7006c1a86eb556` |
+
+P1 四次的 n_elem_min 均为 [1,1,1,1,1]。P1 各次读回的 5 层为 F.Cu、Core、B.Cu、assembly#3 和 assembly#4。前三层 material=fr4_eq，body 分别为 F.Cu、Core、B.Cu，不满足 `body == "board"`。后两层缺省 body 为 board，均无层级 material。assembly#3 有 1 个 lid、4 个 stiffener 区域，assembly#4 有 1 个 lid 区域。6 个区域均为 copper、footprint.box，无 polygon。请求的两个部件也都为 copper，故原 A2 的 expected 恰为 `{copper}`。未将 inspect 的额外材料要求写回 A2。
+
+P1 各次主解的 hex 名表为 `["fr4_eq","","copper"]`，实际使用的一基 ID 为 1、3，均合法。present 为 `{copper,fr4_eq}`，同时满足原 A2 和 inspect。焊接数取自 import_report 对应的记录字段。主解表内顺序为 np1_r1、np1_r2、np2_r1。W4 是单独均温解，不参与串并行对比。
+
+| 轮 | 装配 stack.json SHA-256 | 焊接数 | 两部件均 box 无 polygon | 三份相同 mesh_sha256 | 三份分区 | 各次 hex+cut | A2 包含 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| P1/vv | `5db7e24d76d75a725b2d1677f70eb85b6a4e27bf5d4e2ef53a252c97c61cabf7` | 1 | True | `bbb394ee58b82e93fbb1307e2cc370f21f9ef4f2407a1280a06bac59f0f453f2` | `[1] / [1] / [2]` | `10432+0 / 10432+0 / 10432+0` | True |
+| P1/asm1 | `5db7e24d76d75a725b2d1677f70eb85b6a4e27bf5d4e2ef53a252c97c61cabf7` | 1 | True | `bbb394ee58b82e93fbb1307e2cc370f21f9ef4f2407a1280a06bac59f0f453f2` | `[1] / [1] / [2]` | `10432+0 / 10432+0 / 10432+0` | True |
+| P1/asm2 | `5db7e24d76d75a725b2d1677f70eb85b6a4e27bf5d4e2ef53a252c97c61cabf7` | 1 | True | `bbb394ee58b82e93fbb1307e2cc370f21f9ef4f2407a1280a06bac59f0f453f2` | `[1] / [1] / [2]` | `10432+0 / 10432+0 / 10432+0` | True |
+| P1/asm3 | `5db7e24d76d75a725b2d1677f70eb85b6a4e27bf5d4e2ef53a252c97c61cabf7` | 1 | True | `bbb394ee58b82e93fbb1307e2cc370f21f9ef4f2407a1280a06bac59f0f453f2` | `[1] / [1] / [2]` | `10432+0 / 10432+0 / 10432+0` | True |
+
+各轮 result.json 对照 parallel_rtol=1e-8、energy_imbalance=1e-9、synthetic_noncut_warpage_rtol=0.05，值均一致。入口网格与材料映射未改。未额外运行真实板、W3 或 W5。
+
+### 装配内部命令与归档定位
+
+这些命令由原驱动在同一次 CTest 内产生。每条命令的执行状态、耗时及 RSS 取自对应 run_record.commands，完整参数由同目录 cmd.txt 和记录双存。未单独调用这些命令。A 四轮均未生成内部命令。下表中每个阶段的退出码按实际顺序列出。
+
+M 只到 import → preview。P1 的阶段顺序为 `import → preview → solve_np1_r1 → readback_np1_r1 → solve_np1_r2 → readback_np1_r2 → solve_np2_r1 → readback_np2_r1 → solve_W4 → readback_W4`。
+
+| 端/轮 | 对应 cmd.txt SHA-256 | 各阶段退出码 |
+| --- | --- | --- |
+| P1/vv | `0b18edad9b73768a5fb5f870b5dfde11426967db4537c0da2ab3eefa30b3966d` | 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 |
+| P1/asm1 | `afb6e7b4c9e2b5a8788999a1f8c5e38b251f5a3448ac59fc022b8b38fa6f9a82` | 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 |
+| P1/asm2 | `bc23840082eab36196342e8aece65986fd609bb04c81dc14b81eda5b945a88f0` | 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 |
+| P1/asm3 | `57364215513b6b4e6da8454883dd1d140c28581d16b6a0f887554c08f4b6e070` | 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 |
+| M/asm1 | `838a665d24010495a529410d507fb257e5ba64bfbbf16dd35d759aba49413c47` | 0, 4 |
+| M/asm2 | `16b39c60cb956b9ff6e1960d10c4af33bc44dc4787974590690f69c6e5df6bfa` | 0, 4 |
+| M/asm3 | `545166a4df0bf3feb43a48dbcfa477483c88397c356a2549fbe535d0d0c88324` | 0, 4 |
+
+<details><summary>展开原驱动内的 46 条子命令及退出码</summary>
 
 ```text
+# P1/vv
+$ /workspace/tmp/hrv.Q6SpjQ/P1/b/kernel/chipcae-import --assembly /var/tmp/hrv.Q6SpjQ/P1/vv/chipcae-realcase-e2e-vlx9389v/outputs/20261217_4e04829/assembly/inputs/assembly.json -o /var/tmp/hrv.Q6SpjQ/P1/vv/chipcae-realcase-e2e-vlx9389v/outputs/20261217_4e04829/assembly/inputs/stack.json --report /var/tmp/hrv.Q6SpjQ/P1/vv/chipcae-realcase-e2e-vlx9389v/outputs/20261217_4e04829/assembly/inputs/defects.json
+rc=0
+$ /workspace/tmp/hrv.Q6SpjQ/P1/b/preview/chipcae-preview /var/tmp/hrv.Q6SpjQ/P1/vv/chipcae-realcase-e2e-vlx9389v/outputs/20261217_4e04829/assembly/inputs/stack.json -o /var/tmp/hrv.Q6SpjQ/P1/vv/chipcae-realcase-e2e-vlx9389v/outputs/20261217_4e04829/assembly/preview --nx 4 --ny 4 --levels 0 --max-ratio 100
+rc=0
+$ /workspace/tmp/hrv.Q6SpjQ/P1/b/apps/chipcae-solve/chipcae-solve --case /var/tmp/hrv.Q6SpjQ/P1/vv/chipcae-realcase-e2e-vlx9389v/outputs/20261217_4e04829/assembly/inputs/case.json --profile /var/tmp/hrv.Q6SpjQ/P1/vv/chipcae-realcase-e2e-vlx9389v/outputs/20261217_4e04829/assembly/inputs/profile_r1.json --out /var/tmp/hrv.Q6SpjQ/P1/vv/chipcae-realcase-e2e-vlx9389v/outputs/20261217_4e04829/assembly/np1_r1
+rc=0
+$ /workspace/tools/env/bin/python3.12 /workspace/tmp/hrv.Q6SpjQ/P1/src/tools/vv/result_summary.py /var/tmp/hrv.Q6SpjQ/P1/vv/chipcae-realcase-e2e-vlx9389v/outputs/20261217_4e04829/assembly/np1_r1 -o /var/tmp/hrv.Q6SpjQ/P1/vv/chipcae-realcase-e2e-vlx9389v/outputs/20261217_4e04829/assembly/np1_r1/readback.json
+rc=0
+$ /workspace/tmp/hrv.Q6SpjQ/P1/b/apps/chipcae-solve/chipcae-solve --case /var/tmp/hrv.Q6SpjQ/P1/vv/chipcae-realcase-e2e-vlx9389v/outputs/20261217_4e04829/assembly/inputs/case.json --profile /var/tmp/hrv.Q6SpjQ/P1/vv/chipcae-realcase-e2e-vlx9389v/outputs/20261217_4e04829/assembly/inputs/profile_r1.json --out /var/tmp/hrv.Q6SpjQ/P1/vv/chipcae-realcase-e2e-vlx9389v/outputs/20261217_4e04829/assembly/np1_r2
+rc=0
+$ /workspace/tools/env/bin/python3.12 /workspace/tmp/hrv.Q6SpjQ/P1/src/tools/vv/result_summary.py /var/tmp/hrv.Q6SpjQ/P1/vv/chipcae-realcase-e2e-vlx9389v/outputs/20261217_4e04829/assembly/np1_r2 -o /var/tmp/hrv.Q6SpjQ/P1/vv/chipcae-realcase-e2e-vlx9389v/outputs/20261217_4e04829/assembly/np1_r2/readback.json
+rc=0
+$ /workspace/tools/env/bin/mpirun -n 2 /workspace/tmp/hrv.Q6SpjQ/P1/b/apps/chipcae-solve/chipcae-solve --case /var/tmp/hrv.Q6SpjQ/P1/vv/chipcae-realcase-e2e-vlx9389v/outputs/20261217_4e04829/assembly/inputs/case.json --profile /var/tmp/hrv.Q6SpjQ/P1/vv/chipcae-realcase-e2e-vlx9389v/outputs/20261217_4e04829/assembly/inputs/profile_r2.json --out /var/tmp/hrv.Q6SpjQ/P1/vv/chipcae-realcase-e2e-vlx9389v/outputs/20261217_4e04829/assembly/np2_r1
+rc=0
+$ /workspace/tools/env/bin/python3.12 /workspace/tmp/hrv.Q6SpjQ/P1/src/tools/vv/result_summary.py /var/tmp/hrv.Q6SpjQ/P1/vv/chipcae-realcase-e2e-vlx9389v/outputs/20261217_4e04829/assembly/np2_r1 -o /var/tmp/hrv.Q6SpjQ/P1/vv/chipcae-realcase-e2e-vlx9389v/outputs/20261217_4e04829/assembly/np2_r1/readback.json
+rc=0
+$ /workspace/tmp/hrv.Q6SpjQ/P1/b/apps/chipcae-solve/chipcae-solve --case /var/tmp/hrv.Q6SpjQ/P1/vv/chipcae-realcase-e2e-vlx9389v/outputs/20261217_4e04829/assembly/auxiliary/W4/inputs/case.json --profile /var/tmp/hrv.Q6SpjQ/P1/vv/chipcae-realcase-e2e-vlx9389v/outputs/20261217_4e04829/assembly/auxiliary/W4/inputs/profile_r1.json --out /var/tmp/hrv.Q6SpjQ/P1/vv/chipcae-realcase-e2e-vlx9389v/outputs/20261217_4e04829/assembly/auxiliary/W4/np1_r1
+rc=0
+$ /workspace/tools/env/bin/python3.12 /workspace/tmp/hrv.Q6SpjQ/P1/src/tools/vv/result_summary.py /var/tmp/hrv.Q6SpjQ/P1/vv/chipcae-realcase-e2e-vlx9389v/outputs/20261217_4e04829/assembly/auxiliary/W4/np1_r1 -o /var/tmp/hrv.Q6SpjQ/P1/vv/chipcae-realcase-e2e-vlx9389v/outputs/20261217_4e04829/assembly/auxiliary/W4/np1_r1/readback.json
+rc=0
+# P1/asm1
+$ /workspace/tmp/hrv.Q6SpjQ/P1/b/kernel/chipcae-import --assembly /var/tmp/hrv.Q6SpjQ/P1/asm1/chipcae-realcase-e2e-r6urd_yr/outputs/20261217_4e04829/assembly/inputs/assembly.json -o /var/tmp/hrv.Q6SpjQ/P1/asm1/chipcae-realcase-e2e-r6urd_yr/outputs/20261217_4e04829/assembly/inputs/stack.json --report /var/tmp/hrv.Q6SpjQ/P1/asm1/chipcae-realcase-e2e-r6urd_yr/outputs/20261217_4e04829/assembly/inputs/defects.json
+rc=0
+$ /workspace/tmp/hrv.Q6SpjQ/P1/b/preview/chipcae-preview /var/tmp/hrv.Q6SpjQ/P1/asm1/chipcae-realcase-e2e-r6urd_yr/outputs/20261217_4e04829/assembly/inputs/stack.json -o /var/tmp/hrv.Q6SpjQ/P1/asm1/chipcae-realcase-e2e-r6urd_yr/outputs/20261217_4e04829/assembly/preview --nx 4 --ny 4 --levels 0 --max-ratio 100
+rc=0
+$ /workspace/tmp/hrv.Q6SpjQ/P1/b/apps/chipcae-solve/chipcae-solve --case /var/tmp/hrv.Q6SpjQ/P1/asm1/chipcae-realcase-e2e-r6urd_yr/outputs/20261217_4e04829/assembly/inputs/case.json --profile /var/tmp/hrv.Q6SpjQ/P1/asm1/chipcae-realcase-e2e-r6urd_yr/outputs/20261217_4e04829/assembly/inputs/profile_r1.json --out /var/tmp/hrv.Q6SpjQ/P1/asm1/chipcae-realcase-e2e-r6urd_yr/outputs/20261217_4e04829/assembly/np1_r1
+rc=0
+$ /workspace/tools/env/bin/python3.12 /workspace/tmp/hrv.Q6SpjQ/P1/src/tools/vv/result_summary.py /var/tmp/hrv.Q6SpjQ/P1/asm1/chipcae-realcase-e2e-r6urd_yr/outputs/20261217_4e04829/assembly/np1_r1 -o /var/tmp/hrv.Q6SpjQ/P1/asm1/chipcae-realcase-e2e-r6urd_yr/outputs/20261217_4e04829/assembly/np1_r1/readback.json
+rc=0
+$ /workspace/tmp/hrv.Q6SpjQ/P1/b/apps/chipcae-solve/chipcae-solve --case /var/tmp/hrv.Q6SpjQ/P1/asm1/chipcae-realcase-e2e-r6urd_yr/outputs/20261217_4e04829/assembly/inputs/case.json --profile /var/tmp/hrv.Q6SpjQ/P1/asm1/chipcae-realcase-e2e-r6urd_yr/outputs/20261217_4e04829/assembly/inputs/profile_r1.json --out /var/tmp/hrv.Q6SpjQ/P1/asm1/chipcae-realcase-e2e-r6urd_yr/outputs/20261217_4e04829/assembly/np1_r2
+rc=0
+$ /workspace/tools/env/bin/python3.12 /workspace/tmp/hrv.Q6SpjQ/P1/src/tools/vv/result_summary.py /var/tmp/hrv.Q6SpjQ/P1/asm1/chipcae-realcase-e2e-r6urd_yr/outputs/20261217_4e04829/assembly/np1_r2 -o /var/tmp/hrv.Q6SpjQ/P1/asm1/chipcae-realcase-e2e-r6urd_yr/outputs/20261217_4e04829/assembly/np1_r2/readback.json
+rc=0
+$ /workspace/tools/env/bin/mpirun -n 2 /workspace/tmp/hrv.Q6SpjQ/P1/b/apps/chipcae-solve/chipcae-solve --case /var/tmp/hrv.Q6SpjQ/P1/asm1/chipcae-realcase-e2e-r6urd_yr/outputs/20261217_4e04829/assembly/inputs/case.json --profile /var/tmp/hrv.Q6SpjQ/P1/asm1/chipcae-realcase-e2e-r6urd_yr/outputs/20261217_4e04829/assembly/inputs/profile_r2.json --out /var/tmp/hrv.Q6SpjQ/P1/asm1/chipcae-realcase-e2e-r6urd_yr/outputs/20261217_4e04829/assembly/np2_r1
+rc=0
+$ /workspace/tools/env/bin/python3.12 /workspace/tmp/hrv.Q6SpjQ/P1/src/tools/vv/result_summary.py /var/tmp/hrv.Q6SpjQ/P1/asm1/chipcae-realcase-e2e-r6urd_yr/outputs/20261217_4e04829/assembly/np2_r1 -o /var/tmp/hrv.Q6SpjQ/P1/asm1/chipcae-realcase-e2e-r6urd_yr/outputs/20261217_4e04829/assembly/np2_r1/readback.json
+rc=0
+$ /workspace/tmp/hrv.Q6SpjQ/P1/b/apps/chipcae-solve/chipcae-solve --case /var/tmp/hrv.Q6SpjQ/P1/asm1/chipcae-realcase-e2e-r6urd_yr/outputs/20261217_4e04829/assembly/auxiliary/W4/inputs/case.json --profile /var/tmp/hrv.Q6SpjQ/P1/asm1/chipcae-realcase-e2e-r6urd_yr/outputs/20261217_4e04829/assembly/auxiliary/W4/inputs/profile_r1.json --out /var/tmp/hrv.Q6SpjQ/P1/asm1/chipcae-realcase-e2e-r6urd_yr/outputs/20261217_4e04829/assembly/auxiliary/W4/np1_r1
+rc=0
+$ /workspace/tools/env/bin/python3.12 /workspace/tmp/hrv.Q6SpjQ/P1/src/tools/vv/result_summary.py /var/tmp/hrv.Q6SpjQ/P1/asm1/chipcae-realcase-e2e-r6urd_yr/outputs/20261217_4e04829/assembly/auxiliary/W4/np1_r1 -o /var/tmp/hrv.Q6SpjQ/P1/asm1/chipcae-realcase-e2e-r6urd_yr/outputs/20261217_4e04829/assembly/auxiliary/W4/np1_r1/readback.json
+rc=0
+# P1/asm2
+$ /workspace/tmp/hrv.Q6SpjQ/P1/b/kernel/chipcae-import --assembly /var/tmp/hrv.Q6SpjQ/P1/asm2/chipcae-realcase-e2e-07odruef/outputs/20261217_4e04829/assembly/inputs/assembly.json -o /var/tmp/hrv.Q6SpjQ/P1/asm2/chipcae-realcase-e2e-07odruef/outputs/20261217_4e04829/assembly/inputs/stack.json --report /var/tmp/hrv.Q6SpjQ/P1/asm2/chipcae-realcase-e2e-07odruef/outputs/20261217_4e04829/assembly/inputs/defects.json
+rc=0
+$ /workspace/tmp/hrv.Q6SpjQ/P1/b/preview/chipcae-preview /var/tmp/hrv.Q6SpjQ/P1/asm2/chipcae-realcase-e2e-07odruef/outputs/20261217_4e04829/assembly/inputs/stack.json -o /var/tmp/hrv.Q6SpjQ/P1/asm2/chipcae-realcase-e2e-07odruef/outputs/20261217_4e04829/assembly/preview --nx 4 --ny 4 --levels 0 --max-ratio 100
+rc=0
+$ /workspace/tmp/hrv.Q6SpjQ/P1/b/apps/chipcae-solve/chipcae-solve --case /var/tmp/hrv.Q6SpjQ/P1/asm2/chipcae-realcase-e2e-07odruef/outputs/20261217_4e04829/assembly/inputs/case.json --profile /var/tmp/hrv.Q6SpjQ/P1/asm2/chipcae-realcase-e2e-07odruef/outputs/20261217_4e04829/assembly/inputs/profile_r1.json --out /var/tmp/hrv.Q6SpjQ/P1/asm2/chipcae-realcase-e2e-07odruef/outputs/20261217_4e04829/assembly/np1_r1
+rc=0
+$ /workspace/tools/env/bin/python3.12 /workspace/tmp/hrv.Q6SpjQ/P1/src/tools/vv/result_summary.py /var/tmp/hrv.Q6SpjQ/P1/asm2/chipcae-realcase-e2e-07odruef/outputs/20261217_4e04829/assembly/np1_r1 -o /var/tmp/hrv.Q6SpjQ/P1/asm2/chipcae-realcase-e2e-07odruef/outputs/20261217_4e04829/assembly/np1_r1/readback.json
+rc=0
+$ /workspace/tmp/hrv.Q6SpjQ/P1/b/apps/chipcae-solve/chipcae-solve --case /var/tmp/hrv.Q6SpjQ/P1/asm2/chipcae-realcase-e2e-07odruef/outputs/20261217_4e04829/assembly/inputs/case.json --profile /var/tmp/hrv.Q6SpjQ/P1/asm2/chipcae-realcase-e2e-07odruef/outputs/20261217_4e04829/assembly/inputs/profile_r1.json --out /var/tmp/hrv.Q6SpjQ/P1/asm2/chipcae-realcase-e2e-07odruef/outputs/20261217_4e04829/assembly/np1_r2
+rc=0
+$ /workspace/tools/env/bin/python3.12 /workspace/tmp/hrv.Q6SpjQ/P1/src/tools/vv/result_summary.py /var/tmp/hrv.Q6SpjQ/P1/asm2/chipcae-realcase-e2e-07odruef/outputs/20261217_4e04829/assembly/np1_r2 -o /var/tmp/hrv.Q6SpjQ/P1/asm2/chipcae-realcase-e2e-07odruef/outputs/20261217_4e04829/assembly/np1_r2/readback.json
+rc=0
+$ /workspace/tools/env/bin/mpirun -n 2 /workspace/tmp/hrv.Q6SpjQ/P1/b/apps/chipcae-solve/chipcae-solve --case /var/tmp/hrv.Q6SpjQ/P1/asm2/chipcae-realcase-e2e-07odruef/outputs/20261217_4e04829/assembly/inputs/case.json --profile /var/tmp/hrv.Q6SpjQ/P1/asm2/chipcae-realcase-e2e-07odruef/outputs/20261217_4e04829/assembly/inputs/profile_r2.json --out /var/tmp/hrv.Q6SpjQ/P1/asm2/chipcae-realcase-e2e-07odruef/outputs/20261217_4e04829/assembly/np2_r1
+rc=0
+$ /workspace/tools/env/bin/python3.12 /workspace/tmp/hrv.Q6SpjQ/P1/src/tools/vv/result_summary.py /var/tmp/hrv.Q6SpjQ/P1/asm2/chipcae-realcase-e2e-07odruef/outputs/20261217_4e04829/assembly/np2_r1 -o /var/tmp/hrv.Q6SpjQ/P1/asm2/chipcae-realcase-e2e-07odruef/outputs/20261217_4e04829/assembly/np2_r1/readback.json
+rc=0
+$ /workspace/tmp/hrv.Q6SpjQ/P1/b/apps/chipcae-solve/chipcae-solve --case /var/tmp/hrv.Q6SpjQ/P1/asm2/chipcae-realcase-e2e-07odruef/outputs/20261217_4e04829/assembly/auxiliary/W4/inputs/case.json --profile /var/tmp/hrv.Q6SpjQ/P1/asm2/chipcae-realcase-e2e-07odruef/outputs/20261217_4e04829/assembly/auxiliary/W4/inputs/profile_r1.json --out /var/tmp/hrv.Q6SpjQ/P1/asm2/chipcae-realcase-e2e-07odruef/outputs/20261217_4e04829/assembly/auxiliary/W4/np1_r1
+rc=0
+$ /workspace/tools/env/bin/python3.12 /workspace/tmp/hrv.Q6SpjQ/P1/src/tools/vv/result_summary.py /var/tmp/hrv.Q6SpjQ/P1/asm2/chipcae-realcase-e2e-07odruef/outputs/20261217_4e04829/assembly/auxiliary/W4/np1_r1 -o /var/tmp/hrv.Q6SpjQ/P1/asm2/chipcae-realcase-e2e-07odruef/outputs/20261217_4e04829/assembly/auxiliary/W4/np1_r1/readback.json
+rc=0
+# P1/asm3
+$ /workspace/tmp/hrv.Q6SpjQ/P1/b/kernel/chipcae-import --assembly /var/tmp/hrv.Q6SpjQ/P1/asm3/chipcae-realcase-e2e-xcdszo5n/outputs/20261217_4e04829/assembly/inputs/assembly.json -o /var/tmp/hrv.Q6SpjQ/P1/asm3/chipcae-realcase-e2e-xcdszo5n/outputs/20261217_4e04829/assembly/inputs/stack.json --report /var/tmp/hrv.Q6SpjQ/P1/asm3/chipcae-realcase-e2e-xcdszo5n/outputs/20261217_4e04829/assembly/inputs/defects.json
+rc=0
+$ /workspace/tmp/hrv.Q6SpjQ/P1/b/preview/chipcae-preview /var/tmp/hrv.Q6SpjQ/P1/asm3/chipcae-realcase-e2e-xcdszo5n/outputs/20261217_4e04829/assembly/inputs/stack.json -o /var/tmp/hrv.Q6SpjQ/P1/asm3/chipcae-realcase-e2e-xcdszo5n/outputs/20261217_4e04829/assembly/preview --nx 4 --ny 4 --levels 0 --max-ratio 100
+rc=0
+$ /workspace/tmp/hrv.Q6SpjQ/P1/b/apps/chipcae-solve/chipcae-solve --case /var/tmp/hrv.Q6SpjQ/P1/asm3/chipcae-realcase-e2e-xcdszo5n/outputs/20261217_4e04829/assembly/inputs/case.json --profile /var/tmp/hrv.Q6SpjQ/P1/asm3/chipcae-realcase-e2e-xcdszo5n/outputs/20261217_4e04829/assembly/inputs/profile_r1.json --out /var/tmp/hrv.Q6SpjQ/P1/asm3/chipcae-realcase-e2e-xcdszo5n/outputs/20261217_4e04829/assembly/np1_r1
+rc=0
+$ /workspace/tools/env/bin/python3.12 /workspace/tmp/hrv.Q6SpjQ/P1/src/tools/vv/result_summary.py /var/tmp/hrv.Q6SpjQ/P1/asm3/chipcae-realcase-e2e-xcdszo5n/outputs/20261217_4e04829/assembly/np1_r1 -o /var/tmp/hrv.Q6SpjQ/P1/asm3/chipcae-realcase-e2e-xcdszo5n/outputs/20261217_4e04829/assembly/np1_r1/readback.json
+rc=0
+$ /workspace/tmp/hrv.Q6SpjQ/P1/b/apps/chipcae-solve/chipcae-solve --case /var/tmp/hrv.Q6SpjQ/P1/asm3/chipcae-realcase-e2e-xcdszo5n/outputs/20261217_4e04829/assembly/inputs/case.json --profile /var/tmp/hrv.Q6SpjQ/P1/asm3/chipcae-realcase-e2e-xcdszo5n/outputs/20261217_4e04829/assembly/inputs/profile_r1.json --out /var/tmp/hrv.Q6SpjQ/P1/asm3/chipcae-realcase-e2e-xcdszo5n/outputs/20261217_4e04829/assembly/np1_r2
+rc=0
+$ /workspace/tools/env/bin/python3.12 /workspace/tmp/hrv.Q6SpjQ/P1/src/tools/vv/result_summary.py /var/tmp/hrv.Q6SpjQ/P1/asm3/chipcae-realcase-e2e-xcdszo5n/outputs/20261217_4e04829/assembly/np1_r2 -o /var/tmp/hrv.Q6SpjQ/P1/asm3/chipcae-realcase-e2e-xcdszo5n/outputs/20261217_4e04829/assembly/np1_r2/readback.json
+rc=0
+$ /workspace/tools/env/bin/mpirun -n 2 /workspace/tmp/hrv.Q6SpjQ/P1/b/apps/chipcae-solve/chipcae-solve --case /var/tmp/hrv.Q6SpjQ/P1/asm3/chipcae-realcase-e2e-xcdszo5n/outputs/20261217_4e04829/assembly/inputs/case.json --profile /var/tmp/hrv.Q6SpjQ/P1/asm3/chipcae-realcase-e2e-xcdszo5n/outputs/20261217_4e04829/assembly/inputs/profile_r2.json --out /var/tmp/hrv.Q6SpjQ/P1/asm3/chipcae-realcase-e2e-xcdszo5n/outputs/20261217_4e04829/assembly/np2_r1
+rc=0
+$ /workspace/tools/env/bin/python3.12 /workspace/tmp/hrv.Q6SpjQ/P1/src/tools/vv/result_summary.py /var/tmp/hrv.Q6SpjQ/P1/asm3/chipcae-realcase-e2e-xcdszo5n/outputs/20261217_4e04829/assembly/np2_r1 -o /var/tmp/hrv.Q6SpjQ/P1/asm3/chipcae-realcase-e2e-xcdszo5n/outputs/20261217_4e04829/assembly/np2_r1/readback.json
+rc=0
+$ /workspace/tmp/hrv.Q6SpjQ/P1/b/apps/chipcae-solve/chipcae-solve --case /var/tmp/hrv.Q6SpjQ/P1/asm3/chipcae-realcase-e2e-xcdszo5n/outputs/20261217_4e04829/assembly/auxiliary/W4/inputs/case.json --profile /var/tmp/hrv.Q6SpjQ/P1/asm3/chipcae-realcase-e2e-xcdszo5n/outputs/20261217_4e04829/assembly/auxiliary/W4/inputs/profile_r1.json --out /var/tmp/hrv.Q6SpjQ/P1/asm3/chipcae-realcase-e2e-xcdszo5n/outputs/20261217_4e04829/assembly/auxiliary/W4/np1_r1
+rc=0
+$ /workspace/tools/env/bin/python3.12 /workspace/tmp/hrv.Q6SpjQ/P1/src/tools/vv/result_summary.py /var/tmp/hrv.Q6SpjQ/P1/asm3/chipcae-realcase-e2e-xcdszo5n/outputs/20261217_4e04829/assembly/auxiliary/W4/np1_r1 -o /var/tmp/hrv.Q6SpjQ/P1/asm3/chipcae-realcase-e2e-xcdszo5n/outputs/20261217_4e04829/assembly/auxiliary/W4/np1_r1/readback.json
+rc=0
+# M/asm1
+$ /workspace/tmp/hrv.Q6SpjQ/M/b/kernel/chipcae-import --assembly /var/tmp/hrv.Q6SpjQ/M/asm1/chipcae-realcase-e2e-yfdoxqf4/outputs/20261217_e940205/assembly/inputs/assembly.json -o /var/tmp/hrv.Q6SpjQ/M/asm1/chipcae-realcase-e2e-yfdoxqf4/outputs/20261217_e940205/assembly/inputs/stack.json --report /var/tmp/hrv.Q6SpjQ/M/asm1/chipcae-realcase-e2e-yfdoxqf4/outputs/20261217_e940205/assembly/inputs/defects.json
+rc=0
+$ /workspace/tmp/hrv.Q6SpjQ/M/b/preview/chipcae-preview /var/tmp/hrv.Q6SpjQ/M/asm1/chipcae-realcase-e2e-yfdoxqf4/outputs/20261217_e940205/assembly/inputs/stack.json -o /var/tmp/hrv.Q6SpjQ/M/asm1/chipcae-realcase-e2e-yfdoxqf4/outputs/20261217_e940205/assembly/preview --nx 4 --ny 4 --levels 0 --max-ratio 100
+rc=4
+# M/asm2
+$ /workspace/tmp/hrv.Q6SpjQ/M/b/kernel/chipcae-import --assembly /var/tmp/hrv.Q6SpjQ/M/asm2/chipcae-realcase-e2e-gtzh50vc/outputs/20261217_e940205/assembly/inputs/assembly.json -o /var/tmp/hrv.Q6SpjQ/M/asm2/chipcae-realcase-e2e-gtzh50vc/outputs/20261217_e940205/assembly/inputs/stack.json --report /var/tmp/hrv.Q6SpjQ/M/asm2/chipcae-realcase-e2e-gtzh50vc/outputs/20261217_e940205/assembly/inputs/defects.json
+rc=0
+$ /workspace/tmp/hrv.Q6SpjQ/M/b/preview/chipcae-preview /var/tmp/hrv.Q6SpjQ/M/asm2/chipcae-realcase-e2e-gtzh50vc/outputs/20261217_e940205/assembly/inputs/stack.json -o /var/tmp/hrv.Q6SpjQ/M/asm2/chipcae-realcase-e2e-gtzh50vc/outputs/20261217_e940205/assembly/preview --nx 4 --ny 4 --levels 0 --max-ratio 100
+rc=4
+# M/asm3
+$ /workspace/tmp/hrv.Q6SpjQ/M/b/kernel/chipcae-import --assembly /var/tmp/hrv.Q6SpjQ/M/asm3/chipcae-realcase-e2e-pf_zeepx/outputs/20261217_e940205/assembly/inputs/assembly.json -o /var/tmp/hrv.Q6SpjQ/M/asm3/chipcae-realcase-e2e-pf_zeepx/outputs/20261217_e940205/assembly/inputs/stack.json --report /var/tmp/hrv.Q6SpjQ/M/asm3/chipcae-realcase-e2e-pf_zeepx/outputs/20261217_e940205/assembly/inputs/defects.json
+rc=0
+$ /workspace/tmp/hrv.Q6SpjQ/M/b/preview/chipcae-preview /var/tmp/hrv.Q6SpjQ/M/asm3/chipcae-realcase-e2e-pf_zeepx/outputs/20261217_e940205/assembly/inputs/stack.json -o /var/tmp/hrv.Q6SpjQ/M/asm3/chipcae-realcase-e2e-pf_zeepx/outputs/20261217_e940205/assembly/preview --nx 4 --ny 4 --levels 0 --max-ratio 100
+rc=4
+```
+
+</details>
+
+<a id="identity"></a>
+
+## 身份、历史边界和提交差（实测）
+
+本次从报告分支 `d7a645566be5f1ec1113a960085569046d5f0e6d` 续做。2026-12-17 16:59:49 +08:00 刷新 origin/main，FETCH_HEAD 与 M 相等。固定后不随远端漂移。17:37:22 +08:00 再读本地 origin/main 已为 `df73ebab91de2c2fe6166da37c048d3aa34a89c3`。该后续提交未测，M 保持开工值。下列 Git 命令全部退出 0，空的祖先检查输出表示关系成立。
+
+| 角色 | 完整提交 | 用途 |
+| --- | --- | --- |
+| P2 #477 | `4c9b1aa3bed903e05b5f654538fa32188033c2b5` | A 已含 footprint.box |
+| A | `3785413d42c53e312fdd984d6f38952a2bf049f2` | 唯一基线 |
+| P1 #483 | `4e048294db17e0de48293ada7cc6fb550c805ff6` | 唯一对照 |
+| H | `0b975188babe4a21d5004570358cca0da7b7f010` | #497 历史定位 |
+| M | `e940205240ba7640cb767ebcdf2f49bc308d039f` | 本次独立主线 |
+
+```text
+$ git fetch origin main
+rc=0
+$ git rev-parse origin/main
+e940205240ba7640cb767ebcdf2f49bc308d039f
+rc=0
+$ git rev-parse 3785413d '4e048294^1' 4e048294 0b975188 4c9b1aa3 origin/main
+3785413d42c53e312fdd984d6f38952a2bf049f2
+3785413d42c53e312fdd984d6f38952a2bf049f2
+4e048294db17e0de48293ada7cc6fb550c805ff6
+0b975188babe4a21d5004570358cca0da7b7f010
+4c9b1aa3bed903e05b5f654538fa32188033c2b5
+e940205240ba7640cb767ebcdf2f49bc308d039f
+rc=0
+$ git rev-list --parents -1 4e048294db17e0de48293ada7cc6fb550c805ff6
+4e048294db17e0de48293ada7cc6fb550c805ff6 3785413d42c53e312fdd984d6f38952a2bf049f2
+rc=0
+$ git merge-base --is-ancestor 4c9b1aa3bed903e05b5f654538fa32188033c2b5 3785413d42c53e312fdd984d6f38952a2bf049f2
+rc=0
+$ git merge-base --is-ancestor 3785413d42c53e312fdd984d6f38952a2bf049f2 4e048294db17e0de48293ada7cc6fb550c805ff6
+rc=0
+$ git merge-base --is-ancestor 4e048294db17e0de48293ada7cc6fb550c805ff6 0b975188babe4a21d5004570358cca0da7b7f010
+rc=0
+$ git merge-base --is-ancestor 0b975188babe4a21d5004570358cca0da7b7f010 e940205240ba7640cb767ebcdf2f49bc308d039f
+rc=0
+$ git merge-base --is-ancestor 4e048294db17e0de48293ada7cc6fb550c805ff6 e940205240ba7640cb767ebcdf2f49bc308d039f
+rc=0
+$ git rev-list --count 3785413d42c53e312fdd984d6f38952a2bf049f2..0b975188babe4a21d5004570358cca0da7b7f010
+11
+rc=0
+$ git rev-list --count 4e048294db17e0de48293ada7cc6fb550c805ff6..0b975188babe4a21d5004570358cca0da7b7f010
+10
+rc=0
+$ git rev-list --count 3785413d42c53e312fdd984d6f38952a2bf049f2..4e048294db17e0de48293ada7cc6fb550c805ff6
+1
+rc=0
+$ git rev-list --count 4e048294db17e0de48293ada7cc6fb550c805ff6..e940205240ba7640cb767ebcdf2f49bc308d039f
+37
+rc=0
+$ git log --format='%H %P %s' 3785413d42c53e312fdd984d6f38952a2bf049f2..4e048294db17e0de48293ada7cc6fb550c805ff6
 4e048294db17e0de48293ada7cc6fb550c805ff6 3785413d42c53e312fdd984d6f38952a2bf049f2 vv: v-int-real-case-assembly-e2e-unblock：合成装配 E2E 的三处测试侧阻塞一次修完（重复 copper、仅 (v-int-real-case-assembly-e2e-unblock) (#483)
-```
-
-逐文件统计：
-
-```text
+rc=0
+$ git diff --stat 3785413d42c53e312fdd984d6f38952a2bf049f2 4e048294db17e0de48293ada7cc6fb550c805ff6
  .../real_case_e2e/test_real_case_assembly.py       |   3 +
  .../real_case_e2e/test_real_case_unit.py           | 137 +++++++++++++++++++++
  tools/vv/real_case_e2e.py                          |   5 +-
  3 files changed, 144 insertions(+), 1 deletion(-)
+rc=0
 ```
 
-旧简报验收第 6 条原文（引用；仅本条，不沿用第 10 条冲突口径）：
+P1 只有 A 这一个父提交。旧简报第 6 条的三点式 diff 与两端直比逐字节一致。三点式 stat 与上方相同，门相关原文如下。
 
-> 6. **门与期望未动（静态）**：`git diff <P1 合入前的 origin/main 提交>...<确认树头> --stat` 列出 P1 带来的全部文件；`git diff <P1 合入前的 origin/main 提交>...<确认树头> | grep -E '^[-+].*(rtol|max_iter|PARALLEL_RTOL|energy_imbalance|synthetic_noncut_warpage_rtol|TIMEOUT|SKIP|xfail)'` 的输出逐行解释（预期只有 test_real_case_assembly.py 里 linear 键（gamg、rtol 1e-12）一处与单元用例，rtol 数值仍为 1e-12，max_iter 不出现），命令与输出写入证据说明。
-
-本次门相关差异原文：
-
-```diff
+```text
+$ git diff 3785413d42c53e312fdd984d6f38952a2bf049f2...4e048294db17e0de48293ada7cc6fb550c805ff6 --stat
+ .../real_case_e2e/test_real_case_assembly.py       |   3 +
+ .../real_case_e2e/test_real_case_unit.py           | 137 +++++++++++++++++++++
+ tools/vv/real_case_e2e.py                          |   5 +-
+ 3 files changed, 144 insertions(+), 1 deletion(-)
+rc=0
+$ git diff 3785413d42c53e312fdd984d6f38952a2bf049f2...4e048294db17e0de48293ada7cc6fb550c805ff6 | grep -E '^[-+].*(rtol|max_iter|PARALLEL_RTOL|energy_imbalance|synthetic_noncut_warpage_rtol|TIMEOUT|SKIP|xfail)'
 +            "linear": {"preconditioner": "gamg", "rtol": 1e-12},
 +        self.assertEqual(params.get("linear"), {"preconditioner": "gamg", "rtol": 1e-12})
 +        self.assertNotIn("max_iter", params["linear"])
 +        self.assertEqual(params.get("linear"), {"preconditioner": "gamg", "rtol": 1e-12})
+rc=0
 ```
 
-第一行是 P1 的显式 GAMG 请求，rtol 数值不变；第二、四行是同一合同的单元断言；第三行断言 max_iter 不存在，不是增加迭代上限。其余门没有增删。完整差异见文末及 `identity/check-6/stdout.log`。
+第 1 行在夹具中显式选择 gamg，rtol 仍为 1e-12。第 2 行断言 linear 字典精确相等。第 3 行明确拒绝 max_iter 键，这处文本命中没有设置迭代上限。第 4 行在参数校验后再次确认字典。未命中其它门。完整补丁归档为 `diff`，SHA-256 为 `375465f5f347b1a9c57f1cb5e6dbec2755f6f997d9d061bda51884a6eb161dbf`。
 
-## 有效环境、构建与命令（实测）
+## 对照边界与原断言（读码）
 
-实测共同工具链：GCC/G++ 14.2.0，CMake/CTest 4.5.0，Ninja 1.12.1，Open MPI 5.0.11，MFEM 4.10.0（PETSc enabled）、PETSc 3.26.1（Hypre enabled），求解器 HDF5 1.14.6 / Parallel ON；Python 3.12.16、h5py 3.16.0（其自身链接 HDF5 2.0.0）、NumPy 2.5.5。两个 HDF5 版本来自不同运行库，均按实际记录，不混称。OCCT 为配置指向的 7.6 安装，Expat 源 pin R_2_10_0。
+A 与 P1 只相差整个 #483。三个改动一起进入对照，无法把一次整体结果拆成三项各自的效果。P2 已在 A 内。H 是 #497 的历史取证点。P1 之后至 H 还有 10 个提交，至 M 还有 37 个。H 与 M 均不参与 A/P1 计分。
 
-工具版本与依赖原文见各端 toolchain、versions-*、hdf5-config、dependencies 和 ldd。选定环境不含令牌等无关父进程变量，完整 CMakeCache 位于各端 build/CMakeCache.txt；配置时快照是 CMakeCache.snapshot.txt。
-
-| 项目 | 值 |
+| 文件及位置（P1） | 对照结果 |
 |---|---|
-| `CMAKE_BUILD_TYPE` | `Release` |
-| `CMAKE_C_COMPILER` | `/usr/bin/cc` |
-| `CMAKE_CXX_COMPILER` | `/usr/bin/c++` |
-| `CMAKE_C_COMPILER_LAUNCHER` | `ccache` |
-| `CMAKE_CXX_COMPILER_LAUNCHER` | `ccache` |
-| `CHIPCAE_ENABLE_HDF5` | `ON` |
-| `CHIPCAE_ENABLE_PETSC` | `ON` |
-| `CHIPCAE_ENABLE_MFEM` | `ON` |
-| `CHIPCAE_ENABLE_ECAD` | `ON` |
-| `CHIPCAE_ENABLE_MPI` | `ON` |
-| `CHIPCAE_ENABLE_OCCT` | `ON` |
-| `CMAKE_PREFIX_PATH` | `/workspace/deps/jsoncons;/workspace/hdf5-mpi;/workspace/tools/env` |
-| `HDF5_DIR` | `/workspace/hdf5-mpi/cmake` |
-| `MFEM_DIR` | `/workspace/prototypes/p1-mfem-thinlayer/deps/mfem/lib/cmake/mfem` |
-| `PETSC_DIR` | `/workspace/prototypes/p1-mfem-thinlayer/deps/petsc` |
-| `OpenCASCADE_DIR` | `/workspace/deps/istepcli-occt76/usr/lib/x86_64-linux-gnu/cmake/opencascade` |
-| `MPI_CXX_COMPILER` | `/workspace/tools/env/bin/mpicxx` |
-| `MPIEXEC_EXECUTABLE` | `/workspace/tools/env/bin/mpiexec` |
-| `CHIPCAE_REGION_UNION_CONVEX_REFERENCE` | `/workspace/tasks/diag-fvm-base-dm/baselines.json` |
-| `CHIPCAE_REGION_UNION_COMPARISON_BASE` | `881b6188493896b1583553aa7e378a540257c8b3` |
+| `tests/integration/real_case_e2e/test_real_case_assembly.py:20–32` | 两端先截取各材料 elastic 和 thermal_expansion 表中首个温度及每列首值，设 constant/clamp，保留其余内容与原顺序。A 无条件深拷贝首材料，依次追加 fr4_eq 和 copper。P1 仅在相同大小写的 ID 缺失时追加。Copper 与 copper 不合并，既有项不替换。 |
+| 同文件 `assembly_params` 返回处 | A 省略 linear，驱动默认 jacobi、1e-12。P1 显式 gamg、1e-12。均未指定 max_iter。输入仍是 4×4、levels=0、max_ratio=100、min_elems_per_layer=1。 |
+| `test_real_case_unit.py` 增加的辅助函数与两组用例 | 首温度期望从输入独立构造。6 项核对只补 fr4_eq、原铜内容、两种已有材料的顺序和全部内容、大小写、精确 linear 键及不覆盖迭代上限、[1,2] 和 repeat=2 的参数校验。4 项核对仅有 regions 时默认 board、显式 board 去重、层级 material 优先、排除非 board 层且纳入请求部件。CAD 替身仅在原单测内。 |
+| `tools/vv/real_case_e2e.py:1049–1059` | 原先直接取 board 层的 material。P1 有该键时照旧，否则读取该层各 region 的 material。默认 body=board，排除非 board 层，预先纳入请求部件的材料，按集合去重。A2 的期望包含关系不变。 |
 
-A/P1 全量 cache 归一化差异见 cache-comparison-full.json：编译器及 MPI compiler 的缓存类型 STRING/FILEPATH 与 UNINITIALIZED、两个 PETSC_LIBRARY_* 的 ADVANCED 标记；有效路径/值不变。所选全部环境值归一化一致。
+### 调用、注册与归属
 
-环境恢复命令（每端分别执行，随后加 PYTHONDONTWRITEBYTECODE=1、OMP_NUM_THREADS=2、OPENBLAS_NUM_THREADS=1、OMP_PROC_BIND=false、OpenMPI root 显式许可及仓库外观察钩子）：
+- INT 的唯一装配入口是 `run_synthetic("assembly", source_root(), assembly_params, inspect_assembly)`。共用 `test_real_case_thermal.py:53` 起的函数，先判 readiness，再在原 TemporaryDirectory 中调用 `run_item(kind, params, out_root, nps, repeat, source_root)`。发现 MPI 时取 [1,2]、repeat=2，串行两次、并行一次。失败沿用原退出，成功核对记录、result 分类与 inspect。就绪探测 warpage 不会执行该 kind。
+- `real_case_e2e/CMakeLists.txt:1–16` 和 `cmake/ChipcaeAutoTests.cmake:81–83` 注册 integration、numerical、vv，unit 去掉 numerical。TIMEOUT=1800，Python 退出 77 记 Skipped。ECAD、HDF5 和三个目标控制 CHIPCAE_IMPORT_EXE、CHIPCAE_PREVIEW_EXE、CHIPCAE_SOLVE_EXE，sp4_step_fixtures 提供 SP4_FIXTURE_GENERATOR。对应导入、预览网格、求解和夹具分别归 M1、M2、M3、INT。
+- `tests/solve/CMakeLists.txt:363–374` 在 MFEM、MPI、HDF5 后端和 chipcae_fvm 目标存在时注册默认 AMG，归 M3-LS。`solvers/fvm/{,elastic/}CMakeLists.txt` 的热和力学注册要求 BUILD_TESTS、MFEM 和 MFEM_USE_PETSC，归 M3。`tests/integration/fvm_case_e2e/CMakeLists.txt:1,185–204` 自动注册，输入目标提供 loader probe，ECAD、MFEM、MPI、HDF5 和三个 CLI 目标提供执行环境。该项按简报计入 M3 回归，驱动归 INT。只运行既有注册。
 
-```bash
-/workspace/tasks/full-ctest-env.sh /workspace/tasks/vv-int-hrv-p1-isolation-evidence/A/build /workspace/briefs/vv-int-hrv-p1-isolation.md
-```
+### 判断规则
 
-`A/env-exports.sh`（用户名已脱敏）：
+1. 三次专跑逐次要求退出 0、CTest Passed、无 SKIP 或 NEEDS-ATTENTION、记录退出 0、verdict=pass、needs_attention=[]，C1–C10、A1–A3 与就绪时 W1/W2/W4 均须为布尔 True。缺输出、null、跳过和 xfail 不计通过。标签轮独立保留。
+2. C7 校验两份完整串行 digest 逐位相等。用对应版本的 `decode_events`、`run_digest` 与 `digest_sha256` 从归档复算，涵盖网格、摘要、字段字节、迭代和残差。C8 要求每份串行与 np2 的 mesh_sha256 相同，分区分别为 [1]、[2]。T_max 与适用的 warpage_pv 均须有限，按 PARALLEL_RTOL=1e-8，非零分母取 `abs(parallel-serial)/abs(serial) <= 1e-8`，双零通过，串行单独为零则未定义、不通过。无 np2 不通过。
+3. A1 核对导入、部件、焊接数及缺陷等级。inspect 要求 lid、stiffener 均存在，各自有 footprint.box，无 polygon，hex 材料含 copper、fr4_eq，cut 单元总数为 0，welded_interfaces 为整数。A2 从 hex 和 cut 的 material_id 按各自材料名表作合法一基索引检查，保持 `set(expected) <= present`。A3 核对检查项集合、失败和缺失。W4 用两面固定 T_ref 的实际辅助解，warpage_pv、U_mag_max 及 hex/cut 位移分量均须为零。
+4. `solvers/fvm/src/thermal.cpp:384–445,503–530,568–598` 对非零右端要求正的 KSP reason、有限的 Dot2 相对残差且其范数不超过 configured_rtol × RHS 范数，校正步保留同一守卫。记录报告的常规双精度残差为 rho_double，失败诊断取 true_residual。不能用常规残差替换 Dot2 判断。零右端有独立分支。C4 约束 `abs(imbalance) <= 1e-9`，结果容差保留 energy_imbalance=1e-9 和 synthetic_noncut_warpage_rtol=0.05。后者不构成装配的 W5 实测。
+5. M 保留相同装配夹具。其驱动已支持额外的 mechanics 选项，原入口仍默认 fvm.solid。M 的 `_check_w4` 温度回读允许 4 ULP，A/P1 要求精确 T_ref，三端的零翘曲和零位移要求一致。M 的 thermal.cpp 另有 TSIRM 内层选项处理，未做任何选项注入。
 
-```bash
-export CMAKE_PREFIX_PATH=/workspace/deps/jsoncons:/workspace/hdf5-mpi:/workspace/tools/env
-export LIBRARY_PATH=/workspace/tools/env/lib:/workspace/deps/istepcli-occt76/usr/lib/x86_64-linux-gnu:/workspace/prototypes/p1-mfem-thinlayer/deps/petsc/lib:/workspace/hdf5-mpi/lib
-export LD_LIBRARY_PATH=/workspace/hdf5-mpi/lib:/workspace/tools/env/lib:/workspace/prototypes/p1-mfem-thinlayer/deps/mfem/lib:/workspace/deps/istepcli-occt76/usr/lib:/workspace/prototypes/p1-mfem-thinlayer/deps/petsc/lib:/workspace/deps/istepcli-occt76/usr/lib/x86_64-linux-gnu:/workspace/hdf5-serial/lib
-export PATH=/workspace/tasks/shim:/workspace/tools/env/bin:"$PATH"
-```
+<a id="environment"></a>
 
-展开配置命令：
+## 隔离、工具链和日志索引（实测）
 
-```bash
-cmake -S /workspace/tasks/vv-int-hrv-p1-isolation-evidence/A/src -B /workspace/tasks/vv-int-hrv-p1-isolation-evidence/A/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=/usr/bin/cc -DCMAKE_CXX_COMPILER=/usr/bin/c++ -DCHIPCAE_BUILD_TESTS=ON -DCHIPCAE_ENABLE_MPI=ON -DCHIPCAE_ENABLE_HDF5=ON -DCHIPCAE_ENABLE_PETSC=ON -DCHIPCAE_ENABLE_MFEM=ON -DCHIPCAE_ENABLE_JSONCONS=ON -DCHIPCAE_ENABLE_ECAD=ON -DCHIPCAE_ENABLE_OCCT=ON -DCHIPCAE_ASSEMBLY_GEOMETRY_AVAILABLE=ON -DMFEM_DIR=/workspace/prototypes/p1-mfem-thinlayer/deps/mfem/lib/cmake/mfem -DPETSC_DIR=/workspace/prototypes/p1-mfem-thinlayer/deps/petsc -DCMAKE_MODULE_PATH=/workspace/petsc-finders -DHDF5_DIR=/workspace/hdf5-mpi/cmake -DOpenCASCADE_DIR=/workspace/deps/istepcli-occt76/usr/lib/x86_64-linux-gnu/cmake/opencascade '-DCMAKE_PREFIX_PATH=/workspace/deps/jsoncons;/workspace/hdf5-mpi;/workspace/tools/env' -DCHIPCAE_REGION_UNION_CONVEX_REFERENCE=/workspace/tasks/diag-fvm-base-dm/baselines.json -DCHIPCAE_REGION_UNION_COMPARISON_BASE=881b6188493896b1583553aa7e378a540257c8b3 -DMPI_CXX_COMPILER=/workspace/tools/env/bin/mpicxx -DMPIEXEC_EXECUTABLE=/workspace/tools/env/bin/mpiexec
-```
+三端均在同一 Linux CPU box 取证。每端创建独立的 detached worktree、空 b 目录、logs 和 archive。报告工作树仅写本文。各自的 `before`、`built`、`pretest`、`after` 四对 .head 和 .status 存放原始 HEAD 与 porcelain。每次还核实当前分支名为空。以下命令各退出 0，四次 Git 检查具有相同输出。
 
-完整命令：
-
-```bash
-cmake -S /workspace/tasks/vv-int-hrv-p1-isolation-evidence/A/src -B /workspace/tasks/vv-int-hrv-p1-isolation-evidence/A/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=/usr/bin/cc -DCMAKE_CXX_COMPILER=/usr/bin/c++ -DCHIPCAE_BUILD_TESTS=ON -DCHIPCAE_ENABLE_MPI=ON -DCHIPCAE_ENABLE_HDF5=ON -DCHIPCAE_ENABLE_PETSC=ON -DCHIPCAE_ENABLE_MFEM=ON -DCHIPCAE_ENABLE_JSONCONS=ON -DCHIPCAE_ENABLE_ECAD=ON -DCHIPCAE_ENABLE_OCCT=ON -DCHIPCAE_ASSEMBLY_GEOMETRY_AVAILABLE=ON -DMFEM_DIR=/workspace/prototypes/p1-mfem-thinlayer/deps/mfem/lib/cmake/mfem -DPETSC_DIR=/workspace/prototypes/p1-mfem-thinlayer/deps/petsc -DCMAKE_MODULE_PATH=/workspace/petsc-finders -DHDF5_DIR=/workspace/hdf5-mpi/cmake -DOpenCASCADE_DIR=/workspace/deps/istepcli-occt76/usr/lib/x86_64-linux-gnu/cmake/opencascade '-DCMAKE_PREFIX_PATH=/workspace/deps/jsoncons;/workspace/hdf5-mpi;/workspace/tools/env' -DMPI_CXX_COMPILER=/workspace/tools/env/bin/mpicxx -DMPIEXEC_EXECUTABLE=/workspace/tools/env/bin/mpiexec
-```
-
-A/configure-attempt1：exit=1；墙钟=11.219s；采样单进程峰值=35.426 MiB；采样进程树峰值=80.301 MiB；超限记录=[]。日志 `A/configure-attempt1/stdout.log`、`stderr.log`、`result.json`。
-
-GNU time 未启用；仅有 /proc 采样峰值，不能保证捕获瞬时峰值（证据缺口）。
-
-A/configure：exit=0；墙钟=11.790s；采样单进程峰值=77.570 MiB；采样进程树峰值=80.898 MiB；超限记录=[]。日志 `A/configure/stdout.log`、`stderr.log`、`result.json`。
-
-GNU time 未启用；仅有 /proc 采样峰值，不能保证捕获瞬时峰值（证据缺口）。
-
-完整命令：
-
-```bash
-cmake --build /workspace/tasks/vv-int-hrv-p1-isolation-evidence/A/build --target chipcae-import chipcae-preview chipcae-solve sp4_step_fixtures fvm_case_loader_probe --parallel 2
-```
-
-A/build：exit=0；墙钟=249.519s；采样单进程峰值=1172.422 MiB；采样进程树峰值=2066.934 MiB；超限记录=[]。日志 `A/build/stdout.log`、`stderr.log`、`result.json`。
-
-GNU time 未启用；仅有 /proc 采样峰值，不能保证捕获瞬时峰值（证据缺口）。
-
-完整命令：
-
-```bash
-cmake --build /workspace/tasks/vv-int-hrv-p1-isolation-evidence/A/build --target chipcae_test_product_cli chipcae_test_fvm_thermal chipcae_test_fvm_elastic --parallel 2
-```
-
-A/build-support：exit=0；墙钟=16.712s；采样单进程峰值=394.188 MiB；采样进程树峰值=761.734 MiB；超限记录=[]。日志 `A/build-support/stdout.log`、`stderr.log`、`result.json`。
-
-GNU time 最大 RSS=397.81640625 MiB（`A/build-support/time.txt`）。
-
-完整命令：
-
-```bash
-ctest --test-dir /workspace/tasks/vv-int-hrv-p1-isolation-evidence/A/build -L vv -E '^realcase_real_case_(thermal|warpage)$' --output-on-failure -j2
-```
-
-A/vv：exit=8；墙钟=186.367s；采样单进程峰值=932.602 MiB；采样进程树峰值=1099.750 MiB；超限记录=[]。日志 `A/vv/stdout.log`、`stderr.log`、`result.json`。
-
-GNU time 最大 RSS=932.6015625 MiB（`A/vv/time.txt`）。
-
-完整命令：
-
-```bash
-ctest --test-dir /workspace/tasks/vv-int-hrv-p1-isolation-evidence/A/build -R '^realcase_real_case_unit$' --output-on-failure -j1
-```
-
-A/unit：exit=0；墙钟=51.623s；采样单进程峰值=71.363 MiB；采样进程树峰值=147.609 MiB；超限记录=[]。日志 `A/unit/stdout.log`、`stderr.log`、`result.json`。
-
-GNU time 最大 RSS=71.4921875 MiB（`A/unit/time.txt`）。
-
-完整命令：
-
-```bash
-ctest --test-dir /workspace/tasks/vv-int-hrv-p1-isolation-evidence/A/build -R '^realcase_real_case_assembly$' -V -j1
-```
-
-A/assembly-1：exit=8；墙钟=0.519s；采样单进程峰值=29.723 MiB；采样进程树峰值=80.516 MiB；超限记录=[]。日志 `A/assembly-1/stdout.log`、`stderr.log`、`result.json`。
-
-GNU time 最大 RSS=42.28515625 MiB（`A/assembly-1/time.txt`）。
-
-完整命令：
-
-```bash
-ctest --test-dir /workspace/tasks/vv-int-hrv-p1-isolation-evidence/A/build -R '^realcase_real_case_assembly$' -V -j1
-```
-
-A/assembly-2：exit=8；墙钟=0.518s；采样单进程峰值=1.387 MiB；采样进程树峰值=1.387 MiB；超限记录=[]。日志 `A/assembly-2/stdout.log`、`stderr.log`、`result.json`。
-
-GNU time 最大 RSS=42.6796875 MiB（`A/assembly-2/time.txt`）。
-
-完整命令：
-
-```bash
-ctest --test-dir /workspace/tasks/vv-int-hrv-p1-isolation-evidence/A/build -R '^realcase_real_case_assembly$' -V -j1
-```
-
-A/assembly-3：exit=8；墙钟=0.518s；采样单进程峰值=1.453 MiB；采样进程树峰值=1.453 MiB；超限记录=[]。日志 `A/assembly-3/stdout.log`、`stderr.log`、`result.json`。
-
-GNU time 最大 RSS=42.859375 MiB（`A/assembly-3/time.txt`）。
-
-完整命令：
-
-```bash
-ctest --test-dir /workspace/tasks/vv-int-hrv-p1-isolation-evidence/A/build -R '^(solve_fvm_default_amg|solve_fvm_thermal|solve_fvm_elastic|fvm_fvm_case_e2e)$' --output-on-failure -j1
-```
-
-A/m3：exit=0；墙钟=462.411s；采样单进程峰值=1110.152 MiB；采样进程树峰值=2144.176 MiB；超限记录=[]。日志 `A/m3/stdout.log`、`stderr.log`、`result.json`。
-
-GNU time 最大 RSS=1111.47265625 MiB（`A/m3/time.txt`）。
-
-```bash
-/workspace/tasks/full-ctest-env.sh /workspace/tasks/vv-int-hrv-p1-isolation-evidence/P1/build /workspace/briefs/vv-int-hrv-p1-isolation.md
-```
-
-`P1/env-exports.sh`（用户名已脱敏）：
-
-```bash
-export CMAKE_PREFIX_PATH=/workspace/deps/jsoncons:/workspace/hdf5-mpi:/workspace/tools/env
-export LIBRARY_PATH=/workspace/tools/env/lib:/workspace/deps/istepcli-occt76/usr/lib/x86_64-linux-gnu:/workspace/prototypes/p1-mfem-thinlayer/deps/petsc/lib:/workspace/hdf5-mpi/lib
-export LD_LIBRARY_PATH=/workspace/hdf5-mpi/lib:/workspace/tools/env/lib:/workspace/prototypes/p1-mfem-thinlayer/deps/mfem/lib:/workspace/deps/istepcli-occt76/usr/lib:/workspace/prototypes/p1-mfem-thinlayer/deps/petsc/lib:/workspace/deps/istepcli-occt76/usr/lib/x86_64-linux-gnu:/workspace/hdf5-serial/lib
-export PATH=/workspace/tasks/shim:/workspace/tools/env/bin:"$PATH"
-```
-
-展开配置命令：
-
-```bash
-cmake -S /workspace/tasks/vv-int-hrv-p1-isolation-evidence/P1/src -B /workspace/tasks/vv-int-hrv-p1-isolation-evidence/P1/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=/usr/bin/cc -DCMAKE_CXX_COMPILER=/usr/bin/c++ -DCHIPCAE_BUILD_TESTS=ON -DCHIPCAE_ENABLE_MPI=ON -DCHIPCAE_ENABLE_HDF5=ON -DCHIPCAE_ENABLE_PETSC=ON -DCHIPCAE_ENABLE_MFEM=ON -DCHIPCAE_ENABLE_JSONCONS=ON -DCHIPCAE_ENABLE_ECAD=ON -DCHIPCAE_ENABLE_OCCT=ON -DCHIPCAE_ASSEMBLY_GEOMETRY_AVAILABLE=ON -DMFEM_DIR=/workspace/prototypes/p1-mfem-thinlayer/deps/mfem/lib/cmake/mfem -DPETSC_DIR=/workspace/prototypes/p1-mfem-thinlayer/deps/petsc -DCMAKE_MODULE_PATH=/workspace/petsc-finders -DHDF5_DIR=/workspace/hdf5-mpi/cmake -DOpenCASCADE_DIR=/workspace/deps/istepcli-occt76/usr/lib/x86_64-linux-gnu/cmake/opencascade '-DCMAKE_PREFIX_PATH=/workspace/deps/jsoncons;/workspace/hdf5-mpi;/workspace/tools/env' -DCHIPCAE_REGION_UNION_CONVEX_REFERENCE=/workspace/tasks/diag-fvm-base-dm/baselines.json -DCHIPCAE_REGION_UNION_COMPARISON_BASE=881b6188493896b1583553aa7e378a540257c8b3 -DMPI_CXX_COMPILER=/workspace/tools/env/bin/mpicxx -DMPIEXEC_EXECUTABLE=/workspace/tools/env/bin/mpiexec
-```
-
-P1/configure：exit=0；墙钟=17.831s；采样单进程峰值=83.164 MiB；采样进程树峰值=86.496 MiB；超限记录=[]。日志 `P1/configure/stdout.log`、`stderr.log`、`result.json`。
-
-GNU time 未启用；仅有 /proc 采样峰值，不能保证捕获瞬时峰值（证据缺口）。
-
-完整命令：
-
-```bash
-cmake --build /workspace/tasks/vv-int-hrv-p1-isolation-evidence/P1/build --target chipcae-import chipcae-preview chipcae-solve sp4_step_fixtures fvm_case_loader_probe chipcae_test_product_cli chipcae_test_fvm_thermal chipcae_test_fvm_elastic --parallel 2
-```
-
-P1/build：exit=0；墙钟=236.795s；采样单进程峰值=1168.535 MiB；采样进程树峰值=2076.242 MiB；超限记录=[]。日志 `P1/build/stdout.log`、`stderr.log`、`result.json`。
-
-GNU time 最大 RSS=1172.58984375 MiB（`P1/build/time.txt`）。
-
-```bash
-/workspace/tasks/full-ctest-env.sh /workspace/tasks/vv-int-hrv-p1-isolation-evidence/M/build /workspace/briefs/vv-int-hrv-p1-isolation.md
-```
-
-`M/env-exports.sh`（用户名已脱敏）：
-
-```bash
-export CMAKE_PREFIX_PATH=/workspace/deps/jsoncons:/workspace/hdf5-mpi:/workspace/tools/env
-export LIBRARY_PATH=/workspace/tools/env/lib:/workspace/deps/istepcli-occt76/usr/lib/x86_64-linux-gnu:/workspace/prototypes/p1-mfem-thinlayer/deps/petsc/lib:/workspace/hdf5-mpi/lib
-export LD_LIBRARY_PATH=/workspace/hdf5-mpi/lib:/workspace/tools/env/lib:/workspace/prototypes/p1-mfem-thinlayer/deps/mfem/lib:/workspace/deps/istepcli-occt76/usr/lib:/workspace/prototypes/p1-mfem-thinlayer/deps/petsc/lib:/workspace/deps/istepcli-occt76/usr/lib/x86_64-linux-gnu:/workspace/hdf5-serial/lib
-export PATH=/workspace/tasks/shim:/workspace/tools/env/bin:"$PATH"
-```
-
-展开配置命令：
-
-```bash
-cmake -S /workspace/tasks/vv-int-hrv-p1-isolation-evidence/M/src -B /workspace/tasks/vv-int-hrv-p1-isolation-evidence/M/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=/usr/bin/cc -DCMAKE_CXX_COMPILER=/usr/bin/c++ -DCHIPCAE_BUILD_TESTS=ON -DCHIPCAE_ENABLE_MPI=ON -DCHIPCAE_ENABLE_HDF5=ON -DCHIPCAE_ENABLE_PETSC=ON -DCHIPCAE_ENABLE_MFEM=ON -DCHIPCAE_ENABLE_JSONCONS=ON -DCHIPCAE_ENABLE_ECAD=ON -DCHIPCAE_ENABLE_OCCT=ON -DCHIPCAE_ASSEMBLY_GEOMETRY_AVAILABLE=ON -DMFEM_DIR=/workspace/prototypes/p1-mfem-thinlayer/deps/mfem/lib/cmake/mfem -DPETSC_DIR=/workspace/prototypes/p1-mfem-thinlayer/deps/petsc -DCMAKE_MODULE_PATH=/workspace/petsc-finders -DHDF5_DIR=/workspace/hdf5-mpi/cmake -DOpenCASCADE_DIR=/workspace/deps/istepcli-occt76/usr/lib/x86_64-linux-gnu/cmake/opencascade '-DCMAKE_PREFIX_PATH=/workspace/deps/jsoncons;/workspace/hdf5-mpi;/workspace/tools/env' -DCHIPCAE_REGION_UNION_CONVEX_REFERENCE=/workspace/tasks/diag-fvm-base-dm/baselines.json -DCHIPCAE_REGION_UNION_COMPARISON_BASE=881b6188493896b1583553aa7e378a540257c8b3 -DMPI_CXX_COMPILER=/workspace/tools/env/bin/mpicxx -DMPIEXEC_EXECUTABLE=/workspace/tools/env/bin/mpiexec
-```
-
-M/configure：exit=0；墙钟=20.722s；采样单进程峰值=88.648 MiB；采样进程树峰值=93.605 MiB；超限记录=[]。日志 `M/configure/stdout.log`、`stderr.log`、`result.json`。
-
-GNU time 最大 RSS=88.9921875 MiB（`M/configure/time.txt`）。
-
-完整命令：
-
-```bash
-cmake --build /workspace/tasks/vv-int-hrv-p1-isolation-evidence/M/build --target chipcae-import chipcae-preview chipcae-solve sp4_step_fixtures --parallel 2
-```
-
-M/build：exit=0；墙钟=237.479s；采样单进程峰值=1174.297 MiB；采样进程树峰值=2052.156 MiB；超限记录=[]。日志 `M/build/stdout.log`、`stderr.log`、`result.json`。
-
-GNU time 最大 RSS=1175.80078125 MiB（`M/build/time.txt`）。
-
-未启动的计划执行命令（退出码均为“未运行”，不以 shell 的其它退出码代替）：
-
-P1/vv：未运行；首因：用户越界停止规则。
-
-```bash
-ctest --test-dir /workspace/tasks/vv-int-hrv-p1-isolation-evidence/P1/build -L vv -E '^realcase_real_case_(thermal|warpage)$' --output-on-failure -j2
-```
-
-P1/unit：未运行；首因：用户越界停止规则。
-
-```bash
-ctest --test-dir /workspace/tasks/vv-int-hrv-p1-isolation-evidence/P1/build -R '^realcase_real_case_unit$' --output-on-failure -j1
-```
-
-P1/assembly-1：未运行；首因：用户越界停止规则。
-
-```bash
-ctest --test-dir /workspace/tasks/vv-int-hrv-p1-isolation-evidence/P1/build -R '^realcase_real_case_assembly$' -V -j1
-```
-
-P1/assembly-2：未运行；首因：用户越界停止规则。
-
-```bash
-ctest --test-dir /workspace/tasks/vv-int-hrv-p1-isolation-evidence/P1/build -R '^realcase_real_case_assembly$' -V -j1
-```
-
-P1/assembly-3：未运行；首因：用户越界停止规则。
-
-```bash
-ctest --test-dir /workspace/tasks/vv-int-hrv-p1-isolation-evidence/P1/build -R '^realcase_real_case_assembly$' -V -j1
-```
-
-P1/m3：未运行；首因：用户越界停止规则。
-
-```bash
-ctest --test-dir /workspace/tasks/vv-int-hrv-p1-isolation-evidence/P1/build -R '^(solve_fvm_default_amg|solve_fvm_thermal|solve_fvm_elastic|fvm_fvm_case_e2e)$' --output-on-failure -j1
-```
-
-M/assembly-1：未运行；首因：用户越界停止规则。
-
-```bash
-ctest --test-dir /workspace/tasks/vv-int-hrv-p1-isolation-evidence/M/build -R '^realcase_real_case_assembly$' -V -j1
-```
-
-M/assembly-2：未运行；首因：用户越界停止规则。
-
-```bash
-ctest --test-dir /workspace/tasks/vv-int-hrv-p1-isolation-evidence/M/build -R '^realcase_real_case_assembly$' -V -j1
-```
-
-M/assembly-3：未运行；首因：用户越界停止规则。
-
-```bash
-ctest --test-dir /workspace/tasks/vv-int-hrv-p1-isolation-evidence/M/build -R '^realcase_real_case_assembly$' -V -j1
-```
-
-## 注册原文（实测）
-
-`A/list-vv-postbuild`：
-
-```bash
-ctest --test-dir /workspace/tasks/vv-int-hrv-p1-isolation-evidence/A/build -N -L vv
-```
+| 端 | 四次 HEAD | 四次 porcelain | 状态 |
+| --- | --- | --- | --- |
+| A | `3785413d42c53e312fdd984d6f38952a2bf049f2` | 空 / 空 / 空 / 空 | 分离头 |
+| P1 | `4e048294db17e0de48293ada7cc6fb550c805ff6` | 空 / 空 / 空 / 空 | 分离头 |
+| M | `e940205240ba7640cb767ebcdf2f49bc308d039f` | 空 / 空 / 空 / 空 | 分离头 |
 
 ```text
-Test project /workspace/tasks/vv-int-hrv-p1-isolation-evidence/A/build
+git worktree add --detach /workspace/tmp/hrv.Q6SpjQ/A/src 3785413d42c53e312fdd984d6f38952a2bf049f2
+git -C /workspace/tmp/hrv.Q6SpjQ/A/src rev-parse HEAD
+git -C /workspace/tmp/hrv.Q6SpjQ/A/src status --porcelain
+git -C /workspace/tmp/hrv.Q6SpjQ/A/src branch --show-current
+/workspace/tasks/full-ctest-env.sh /workspace/tmp/hrv.Q6SpjQ/A/b /workspace/briefs/vv-int-hrv-p1-isolation.md
+git worktree add --detach /workspace/tmp/hrv.Q6SpjQ/P1/src 4e048294db17e0de48293ada7cc6fb550c805ff6
+git -C /workspace/tmp/hrv.Q6SpjQ/P1/src rev-parse HEAD
+git -C /workspace/tmp/hrv.Q6SpjQ/P1/src status --porcelain
+git -C /workspace/tmp/hrv.Q6SpjQ/P1/src branch --show-current
+/workspace/tasks/full-ctest-env.sh /workspace/tmp/hrv.Q6SpjQ/P1/b /workspace/briefs/vv-int-hrv-p1-isolation.md
+git worktree add --detach /workspace/tmp/hrv.Q6SpjQ/M/src e940205240ba7640cb767ebcdf2f49bc308d039f
+git -C /workspace/tmp/hrv.Q6SpjQ/M/src rev-parse HEAD
+git -C /workspace/tmp/hrv.Q6SpjQ/M/src status --porcelain
+git -C /workspace/tmp/hrv.Q6SpjQ/M/src branch --show-current
+/workspace/tasks/full-ctest-env.sh /workspace/tmp/hrv.Q6SpjQ/M/b /workspace/briefs/vv-int-hrv-p1-isolation.md
+```
+
+按 vv-brief 第 3 条，配置前、构建前和 CTest 前分别读取 full-ctest-env.sh 的 export 输出，按轮保存为 initial、effective 和 testenv 的 .sh 与 .json。保持 shim 优先，未使用绝对路径的构建或测试工具，设置 CCACHE_DISABLE=1，各端独立 CCACHE_DIR。CMakeCache 归档为 cache.txt 和 after-cache.txt。归一化仅替换各端的独立路径。
+
+A/P1 归一化后各 801 个缓存键（含类型）逐值一致，配置和构建命令、恢复后的环境相同。M 也有 801 键，仅 CMAKE_NUMBER_OF_MAKEFILES:INTERNAL 不同（A/P1 112，M 119）。M 仅构建装配所需四个目标。归一化比较见 compare.log、cache.txt.diff.json、after-cache.txt.diff.json 和 versions.diff，后者另忽略动态库装载地址。
+
+三端运行期公共值如下。PATH 仅列工具查找前缀，末尾沿用进程原 PATH。另以 PYTHONPATH 注入唯一的库外观察目录，HRV_ARCHIVE 和 TMPDIR 每轮独立。配置前的初始 CMAKE_PREFIX_PATH 和 LD_LIBRARY_PATH 也单列。
+
+```text
+CCACHE_DISABLE=1
+CMAKE_BUILD_PARALLEL_LEVEL=2
+CMAKE_CXX_COMPILER_LAUNCHER=
+CMAKE_C_COMPILER_LAUNCHER=
+CMAKE_PREFIX_PATH=/workspace/deps/jsoncons:/workspace/hdf5-mpi:/workspace/tools/env
+LANG=C.UTF-8
+LC_ALL=C.UTF-8
+LC_CTYPE=C.UTF-8
+LD_LIBRARY_PATH=/workspace/hdf5-mpi/lib:/workspace/tools/env/lib:/workspace/prototypes/p1-mfem-thinlayer/deps/mfem/lib:/workspace/deps/istepcli-occt76/usr/lib:/workspace/prototypes/p1-mfem-thinlayer/deps/petsc/lib:/workspace/deps/istepcli-occt76/usr/lib/x86_64-linux-gnu:/workspace/hdf5-serial/lib
+LIBRARY_PATH=/workspace/tools/env/lib:/workspace/deps/istepcli-occt76/usr/lib/x86_64-linux-gnu:/workspace/prototypes/p1-mfem-thinlayer/deps/petsc/lib:/workspace/hdf5-mpi/lib
+OMP_NUM_THREADS=2
+OMP_PROC_BIND=false
+OPENBLAS_NUM_THREADS=1
+PYTHONDONTWRITEBYTECODE=1
+PATH=/workspace/tasks/shim:/workspace/tools/env/bin:<original>
+initial.CMAKE_PREFIX_PATH=/workspace/deps/jsoncons:/workspace/tools/env
+initial.LD_LIBRARY_PATH=/workspace/prototypes/p1-mfem-thinlayer/deps/petsc/lib:/workspace/hdf5-serial/lib
+```
+
+每端 `versions` 保存 cmake、ctest、ninja、cc、c++、mpiexec、ldd 的 --version、Python/h5py/NumPy 查询、模块配置、头文件版本及每个可执行文件的 ldd。工具和依赖查询均退出 0。
+
+| 项目 | 有效值和依据 |
+| --- | --- |
+| 工具 | CMake / CTest 4.5.0，Ninja 1.12.1，GNU C/C++ 14.2.0，glibc 2.41，Release，C++20 |
+| 后端 | MPI CXX 接口 3.1，mpiexec 为 Open MPI 5.0.11，MFEM 4.10.0（41000，MPI、PETSc ON，CUDA OFF），PETSc 3.26.1 |
+| HDF5 | C/C++ 为并行 1.14.6，H5_HAVE_PARALLEL 已检测，libhdf5.so.310。Python 3.12.16，h5py 3.16.0 使用 HDF5 2.0.0，NumPy 2.5.5 |
+| 导入和几何 | OCCT 7.6.3，jsoncons 1.4.0，Expat 2.10.0，assembly-capabilities.json 的 geometry=ON |
+| 动态库 | libmpi.so.40 来自工具环境，libpetsc.so.3.26 来自 PETSc 前缀，libhdf5.so.310 来自 hdf5-mpi，libTKSTEP.so.7 / libTKCAF.so.7 来自 OCCT。配置有运行库搜索路径遮蔽警告，实际 ldd 无 not found |
+| 缓存开关 | CHIPCAE_BUILD_TESTS、CHIPCAE_ENABLE_{HDF5,PETSC,MFEM,ECAD,MPI,JSONCONS,OCCT}、CHIPCAE_ASSEMBLY_GEOMETRY_AVAILABLE 全为 ON，CHIPCAE_RESULTS_PARALLEL_HDF5=1。GUI 和 Kokkos 关闭，未把其它模块缺注册提示计为本卡运行 |
+| 注册依赖 | 配置时传入既有 PieceUnion 合成参考 JSON 及比较提交以满足无关注册依赖，未执行该比较或将该文件用作本卡运行结果 |
+
+每端 binaries.json 记录绝对定位、执行位与全长 SHA-256，下列为哈希前 16 位。M 未要求的支持目标标为范围外。
+
+| 可执行文件 | A | P1 | M |
+| --- | --- | --- | --- |
+| chipcae-import | 433c3f3aedd3a931 | 433c3f3aedd3a931 | dc723932cb7ed978 |
+| chipcae-preview | a08d2743025cff19 | a08d2743025cff19 | b5dd18741bd6fc13 |
+| chipcae-solve | 1d72a3fa9cfbbab9 | 3f43eaf2f7674899 | 83d64a17ba632847 |
+| sp4_step_fixtures | 8ab0c2d7900aa7cd | 8ab0c2d7900aa7cd | 8ab0c2d7900aa7cd |
+| fvm_case_loader_probe | e4d985bace07bc21 | e4d985bace07bc21 | 范围外 |
+| chipcae_test_product_cli | d424ee0f2501505c | c9f930570a60e361 | 范围外 |
+| chipcae_test_fvm_thermal | 6235e4411c247e18 | 8b7bc40da5f2fa75 | 范围外 |
+| chipcae_test_fvm_elastic | 613569a50ec8da58 | 3b80b7a075b4b262 | 范围外 |
+| mpiexec | 9c9c85cd0e9fdd9a | 9c9c85cd0e9fdd9a | 9c9c85cd0e9fdd9a |
+
+### 清理前取证和追溯
+
+外部 sitecustomize 使用 sys.setprofile，仅观察装配脚本。记录 run_item 的入参，在 _measured 的求解入口核资源，达标后返回原调用，在 tempfile.TemporaryDirectory.cleanup 入口同步复制整棵临时树。没有替换被测函数、输入、返回值或异常。自检在 2026-12-17T17:04:04+08:00，可用 9151900 KiB，load1=5.7。正常和抛异常各一轮，二者各两文件逐字节相同，异常原样传播，源目录均清理。证据见 self/PASS、self/observer.jsonl、self/defer。
+
+库外 SHA256SUMS 索引根标识 `hrv.Q6SpjQ`，交接摘要记录完整归档路径。11 份清理前副本共 555 个文件，A 为 4 × 17，P1 为 4 × 94，M 为 3 × 37。identity.log、commits、stats、diff、diff3、gates 对应身份及静态差异。每轮 `端/archive/轮/observer.jsonl` 记录入口、各 solve 启动快照及原清理位置，同层 .sha256 保存逐文件哈希。归档内按原相对路径留存实际生成的 STEP、装配、材料、stack、case/profile、run_record.json 和 .md、result.json、cmd.txt、logs、manifest、VTKHDF、readback、events.bin。解码事件和复算 digest 放在临时树副本外。analysis.json 是各端只读核对结果。没有独立辅助复跑。W4 属于原 CTest 内部求解。
+
+## 续做与偏离（引用，独立于本轮）
+
+此前 `583b3638351dfcd8d99fa0d435ab944557d545e1` 的报告与 `5288e9c9d18773c55ca975d66133600dbde87946` 的只读复核保留在 Git 历史中。前次 M 为 `08d5f80525ba4a7169e9c56f2fa49721de869498`，复核时 M 为 `22bd8afb6e3223843cd97c01ad7ed1544dc3781f`。两者都没有专跑装配结果。前一轮 A 的标签实测 32 Passed、4 Failed、2 Skipped，退出 8，unit 通过，装配专跑三次均失败，M3 四项通过。P1 当时未运行。下表只留历史首错和定位，根目录为旧归档 `vv-int-hrv-p1-isolation-evidence`。
+
+| 历史 A Failed | 原文或原因 | 旧日志 | 归属 |
+| --- | --- | --- | --- |
+| field_compare_fem_fvm | 缺 3-2-1 constrained_dofs=6 (3+2+1) | A/vv/stdout.log:52–63 | INT / M3 |
+| field_compare_unit | real output destination is inside a git tree | A/vv/stdout.log:116–128 | INFRA / INT |
+| real_case_crosscheck_cli | real output destination is inside a git tree | A/vv/stdout.log:209–227 | INFRA / INT |
+| realcase_real_case_assembly | usage error: invalid or duplicate material id | A/vv/stdout.log:133–177、A/assembly-{1,2,3}/stdout.log | INT |
+
+前次还跳过 vvccx_regen_l1 和 field_compare_outline_bbox，见旧 A/vv/ctest-temporary/LastTest.log。前次因通用停线提示中断。依本次简报修订及 [U-20261217-107]，跨模块红项入表后继续。本次只更新已有的唯一 README，未新增失败测试提交，未重写既有提交。首轮的配置尝试、失败记录和复核索引均留在原归档，未复用其构建、二进制或测试结果。
+
+本轮重新隔离三个端点。未改源文件、测试、断言或注册。仅 Markdown 有差异，clang-format 23.1.5 的 -i 和 --dry-run --Werror 无适用文件。配置及构建临时目录与 CTest 临时目录分开。发现原临时根和系统默认临时根的父目录均有 .git 标记，故在首条 CTest 前统一选择另一处无该标记的独立临时根。两端选择一致，保留 `tools/vv/field_compare.py:384–388` 的原路径检查。历史红项不因新路径的结果而撤销。
+
+<a id="commands"></a>
+
+## 执行顺序、资源与完整命令（实测）
+
+下列命令及列名保留不含用户名的公共构建路径，省略用户目录和无关环境。所有构建树、日志和临时输出在仓库外。配置与构建使用各自的 /tmp/hrv.Q6SpjQ/端/轮，CTest 的 TMPDIR 为 /var/tmp/hrv.Q6SpjQ/端/轮，归档根为 /workspace/tmp/hrv.Q6SpjQ/端/archive/轮。每端日志键 `端/轮` 对应 `端/logs/轮/`，含 cmd、pre、out、err、time、result，实跑另留 Testing/LastTest.log 和可用的 LastTestsFailed.log。原始命令、退出码及 stdout/stderr 分开存放。
+
+时间为当地时间 UTC+8。启动前从 /proc/meminfo 与 /proc/loadavg 读取 MemAvailable 和一分钟负载。低于 4194304 KiB 或高于 6 暂缓，每 15 秒再查，内部求解每 10 秒再查。墙钟含共享队列等待，不含门前暂缓。RSS 列为 GNU time -v 的最大常驻集，另列约 100 ms 轮询子进程 VmHWM 的最大观测值。两种口径均非进程树相加。实跑子进程单个 VmRSS 超过 4096 MiB 时停止该进程，排队命令不终止。采样可能漏掉短峰。
+
+| 端/轮 | 启动 | 可用 KiB | load1 | 退出 | 墙钟 s | RSS KiB | VmHWM KiB |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| A/config | 12-17 17:01:26 | 9003680 | 4.85 | 0 | 17.865 | 88888 | 89124 |
+| A/build | 12-17 17:03:59 | 9363372 | 5.85 | 0 | 214.366 | 1201488 | 1201100 |
+| A/Nall | 12-17 17:07:38 | 8091508 | 5.83 | 0 | 0.101 | 19276 | 208 |
+| A/Nfilter | 12-17 17:07:38 | 8115572 | 5.83 | 0 | 0.101 | 19592 | 208 |
+| A/vv | 12-17 17:07:38 | 8151108 | 5.83 | 8 | 140.014 | 956200 | 956760 |
+| A/Npair | 12-17 17:10:13 | 8329424 | 5.49 | 0 | 0.101 | 18980 | 12 |
+| A/unit | 12-17 17:10:13 | 8318764 | 5.49 | 0 | 43.096 | 73952 | 74192 |
+| A/asm1 | 12-17 17:10:57 | 8067560 | 5.21 | 8 | 0.406 | 43816 | 27124 |
+| A/asm2 | 12-17 17:10:57 | 8090624 | 5.21 | 8 | 0.302 | 44088 | 27024 |
+| A/asm3 | 12-17 17:10:57 | 8063480 | 5.21 | 8 | 0.302 | 43776 | 27236 |
+| A/Nm3 | 12-17 17:10:58 | 8039748 | 5.11 | 0 | 0.101 | 18960 | 252 |
+| A/m3 | 12-17 17:10:58 | 8043792 | 5.11 | 0 | 458.311 | 1138468 | 1138340 |
+| P1/config | 12-17 17:07:34 | 8221860 | 5.99 | 0 | 15.818 | 88756 | 89200 |
+| P1/build | 12-17 17:07:49 | 8072268 | 5.78 | 0 | 215.735 | 1200540 | 1200688 |
+| P1/Nall | 12-17 17:18:36 | 8368852 | 5.49 | 0 | 0.101 | 19740 | 188 |
+| P1/Nfilter | 12-17 17:18:36 | 8369956 | 5.49 | 0 | 0.101 | 19812 | 192 |
+| P1/vv | 12-17 17:18:37 | 8361896 | 5.49 | 8 | 447.582 | 956580 | 957072 |
+| P1/Npair | 12-17 17:26:04 | 8052620 | 5.7 | 0 | 0.101 | 19564 | 24 |
+| P1/unit | 12-17 17:26:04 | 8096572 | 5.7 | 0 | 43.346 | 73584 | 74120 |
+| P1/asm1 | 12-17 17:26:48 | 8682428 | 4.99 | 0 | 18.451 | 225552 | 225552 |
+| P1/asm2 | 12-17 17:27:06 | 8584544 | 5.16 | 0 | 18.753 | 225632 | 225632 |
+| P1/asm3 | 12-17 17:27:25 | 8782276 | 4.95 | 0 | 19.372 | 225572 | 225572 |
+| P1/Nm3 | 12-17 17:27:44 | 8755796 | 4.2 | 0 | 0.102 | 19664 | 1552 |
+| P1/m3 | 12-17 17:27:44 | 8739996 | 4.2 | 0 | 446.68 | 1138516 | 1138236 |
+| M/config | 12-17 17:11:25 | 8749452 | 5.65 | 0 | 16.432 | 92132 | 92332 |
+| M/build | 12-17 17:11:42 | 8798112 | 5.52 | 0 | 214.351 | 1203576 | 1203288 |
+| M/Nasm | 12-17 17:35:11 | 8986040 | 1.97 | 0 | 0.101 | 18924 | 24 |
+| M/asm1 | 12-17 17:35:11 | 8977848 | 1.97 | 8 | 2.117 | 52352 | 51964 |
+| M/asm2 | 12-17 17:35:14 | 8912576 | 1.97 | 8 | 2.016 | 52172 | 51992 |
+| M/asm3 | 12-17 17:35:16 | 8909108 | 1.81 | 8 | 2.117 | 52368 | 52060 |
+
+各轮未记录进程超限或被监控器终止。启动时钟、门前暂缓和命令墙钟分开记录。暂缓逐次原始快照见对应 `defer`，下表列配置、构建和 CTest 调用前的暂缓。内部求解的等待另见 P1 表及 observer.jsonl。
+
+| 端/轮 | 采样次数 | 首次 | 末次 | 最小可用 KiB | 最大 load1 |
+| --- | --- | --- | --- | --- | --- |
+| A/build | 9 | 12-17T17:01:44 | 12-17T17:03:44 | 7799668 | 11.15 |
+| A/Npair | 1 | 12-17T17:09:58 | 12-17T17:09:58 | 7832912 | 6.29 |
+
+### 实际配置、构建、列名及运行命令
+
+均在各端独立目录中执行。先 A 后 P1 再 M 指 CTest 顺序。构建按 A、P1、M 串行提交，资源门允许时下一端构建可与上一端的 CTest 重叠。全部命令经同一 shim 共享队列调度，单命令最多 -j2。
+
+```text
+$ cmake -S /workspace/tmp/hrv.Q6SpjQ/A/src -B /workspace/tmp/hrv.Q6SpjQ/A/b -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=/usr/bin/cc -DCMAKE_CXX_COMPILER=/usr/bin/c++ -DCHIPCAE_BUILD_TESTS=ON -DCHIPCAE_ENABLE_MPI=ON -DCHIPCAE_ENABLE_HDF5=ON -DCHIPCAE_ENABLE_PETSC=ON -DCHIPCAE_ENABLE_MFEM=ON -DCHIPCAE_ENABLE_JSONCONS=ON -DCHIPCAE_ENABLE_ECAD=ON -DCHIPCAE_ENABLE_OCCT=ON -DCHIPCAE_ASSEMBLY_GEOMETRY_AVAILABLE=ON -DMFEM_DIR=/workspace/prototypes/p1-mfem-thinlayer/deps/mfem/lib/cmake/mfem -DPETSC_DIR=/workspace/prototypes/p1-mfem-thinlayer/deps/petsc -DCMAKE_MODULE_PATH=/workspace/petsc-finders -DHDF5_DIR=/workspace/hdf5-mpi/cmake -DOpenCASCADE_DIR=/workspace/deps/istepcli-occt76/usr/lib/x86_64-linux-gnu/cmake/opencascade '-DCMAKE_PREFIX_PATH=/workspace/deps/jsoncons;/workspace/hdf5-mpi;/workspace/tools/env' -DCHIPCAE_REGION_UNION_CONVEX_REFERENCE=/workspace/tasks/diag-fvm-base-dm/baselines.json -DCHIPCAE_REGION_UNION_COMPARISON_BASE=881b6188493896b1583553aa7e378a540257c8b3 -DMPI_CXX_COMPILER=/workspace/tools/env/bin/mpicxx -DMPIEXEC_EXECUTABLE=/workspace/tools/env/bin/mpiexec
+rc=0  # A/config
+$ cmake --build /workspace/tmp/hrv.Q6SpjQ/A/b --target chipcae-import chipcae-preview chipcae-solve sp4_step_fixtures fvm_case_loader_probe chipcae_test_product_cli chipcae_test_fvm_thermal chipcae_test_fvm_elastic --parallel 2
+rc=0  # A/build
+$ ctest --test-dir /workspace/tmp/hrv.Q6SpjQ/A/b -N -L vv
+rc=0  # A/Nall
+$ ctest --test-dir /workspace/tmp/hrv.Q6SpjQ/A/b -N -L vv -E '^realcase_real_case_(thermal|warpage)$'
+rc=0  # A/Nfilter
+$ ctest --test-dir /workspace/tmp/hrv.Q6SpjQ/A/b -L vv -E '^realcase_real_case_(thermal|warpage)$' --output-on-failure -j2
+rc=8  # A/vv
+$ ctest --test-dir /workspace/tmp/hrv.Q6SpjQ/A/b -N -R '^realcase_real_case_(unit|assembly)$'
+rc=0  # A/Npair
+$ ctest --test-dir /workspace/tmp/hrv.Q6SpjQ/A/b -R '^realcase_real_case_unit$' --output-on-failure -j1
+rc=0  # A/unit
+$ ctest --test-dir /workspace/tmp/hrv.Q6SpjQ/A/b -R '^realcase_real_case_assembly$' -V -j1
+rc=8  # A/asm1
+$ ctest --test-dir /workspace/tmp/hrv.Q6SpjQ/A/b -R '^realcase_real_case_assembly$' -V -j1
+rc=8  # A/asm2
+$ ctest --test-dir /workspace/tmp/hrv.Q6SpjQ/A/b -R '^realcase_real_case_assembly$' -V -j1
+rc=8  # A/asm3
+$ ctest --test-dir /workspace/tmp/hrv.Q6SpjQ/A/b -N -R '^(solve_fvm_default_amg|solve_fvm_thermal|solve_fvm_elastic|fvm_fvm_case_e2e)$'
+rc=0  # A/Nm3
+$ ctest --test-dir /workspace/tmp/hrv.Q6SpjQ/A/b -R '^(solve_fvm_default_amg|solve_fvm_thermal|solve_fvm_elastic|fvm_fvm_case_e2e)$' --output-on-failure -j1
+rc=0  # A/m3
+$ cmake -S /workspace/tmp/hrv.Q6SpjQ/P1/src -B /workspace/tmp/hrv.Q6SpjQ/P1/b -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=/usr/bin/cc -DCMAKE_CXX_COMPILER=/usr/bin/c++ -DCHIPCAE_BUILD_TESTS=ON -DCHIPCAE_ENABLE_MPI=ON -DCHIPCAE_ENABLE_HDF5=ON -DCHIPCAE_ENABLE_PETSC=ON -DCHIPCAE_ENABLE_MFEM=ON -DCHIPCAE_ENABLE_JSONCONS=ON -DCHIPCAE_ENABLE_ECAD=ON -DCHIPCAE_ENABLE_OCCT=ON -DCHIPCAE_ASSEMBLY_GEOMETRY_AVAILABLE=ON -DMFEM_DIR=/workspace/prototypes/p1-mfem-thinlayer/deps/mfem/lib/cmake/mfem -DPETSC_DIR=/workspace/prototypes/p1-mfem-thinlayer/deps/petsc -DCMAKE_MODULE_PATH=/workspace/petsc-finders -DHDF5_DIR=/workspace/hdf5-mpi/cmake -DOpenCASCADE_DIR=/workspace/deps/istepcli-occt76/usr/lib/x86_64-linux-gnu/cmake/opencascade '-DCMAKE_PREFIX_PATH=/workspace/deps/jsoncons;/workspace/hdf5-mpi;/workspace/tools/env' -DCHIPCAE_REGION_UNION_CONVEX_REFERENCE=/workspace/tasks/diag-fvm-base-dm/baselines.json -DCHIPCAE_REGION_UNION_COMPARISON_BASE=881b6188493896b1583553aa7e378a540257c8b3 -DMPI_CXX_COMPILER=/workspace/tools/env/bin/mpicxx -DMPIEXEC_EXECUTABLE=/workspace/tools/env/bin/mpiexec
+rc=0  # P1/config
+$ cmake --build /workspace/tmp/hrv.Q6SpjQ/P1/b --target chipcae-import chipcae-preview chipcae-solve sp4_step_fixtures fvm_case_loader_probe chipcae_test_product_cli chipcae_test_fvm_thermal chipcae_test_fvm_elastic --parallel 2
+rc=0  # P1/build
+$ ctest --test-dir /workspace/tmp/hrv.Q6SpjQ/P1/b -N -L vv
+rc=0  # P1/Nall
+$ ctest --test-dir /workspace/tmp/hrv.Q6SpjQ/P1/b -N -L vv -E '^realcase_real_case_(thermal|warpage)$'
+rc=0  # P1/Nfilter
+$ ctest --test-dir /workspace/tmp/hrv.Q6SpjQ/P1/b -L vv -E '^realcase_real_case_(thermal|warpage)$' --output-on-failure -j2
+rc=8  # P1/vv
+$ ctest --test-dir /workspace/tmp/hrv.Q6SpjQ/P1/b -N -R '^realcase_real_case_(unit|assembly)$'
+rc=0  # P1/Npair
+$ ctest --test-dir /workspace/tmp/hrv.Q6SpjQ/P1/b -R '^realcase_real_case_unit$' --output-on-failure -j1
+rc=0  # P1/unit
+$ ctest --test-dir /workspace/tmp/hrv.Q6SpjQ/P1/b -R '^realcase_real_case_assembly$' -V -j1
+rc=0  # P1/asm1
+$ ctest --test-dir /workspace/tmp/hrv.Q6SpjQ/P1/b -R '^realcase_real_case_assembly$' -V -j1
+rc=0  # P1/asm2
+$ ctest --test-dir /workspace/tmp/hrv.Q6SpjQ/P1/b -R '^realcase_real_case_assembly$' -V -j1
+rc=0  # P1/asm3
+$ ctest --test-dir /workspace/tmp/hrv.Q6SpjQ/P1/b -N -R '^(solve_fvm_default_amg|solve_fvm_thermal|solve_fvm_elastic|fvm_fvm_case_e2e)$'
+rc=0  # P1/Nm3
+$ ctest --test-dir /workspace/tmp/hrv.Q6SpjQ/P1/b -R '^(solve_fvm_default_amg|solve_fvm_thermal|solve_fvm_elastic|fvm_fvm_case_e2e)$' --output-on-failure -j1
+rc=0  # P1/m3
+$ cmake -S /workspace/tmp/hrv.Q6SpjQ/M/src -B /workspace/tmp/hrv.Q6SpjQ/M/b -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=/usr/bin/cc -DCMAKE_CXX_COMPILER=/usr/bin/c++ -DCHIPCAE_BUILD_TESTS=ON -DCHIPCAE_ENABLE_MPI=ON -DCHIPCAE_ENABLE_HDF5=ON -DCHIPCAE_ENABLE_PETSC=ON -DCHIPCAE_ENABLE_MFEM=ON -DCHIPCAE_ENABLE_JSONCONS=ON -DCHIPCAE_ENABLE_ECAD=ON -DCHIPCAE_ENABLE_OCCT=ON -DCHIPCAE_ASSEMBLY_GEOMETRY_AVAILABLE=ON -DMFEM_DIR=/workspace/prototypes/p1-mfem-thinlayer/deps/mfem/lib/cmake/mfem -DPETSC_DIR=/workspace/prototypes/p1-mfem-thinlayer/deps/petsc -DCMAKE_MODULE_PATH=/workspace/petsc-finders -DHDF5_DIR=/workspace/hdf5-mpi/cmake -DOpenCASCADE_DIR=/workspace/deps/istepcli-occt76/usr/lib/x86_64-linux-gnu/cmake/opencascade '-DCMAKE_PREFIX_PATH=/workspace/deps/jsoncons;/workspace/hdf5-mpi;/workspace/tools/env' -DCHIPCAE_REGION_UNION_CONVEX_REFERENCE=/workspace/tasks/diag-fvm-base-dm/baselines.json -DCHIPCAE_REGION_UNION_COMPARISON_BASE=881b6188493896b1583553aa7e378a540257c8b3 -DMPI_CXX_COMPILER=/workspace/tools/env/bin/mpicxx -DMPIEXEC_EXECUTABLE=/workspace/tools/env/bin/mpiexec
+rc=0  # M/config
+$ cmake --build /workspace/tmp/hrv.Q6SpjQ/M/b --target chipcae-import chipcae-preview chipcae-solve sp4_step_fixtures --parallel 2
+rc=0  # M/build
+$ ctest --test-dir /workspace/tmp/hrv.Q6SpjQ/M/b -N -R '^realcase_real_case_assembly$'
+rc=0  # M/Nasm
+$ ctest --test-dir /workspace/tmp/hrv.Q6SpjQ/M/b -R '^realcase_real_case_assembly$' -V -j1
+rc=8  # M/asm1
+$ ctest --test-dir /workspace/tmp/hrv.Q6SpjQ/M/b -R '^realcase_real_case_assembly$' -V -j1
+rc=8  # M/asm2
+$ ctest --test-dir /workspace/tmp/hrv.Q6SpjQ/M/b -R '^realcase_real_case_assembly$' -V -j1
+rc=8  # M/asm3
+```
+
+### 全部 CTest 列名输出
+
+按原顺序逐份列出。测试编号、名称、顺序、空行及总计照录，各次 stderr 均为空。原始字节及校验值在库外。
+
+`A/Nall`，stdout SHA-256 `af800ac9d7a75b5a7e7dc92413082f3a9105dd8897a5b42955d5ea60883870b2`
+
+```text
+Test project /workspace/tmp/hrv.Q6SpjQ/A/b
   Test #360: vv_f1130_rehearsal_unit
   Test #361: vv_ctest_skip_audit_unit
   Test #362: vv_n21_ci_ledger_unit
@@ -491,14 +848,10 @@ Test project /workspace/tasks/vv-int-hrv-p1-isolation-evidence/A/build
 Total Tests: 40
 ```
 
-`A/list-vv-filtered-postbuild`：
-
-```bash
-ctest --test-dir /workspace/tasks/vv-int-hrv-p1-isolation-evidence/A/build -N -L vv -E '^realcase_real_case_(thermal|warpage)$'
-```
+`A/Nfilter`，stdout SHA-256 `2665f61d796615e67a77633eb4ae081eea4e90b4d5c7e4d3f95417c8aae18b24`
 
 ```text
-Test project /workspace/tasks/vv-int-hrv-p1-isolation-evidence/A/build
+Test project /workspace/tmp/hrv.Q6SpjQ/A/b
   Test #360: vv_f1130_rehearsal_unit
   Test #361: vv_ctest_skip_audit_unit
   Test #362: vv_n21_ci_ledger_unit
@@ -541,28 +894,20 @@ Test project /workspace/tasks/vv-int-hrv-p1-isolation-evidence/A/build
 Total Tests: 38
 ```
 
-`A/list-unit-assembly-postbuild`：
-
-```bash
-ctest --test-dir /workspace/tasks/vv-int-hrv-p1-isolation-evidence/A/build -N -R '^realcase_real_case_(unit|assembly)$'
-```
+`A/Npair`，stdout SHA-256 `18c878ada0022bbdb067fa60f021130a65346b14593a129c5d492dfef9d632ef`
 
 ```text
-Test project /workspace/tasks/vv-int-hrv-p1-isolation-evidence/A/build
+Test project /workspace/tmp/hrv.Q6SpjQ/A/b
   Test #460: realcase_real_case_assembly
   Test #462: realcase_real_case_unit
 
 Total Tests: 2
 ```
 
-`A/list-m3-postbuild`：
-
-```bash
-ctest --test-dir /workspace/tasks/vv-int-hrv-p1-isolation-evidence/A/build -N -R '^(solve_fvm_default_amg|solve_fvm_thermal|solve_fvm_elastic|fvm_fvm_case_e2e)$'
-```
+`A/Nm3`，stdout SHA-256 `509221945a66a15dee8db182e1a1fa9d18cba8d9286e132f10fb6f05e44b038c`
 
 ```text
-Test project /workspace/tasks/vv-int-hrv-p1-isolation-evidence/A/build
+Test project /workspace/tmp/hrv.Q6SpjQ/A/b
   Test  #50: solve_fvm_thermal
   Test  #55: solve_fvm_elastic
   Test #306: solve_fvm_default_amg
@@ -571,16 +916,10 @@ Test project /workspace/tasks/vv-int-hrv-p1-isolation-evidence/A/build
 Total Tests: 4
 ```
 
-注册精确集合断言：`A/registration-PASS`；初次构建前的 -N 输出亦完整保留于同名无 postbuild 后缀目录，缺二进制提示只作当时发现情况，不计测试执行。
-
-`P1/list-vv-postbuild`：
-
-```bash
-ctest --test-dir /workspace/tasks/vv-int-hrv-p1-isolation-evidence/P1/build -N -L vv
-```
+`P1/Nall`，stdout SHA-256 `6b08fbac223338f3006c263b0367608fe6c43bfb80ad442eb1fcc8bc54d7459c`
 
 ```text
-Test project /workspace/tasks/vv-int-hrv-p1-isolation-evidence/P1/build
+Test project /workspace/tmp/hrv.Q6SpjQ/P1/b
   Test #360: vv_f1130_rehearsal_unit
   Test #361: vv_ctest_skip_audit_unit
   Test #362: vv_n21_ci_ledger_unit
@@ -625,14 +964,10 @@ Test project /workspace/tasks/vv-int-hrv-p1-isolation-evidence/P1/build
 Total Tests: 40
 ```
 
-`P1/list-vv-filtered-postbuild`：
-
-```bash
-ctest --test-dir /workspace/tasks/vv-int-hrv-p1-isolation-evidence/P1/build -N -L vv -E '^realcase_real_case_(thermal|warpage)$'
-```
+`P1/Nfilter`，stdout SHA-256 `1777972f27252d7f54ed03f37e29bc4ff9c1de04816ca427987a85d429a3b797`
 
 ```text
-Test project /workspace/tasks/vv-int-hrv-p1-isolation-evidence/P1/build
+Test project /workspace/tmp/hrv.Q6SpjQ/P1/b
   Test #360: vv_f1130_rehearsal_unit
   Test #361: vv_ctest_skip_audit_unit
   Test #362: vv_n21_ci_ledger_unit
@@ -675,28 +1010,20 @@ Test project /workspace/tasks/vv-int-hrv-p1-isolation-evidence/P1/build
 Total Tests: 38
 ```
 
-`P1/list-unit-assembly-postbuild`：
-
-```bash
-ctest --test-dir /workspace/tasks/vv-int-hrv-p1-isolation-evidence/P1/build -N -R '^realcase_real_case_(unit|assembly)$'
-```
+`P1/Npair`，stdout SHA-256 `8631664bd9c2f74a458c3a558374b953e225a3048ded15bc808b473ab883d8e2`
 
 ```text
-Test project /workspace/tasks/vv-int-hrv-p1-isolation-evidence/P1/build
+Test project /workspace/tmp/hrv.Q6SpjQ/P1/b
   Test #460: realcase_real_case_assembly
   Test #462: realcase_real_case_unit
 
 Total Tests: 2
 ```
 
-`P1/list-m3-postbuild`：
-
-```bash
-ctest --test-dir /workspace/tasks/vv-int-hrv-p1-isolation-evidence/P1/build -N -R '^(solve_fvm_default_amg|solve_fvm_thermal|solve_fvm_elastic|fvm_fvm_case_e2e)$'
-```
+`P1/Nm3`，stdout SHA-256 `ae8fd12ae5646b3c179b5f59c803558865b7fcc43f2a5009a89422c778394330`
 
 ```text
-Test project /workspace/tasks/vv-int-hrv-p1-isolation-evidence/P1/build
+Test project /workspace/tmp/hrv.Q6SpjQ/P1/b
   Test  #50: solve_fvm_thermal
   Test  #55: solve_fvm_elastic
   Test #306: solve_fvm_default_amg
@@ -705,831 +1032,18 @@ Test project /workspace/tasks/vv-int-hrv-p1-isolation-evidence/P1/build
 Total Tests: 4
 ```
 
-注册精确集合断言：`P1/registration-PASS`；初次构建前的 -N 输出亦完整保留于同名无 postbuild 后缀目录，缺二进制提示只作当时发现情况，不计测试执行。
-
-`M/list-assembly-postbuild`：
-
-```bash
-ctest --test-dir /workspace/tasks/vv-int-hrv-p1-isolation-evidence/M/build -N -R '^realcase_real_case_assembly$'
-```
+`M/Nasm`，stdout SHA-256 `abf76ab857ce88e30c69697873f6e7be9177951312d25f51d2029e423a79401b`
 
 ```text
-Test project /workspace/tasks/vv-int-hrv-p1-isolation-evidence/M/build
-  Test #468: realcase_real_case_assembly
+Test project /workspace/tmp/hrv.Q6SpjQ/M/b
+  Test #470: realcase_real_case_assembly
 
 Total Tests: 1
 ```
 
-注册精确集合断言：`M/registration-PASS`；初次构建前的 -N 输出亦完整保留于同名无 postbuild 后缀目录，缺二进制提示只作当时发现情况，不计测试执行。
+## 附录 · A 到 P1 逐块差异（读码）
 
-## A/P1 按测试全名并集比较（实测状态；缺实跑明确记 NotRun）
-
-| 测试全名 | A | P1 | 变化 | 日志定位 | 归属及依据 |
-|---|---|---|---|---|---|
-| `bimetal_fem_vem_timoshenko` | Passed | NotRun | 形式退化（P1未运行，不能归因） | `A/vv/stdout.log:34`；`未执行` | INT（驱动/集成测试注册；根因须首错定位） |
-| `bimetal_timoshenko` | Passed | NotRun | 形式退化（P1未运行，不能归因） | `A/vv/stdout.log:30`；`未执行` | INT（驱动/集成测试注册；根因须首错定位） |
-| `cutbim_cut_bimetal` | Passed | NotRun | 形式退化（P1未运行，不能归因） | `A/vv/stdout.log:50`；`未执行` | INT（驱动/集成测试注册；根因须首错定位） |
-| `error_report_residual_multiplicative` | Passed | NotRun | 形式退化（P1未运行，不能归因） | `A/vv/stdout.log:22`；`未执行` | INT（驱动/集成测试注册；根因须首错定位） |
-| `error_report_sidecar_negative` | Passed | NotRun | 形式退化（P1未运行，不能归因） | `A/vv/stdout.log:28`；`未执行` | INT（驱动/集成测试注册；根因须首错定位） |
-| `f1130_uncut_cli_e2e` | Passed | NotRun | 形式退化（P1未运行，不能归因） | `A/vv/stdout.log:36`；`未执行` | INT（驱动/集成测试注册；根因须首错定位） |
-| `f1130_uncut_cli_records` | Passed | NotRun | 形式退化（P1未运行，不能归因） | `A/vv/stdout.log:38`；`未执行` | INT（驱动/集成测试注册；根因须首错定位） |
-| `field_compare_fem_fvm` | Failed | NotRun | 待比较（缺实跑） | `A/vv/stdout.log:52`；`未执行` | INT（驱动/集成测试注册；根因须首错定位） |
-| `field_compare_outline_bbox` | Skipped | NotRun | 待比较（缺实跑） | `A/vv/stdout.log:66`；`未执行` | INT（驱动/集成测试注册；根因须首错定位） |
-| `field_compare_ranks` | Passed | NotRun | 形式退化（P1未运行，不能归因） | `A/vv/stdout.log:68`；`未执行` | INT（驱动/集成测试注册；根因须首错定位） |
-| `field_compare_unit` | Failed | NotRun | 待比较（缺实跑） | `A/vv/stdout.log:74`；`未执行` | INT（驱动/集成测试注册；根因须首错定位） |
-| `fvm_fvm_case_e2e` | Passed | NotRun | 形式退化（P1未运行，不能归因） | `A/m3/stdout.log:9`；`未执行` | INT（驱动/集成测试注册；根因须首错定位） |
-| `gci_ref_closed_form_vs_iterative` | Passed | NotRun | 形式退化（P1未运行，不能归因） | `A/vv/stdout.log:10`；`未执行` | INT（驱动/集成测试注册；根因须首错定位） |
-| `gci_ref_failure_branches` | Passed | NotRun | 形式退化（P1未运行，不能归因） | `A/vv/stdout.log:20`；`未执行` | INT（驱动/集成测试注册；根因须首错定位） |
-| `gci_ref_literature` | Passed | NotRun | 形式退化（P1未运行，不能归因） | `A/vv/stdout.log:8`；`未执行` | INT（驱动/集成测试注册；根因须首错定位） |
-| `gci_ref_p_gates_b156159f` | Passed | NotRun | 形式退化（P1未运行，不能归因） | `A/vv/stdout.log:16`；`未执行` | INT（驱动/集成测试注册；根因须首错定位） |
-| `gci_ref_poisson_mms` | Passed | NotRun | 形式退化（P1未运行，不能归因） | `A/vv/stdout.log:14`；`未执行` | INT（驱动/集成测试注册；根因须首错定位） |
-| `gci_ref_power_law_mms` | Passed | NotRun | 形式退化（P1未运行，不能归因） | `A/vv/stdout.log:12`；`未执行` | INT（驱动/集成测试注册；根因须首错定位） |
-| `odbcli_odbpp_cli_e2e` | Passed | NotRun | 形式退化（P1未运行，不能归因） | `A/vv/stdout.log:72`；`未执行` | INT（驱动/集成测试注册；根因须首错定位） |
-| `real_case_crosscheck_cli` | Failed | NotRun | 待比较（缺实跑） | `A/vv/stdout.log:180`；`未执行` | INT（驱动/集成测试注册；根因须首错定位） |
-| `real_case_crosscheck_gci` | Passed | NotRun | 形式退化（P1未运行，不能归因） | `A/vv/stdout.log:131`；`未执行` | INT（驱动/集成测试注册；根因须首错定位） |
-| `realcase_real_case_assembly` | Failed | NotRun | 待比较（缺实跑） | `A/vv/stdout.log:133`；`未执行` | INT（驱动/集成测试注册；根因须首错定位） |
-| `realcase_real_case_unit` | Passed | NotRun | 形式退化（P1未运行，不能归因） | `A/vv/stdout.log:243`；`未执行` | INT（驱动/集成测试注册；根因须首错定位） |
-| `solve_fvm_default_amg` | Passed | NotRun | 形式退化（P1未运行，不能归因） | `A/m3/stdout.log:7`；`未执行` | M3（FVM 既有注册） |
-| `solve_fvm_elastic` | Passed | NotRun | 形式退化（P1未运行，不能归因） | `A/m3/stdout.log:5`；`未执行` | M3（FVM 既有注册） |
-| `solve_fvm_thermal` | Passed | NotRun | 形式退化（P1未运行，不能归因） | `A/m3/stdout.log:3`；`未执行` | M3（FVM 既有注册） |
-| `synth_board_gen_errors` | Passed | NotRun | 形式退化（P1未运行，不能归因） | `A/vv/stdout.log:240`；`未执行` | INT（驱动/集成测试注册；根因须首错定位） |
-| `synth_board_gen_geometry` | Passed | NotRun | 形式退化（P1未运行，不能归因） | `A/vv/stdout.log:236`；`未执行` | INT（驱动/集成测试注册；根因须首错定位） |
-| `synth_board_gen_import_readback` | Passed | NotRun | 形式退化（P1未运行，不能归因） | `A/vv/stdout.log:242`；`未执行` | INT（驱动/集成测试注册；根因须首错定位） |
-| `synth_board_gen_params_table` | Passed | NotRun | 形式退化（P1未运行，不能归因） | `A/vv/stdout.log:238`；`未执行` | INT（驱动/集成测试注册；根因须首错定位） |
-| `vv_ctest_skip_audit_unit` | Passed | NotRun | 形式退化（P1未运行，不能归因） | `A/vv/stdout.log:18`；`未执行` | INT（驱动/集成测试注册；根因须首错定位） |
-| `vv_f1130_rehearsal_unit` | Passed | NotRun | 形式退化（P1未运行，不能归因） | `A/vv/stdout.log:4`；`未执行` | INT（驱动/集成测试注册；根因须首错定位） |
-| `vv_fvm_warpage_scheme_a_unit` | Passed | NotRun | 形式退化（P1未运行，不能归因） | `A/vv/stdout.log:70`；`未执行` | INT（驱动/集成测试注册；根因须首错定位） |
-| `vv_mac_highmem_accept_unit` | Passed | NotRun | 形式退化（P1未运行，不能归因） | `A/vv/stdout.log:24`；`未执行` | INT（驱动/集成测试注册；根因须首错定位） |
-| `vv_n21_ci_ledger_unit` | Passed | NotRun | 形式退化（P1未运行，不能归因） | `A/vv/stdout.log:6`；`未执行` | INT（驱动/集成测试注册；根因须首错定位） |
-| `vv_q2ref_cli` | Passed | NotRun | 形式退化（P1未运行，不能归因） | `A/vv/stdout.log:40`；`未执行` | INT（驱动/集成测试注册；根因须首错定位） |
-| `vv_q2ref_mesh_errors` | Passed | NotRun | 形式退化（P1未运行，不能归因） | `A/vv/stdout.log:42`；`未执行` | INT（驱动/集成测试注册；根因须首错定位） |
-| `vv_q2ref_point_exact` | Passed | NotRun | 形式退化（P1未运行，不能归因） | `A/vv/stdout.log:44`；`未执行` | INT（驱动/集成测试注册；根因须首错定位） |
-| `vv_q2ref_richardson_dual` | Passed | NotRun | 形式退化（P1未运行，不能归因） | `A/vv/stdout.log:46`；`未执行` | INT（驱动/集成测试注册；根因须首错定位） |
-| `vv_q2ref_same_point_pv` | Passed | NotRun | 形式退化（P1未运行，不能归因） | `A/vv/stdout.log:48`；`未执行` | INT（驱动/集成测试注册；根因须首错定位） |
-| `vvccx_reference_json` | Passed | NotRun | 形式退化（P1未运行，不能归因） | `A/vv/stdout.log:26`；`未执行` | INT（驱动/集成测试注册；根因须首错定位） |
-| `vvccx_regen_l1` | Skipped | NotRun | 待比较（缺实跑） | `A/vv/stdout.log:32`；`未执行` | INT（驱动/集成测试注册；根因须首错定位） |
-| `realcase_real_case_thermal` | 未验证 | 未验证 | 真实板 kind，本卡不运行，未验证，不算通过 | 无执行日志 | INT / 本卡明确排除 |
-| `realcase_real_case_warpage` | 未验证 | 未验证 | 真实板 kind，本卡不运行，未验证，不算通过 | 无执行日志 | INT / 本卡明确排除 |
-
-### 新红/退化清单
-
-- bimetal_fem_vem_timoshenko；Passed；NotRun；未执行；P1 因越界停止规则未运行；无新增 Failed 的实测证据。
-
-- bimetal_timoshenko；Passed；NotRun；未执行；P1 因越界停止规则未运行；无新增 Failed 的实测证据。
-
-- cutbim_cut_bimetal；Passed；NotRun；未执行；P1 因越界停止规则未运行；无新增 Failed 的实测证据。
-
-- error_report_residual_multiplicative；Passed；NotRun；未执行；P1 因越界停止规则未运行；无新增 Failed 的实测证据。
-
-- error_report_sidecar_negative；Passed；NotRun；未执行；P1 因越界停止规则未运行；无新增 Failed 的实测证据。
-
-- f1130_uncut_cli_e2e；Passed；NotRun；未执行；P1 因越界停止规则未运行；无新增 Failed 的实测证据。
-
-- f1130_uncut_cli_records；Passed；NotRun；未执行；P1 因越界停止规则未运行；无新增 Failed 的实测证据。
-
-- field_compare_ranks；Passed；NotRun；未执行；P1 因越界停止规则未运行；无新增 Failed 的实测证据。
-
-- fvm_fvm_case_e2e；Passed；NotRun；未执行；P1 因越界停止规则未运行；无新增 Failed 的实测证据。
-
-- gci_ref_closed_form_vs_iterative；Passed；NotRun；未执行；P1 因越界停止规则未运行；无新增 Failed 的实测证据。
-
-- gci_ref_failure_branches；Passed；NotRun；未执行；P1 因越界停止规则未运行；无新增 Failed 的实测证据。
-
-- gci_ref_literature；Passed；NotRun；未执行；P1 因越界停止规则未运行；无新增 Failed 的实测证据。
-
-- gci_ref_p_gates_b156159f；Passed；NotRun；未执行；P1 因越界停止规则未运行；无新增 Failed 的实测证据。
-
-- gci_ref_poisson_mms；Passed；NotRun；未执行；P1 因越界停止规则未运行；无新增 Failed 的实测证据。
-
-- gci_ref_power_law_mms；Passed；NotRun；未执行；P1 因越界停止规则未运行；无新增 Failed 的实测证据。
-
-- odbcli_odbpp_cli_e2e；Passed；NotRun；未执行；P1 因越界停止规则未运行；无新增 Failed 的实测证据。
-
-- real_case_crosscheck_gci；Passed；NotRun；未执行；P1 因越界停止规则未运行；无新增 Failed 的实测证据。
-
-- realcase_real_case_unit；Passed；NotRun；未执行；P1 因越界停止规则未运行；无新增 Failed 的实测证据。
-
-- solve_fvm_default_amg；Passed；NotRun；未执行；P1 因越界停止规则未运行；无新增 Failed 的实测证据。
-
-- solve_fvm_elastic；Passed；NotRun；未执行；P1 因越界停止规则未运行；无新增 Failed 的实测证据。
-
-- solve_fvm_thermal；Passed；NotRun；未执行；P1 因越界停止规则未运行；无新增 Failed 的实测证据。
-
-- synth_board_gen_errors；Passed；NotRun；未执行；P1 因越界停止规则未运行；无新增 Failed 的实测证据。
-
-- synth_board_gen_geometry；Passed；NotRun；未执行；P1 因越界停止规则未运行；无新增 Failed 的实测证据。
-
-- synth_board_gen_import_readback；Passed；NotRun；未执行；P1 因越界停止规则未运行；无新增 Failed 的实测证据。
-
-- synth_board_gen_params_table；Passed；NotRun；未执行；P1 因越界停止规则未运行；无新增 Failed 的实测证据。
-
-- vv_ctest_skip_audit_unit；Passed；NotRun；未执行；P1 因越界停止规则未运行；无新增 Failed 的实测证据。
-
-- vv_f1130_rehearsal_unit；Passed；NotRun；未执行；P1 因越界停止规则未运行；无新增 Failed 的实测证据。
-
-- vv_fvm_warpage_scheme_a_unit；Passed；NotRun；未执行；P1 因越界停止规则未运行；无新增 Failed 的实测证据。
-
-- vv_mac_highmem_accept_unit；Passed；NotRun；未执行；P1 因越界停止规则未运行；无新增 Failed 的实测证据。
-
-- vv_n21_ci_ledger_unit；Passed；NotRun；未执行；P1 因越界停止规则未运行；无新增 Failed 的实测证据。
-
-- vv_q2ref_cli；Passed；NotRun；未执行；P1 因越界停止规则未运行；无新增 Failed 的实测证据。
-
-- vv_q2ref_mesh_errors；Passed；NotRun；未执行；P1 因越界停止规则未运行；无新增 Failed 的实测证据。
-
-- vv_q2ref_point_exact；Passed；NotRun；未执行；P1 因越界停止规则未运行；无新增 Failed 的实测证据。
-
-- vv_q2ref_richardson_dual；Passed；NotRun；未执行；P1 因越界停止规则未运行；无新增 Failed 的实测证据。
-
-- vv_q2ref_same_point_pv；Passed；NotRun；未执行；P1 因越界停止规则未运行；无新增 Failed 的实测证据。
-
-- vvccx_reference_json；Passed；NotRun；未执行；P1 因越界停止规则未运行；无新增 Failed 的实测证据。
-
-
-### 跳过清单
-
-- A；field_compare_outline_bbox；A/vv/stdout.log:66；***Skipped   6.41 sec。
-
-- A；vvccx_regen_l1；A/vv/stdout.log:32；***Skipped  39.06 sec。
-
-
-### 未运行清单
-
-- P1；bimetal_fem_vem_timoshenko；未执行；执行被阻塞/未到达；详见偏离与首错。
-
-- P1；bimetal_timoshenko；未执行；执行被阻塞/未到达；详见偏离与首错。
-
-- P1；cutbim_cut_bimetal；未执行；执行被阻塞/未到达；详见偏离与首错。
-
-- P1；error_report_residual_multiplicative；未执行；执行被阻塞/未到达；详见偏离与首错。
-
-- P1；error_report_sidecar_negative；未执行；执行被阻塞/未到达；详见偏离与首错。
-
-- P1；f1130_uncut_cli_e2e；未执行；执行被阻塞/未到达；详见偏离与首错。
-
-- P1；f1130_uncut_cli_records；未执行；执行被阻塞/未到达；详见偏离与首错。
-
-- P1；field_compare_fem_fvm；未执行；执行被阻塞/未到达；详见偏离与首错。
-
-- P1；field_compare_outline_bbox；未执行；执行被阻塞/未到达；详见偏离与首错。
-
-- P1；field_compare_ranks；未执行；执行被阻塞/未到达；详见偏离与首错。
-
-- P1；field_compare_unit；未执行；执行被阻塞/未到达；详见偏离与首错。
-
-- P1；fvm_fvm_case_e2e；未执行；执行被阻塞/未到达；详见偏离与首错。
-
-- P1；gci_ref_closed_form_vs_iterative；未执行；执行被阻塞/未到达；详见偏离与首错。
-
-- P1；gci_ref_failure_branches；未执行；执行被阻塞/未到达；详见偏离与首错。
-
-- P1；gci_ref_literature；未执行；执行被阻塞/未到达；详见偏离与首错。
-
-- P1；gci_ref_p_gates_b156159f；未执行；执行被阻塞/未到达；详见偏离与首错。
-
-- P1；gci_ref_poisson_mms；未执行；执行被阻塞/未到达；详见偏离与首错。
-
-- P1；gci_ref_power_law_mms；未执行；执行被阻塞/未到达；详见偏离与首错。
-
-- P1；odbcli_odbpp_cli_e2e；未执行；执行被阻塞/未到达；详见偏离与首错。
-
-- P1；real_case_crosscheck_cli；未执行；执行被阻塞/未到达；详见偏离与首错。
-
-- P1；real_case_crosscheck_gci；未执行；执行被阻塞/未到达；详见偏离与首错。
-
-- P1；realcase_real_case_assembly；未执行；执行被阻塞/未到达；详见偏离与首错。
-
-- P1；realcase_real_case_unit；未执行；执行被阻塞/未到达；详见偏离与首错。
-
-- P1；solve_fvm_default_amg；未执行；执行被阻塞/未到达；详见偏离与首错。
-
-- P1；solve_fvm_elastic；未执行；执行被阻塞/未到达；详见偏离与首错。
-
-- P1；solve_fvm_thermal；未执行；执行被阻塞/未到达；详见偏离与首错。
-
-- P1；synth_board_gen_errors；未执行；执行被阻塞/未到达；详见偏离与首错。
-
-- P1；synth_board_gen_geometry；未执行；执行被阻塞/未到达；详见偏离与首错。
-
-- P1；synth_board_gen_import_readback；未执行；执行被阻塞/未到达；详见偏离与首错。
-
-- P1；synth_board_gen_params_table；未执行；执行被阻塞/未到达；详见偏离与首错。
-
-- P1；vv_ctest_skip_audit_unit；未执行；执行被阻塞/未到达；详见偏离与首错。
-
-- P1；vv_f1130_rehearsal_unit；未执行；执行被阻塞/未到达；详见偏离与首错。
-
-- P1；vv_fvm_warpage_scheme_a_unit；未执行；执行被阻塞/未到达；详见偏离与首错。
-
-- P1；vv_mac_highmem_accept_unit；未执行；执行被阻塞/未到达；详见偏离与首错。
-
-- P1；vv_n21_ci_ledger_unit；未执行；执行被阻塞/未到达；详见偏离与首错。
-
-- P1；vv_q2ref_cli；未执行；执行被阻塞/未到达；详见偏离与首错。
-
-- P1；vv_q2ref_mesh_errors；未执行；执行被阻塞/未到达；详见偏离与首错。
-
-- P1；vv_q2ref_point_exact；未执行；执行被阻塞/未到达；详见偏离与首错。
-
-- P1；vv_q2ref_richardson_dual；未执行；执行被阻塞/未到达；详见偏离与首错。
-
-- P1；vv_q2ref_same_point_pv；未执行；执行被阻塞/未到达；详见偏离与首错。
-
-- P1；vvccx_reference_json；未执行；执行被阻塞/未到达；详见偏离与首错。
-
-- P1；vvccx_regen_l1；未执行；执行被阻塞/未到达；详见偏离与首错。
-
-## 独立 M 装配回归（不加入 A/P1 比较）
-
-| 轮次 | 状态 | CTest 退出码 | 日志 |
-|---|---|---|---|
-| M/assembly-1 | NotRun | 未到达 | `未执行` |
-| M/assembly-2 | NotRun | 未到达 | `未执行` |
-| M/assembly-3 | NotRun | 未到达 | `未执行` |
-## 标签轮、三次装配专跑与独立 M 的逐轮检查
-
-### A/vv
-
-CTest exit=8；状态=Failed。
-
-清理前材料夹具原值：
-
-```json
-[
-  {
-    "root": "/workspace/tasks/vv-int-hrv-p1-isolation-evidence/A/archives/vv/chipcae-realcase-e2e-zelf8tk_-460403-1797483098072032516",
-    "materials_sha256": "bfa358f395e335af7ee0a0fb36baf5577033c697c74bb4a50d197d179bc640e8",
-    "material_ids": [
-      "organic_eq",
-      "sac305_ball_eq",
-      "underfill",
-      "silicon",
-      "copper",
-      "fr4_eq",
-      "copper"
-    ],
-    "duplicate_ids": [
-      "copper"
-    ],
-    "single_temperature_tables": true
-  }
-]
-```
-
-原始记录 `A/archives/vv/chipcae-realcase-e2e-zelf8tk_-460403-1797483098072032516/outputs/20261217_3785413/assembly/run_record.json`：
-
-```json
-{
-  "exit_code": 2,
-  "verdict": "fail",
-  "notes": [
-    "usage error: invalid or duplicate material id"
-  ],
-  "needs_attention": [],
-  "checks": {
-    "C1": null,
-    "C2": null,
-    "C3": null,
-    "C4": null,
-    "C5": null,
-    "C6": null,
-    "C7": null,
-    "C8": null,
-    "C9": null,
-    "C10": true,
-    "A1": null,
-    "A2": null,
-    "A3": null,
-    "W1": null,
-    "W2": null,
-    "W4": null
-  },
-  "digests": {},
-  "all_required_boolean_true": false,
-  "C7_independent": false,
-  "C8_independent": false,
-  "stack_sha256": null,
-  "regions": null,
-  "parts_box_no_polygon": null,
-  "both_parts_present": null,
-  "solver": []
-}
-```
-
-逐 np/重复收敛指标（None 为未到达或原事件未输出，不能据此补造 KSP reason）：
-
-| np/重复 | 场 | 请求 PC | 事件实际 PC | 迭代 | final_residual（成功） | true_residual（失败） | KSP reason / 缺项原因 |
-|---|---|---|---|---|---|---|---|
-| np1_r1 | thermal | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 |
-| np1_r1 | elastic | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 |
-| np1_r2 | thermal | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 |
-| np1_r2 | elastic | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 |
-| np2_r1 | thermal | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 |
-| np2_r1 | elastic | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 |
-| auxiliary/W4/np1_r1 | thermal | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 |
-| auxiliary/W4/np1_r1 | elastic | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 |
-串行 digest 的组成摘要（完整 fields 哈希见 analysis.json）：
-
-```json
-{
-  "run": "np1_r1",
-  "record_digest": null,
-  "recomputed_digest": null,
-  "digest_summary": {},
-  "summary": null,
-  "mesh_sha256": null,
-  "partitions": null
-}
-```
-
-```json
-{
-  "run": "np1_r2",
-  "record_digest": null,
-  "recomputed_digest": null,
-  "digest_summary": {},
-  "summary": null,
-  "mesh_sha256": null,
-  "partitions": null
-}
-```
-
-材料与 W4 原值：
-
-```json
-{}
-```
-
-每个串行重复对 np2_r1 的独立 C8 核对：
-
-```json
-[]
-```
-
-逐 np/重复的 manifest、summary、材料集合、合法一基 ID、cut 数、位移检查及事件原值见 `analysis.json` 的本轮 runs；原始事件与 case/profile 由 SHA256.json 定位。缺字段一律未到达，原因仍以原日志为准。
-
-### A/assembly-1
-
-CTest exit=8；状态=Failed。
-
-清理前材料夹具原值：
-
-```json
-[
-  {
-    "root": "/workspace/tasks/vv-int-hrv-p1-isolation-evidence/A/archives/assembly-1/chipcae-realcase-e2e-83fn286t-509661-1797483265253702227",
-    "materials_sha256": "bfa358f395e335af7ee0a0fb36baf5577033c697c74bb4a50d197d179bc640e8",
-    "material_ids": [
-      "organic_eq",
-      "sac305_ball_eq",
-      "underfill",
-      "silicon",
-      "copper",
-      "fr4_eq",
-      "copper"
-    ],
-    "duplicate_ids": [
-      "copper"
-    ],
-    "single_temperature_tables": true
-  }
-]
-```
-
-原始记录 `A/archives/assembly-1/chipcae-realcase-e2e-83fn286t-509661-1797483265253702227/outputs/20261217_3785413/assembly/run_record.json`：
-
-```json
-{
-  "exit_code": 2,
-  "verdict": "fail",
-  "notes": [
-    "usage error: invalid or duplicate material id"
-  ],
-  "needs_attention": [],
-  "checks": {
-    "C1": null,
-    "C2": null,
-    "C3": null,
-    "C4": null,
-    "C5": null,
-    "C6": null,
-    "C7": null,
-    "C8": null,
-    "C9": null,
-    "C10": true,
-    "A1": null,
-    "A2": null,
-    "A3": null,
-    "W1": null,
-    "W2": null,
-    "W4": null
-  },
-  "digests": {},
-  "all_required_boolean_true": false,
-  "C7_independent": false,
-  "C8_independent": false,
-  "stack_sha256": null,
-  "regions": null,
-  "parts_box_no_polygon": null,
-  "both_parts_present": null,
-  "solver": []
-}
-```
-
-逐 np/重复收敛指标（None 为未到达或原事件未输出，不能据此补造 KSP reason）：
-
-| np/重复 | 场 | 请求 PC | 事件实际 PC | 迭代 | final_residual（成功） | true_residual（失败） | KSP reason / 缺项原因 |
-|---|---|---|---|---|---|---|---|
-| np1_r1 | thermal | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 |
-| np1_r1 | elastic | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 |
-| np1_r2 | thermal | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 |
-| np1_r2 | elastic | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 |
-| np2_r1 | thermal | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 |
-| np2_r1 | elastic | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 |
-| auxiliary/W4/np1_r1 | thermal | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 |
-| auxiliary/W4/np1_r1 | elastic | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 |
-串行 digest 的组成摘要（完整 fields 哈希见 analysis.json）：
-
-```json
-{
-  "run": "np1_r1",
-  "record_digest": null,
-  "recomputed_digest": null,
-  "digest_summary": {},
-  "summary": null,
-  "mesh_sha256": null,
-  "partitions": null
-}
-```
-
-```json
-{
-  "run": "np1_r2",
-  "record_digest": null,
-  "recomputed_digest": null,
-  "digest_summary": {},
-  "summary": null,
-  "mesh_sha256": null,
-  "partitions": null
-}
-```
-
-材料与 W4 原值：
-
-```json
-{}
-```
-
-每个串行重复对 np2_r1 的独立 C8 核对：
-
-```json
-[]
-```
-
-逐 np/重复的 manifest、summary、材料集合、合法一基 ID、cut 数、位移检查及事件原值见 `analysis.json` 的本轮 runs；原始事件与 case/profile 由 SHA256.json 定位。缺字段一律未到达，原因仍以原日志为准。
-
-### A/assembly-2
-
-CTest exit=8；状态=Failed。
-
-清理前材料夹具原值：
-
-```json
-[
-  {
-    "root": "/workspace/tasks/vv-int-hrv-p1-isolation-evidence/A/archives/assembly-2/chipcae-realcase-e2e-41flued2-509806-1797483265718665307",
-    "materials_sha256": "bfa358f395e335af7ee0a0fb36baf5577033c697c74bb4a50d197d179bc640e8",
-    "material_ids": [
-      "organic_eq",
-      "sac305_ball_eq",
-      "underfill",
-      "silicon",
-      "copper",
-      "fr4_eq",
-      "copper"
-    ],
-    "duplicate_ids": [
-      "copper"
-    ],
-    "single_temperature_tables": true
-  }
-]
-```
-
-原始记录 `A/archives/assembly-2/chipcae-realcase-e2e-41flued2-509806-1797483265718665307/outputs/20261217_3785413/assembly/run_record.json`：
-
-```json
-{
-  "exit_code": 2,
-  "verdict": "fail",
-  "notes": [
-    "usage error: invalid or duplicate material id"
-  ],
-  "needs_attention": [],
-  "checks": {
-    "C1": null,
-    "C2": null,
-    "C3": null,
-    "C4": null,
-    "C5": null,
-    "C6": null,
-    "C7": null,
-    "C8": null,
-    "C9": null,
-    "C10": true,
-    "A1": null,
-    "A2": null,
-    "A3": null,
-    "W1": null,
-    "W2": null,
-    "W4": null
-  },
-  "digests": {},
-  "all_required_boolean_true": false,
-  "C7_independent": false,
-  "C8_independent": false,
-  "stack_sha256": null,
-  "regions": null,
-  "parts_box_no_polygon": null,
-  "both_parts_present": null,
-  "solver": []
-}
-```
-
-逐 np/重复收敛指标（None 为未到达或原事件未输出，不能据此补造 KSP reason）：
-
-| np/重复 | 场 | 请求 PC | 事件实际 PC | 迭代 | final_residual（成功） | true_residual（失败） | KSP reason / 缺项原因 |
-|---|---|---|---|---|---|---|---|
-| np1_r1 | thermal | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 |
-| np1_r1 | elastic | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 |
-| np1_r2 | thermal | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 |
-| np1_r2 | elastic | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 |
-| np2_r1 | thermal | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 |
-| np2_r1 | elastic | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 |
-| auxiliary/W4/np1_r1 | thermal | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 |
-| auxiliary/W4/np1_r1 | elastic | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 |
-串行 digest 的组成摘要（完整 fields 哈希见 analysis.json）：
-
-```json
-{
-  "run": "np1_r1",
-  "record_digest": null,
-  "recomputed_digest": null,
-  "digest_summary": {},
-  "summary": null,
-  "mesh_sha256": null,
-  "partitions": null
-}
-```
-
-```json
-{
-  "run": "np1_r2",
-  "record_digest": null,
-  "recomputed_digest": null,
-  "digest_summary": {},
-  "summary": null,
-  "mesh_sha256": null,
-  "partitions": null
-}
-```
-
-材料与 W4 原值：
-
-```json
-{}
-```
-
-每个串行重复对 np2_r1 的独立 C8 核对：
-
-```json
-[]
-```
-
-逐 np/重复的 manifest、summary、材料集合、合法一基 ID、cut 数、位移检查及事件原值见 `analysis.json` 的本轮 runs；原始事件与 case/profile 由 SHA256.json 定位。缺字段一律未到达，原因仍以原日志为准。
-
-### A/assembly-3
-
-CTest exit=8；状态=Failed。
-
-清理前材料夹具原值：
-
-```json
-[
-  {
-    "root": "/workspace/tasks/vv-int-hrv-p1-isolation-evidence/A/archives/assembly-3/chipcae-realcase-e2e-6f8h5vj0-509920-1797483266240601522",
-    "materials_sha256": "bfa358f395e335af7ee0a0fb36baf5577033c697c74bb4a50d197d179bc640e8",
-    "material_ids": [
-      "organic_eq",
-      "sac305_ball_eq",
-      "underfill",
-      "silicon",
-      "copper",
-      "fr4_eq",
-      "copper"
-    ],
-    "duplicate_ids": [
-      "copper"
-    ],
-    "single_temperature_tables": true
-  }
-]
-```
-
-原始记录 `A/archives/assembly-3/chipcae-realcase-e2e-6f8h5vj0-509920-1797483266240601522/outputs/20261217_3785413/assembly/run_record.json`：
-
-```json
-{
-  "exit_code": 2,
-  "verdict": "fail",
-  "notes": [
-    "usage error: invalid or duplicate material id"
-  ],
-  "needs_attention": [],
-  "checks": {
-    "C1": null,
-    "C2": null,
-    "C3": null,
-    "C4": null,
-    "C5": null,
-    "C6": null,
-    "C7": null,
-    "C8": null,
-    "C9": null,
-    "C10": true,
-    "A1": null,
-    "A2": null,
-    "A3": null,
-    "W1": null,
-    "W2": null,
-    "W4": null
-  },
-  "digests": {},
-  "all_required_boolean_true": false,
-  "C7_independent": false,
-  "C8_independent": false,
-  "stack_sha256": null,
-  "regions": null,
-  "parts_box_no_polygon": null,
-  "both_parts_present": null,
-  "solver": []
-}
-```
-
-逐 np/重复收敛指标（None 为未到达或原事件未输出，不能据此补造 KSP reason）：
-
-| np/重复 | 场 | 请求 PC | 事件实际 PC | 迭代 | final_residual（成功） | true_residual（失败） | KSP reason / 缺项原因 |
-|---|---|---|---|---|---|---|---|
-| np1_r1 | thermal | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 |
-| np1_r1 | elastic | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 |
-| np1_r2 | thermal | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 |
-| np1_r2 | elastic | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 |
-| np2_r1 | thermal | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 |
-| np2_r1 | elastic | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 |
-| auxiliary/W4/np1_r1 | thermal | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 |
-| auxiliary/W4/np1_r1 | elastic | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 | 未到达 |
-串行 digest 的组成摘要（完整 fields 哈希见 analysis.json）：
-
-```json
-{
-  "run": "np1_r1",
-  "record_digest": null,
-  "recomputed_digest": null,
-  "digest_summary": {},
-  "summary": null,
-  "mesh_sha256": null,
-  "partitions": null
-}
-```
-
-```json
-{
-  "run": "np1_r2",
-  "record_digest": null,
-  "recomputed_digest": null,
-  "digest_summary": {},
-  "summary": null,
-  "mesh_sha256": null,
-  "partitions": null
-}
-```
-
-材料与 W4 原值：
-
-```json
-{}
-```
-
-每个串行重复对 np2_r1 的独立 C8 核对：
-
-```json
-[]
-```
-
-逐 np/重复的 manifest、summary、材料集合、合法一基 ID、cut 数、位移检查及事件原值见 `analysis.json` 的本轮 runs；原始事件与 case/profile 由 SHA256.json 定位。缺字段一律未到达，原因仍以原日志为准。
-
-### P1/vv
-
-CTest exit=未运行；状态=NotRun。
-
-run_record、verdict、notes、needs_attention 未生成/未到达，不能作为 pass。C1–C10、A1–A3、W1/W2/W4 均未验证；np1_r1、np1_r2、np2_r1 的 digest、网格 SHA、分区、T_max、warpage_pv 未到达；热/力迭代、请求/实际 PC、KSP reason、final_residual/true_residual 未到达。首因见本轮 stdout.log 及偏离清单；没有回填缺记录。
-
-### P1/assembly-1
-
-CTest exit=未运行；状态=NotRun。
-
-run_record、verdict、notes、needs_attention 未生成/未到达，不能作为 pass。C1–C10、A1–A3、W1/W2/W4 均未验证；np1_r1、np1_r2、np2_r1 的 digest、网格 SHA、分区、T_max、warpage_pv 未到达；热/力迭代、请求/实际 PC、KSP reason、final_residual/true_residual 未到达。首因见本轮 stdout.log 及偏离清单；没有回填缺记录。
-
-### P1/assembly-2
-
-CTest exit=未运行；状态=NotRun。
-
-run_record、verdict、notes、needs_attention 未生成/未到达，不能作为 pass。C1–C10、A1–A3、W1/W2/W4 均未验证；np1_r1、np1_r2、np2_r1 的 digest、网格 SHA、分区、T_max、warpage_pv 未到达；热/力迭代、请求/实际 PC、KSP reason、final_residual/true_residual 未到达。首因见本轮 stdout.log 及偏离清单；没有回填缺记录。
-
-### P1/assembly-3
-
-CTest exit=未运行；状态=NotRun。
-
-run_record、verdict、notes、needs_attention 未生成/未到达，不能作为 pass。C1–C10、A1–A3、W1/W2/W4 均未验证；np1_r1、np1_r2、np2_r1 的 digest、网格 SHA、分区、T_max、warpage_pv 未到达；热/力迭代、请求/实际 PC、KSP reason、final_residual/true_residual 未到达。首因见本轮 stdout.log 及偏离清单；没有回填缺记录。
-
-### M/assembly-1
-
-CTest exit=未运行；状态=NotRun。
-
-run_record、verdict、notes、needs_attention 未生成/未到达，不能作为 pass。C1–C10、A1–A3、W1/W2/W4 均未验证；np1_r1、np1_r2、np2_r1 的 digest、网格 SHA、分区、T_max、warpage_pv 未到达；热/力迭代、请求/实际 PC、KSP reason、final_residual/true_residual 未到达。首因见本轮 stdout.log 及偏离清单；没有回填缺记录。
-
-### M/assembly-2
-
-CTest exit=未运行；状态=NotRun。
-
-run_record、verdict、notes、needs_attention 未生成/未到达，不能作为 pass。C1–C10、A1–A3、W1/W2/W4 均未验证；np1_r1、np1_r2、np2_r1 的 digest、网格 SHA、分区、T_max、warpage_pv 未到达；热/力迭代、请求/实际 PC、KSP reason、final_residual/true_residual 未到达。首因见本轮 stdout.log 及偏离清单；没有回填缺记录。
-
-### M/assembly-3
-
-CTest exit=未运行；状态=NotRun。
-
-run_record、verdict、notes、needs_attention 未生成/未到达，不能作为 pass。C1–C10、A1–A3、W1/W2/W4 均未验证；np1_r1、np1_r2、np2_r1 的 digest、网格 SHA、分区、T_max、warpage_pv 未到达；热/力迭代、请求/实际 PC、KSP reason、final_residual/true_residual 未到达。首因见本轮 stdout.log 及偏离清单；没有回填缺记录。
-
-## 资源、现场、索引和偏离
-
-| 操作 | UTC | MemAvailable GiB | load1 | 暂缓采样数 |
-|---|---|---|---|---|
-| A/configure-attempt1 | 2026-12-17T04:01:45Z | 7.809 | 3.53 | 0 |
-| A/configure | 2026-12-17T04:02:41Z | 7.214 | 4.6 | 0 |
-| A/build | 2026-12-17T04:06:23Z | 7.834 | 5.98 | 6 |
-| A/build-support | 2026-12-17T04:14:51Z | 7.101 | 5.58 | 11 |
-| A/vv | 2026-12-17T04:23:36Z | 5.714 | 5.87 | 14 |
-| A/unit | 2026-12-17T04:53:33Z | 7.361 | 5.84 | 2 |
-| A/assembly-1 | 2026-12-17T04:54:24Z | 7.519 | 4.77 | 0 |
-| A/assembly-2 | 2026-12-17T04:54:25Z | 7.549 | 4.77 | 0 |
-| A/assembly-3 | 2026-12-17T04:54:25Z | 7.545 | 4.77 | 0 |
-| A/m3 | 2026-12-17T04:54:26Z | 7.542 | 4.63 | 0 |
-| P1/configure | 2026-12-17T04:06:22Z | 7.910 | 5.98 | 5 |
-| P1/build | 2026-12-17T04:14:50Z | 7.106 | 5.58 | 14 |
-| M/configure | 2026-12-17T04:06:18Z | 7.991 | 5.89 | 0 |
-| M/build | 2026-12-17T04:23:58Z | 5.427 | 5.72 | 5 |
-
-源码现场：
-
-- A before：HEAD=`3785413d42c53e312fdd984d6f38952a2bf049f2`；porcelain=空（干净）；原文 `A/source-before-{head,status}/stdout.log`。
-- A after：HEAD=`3785413d42c53e312fdd984d6f38952a2bf049f2`；porcelain=空（干净）；原文 `A/source-after-{head,status}/stdout.log`。
-- P1 before：HEAD=`4e048294db17e0de48293ada7cc6fb550c805ff6`；porcelain=空（干净）；原文 `P1/source-before-{head,status}/stdout.log`。
-- P1 after：HEAD=`4e048294db17e0de48293ada7cc6fb550c805ff6`；porcelain=空（干净）；原文 `P1/source-after-{head,status}/stdout.log`。
-- M before：HEAD=`08d5f80525ba4a7169e9c56f2fa49721de869498`；porcelain=空（干净）；原文 `M/source-before-{head,status}/stdout.log`。
-- M after：HEAD=`08d5f80525ba4a7169e9c56f2fa49721de869498`；porcelain=空（干净）；原文 `M/source-after-{head,status}/stdout.log`。
-
-索引：identity/ 为身份、完整提交差与 diff；static/ 为 A/P1/M 原源码只读快照及哈希；各端 configure/build/ 为完整命令、输出与退出码；各轮 ctest-temporary/ 保留 CTest 原始现场；archives/<轮次>/ 下是 cleanup 入口复制的临时树及 SHA256.json；collector-selfcheck/ 为自检；analysis.json 为只读复核；SHA256SUMS.json 是证据全量文件索引（不包含该索引自身和构建中间产物）。全部原始日志留在仓库外。
-
-### 停止原因、首错与计划偏离
-
-用户最后的越界停止规则在本轮适用：A 标签轮出现独立的范围外事件断言失败。发现并核实后未修补测试或产品代码，未启动 P1 或 M 的验收执行；已启动的 A 命令自然完成，未中断任何共享队列或实际构建/测试。原始失败轮次全部保留，没有重试覆盖。
-
-| 项目 | 首错/原因与定位 | 归属及处置 |
-|---|---|---|
-| A field_compare_fem_fvm：Failed | `tests/integration/field_compare/fixtures.py:244` 断言 `3-2-1 constrained_dofs=6 (3+2+1)` 在日志中；FVM 输出只有 FVM_ENERGY/FVM_LINEAR/FVM_ELASTIC 等，未含该条。`A/vv/stdout.log:52` 起，断言为 :61–63；原事件载荷保留在失败输出中。该字串在 FEM 的 `apps/chipcae-solve/src/pipeline.cpp:932` 发出，FVM 路径不发出同一字串。 | INT 夹具与 M3 日志边界；仅确认缺少断言要求的事件，不能推断物理约束缺失或数值错误。修夹具或产品事件均不在可改列表，交架构师裁定。是本次停止原因。 |
-| A field_compare_unit：Failed | `tools/vv/field_compare.py:388`：`real output destination is inside a git tree`，`A/vv/stdout.log:116–128`。TMPDIR 虽在报告工作树外，但 `/workspace/.git` 存在，保护函数按所有父目录 `.git` 存在性拒绝。 | INFRA 路径选择；INT 保护逻辑原样生效。输出仅来自单元测试生成的合成负载及 real 分类开关，未使用真实板数据。可另行调整仓库外 TMPDIR；本轮因独立范围外阻塞停止，没有改环境后重跑。 |
-| A real_case_crosscheck_cli：Failed | 两个单元用例期望 exit=0，实际 exit=2，同样报 `real output destination is inside a git tree`；`A/vv/stdout.log:209–227`。crosscheck 在 `tools/vv/real_case_crosscheck.py:228` 调用同一 ensure_output_allowed。 | INFRA / INT；与上一行同一父目录标记原因，不当作 P1 引入。 |
-| A assembly：Failed（标签及三次专跑） | `notes=["usage error: invalid or duplicate material id"]`；record exit=2，CTest exit=8。`A/vv/stdout.log:133–177`；专跑见 `A/assembly-{1,2,3}/stdout.log`。原库已有 copper，A 仍追加 copper；清理前实际 ID 列表含两份 copper。 | INT / A 既有夹具；是本卡预先预期的基线阻塞。P1 静态去重变更已确认，P1 未实跑，不能据此声称转绿。没有触及求解器，不能归 M3-LS。 |
-| A vvccx_regen_l1：Skipped | 实际依赖诊断 `SKIP: ccx executable unavailable: ccx`，四个子用例跳过并使整个 CTest exit=77；`A/vv/ctest-temporary/LastTest.log` 的 vvccx_regen_l1 段。用例中的 missing numpy/scipy/version mismatch 行是该单元测试的依赖矩阵模拟，不替代实际 ccx 缺失首因。 | INFRA；不计通过。 |
-| A field_compare_outline_bbox：Skipped | 原文 `SKIP: BLOCKED-BY #205 (column_gmg rejects outline without cut cells)`；同一 LastTest.log 对应段。 | M3 / column_gmg 功能条件；不放宽门、不改 SKIP。 |
-
-没有 P1 运行结果，无法判定新增 Failed、转绿或 #483 因果。表中的 Passed→NotRun 只是验收证据缺失造成的形式不满足，不是观察到 P1 性能退化。所有 P1 计划项（vv、unit、三次 assembly、M3）和 M 三次 assembly 均为未运行，不算通过；未产生 CTest 退出码或数值记录。独立 M 的配置、构建和恰一项 assembly 注册均已完成，但不补齐 A/P1 缺证。
-
-其它偏离和缺口：
-
-- A 首次 configure exit=1：未提供无关 PieceUnion 注册所需参考档，原文位于 `A/configure-attempt1/stderr.log`。随后三端同用既有合成参考 JSON `/workspace/tasks/diag-fvm-base-dm/baselines.json`，声明 base=`881b6188493896b1583553aa7e378a540257c8b3`。该档仅满足未运行的 PieceUnion 配置条件，不调用旧求解器，不把其输出计入本卡证据；没有伪造基线或改注册。该配置恢复不是求解调参。
-- 配置、注册发现按只读准备工作分组完成，首次 -N 在构建前运行，原文包含当时缺二进制提示；构建后另存 postbuild 输出，没有覆盖原文。原命令的关键顺序仍先 A 实跑；P1/M 实跑因停止规则未启动。M 额外读取过一次包含六个名字的 JSON 注册元数据（`M/test-metadata/`），仅只读发现，未执行其它 M 测试；与计划只列 assembly 的更窄发现范围不符，明确记录本偏离。
-- 三端 shim 默认自动设置共享 ccache，CMakeCache 中 launcher=ccache；新建且未复用的是 CMake build 目录。全局编译器缓存未禁用，不能将本证据表述为严格禁止所有形式缓存的构建；没有复用其它工作树的验收二进制或输出。因停止规则不清缓存重建，也不以编译时间推断 P1 效果。
-- A build 及较早 configure 仅有 250 ms /proc RSS 采样峰值，可能漏瞬时峰值；之后启用 GNU time（逐轮 time.txt）与同一实际子进程 4096 MiB 监控并行保存。没有观测到超过上限的进程，但不能将缺少精确峰值的早期操作声称为完整峰值证明。
-- A 装配全部在校验前中止，没有内部辅助求解；未生成 case/profile、组合装配 stack、manifest、events 或 np 输出。C1–C9、A1–A3、W1/W2/W4 未到达；C10=True 只证明失败诊断 result 的分类合同，不代表装配通过。C7/C8 独立核对的 False 意为缺重复/np2，不能解释为摘要或数值不一致。
-- 仓库外采集器初版和加入口筛选后的当前版本均自检正常及异常清理；当前版本证据为 `collector-selfcheck-v2/PASS`。观察只归档实际 assembly 入口，排除 unit 中模拟 run_record；实际四个源临时目录均在原清理后消失。每份档案均有原始逐文件 SHA256。
-- `pkg-config --modversion expat` 三端 exit=1（缺 pc 元数据），不能伪称该命令成功；CMake 实际采用 pinned Expat R_2_10_0 源构建，configure/编译日志及依赖源码可定位。它没有阻止 Release 构建。Kokkos 可选材料库未启用；brief 指定的五项开关全部为 ON。
-- 无新增 C/C++ 文件或改动，clang-format 23.1.5 的 `-i` / `--dry-run --Werror` 无适用对象；只确认固定格式化器版本。related-tests 选择器若为空不传入 `ctest -R`；本轮只执行 brief 指定标签和测试名，没有全量 CTest。
-
-
-## A→P1 完整 diff（读码证据）
-
-以下展示全部差异；为文档空白检查移除了空白上下文行的单个空格前缀。可应用的逐字原始 diff 完整保存在 `identity/check-6/stdout.log`，由 SHA256SUMS.json 索引，未改原档。
+下列补丁只去除空白上下文行的单个空格以适配 Markdown。原始字节见归档 `diff`。
 
 ```diff
 diff --git a/tests/integration/real_case_e2e/test_real_case_assembly.py b/tests/integration/real_case_e2e/test_real_case_assembly.py
@@ -1717,10 +1231,12 @@ index 1142d3d2..cf16f66a 100644
      return materials
 ```
 
-## 观察、证据缺口与待裁定
+<a id="limits"></a>
 
-观察：前次 A/P1/M_prior 身份、祖先及 #483 的 3 文件 +144/−1 差异已核实；三端有效关键配置一致，Release 必需目标已构建；A 标签轮实测 32 Passed、4 Failed、2 Skipped，unit 专跑通过、M3 四项 Passed（exit=0，462.411s），三次 assembly 均在重复 copper 校验处失败。装配标签轮及三次专跑均完整留档，所有失败与 null 原值保留。
+## 观察结果、证据缺口与待裁定事项
 
-证据缺口：范围外事件断言触发用户的停止规则，P1 的 vv/unit/assembly/M3 与 M_prior 三次 assembly 没有执行；本次 M_resume 仅固定身份，未构建、未检查注册、未运行三次 assembly；不能作 A/P1 因果判断或声明当前主线回归通过。A 的最终 M3 结果见其单独命令和表；早期 RSS 只有采样峰值、共享 ccache、全局 .git 标记造成的 TMPDIR 保护失败等限制均已披露。真实板、Mac 未验证。
+**观察结果**　A 到 P1 的唯一提交是 #483。A 四次遇到重复 copper，P1 四次得到 pass。标签逐名比较仅装配转绿，无新增红、缺注册或原通过项退化。既有事件断言仍红，两项跳过。两端各四项 M3 通过。独立 M 三次均在 M2 预览阶段失败。
 
-待裁定：INT/M3 夹具—事件合同的范围外失败归属与修复；INFRA 临时路径与依赖缺失的处置；旧简报第 10 条冲突及 #497 HOLD 的首席与 vv 书面裁定。HOLD 保持；文档提交不表示 HRV 通过，不写回 #497，不触发 N3/RB-1，不重启 FVM 力学交叉验证。
+**证据缺口**　A 未到达求解，无法比较两端迭代、数值、预条件子效果或性能。M 的失败信息未区分预算与 max_ratio，归因待定位。M 无求解数据。P1 的成功事件未给 KSP reason 编号。T_cell 未提供，Rigid321 的 U_mean 仅作诊断。材料为示意值，真实板、Mac 未验证。没有 GPU 或全套 CTest 结果。
+
+**待裁定**　旧简报第 10 条同时要求只差 P1 和确认树头为开工时 origin/main，两项在本次固定对象上无法同时满足。按 #497 裁定及 release-after: ruling，HOLD 保持，比较口径与解除须由首席和 vv 另行书面裁定。未写回 #497，未触发 N3/RB-1 或下游恢复。依 12 月 17 日关闭裁定，FVM 力学交叉验证不重启。
