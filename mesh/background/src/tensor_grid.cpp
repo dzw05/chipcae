@@ -480,6 +480,62 @@ Expected<bool> plan_z(const StackModel& s,
         if (!(l.thickness > 0) || !std::isfinite(l.thickness) || l.n_elem_min < 1 ||
             !(l.grading > 0) || !std::isfinite(l.grading))
             return Error{"layers", "invalid thickness, count or grading"};
+        if (l.grading_mode == GradingMode::Symmetric) {
+            if (l.grading < 1)
+                return Error{"layers/grading", "symmetric grading must be >= 1"};
+            if (l.grading > o.max_ratio)
+                return Error{"layers/grading", "adjacent size ratio exceeds max_ratio"};
+
+            std::vector<Real> weights(static_cast<std::size_t>(l.n_elem_min), 1);
+            Real sum = static_cast<Real>(l.n_elem_min);
+            if (l.grading != 1) {
+                const Local half = l.n_elem_min / 2;
+                Real half_sum = 0, weight = 1;
+                for (Local k = 0; k < half; ++k) {
+                    weights[static_cast<std::size_t>(k)] = weight;
+                    weights[static_cast<std::size_t>(l.n_elem_min - 1 - k)] = weight;
+                    half_sum += weight;
+                    if (k + 1 < half || l.n_elem_min % 2 != 0) {
+                        weight *= l.grading;
+                        if (!std::isfinite(weight))
+                            return Error{"layers/grading", "grading overflow"};
+                    }
+                }
+                sum = 2 * half_sum;
+                if (l.n_elem_min % 2 != 0) {
+                    weights[static_cast<std::size_t>(half)] = weight;
+                    sum += weight;
+                }
+            }
+            if (!(sum > 0) || !std::isfinite(sum))
+                return Error{"layers/grading", "grading overflow"};
+
+            const Real end = z + l.thickness;
+            if (!std::isfinite(end))
+                return Error{"layers/grading", "grading overflow"};
+            for (Local k = 0; k < l.n_elem_min; ++k) {
+                const Real dz = l.thickness * weights[static_cast<std::size_t>(k)] / sum;
+                const Real next = z + dz;
+                const Real point = k + 1 == l.n_elem_min ? end : next;
+                // Validate the same accumulated and snapped axis even when only planning.
+                if (!(dz > 0) || !std::isfinite(dz) || !std::isfinite(next) || !(next > z) ||
+                    !(point > z))
+                    return Error{"layers/grading", "grading overflow"};
+                if (last_dz > 0 && std::max(dz / last_dz, last_dz / dz) > o.max_ratio)
+                    return Error{
+                        "layers",
+                        "interface adjacent size ratio exceeds max_ratio; refine layer counts" +
+                            interface_suffix(
+                                s, o, li > 0 && k == 0 ? li - 1 : li, li, last_dz, dz)};
+                last_dz = dz;
+                z = point;
+                if (materialize) {
+                    axes[2].push_back(point);
+                    cell_layer.push_back(static_cast<Local>(li));
+                }
+            }
+            continue;
+        }
         if (std::max(l.grading, 1 / l.grading) > o.max_ratio)
             return Error{"layers/grading", "adjacent size ratio exceeds max_ratio"};
         Real sum = 0, weight = 1;
