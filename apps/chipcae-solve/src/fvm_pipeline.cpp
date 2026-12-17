@@ -1254,14 +1254,35 @@ int run_fvm(const RunInputs& inputs, const std::filesystem::path& output) {
             // The library has already destroyed its PETSc objects on return. Its
             // error may still be rank-local, so every returning rank votes here,
             // including successful ranks; STOP's broadcast alone proves no failure symmetry.
-            const int failed = !solved;
-            int all_failed = 0;
-            if (MPI_Allreduce(&failed, &all_failed, 1, MPI_INT, MPI_MIN, MPI_COMM_WORLD) !=
+            const int failed_rank = solved ? ranks : rank;
+            int first_failed_rank = ranks;
+            if (MPI_Allreduce(
+                    &failed_rank, &first_failed_rank, 1, MPI_INT, MPI_MIN, MPI_COMM_WORLD) !=
                 MPI_SUCCESS)
                 throw InputError(ErrorCode::INTERNAL, "cannot coordinate FVM mechanical failure");
-            if (!solved) {
-                collective_mechanical_failure = all_failed != 0;
-                fail(solved.error(), true);
+            if (first_failed_rank < ranks) {
+                // Relay the first failed rank's opaque error so successful peers also
+                // take the failure exit, with the same diagnostic and error-code mapping.
+                mesh::Error error = rank == first_failed_rank ? solved.error() : mesh::Error{};
+                for (auto* text : {&error.path, &error.reason}) {
+                    int length =
+                        text->size() <= static_cast<std::size_t>(std::numeric_limits<int>::max())
+                            ? static_cast<int>(text->size())
+                            : -1;
+                    if (MPI_Bcast(&length, 1, MPI_INT, first_failed_rank, MPI_COMM_WORLD) !=
+                            MPI_SUCCESS ||
+                        length < 0)
+                        throw InputError(ErrorCode::INTERNAL,
+                                         "cannot coordinate FVM mechanical failure");
+                    text->resize(static_cast<std::size_t>(length));
+                    if (MPI_Bcast(
+                            text->data(), length, MPI_CHAR, first_failed_rank, MPI_COMM_WORLD) !=
+                        MPI_SUCCESS)
+                        throw InputError(ErrorCode::INTERNAL,
+                                         "cannot coordinate FVM mechanical failure");
+                }
+                collective_mechanical_failure = true;
+                fail(error, true);
             }
             elastic = std::move(solved.value());
             validate_elastic_result(elastic_mesh, elastic);
