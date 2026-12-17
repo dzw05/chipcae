@@ -2,7 +2,61 @@
 
 取证日期：2026-12-17（box / CPU）。原始证据根目录：`/workspace/tasks/vv-int-hrv-p1-isolation-evidence`（以下索引均相对此目录）。仓库中仅保留本脱敏说明。
 
-状态：**BLOCKED-OUT-OF-SCOPE，HOLD 保持**。A 标签轮 32 Passed / 4 Failed / 2 Skipped；unit 专跑 Passed；M3 四项 Passed；assembly 三次 Failed。范围外事件断言触发用户停止规则，P1/M 数值验收未运行，不能声明 HRV 通过或 P1 因果。三端 Release 构建成功仅是构建证据。
+前次实测状态（未重跑）：**BLOCKED-OUT-OF-SCOPE，HOLD 保持**。A 标签轮 32 Passed / 4 Failed / 2 Skipped；unit 专跑 Passed；M3 四项 Passed；assembly 三次 Failed。范围外事件断言触发用户停止规则，P1/M 数值验收未运行，不能声明 HRV 通过或 P1 因果。三端 Release 构建成功仅是构建证据。
+
+## 2026-12-17 续做复核（实测身份与存量证据；未重跑验收）
+
+本次在既有实现与主线合并之上续做，起始 HEAD 为 `97799996c30bd9d99cc24b4ce8cb0b8a5165f045`；保留空 TDD 检查点 `eb3ae747cc2cad38bbeafccd100e2fe30562d5fc` 和前次报告提交 `583b3638351dfcd8d99fa0d435ab944557d545e1`，不重写历史、不新增 failing-acceptance 提交。brief 当前没有修订章节；唯一可改文件仍为本 README。文档卡不新增或修改测试断言。
+
+本次开工实际刷新 origin/main，固定 **M_resume=`22bd8afb6e3223843cd97c01ad7ed1544dc3781f`**。下文原轮次的所有 M（包括路径 `M/`、配置、构建、注册及表格）均特指 **M_prior=`08d5f80525ba4a7169e9c56f2fa49721de869498`**，不能当作 M_resume 的证据。没有复用旧 M 构建来验证新 M。
+
+| 本次对象/检查 | 结果 | 证据定位 |
+|---|---|---|
+| P1 唯一父提交=A，P2→A、A→P1、P1→H、H→M_resume、P1→M_resume | 全部 exit=0，身份符合 | `P1-parents/`、`P2-A/`、`A-P1/`、`P1-H/`、`H-M/`、`P1-M/` |
+| H 完整对象；A..H / P1..H | H 符合 brief，11 / 10 | `H-object/`、`A-H-count/`、`P1-H-count/` |
+| A..P1 完整 log/stat/diff | 仅 #483，3 文件 +144/−1 | `A-P1-{log,stat,diff}/` |
+| 既有 A/P1/M_prior 取证工作树 | SHA 各符合原固定值，porcelain 均空 | `{A,P1,M}-evidence-{head,status}/` |
+| 既有总索引复核 | 1239 文件全部存在且 SHA256 匹配；缺失/不匹配=0 | `prior-index-validation.json` |
+| 标签轮和三次专跑 assembly 归档 | 4 份各 17 文件；SHA256 全匹配，原临时目录已清理 | `archives-validation.json` |
+| 阻塞所涉夹具与事件源码 A→HEAD、A→M_resume | 两文件四次 diff 均空，exit=0 | `{fixture,events}-A-{HEAD,M}/` |
+| M_resume 独立空目录 Release 构建、注册检查、assembly 三次 | NotRun；未建立新取证树，未产生 CTest 退出码 | 既有范围外阻塞触发停止规则；INFRA 执行缺口，非 M3 数值失败 |
+
+本节索引根目录为 `/workspace/tasks/vv-int-hrv-p1-isolation-resume-20261217`；正文原索引继续相对前次证据根目录。前次日志未覆盖；本次审计命令及独立哈希索引留在仓库外。存量日志复核不算本次 CTest 实跑或 Release 构建。
+
+停止依据仍为 `A/vv/stdout.log:52–63` 的 `field_compare_fem_fvm` 失败：`tests/integration/field_compare/fixtures.py:244` 要求事件含 `3-2-1 constrained_dofs=6 (3+2+1)`，实际 FVM 事件缺该行。该断言与 `apps/chipcae-solve/src/pipeline.cpp` 自 A 至 HEAD、M_resume 均未改动。本次仅核对日志和源码，不由事件缺失推断物理约束或数值错误。归属 INT 夹具 / M3 事件边界；修复需改本 README 以外文件。按用户“stop iterating…Do not keep retrying”规则，不启动新的构建、CTest、辅助求解或环境重试，也不把旧构建/注册视为新 M 的通过证据。其余已知红项、跳过及全部未运行项保留原表。
+
+本次相对原计划的偏离：保留前次三个隔离环境与全部失败现场，仅更新身份与存量证据审计；未重建 A/P1/M_resume，未继续 P1 或 M_resume 验收。原计划执行不完整，HRV 未通过；此处没有新增红或新增跳过的实跑结果，新 M 全部未运行，不能作 P1 因果或当前主线回归判断。范围外阻塞交模块架构师；旧简报第 10 条及 HOLD 仍待首席与 vv 书面裁定。真实板、Mac 未验证。
+
+本次完整只读 Git 命令（每条 exit=0；`cwd` 与原始 stdout/stderr 见各目录 `result.json`）：
+
+```bash
+git rev-parse HEAD
+git status --porcelain=v1
+git fetch origin main
+git rev-parse origin/main
+git rev-list --parents -1 4e048294db17e0de48293ada7cc6fb550c805ff6
+git rev-parse '0b975188babe4a21d5004570358cca0da7b7f010^{commit}'
+git merge-base --is-ancestor 4c9b1aa3bed903e05b5f654538fa32188033c2b5 3785413d42c53e312fdd984d6f38952a2bf049f2
+git merge-base --is-ancestor 3785413d42c53e312fdd984d6f38952a2bf049f2 4e048294db17e0de48293ada7cc6fb550c805ff6
+git merge-base --is-ancestor 4e048294db17e0de48293ada7cc6fb550c805ff6 0b975188babe4a21d5004570358cca0da7b7f010
+git merge-base --is-ancestor 0b975188babe4a21d5004570358cca0da7b7f010 22bd8afb6e3223843cd97c01ad7ed1544dc3781f
+git merge-base --is-ancestor 4e048294db17e0de48293ada7cc6fb550c805ff6 22bd8afb6e3223843cd97c01ad7ed1544dc3781f
+git log '--format=%H %P %s' 3785413d42c53e312fdd984d6f38952a2bf049f2..4e048294db17e0de48293ada7cc6fb550c805ff6
+git diff --stat 3785413d42c53e312fdd984d6f38952a2bf049f2 4e048294db17e0de48293ada7cc6fb550c805ff6
+git diff 3785413d42c53e312fdd984d6f38952a2bf049f2 4e048294db17e0de48293ada7cc6fb550c805ff6
+git rev-list --count 3785413d42c53e312fdd984d6f38952a2bf049f2..0b975188babe4a21d5004570358cca0da7b7f010
+git rev-list --count 4e048294db17e0de48293ada7cc6fb550c805ff6..0b975188babe4a21d5004570358cca0da7b7f010
+git rev-parse HEAD
+git status --porcelain=v1
+git rev-parse HEAD
+git status --porcelain=v1
+git rev-parse HEAD
+git status --porcelain=v1
+git diff 3785413d42c53e312fdd984d6f38952a2bf049f2 97799996c30bd9d99cc24b4ce8cb0b8a5165f045 -- tests/integration/field_compare/fixtures.py
+git diff 3785413d42c53e312fdd984d6f38952a2bf049f2 22bd8afb6e3223843cd97c01ad7ed1544dc3781f -- tests/integration/field_compare/fixtures.py
+git diff 3785413d42c53e312fdd984d6f38952a2bf049f2 97799996c30bd9d99cc24b4ce8cb0b8a5165f045 -- apps/chipcae-solve/src/pipeline.cpp
+git diff 3785413d42c53e312fdd984d6f38952a2bf049f2 22bd8afb6e3223843cd97c01ad7ed1544dc3781f -- apps/chipcae-solve/src/pipeline.cpp
+```
 
 ## 范围与证据口径
 
@@ -1665,8 +1719,8 @@ index 1142d3d2..cf16f66a 100644
 
 ## 观察、证据缺口与待裁定
 
-观察：A/P1/M 身份、祖先及 #483 的 3 文件 +144/−1 差异已核实；三端有效关键配置一致，Release 必需目标已构建；A 标签轮实测 32 Passed、4 Failed、2 Skipped，unit 专跑通过、M3 四项 Passed（exit=0，462.411s），三次 assembly 均在重复 copper 校验处失败。装配标签轮及三次专跑均完整留档，所有失败与 null 原值保留。
+观察：前次 A/P1/M_prior 身份、祖先及 #483 的 3 文件 +144/−1 差异已核实；三端有效关键配置一致，Release 必需目标已构建；A 标签轮实测 32 Passed、4 Failed、2 Skipped，unit 专跑通过、M3 四项 Passed（exit=0，462.411s），三次 assembly 均在重复 copper 校验处失败。装配标签轮及三次专跑均完整留档，所有失败与 null 原值保留。
 
-证据缺口：范围外事件断言触发用户的停止规则，P1 的 vv/unit/assembly/M3 与 M 三次 assembly 没有执行；不能作 A/P1 因果判断或声明当前主线回归通过。A 的最终 M3 结果见其单独命令和表；早期 RSS 只有采样峰值、共享 ccache、全局 .git 标记造成的 TMPDIR 保护失败等限制均已披露。真实板、Mac 未验证。
+证据缺口：范围外事件断言触发用户的停止规则，P1 的 vv/unit/assembly/M3 与 M_prior 三次 assembly 没有执行；本次 M_resume 仅固定身份，未构建、未检查注册、未运行三次 assembly；不能作 A/P1 因果判断或声明当前主线回归通过。A 的最终 M3 结果见其单独命令和表；早期 RSS 只有采样峰值、共享 ccache、全局 .git 标记造成的 TMPDIR 保护失败等限制均已披露。真实板、Mac 未验证。
 
 待裁定：INT/M3 夹具—事件合同的范围外失败归属与修复；INFRA 临时路径与依赖缺失的处置；旧简报第 10 条冲突及 #497 HOLD 的首席与 vv 书面裁定。HOLD 保持；文档提交不表示 HRV 通过，不写回 #497，不触发 N3/RB-1，不重启 FVM 力学交叉验证。
