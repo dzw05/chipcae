@@ -537,7 +537,7 @@ def main():
 
         def baseline(name, ring, outline_only=False, family='fem'):
             key = name if family == 'fem' else 'fvm-' + name
-            mechanical = family == 'fvm' and name in ('no-region', 'outline-only')
+            mechanical = False
             aligned = family == 'fvm' and name == 'convex'
             actual = t.run(name + '-baseline-' + family, ring,
                            outline_only=outline_only, family=family, mechanical=mechanical,
@@ -747,7 +747,7 @@ class BaselinePolicyAcceptance(unittest.TestCase):
         for name in ('no-region', 'outline-only'):
             cases['fvm-' + name] = acceptance.run(
                 'saved-' + name, None, family='fvm', outline_only=name == 'outline-only',
-                mechanical=True, preconditioner=comparison_preconditioner('fvm'))[3]
+                mechanical=False, preconditioner=comparison_preconditioner('fvm'))[3]
         self.saved.write_text(json.dumps(dict(base=self.base, cases=cases)))
         self.calls.clear()
 
