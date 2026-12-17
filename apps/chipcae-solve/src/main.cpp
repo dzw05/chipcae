@@ -41,8 +41,10 @@ struct MpiSession {
 int main(int argc, char** argv) {
     MpiSession mpi(argc, argv);
     auto fail = [&](int code, const std::string& message) {
-        if (mpi.rank == 0)
+        if (mpi.rank == 0) {
             std::cerr << "chipcae-solve: " << message << '\n';
+            std::cerr.flush();
+        }
         return code;
     };
     if (argc == 2 && std::string(argv[1]) == "--help") {

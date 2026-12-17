@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <fstream>
 #include <iomanip>
+#include <iostream>
 #include <jsoncons/json.hpp>
 #include <limits>
 #include <locale>
@@ -1074,6 +1075,7 @@ int run_fvm(const RunInputs& inputs, const std::filesystem::path& output) {
         return stopped != 0;
     };
     state(io::State::Value::starting);
+    bool collective_mechanical_failure = false;
     try {
         int ranks = 1;
         MPI_Comm_size(MPI_COMM_WORLD, &ranks);
@@ -1249,8 +1251,18 @@ int run_fvm(const RunInputs& inputs, const std::filesystem::path& output) {
                 return 0;
             // I14 1.0 exposes no structured failure residual and prohibits parsing
             // its numerical error text. Failure ResidualBatch needs a producer API patch.
-            if (!solved)
+            // The library has already destroyed its PETSc objects on return. Its
+            // error may still be rank-local, so every returning rank votes here,
+            // including successful ranks; STOP's broadcast alone proves no failure symmetry.
+            const int failed = !solved;
+            int all_failed = 0;
+            if (MPI_Allreduce(&failed, &all_failed, 1, MPI_INT, MPI_MIN, MPI_COMM_WORLD) !=
+                MPI_SUCCESS)
+                throw InputError(ErrorCode::INTERNAL, "cannot coordinate FVM mechanical failure");
+            if (!solved) {
+                collective_mechanical_failure = all_failed != 0;
                 fail(solved.error(), true);
+            }
             elastic = std::move(solved.value());
             validate_elastic_result(elastic_mesh, elastic);
             ++window;
@@ -1326,11 +1338,22 @@ int run_fvm(const RunInputs& inputs, const std::filesystem::path& output) {
         emit(io::LogLine{3, rank, error.what(), "", static_cast<std::uint32_t>(error.code)});
         state(io::State::Value::failed);
         emit(io::KernelExit{error.code, window, "error"});
+        events.reset();
+        if (collective_mechanical_failure) {
+            // Returning bypasses main's Abort fallback. Publish and flush the
+            // diagnostic before owned PETSc and then MPI finalize normally.
+            if (rank == 0) {
+                std::cerr << "chipcae-solve: " << error.what() << '\n';
+                std::cerr.flush();
+            }
+            return error.code;
+        }
         throw;
     } catch (const std::exception& error) {
         emit(io::LogLine{3, rank, error.what(), "", 1});
         state(io::State::Value::failed);
         emit(io::KernelExit{1, window, "error"});
+        events.reset();
         throw;
     }
 }

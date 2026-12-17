@@ -59,6 +59,8 @@ void record(const std::string& event) {
 }
 int finalize() {
     const int value = rank();
+    int ranks = 1;
+    PMPI_Comm_size(MPI_COMM_WORLD, &ranks);
     if (value == 0 && std::filesystem::exists(output / "events.bin"))
         std::filesystem::copy_file(output / "events.bin",
                                    output / "events-before-finalize.bin",
@@ -74,6 +76,21 @@ int finalize() {
     std::ofstream log(output / ("rank-" + std::to_string(value) + ".jsonl"), std::ios::app);
     log << row << '\n';
     log.flush();
+    // Open MPI can terminate peers as soon as one process returns nonzero,
+    // even while their real MPI_Finalize is returning. Preserve every trace
+    // before allowing that launcher policy to run. This test-only rendezvous
+    // happens after the real finalize and its exit record, never before it.
+    std::ofstream(output / ("rank-" + std::to_string(value) + ".finalized")).put('\n');
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    for (;;) {
+        bool complete = true;
+        for (int peer = 0; peer < ranks; ++peer)
+            complete = complete && std::filesystem::exists(
+                                       output / ("rank-" + std::to_string(peer) + ".finalized"));
+        if (complete || std::chrono::steady_clock::now() >= deadline)
+            break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
     return result;
 }
 int abort(MPI_Comm comm, int code) {
