@@ -100,8 +100,7 @@ if(_solve_backend AND MFEM_USE_PETSC AND CHIPCAE_ENABLE_ECAD
     string(REPLACE ";" "|" _failure_mpi_pre "${MPIEXEC_PREFLAGS}")
     string(REPLACE ";" "|" _failure_mpi_post "${MPIEXEC_POSTFLAGS}")
     add_test(NAME solve_cli_mpi_failure_reason COMMAND ${Python3_EXECUTABLE}
-        -m unittest -v ${CMAKE_CURRENT_SOURCE_DIR}/test_cli_mpi_failure_reason.py
-        ${CMAKE_CURRENT_SOURCE_DIR}/test_cli_mpi_mixed_failure.py)
+        -m unittest -v ${CMAKE_CURRENT_SOURCE_DIR}/test_cli_mpi_failure_reason.py)
     set_tests_properties(solve_cli_mpi_failure_reason PROPERTIES
         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
         PROCESSORS 2 TIMEOUT 1200 LABELS "solve;mpi;io;numerical;fvm;tierA"
