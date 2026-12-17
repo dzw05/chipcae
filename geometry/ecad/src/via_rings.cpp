@@ -253,7 +253,7 @@ std::vector<ViaRingLayer> build_via_rings(const EcadModel& model) {
     return result;
 }
 
-bool rebuild_via_fractions(EcadModel& model, std::string* error) {
+bool rebuild_via_fractions(EcadModel& model, std::string* error, ViaFractionPolicy policy) {
     // A mapped hole can add a new layer or extend the previous bounding cell.
     std::vector<ViaFraction> cells(model.layers.size());
     std::vector<bool> has_slot(model.layers.size());
@@ -280,10 +280,13 @@ bool rebuild_via_fractions(EcadModel& model, std::string* error) {
     }
     auto& fractions = model.via_fractions;
     fractions.clear();
-    for (const auto& cell : cells)
-        if (cell.via_count && !has_slot[cell.layer])
-            fractions.push_back(cell);
-    rasterize_vias(model, fractions);
+    // File export consumes the rings, so round-only layers need no automatic area evaluation.
+    if (policy == ViaFractionPolicy::FullModel) {
+        for (const auto& cell : cells)
+            if (cell.via_count && !has_slot[cell.layer])
+                fractions.push_back(cell);
+        rasterize_vias(model, fractions);
+    }
     if (std::none_of(has_slot.begin(), has_slot.end(), [](bool slot) { return slot; }))
         return true;
 

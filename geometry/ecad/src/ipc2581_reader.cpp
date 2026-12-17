@@ -38,6 +38,7 @@ constexpr const char *kNetlist = "netlist", *kContent = "content", *kBom = "bom"
                      *kEmptyDict = "empty-dict", *kInstanced = "def-instanced";
 struct Parser {
     EcadModel model;
+    detail::ViaFractionPolicy via_fraction_policy = detail::ViaFractionPolicy::FullModel;
     detail::SoldermaskOpeningContext* opening_context = nullptr;
     Polygon opening_profile;
     struct HoleDef {
@@ -490,7 +491,7 @@ struct Parser {
                  "ViaPlatingMissing:" + model.layers[pair.first].name + ":" +
                      model.layers[pair.second].name + ":" + std::to_string(count),
                  0});
-        detail::rebuild_via_fractions(model, &failure);
+        detail::rebuild_via_fractions(model, &failure, via_fraction_policy);
     }
     std::vector<std::string> path;
     std::map<std::string, std::size_t> layer_index;
@@ -1820,6 +1821,7 @@ ImportResult detail::read_ipc2581_openings(const std::filesystem::path& file,
         return result;
     }
     Parser parser;
+    parser.via_fraction_policy = ViaFractionPolicy::IpcFileExport;
     parser.opening_context = &context;
     std::unique_ptr<XML_ParserStruct, decltype(&XML_ParserFree)> handle(
         XML_ParserCreateNS(nullptr, ':'), XML_ParserFree);
