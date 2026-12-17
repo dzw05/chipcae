@@ -2,7 +2,7 @@ chipcae_auto_tests(PREFIX realcase_ LABELS "integration;numerical;vv" TIMEOUT 18
 set_tests_properties(realcase_real_case_unit PROPERTIES LABELS "integration;vv")
 
 if(CHIPCAE_ENABLE_ECAD AND TARGET chipcae-import AND TARGET chipcae-preview
-   AND TARGET chipcae-solve AND TARGET chipcae_solve_backend AND CHIPCAE_ENABLE_HDF5)
+   AND TARGET chipcae-solve AND CHIPCAE_ENABLE_HDF5)
     foreach(kind thermal warpage assembly)
         set_property(TEST realcase_real_case_${kind} APPEND PROPERTY ENVIRONMENT
             "CHIPCAE_IMPORT_EXE=$<TARGET_FILE:chipcae-import>"
