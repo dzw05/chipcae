@@ -30,3 +30,10 @@ add_test(NAME import_cli_incomplete_reserved_unchanged
             $<TARGET_FILE:chipcae-import> incomplete_reserved)
 set_tests_properties(import_cli_incomplete_reserved_unchanged
     PROPERTIES LABELS "tierA;import_cli" TIMEOUT 60)
+
+if(CHIPCAE_ENABLE_ECAD)
+    add_test(NAME import_cli_layer_ratio
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/layer_ratio.py
+                $<TARGET_FILE:chipcae-import>)
+    set_tests_properties(import_cli_layer_ratio PROPERTIES LABELS "tierA;import_cli" TIMEOUT 60)
+endif()

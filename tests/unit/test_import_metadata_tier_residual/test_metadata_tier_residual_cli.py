@@ -1825,7 +1825,7 @@ FROZEN = json.loads(r'''{
     "stderr": "",
     "input_sha": "01a01e4509435d445452b68d929ab76ff4a0632c9d0a1725b80b1fc152d74016",
     "geometry": {
-      "stack.json": "a6d7113c18fe273232720f2325c29d8bad98543fabd2b9796eae025b1c0038bc",
+      "stack.json": "356484a22836e4031d64ece1248621afe6f14228c8313ca3dd329957344ec481",
       "board.polyset": "224a713823aad14274341bc9ca0a2435305416b78f7b246af6636ae2f0d9a267"
     }
   },
