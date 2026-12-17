@@ -294,6 +294,26 @@ class ReferenceClosure(unittest.TestCase):
                 self.assertEqual(report["map_missing_ids"], ["bond"])
                 self.assertEqual(report["assembly_missing_ids"], ["bond"] if assembly else [])
 
+    def test_assembly_without_optional_library_uses_explicit_library(self):
+        del self.package["materials"]
+        write_json(self.assembly, self.package)
+        self.assert_fixture(self.report(0, *self.full), [self.stack], assembly=True)
+
+    def test_distinct_maps_preserve_assembly_membership(self):
+        other = self.runs / "other.json"
+        write_json(other, {"layer:Top": "other", "soldermask_opening": "fill"})
+        self.package["board"]["material_map"] = other.name
+        write_json(self.assembly, self.package)
+        write_json(self.lib, library([i for i in IDS if i != "bond"]))
+        report = self.report(1, *self.full)
+        self.assertEqual(report["missing_ids"], ["bond", "other"])
+        self.assertEqual(report["map_missing_ids"], ["bond", "other"])
+        self.assertEqual(report["assembly_missing_ids"], ["other"])
+        self.assertEqual(report["category_counts"]["map_target"], 7)
+        self.assertIn((str(other), "/layer:Top", "other", "map_target"), records(report))
+        self.assertIn((str(self.assembly), "/board/material_map"),
+                      [(d["source"], d["field_path"]) for d in report["inconsistencies"]])
+
     def test_missing_ids_and_all_occurrences(self):
         for missing, stack, mapping, assembly in [
             (["pad"], ["pad"], [], []),
@@ -515,7 +535,7 @@ class ReferenceClosure(unittest.TestCase):
         write_json(self.stack, self.data)
         report = self.report(1, *self.base)
         self.assert_path(report, self.stack, POLYGON, "art.polyset")
-        self.assert_path(report, self.stack, EXTERNAL, "other")
+        self.assert_path(report, self.stack, EXTERNAL, "other", "sha256_mismatch")
 
     def test_hash_once_but_check_every_digest(self):
         (self.stack.parent / "alias").symlink_to("art.polyset")
@@ -531,7 +551,14 @@ class ReferenceClosure(unittest.TestCase):
                 report = self.report(1, *self.base)
                 index = len(declarations) - 1
                 self.assert_path(report, self.stack, f"/external_refs/{index}/path",
-                                 declarations[index]["path"])
+                                 declarations[index]["path"], "sha256_mismatch")
+
+    def test_registration_uses_declared_spelling_even_for_aliases(self):
+        (self.stack.parent / "alias").symlink_to(self.art.name)
+        self.data["layers"][1]["copper"]["polygons"]["file"] = "alias"
+        write_json(self.stack, self.data)
+        report = self.report(1, *self.base, watch=self.art, opens=1)
+        self.assert_path(report, self.stack, POLYGON, "alias", "unregistered_polygon")
 
     def test_assembly_paths_are_relative_and_must_be_available(self):
         for raw in invalid_paths(self.runs, "board.xml") + ["../source/board.xml"]:
@@ -587,7 +614,8 @@ class ReferenceClosure(unittest.TestCase):
                     if content is not None:
                         path.write_bytes(content)
                     report = self.report(1, *self.base, *self.with_assembly)
-                    self.assert_path(report, self.assembly, field, name)
+                    reason = "missing_or_broken_link" if content is None else "invalid_referenced_json"
+                    self.assert_path(report, self.assembly, field, name, reason)
                     self.assertNotIn("private-fixture-text", json.dumps(report["invalid_paths"]))
                     self.assertCountEqual(records(report["stacks"][0]), at(self.stack, STACK_FIELDS))
 
@@ -605,7 +633,7 @@ class ReferenceClosure(unittest.TestCase):
                 self.package["materials"] = raw if path == indirect_lib else self.lib.name
                 write_json(self.assembly, self.package)
                 report = self.report(1, *self.base, *self.with_assembly, watch=path, deny=True)
-                self.assert_path(report, source, field, raw)
+                self.assert_path(report, source, field, raw, "unreadable")
 
     def test_usage_errors(self):
         for args in [("--materials", self.lib), ("--stack", self.stack),
@@ -647,7 +675,7 @@ class ReferenceClosure(unittest.TestCase):
     def test_required_material_ids_and_containers(self):
         bad_id = (..., "", 42, None)
         self.assert_bad_fields(self.lib, library(IDS), [
-            (("materials",), (..., {})),
+            (("materials",), (..., {}, [])),
             (("materials", 0), (None,)),
             (("materials", 0, "id"), bad_id),
         ])
@@ -656,6 +684,7 @@ class ReferenceClosure(unittest.TestCase):
             (("layers", 0), (None,)),
             (("layers", 2, "material"), bad_id),
             (("layers", 0, "material"), ("", 42)),
+            (("layers", 0, "regions"), ([],)),
             (("layers", 1, "regions"), (..., {}, [])),
             (("layers", 1, "regions", 0), (None,)),
             (("layers", 0, "regions", 0, "material"), bad_id),
@@ -691,14 +720,30 @@ class ReferenceClosure(unittest.TestCase):
 
     def test_invalid_map_target_or_plating_configuration(self):
         self.assert_bad_fields(self.map, self.mapping, [
+            (("",), ("core",)),
             (("unknown",), (1, False, None, {}, [])),
             (("layer:Top",), ("", 1)),
             (("copper_base",), (None,)),
             (("soldermask_opening",), ("", 42)),
-            (("via_plating_thickness_m",), (0, -1, True, "0.001")),
+            (("via_plating_thickness_m",), (0, -1, True, "0.001", 10**350)),
             (("via_plating_thickness_m@Top|Bottom#0.0002",), (0, "1e-5")),
             (("via_plating_thickness_source",), (..., 1, "")),
+            (("via_plating_standard",), ("bond",)),
+            (("via_plating_thickness_m@Top",), (1e-5,)),
+            (("via_plating_thickness_m@Top|Bottom#0",), (1e-5,)),
+            (("via_plating_thickness_m@Top|Bottom#01",), (1e-5,)),
         ])
+
+    def test_duplicate_map_keys_follow_importer_rules(self):
+        self.map.write_text('{"Top":"pad","Top":"core","soldermask_opening":"fill"}',
+                            encoding="utf-8")
+        self.invoke(2, *self.full)
+        self.map.write_text('{"soldermask_opening":"unused","soldermask_opening":"fill"}',
+                            encoding="utf-8")
+        report = self.report(0, *self.full)
+        self.assertEqual(report["category_counts"]["map_target"], 1)
+        self.assertIn((str(self.map), "/soldermask_opening", "fill", "map_target"),
+                      records(report))
 
 
 if __name__ == "__main__":
