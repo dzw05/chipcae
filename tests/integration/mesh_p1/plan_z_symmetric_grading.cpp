@@ -16,6 +16,8 @@
 #include <set>
 #include <sys/resource.h>
 #ifdef CHIPCAE_TEST_JSONCONS
+#include "chipcae/core/error_code.hpp"
+
 #include <cstdlib>
 #include <jsoncons/json.hpp>
 #include <sys/wait.h>
@@ -367,6 +369,9 @@ void assembly_memory() {
 #ifdef CHIPCAE_TEST_JSONCONS
 namespace fs = std::filesystem;
 using Json = jsoncons::ojson;
+#ifndef CHIPCAE_ENABLE_ECAD
+constexpr char copper_unavailable[] = "polygon copper rasterization requires CHIPCAE_ENABLE_ECAD";
+#endif
 std::string read(const fs::path& path) {
     std::ifstream in(path, std::ios::binary);
     require(bool(in), "open " + path.string());
@@ -475,6 +480,18 @@ void loaded_geometry(bool four, Local n) {
         return;
     }
     const auto polygons = value(read_polyset(fixture.path / "stack.polyset"));
+#ifndef CHIPCAE_ENABLE_ECAD
+    // Planning still validates grading; only polygon materialization needs ECAD.
+    const auto candidates = value(hierarchy_candidates(s, options()));
+    require(
+        std::any_of(candidates.begin(), candidates.end(), [](const auto& c) { return c.feasible; }),
+        "frozen board has a feasible hierarchy without ECAD");
+    const auto result = build_tensor_grid(s, options(), polygons);
+    require(!result && result.error().path == "copper" &&
+                result.error().reason == copper_unavailable,
+            "frozen polygon copper requires ECAD after grading validation");
+    return;
+#endif
     const auto mesh = accepted(s, options(), &polygons);
     const auto dz = widths(mesh);
     if (four) {
@@ -573,14 +590,30 @@ void preview(const fs::path& executable, bool assembled) {
               << "\nstdout:\n"
               << out << "stderr:\n"
               << err;
-    require(WIFEXITED(status) && WEXITSTATUS(status) == 0,
-            "real preview must exit normally with 0");
     require(!out.empty() && out.back() == '\n', "complete LF-terminated event stream");
     std::vector<Json> events;
     std::istringstream lines(out);
     std::string line;
     while (std::getline(lines, line))
         events.push_back(Json::parse(line));
+#ifndef CHIPCAE_ENABLE_ECAD
+    if (!assembled) {
+        require(WIFEXITED(status) && WEXITSTATUS(status) == chipcae::ErrorCode::INPUT_INVALID,
+                "polygon preview without ECAD exits normally with INPUT_INVALID");
+        const std::array<std::string, 3> stages = {"load", "mesh", "error"};
+        require(events.size() == stages.size(), "exactly three events without ECAD");
+        for (std::size_t i = 0; i < stages.size(); ++i)
+            require(events[i].at("stage").as<std::string>() == stages[i], "load,mesh,error order");
+        const auto message = std::string("copper: ") + copper_unavailable;
+        require(events.back().at("message").as<std::string>() == message &&
+                    err.find(message) != std::string::npos,
+                "polygon preview reports the exact ECAD error in JSON and stderr");
+        require(!fs::exists(temp.path / "preview.vtkhdf"), "failed preview writes no grid");
+        return;
+    }
+#endif
+    require(WIFEXITED(status) && WEXITSTATUS(status) == 0,
+            "real preview must exit normally with 0");
     const std::array<std::string, 4> stages = {"load", "mesh", "write", "success"};
     require(events.size() == stages.size(), "exactly four events");
     for (std::size_t i = 0; i < stages.size(); ++i)

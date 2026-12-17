@@ -306,7 +306,8 @@ set_tests_properties(mesh_realcase_assembly_hierarchy_padding PROPERTIES LABELS 
 
 add_executable(mesh_plan_z_symmetric_grading plan_z_symmetric_grading.cpp)
 target_link_libraries(mesh_plan_z_symmetric_grading PRIVATE chipcae_mesh_background)
-target_compile_definitions(mesh_plan_z_symmetric_grading PRIVATE K1_ROOT="${PROJECT_SOURCE_DIR}")
+target_compile_definitions(mesh_plan_z_symmetric_grading PRIVATE K1_ROOT="${PROJECT_SOURCE_DIR}"
+  $<$<BOOL:${CHIPCAE_ENABLE_ECAD}>:CHIPCAE_ENABLE_ECAD=1>)
 chipcae_set_warnings(mesh_plan_z_symmetric_grading)
 add_dependencies(k1_background mesh_plan_z_symmetric_grading)
 if(CHIPCAE_ENABLE_HDF5 AND CHIPCAE_ENABLE_JSONCONS)
