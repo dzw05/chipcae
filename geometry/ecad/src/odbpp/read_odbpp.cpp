@@ -17,6 +17,11 @@
 #include <utility>
 
 namespace chipcae::geometry::ecad {
+namespace odbpp_detail {
+// Reader-only extension. The internal mapper retains its circle-only contract.
+void augment_drills(const OdbJob&, const ImportReport& parser_report, EcadModel&);
+} // namespace odbpp_detail
+
 namespace {
 // In this KiCad encoding each hundredth of a millimetre accounts for ten
 // micrometres. Compare the tens and higher digits exactly, since a decimal
@@ -186,6 +191,7 @@ ImportResult read_odbpp(const std::filesystem::path& path,
             result.error = mapped.error().message;
             return result;
         }
+        odbpp_detail::augment_drills(job, result.model.report, mapped.value());
         // The frozen mapper uses overrides only for missing thickness. Enforce
         // the public override-wins rule here; via fractions depend on XY area,
         // so replacing a layer thickness does not invalidate mapped geometry.

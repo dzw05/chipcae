@@ -646,6 +646,12 @@ void malformed_cases(Suite& suite, const fs::path& positive) {
         invalid("tool " + value, {slot, tool("PLATED", value)});
     }
     invalid("DBU overflow", {"$0 r1000\nP 1e30 5 0 P 0 0\n"});
+    invalid("file plating cannot validate a two-dimensional round aperture",
+            {"$0 r1000x2000\nP 5 5 0 P 0 0\n", tool("PLATED"), ".plating_thickness=0.02\n"});
+    // Both values fit int64 on the model grid, but exceed the via ring grid's range.
+    invalid("slot length overflow", {"$0 oval1000x1e16\nP 5 5 0 P 0 0\n"});
+    invalid("slot center overflow", {"$0 oval1000x2000\nP 1e15 5 0 P 0 0\n"});
+    invalid("circle raster overflow", {"$0 r1000\nP 1e9 5 0 P 0 0\n"});
 }
 
 void transform_cases(Suite& suite, const fs::path& positive) {
@@ -723,6 +729,24 @@ void mixed_cases(Suite& suite, const fs::path& root) {
     constexpr double file_circle = pi * (.5 * .5 - .48 * .48);
     constexpr double file_pair = 2 * file_circle + 2 * 1 * (.5 - .48);
     const Drill plated{slot + circle, tool("PLATED"), ".plating_thickness=0.020\n"};
+    suite.run("unreliable input only suppresses recovery on the affected layer", [&] {
+        const Drill mismatch{circle + slot, "UNITS=INCH\n" + tool("PLATED")};
+        const Drill unlinked{circle + slot, "", plated.attributes};
+        auto result = synthetic({mismatch, unlinked, {slot}});
+        require(bool(result), result.error);
+        auto& m = result.model;
+        counts(m, 1, 1);
+        require(m.vias.front().id == "D1:0" &&
+                    m.vias.front().parse_index < m.vias_missing_plating.front().parse_index,
+                "lost the mapper's file circle or source order");
+        file_wall(m.vias.front(), m.dbu_m);
+        shape(m, m.vias_missing_plating.front(), 10, 5, 1, 1, 90);
+        apply_map(m, root / "positive.json");
+        counts(m, 2, 0);
+        file_wall(m.vias.front(), m.dbu_m);
+        mapped_wall(m.vias.back());
+        fractions(m, {1}, 2, file_circle + slot_area);
+    });
     suite.run("two file circles in inches", [&] {
         const Drill drill{"$0 r40\nP 0.5 0.5 0 P 0 0\nP 0.25 0.5 0 P 0 0\n",
                           tool("PLATED", "0.04"),

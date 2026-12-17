@@ -1,3 +1,4 @@
+#include "../via_rings.hpp"
 #include "map.hpp"
 
 #include <algorithm>
@@ -7,8 +8,10 @@
 #include <map>
 #include <numbers>
 #include <numeric>
+#include <optional>
 #include <set>
 #include <stdexcept>
+#include <string_view>
 #include <tuple>
 #include <utility>
 
@@ -363,6 +366,77 @@ bool transpose_simple_surface(const Path64& path) {
     // Avoid extra work for small inputs and nearly equal scan directions.
     return path.size() > 4096 && peak(false) / 4 > peak(true) && simple_ring(path);
 }
+bool fits_dbu(double value) {
+    return std::isfinite(value) && std::abs(value) < 0x1p63;
+}
+
+// Hits in OdbJob have no tool number. A rounded size identifies a class only
+// when all tools at that size agree, independent of their order in the file.
+enum class ToolKind { missing, plated, slot, nonplated, unknown, ambiguous };
+struct DrillTool {
+    ToolKind kind = ToolKind::missing;
+    const OdbTool* source = nullptr;
+};
+struct DrillTools {
+    std::map<std::int64_t, DrillTool> sizes;
+
+    DrillTools(const OdbJob& job, const OdbLayer& layer, double scale) {
+        const auto tools = job.tools.find(layer.name);
+        if (tools == job.tools.end())
+            return;
+        for (const auto& t : tools->second) {
+            const double size = t.finish_size * scale;
+            if (!fits_dbu(size))
+                continue;
+            auto type = fold_ascii(t.type);
+            std::erase_if(type, [](char c) { return c == '-' || c == '_'; });
+            const auto kind = type == "plated" || type == "via" ? ToolKind::plated
+                              : type == "slot"                  ? ToolKind::slot
+                              : type == "nonplated"             ? ToolKind::nonplated
+                                                                : ToolKind::unknown;
+            auto [it, inserted] = sizes.emplace(std::llround(size), DrillTool{kind, &t});
+            if (!inserted && it->second.kind != kind)
+                it->second.kind = ToolKind::ambiguous;
+        }
+    }
+    DrillTool match(std::int64_t diameter) const {
+        const auto it = sizes.find(diameter);
+        return it == sizes.end() ? DrillTool{} : it->second;
+    }
+};
+
+// Only an absent drill-layer attribute permits a later map to supply the wall.
+// A present but invalid value is zero. Keep the source units until conversion.
+std::optional<double> drill_plating(const OdbJob& job, const OdbLayer& layer) {
+    const auto attrs = job.attrs.layer.find(layer.name);
+    if (attrs == job.attrs.layer.end())
+        return std::nullopt;
+    const auto value = attrs->second.find(".plating_thickness");
+    if (value == attrs->second.end())
+        return std::nullopt;
+    try {
+        std::size_t used = 0;
+        const auto wall = std::stod(value->second, &used);
+        if (used == value->second.size() && std::isfinite(wall) && wall > 0)
+            return wall;
+    } catch (const std::exception&) {
+    }
+    return 0;
+}
+
+struct DrillSpan {
+    std::size_t start, end;
+};
+
+struct DrillAnnulus {
+    double outer, inner;
+    bool valid() const { return 0 <= inner && inner < outer; }
+};
+
+DrillAnnulus annulus(double diameter, double wall) {
+    return {diameter / 2, diameter / 2 - wall};
+}
+
 struct Mapper {
     const OdbJob& job;
     EcadModel& model;
@@ -436,6 +510,7 @@ struct Mapper {
     struct Symbol {
         std::string kind;
         double w = 0, h = 0;
+        bool two_dimensions = false;
     };
     Symbol symbol(const OdbFeatures& f, int index) const {
         if (index < 0 || static_cast<std::size_t>(index) >= f.symbols.size())
@@ -454,6 +529,7 @@ struct Mapper {
         try {
             auto dims = name.substr(prefix);
             auto x = dims.find('x');
+            s.two_dimensions = x != std::string::npos;
             std::size_t used = 0;
             s.w = std::stod(dims, &used);
             if (used != (x == std::string::npos ? dims.size() : x))
@@ -621,6 +697,40 @@ struct Mapper {
         }
     }
 
+    std::optional<DrillSpan> drill_span(const OdbLayer& layer) const {
+        const auto start = fold_ascii(layer.start_name), end = fold_ascii(layer.end_name);
+        DrillSpan span{};
+        std::size_t starts = 0, ends = 0;
+        for (std::size_t i = 0; i < model.layers.size(); ++i) {
+            const auto name = fold_ascii(model.layers[i].name);
+            if (name == start) {
+                span.start = i;
+                ++starts;
+            }
+            if (name == end) {
+                span.end = i;
+                ++ends;
+            }
+        }
+        if (starts != 1 || ends != 1 || !model.layers[span.start].copper ||
+            !model.layers[span.end].copper)
+            return std::nullopt;
+        return span;
+    }
+
+    Via file_via(DrillSpan span, Point64 pos, DrillAnnulus radii) const {
+        Via v;
+        v.outer_radius_dbu = radii.outer;
+        v.inner_radius_dbu = radii.inner;
+        v.position = {pos.x, pos.y};
+        v.start_layer = model.layers[span.start].name;
+        v.end_layer = model.layers[span.end].name;
+        for (auto i = std::min(span.start, span.end) + 1; i < std::max(span.start, span.end); ++i)
+            if (!model.layers[i].copper)
+                v.dielectric_layers.push_back(i);
+        return v;
+    }
+
     void drill(const OdbLayer& layer, const OdbFeatures& f) {
         for (const auto& l : f.lines) {
             (void)l;
@@ -630,107 +740,48 @@ struct Mapper {
             (void)a;
             unsupported("Slot:" + layer.name);
         }
+        const DrillTools tools(job, layer, scale);
+        const auto span = drill_span(layer);
+        const double plating = drill_plating(job, layer).value_or(0) * scale;
         for (const auto& p : f.pads) {
             if (!p.positive)
                 continue;
             auto s = symbol(f, p.sym);
-            if (s.kind.empty()) {
+            if (s.kind.empty() || !fits_dbu(s.w)) {
                 unsupported("Symbol:" + layer.name + ":" + std::to_string(p.sym));
                 continue;
             }
             const auto diameter = std::llround(s.w);
-            const OdbTool* tool = nullptr;
-            auto tools = job.tools.find(layer.name);
-            auto classification = [](const OdbTool& t) {
-                auto type = fold_ascii(t.type);
-                std::erase_if(type, [](char c) { return c == '-' || c == '_'; });
-                return type == "plated" || type == "via" ? 0
-                       : type == "slot"                  ? 1
-                       : type == "nonplated"             ? 2
-                                                         : 3;
-            };
-            bool ambiguous = false;
-            if (tools != job.tools.end())
-                for (const auto& t : tools->second)
-                    if (std::isfinite(t.finish_size * scale) &&
-                        std::llround(t.finish_size * scale) == diameter) {
-                        if (tool && classification(*tool) != classification(t))
-                            ambiguous = true;
-                        else if (!tool)
-                            tool = &t;
-                    }
-            if (ambiguous) {
+            const auto tool = tools.match(diameter);
+            if (tool.kind == ToolKind::ambiguous) {
                 unsupported("ViaToolAmbiguous:" + layer.name);
                 continue;
             }
-            if (s.kind != "round" || (tool && classification(*tool) == 1)) {
+            if (s.kind != "round" || tool.kind == ToolKind::slot) {
                 unsupported("Slot:" + layer.name);
                 continue;
             }
-            if (tool && classification(*tool) == 3) {
-                unsupported("ViaToolUnsupported:" + layer.name + ":" + tool->type);
+            if (tool.kind == ToolKind::unknown) {
+                unsupported("ViaToolUnsupported:" + layer.name + ":" + tool.source->type);
                 continue;
             }
-            if (tool && classification(*tool) == 2)
+            if (tool.kind == ToolKind::nonplated)
                 continue;
-            const auto start_name = fold_ascii(layer.start_name);
-            const auto end_name = fold_ascii(layer.end_name);
-            auto a = model.layers.end(), b = model.layers.end();
-            std::size_t start_matches = 0, end_matches = 0;
-            for (auto it = model.layers.begin(); it != model.layers.end(); ++it) {
-                const auto name = fold_ascii(it->name);
-                if (name == start_name) {
-                    a = it;
-                    ++start_matches;
-                }
-                if (name == end_name) {
-                    b = it;
-                    ++end_matches;
-                }
-            }
-            if (start_matches != 1 || end_matches != 1 || !a->copper || !b->copper) {
+            if (!span) {
                 unsupported("ViaSpan:" + layer.name);
                 continue;
-            }
-            double plating = 0;
-            // OdbAttrs::layer represents layers/<name>/attrlist; tools/hits
-            // have no attribute storage in the frozen OdbJob contract.
-            auto attrs = job.attrs.layer.find(layer.name);
-            if (attrs != job.attrs.layer.end()) {
-                auto value = attrs->second.find(".plating_thickness");
-                if (value != attrs->second.end()) {
-                    try {
-                        std::size_t used = 0;
-                        plating = std::stod(value->second, &used) * scale;
-                        if (used != value->second.size())
-                            plating = 0;
-                    } catch (const std::exception&) {
-                        plating = 0;
-                    }
-                }
             }
             if (!(plating > 0) || !std::isfinite(plating)) {
                 unsupported("ViaPlatingMissing:" + layer.name);
                 continue;
             }
-            Via v;
-            v.id = layer.name + ":" + std::to_string(model.vias.size());
-            v.start_layer = a->name;
-            v.end_layer = b->name;
-            auto pos = point(p.at);
-            v.position = {pos.x, pos.y};
-            v.outer_radius_dbu = static_cast<double>(diameter) / 2;
-            v.inner_radius_dbu = v.outer_radius_dbu - plating;
-            if (!std::isfinite(v.outer_radius_dbu) || !std::isfinite(v.inner_radius_dbu) ||
-                !(0 <= v.inner_radius_dbu && v.inner_radius_dbu < v.outer_radius_dbu)) {
+            const auto radii = annulus(static_cast<double>(diameter), plating);
+            if (!radii.valid() || !fits_dbu(p.at.x * scale) || !fits_dbu(p.at.y * scale)) {
                 unsupported("ViaGeometry:" + layer.name);
                 continue;
             }
-            auto ai = static_cast<std::size_t>(a - model.layers.begin()),
-                 bi = static_cast<std::size_t>(b - model.layers.begin());
-            for (auto i = std::min(ai, bi) + 1; i < std::max(ai, bi); ++i)
-                if (!model.layers[i].copper)
-                    v.dielectric_layers.push_back(i);
+            auto v = file_via(*span, point(p.at), radii);
+            v.id = layer.name + ":" + std::to_string(model.vias.size());
             model.vias.push_back(std::move(v));
         }
     }
@@ -758,7 +809,162 @@ struct Mapper {
             throw std::runtime_error("invalid via fraction bounds");
     }
 };
+
+bool reliable_drill_input(const OdbJob& job, const OdbLayer& layer, const ImportReport& report) {
+    // The parser normalizes unknown orientations to zero, and keeps coordinates
+    // in job units. Neither diagnostic can be tied back to an individual pad.
+    const auto base = "steps/" + job.step + "/layers/" + layer.name + "/";
+    const auto lower = fold_ascii(layer.name);
+    const auto fallback = "steps/" + job.step + "/layers/" + lower + "/";
+    return std::none_of(report.unsupported.begin(), report.unsupported.end(), [&](const auto& e) {
+        const std::string_view text = e.element;
+        if (!text.starts_with(base) && !text.starts_with(fallback))
+            return false;
+        const auto reason = text.substr(base.size());
+        return reason == "features: unknown pad orientation" ||
+               reason == "features: unit mismatch" || reason == "tools: unit mismatch";
+    });
+}
+
+double slot_angle(const OdbPad& pad, const Mapper::Symbol& symbol) {
+    // As in pad(), reflect local X before rotating. The two ends of the
+    // transformed major axis are interchangeable, so reduce modulo pi.
+    const double x = symbol.w > symbol.h ? (pad.mirror ? -1 : 1) : 0;
+    const double y = symbol.h > symbol.w ? 1 : 0;
+    const double angle = std::remainder(pad.rot_deg, 360.) * pi / 180;
+    const double axis = std::fmod(std::atan2(y, x) + angle, pi);
+    return axis < 0 ? axis + pi : axis;
+}
+
+bool fits_via_grid(Point64 pos, double diameter, double length, double dbu_m) {
+    const double center = static_cast<double>(std::max(std::abs(pos.x), std::abs(pos.y)));
+    if (length <= 0) {
+        // rasterize_vias uses ClipperD precision 8 (a scale of 2^27) for circles.
+        return (center + diameter / 2) * 0x1p27 < static_cast<double>(MAX_COORD);
+    }
+    // Match build_via_rings' template and translation bounds on the 0.1 um grid.
+    // Check before accepting a pending slot, since a later map may restore it.
+    constexpr double grid = 1e-7;
+    return std::max(diameter / 2, length) * dbu_m / grid <= 0x1p50 &&
+           std::round(center * dbu_m / grid) < 0x1p60;
+}
 } // namespace
+
+void augment_drills(const OdbJob& job, const ImportReport& parser_report, EcadModel& model) {
+    const double units = unit_m(job);
+    Mapper mapper{job, model, units / model.dbu_m};
+    // Weave slots into the mapped circles in source order. Reserve all legacy
+    // IDs first, including circles that occur after a newly retained pad.
+    auto circles = std::exchange(model.vias, {});
+    model.vias.reserve(circles.size());
+    auto next = circles.begin();
+    std::set<std::string> ids;
+    for (const auto& via : circles)
+        ids.insert(via.id);
+    std::size_t index = 0;
+    for (const auto& layer : job.layers) {
+        const auto features = job.features.find(layer.name);
+        if (fold_ascii(layer.type) != "drill" || features == job.features.end())
+            continue;
+        const auto span = mapper.drill_span(layer);
+        if (!span)
+            continue;
+        const auto plating = drill_plating(job, layer);
+        const double wall = plating.value_or(0) * mapper.scale;
+        if (plating && (!(wall > 0) || !std::isfinite(wall)))
+            continue;
+        const bool recover =
+            span->start != span->end && reliable_drill_input(job, layer, parser_report);
+        const DrillTools tools(job, layer, mapper.scale);
+        const auto& start = model.layers[span->start].name;
+        const auto& end = model.layers[span->end].name;
+        const auto new_id = [&] {
+            auto id = layer.name + ":hole" + std::to_string(index);
+            while (!ids.insert(id).second)
+                id += '#';
+            return id;
+        };
+        bool pending_slot = false;
+        for (const auto& pad : features->second.pads) {
+            if (!pad.positive)
+                continue;
+            const auto s = mapper.symbol(features->second, pad.sym);
+            const bool circle = s.kind == "round";
+            if (!circle && (s.kind != "oval" || !s.two_dimensions))
+                continue;
+            if (circle && s.two_dimensions)
+                throw std::runtime_error("invalid circular drill aperture: " + layer.name);
+            if (!fits_dbu(s.w) || !fits_dbu(s.h) || !fits_dbu(pad.at.x * mapper.scale) ||
+                !fits_dbu(pad.at.y * mapper.scale) || !std::isfinite(pad.rot_deg))
+                continue;
+            const double diameter = std::min(s.w, s.h);
+            const auto size = std::llround(diameter);
+            const auto tool = tools.match(size);
+            const bool existing = circle && plating.has_value();
+            // The mapper permits file-plated circles without a matching tool.
+            // Require explicit, unambiguous plating evidence for every new hit.
+            if (existing) {
+                if (tool.kind != ToolKind::plated && tool.kind != ToolKind::missing)
+                    continue;
+            } else if (!recover || size <= 0 || tool.kind != ToolKind::plated) {
+                continue;
+            }
+            const auto pos = mapper.point(pad.at);
+            const double length = std::abs(s.w - s.h);
+            if (!fits_via_grid(pos, diameter, length, model.dbu_m))
+                throw std::runtime_error("drill exceeds representable range: " + layer.name);
+            const double angle = length > 0 ? slot_angle(pad, s) : 0;
+            if (!plating) {
+                model.vias_missing_plating.push_back(
+                    {new_id(), start, end, {pos.x, pos.y}, diameter, index, length, angle});
+                ++index;
+                pending_slot |= !circle;
+                continue;
+            }
+            const auto radii = annulus(existing ? static_cast<double>(size) : diameter, wall);
+            if (!radii.valid()) {
+                if (!existing)
+                    mapper.unsupported("ViaGeometry:" + layer.name);
+                continue;
+            }
+            if (existing) {
+                if (next == circles.end() || next->position[0] != pos.x ||
+                    next->position[1] != pos.y || next->start_layer != start ||
+                    next->end_layer != end || std::abs(next->outer_radius_dbu - radii.outer) > 0 ||
+                    std::abs(next->inner_radius_dbu - radii.inner) > 0)
+                    throw std::runtime_error("inconsistent mapped drill: " + layer.name);
+                model.vias.push_back(std::move(*next++));
+            } else {
+                auto slot = mapper.file_via(*span, pos, radii);
+                slot.id = new_id();
+                slot.slot_length_dbu = length;
+                slot.slot_angle_rad = angle;
+                model.vias.push_back(std::move(slot));
+            }
+            auto& v = model.vias.back();
+            v.parse_index = index++;
+            v.plating_thickness_m = *plating * units;
+            v.plating_source = "file";
+            v.plating_reference = "file:" + layer.name + ":.plating_thickness";
+        }
+        if (pending_slot) {
+            const auto missing = "ViaPlatingMissing:" + layer.name;
+            const auto& report = model.report.unsupported;
+            if (std::none_of(report.begin(), report.end(), [&](const auto& e) {
+                    return e.element == missing;
+                }))
+                mapper.unsupported(missing);
+        }
+    }
+    if (next != circles.end())
+        throw std::runtime_error("unmatched mapped drill: " + next->id);
+    if (model.vias.size() != circles.size()) {
+        std::string error;
+        if (!detail::rebuild_via_fractions(model, &error))
+            throw std::runtime_error(error);
+    }
+}
+
 Expected<EcadModel> map_odb(const OdbJob& job, const MapOptions& options) {
     ImportResult result;
     result.model.id = job.step;
