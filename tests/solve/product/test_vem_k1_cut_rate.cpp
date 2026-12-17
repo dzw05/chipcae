@@ -606,6 +606,8 @@ fv::ThermalResult solve_heat(const fv::FvGrid& grid, const fvm_test::mesh::HexMe
     // With zero source and axial T=3, the unique exact solution remains uniform.
     auto thermal = take(fv::solve_thermal(grid, arrays, heat, chipcae::Communicator::world()),
                         "uniform retained-domain conduction");
+    require(thermal.T_cell.size() == grid.cv_volume.size(), "one temperature per retained CV");
+    require(thermal.T_face.size() == grid.faces.size(), "one temperature per retained grid face");
     uniform_temperature(thermal.T_cell, "thermal CVs");
     for (auto t : thermal.T_cell)
         require(std::abs(t - kRise) <= 1e-11, "retained thermal CV absolute T=3 error <= 1e-11");
@@ -665,10 +667,18 @@ void convergence(Clock::time_point start) {
                       << " free_dofs=" << result.free_dofs << " iterations=" << result.iterations
                       << " reason=" << result.reason << " pc=" << result.pc_used
                       << " residual_norm=" << result.residual_norm
-                      << " rhs_norm=" << result.rhs_norm << std::endl;
+                      << " rhs_norm=" << result.rhs_norm
+                      << " slave_essential_checked=" << result.slave_essential_checked
+                      << " max_slave_deviation=" << result.max_slave_essential_deviation
+                      << std::endl;
             uniform_temperature(result.temperature, "product quadrature temperature transfer");
             require(result.temperature.size() == result.temperature_points.size(),
                     "temperature transfer dimensions");
+            // Check the rise used in assembly directly. Uniform thermal stress has zero
+            // divergence, so displacement convergence alone could miss a dropped load.
+            require(result.temperature_delta.size() == result.temperature_points.size(),
+                    "temperature rise transfer dimensions");
+            uniform_temperature(result.temperature_delta, "product quadrature temperature rise");
             errors[level] = recover_errors(geometry, result);
             recovered[level] = true;
             const auto& e = errors[level];
@@ -678,6 +688,8 @@ void convergence(Clock::time_point start) {
             require(result.displacement.size() <= 200000, "total displacement DOFs <= 200000");
             require(result.free_dofs > 0 && result.free_dofs <= result.displacement.size(),
                     "nonempty bounded free DOFs");
+            require(result.slave_essential_checked > 0,
+                    "prescribed boundary intersects the Hex27/Prism1 trace");
             require(std::isfinite(result.residual_norm) && result.residual_norm >= 0 &&
                         std::isfinite(result.rhs_norm) && result.rhs_norm > 0,
                     "finite residual and finite positive RHS norm");
