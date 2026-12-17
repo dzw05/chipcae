@@ -517,9 +517,8 @@ Expected<bool> plan_z(const StackModel& s,
                 const Real dz = l.thickness * weights[static_cast<std::size_t>(k)] / sum;
                 const Real next = z + dz;
                 const Real point = k + 1 == l.n_elem_min ? end : next;
-                // Validate the same accumulated and snapped axis even when only planning.
-                if (!(dz > 0) || !std::isfinite(dz) || !std::isfinite(next) || !(next > z) ||
-                    !(point > z))
+                // Validate the emitted (possibly snapped) axis point even when only planning.
+                if (!(dz > 0) || !std::isfinite(dz) || !std::isfinite(point) || !(point > z))
                     return Error{"layers/grading", "grading overflow"};
                 if (last_dz > 0 && std::max(dz / last_dz, last_dz / dz) > o.max_ratio)
                     return Error{

@@ -319,3 +319,11 @@ else()
   add_test(NAME mesh_plan_z_symmetric_grading COMMAND mesh_plan_z_symmetric_grading)
 endif()
 set_tests_properties(mesh_plan_z_symmetric_grading PROPERTIES LABELS "mesh;tierA" TIMEOUT 120)
+
+add_executable(mesh_plan_z_symmetric_grading_snapped_endpoint plan_z_snapped_endpoint.cpp)
+target_link_libraries(mesh_plan_z_symmetric_grading_snapped_endpoint PRIVATE chipcae_mesh_background)
+chipcae_set_warnings(mesh_plan_z_symmetric_grading_snapped_endpoint)
+add_dependencies(k1_background mesh_plan_z_symmetric_grading_snapped_endpoint)
+add_test(NAME mesh_plan_z_symmetric_grading_snapped_endpoint
+  COMMAND mesh_plan_z_symmetric_grading_snapped_endpoint)
+set_tests_properties(mesh_plan_z_symmetric_grading_snapped_endpoint PROPERTIES LABELS "mesh;tierA" TIMEOUT 120)
