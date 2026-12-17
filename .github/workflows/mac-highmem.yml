@@ -224,6 +224,8 @@ jobs:
         run: |
           set -euo pipefail
           ctest --test-dir build -N --show-only=json-v1 > "$RUNNER_TEMP/mac-highmem-tests.json"
+          cp "$RUNNER_TEMP/mac-highmem-tests.json" build/mac-highmem-tests.json
+          ctest --test-dir build -N > build/mac-highmem-tests.txt
           python3 - <<'PY'
           import json
           import os
@@ -489,3 +491,5 @@ jobs:
             build/junit-mpi-unlabeled.xml
             build/junit-rest.xml
             build/loadavg.log
+            build/mac-highmem-tests.json
+            build/mac-highmem-tests.txt
