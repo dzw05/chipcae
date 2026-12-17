@@ -350,7 +350,8 @@ int run_ecad(const ImportOptions& options) {
                 return reject("cannot stage material overrides");
         }
         std::string error;
-        if (!ecad::apply_material_map(model, map_file, &error))
+        if (!(odb ? ecad::apply_material_map(model, map_file, &error)
+                  : ecad::detail::apply_material_map_ipc_export(model, map_file, &error)))
             return reject(error, error.find("MATERIAL_MAPPING_MISSING") != std::string::npos);
         if (!(odb ? ecad::validate_mapped_targets(model, &error)
                   : ecad::detail::validate_mapped_targets_openings(model, openings, &error)))
