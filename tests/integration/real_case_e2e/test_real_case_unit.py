@@ -167,7 +167,8 @@ def decoded_fixture(solid=True, energy=None, *, mechanics="fvm.solid", iteration
 
 
 def make_run(root, *, thermal_only=False, endian="<", compressed=False,
-             mechanics="fvm.solid", iterations=9, vem_linear=None, thermal_linear=None):
+             mechanics="fvm.solid", iterations=9, vem_linear=None, thermal_linear=None,
+             pv=None, direction=None, zmin_u=(0., 0., 0.)):
     """Two hex control volumes, an empty cut block and valid exporter metadata."""
     h5py = require_h5py()
     root.mkdir(parents=True, exist_ok=True)
@@ -176,6 +177,13 @@ def make_run(root, *, thermal_only=False, endian="<", compressed=False,
     cube = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0],
                      [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]], dtype=float)
     points = np.concatenate((cube, cube + [1, 0, 0]))
+    displacement = np.zeros((len(points), 3), dtype="f8")
+    # Perturb a non-first bottom point: W3 must inspect every constrained point.
+    displacement[np.flatnonzero(points[:, 2] == 0)[-1]] = zmin_u
+    if direction is not None:
+        # The nearest top-center nodes have x=1; all four global corners have U_z=0.
+        # This supplies a hand-constructed nonzero direction without moving the bottom.
+        displacement[(points[:, 2] == 1) & (points[:, 0] == 1), 2] = direction
     with h5py.File(filename, "w") as output:
         vtk = output.create_group("VTKHDF")
         vtk.attrs["Version"] = [2, 8]
@@ -192,7 +200,7 @@ def make_run(root, *, thermal_only=False, endian="<", compressed=False,
                 "Offsets": np.arange(c + 1, dtype="i8") * 8,
                 "Types": np.full(c, 12 if name == "hex" else 42, dtype="u1"),
                 "PointData/T": np.full(n, 320., dtype="f8"),
-                "PointData/U": np.zeros((n, 3), dtype="f8"),
+                "PointData/U": displacement[:n],
                 "CellData/T_cell": np.full(c, 320., dtype="f8"),
                 "CellData/layer_id": np.ones(c, dtype="i4"),
                 "CellData/material_id": np.arange(1, c + 1, dtype="i4"),
@@ -223,6 +231,8 @@ def make_run(root, *, thermal_only=False, endian="<", compressed=False,
     if mechanics == FEMVEM and not thermal_only:
         summary[0]["method"] = FEMVEM_WARPAGE
         summary[2]["method"] = "Hex27/prism point DOFs"
+    if pv is not None:
+        summary[0]["value"] = pv
     manifest = {"schema_version": "chipcae.results/1.0", "steps": [{"n": 0, "file": "out/step-0.vtkhdf"}],
                 "summary": summary, "mesh": {"nx0": 2, "ny0": 1, "L": 0, "nz": 1,
                                             "padded_cells": 2, "mesh_sha256": "a" * 64},
@@ -1536,6 +1546,106 @@ class IOByteContracts(ContractTest):
         self.assertEqual(sampled, [(output, original_total)], "one sample per solve/readback pair")
 
 
+class FemvemVariantContracts(ContractTest):
+    def test_femvem_variant_constructors_preserve_unrelated_fields_and_deep_copy(self):
+        for order in (1, 2):
+            for name in ("W3", "W5"):
+                with self.subTest(order=order, variant=name):
+                    case = {
+                        "schema": "chipcae.case/1.0", "x-vem-order": order,
+                        "physics": [
+                            {"id": "heat", "solver": "fvm.conduction", "mode": "steady"},
+                            {"id": "elastic", "solver": "fem_vem.solid",
+                             "temp_from": "heat", "T_ref": 301.}],
+                        "constraints": {"rigid": "3-2-1"},
+                        "loads": [{"type": "fixed_temperature", "target": "face:zmin", "T": 310.}],
+                        "mesh": {"nx": 4, "ny": 4, "levels": 0},
+                        "solver": {"linear": {"preconditioner": "pmg_colagg",
+                                              "rtol": 1e-12, "max_iter": 999}},
+                        "output": {"format": "vtkhdf"},
+                    }
+                    original = copy.deepcopy(case)
+                    constructor = getattr(driver, "_femvem_" + name.lower() + "_variant", None)
+                    self.assertTrue(callable(constructor), name + " variant constructor is missing")
+                    variant = constructor(case)
+                    expected = copy.deepcopy(original)
+                    if name == "W3":
+                        expected["constraints"] = {"fixed": [{"target": "face:zmin"}]}
+                        expected["solver"]["linear"]["preconditioner"] = "boomeramg"
+                        self.assertEqual(variant["x-vem-order"], order)
+                    else:
+                        expected["physics"][0]["solver"] = "fem.conduction"
+                        expected["physics"][1]["solver"] = "fem.solid"
+                        del expected["x-vem-order"]
+                        expected["solver"]["linear"]["preconditioner"] = "direct"
+                        self.assertNotIn("x-vem-order", variant)
+                    self.assertEqual(variant, expected)
+                    self.assertEqual(case, original)
+                    variant["physics"][0]["mode"] = "mutated"
+                    variant["physics"][1]["temp_from"] = "mutated"
+                    variant["constraints"].clear()
+                    variant["loads"][0]["T"] = -1.
+                    variant["mesh"]["nx"] = -1
+                    variant["solver"]["linear"]["rtol"] = -1.
+                    variant["output"]["format"] = "mutated"
+                    self.assertEqual(case, original, "nested variant objects must be independent")
+
+    def test_femvem_w3_checker_exact_zero_and_incomplete_volume_data(self):
+        fixed = {"fixed": [{"target": "face:zmin"}]}
+        for zmin_u, expected in (((0., -0., 0.), True), ((-0., 0., -0.), True),
+                                 ((5e-324, 0., 0.), False), ((0., 5e-324, 0.), False),
+                                 ((0., 0., 5e-324), False)):
+            with self.subTest(zmin_u=zmin_u):
+                run = make_run(self.root / "exact", mechanics=FEMVEM,
+                               direction=1e-4, zmin_u=zmin_u)
+                self.assertIs(driver._check_w3(run, fixed), expected)
+        for fault in ("missing_U", "empty_points", "missing_volume_blocks"):
+            with self.subTest(fault=fault):
+                run = make_run(self.root / fault, mechanics=FEMVEM)
+                with self.h5py.File(vtk_path(run), "r+") as output:
+                    for name in ("hex", "cut"):
+                        block = output["VTKHDF/" + name]
+                        if fault == "missing_U":
+                            del block["PointData/U"]
+                        elif fault == "empty_points":
+                            for field in ("Points", "PointData/U"):
+                                del block[field]
+                                block.create_dataset(field, data=np.empty((0, 3)))
+                        else:
+                            del output["VTKHDF/" + name]
+                self.assertIs(driver._check_w3(run, fixed), False)
+
+    def test_femvem_w5_comparison_uses_independent_pvs_and_boolean_gate(self):
+        inside = 1.05e-4
+        outside = math.nextafter(inside, math.inf)
+        self.assertLessEqual(abs(inside - 1e-4) / 1e-4, 0.05)
+        self.assertGreater(abs(outside - 1e-4) / 1e-4, 0.05)
+        self.assertEqual(math.nextafter(inside, math.inf), outside)
+        for order in (1, 2):
+            for primary_pv, reference_pv, expected in (
+                    (1e-4, 1e-4, True), (inside, 1e-4, True), (outside, 1e-4, False),
+                    (1e-4, 2e-4, False)):
+                with self.subTest(order=order, primary_pv=primary_pv, reference_pv=reference_pv):
+                    primary = make_run(self.root / "primary", mechanics=FEMVEM,
+                                       pv=primary_pv, direction=1e-4)
+                    reference = make_run(self.root / "reference", mechanics="fem.solid",
+                                         pv=reference_pv, direction=2e-4)
+                    manifest = read_json(primary / "manifest.json")
+                    manifest["summary"][0]["method"] = (
+                        f"Hex27 Q2 + prism VEM k={order} top point DOFs; least-squares plane removal")
+                    write_json(primary / "manifest.json", manifest)
+                    result, diagnostic = driver._w5_comparison(primary, reference)
+                    self.assertIs(type(result), bool)
+                    self.assertIs(result, expected, diagnostic)
+                    self.assertEqual(diagnostic["status"], "PASS" if expected else "FAIL")
+                    self.assertEqual(diagnostic["fvm_direction_sign"], 1)
+                    self.assertEqual(diagnostic["fem_direction_sign"], 1)
+                    self.assertEqual(diagnostic["fvm_warpage_pv"], primary_pv)
+                    self.assertEqual(diagnostic["fem_warpage_pv"], reference_pv)
+                    self.assertEqual(diagnostic["relative_difference"],
+                                     abs(primary_pv - reference_pv) / reference_pv)
+
+
 # External programs provide stage fixtures. Stage-only tests also model package
 # availability; numerical reader/check tests always use the actual packages.
 # Driver orchestration, records and resource measurement run unchanged.
@@ -1604,6 +1714,10 @@ elif name == 'fake-solve':
     if mode == 'signal':
         os.kill(os.getpid(), signal.SIGTERM)
     out = arg('--out')
+    auxiliary = out.parent.name if out.parent.parent.name == 'auxiliary' else ''
+    if auxiliary in ('W3', 'W5') and mode == 'femvem_' + auxiliary.lower() + '_product_failure':
+        sys.stderr.write(auxiliary + ': synthetic product KSP/PC failure reason=-3\n')
+        sys.exit(1)
     if mode == 'femvem_empty_failure':
         out.mkdir(parents=True, exist_ok=True)
         write(out / 'manifest.json', {'schema_version': 'chipcae.results/1.0',
@@ -1619,7 +1733,10 @@ elif name == 'fake-solve':
         sys.exit(14)
     if fail_run and mode == 'fail_signal':
         os.kill(os.getpid(), signal.SIGTERM)
-    shutil.copytree(root / 'template', out, dirs_exist_ok=True)
+    template = root / 'template'
+    if auxiliary in ('W3', 'W5') and (root / ('femvem-' + auxiliary)).exists():
+        template = root / ('femvem-' + auxiliary)
+    shutil.copytree(template, out, dirs_exist_ok=True)
     if fail_run and mode == 'fail_events':
         (out / 'events.bin').write_bytes(b'invalid event log')
     if fail_run and mode == 'femvem_gate_failure':
@@ -1796,15 +1913,250 @@ class DriverControlFlow(ContractTest):
         self.assertTrue((folder / "result.json").is_file())
         return folder
 
-    def prepare_femvem(self, *, fvm_unready=False):
-        make_run(self.root / "template", mechanics=FEMVEM)
+    def prepare_femvem(self, *, fvm_unready=False, primary_pv=1e-4, reference_pv=1e-4,
+                       primary_direction=1e-4, reference_direction=1e-4,
+                       zmin_u=(0., 0., 0.)):
+        make_run(self.root / "template", mechanics=FEMVEM,
+                 pv=primary_pv, direction=primary_direction)
+        make_run(self.root / "femvem-W3", mechanics=FEMVEM,
+                 pv=1e-4, direction=primary_direction, zmin_u=zmin_u)
+        reference = make_run(self.root / "femvem-W5", mechanics="fem.solid",
+                             pv=reference_pv, direction=reference_direction)
+        manifest = read_json(reference / "manifest.json")
+        manifest["summary"][0]["method"] = "FEM top point DOFs; least-squares plane removal"
+        write_json(reference / "manifest.json", manifest)
         product = self.source / "solvers/fem/src/product_thermoelastic.cpp"
-        product.parent.mkdir(parents=True)
+        product.parent.mkdir(parents=True, exist_ok=True)
         product.touch()
         if fvm_unready:
             self.pipeline.write_text(THERMAL_ONLY)
             (self.source / "solvers/fvm/elastic/include/chipcae/solvers/fvm/elastic.hpp").unlink()
         return dict(self.params, mechanics=FEMVEM, linear={"preconditioner": "gamg"})
+
+    def assert_femvem_evaluated_check(self, record, check, expected):
+        self.assertIs(record["checks"][check], expected, record["notes"])
+        self.assertFalse(any(note.startswith(check + ": not covered under fem_vem")
+                             for note in record["notes"]), record["notes"])
+        if expected is False:
+            self.assertIn(check + " auxiliary assertion failed", record["notes"])
+
+    def femvem_auxiliary(self, params, *, primary=True, cut=0, notes=()):
+        # Use the existing fake products and real _solve_run/readback/error paths.
+        # A fresh folder permits multiple table rows without copytree collisions.
+        folder = Path(tempfile.mkdtemp(prefix="aux-", dir=self.root))
+        inputs = folder / "inputs"
+        inputs.mkdir()
+        case = driver._case(params)
+        write_json(inputs / "case.json", case)
+        write_json(inputs / "profile_r1.json", {"ranks": 1})
+        record = driver._blank_record("warpage", params, self.source, True)
+        record["mesh"]["n_cells_cut"] = cut
+        record["checks"]["C1"] = True
+        record["notes"].extend(notes)
+        driver._auxiliary(record, folder, inputs, case,
+                          {"solve": str(self.bin / "fake-solve")}, None,
+                          FAKE_CHILD_TIMEOUT_S, self.source,
+                          self.root / "template" if primary else None)
+        return record, folder
+
+    def test_femvem_w3_auxiliary_exact_zero_and_subnormal_failures(self):
+        for zmin_u, expected in (((0., -0., 0.), True), ((-0., 0., -0.), True),
+                                 ((5e-324, 0., 0.), False), ((0., 5e-324, 0.), False),
+                                 ((0., 0., 5e-324), False)):
+            with self.subTest(zmin_u=zmin_u):
+                params = self.prepare_femvem(zmin_u=zmin_u)
+                retained = ("W3: independent diagnostic retained", "W5: independent diagnostic retained")
+                record, _ = self.femvem_auxiliary(params, notes=retained)
+                self.assert_femvem_evaluated_check(record, "W3", expected)
+                self.assert_femvem_evaluated_check(record, "W5", True)
+                for note in retained:
+                    self.assertIn(note, record["notes"])
+
+    def test_femvem_w3_auxiliary_missing_displacement_or_volume_is_false(self):
+        for fault in ("missing_U", "empty_points", "missing_volume_blocks"):
+            with self.subTest(fault=fault):
+                params = self.prepare_femvem()
+                with self.h5py.File(vtk_path(self.root / "femvem-W3"), "r+") as output:
+                    for name in ("hex", "cut"):
+                        block = output["VTKHDF/" + name]
+                        if fault == "missing_U":
+                            del block["PointData/U"]
+                        elif fault == "empty_points":
+                            for field in ("Points", "PointData/U"):
+                                del block[field]
+                                block.create_dataset(field, data=np.empty((0, 3)))
+                        else:
+                            del output["VTKHDF/" + name]
+                # Readback can interrupt malformed product output before W3 evaluates.
+                # The exact False result itself is covered directly above; neither path may pass.
+                record, _ = self.femvem_auxiliary(params)
+                self.assertIs(record["checks"]["W3"], False)
+                self.assertTrue(any(entry["stage"] == "solve_W3" for entry in record["commands"]))
+
+    def test_femvem_w5_auxiliary_positive_pvs_and_adjacent_five_percent_boundary(self):
+        inside = 1.05e-4
+        outside = math.nextafter(inside, math.inf)
+        self.assertLessEqual(abs(inside - 1e-4) / 1e-4, 0.05)
+        self.assertGreater(abs(outside - 1e-4) / 1e-4, 0.05)
+        for primary_pv, reference_pv, expected in (
+                (1e-4, 1e-4, True), (inside, 1e-4, True), (outside, 1e-4, False),
+                (1e-4, 2e-4, False)):
+            with self.subTest(primary_pv=primary_pv, reference_pv=reference_pv):
+                params = self.prepare_femvem(primary_pv=primary_pv, reference_pv=reference_pv)
+                record, _ = self.femvem_auxiliary(params)
+                self.assert_femvem_evaluated_check(record, "W5", expected)
+                diagnostic = record["diagnostic_fem_comparison"]
+                self.assertIs(type(record["checks"]["W5"]), bool)
+                self.assertEqual(diagnostic["fvm_warpage_pv"], primary_pv)
+                self.assertEqual(diagnostic["fem_warpage_pv"], reference_pv)
+                self.assertEqual(diagnostic["relative_difference"],
+                                 abs(primary_pv - reference_pv) / reference_pv)
+                self.assertEqual(diagnostic["fvm_direction_sign"], 1)
+                self.assertEqual(diagnostic["fem_direction_sign"], 1)
+
+    def test_femvem_w5_auxiliary_rejects_opposite_and_zero_directions(self):
+        for primary_direction, reference_direction in ((1e-4, -1e-4), (0., 1e-4), (1e-4, 0.)):
+            with self.subTest(primary=primary_direction, reference=reference_direction):
+                params = self.prepare_femvem(primary_direction=primary_direction,
+                                             reference_direction=reference_direction)
+                primary, reference = self.root / "template", self.root / "femvem-W5"
+                result, diagnostic = driver._w5_comparison(primary, reference)
+                self.assertIs(result, False)
+                self.assertIn("W5: 方向不可判 or opposite directions:", diagnostic["reason"])
+                record, _ = self.femvem_auxiliary(params)
+                self.assert_femvem_evaluated_check(record, "W5", False)
+                self.assertIn(diagnostic["reason"], record["notes"])
+
+    def test_femvem_w5_auxiliary_rejects_nonpositive_and_nonfinite_pvs_on_both_sides(self):
+        for side in ("primary", "reference"):
+            for pv in (0., -1e-4, math.nan, math.inf):
+                with self.subTest(side=side, pv=pv):
+                    params = self.prepare_femvem(**{side + "_pv": pv})
+                    result, diagnostic = driver._w5_comparison(
+                        self.root / "template", self.root / "femvem-W5")
+                    self.assertIs(result, False)
+                    self.assertIn("W5: finite positive manifest PV required:", diagnostic["reason"])
+                    record, _ = self.femvem_auxiliary(params)
+                    if side == "reference" and not math.isfinite(pv):
+                        # The real reader rejects NaN/Inf before comparison. Direct comparison
+                        # above still verifies the finite-positive reason for both manifests.
+                        self.assertIs(record["checks"]["W5"], False)
+                        self.assertIs(record["checks"]["C1"], False, record["notes"])
+                        self.assertTrue(any(n.startswith("W5: not covered under fem_vem")
+                                            for n in record["notes"]))
+                        self.assertIn("expected finite numeric value", "\n".join(record["notes"]))
+                    else:
+                        self.assert_femvem_evaluated_check(record, "W5", False)
+                        self.assertIn(diagnostic["reason"], record["notes"])
+
+    def test_femvem_auxiliary_product_failures_keep_false_and_stderr_without_readback(self):
+        params = self.prepare_femvem()
+        for check in ("W3", "W5"):
+            with self.subTest(check=check):
+                os.environ["REALCASE_TEST_MODE"] = "femvem_" + check.lower() + "_product_failure"
+                record, folder = self.femvem_auxiliary(params)
+                self.assertIs(record["checks"][check], False)
+                self.assertIs(record["checks"]["C1"], False, record["notes"])
+                self.assertIn(check + ": synthetic product KSP/PC failure reason=-3",
+                              "\n".join(record["notes"]))
+                self.assertFalse(any(c["stage"] == "readback_" + check for c in record["commands"]))
+                solve = [c for c in record["commands"] if c["stage"] == "solve_" + check]
+                self.assertEqual(len(solve), 1)
+                self.assertEqual(solve[0]["exit_code"], 1)
+                self.assertTrue((folder / "logs" / ("solve_" + check + ".stderr.log")).is_file())
+                self.assertTrue(any(note.startswith(check + ": not covered under fem_vem")
+                                    for note in record["notes"]))
+                if check == "W3":
+                    self.assertTrue(any(note.startswith("W5: not covered under fem_vem")
+                                        for note in record["notes"]))
+                else:
+                    self.assert_femvem_evaluated_check(record, "W3", True)
+
+    def test_femvem_w5_skips_cut_or_missing_primary_with_existing_explanation(self):
+        params = self.prepare_femvem()
+        for primary, cut, note in (
+                (True, 1, "W5: noncut FEM comparison inapplicable to cut input"),
+                (False, 0, "W5: primary np1_r1 unavailable; FEM comparison interrupted")):
+            with self.subTest(primary=primary, cut=cut):
+                record, _ = self.femvem_auxiliary(params, primary=primary, cut=cut)
+                self.assertFalse(any(c["stage"] == "solve_W5" for c in record["commands"]))
+                self.assertIn(note, record["notes"])
+                # Cut-input check value/C9 and W3 without primary need a policy ruling.
+                if not primary:
+                    self.assertIs(record["checks"]["W5"], False)
+                    self.assertTrue(any(n.startswith("W5: not covered under fem_vem")
+                                        for n in record["notes"]))
+
+    def test_femvem_missing_primary_preserves_both_pending_checks_without_w3_w5_solves(self):
+        params = self.prepare_femvem()
+        record, folder = self.femvem_auxiliary(params, primary=False)
+        self.assert_femvem_pending_checks(record)
+        self.assertEqual([entry["stage"] for entry in record["commands"]
+                          if entry["stage"].startswith("solve_")], ["solve_W4"])
+        self.assertFalse((folder / "auxiliary/W3").exists())
+        self.assertFalse((folder / "auxiliary/W5").exists())
+        self.assertIn("W5: primary np1_r1 unavailable; FEM comparison interrupted", record["notes"])
+
+    def test_femvem_pipeline_success_and_individual_w3_w5_failures_persist(self):
+        for failed in (None, "W3", "W5"):
+            with self.subTest(failed=failed):
+                params = self.prepare_femvem(zmin_u=(5e-324, 0., 0.) if failed == "W3" else (0., 0., 0.),
+                                             reference_direction=-1e-4 if failed == "W5" else 1e-4)
+                record = self.invoke("warpage", params=params, nps=[1, 2])
+                folder = self.persisted(record)
+                self.assertTrue((folder / "auxiliary/W3/np1_r1/manifest.json").is_file())
+                self.assertTrue((folder / "auxiliary/W5/np1_r1/manifest.json").is_file())
+                for check in record["checks"]:
+                    if check in ("W3", "W5"):
+                        self.assert_femvem_evaluated_check(record, check, check != failed)
+                    else:
+                        self.assertIs(record["checks"][check], True, (check, record["notes"]))
+                self.assertEqual(record["verdict"], "pass" if failed is None else "fail")
+                self.assertEqual(record["exit_code"], 0 if failed is None else 1)
+
+    def test_femvem_auxiliary_captures_literal_solver_constraints_and_order(self):
+        params = self.prepare_femvem()
+        params["linear"].update(preconditioner="pmg_colagg", rtol=1e-12, max_iter=999)
+        case = driver._case(params)
+        for order in (1, 2):
+            with self.subTest(order=order):
+                case["x-vem-order"] = order
+                original = copy.deepcopy(case)
+                folder = Path(tempfile.mkdtemp(prefix="variants-", dir=self.root))
+                inputs = folder / "inputs"
+                inputs.mkdir()
+                write_json(inputs / "case.json", case)
+                write_json(inputs / "profile_r1.json", {"ranks": 1})
+                record = driver._blank_record("warpage", params, self.source, True)
+                record["mesh"]["n_cells_cut"] = 0
+                driver._auxiliary(record, folder, inputs, case,
+                                  {"solve": str(self.bin / "fake-solve")}, None,
+                                  FAKE_CHILD_TIMEOUT_S, self.source, self.root / "template")
+                rows = [json.loads(line) for line in (self.root / "cases.jsonl").read_text().splitlines()
+                        if Path(json.loads(line)["out"]).is_relative_to(folder)]
+                self.assertEqual([Path(row["out"]).parent.name for row in rows], ["W3", "W4", "W5"])
+                self.assertEqual([row["profile"]["ranks"] for row in rows], [1, 1, 1])
+                w3, w4, w5 = [row["case"] for row in rows]
+                self.assertEqual(w3["constraints"], {"fixed": [{"target": "face:zmin"}]})
+                self.assertEqual(w3["physics"][0], {"id": "thermal", "solver": "fvm.conduction", "mode": "steady"})
+                self.assertEqual(w3["physics"][1]["solver"], "fem_vem.solid")
+                self.assertEqual(w3["solver"]["linear"],
+                                 {"preconditioner": "boomeramg", "rtol": 1e-12, "max_iter": 999})
+                self.assertEqual(w3["x-vem-order"], order)
+                self.assertEqual(w4["physics"], original["physics"])
+                self.assertEqual(w4["x-vem-order"], order)
+                self.assertEqual(w4["solver"], original["solver"])
+                self.assertEqual(w5["physics"], [
+                    {"id": "thermal", "solver": "fem.conduction", "mode": "steady"},
+                    {"id": "mech", "solver": "fem.solid", "temp_from": "thermal", "T_ref": 298.15}])
+                self.assertNotIn("x-vem-order", w5)
+                self.assertEqual(w5["solver"]["linear"],
+                                 {"preconditioner": "direct", "rtol": 1e-12, "max_iter": 999})
+                for variant in (w3, w5):
+                    for field in ("loads", "mesh", "output"):
+                        self.assertEqual(variant[field], original[field])
+                self.assertEqual(w5["constraints"], {"rigid": "3-2-1"})
+                self.assertEqual(case, original)
 
     def assert_femvem_pending_checks(self, record):
         for check in ("W3", "W5"):
@@ -1858,26 +2210,30 @@ class DriverControlFlow(ContractTest):
             self.assertEqual(set(record["checks"]),
                              {"C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10",
                               "W1", "W2", "W3", "W4", "W5"})
-        with self.subTest(part="only W4 launches"):
+        with self.subTest(part="primary runs then W3 W4 W5 each once at np1"):
             outputs = [Path(c["args"][c["args"].index("--out") + 1]) for c in self.calls("solve")]
             self.assertEqual([p.name for p in outputs[:3]], ["np1_r1", "np1_r2", "np2_r1"])
-            self.assertEqual([p.parent.name for p in outputs if "auxiliary" in p.parts], ["W4"])
+            self.assertEqual([p.parent.name for p in outputs if "auxiliary" in p.parts], ["W3", "W4", "W5"])
+            rows = [json.loads(line) for line in (self.root / "cases.jsonl").read_text().splitlines()]
+            self.assertEqual([row["profile"]["ranks"] for row in rows], [1, 1, 2, 1, 1, 1])
+            self.assertEqual([p.name for p in outputs[3:]], ["np1_r1", "np1_r1", "np1_r1"])
         with self.subTest(part="independent checks and QoI eligibility"):
             for check in ("C1", "C2", "C3", "C5", "C7", "C8", "C9", "W1", "W4"):
                 self.assertIs(record["checks"][check], True, (check, record["notes"]))
             self.assertTrue(record.get("mechanical_qoi_eligible"), record["notes"])
             self.assertEqual(record["dofs"]["mech"], 48)
-        self.assert_femvem_pending_checks(record)
-        self.assertEqual(record["verdict"], "fail")
-        self.assertEqual(record["exit_code"], 1)
-        # Unimplemented W3/W5 must force failure even when every implemented check passes.
+        self.assert_femvem_evaluated_check(record, "W3", True)
+        self.assert_femvem_evaluated_check(record, "W5", True)
+        self.assertEqual(record["verdict"], "pass")
+        self.assertEqual(record["exit_code"], 0)
+        # Evaluated W3/W5 allow success when every applicable check passes.
         otherwise_passing = copy.deepcopy(record)
         for check in otherwise_passing["checks"]:
             if check not in ("W3", "W5"):
                 otherwise_passing["checks"][check] = True
         driver._set_verdict(otherwise_passing, False)
-        self.assertEqual(otherwise_passing["verdict"], "fail")
-        self.assertEqual(otherwise_passing["exit_code"], 1)
+        self.assertEqual(otherwise_passing["verdict"], "pass")
+        self.assertEqual(otherwise_passing["exit_code"], 0)
         self.persisted(record)
 
     def test_femvem_failed_gate_in_each_primary_run_survives_later_success(self):
@@ -1895,7 +2251,8 @@ class DriverControlFlow(ContractTest):
                     self.assertIs(record["checks"][check], True, (check, record["notes"]))
                 self.assertEqual([s["preconditioner"] for s in record["solver"]], ["gamg", "gamg"])
                 self.assertTrue(record.get("mechanical_qoi_eligible"))
-                self.assert_femvem_pending_checks(record)
+                self.assert_femvem_evaluated_check(record, "W3", True)
+                self.assert_femvem_evaluated_check(record, "W5", True)
                 self.persisted(record)
 
     def test_femvem_nonzero_product_exit_with_empty_results_fails_closed(self):
@@ -1934,7 +2291,56 @@ class DriverControlFlow(ContractTest):
         driver._auxiliary(record, self.root, inputs, case, {}, None, 3, self.source,
                           self.root / "template")
         self.assertEqual(self.calls("solve"), [])
+        for check, note in (
+                ("W3", "W3: Rigid321 mean diagnostic only, tolerance 待定"),
+                ("W5", "W5: FEM comparison is a synthetic noncut assertion; real result diagnostic only")):
+            self.assertIsNone(record["checks"][check])
+            self.assertIn(note, record["notes"])
+            self.assertFalse(any(n.startswith(check + ": not covered under fem_vem")
+                                 for n in record["notes"]), record["notes"])
+            self.assertNotIn("checks." + check, driver._missing(record))
+
+    def test_femvem_real_missing_primary_keeps_pending_checks_without_launching(self):
+        params = dict(self.prepare_femvem(), data_class="real")
+        record, folder = self.femvem_auxiliary(params, primary=False)
+        self.assertEqual(self.calls("solve"), [])
         self.assert_femvem_pending_checks(record)
+        self.assertFalse((folder / "auxiliary").exists())
+
+    def test_femvem_real_auxiliary_preserves_unrelated_notes_and_fixed_face_result(self):
+        params = dict(self.prepare_femvem(), data_class="real")
+        case = driver._case(params)
+        case["constraints"] = {"fixed": [{"target": "face:zmin"}]}
+        for displacement, expected in (((0., -0., 0.), True), ((5e-324, 0., 0.), False)):
+            with self.subTest(displacement=displacement):
+                make_run(self.root / "template", mechanics=FEMVEM, zmin_u=displacement)
+                record = driver._blank_record("warpage", params, self.source, True)
+                retained = ["W3: independent diagnostic retained", "W5: independent diagnostic retained"]
+                record["notes"].extend(retained)
+                driver._auxiliary(record, self.root, self.root / "inputs", case, {}, None,
+                                  3, self.source, self.root / "template")
+                self.assertIs(record["checks"]["W3"], expected)
+                self.assertIsNone(record["checks"]["W5"])
+                for note in retained:
+                    self.assertIn(note, record["notes"])
+                for check in ("W3", "W5"):
+                    self.assertFalse(any(n.startswith(check + ": not covered under fem_vem")
+                                         for n in record["notes"]), record["notes"])
+                self.assertEqual(self.calls("solve"), [])
+
+    def test_femvem_real_pipeline_nullable_checks_validate_and_persist(self):
+        params = dict(self.prepare_femvem(), data_class="real")
+        record = self.invoke("warpage", params=params)
+        self.assertIs(record["checks"]["C9"], True, record["missing"])
+        self.assertEqual(record["verdict"], "pass", record["notes"])
+        self.assertEqual(record["exit_code"], 0)
+        self.assertEqual(record["missing"], [])
+        for check in ("W3", "W5"):
+            self.assertIsNone(record["checks"][check])
+            self.assertFalse(any(n.startswith(check + ": not covered under fem_vem")
+                                 for n in record["notes"]), record["notes"])
+        self.assertEqual(len(self.calls("solve")), 2)
+        self.persisted(record)
 
     def test_femvem_pipeline_initializes_checks_before_executable_dependency_exit(self):
         params = self.prepare_femvem(fvm_unready=True)
