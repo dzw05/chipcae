@@ -43,12 +43,15 @@ struct CopperSpec {
     std::string orientation = "planar";
     std::string role = "metal";
 };
+// Interface-only stub for the test-first acceptance pass; consumers do not use it yet.
+enum class GradingMode { Monotone, Symmetric };
 struct Layer {
     std::string name, kind, material, body;
     Real thickness = 0, grading = 1;
     Local n_elem_min = 1;
     std::vector<Inclusion> regions;
     std::optional<CopperSpec> copper;
+    GradingMode grading_mode = GradingMode::Monotone;
 };
 struct StackModel {
     std::string id, unit = "m", symmetry, package_type;
