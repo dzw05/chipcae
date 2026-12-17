@@ -7,13 +7,16 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <iostream>
 #include <jsoncons/json.hpp>
 #include <limits>
+#include <map>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -21,6 +24,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <utility>
+#include <vector>
 
 namespace {
 namespace app = chipcae::solve;
@@ -36,10 +40,10 @@ void require(bool condition, const std::string& message) {
         throw std::runtime_error(message);
 }
 
-void near(Real actual, Real expected, const std::string& field, Real tolerance) {
+Real near(Real actual, Real expected, const std::string& field, Real tolerance) {
     if (expected == 0) {
         require(std::isfinite(actual) && std::abs(actual) <= 0, field + ": expected exact zero");
-        return;
+        return 0;
     }
     const Real scale = std::abs(expected);
     if (!std::isfinite(actual) || !std::isfinite(expected) ||
@@ -50,6 +54,7 @@ void near(Real actual, Real expected, const std::string& field, Real tolerance) 
                 << " relative error=" << std::abs(actual - expected) / scale;
         throw std::runtime_error(message.str());
     }
+    return std::abs(actual - expected) / scale;
 }
 
 // Independent normal-block adjugate and diagonal shear inversion. No MFEM or mixing helpers.
@@ -82,7 +87,7 @@ struct Phase {
           K(E / (2 * (1 + nu) * (1 - 2 * nu))), kappa(E / (3 * (1 - 2 * nu))) {}
 };
 
-// Literal closed forms 1--8 in the brief: Rayleigh/Maxwell Garnett, Hashin--Rosen,
+// Closed forms for Rayleigh/Maxwell Garnett, Hashin--Rosen,
 // Hill/Hashin and Levin/Rosen--Hashin. K is plane-strain bulk; kappa is 3D bulk.
 // Independence is arithmetic (long double and adjugate inversion); the implementation
 // and this oracle share the same frozen formulas and their modelling assumptions.
@@ -141,7 +146,7 @@ Matrix stiffness(const chipcae::solve::Constitutive& value) {
 
 void bytes(double actual, double expected, const std::string& field) {
     static_assert(sizeof(double) == 8);
-    require(std::memcmp(&actual, &expected, 8) == 0, field + ": endpoint bytes differ");
+    require(std::memcmp(&actual, &expected, sizeof(double)) == 0, field + ": bytes differ");
 }
 
 void endpoint(const Material& m, const Material& i, double f) {
@@ -161,6 +166,7 @@ void endpoint(const Material& m, const Material& i, double f) {
 }
 
 Material matrix_phase() {
+    // Synthetic FR4. The boxes() material table uses "synthetic" for the dielectric.
     Material m;
     m.id = "synthetic";
     m.E = 20e9;
@@ -179,16 +185,18 @@ Material copper_phase() {
     return m;
 }
 struct Fixture {
-    mesh::HexMeshArrays arrays = fvm_test::boxes({{0, 1, 2, 3, 4, 5}, {0, 1}, {0, 1, 2, 3}}, true);
+    mesh::HexMeshArrays arrays;
     app::RunInputs in;
     fv::FvGrid grid;
-    Fixture() {
+    explicit Fixture(std::vector<double> fractions = {.5}) {
+        in.grid.nx = static_cast<mesh::Local>(fractions.size());
+        arrays = fvm_test::boxes({fvm_test::uniform(in.grid.nx), {0, 1}, {0, 1, 2, 3}}, true);
         arrays.copper_layer_of_layer = {-1, 0, -1};
-        arrays.copper_phi = {0, .25, .5, .75, 1};
+        arrays.copper_phi = std::move(fractions);
         in.materials = {{"synthetic", matrix_phase()}, {"copper", copper_phase()}};
+        in.family = "fvm";
         in.linear.preconditioner = "gamg";
-        in.stack.outline.box = {0, 0, 5, 1};
-        in.grid.nx = 5;
+        in.stack.outline.box = {0, 0, 1, 1};
         in.grid.ny = 1;
         in.grid.ranks = 1;
         for (int l = 0; l < 3; ++l) {
@@ -201,11 +209,13 @@ struct Fixture {
             if (l == 1) {
                 layer.copper.emplace();
                 layer.copper->metal = "copper";
-                layer.copper->fraction = .5;
+                layer.copper->fraction = in.grid.nx == 1 ? arrays.copper_phi.front() : .5;
             }
             in.stack.layers.push_back(layer);
         }
-        grid = take(fv::build_grid(arrays), "synthetic 15-cell grid");
+        grid = take(fv::build_grid(arrays), "synthetic three-layer grid");
+        require(grid.cv_volume.size() == 3 * arrays.copper_phi.size(),
+                "one CV per layer and column");
     }
 };
 template <class F>
@@ -239,10 +249,15 @@ void entry_rejections(Fixture& f, const std::string& field) {
     invalid([&] { app::detail::require_planar_metal_copper(f.in.stack.layers[1]); }, diagnostic);
     invalid([&] { (void)app::product::problem(f.in, f.arrays, nullptr, f.grid); }, diagnostic);
     Temporary temp;
+    f.in.thermal = true;
+    f.in.T_ref = 300;
     f.in.case_path = temp.path / "case.yaml";
     {
         std::ofstream out(f.in.case_path);
-        out << "physics: [{solver: fvm.solid}, {solver: fem.solid}]\n";
+        out << "physics:\n"
+               "  - {id: thermal, solver: fvm.conduction, mode: steady}\n"
+               "  - {id: mech, solver: fvm.solid, temp_from: thermal, T_ref: 300}\n";
+        require(out.flush().good(), "write FVM case");
     }
     invalid([&] { (void)app::run_fvm(f.in, temp.path / "fvm"); }, diagnostic);
     // The current entry points create events.bin before validation. No result may be written.
@@ -262,16 +277,19 @@ bool fem_guard_subprocess() {
             Fixture f;
             f.in.stack.layers[1].copper->orientation = "vertical";
             f.in.family = "fem";
+            f.in.linear.preconditioner = "direct";
             Temporary temp;
             f.in.stack_path = temp.path / "stackup.json";
             {
                 std::ofstream out(f.in.stack_path);
                 out << R"({"id":"synthetic-three-layer","layers":["L0","L1","L2"]})";
+                require(out.flush().good(), "write FEM stack metadata");
             }
             f.in.case_path = temp.path / "case.yaml";
             {
                 std::ofstream out(f.in.case_path);
-                out << "physics: [{solver: fem.solid}]\n";
+                out << "physics: [{id: mech, solver: fem.solid}]\n";
+                require(out.flush().good(), "write FEM case");
             }
             invalid([&] { (void)app::run(f.in, temp.path / "fem"); },
                     "layer L1 copper orientation vertical not supported until "
@@ -331,14 +349,16 @@ app::Constitutive planar_reference(const Material& m, const Material& i, double 
     return result;
 }
 void planar_bitwise_regression() {
-    Fixture f;
+    Fixture f({0, .25, .5, .75, 1});
     app::detail::require_planar_metal_copper(f.in.stack.layers[1]);
     const auto p = app::product::problem(f.in, f.arrays, nullptr, f.grid);
     require(p.cells.size() == 15, "all 15 product cells");
+    std::set<std::size_t> parents;
     std::set<std::size_t> columns;
     bool isotropic = true;
     for (const auto& cell : p.cells) {
         const auto gid = static_cast<std::size_t>(cell.parent_elem_gid);
+        require(gid < 15 && parents.insert(gid).second, "each product parent appears exactly once");
         require(f.grid.constituent_gid.at(f.grid.constituent_off.at(cell.source_cv)) ==
                     cell.parent_elem_gid,
                 "parent/CV mapping");
@@ -403,27 +423,39 @@ void positive_definite(const Matrix& C) {
     }
 }
 void thermal_column(double phi) {
-    auto a = fvm_test::boxes({{0, 1}, {0, 1}, {0, 1, 2, 3}}, true);
-    auto g = take(fv::build_grid(a), "three-cell thermal column");
+    // Isolate each column so its neighbors cannot introduce lateral heat flow.
+    const Fixture column({phi});
+    const auto& g = column.grid;
+    const auto& a = column.arrays;
+    const auto fractions = fv::copper_fraction(g, a);
     fv::ThermalProblem p;
     p.k.resize(3);
     p.q_vol.assign(3, 0);
     p.rtol = 1e-14;
     p.bcs = {fvm_test::dirichlet("face:zmin", 300), fvm_test::dirichlet("face:zmax", 310)};
     const auto m = matrix_phase(), i = copper_phase();
-    Real resistance = 0;
+    std::array<bool, 3> seen{};
     for (std::size_t cv = 0; cv < 3; ++cv) {
-        const auto layer = static_cast<std::size_t>(g.cv_attribute[cv] - 1);
+        const auto layer = static_cast<std::size_t>(g.cv_layer.at(cv) - 1);
+        require(!seen.at(layer), "one CV in each thermal layer");
+        seen[layer] = true;
+        bytes(fractions.at(cv), layer == 1 ? phi : 0., "column copper fraction");
         if (layer == 1)
-            app::copper_vertical_conductivity(m.k, i.k, phi, p.k[cv].data());
+            app::copper_vertical_conductivity(m.k, i.k, fractions[cv], p.k[cv].data());
         else
             p.k[cv] = {m.k, m.k, m.k};
-        const Real kz =
-            layer == 1 ? static_cast<Real>(phi) * i.k + (1 - static_cast<Real>(phi)) * m.k : m.k;
-        resistance += 1 / kz;
     }
     const auto r = take(fv::solve_thermal(g, a, p, chipcae::Communicator::world()),
                         "1D vertical thermal solve");
+    require(r.face_flux.size() == g.faces.size(), "one integrated flux per face");
+    require(r.k_used.size() == p.k.size(), "one conductivity tensor per CV");
+    for (std::size_t cv = 0; cv < p.k.size(); ++cv)
+        for (int d = 0; d < 3; ++d)
+            bytes(r.k_used[cv][d], p.k[cv][d], "FVM conductivity");
+
+    // Three unit thicknesses. Derive the reference from the prescribed fraction alone.
+    const Real f = phi, kz = f * i.k + (1 - f) * m.k;
+    const Real resistance = 2.L / m.k + 1 / kz;
     const Real qref = 10 / resistance, keff = 3 / resistance;
     Real bottom = 0, top = 0, ab = 0, at = 0;
     for (std::size_t face = 0; face < g.faces.size(); ++face) {
@@ -442,17 +474,31 @@ void thermal_column(double phi) {
     require(ab > 0 && at > 0, "both boundary areas");
     bottom /= ab;
     top /= at;
-    near(bottom, qref, "bottom analytic flux density", 1e-12L);
-    near(top, qref, "top analytic flux density", 1e-12L);
-    require(std::abs(top - bottom) / std::abs(qref) <= 1e-12L, "1D flux conservation");
-    near((top + bottom) * 3 / 20, keff, "series effective conductivity", 1e-12L);
+    const Real bottom_error = near(bottom, qref, "bottom analytic flux density", 1e-12L);
+    const Real top_error = near(top, qref, "top analytic flux density", 1e-12L);
+    const Real imbalance = std::abs(top - bottom) / std::abs(qref);
+    require(imbalance <= 1e-12L, "1D flux conservation");
+    const Real keff_error =
+        near((top + bottom) * 3 / 20, keff, "series effective conductivity", 1e-12L);
+    std::cout << "FVM phi=" << phi << " flux_imbalance_rel=" << imbalance
+              << " max_boundary_flux_rel_error=" << std::max(bottom_error, top_error)
+              << " keff_rel_error=" << keff_error << '\n';
 }
 void vertical_guard_and_independent_reference() {
-    Fixture f;
+    Fixture f({0., .15, .5, .85, 1.});
     f.in.stack.layers[1].copper->orientation = "vertical";
     entry_rejections(f, "orientation vertical");
-    for (double phi : {0., .15, .5, .85, 1.}) {
-        const auto m = matrix_phase(), i = copper_phase();
+    const auto fractions = fv::copper_fraction(f.grid, f.arrays);
+    const auto m = matrix_phase(), i = copper_phase();
+    std::set<std::size_t> columns;
+    Real max_C_error = 0, max_alpha_error = 0, max_k_error = 0;
+    for (std::size_t cv = 0; cv < f.grid.cv_volume.size(); ++cv) {
+        const auto gid = static_cast<std::size_t>(f.grid.cv_elem_gid.at(cv));
+        if (gid % 3 != 1)
+            continue;
+        require(columns.insert(gid / 3).second, "one vertical copper CV per column");
+        const double phi = fractions.at(cv);
+        bytes(phi, f.arrays.copper_phi.at(gid / 3), "vertical copper fraction");
         const auto actual = app::mixture_vertical(m, i, phi);
         const auto C = stiffness(actual);
         positive_definite(C);
@@ -464,10 +510,14 @@ void vertical_guard_and_independent_reference() {
             app::copper_vertical_conductivity(m.k, i.k, phi, k);
             for (int r = 0; r < 6; ++r) {
                 for (int c = 0; c < 6; ++c)
-                    near(C[r][c], expected.C[r][c], "vertical C", 1e-13L);
+                    max_C_error = std::max(max_C_error,
+                                           near(C[r][c], expected.C[r][c], "vertical C", 1e-13L));
                 if (r < 3) {
-                    near(actual.alpha[r], expected.alpha[r], "Levin alpha", 1e-13L);
-                    near(k[r], expected.k[r], "cylinder conductivity", 1e-13L);
+                    max_alpha_error =
+                        std::max(max_alpha_error,
+                                 near(actual.alpha[r], expected.alpha[r], "Levin alpha", 1e-13L));
+                    max_k_error = std::max(
+                        max_k_error, near(k[r], expected.k[r], "cylinder conductivity", 1e-13L));
                 }
             }
             const auto S = inverse(C);
@@ -478,20 +528,26 @@ void vertical_guard_and_independent_reference() {
         }
         thermal_column(phi);
     }
+    require(columns.size() == 5, "all five vertical copper fractions covered");
+    std::cout << "vertical max relative errors C=" << max_C_error << " alpha=" << max_alpha_error
+              << " k=" << max_k_error << '\n';
 }
 void opening_guard_and_endpoint_switch() {
-    for (const auto* orientation : {"planar", "vertical"}) {
-        Fixture f;
-        auto& copper = *f.in.stack.layers[1].copper;
-        copper.role = "opening";
-        copper.orientation = orientation;
-        entry_rejections(f, "role opening");
-    }
     auto m = matrix_phase(), mask = matrix_phase();
+    mask.id = "soldermask";
     mask.E = 3e9;
     mask.nu = .3;
     mask.alpha = 50e-6;
     mask.k = .2;
+    for (const auto* orientation : {"planar", "vertical"}) {
+        Fixture f({0., 1.});
+        f.in.materials.emplace(mask.id, mask);
+        auto& copper = *f.in.stack.layers[1].copper;
+        copper.metal = mask.id;
+        copper.role = "opening";
+        copper.orientation = orientation;
+        entry_rejections(f, "role opening");
+    }
     for (double phi : {0., 1.}) {
         endpoint(m, mask, phi);
         const auto actual = app::mixture_vertical(m, mask, phi);
@@ -513,6 +569,15 @@ void opening_guard_and_endpoint_switch() {
     }
 }
 void invalid_inputs_by_signature() {
+    std::map<std::string, int> rejections;
+    auto reject = [&](const std::string& category, auto&& call, const std::string& message = {}) {
+        try {
+            invalid(call, message);
+        } catch (const std::exception& e) {
+            throw std::runtime_error(category + ": " + e.what());
+        }
+        ++rejections[category];
+    };
     for (const auto& [role, orientation] :
          std::array<std::pair<const char*, const char*>, 4>{{{"unknown", "planar"},
                                                              {"metal", "unknown"},
@@ -526,9 +591,14 @@ void invalid_inputs_by_signature() {
                                                         : "role " + std::string(role);
         const auto diagnostic =
             "layer L1 copper " + field + " not supported until solve-via-vertical-mixing";
-        invalid([&] { app::detail::require_planar_metal_copper(f.in.stack.layers[1]); },
-                diagnostic);
-        invalid([&] { (void)app::product::problem(f.in, f.arrays, nullptr, f.grid); }, diagnostic);
+        reject(
+            "require_planar_metal_copper role/orientation",
+            [&] { app::detail::require_planar_metal_copper(f.in.stack.layers[1]); },
+            diagnostic);
+        reject(
+            "product::problem role/orientation",
+            [&] { (void)app::product::problem(f.in, f.arrays, nullptr, f.grid); },
+            diagnostic);
     }
     const double nan = std::numeric_limits<double>::quiet_NaN(),
                  inf = std::numeric_limits<double>::infinity();
@@ -537,19 +607,23 @@ void invalid_inputs_by_signature() {
     const double negative_zero = -0.0;
     require(std::signbit(negative_zero), "negative zero retains sign");
     for (double phi : {negative_zero, -.1, 1.01, nan, inf}) {
-        invalid([&] { app::copper_vertical_conductivity(m.k, i.k, phi, k); });
-        invalid([&] { (void)app::mixture_vertical(m, i, phi); });
+        reject("copper_vertical_conductivity fraction",
+               [&] { app::copper_vertical_conductivity(m.k, i.k, phi, k); });
+        reject("mixture_vertical fraction", [&] { (void)app::mixture_vertical(m, i, phi); });
     }
     for (double phi : {0., .5, 1.}) {
         for (double km : {0., -1., nan})
-            invalid([&] { app::copper_vertical_conductivity(km, i.k, phi, k); });
+            reject("copper_vertical_conductivity km",
+                   [&] { app::copper_vertical_conductivity(km, i.k, phi, k); });
         for (double ki : {0., -1., inf})
-            invalid([&] { app::copper_vertical_conductivity(m.k, ki, phi, k); });
+            reject("copper_vertical_conductivity ki",
+                   [&] { app::copper_vertical_conductivity(m.k, ki, phi, k); });
     }
     for (bool inclusion : {false, true}) {
         auto check = [&](const Material& bad) {
-            invalid(
-                [&] { (void)app::mixture_vertical(inclusion ? m : bad, inclusion ? bad : i, .5); });
+            reject(inclusion ? "mixture_vertical inclusion" : "mixture_vertical matrix", [&] {
+                (void)app::mixture_vertical(inclusion ? m : bad, inclusion ? bad : i, .5);
+            });
         };
         const auto phase = inclusion ? i : m;
         for (double E : {0., -1e9, nan}) {
@@ -566,6 +640,8 @@ void invalid_inputs_by_signature() {
         bad.alpha = nan;
         check(bad);
     }
+    for (const auto& [category, count] : rejections)
+        std::cout << "INPUT_INVALID " << category << " rejected=" << count << '\n';
 }
 } // namespace
 int main(int argc, char** argv) {
@@ -598,18 +674,19 @@ int main(int argc, char** argv) {
     }
     std::cout
         << "Entry rejection inventory:\n"
-           "apps/chipcae-solve/src/product_pipeline.hpp:87 exercised\n"
+           "apps/chipcae-solve/src/product_pipeline.hpp:87 exercised (product::problem, "
+           "guard now at product_pipeline.hpp:91)\n"
            "apps/chipcae-solve/src/fvm_pipeline.cpp:184 exercised\n"
            "apps/chipcae-solve/src/pipeline.cpp:833 exercised in isolated process (family=fem)\n"
            "apps/chipcae-solve/src/fvm_pipeline.cpp:389 static reference; short-circuited by "
            "thermal :184\n"
            "Existing negative tests:\n"
-           "tests/solve/product/test_vem_copper.cpp:1725-1739 (role value is via)\n"
+           "tests/solve/product/test_vem_copper.cpp:1725-1739 (role via, orientation vertical)\n"
            "tests/unit/test_import_i1_copper_orientation/test_copper_orientation.cpp:385-399 "
-           "(opening)\n";
+           "(vertical metal and both opening orientations)\n";
     std::cout << "total wall_ms="
               << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start)
                      .count()
               << '\n';
-    return suite.failed ? 1 : 0;
+    return suite.finish();
 }
