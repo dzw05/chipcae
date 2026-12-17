@@ -239,7 +239,8 @@ assembly 仍只运行 W4。W3 深拷贝主 case，将 constraints 替换为
 `fem_vem.solid`、`x-vem-order` 与其他字段保持不变。沿用原检查器，要求所有最小 z
 点的三个位移分量精确等于零，包含 `-0.0`，不使用容差。
 
-W4 保留均匀 T_ref 的精确温度/零位移断言，不调用主运行的线性收敛门。
+W4 沿用均匀 T_ref 的温度门（逐点误差不超过 4 ULP）与精确零位移断言，
+不调用主运行的线性收敛门。
 W5 在无切割且主 np1_r1 可用时，深拷贝主 case，将热物理改为 `fem.conduction`、
 力学改为 `fem.solid`，删除顶层 `x-vem-order`，预条件子改为 `direct`。
 物理 id、温度引用、约束、载荷、网格与其他求解设置保留。参考 PV 来自该独立 FEM
@@ -252,8 +253,13 @@ W3/W5 从初始化起为 false；真正判出 true/false 后只删除对应的
 输入校验、就绪、依赖、import/preview 提前退出，或变体产品/读回失败时，未判定检查保留
 false 与过渡 notes；产品失败还使 C1 为 false 并保留 stderr 摘录。
 缺失主 np1_r1 时不运行 W3/W5；切割输入不运行 W5，保留 false、过渡 note 与原有不适用说明。
-真实输入不启动辅助变体，当前仍保留 W3/W5 的 false 与过渡 notes；与 FVM 相同的
-nullable 真实输入口径及切割输入的 C9 豁免仍待架构师与 INT/vv 确认，尚未启用。
+真实输入按架构师确认的口径不启动辅助变体。主 np1_r1 可用时，W3 采用
+`_check_w3(primary, constraints)` 的返回值；rigid 3-2-1 下为 null，并附
+`W3: Rigid321 mean diagnostic only, tolerance 待定`。W5 显式设为 null，并附
+`W5: FEM comparison is a synthetic noncut assertion; real result diagnostic only`。
+此时仅删除 W3/W5 对应的过渡 notes，带说明的 null 沿用既有 C9 缺失项豁免。
+主结果缺失或提前退出时仍保留 false 与过渡 notes。合成切割输入的 W5 保持上述
+false 口径；未新增 null 或 C9 豁免。
 所有适用检查通过时整体为 `pass`（exit_code 0），任一为 false 时为 `fail`
 （exit_code 1；输入用法错误保留 exit_code 2）。
 所有新记录保留 0.2 schema；FVM 记录及其检查适用性不变。FEM/VEM 契约变更

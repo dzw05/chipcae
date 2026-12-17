@@ -1494,9 +1494,13 @@ def _auxiliary(record, folder, inputs, case, exes, mpi, timeout_s, source_root, 
                                       for p in case["physics"]) else "fvm.solid")
     femvem = mechanics == "fem_vem.solid"
     if record["data_class"] != "synthetic":
-        if record["kind"] == "warpage" and not femvem:
+        if record["kind"] == "warpage" and (not femvem or primary is not None):
             if primary is not None:
                 record["checks"]["W3"] = _check_w3(primary, case["constraints"])
+                if femvem:
+                    record["checks"]["W5"] = None
+                    record["notes"] = [note for note in record["notes"] if not note.startswith(
+                        ("W3: not covered under fem_vem", "W5: not covered under fem_vem"))]
             record["notes"].append("W3: Rigid321 mean diagnostic only, tolerance 待定")
             record["notes"].append("W5: FEM comparison is a synthetic noncut assertion; real result diagnostic only")
         record["notes"].append("W4: uniform T_ref auxiliary assertion applies to synthetic inputs")

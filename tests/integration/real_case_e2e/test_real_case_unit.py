@@ -2291,7 +2291,56 @@ class DriverControlFlow(ContractTest):
         driver._auxiliary(record, self.root, inputs, case, {}, None, 3, self.source,
                           self.root / "template")
         self.assertEqual(self.calls("solve"), [])
+        for check, note in (
+                ("W3", "W3: Rigid321 mean diagnostic only, tolerance 待定"),
+                ("W5", "W5: FEM comparison is a synthetic noncut assertion; real result diagnostic only")):
+            self.assertIsNone(record["checks"][check])
+            self.assertIn(note, record["notes"])
+            self.assertFalse(any(n.startswith(check + ": not covered under fem_vem")
+                                 for n in record["notes"]), record["notes"])
+            self.assertNotIn("checks." + check, driver._missing(record))
+
+    def test_femvem_real_missing_primary_keeps_pending_checks_without_launching(self):
+        params = dict(self.prepare_femvem(), data_class="real")
+        record, folder = self.femvem_auxiliary(params, primary=False)
+        self.assertEqual(self.calls("solve"), [])
         self.assert_femvem_pending_checks(record)
+        self.assertFalse((folder / "auxiliary").exists())
+
+    def test_femvem_real_auxiliary_preserves_unrelated_notes_and_fixed_face_result(self):
+        params = dict(self.prepare_femvem(), data_class="real")
+        case = driver._case(params)
+        case["constraints"] = {"fixed": [{"target": "face:zmin"}]}
+        for displacement, expected in (((0., -0., 0.), True), ((5e-324, 0., 0.), False)):
+            with self.subTest(displacement=displacement):
+                make_run(self.root / "template", mechanics=FEMVEM, zmin_u=displacement)
+                record = driver._blank_record("warpage", params, self.source, True)
+                retained = ["W3: independent diagnostic retained", "W5: independent diagnostic retained"]
+                record["notes"].extend(retained)
+                driver._auxiliary(record, self.root, self.root / "inputs", case, {}, None,
+                                  3, self.source, self.root / "template")
+                self.assertIs(record["checks"]["W3"], expected)
+                self.assertIsNone(record["checks"]["W5"])
+                for note in retained:
+                    self.assertIn(note, record["notes"])
+                for check in ("W3", "W5"):
+                    self.assertFalse(any(n.startswith(check + ": not covered under fem_vem")
+                                         for n in record["notes"]), record["notes"])
+                self.assertEqual(self.calls("solve"), [])
+
+    def test_femvem_real_pipeline_nullable_checks_validate_and_persist(self):
+        params = dict(self.prepare_femvem(), data_class="real")
+        record = self.invoke("warpage", params=params)
+        self.assertIs(record["checks"]["C9"], True, record["missing"])
+        self.assertEqual(record["verdict"], "pass", record["notes"])
+        self.assertEqual(record["exit_code"], 0)
+        self.assertEqual(record["missing"], [])
+        for check in ("W3", "W5"):
+            self.assertIsNone(record["checks"][check])
+            self.assertFalse(any(n.startswith(check + ": not covered under fem_vem")
+                                 for n in record["notes"]), record["notes"])
+        self.assertEqual(len(self.calls("solve")), 2)
+        self.persisted(record)
 
     def test_femvem_pipeline_initializes_checks_before_executable_dependency_exit(self):
         params = self.prepare_femvem(fvm_unready=True)
