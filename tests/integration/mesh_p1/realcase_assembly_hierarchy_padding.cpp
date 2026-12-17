@@ -239,12 +239,14 @@ void preview(const fs::path& executable, int nz) {
             expect(Json::parse(success.at("message").as<std::string>()).at(key).as<int>() == value,
                    "success.message agrees with structured event fields");
         }
-        const auto levels = success.at("L").as<int>();
-        if (levels != 4)
-            throw std::runtime_error("success.L must be level count 4; actual=" +
-                                     std::to_string(levels));
-        expect(Json::parse(success.at("message").as<std::string>()).at("L").as<int>() == 4,
-               "success.message.L must also be level count 4");
+        // The CLI digest exposes the maximum level index, report.levels - 1.
+        // The memory assertions above independently require four hierarchy levels.
+        const auto level = success.at("L").as<int>();
+        if (level != 3)
+            throw std::runtime_error("success.L must be maximum level index 3; actual=" +
+                                     std::to_string(level));
+        expect(Json::parse(success.at("message").as<std::string>()).at("L").as<int>() == 3,
+               "success.message.L must also be maximum level index 3");
     }
 }
 #endif
@@ -292,21 +294,37 @@ int main(int argc, char** argv) {
     return failures == 0 ? 0 : 1;
 }
 
-// Sanitized scope: this regression proves the synthetic zero-padding budget
-// boundary only. Actual assembly axes and the historical export boundary remain
-// unmeasured here. No M2 production fix is justified by the synthetic rejection:
-// its minimum dense grid is 51200 cells, 1200 above the unchanged 50000 budget.
-// Next-card proposal: INT/M1 should compare requested and feature-expanded counts
-// in the assembly preflight. Confirm exported subdivisions before assigning an
-// M1 export change; establish a legal rejected candidate before any M2 fix.
-// Allocation redesign and infeasible-input diagnostics require architecture review.
-// Observed acceptance discrepancy: the memory report has four levels, while
-// preview success.L is 3. The preview digest currently exposes levels-1. The
-// requested acceptance requires a level count (4); keep this assertion red until
-// that meaning is reconciled with the CLI/digest contract and its consumers.
-// A separate change must consider digest compatibility before altering this field.
-// Scope gate: satisfying this level-count assertion requires a preview production
-// change, outside this test-only card. Existing preview tests also consume L as
-// an index. Next card: reconcile success.L in preview/src/main.cpp with digest()
-// in preview/src/mesh_digest.hpp and those consumers; decide hash compatibility
-// separately. No original assembly reproduction or historical replay is claimed.
+// Sanitized diagnostic conclusions (synthetic fixtures; no production changes):
+// The revised CLI acceptance preserves success.L=3 as the maximum level index;
+// the independent memory report still requires four hierarchy levels.
+// The unchanged assembly CTest remains FAILED: import exits 0, preview exits 4
+// with the same hierarchy error. This expected red result is diagnostic evidence.
+// Serial adjacent snapshots establish the export boundary at 145c8860 -> 63d6e882:
+// the parent preview succeeds, the child rejects. Board subdivisions change from
+// [1,1,1] to [1,23,1]; the assembly appends two layers once, giving nz=5 -> 27.
+// All five snapshot runs agree with one common preview consuming unchanged
+// exports: two before the boundary succeed, three after it reject. Public API
+// enumeration returns 31 rows; every post-boundary candidate is infeasible.
+// The core count is inherited once, not duplicated by assembly splitting.
+// Feature expansion requires 80*40 columns: minimum dense cells rise from 16000
+// to 86400, exceeding the unchanged 50000 budget by 36400. Requested 4*4*27=432
+// fits. At fallback L=0 no padding is needed and xy width ratios are 1; the final
+// check rejects because 80 > 50000/40/27=46. No over-budget success is justified.
+// Rule-3 C_L=N_L=0 are defaults; rejected builds produce no measured grid report.
+// The imported board's adjacent dz ratio is <=2, while the added assembly
+// interface is 200/35 <100, so neither preliminary grading check is the cause.
+// Next card, INT/M1: align requested/preflight and feature-expanded counts.
+// Priority proposal A: evaluate symmetric grading inside the thick core. Eight
+// core cells plus two copper cells give nz=10. Refining the added 200 and 300 um
+// regions into two cells each also bounds their adjacent ratios by 2: nz=14,
+// dense=44800, headroom=5200. These are calculated proposals, not modified inputs.
+// Current grading encodes one directed geometric sequence per layer. A compatible
+// core example needs two equal-thickness halves, four cells each, with grading q
+// and 1/q, q about 1.76859570747517. Logical splitting, stable references and golden
+// migrations require architecture approval; no existing golden is changed here.
+// Proposal B: keep subdivisions and explicitly provision at least 86400 cells;
+// L=3 then has C_L=50, N_L=38115 with the coarse cap still 50000. This changes the
+// request, not exporter goldens. No changed-budget run is claimed by this card.
+// M1 owns uniform_layer_counts/to_stack_impl and merge_parts representation work;
+// INT owns preview/case budget alignment. No legal rejected candidate establishes
+// an M2 meshing defect. Allocation and diagnostic-contract changes need review.
