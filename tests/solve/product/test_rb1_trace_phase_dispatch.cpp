@@ -271,7 +271,7 @@ struct FvmCase {
         in.fields = {"layer_id", "elem_gid", "copper_fraction", "conductivity_diag"};
         std::ofstream yaml(in.case_path);
         if (mechanical) {
-            yaml << "physics: [{id: mech, solver: fvm.solid, T_ref: 300}]\n";
+            yaml << "physics: [{id: mech, solver: " << in.family << ".solid, T_ref: 300}]\n";
             in.loads = {{"uniform_temperature", "", "rise", 300, 310}};
         } else {
             yaml << "physics: [{id: thermal, solver: fvm.conduction, mode: steady}]\n";
@@ -334,9 +334,11 @@ struct FvmCase {
     }
 };
 
-void mechanical_rejection(bool opening) {
+void mechanical_rejection(bool opening, bool omit_conductivity = false) {
     Fixture f;
     auto& copper = *f.in.stack.layers[1].copper;
+    if (omit_conductivity)
+        f.in.materials.at(copper.metal).k = 0;
     if (opening)
         copper.role = "opening";
     else
@@ -347,6 +349,28 @@ void mechanical_rejection(bool opening) {
             "layer L1 copper " + field + " not supported until solve-via-vertical-mixing");
     run.no_results(true);
 }
+
+void product_without_conductivity() {
+    Fixture f;
+    f.in.family = "fem_vem";
+    auto& layers = f.in.stack.layers;
+    layers[0].copper = layers[1].copper;
+    layers[0].copper->role = "opening";
+    layers[1].copper->orientation = "vertical";
+    // The loader leaves k at zero for materials without a conductivity card
+    // when a uniform temperature is prescribed.
+    f.in.materials.at("copper").k = 0;
+    f.in.materials.at("synthetic").k = 0;
+    const FvmCase run(f.in, true);
+    require(app::run_fvm(f.in, run.output) == 0, "mechanical-only product run failed");
+    const chipcae::io::ResultsReader reader(run.output / "out" / "step-0.vtkhdf");
+    const auto cells = reader.read_hex({"elem_gid", "U"});
+    require(
+        cells.elem_gid.size() == layers.size() && !cells.U.empty() &&
+            std::all_of(cells.U.begin(), cells.U.end(), [](double u) { return std::isfinite(u); }),
+        "mechanical-only product must publish finite displacements for all layers");
+}
+
 // FEM run() unconditionally finalizes PETSc. Fork before the parent initializes MPI,
 // so this real entry probe cannot finalize the numerical suite's session.
 bool fem_guard_subprocess() {
@@ -887,6 +911,50 @@ void entry_errors(fvm_test::Suite& suite, bool thermal) {
     }
 }
 
+void dielectric_dispatch() {
+    const mesh::Layer layer;
+    const auto base = matrix_phase(), inclusion = copper_phase();
+    double k[3]{};
+    app::detail::copper_entry_conductivity(layer, base.k, inclusion.k, 0., k);
+    const auto mixed = app::detail::copper_entry_mixture(layer, base, inclusion, 0.);
+    const auto pure = app::mixture(base, inclusion, 0.);
+    for (int d = 0; d < 3; ++d) {
+        bytes(k[d], base.k, "dielectric conductivity");
+        bytes(mixed.alpha[d], base.alpha, "dielectric CTE");
+    }
+    for (int r = 0; r < 6; ++r)
+        for (int c = 0; c < 6; ++c)
+            bytes(mixed.C(r, c), pure.C(r, c), "dielectric stiffness");
+}
+
+void endpoint_phases(bool opening) {
+    mesh::Layer layer;
+    layer.name = "L1";
+    auto& copper = layer.copper.emplace();
+    if (opening)
+        copper.role = "opening";
+    else
+        copper.orientation = "vertical";
+    const auto base = matrix_phase(), inclusion = copper_phase();
+    auto bad = inclusion;
+    bad.alpha = std::numeric_limits<double>::quiet_NaN();
+    for (double f : {0., 1.}) {
+        // Elastic endpoints ignore the absent phase, but the active CTE must be finite.
+        const auto pure = app::detail::copper_entry_mixture(
+            layer, f < 1 ? base : bad, f > 0 ? inclusion : bad, f);
+        for (int d = 0; d < 3; ++d)
+            bytes(pure.alpha[d], f < 1 ? base.alpha : inclusion.alpha, "pure-phase CTE");
+        invalid([&] {
+            (void)app::detail::copper_entry_mixture(
+                layer, f < 1 ? bad : base, f > 0 ? bad : inclusion, f);
+        });
+        // The conductivity law requires two valid inputs even at the endpoints.
+        double k[3]{};
+        invalid([&] { app::detail::copper_entry_conductivity(layer, 0., inclusion.k, f, k); });
+        invalid([&] { app::detail::copper_entry_conductivity(layer, base.k, 0., f, k); });
+    }
+}
+
 void invalid_inputs_by_signature() {
     std::map<std::string, int> rejections;
     auto reject = [&](const std::string& category, auto&& call, const std::string& message = {}) {
@@ -982,6 +1050,9 @@ int main(int argc, char** argv) {
     timed("planar_bitwise_regression", planar_bitwise_regression);
     timed("vertical_guard_and_independent_reference", vertical_guard_and_independent_reference);
     timed("opening_guard_and_endpoint_switch", opening_guard_and_endpoint_switch);
+    timed("dielectric dispatch without a copper spec", dielectric_dispatch);
+    timed("vertical endpoint phases", [] { endpoint_phases(false); });
+    timed("opening endpoint phases", [] { endpoint_phases(true); });
     timed("invalid_inputs_by_signature", invalid_inputs_by_signature);
     for (bool thermal : {false, true}) {
         const std::string prefix = thermal ? "FVM thermal " : "product ";
@@ -992,11 +1063,17 @@ int main(int argc, char** argv) {
     }
     timed("FVM mechanical rejects vertical metal", [] { mechanical_rejection(false); });
     timed("FVM mechanical rejects planar opening", [] { mechanical_rejection(true); });
+    timed("FVM mechanical rejects vertical metal without conductivity",
+          [] { mechanical_rejection(false, true); });
+    timed("FVM mechanical rejects planar opening without conductivity",
+          [] { mechanical_rejection(true, true); });
+    timed("product mechanical-only without conductivity", product_without_conductivity);
     std::cout << "Entry coverage:\n"
                  "product::problem tensors and FVM thermal VTKHDF conductivity for planar metal, "
                  "vertical metal and planar opening\n"
                  "Both reject unknown enums, opening/vertical and missing fill\n"
-                 "Legacy guard, isolated FEM and mechanical-only FVM rejection probes\n";
+                 "Legacy guard, isolated FEM and mechanical-only FVM rejection probes\n"
+                 "Uniform-temperature product mechanics without conductivity\n";
     std::cout << "total wall_ms="
               << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start)
                      .count()

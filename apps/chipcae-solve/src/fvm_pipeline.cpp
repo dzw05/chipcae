@@ -4,7 +4,6 @@
 #include "chipcae/io/event_log.hpp"
 #include "chipcae/io/io_stats_export.hpp"
 #include "chipcae/io/vtkhdf_results.hpp"
-#include "chipcae/material/copper_laminate.hpp"
 #include "chipcae/solve/mixture.hpp"
 #include "chipcae/solvers/fvm/elastic.hpp"
 #include "chipcae/solvers/fvm/thermal.hpp"
@@ -12,6 +11,7 @@
 #include "fvm_thermal_pc.hpp"
 #include "product_pipeline.hpp"
 #include "sha256.hpp"
+#include "vertical_mixing.hpp"
 
 #include <algorithm>
 #include <array>
@@ -179,15 +179,21 @@ fv::ThermalProblem thermal_problem(const RunInputs& inputs,
                                         [&](const auto& l) { return l.name == record.layer; });
         if (layer == inputs.stack.layers.end())
             throw InputError(ErrorCode::INPUT_INVALID, "attribute layer is missing");
-        // load_inputs already evaluates E/nu/alpha with interpolate_property at
-        // T_ref. Thermal conductivity is scalar; mechanical mixture() is deferred.
-        problem.k[c] = {base.k, base.k, base.k};
-        detail::require_planar_metal_copper(*layer);
-        if (layer->copper)
-            material::copper_laminate_conductivity(base.k,
-                                                   inputs.materials.at(layer->copper->metal).k,
-                                                   fractions.at(c),
-                                                   problem.k[c].data());
+        if (!layer->copper) {
+            problem.k[c] = {base.k, base.k, base.k};
+            continue;
+        }
+        const auto& inclusion = detail::copper_inclusion(inputs, *layer);
+        // Uniform-temperature jobs may omit conductivity. Only planar metal
+        // has a mechanical-only FVM conductivity diagnostic. Product mechanics
+        // uses no k, and the FVM mechanical guard rejects the other combinations.
+        if (!inputs.thermal &&
+            (layer->copper->role != "metal" || layer->copper->orientation != "planar")) {
+            detail::validate_copper_entry(*layer);
+            continue;
+        }
+        detail::copper_entry_conductivity(
+            *layer, base.k, inclusion.k, fractions.at(c), problem.k[c].data());
     }
     std::map<int, double> fixed;
     for (const auto& load : inputs.loads) {
@@ -1090,6 +1096,13 @@ int run_fvm(const RunInputs& inputs, const std::filesystem::path& output) {
                 const auto solver = entry["solver"].as<std::string>();
                 return solver == "fvm.solid" || solver == "fem_vem.solid";
             });
+        // Tensor-grid role errors lose the layer name, and the FVM grid treats bad
+        // fractions as internal errors. Diagnose these stack inputs before meshing.
+        for (const auto& layer : inputs.stack.layers) {
+            detail::validate_copper_role(layer);
+            if (layer.copper && layer.copper->fraction)
+                vertical_detail::validate_fraction(*layer.copper->fraction);
+        }
         std::optional<mesh::cut::CutLayerArrays> clipped;
         auto arrays = build_mesh(inputs, &clipped);
         auto built = fv::build_grid(arrays, clipped ? &*clipped : nullptr);

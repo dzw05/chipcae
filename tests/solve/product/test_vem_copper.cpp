@@ -1761,7 +1761,8 @@ int main(int argc, char** argv) {
                         chipcae::ErrorCode::INPUT_INVALID,
                         invalid.diagnostic);
         });
-    for (double fraction : {-.01,
+    for (double fraction : {-0.0,
+                            -.01,
                             1.01,
                             std::numeric_limits<double>::quiet_NaN(),
                             std::numeric_limits<double>::infinity(),
