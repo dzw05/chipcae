@@ -178,6 +178,19 @@ if(CHIPCAE_ENABLE_MFEM AND MFEM_USE_PETSC AND CHIPCAE_BUILD_TESTS)
         TIMEOUT 300 LABELS "solve;vem;numerical;module;owner:M3"
         ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1")
 
+    add_executable(chipcae_test_product_vem_k1_cut_bimetal_warpage_rate
+        ${PROJECT_SOURCE_DIR}/tests/solve/product/test_vem_k1_cut_bimetal_warpage_rate.cpp)
+    target_include_directories(chipcae_test_product_vem_k1_cut_bimetal_warpage_rate PRIVATE
+        ${PROJECT_SOURCE_DIR}/solvers/fvm/tests ${PROJECT_SOURCE_DIR}/solvers/fvm/src)
+    target_link_libraries(chipcae_test_product_vem_k1_cut_bimetal_warpage_rate PRIVATE
+        chipcae::fem chipcae::fvm chipcae::adapt)
+    chipcae_set_warnings(chipcae_test_product_vem_k1_cut_bimetal_warpage_rate)
+    add_test(NAME solve_product_vem_k1_cut_bimetal_warpage_rate
+        COMMAND chipcae_test_product_vem_k1_cut_bimetal_warpage_rate)
+    set_tests_properties(solve_product_vem_k1_cut_bimetal_warpage_rate PROPERTIES
+        TIMEOUT 300 LABELS "solve;vem;numerical;module;owner:M3"
+        ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1")
+
     add_executable(chipcae_test_product_vem_copper
         ${PROJECT_SOURCE_DIR}/tests/solve/product/test_vem_copper.cpp)
     target_include_directories(chipcae_test_product_vem_copper PRIVATE
