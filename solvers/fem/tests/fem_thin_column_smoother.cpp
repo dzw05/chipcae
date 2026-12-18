@@ -611,6 +611,10 @@ void ownership() {
     const Indices duplicate{0, 1, 2, 3, 0};
     auto repeated = pf::internal::group_columns(points, duplicate, {{0, {0, 1, 2, 3, 4}}}, 0, 12);
     require(read_blocks(repeated, 0, 12) == complete, "duplicate master registered once");
+    const Indices interleaved{0, 1, 0, 2, 3};
+    auto interior = pf::internal::group_columns(points, interleaved, {{0, {0, 1, 2, 3, 4}}}, 0, 12);
+    require(read_blocks(interior, 0, 12) == complete && interior.split_columns == 0,
+            "a repeated master cannot displace later owned rows");
     const Indices order{1, 3, 0, 2};
     auto permuted = pf::internal::group_columns(points, order, {{0, {0, 1, 2, 3}}}, 0, 12);
     auto mapped = read_blocks(permuted, 0, 12);

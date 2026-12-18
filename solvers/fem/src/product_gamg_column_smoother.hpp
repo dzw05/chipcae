@@ -4,7 +4,9 @@
 #include "chipcae/solvers/fem/product_thermoelastic.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
 #include <exception>
 #include <iterator>
 #include <limits>
@@ -13,12 +15,14 @@
 #include <memory>
 #include <petscksp.h>
 #include <set>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <tuple>
 #include <utility>
+#include <vector>
 
 namespace chipcae::solvers::fem::product::internal {
 
@@ -87,14 +91,21 @@ inline std::vector<Indices> group(std::span<const Point> nodes,
     std::map<Bucket, Indices> buckets;
     std::vector<Indices> columns;
     std::vector<bool> seen(nodes.size());
+    // A repeated visit consumes no equations. Number the first occurrences
+    // consecutively, just as the product assembler numbers its unique masters.
+    Indices numbered;
+    numbered.reserve(masters.size());
     auto matches = [](double value, double representative) {
         return std::abs(value - representative) <= 1e-12 * std::max(1., std::abs(representative));
     };
-    for (std::size_t n = 0; n < masters.size(); ++n) {
-        const auto master = masters[n];
+    for (std::size_t visit = 0; visit < masters.size(); ++visit) {
+        const auto master = masters[visit];
         if (seen.at(master))
             continue;
         seen[master] = true;
+        const auto n = numbered.size();
+        numbered.push_back(master);
+        const auto body = component[visit];
         const auto& p = nodes[master];
         if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2]))
             throw std::invalid_argument("nonfinite column coordinates");
@@ -102,24 +113,24 @@ inline std::vector<Indices> group(std::span<const Point> nodes,
         auto selected = columns.size();
         for (auto i = x - 1; i <= x + 1; ++i)
             for (auto j = y - 1; j <= y + 1; ++j) {
-                auto it = buckets.find({component[n], i, j});
+                auto it = buckets.find({body, i, j});
                 if (it == buckets.end())
                     continue;
                 for (auto id : it->second) {
-                    const auto& rep = nodes[masters[columns[id].front()]];
+                    const auto& rep = nodes[numbered[columns[id].front()]];
                     if (id < selected && matches(p[0], rep[0]) && matches(p[1], rep[1]))
                         selected = id;
                 }
             }
         if (selected == columns.size()) {
-            buckets[{component[n], x, y}].push_back(selected);
+            buckets[{body, x, y}].push_back(selected);
             columns.emplace_back();
         }
         columns[selected].push_back(n);
     }
     for (auto& members : columns)
         std::sort(members.begin(), members.end(), [&](auto i, auto j) {
-            return std::tie(nodes[masters[i]][2], i) < std::tie(nodes[masters[j]][2], j);
+            return std::tie(nodes[numbered[i]][2], i) < std::tie(nodes[numbered[j]][2], j);
         });
     return columns;
 }
