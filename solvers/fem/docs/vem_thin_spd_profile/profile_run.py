@@ -28,6 +28,9 @@ IDENTITY = ("run_id", "pid", "process_start")
 KEY = (*IDENTITY, "case_index", "pc", "stage", "invocation")
 SCHEMA = "1.0"
 MISSING = "not exposed by frozen stdout; external entry/return trace unavailable"
+# The box dispatch contract fixes this trust root; an arbitrary directory named
+# shim (or an environment-supplied substitute) does not identify the shared slot.
+QUEUE_SHIM_DIR = Path("/workspace/tasks/shim")
 
 
 def fields(line):
@@ -417,6 +420,9 @@ def attribute(events, samples):
     classification = ctest["classification"]
     if resources["within_limits"] is False:
         classification = "resource_interception"
+    queue_shims = envelope.get("queue_shims")
+    if queue_shims is not None and queue_shims.get("verified") is not True:
+        classification = "infrastructure_failure"
     passed = (classification == "passed" and rc == 0 and not ctest["skipped"] and
               wall is not None and wall <= 600 and complete and
               not resources["incomplete_target_memory"])
@@ -441,6 +447,9 @@ def attribute(events, samples):
               "last_completed_stage": (max(completed_stages, key=lambda s: s["end_ns"])["stage"] if traced else completed_stages[-1]["stage"]) if completed_stages else None,
               "remaining_budget_s": max(0, 600 - elapsed), "observed_overrun_bound_s": max(0, elapsed - 600),
               "resources": resources, "evidence_complete": False,
+              "queue_shims": queue_shims,
+              "queue_shims_unavailable_reason": "legacy run did not record canonical shim verification"
+                                                if queue_shims is None else None,
               "evidence_gaps": [MISSING, "sampled resource extrema do not prove continuous limits"],
               "provenance": sanitize(copy.deepcopy(envelope.get("provenance", {}))),
               "uncertainty": "logged cumulative summaries are inter-summary intervals, not fixture times; no active stage inferred from stdout"}
@@ -485,6 +494,8 @@ def validate_evidence(report):
                 (report["resources"].get("sample_count", 0) > 0 and
                  report["resources"]["within_limits"] is not True) or
                 report["resources"].get("incomplete_target_memory") or
+                (report.get("queue_shims") is not None and
+                 report["queue_shims"].get("verified") is not True) or
                 not report["gate"]["suite_complete"] or len(report["groups"]) != 6):
             return False
         keys = [tuple(s.get(k) for k in KEY) for s in report["stages"]]
@@ -581,7 +592,8 @@ def collect(args):
     run = {"run_id": args.mode + "-" + uuid.uuid4().hex, "mode": args.mode,
            "pid": None, "process_start": None, "start_ns": time.monotonic_ns(),
            "end_ns": time.monotonic_ns(), "trace": [], "returncode": None,
-           "test_log": "", "ctest_log": "", "build": str(build), "prechecks": []}
+           "test_log": "", "ctest_log": "", "build": str(build), "prechecks": [],
+           "queue_shims": {"verified": False, "tools": {}, "failure_reason": "not yet verified"}}
     def command(argv, filename):
         with (out / filename).open("w") as log:
             proc = subprocess.run(argv, env=env, cwd=repo, stdout=log, stderr=subprocess.STDOUT, check=False)
@@ -596,11 +608,19 @@ def collect(args):
                          "source_hashes": source_hashes, "collector_sha256": sha256(__file__),
                          "artifacts": []}
     try:
-        # Do not modify PATH: its first resolved cmake/ctest must be the queue shim.
+        # Resolve symlinks as well as PATH. The real wrappers live in the fixed
+        # shared-slot directory (both tool symlinks normally lead to _slot.sh).
+        # Verify both before dispatching any command, without modifying PATH.
         for tool in ("cmake", "ctest"):
-            resolved = shutil.which(tool, path=env.get("PATH"))
-            if not resolved or Path(resolved).parent.name != "shim":
-                raise RuntimeError("preflight failed: queue shim must have PATH priority")
+            selected = shutil.which(tool, path=env.get("PATH"))
+            real = Path(selected).resolve(strict=True) if selected else None
+            run["queue_shims"]["tools"][tool] = {"selected_path": selected,
+                "real_path": str(real) if real else None}
+            if real is None or real.parent != QUEUE_SHIM_DIR:
+                run["queue_shims"]["failure_reason"] = tool + " does not resolve inside the trusted queue shim directory"
+                raise RuntimeError("preflight failed: " + run["queue_shims"]["failure_reason"])
+            run["queue_shims"]["tools"][tool]["sha256"] = sha256(real)
+        run["queue_shims"].update(verified=True, failure_reason=None)
         command(["git", "status", "--porcelain"], "source-status.log")
         command(["git", "merge-base", "--is-ancestor", "198d421ca1bb", "origin/main"], "upstream.log")
         for tool in (["cmake", "--version"], ["ctest", "--version"], ["c++", "--version"]):
@@ -721,6 +741,9 @@ def collect(args):
     finally:
         if run["end_ns"] < run["start_ns"]:
             run["end_ns"] = time.monotonic_ns()
+        # Even rejection before the first command leaves a hashable artifact;
+        # run.json itself cannot carry its own hash.
+        write_json(out / "queue-shims.json", run["queue_shims"])
         run["provenance"]["artifacts"] = [{"name": p.name, "sha256": sha256(p)} for p in sorted(out.iterdir()) if p.is_file()]
         write_json(out / "run.json", run)
 

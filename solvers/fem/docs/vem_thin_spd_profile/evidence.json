@@ -10258,7 +10258,9 @@
         "sha256": "3c6fd78e248a60e45081bcc77031204a7cb64a88ff2e27fc786ef12ae7e91fca"
       }
     ],
-    "library_maps_uncertainty": "snapshots only; subsequent dlopen/unload not continuously traced"
+    "library_maps_uncertainty": "snapshots only; subsequent dlopen/unload not continuously traced",
+    "queue_shims": null,
+    "queue_shims_unavailable_reason": "legacy run did not record canonical shim verification"
   },
   "comparison": {
     "available": true,
@@ -12918,11 +12920,11 @@
   "tool_artifacts": [
     {
       "name": "solvers/fem/docs/vem_thin_spd_profile/profile_run.py",
-      "sha256": "ee085ee8cb8f35acee66004d4fbf93c3d3217916cf9155e034627e04a5e81a78"
+      "sha256": "a3bdd7b088db5644716c7c4ba8b0769d03b5f8f439cd05e633b0ebce68b750b9"
     },
     {
       "name": "solvers/fem/docs/vem_thin_spd_profile/test_profile_run.py",
-      "sha256": "ff470ce13572202196e13ce9913749d7d689bf3ade3a8469c6216cad606eb60c"
+      "sha256": "5fdafc2f654c116461fee7b35f16b4e611a7b8ca02ba40bee79ed41bbbfe8d33"
     }
   ],
   "report_scope_verdict": {
@@ -13122,5 +13124,144 @@
         "sha256": "122b6f0c3e348291cff974620839716d8a6c3814b4e9de7634db1ffd80966831"
       }
     ]
+  },
+  "queue_shims": null,
+  "queue_shims_unavailable_reason": "legacy run did not record canonical shim verification",
+  "shim_path_revision": {
+    "parent_sha": "a651481f6abf988fc291ea251aedb395c9853b05",
+    "main_sha": "ccf4c2be732831d97ab966182d9a8b254094d171",
+    "date": "2026-12-18",
+    "initial_git_status_clean": true,
+    "raw_artifacts_unchanged": true,
+    "solver_rerun": false,
+    "queue_shim_policy": "Both PATH-selected cmake and ctest must resolve strictly to real files within the fixed box shared-slot shim directory, before any command dispatch; a directory basename alone is insufficient. Tool calls retain plain command names and PATH is unchanged.",
+    "failure_policy": "collect exit 2; no tool/test dispatch; queue_shims.verified=false; offline gate.passed=false and infrastructure_failure; CTest returncode remains null when not dispatched.",
+    "legacy_runs": "No canonical shim verification was recorded; queue_shims=null with reason. Original CTest/legacy gate results remain historical and are not a new collection.",
+    "recorded_resource_breach_veto_preserved": true,
+    "missing_target_memory_veto_preserved": true,
+    "tests": {
+      "methods": 68,
+      "new_methods": 4,
+      "failures": 0,
+      "errors": 0,
+      "skips": 0,
+      "initial_red_assertion_failures": 3,
+      "old_shim_check_mutation_failures": 3,
+      "failure_artifact_red_assertion_failures": 3,
+      "prior_64_test_bodies_unchanged": true
+    },
+    "current_dispatch": {
+      "monotonic_ns": 162691226400130,
+      "load1": 27.42,
+      "mem_available_kib": 8560584,
+      "path_first": "<private>/shim",
+      "tools": {
+        "cmake": {
+          "selected": "<private>/cmake",
+          "real": "<private>/_slot.sh"
+        },
+        "ctest": {
+          "selected": "<private>/ctest",
+          "real": "<private>/_slot.sh"
+        }
+      },
+      "quiet": false,
+      "classification": "not_run",
+      "reason": "load exceeds 6; no Release build or CTest dispatched; no retry",
+      "related_tests_regex": "^(mesh_n8_thickness_cli_evidence)$"
+    },
+    "synthetic_example": {
+      "synthetic": true,
+      "collect_exit": 2,
+      "summarize_exit": 0,
+      "returncode": null,
+      "gate": {
+        "passed": false,
+        "classification": "infrastructure_failure",
+        "suite_complete": false
+      },
+      "queue_shims": {
+        "verified": false,
+        "tools": {
+          "cmake": {
+            "selected_path": "<private>/cmake",
+            "real_path": "<private>/cmake"
+          }
+        },
+        "failure_reason": "cmake does not resolve inside the trusted queue shim directory"
+      }
+    },
+    "tools": [
+      {
+        "name": "solvers/fem/docs/vem_thin_spd_profile/profile_run.py",
+        "sha256": "a3bdd7b088db5644716c7c4ba8b0769d03b5f8f439cd05e633b0ebce68b750b9"
+      },
+      {
+        "name": "solvers/fem/docs/vem_thin_spd_profile/test_profile_run.py",
+        "sha256": "5fdafc2f654c116461fee7b35f16b4e611a7b8ca02ba40bee79ed41bbbfe8d33"
+      }
+    ],
+    "artifacts": [
+      {
+        "name": "acceptance-before.log",
+        "sha256": "150c96e6744a8a3dbf9658b3e8e157215e4dd0b263fde299bd85ff1ff53d8f99"
+      },
+      {
+        "name": "acceptance-red.log",
+        "sha256": "cdfc8aab1ad7e8afe2e2205cb7a6d7300bb2f05e1982c160adb62dcb50d02acc"
+      },
+      {
+        "name": "acceptance-shim-mutation.log",
+        "sha256": "3912f1f4a09fc87383afee77b1d7bf0a968181de92e5759627af3bf8b2fc916e"
+      },
+      {
+        "name": "acceptance-failure-evidence-red.log",
+        "sha256": "3b063052e630257cf8cfe7a211c860d1b7709934eb5b0080736a4dbcd8eed2aa"
+      },
+      {
+        "name": "acceptance-final.log",
+        "sha256": "e5581a5a7421243a5a81c50949e0049332950094152e9cc23c04f644d6a49861"
+      },
+      {
+        "name": "build-precheck.json",
+        "sha256": "4f0456ccf412926993afff4e5f6145f15220e727e715146afba9465c116482fa"
+      },
+      {
+        "name": "baseline-summary.json",
+        "sha256": "6d551c3f785e2ba1af8d9b49a41f39e018f4f94361170c184aa0b918dc0fd680"
+      },
+      {
+        "name": "diagnostic-summary.json",
+        "sha256": "788a6c30b00b614f5b7a4d3d9f3b393dd9d48182f8bc82e1bff9c99af5809cdc"
+      },
+      {
+        "name": "synthetic-collector-final.log",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "name": "synthetic-rejected-summary-final.json",
+        "sha256": "998eef22047378103d4a13a833d12115a6999524c0bfcaed8a4ae9949db7c433"
+      },
+      {
+        "name": "synthetic-rejected-final/run.json",
+        "sha256": "e8109bc3f086c28d0b7276e0d41cc64d6c9bed785430a6f07466d33d88e572e6"
+      },
+      {
+        "name": "synthetic-rejected-final/queue-shims.json",
+        "sha256": "241c7973abb0a5e38dd73c1b93864d5c9bbce868c364bfb52db6fef97d5206a8"
+      },
+      {
+        "name": "verify.py",
+        "sha256": "3a2912e0c9848c15459904c0bd888916edae9191ec67402e05ee6dee25e8817f"
+      },
+      {
+        "name": "verification.json",
+        "sha256": "2c07af911d834ea262b88f9c19e846f8d672bb5af889804776171dc39d31282c"
+      }
+    ],
+    "frozen_source_hashes_match_collection": true,
+    "original_artifacts_verified": 72,
+    "evidence_complete": false,
+    "limitations": "No new solver run; legacy numeric results are not re-certified by the new path check; exact function boundaries remain unavailable."
   }
 }

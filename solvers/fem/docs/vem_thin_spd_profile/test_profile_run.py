@@ -19,11 +19,14 @@ import copy
 import hashlib
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 
 DIRECTORY = Path(__file__).resolve().parent
@@ -114,6 +117,81 @@ def trace_event(kind, span_id, stage, at, parent_id=None, **overrides):
 
 
 class ProfileAcceptance(unittest.TestCase):
+    def test_collector_rejects_another_shim_directory_before_dispatch(self):
+        self.check_untrusted_shim(symlink=False)
+
+    def test_collector_rejects_shim_symlink_to_tool_outside_trusted_directory(self):
+        self.check_untrusted_shim(symlink=True)
+
+    def test_collector_checks_ctest_when_cmake_uses_the_trusted_shim(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            trusted, impostor = root / "trusted-slot", root / "shim"
+            trusted.mkdir()
+            impostor.mkdir()
+            marker = root / "unexpected-dispatch"
+            for script in (trusted / "_slot.sh", impostor / "ctest"):
+                script.write_text("#!/bin/sh\ntouch \"$PROFILE_DISPATCH_MARKER\"\nexit 37\n")
+                script.chmod(0o755)
+            (trusted / "cmake").symlink_to(trusted / "_slot.sh")
+            env = {"PATH": os.pathsep.join((str(impostor), str(trusted), os.environ.get("PATH", ""))),
+                   "PROFILE_DISPATCH_MARKER": str(marker)}
+            out = root / "run"
+            # Substitute only the trust root in this unit fixture; the CLI has
+            # no environment override. No real box tools or build slot needed.
+            with mock.patch.object(PROFILE, "QUEUE_SHIM_DIR", trusted), mock.patch.dict(os.environ, env):
+                rc = PROFILE.collect(SimpleNamespace(build=root, out=out, mode="baseline"))
+            self.assertEqual(rc, 2)
+            self.assertFalse(marker.exists())
+            report = PROFILE.summarize_run(out)
+            self.assertFalse(report["gate"]["passed"])
+            self.assertEqual(report["gate"]["classification"], "infrastructure_failure")
+            self.assertIn("cmake", report["queue_shims"]["tools"])
+            self.assertRegex(report["queue_shims"]["tools"]["cmake"]["sha256"], r"^[0-9a-f]{64}$")
+            self.assertIn("ctest", report["queue_shims"]["failure_reason"])
+            self.assertTrue(PROFILE.validate_evidence(report))
+
+    def check_untrusted_shim(self, *, symlink):
+        # The bug is accepting any parent named shim, including symlink escapes.
+        # Real executable fixtures reveal accidental dispatch without a solver run.
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            shim = root / "shim"
+            shim.mkdir()
+            marker = root / "unexpected-dispatch"
+            for name in ("cmake", "ctest"):
+                script = root / name if symlink else shim / name
+                script.write_text("#!/bin/sh\ntouch \"$PROFILE_DISPATCH_MARKER\"\nexit 37\n")
+                script.chmod(0o755)
+                if symlink:
+                    (shim / name).symlink_to(script)
+            env = dict(os.environ, PATH=str(shim) + os.pathsep + os.environ.get("PATH", ""),
+                       PROFILE_DISPATCH_MARKER=str(marker))
+            out = root / "run"
+            result = subprocess.run([sys.executable, "-B", str(DIRECTORY / "profile_run.py"),
+                                     "collect", "--build", str(root), "--out", str(out),
+                                     "--mode", "baseline"], env=env,
+                                    capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertFalse(marker.exists(), "untrusted tools must never be executed")
+            report = PROFILE.summarize_run(out)
+            self.assertFalse(report["gate"]["passed"])
+            self.assertEqual(report["gate"]["classification"], "infrastructure_failure")
+            self.assertFalse(report["queue_shims"]["verified"])
+            self.assertTrue(PROFILE.validate_evidence(report))
+
+    def test_failed_shim_verification_vetoes_pass_and_forged_green(self):
+        envelope = run_envelope()
+        envelope["queue_shims"] = {"verified": False, "tools": {},
+                                   "failure_reason": "untrusted queue shim path"}
+        report = self.report(envelope)
+        self.assertFalse(report["gate"]["passed"])
+        self.assertEqual(report["ctest"]["outcome"], "passed")
+        self.assertEqual(report["returncode"], 0)
+        self.assertEqual(report["gate"]["classification"], "infrastructure_failure")
+        report["gate"]["passed"] = True
+        self.assertFalse(PROFILE.validate_evidence(report))
+
     def required(self, mapping, key):
         self.assertIsInstance(mapping, dict)
         self.assertIn(key, mapping, f"missing profiling evidence field: {key}")
