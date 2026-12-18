@@ -143,6 +143,16 @@ def center_deflection(points, displacement):
 
 
 class SymmetricThermalWarpage(unittest.TestCase):
+    @classmethod
+    def tearDownClass(cls):
+        if sys.platform in ("linux", "darwin"):
+            import resource
+            peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+            peak_mib = peak / (1024 if sys.platform == "linux" else 1024**2)
+            print(f"child peak RSS={peak_mib:.2f} MiB", flush=True)
+            if peak_mib >= 256:
+                raise AssertionError(f"child peak RSS must be below 256 MiB, got {peak_mib:.2f} MiB")
+
     def invoke(self, geometry, loads, order):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -175,6 +185,7 @@ class SymmetricThermalWarpage(unittest.TestCase):
         print(f"{self._testMethodName} order={order} mode={core.get('grading_mode', 'omitted')} "
               f"grading={core['grading']} exit={result.returncode} elapsed={elapsed:.3f}s",
               flush=True)
+        self.assertLess(elapsed, 10.0, "each CLI run must finish in under 10 s")
         return result, output
 
     def solve(self, geometry, loads, order=2):
@@ -275,9 +286,4 @@ class SymmetricThermalWarpage(unittest.TestCase):
 
 if __name__ == "__main__":
     SymmetricThermalWarpage.executable = sys.argv.pop(1)
-    run = unittest.main(exit=False)
-    if sys.platform in ("linux", "darwin"):
-        import resource
-        peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
-        print(f"child peak RSS={peak / (1024 if sys.platform == 'linux' else 1024**2):.2f} MiB")
-    sys.exit(not run.result.wasSuccessful())
+    unittest.main()
