@@ -2,6 +2,7 @@
 
 #include "chipcae/solvers/fvm/temperature_map.hpp"
 #include "colgmg_highar.hpp"
+#include "product_gamg_column_smoother.hpp"
 #include "product_k2_stress.hpp"
 #include "vem_prism.hpp"
 #include "vem_prism_k2.hpp"
@@ -1074,6 +1075,7 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
             KSPConvergedReason reason{};
             PetscReal ksp_residual{}, true_residual{};
             std::optional<vk::ColgmgHighArRecord> colagg;
+            std::string column_diag;
             if (*p.preconditioner == "pmg_colagg") {
                 try {
                     ReturnPetscErrors errors;
@@ -1204,16 +1206,49 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
                     check(KSPGetConvergedReason(petsc.ksp, &setup_reason));
                     // PETSc can report PC failure through the KSP reason while
                     // returning success from KSPSetUp. Keep 0/nan in that case too.
-                    if (!setup_error && setup_reason >= 0) {
-                        if (*p.preconditioner == "gamg")
+                    const internal::column::Context* columns{};
+                    if (!setup_error && setup_reason >= 0 && *p.preconditioner == "gamg") {
+                        try {
                             gamg_hierarchy(pc, petsc.matrix, levels, complexity);
-                        else {
+                            auto partition = levels > 1
+                                                 ? internal::build_columns(
+                                                       petsc.matrix, p, result, masters, components)
+                                                 : internal::column::skip("single_level");
+                            if (partition.inapplicable)
+                                column_diag = std::string(" column_pc=") + partition.inapplicable;
+                            else {
+                                auto configured = internal::configure_finest_column_pc(
+                                    pc, std::move(partition), &columns);
+                                if (!configured)
+                                    fail(configured.error().reason);
+                                if (!configured.value())
+                                    fail("GAMG lost its finest smoother");
+                                column_diag = columns->summary(petsc.matrix);
+                            }
+                        } catch (const std::exception& e) {
+                            setup_error = PETSC_ERR_LIB;
+                            column_diag = std::string(" column_setup_error=") + e.what();
+                        }
+                        setup_s = elapsed(start);
+                        rss_setup = peak_rss_mib();
+                    }
+                    if (!setup_error && setup_reason >= 0) {
+                        if (*p.preconditioner != "gamg") {
                             levels = -1;
                             complexity = -1;
                         }
                         start = Clock::now();
                         solve_error = KSPSolve(petsc.ksp, petsc.rhs, petsc.solution);
                         solve_s = elapsed(start);
+                        if (columns && columns->failure) {
+                            if (!solve_error)
+                                solve_error = PETSC_ERR_LIB;
+                            try {
+                                std::rethrow_exception(columns->failure);
+                            } catch (const std::exception& e) {
+                                column_diag += std::string(" column_apply_error=") + e.what();
+                            }
+                        }
                     }
                     rss_solve = peak_rss_mib();
                 }
@@ -1251,6 +1286,7 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
                                                        rss_setup,
                                                        rss_solve,
                                                        result.rhs_norm);
+            solver_diag += column_diag;
             if (colagg) {
                 std::ostringstream extra;
                 extra.imbue(std::locale::classic());
