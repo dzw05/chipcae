@@ -629,8 +629,10 @@ def _in_worktree(path):
 def _validate(kind, params, out_root, nps, repeat):
     _require(kind in ("thermal", "warpage", "assembly"), "unsupported kind")
     _require(isinstance(params, dict), "params must be an object")
-    mechanics = params.get("mechanics", "fvm.solid")
-    _require(mechanics in ("fvm.solid", "fem_vem.solid"), "unsupported mechanics")
+    mechanics = params.get("mechanics", "fem_vem.solid")
+    _require(mechanics == "fem_vem.solid",
+             "unsupported mechanics: only fem_vem.solid is supported. "
+             "fvm.solid mechanics has left mainline. Thermal remains fvm.conduction.")
     for field in ("case_id", "data_class", "input", "material_map", "materials", "mesh"):
         _require(field in params, f"missing required params.{field}")
     _require(isinstance(params["case_id"], str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", params["case_id"]),
@@ -670,7 +672,7 @@ def _validate(kind, params, out_root, nps, repeat):
     if "fixed" in constraints:
         _require(isinstance(constraints["fixed"], list) and all(isinstance(f, dict)
                  and isinstance(f.get("target"), str) for f in constraints["fixed"]), "invalid fixed constraints")
-    linear = params.get("linear", {"preconditioner": "jacobi", "rtol": 1e-12})
+    linear = params.get("linear", {"preconditioner": "gamg", "rtol": 1e-12})
     _require(isinstance(linear, dict), "linear must be an object")
     if mechanics == "fem_vem.solid":
         _require("linear" in params and linear.get("preconditioner") in ("pmg_colagg", "gamg", "boomeramg"),
@@ -779,10 +781,10 @@ def _case(params):
     return dict(schema="chipcae.case/1.0", stack=dict(ref="stack.json"), materials=dict(ref="materials.json"),
                 mesh=dict(type="aligned_cartesian_cut", **copy.deepcopy(params["mesh"])),
                 physics=[dict(id="thermal", solver="fvm.conduction", mode="steady"),
-                         dict(id="mech", solver=params.get("mechanics", "fvm.solid"), temp_from="thermal", T_ref=params.get("T_ref", 298.15))],
+                         dict(id="mech", solver=params.get("mechanics", "fem_vem.solid"), temp_from="thermal", T_ref=params.get("T_ref", 298.15))],
                 loads=copy.deepcopy(params.get("loads", DEFAULT_LOADS)),
                 constraints=copy.deepcopy(params.get("constraints", {"rigid": "3-2-1"})),
-                solver=dict(linear=copy.deepcopy(params.get("linear", {"preconditioner": "jacobi", "rtol": 1e-12}))),
+                solver=dict(linear=copy.deepcopy(params.get("linear", {"preconditioner": "gamg", "rtol": 1e-12}))),
                 output=dict(format="vtkhdf"))
 
 
@@ -1031,7 +1033,7 @@ def _blank_record(kind, params, source_root, w_ready):
                   summary={key: None for key in QOI_KEYS} | {"methods": {}},
                   temperature={key: None for key in _SECTION_KEYS["temperature"]},
                   digests={}, file_sha256=dict(manifest=None, vtkhdf=None),
-                  checks=dict.fromkeys(_check_names(kind, w_ready, params.get("mechanics", "fvm.solid"))),
+                  checks=dict.fromkeys(_check_names(kind, w_ready, params.get("mechanics", "fem_vem.solid"))),
                   missing=[], verdict="fail", notes=[])
     if kind == "warpage" and params.get("mechanics") == "fem_vem.solid":
         record["checks"].update(W3=False, W5=False)
@@ -1573,7 +1575,7 @@ def _auxiliary(record, folder, inputs, case, exes, mpi, timeout_s, source_root, 
 
 def _pipeline(record, folder, kind, params, resolved, nps, repeat, source_root, w_ready, *,
               no_resource_retry=False):
-    mechanics = params.get("mechanics", "fvm.solid")
+    mechanics = params.get("mechanics", "fem_vem.solid")
     if mechanics == "fem_vem.solid":
         w_ready = readiness("warpage", source_root, mechanics)[0]
         record["checks"] = {name: record["checks"].get(name)
