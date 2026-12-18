@@ -8,6 +8,7 @@ No assumptions are made about judge's private report structure or fixed-row enco
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import hashlib
 import importlib
@@ -23,6 +24,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
+
+import yaml
 from unittest.mock import patch
 
 from tools.vv.ctest_skip_audit import read_junit
@@ -537,9 +541,6 @@ class MacHighmemAcceptTest(unittest.TestCase):
                     {'Q2 厚度三档（4/8/16）合格证据', '真实板端到端'}]
         expected = [
             ('N2', 'fvm_fvm_case_e2e', 'exact', 'junit-fvm-acceptance.xml', 'mandatory'),
-            ('N7', 'solve_fvm_elastic', 'exact', 'junit-fvm-acceptance.xml', 'mandatory'),
-            ('N7', 'solve_fvm_bimetal', 'exact', 'junit-fvm-acceptance.xml', 'mandatory'),
-            ('N7', 'solve_fvm_elastic_np2', 'exact', 'junit-fvm-acceptance.xml', 'mandatory'),
             ('N7', 'solve_fvm_elastic_ksp_diagnostics-jacobi', 'exact', 'junit-rest.xml', 'informational'),
             ('N7', 'solve_fvm_elastic_ksp_option-state', 'exact', 'junit-rest.xml', 'informational'),
             ('N11', 'import_assembly_', 'prefix', 'junit-rest.xml', 'informational'),
@@ -590,7 +591,7 @@ class MacHighmemAcceptTest(unittest.TestCase):
         self.assertEqual([row[0] for row in rows], NODE_ORDER)
         self.assertEqual([row[1] for row in rows], ['PASS', 'FAIL', 'FAIL', 'PASS', 'FAIL', 'FAIL', 'SKIP'])
         details = self._details(text)
-        for node, expected in [('N2', (1, 0, 0)), ('N7', (3, 2, 0)), ('N11', (0, 2, 0)),
+        for node, expected in [('N2', (1, 0, 0)), ('N7', (0, 2, 0)), ('N11', (0, 2, 0)),
                                ('N4', (5, 0, 0)), ('N14', (1, 1, 0)), ('C13', (2, 1, 1)), ('真实板', (0, 0, 1))]:
             actual = tuple(sum(row[0] == node and row[9] == verdict for row in details) for verdict in ('PASS', 'FAIL', 'SKIP'))
             self.assertEqual(actual, expected, node)
@@ -610,6 +611,195 @@ class MacHighmemAcceptTest(unittest.TestCase):
         self.assertEqual([line.split('\t')[1] for line in text.split('## 节点结论')[1].splitlines()
                           if line.split('\t')[0] in NODE_ORDER],
                          ['PASS', 'PASS', 'PASS', 'PASS', 'PASS', 'SKIP', 'SKIP'])
+
+
+class ThermalOnlyMacWorkflowAcceptance(unittest.TestCase):
+    REQUIRED = ('fvm_fvm_case_e2e', 'solve_fvm_thermal',
+                'solve_fvm_thermal_cut', 'solve_fvm_thermal_np2')
+    MECHANICS = ('solve_fvm_elastic', 'solve_fvm_bimetal', 'solve_fvm_elastic_np2')
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix='thermal workflow ')
+        self.addCleanup(temporary.cleanup)
+        self.temp = Path(temporary.name)
+        (self.temp / 'build').mkdir()
+        workflow = yaml.safe_load((ROOT / '.github/workflows/mac-highmem.yml').read_text())
+        self.steps = {step['name']: step for job in workflow['jobs'].values()
+                      for step in job.get('steps', []) if 'name' in step}
+
+    def python_step(self, name):
+        # Execute the actual embedded assertion/discovery script, without any
+        # runner setup, CTest execution, or reimplementation of its decisions.
+        script = self.steps[name]['run']
+        marker = "python3 - <<'PY'\n"
+        self.assertEqual(script.count(marker), 1)
+        return script.split(marker, 1)[1].split('\nPY', 1)[0]
+
+    def junit(self, names, defect=None):
+        root = ET.Element('testsuite')
+        for name in names:
+            ET.SubElement(root, 'testcase', name=name, time='1')
+        if defect:
+            ET.SubElement(root[0], defect)
+        return ET.tostring(root, encoding='unicode')
+
+    def assert_junit(self, xml):
+        path = self.temp / 'build/junit-fvm-acceptance.xml'
+        if xml is not None:
+            path.write_text(xml)
+        elif path.exists():
+            path.unlink()
+        return subprocess.run([sys.executable, '-c',
+                               self.python_step('Assert FVM acceptance JUnit')],
+                              cwd=self.temp, capture_output=True, text=True, timeout=10)
+
+    def test_four_thermal_acceptance_cases_pass_actual_junit_assertion(self):
+        result = self.assert_junit(self.junit(self.REQUIRED))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('FVM acceptance: 4 passed, Skipped=0', result.stdout)
+
+    def test_actual_junit_assertion_rejects_invalid_or_nonexact_cases(self):
+        invalid = {
+            'missing': None, 'empty': '', 'malformed': '<testsuite>',
+            'zero cases': self.junit(()),
+            'fewer cases': self.junit(self.REQUIRED[:-1]),
+            'duplicate replacing required': self.junit((*self.REQUIRED[:-1], self.REQUIRED[0])),
+            'duplicate extra': self.junit((*self.REQUIRED, self.REQUIRED[0])),
+            'extra mechanics': self.junit((*self.REQUIRED, *self.MECHANICS)),
+            'extra unrelated': self.junit((*self.REQUIRED, 'unrelated')),
+            'wrong name': self.junit((*self.REQUIRED[:-1], 'solve_fvm_elastic')),
+        }
+        for label, xml in invalid.items():
+            with self.subTest(input=label):
+                result = self.assert_junit(xml)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertNotIn('FVM acceptance: 4 passed', result.stdout)
+
+    def test_actual_junit_assertion_rejects_every_failure_element(self):
+        for tag in ('skipped', 'failure', 'error'):
+            with self.subTest(tag=tag):
+                result = self.assert_junit(self.junit(self.REQUIRED, tag))
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                # Require the zero-defect guard itself, rather than accepting a
+                # rejection caused by a wrong required-name set or case count.
+                self.assertIn('zero skipped/failure/error', result.stderr)
+
+    def test_mandatory_ctest_regex_selects_exactly_four_acceptance_names(self):
+        tokens = shlex.split(self.steps['Test FVM acceptance (mandatory)']['run'])
+        expression = tokens[tokens.index('-R') + 1]
+        candidates = (*self.REQUIRED, *self.MECHANICS, 'unrelated',
+                      'prefix_solve_fvm_thermal', 'solve_fvm_thermal_suffix')
+        self.assertEqual({name for name in candidates if re.search(expression, name)},
+                         set(self.REQUIRED))
+
+    def test_partition_discovery_routes_mechanics_to_informational_steps(self):
+        tests = [dict(name=name, command=['solver'], properties=[])
+                 for name in (*self.REQUIRED, *self.MECHANICS)]
+        for test in tests:
+            if test['name'].endswith('_np2'):
+                test['command'] = ['mpiexec', '-np', '2', 'solver']
+        tests += [dict(name='labeled-mpi', command=['mpirun', '-n', '4', 'solver'],
+                       properties=[dict(name='LABELS', value=['mpi'])]),
+                  dict(name='highmem', command=['solver'],
+                       properties=[dict(name='LABELS', value='highmem')])]
+        (self.temp / 'mac-highmem-tests.json').write_text(json.dumps(dict(tests=tests)))
+        envfile = self.temp / 'github-env'
+        result = subprocess.run([sys.executable, '-c', self.python_step('Discover test partitions')],
+                                cwd=self.temp, env=dict(os.environ, RUNNER_TEMP=str(self.temp),
+                                                       GITHUB_ENV=str(envfile)),
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        values = dict(line.split('=', 1) for line in envfile.read_text().splitlines())
+        self.assertEqual(values['N'], '2')
+        unlabeled = {test['name'] for test in tests
+                     if values['unlabeled_regex'] and
+                     re.search(values['unlabeled_regex'], test['name'])}
+        self.assertEqual(unlabeled, {'solve_fvm_elastic_np2'})
+        rest = {test['name'] for test in tests
+                if test['name'] not in {'labeled-mpi', 'highmem'} and
+                not re.search(values['c_exclusion_regex'], test['name'])}
+        self.assertEqual(rest, {'solve_fvm_elastic', 'solve_fvm_bimetal'})
+        for name in self.REQUIRED:
+            self.assertRegex(name, values['c_exclusion_regex'])
+        for name in ('Test unlabeled MPI (b2, informational)', 'Test rest (c, informational)'):
+            self.assertIs(self.steps[name]['continue-on-error'], True)
+
+    def test_e2e_discovery_removes_only_the_two_mechanical_failure_methods(self):
+        path = ROOT / 'tests/integration/fvm_case_e2e/test_fvm_case_e2e.py'
+        tree = ast.parse(path.read_text())
+        actual = {node.name for node in ast.walk(tree)
+                  if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                  and node.name.startswith('test_')}
+        removed = {'test_solid_only_nonconvergence_preserves_library_reason_without_success',
+                   'test_thermal_success_then_mechanical_failure_preserves_library_reason'}
+        # Literal discovery inventory from brief baseline 681bbb01. No git or
+        # previous checkout is needed to run this test after the implementation.
+        before = set("""
+            test_adapter_removes_thermal_only_placeholder
+            test_board_import_preview_fvm_fem_gate_and_mpi
+            test_both_internal_prefixes_and_ordinary_input_and_solve_errors
+            test_conflicting_dirichlet_corners_use_library_area_weighting
+            test_corrupt_duplicate_missing_or_invalid_energy_is_rejected
+            test_curvature_sign_ignores_rigid_translation_and_tilt
+            test_cut_elastic_matches_direct_library_in_both_output_modes
+            test_cut_point_reconstruction_physical_volume_and_parallel_ownership
+            test_demo_gate_original_fvm_hex_and_embedded_robin
+            test_elastic_log_requires_one_rank_zero_level_one_strict_finite_record
+            test_embedded_polygon_membership_includes_edges_and_excludes_box_notch
+            test_every_mechanical_residual_point_requires_solver_and_field
+            test_fem_public_inputs_match_prechange_snapshots
+            test_fem_reference_errors_precede_malformed_physics
+            test_fixed_layer_alias_matches_explicit_nonfirst_stack_indices
+            test_fixed_support_maps_all_six_exterior_faces
+            test_fraction_column_index_and_cut_merged_constituent_volume_weighting
+            test_frozen_i14_fourteen_cases_including_embedded_top_and_bad_metadata
+            test_fvm_cases_validate_against_case_schema
+            test_fvm_ignores_fem_stabilization_retains_quadrature_and_constraints
+            test_fvm_selection_orders_defaults_and_preconditioners
+            test_invalid_physics_cannot_select_fvm_before_legacy_validation
+            test_invalid_selection_diagnostics_through_public_cli
+            test_layer_convection_matches_exterior_faces_including_embedded_and_split
+            test_layer_fixed_temperatures_allow_roundoff_but_reject_conflicts
+            test_merged_constituents_keep_parent_gid_and_subcell_ordinal
+            test_mesh_preserves_regular_cut_merged_order_and_physical_faces
+            test_nonconvergence_never_publishes_a_successful_step
+            test_obsolete_embedded_rejection_uses_ordinary_input_error_mapping
+            test_partition_local_connectivity_alignment
+            test_pipeline_maps_opaque_i14_failures_after_thermal_success_without_mechanics_output
+            test_prescribed_temperature_bilayer_matches_direct_library_and_fem_curvature
+            test_problem_laminate_engineering_order_temperature_and_options
+            test_problem_maps_all_sides_and_nonfirst_split_alias_by_stack_name
+            test_repeat_run_directory_matches_fem_policy
+            test_replay_json_rejects_empty_malformed_and_failed_command_output
+            test_rigid321_fixed_bottom_and_fixed_nonfirst_layer_supports
+            test_snapshot_json_file_rejects_empty_file
+            test_snapshot_json_file_rejects_failed_command_with_valid_json
+            test_snapshot_json_file_rejects_missing_file
+            test_snapshot_json_file_rejects_trailing_data
+            test_snapshot_json_file_rejects_truncated_prefix
+            test_snapshot_json_file_rejects_whitespace_only_file
+            test_solid_only_nonconvergence_preserves_library_reason_without_success
+            test_solid_only_np1_np2_preserve_displacement_and_warpage
+            test_solid_only_publishes_solved_elastic_log_residual_and_displacement
+            test_solid_only_stop_is_acknowledged_once_without_successful_output
+            test_stop_after_failed_mechanics_precedes_failure_publication
+            test_stop_and_control_line_handling_collectively
+            test_stop_queued_after_first_checkpoint_prevents_mechanics_publication
+            test_temperature_source_rules_and_solid_uniform_output
+            test_thermal_success_stop_checkpoints_precede_mechanical_success_and_failure
+            test_thermal_success_then_mechanical_failure_preserves_library_reason
+            test_top_result_validation_uses_i14_embedded_normal_and_height_predicate
+            test_uniform_bimaterial_strip_matches_direct_library_and_fem_curvature
+            test_uniform_expansion_reconstructs_interior_volume_and_boundary_area_weights
+            test_uniform_mechanics_uses_temperature_rise_instead_of_absolute_temperature
+            test_vertex_weights_deduplicate_merged_constituents_and_copied_coordinates
+            test_volume_output_field_is_fvm_only
+            test_wiener_nonzero_bottom_rise
+            test_zero_energy_sources_and_layer_fixed_reactions
+            test_zero_temperature_rise_has_zero_U_and_warpage_with_normal_methods
+        """.split())
+        self.assertEqual(before - actual, removed)
+        self.assertEqual(actual - before, set())
 
 
 if __name__ == '__main__':

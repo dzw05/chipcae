@@ -461,6 +461,8 @@ void loaded_mode(bool four, const std::string& mode) {
     Fixture fixture(temp.path, four);
     const auto baseline = fixture.load(fixture.original);
     auto j = fixture.original;
+    if (mode == "missing")
+        j["layers"][fixture.core].erase("grading_mode");
     if (mode != "missing")
         j["layers"][fixture.core]["grading_mode"] = mode;
     const auto s = fixture.load(j);
@@ -659,6 +661,7 @@ void full_tests(Runner& r, const fs::path& executable) {
             Temporary temp;
             Fixture fixture(temp.path, four);
             auto j = fixture.original;
+            j["layers"][fixture.core].erase("grading_mode");
             j["layers"][fixture.core]["grading"] = .8;
             const auto s = fixture.load(j);
             expect(s.layers[fixture.core].grading_mode == GradingMode::Monotone,
