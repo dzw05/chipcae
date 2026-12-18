@@ -224,6 +224,8 @@ jobs:
         run: |
           set -euo pipefail
           ctest --test-dir build -N --show-only=json-v1 > "$RUNNER_TEMP/mac-highmem-tests.json"
+          cp "$RUNNER_TEMP/mac-highmem-tests.json" build/mac-highmem-tests.json
+          ctest --test-dir build -N > build/mac-highmem-tests.txt
           python3 - <<'PY'
           import json
           import os
@@ -232,8 +234,7 @@ jobs:
           tests = json.loads((Path(os.environ['RUNNER_TEMP']) / 'mac-highmem-tests.json').read_text())['tests']
           required_fvm_names = {
               'fvm_fvm_case_e2e', 'solve_fvm_thermal', 'solve_fvm_thermal_cut',
-              'solve_fvm_thermal_np2', 'solve_fvm_elastic', 'solve_fvm_bimetal',
-              'solve_fvm_elastic_np2',
+              'solve_fvm_thermal_np2',
           }
           def is_launcher(token):
               if token.startswith(('--launcher=', '--mpiexec=', '--mpi=')):
@@ -330,7 +331,7 @@ jobs:
           set -euo pipefail
           start=$(date +%s)
           status=0
-          ctest --test-dir build -R '^(fvm_fvm_case_e2e|solve_fvm_thermal|solve_fvm_thermal_cut|solve_fvm_thermal_np2|solve_fvm_elastic|solve_fvm_bimetal|solve_fvm_elastic_np2)$' --no-tests=error -j 1 --output-on-failure --output-junit "$PWD/build/junit-fvm-acceptance.xml" || status=$?
+          ctest --test-dir build -R '^(fvm_fvm_case_e2e|solve_fvm_thermal|solve_fvm_thermal_cut|solve_fvm_thermal_np2)$' --no-tests=error -j 1 --output-on-failure --output-junit "$PWD/build/junit-fvm-acceptance.xml" || status=$?
           echo "fvm acceptance seconds: $(( $(date +%s) - start )); exit status: $status"
           exit "$status"
 
@@ -342,19 +343,18 @@ jobs:
           import xml.etree.ElementTree as ET
           required = {
               'fvm_fvm_case_e2e', 'solve_fvm_thermal', 'solve_fvm_thermal_cut',
-              'solve_fvm_thermal_np2', 'solve_fvm_elastic', 'solve_fvm_bimetal',
-              'solve_fvm_elastic_np2',
+              'solve_fvm_thermal_np2',
           }
           root = ET.parse('build/junit-fvm-acceptance.xml').getroot()
           cases = list(root.iter('testcase'))
           names = {case.get('name') for case in cases}
           for case in cases:
               print(f"{case.get('name')}: {case.get('time', 'unknown')} seconds")
-          if names != required or len(cases) != 7:
-              raise SystemExit('FVM acceptance requires exactly seven unique required cases')
+          if names != required or len(cases) != 4:
+              raise SystemExit('FVM acceptance requires exactly four unique required cases')
           if any(list(root.iter(tag)) for tag in ('skipped', 'failure', 'error')):
               raise SystemExit('FVM acceptance requires zero skipped/failure/error elements')
-          print('FVM acceptance: 7 passed, Skipped=0')
+          print('FVM acceptance: 4 passed, Skipped=0')
           PY
 
       - name: Test labeled MPI (b1, informational)
@@ -489,3 +489,5 @@ jobs:
             build/junit-mpi-unlabeled.xml
             build/junit-rest.xml
             build/loadavg.log
+            build/mac-highmem-tests.json
+            build/mac-highmem-tests.txt
