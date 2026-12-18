@@ -627,6 +627,10 @@
     "r3.target.archive": {
       "bytes": 23173120,
       "sha256": "fc63b5e3ac193ad7a16c23340a28016b31201eb53f8053f93801aec6687f67a1"
+    },
+    "resume.20261218.resource-observations": {
+      "bytes": 1109,
+      "sha256": "dd87a8c032ce5a1410f57e258005967d2d0a7866658d862aab4613d0c5f443bc"
     }
   },
   "builds": [
@@ -1928,10 +1932,57 @@
   },
   "fixture_hash": "ab9e8bf8b1eb1306fba5d496f989702c289ef58ed9fa5599734386357ff09a35",
   "gaps": [
-    "resource blockage: further dispatch prohibited"
+    "resource blockage: further dispatch prohibited",
+    "2026-12-18 resumption: initial host limits passed; before dispatch /proc/loadavg reported 6.60 > 6 (MemAvailable 7153912 KiB). Further dispatch stopped; locked-main target remains unmeasured."
   ],
   "locked_tip": "b079ce13b2260ced653a47e01f996f6150592297",
   "resource_blocked": true,
+  "resumption_attempts": [
+    {
+      "authorization": "DIAG-ACK 2026-12-18 08:24:30: resume permitted; stop dispatch only on a newly measured resource breach",
+      "completeness": "incomplete",
+      "date": "2026-12-18",
+      "locked_target_collected": false,
+      "locked_tip_unchanged": true,
+      "new_build_driver_diagnostic_commands_dispatched": 0,
+      "origin_main_at_inspection": "4e17f5bb8aff18f06287ecdc02da28d50bae8605",
+      "prior_evidence_sha256": "ae263a09eded441abe0ca6667ed1d1cca409c220565dfb5f36a3ec7258619a9a",
+      "resource_blocked": true,
+      "resource_observations": {
+        "before_dispatch": {
+          "load_1m": 6.6,
+          "mem_available_kib": 7153912,
+          "proc_loadavg": "6.60 6.20 5.34 4/1843 798487",
+          "proc_memavailable": "MemAvailable:    7153912 kB",
+          "tree_rss_kib": null,
+          "within_host_limits": false
+        },
+        "date": "2026-12-18",
+        "decision": "Stop further dispatch after the newly observed load breach, as required by the 2026-12-18 DIAG-ACK.",
+        "initial": {
+          "load_1m": 5.63,
+          "mem_available_kib": 8064428,
+          "proc_loadavg": "5.63 5.96 5.22 3/1888 745531",
+          "proc_memavailable": "MemAvailable:    8064428 kB",
+          "tree_rss_kib": null,
+          "within_host_limits": true
+        },
+        "limits": {
+          "maximum_load_1m": 6,
+          "maximum_tree_rss_kib": 4194304,
+          "minimum_mem_available_kib": 4194304
+        },
+        "precision": {
+          "load_1m": "two decimal places as reported by /proc/loadavg",
+          "mem_available_kib": "integer KiB"
+        },
+        "source": "read-only shell inspection of /proc/loadavg and /proc/meminfo; recorded from this session tool output",
+        "tree_rss_unavailable_reason": "No build, driver or diagnostic process was dispatched in this resumption."
+      },
+      "resource_observations_artifact": "resume.20261218.resource-observations",
+      "retained_results": "The three earlier completed target records and all earlier resource breaches are preserved unchanged; no new numerical observation is claimed."
+    }
+  ],
   "schema_version": 1,
   "targets": [
     {

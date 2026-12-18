@@ -1,11 +1,15 @@
 # N14 outline residual audit
 
-**Collection is incomplete and acceptance is red.** The shared host breached
-both resource limits during the seventh Release build: maximum one-minute load
-8.849609375 and minimum MemAvailable 3,598,128 KiB (required at least
-4,194,304 KiB). The active build finished normally; further dispatch stopped.
-The locked-main target was not configured, built or run. `verify` correctly
-rejects the committed partial evidence. No complete acceptance is claimed.
+**Collection is incomplete and acceptance is red.** The authorized resumption
+on 2026-12-18 initially passed the host limits (one-minute load 5.63,
+MemAvailable 8,064,428 KiB). Before dispatch, a new inspection measured load
+6.60, exceeding the unchanged limit of 6; MemAvailable was 7,153,912 KiB,
+above its 4,194,304 KiB minimum. The current DIAG-ACK requires stopping further
+dispatch on that new breach. No build, driver or diagnostic was dispatched in
+this resumption, and locked main remains unmeasured. These new observations
+are recorded separately in `resumption_attempts`; the earlier three-target
+results and resource breaches are preserved. `verify` rejects the incomplete
+evidence. No complete acceptance is claimed.
 
 `reproduce.py` exports immutable source archives, builds independent references
 and targets serially, executes the original FVM baseline driver, and replays only
@@ -38,6 +42,10 @@ python3 -B "$d/reproduce.py" verify --input "$out/evidence.json"
 python3 -B "$d/reproduce.py" verify --input "$d/evidence.json"
 git diff --check
 ```
+
+The locked SHA remains the target even when the remote-tracking branch advances.
+At resumption, origin/main resolved to 4e17f5bb8aff18f06287ecdc02da28d50bae8605;
+this does not change the locked target or supply its missing measurements.
 
 The output directory must be outside the repository and must not already contain
 an evidence file. `evidence.local.json` and `local-environment.json` retain local
@@ -231,7 +239,14 @@ quarter-second intervals; no instantaneous-peak guarantee is made.
 
 ## Validation status and deviations
 
-The unchanged executable acceptance block ran 11 tests and reported 11 failures,
+The 2026-12-18 resumption stopped on its own newly measured resource breach,
+not on the earlier blocked disposition. Only read-only inspection and evidence
+updates preceded that stop. No fresh collection or prerequisite-dependent mutation
+run was dispatched afterward. Direct verification and the committed-evidence
+acceptance test remain red because locked-main collection is still missing.
+The CLI and original acceptance assertions are unchanged.
+
+The previous unchanged executable acceptance block ran 11 tests and reported 11 failures,
 zero skips/errors, after 1347.798 seconds. Real collection returned 1 for the
 resource blockage. Negative mutations did not reach their mutation bodies,
 because they correctly require successful collection and acceptance of the
@@ -244,7 +259,7 @@ mismatch, optimized private-frame visibility, a GDB template pointer-stride issu
 and dependency-prefix sanitization. Those collector issues were corrected within
 the allowed file. One earlier acceptance attempt was stopped at an idle Python
 boundary after its active build finished; no build/queue descendant was signaled.
-The final attempt stopped itself under the required resource guard. The original
+That earlier final attempt stopped itself under the required resource guard. The original
 acceptance block and every assertion remain byte-identical to the test-first
 commit. No CTest registration or full/high-memory CTest group was added or run.
 
