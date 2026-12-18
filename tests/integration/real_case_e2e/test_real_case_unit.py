@@ -3260,7 +3260,7 @@ raise SystemExit(driver.main(sys.argv[2:]))
     @hdf5_fixture
     def test_success_pipeline_retains_sidecar_settings_logs_metrics_and_repeat_counts(self):
         self.params.update(loads=DEFAULT_LOADS, constraints={"rigid": "3-2-1"},
-                           linear={"preconditioner": "jacobi", "rtol": 1e-10}, T_ref=300.)
+                           mechanics=FEMVEM, linear={"preconditioner": "gamg", "rtol": 1e-10}, T_ref=300.)
         original = copy.deepcopy(self.params)
         record = self.invoke(nps=[1, 2])
         self.assertEqual(record["exit_code"], 0, {k: record[k] for k in ("checks", "missing", "notes")})
@@ -3280,7 +3280,7 @@ raise SystemExit(driver.main(sys.argv[2:]))
         cases = [json.loads(line) for line in (self.root / "cases.jsonl").read_text().splitlines()]
         self.assertEqual([row["profile"]["ranks"] for row in cases], [1, 1, 2])
         case = cases[0]["case"]
-        self.assertEqual([p["solver"] for p in case["physics"]], ["fvm.conduction", "fvm.solid"])
+        self.assertEqual([p["solver"] for p in case["physics"]], ["fvm.conduction", FEMVEM])
         self.assertEqual(case["physics"][1]["temp_from"], "thermal")
         self.assertEqual(case["physics"][1]["T_ref"], 300.)
         self.assertEqual(case["loads"], DEFAULT_LOADS)
@@ -4477,14 +4477,14 @@ class FemVemContracts(ContractTest):
             "mesh": {"type": "aligned_cartesian_cut", "nx": 4, "ny": 4, "levels": 0,
                      "max_ratio": 100, "min_elems_per_layer": 1},
             "physics": [{"id": "thermal", "solver": "fvm.conduction", "mode": "steady"},
-                        {"id": "mech", "solver": "fvm.solid", "temp_from": "thermal", "T_ref": 298.15}],
+                        {"id": "mech", "solver": FEMVEM, "temp_from": "thermal", "T_ref": 298.15}],
             "loads": [{"type": "fixed_temperature", "target": "face:zmin", "T": 298.15},
                       {"type": "convection", "target": "face:zmax", "h": 1000, "T_inf": 348.15}],
             "constraints": {"rigid": "3-2-1"},
-            "solver": {"linear": {"preconditioner": "jacobi", "rtol": 1e-12}},
+            "solver": {"linear": {"preconditioner": "gamg", "rtol": 1e-12}},
             "output": {"format": "vtkhdf"}}
         self.assertEqual(driver._case(self.params()), legacy)
-        self.assertEqual(driver._case(self.params(mechanics="fvm.solid")), legacy)
+        self.assertEqual(driver._case(self.params(mechanics=FEMVEM)), legacy)
 
     def test_femvem_case_selects_literal_physics_and_copies_other_fields(self):
         params = self.params(mechanics=FEMVEM, T_ref=300., loads=copy.deepcopy(DEFAULT_LOADS),
@@ -4508,11 +4508,21 @@ class FemVemContracts(ContractTest):
                 actual.clear()
                 self.assertEqual(params[key], before[key])
 
-    def test_default_and_explicit_fvm_validate_identically(self):
+    def test_default_and_explicit_femvem_validate_identically(self):
         params = self.params()
-        expected = driver._validate("warpage", params, self.root, [1], 2)
-        self.assertEqual(driver._validate("warpage", dict(params, mechanics="fvm.solid"),
-                                          self.root, [1], 2), expected)
+        with self.assertRaises(driver._UsageError) as default:
+            driver._validate("warpage", params, self.root, [1], 2)
+        with self.assertRaises(driver._UsageError) as explicit:
+            driver._validate("warpage", dict(params, mechanics=FEMVEM), self.root, [1], 2)
+        self.assertEqual(str(default.exception), str(explicit.exception))
+        self.assertEqual(str(default.exception),
+                         "fem_vem.solid requires explicit linear.preconditioner: pmg_colagg, gamg or boomeramg")
+
+    def test_explicit_fvm_solid_is_rejected(self):
+        params = self.params(mechanics="fvm.solid", linear={"preconditioner": "gamg", "rtol": 1e-12})
+        with self.assertRaisesRegex(driver._UsageError, "mechanics") as error:
+            driver._validate("warpage", params, self.root, [1], 2)
+        self.assertIn("fvm.solid", str(error.exception))
 
     def test_invalid_mechanics_is_usage_error(self):
         for mechanics in (None, "", "fem.solid", "FEM_VEM.solid", 1, [], {}):
