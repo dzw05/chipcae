@@ -320,3 +320,68 @@ else()
   add_test(NAME mesh_plan_z_symmetric_grading COMMAND mesh_plan_z_symmetric_grading)
 endif()
 set_tests_properties(mesh_plan_z_symmetric_grading PROPERTIES LABELS "mesh;tierA" TIMEOUT 120)
+
+add_executable(mesh_memory_budget memory_budget.cpp)
+target_link_libraries(mesh_memory_budget PRIVATE chipcae_mesh_background)
+target_compile_definitions(mesh_memory_budget PRIVATE K1_ROOT="${PROJECT_SOURCE_DIR}")
+chipcae_set_warnings(mesh_memory_budget)
+add_dependencies(k1_background mesh_memory_budget)
+add_test(NAME mesh_memory_budget COMMAND mesh_memory_budget)
+set_tests_properties(mesh_memory_budget PROPERTIES LABELS "mesh;tierA" TIMEOUT 120)
+
+if(CHIPCAE_ENABLE_JSONCONS)
+  target_link_libraries(mesh_memory_budget PRIVATE chipcae_solve_inputs jsoncons)
+  target_compile_definitions(mesh_memory_budget PRIVATE CHIPCAE_TEST_JSONCONS=1)
+  # load_inputs is compiled relative to the product executable's directory.
+  # Supply its existing data override for this differently located test binary.
+  set(_memory_data "${CMAKE_CURRENT_BINARY_DIR}/memory_budget_data")
+  file(MAKE_DIRECTORY "${_memory_data}/schema")
+  configure_file("${PROJECT_SOURCE_DIR}/schema/stack-0.2.schema.json"
+    "${_memory_data}/schema/stack-0.2.schema.json" COPYONLY)
+  configure_file("${PROJECT_SOURCE_DIR}/material/schema/material.v1.schema.json"
+    "${_memory_data}/schema/material.v1.schema.json" COPYONLY)
+endif()
+if(CHIPCAE_ENABLE_HDF5 AND CHIPCAE_ENABLE_JSONCONS)
+  add_dependencies(mesh_memory_budget chipcae-preview)
+  add_test(NAME mesh_preview_cell_budget_derived
+    COMMAND mesh_memory_budget preview $<TARGET_FILE:chipcae-preview>)
+  set_tests_properties(mesh_preview_cell_budget_derived PROPERTIES
+    LABELS "mesh;tierA;preview" TIMEOUT 120
+    ENVIRONMENT "CHIPCAE_AVAILABLE_MEMORY_BYTES=8589934592")
+endif()
+
+foreach(_memory_mode IN ITEMS mpi mpi-invalid)
+  if(_memory_mode STREQUAL "mpi")
+    set(_memory_test mesh_solve_cell_budget_np2)
+  else()
+    set(_memory_test mesh_solve_cell_budget_invalid_np2)
+  endif()
+  if(CHIPCAE_ENABLE_MPI AND CHIPCAE_ENABLE_JSONCONS)
+    add_test(NAME ${_memory_test}
+      COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 2 ${MPIEXEC_PREFLAGS}
+        $<TARGET_FILE:mesh_memory_budget> ${MPIEXEC_POSTFLAGS} ${_memory_mode})
+    set_tests_properties(${_memory_test} PROPERTIES PROCESSORS 2)
+  else()
+    add_test(NAME ${_memory_test} COMMAND mesh_memory_budget ${_memory_mode})
+  endif()
+  set_tests_properties(${_memory_test} PROPERTIES
+    LABELS "mesh;tierA;mpi" TIMEOUT 120 SKIP_RETURN_CODE 77)
+  if(CHIPCAE_ENABLE_JSONCONS)
+    set_tests_properties(${_memory_test} PROPERTIES ENVIRONMENT "CHIPCAE_DATA_DIR=${_memory_data}")
+  endif()
+endforeach()
+
+# I24 replay: 256 MiB keeps the original 50,000-cell boundary and stable diagnostics.
+set_property(TEST mesh_realcase_assembly_hierarchy_padding mesh_plan_z_symmetric_grading
+  APPEND PROPERTY ENVIRONMENT "CHIPCAE_AVAILABLE_MEMORY_BYTES=268435456")
+if(CHIPCAE_ENABLE_HDF5 AND CHIPCAE_ENABLE_JSONCONS)
+  set_property(TEST k1_coarse_eq_cap_preview
+    APPEND PROPERTY ENVIRONMENT "CHIPCAE_AVAILABLE_MEMORY_BYTES=268435456")
+  # The tiny boundary case compares explicit rejection with an 8 GiB default.
+  set_property(TEST k1_preview APPEND PROPERTY ENVIRONMENT "CHIPCAE_AVAILABLE_MEMORY_BYTES=8589934592")
+  if(CHIPCAE_ENABLE_MPI)
+    set_property(TEST k1_coarse_eq_cap_preview_mpi
+      APPEND PROPERTY ENVIRONMENT "CHIPCAE_AVAILABLE_MEMORY_BYTES=268435456")
+    set_property(TEST k1_preview_mpi_surface APPEND PROPERTY ENVIRONMENT "CHIPCAE_AVAILABLE_MEMORY_BYTES=8589934592")
+  endif()
+endif()

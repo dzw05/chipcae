@@ -437,6 +437,7 @@ class CaseAcceptance(unittest.TestCase):
         for name, case in snapshot_cases().items():
             with self.subTest(case=name):
                 u.snapshot_fixture(self.root, name)
+                case['mesh'].setdefault('cell_budget', 50000)
                 got, _ = u.probe(self.root, case)
                 got = u.normalize_paths(got, self.root)
                 family = got.pop('family')

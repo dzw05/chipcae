@@ -76,3 +76,7 @@ if(CHIPCAE_ENABLE_MFEM)
   target_link_libraries(chipcae_autotest_tests_unit_region_ls_mesh_shared_face_opening PRIVATE chipcae_mesh_mfem)
   target_compile_definitions(chipcae_autotest_tests_unit_region_ls_mesh_shared_face_opening PRIVATE CHIPCAE_ENABLE_MFEM=1)
 endif()
+
+# Freeze the available bytes across subprocesses, including MPI and bytewise replays.
+set_property(TEST preview_event_stream preview_copper_role
+  APPEND PROPERTY ENVIRONMENT "CHIPCAE_AVAILABLE_MEMORY_BYTES=268435456")

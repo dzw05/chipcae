@@ -36,4 +36,6 @@ if(CHIPCAE_ENABLE_ECAD)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/layer_ratio.py
                 $<TARGET_FILE:chipcae-import>)
     set_tests_properties(import_cli_layer_ratio PROPERTIES LABELS "tierA;import_cli" TIMEOUT 60)
+    set_property(TEST import_cli_layer_ratio APPEND PROPERTY ENVIRONMENT
+        "CHIPCAE_AVAILABLE_MEMORY_BYTES=268435456")
 endif()
