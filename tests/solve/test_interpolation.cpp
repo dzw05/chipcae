@@ -1,3 +1,4 @@
+#include "../../apps/chipcae-solve/src/kokkos_session.hpp"
 #include "chipcae/solve/case_loader.hpp"
 
 #include <cmath>
@@ -6,6 +7,7 @@
 #include <tuple>
 
 int main() {
+    chipcae::solve::detail::KokkosSession kokkos;
     using namespace chipcae::solve;
     auto check = [](bool condition) {
         if (!condition)
