@@ -130,6 +130,7 @@ class PreviewMeshParams(unittest.TestCase):
         self.assertEqual(list(self.root.glob(stem.name + '*.vtkhdf')), [], context)
 
     def test_success_key_order(self):
+        self.env['CHIPCAE_AVAILABLE_MEMORY_BYTES'] = '268435456'
         expected = [
             'grid', 'max_ratio', 'n0', 'nx0', 'ny0', 'L',
             'padded_cells', 'void_cells', 'nz', 'node_count',
@@ -186,8 +187,16 @@ class PreviewMeshParams(unittest.TestCase):
             self.measure('success_key_order')
 
     def test_budget_default_rejects(self):
+        self.env['CHIPCAE_AVAILABLE_MEMORY_BYTES'] = '8589934592'
         self.rejected(self.invoke('default-budget', synthetic_stack(15),
-                                  nx=60, ny=60, levels=0), 14, 'cell_budget: ')
+                                  ['--cell-budget', '50000'], nx=60, ny=60, levels=0),
+                      14, 'cell_budget: ')
+        derived = self.invoke('derived-budget', synthetic_stack(15), nx=60, ny=60, levels=0)
+        summary = self.success(derived)
+        self.assertGreater(summary['cell_count'], 50000)
+        self.assertLessEqual(summary['cell_count'], summary['cell_budget'])
+        self.assertIn(f"cell_budget: value={summary['cell_budget']} source=derived "
+                      "available_bytes=8589934592\n", derived[0].stderr)
 
     def test_budget_raised_accepts(self):
         try:
@@ -236,6 +245,7 @@ class PreviewMeshParams(unittest.TestCase):
                                  diagnostics(invocation[0]))
 
     def test_defaults_unchanged(self):
+        self.env['CHIPCAE_AVAILABLE_MEMORY_BYTES'] = '268435456'
         # Reuse the stem: success includes the output path, including in message.
         plain_run = self.invoke('same-stem', synthetic_stack())
         plain = self.success(plain_run)
@@ -246,6 +256,10 @@ class PreviewMeshParams(unittest.TestCase):
         for key in plain:
             self.assertEqual(plain[key], explicit[key], f'{key}{context}')
         self.assertEqual(plain.get('cell_budget'), 50000, context)
+        self.assertIn('cell_budget: value=50000 source=derived available_bytes=268435456\n',
+                      plain_run[0].stderr, context)
+        self.assertIn('cell_budget: value=50000 source=explicit available_bytes=unknown\n',
+                      explicit_run[0].stderr, context)
         self.assertIn('min_elems_per_layer', plain, context)
         self.assertIsNone(plain['min_elems_per_layer'], context)
 

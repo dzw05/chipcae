@@ -1,6 +1,6 @@
 # MSVC defaults to /fp:precise; this repository currently has no MSVC targets.
 # Future MSVC targets must use /fp:precise without /fp:contract.
-add_library(chipcae_mesh_background src/tensor_grid.cpp src/activation.cpp src/copper_map.cpp src/thickness_levels.cpp)
+add_library(chipcae_mesh_background src/tensor_grid.cpp src/activation.cpp src/copper_map.cpp src/thickness_levels.cpp src/memory_budget.cpp)
 target_include_directories(chipcae_mesh_background PUBLIC include ${PROJECT_SOURCE_DIR}/schema/include)
 target_link_libraries(chipcae_mesh_background PUBLIC chipcae::core)
 chipcae_set_warnings(chipcae_mesh_background)
