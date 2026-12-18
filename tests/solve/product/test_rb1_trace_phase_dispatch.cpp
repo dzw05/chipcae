@@ -19,6 +19,7 @@
 #include <jsoncons/json.hpp>
 #include <limits>
 #include <map>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -283,10 +284,16 @@ struct FvmCase {
         // Positive cases reload this stack. Invalid inputs go directly to
         // run_fvm so the schema cannot mask a missing solver guard.
         using Json = jsoncons::json;
-        auto stack = Json::parse(R"({"id":"synthetic","unit":"m","outline":{"box":[0,0,1,1]},
+        auto stack = Json::parse(R"({"id":"synthetic","unit":"m",
                                      "symmetry":"none","package_type":"test","layers":[]})");
+        stack["outline"]["box"] = in.stack.outline.box;
+        if (!in.stack.outline.polygon.empty())
+            stack["outline"]["polygon"] = in.stack.outline.polygon;
         for (const auto& layer : in.stack.layers) {
-            auto item = Json::parse(R"({"thickness":1,"n_elem_min":1,"grading":1})");
+            Json item;
+            item["thickness"] = layer.thickness;
+            item["n_elem_min"] = layer.n_elem_min;
+            item["grading"] = layer.grading;
             item["kind"] = layer.copper ? "Patterned" : "Explicit";
             item["name"] = layer.name;
             item["body"] = layer.body;
@@ -891,6 +898,92 @@ void mixed_stack() {
     }
 }
 
+void cut_column_dispatch() {
+    Fixture f;
+    auto& in = f.in;
+    in.grid.nx = 2;
+    in.cut_options.export_polyhedra = true;
+    // The right column retains half its volume. Its thermal CV fractions double,
+    // while the product adapter must still use the original parent fractions.
+    in.stack.outline.polygon = {{0, 0}, {.75, 0}, {.75, 1}, {0, 1}};
+    auto& via = in.stack.layers[1];
+    via.n_elem_min = 2;
+    via.copper->orientation = "vertical";
+    via.copper->fraction = .25;
+    auto mask = matrix_phase(), fill = matrix_phase();
+    mask.id = "mask";
+    mask.k = .5;
+    mask.E = 3e9;
+    fill.id = "fill";
+    fill.k = .125;
+    fill.E = 2e7;
+    fill.alpha = 0;
+    in.materials.emplace(mask.id, mask);
+    in.materials.emplace(fill.id, fill);
+    auto& opening = in.stack.layers[2];
+    opening.material = mask.id;
+    opening.copper.emplace().role = "opening";
+    opening.copper->metal = fill.id;
+    opening.copper->fraction = .375;
+
+    const FvmCase run(in);
+    in.stack = run.load_stack();
+    require(app::run_fvm(in, run.output) == 0, "thermal solve with a clipped column");
+    const chipcae::io::ResultsReader reader(run.output / "out" / "step-0.vtkhdf");
+    constexpr std::array<int, 4> layers{1, 2, 2, 3};
+    const auto base = matrix_phase(), metal = copper_phase();
+    Real max_k_error = 0;
+    for (bool cut : {false, true}) {
+        const auto cells = cut ? reader.read_cut(in.fields) : reader.read_hex(in.fields);
+        require(cells.elem_gid.size() == 4 && cells.layer_id.size() == 4 &&
+                    cells.copper_fraction.size() == 4 && cells.conductivity_diag.size() == 12,
+                "four cells with three conductivity components per column");
+        const std::array<double, 3> fractions{0., cut ? .5 : .25, cut ? .75 : .375};
+        const Real opening_k = (1 - fractions[2]) * mask.k + fractions[2] * fill.k;
+        const std::array<std::array<Real, 3>, 3> conductivity{{{base.k, base.k, base.k},
+                                                               oracle(base, metal, fractions[1]).k,
+                                                               {opening_k, opening_k, opening_k}}};
+        std::set<std::size_t> parents;
+        for (std::size_t i = 0; i < cells.elem_gid.size(); ++i) {
+            const auto gid = static_cast<std::size_t>(cells.elem_gid[i]);
+            require(gid / 4 == (cut ? 1u : 0u) && parents.insert(gid).second,
+                    "parent GID belongs to the expected column");
+            const int layer = layers[gid % 4];
+            require(cells.layer_id[i] == layer, "layer of subdivided thermal cell");
+            near(cells.copper_fraction[i], fractions[layer - 1], "thermal CV fraction", 1e-13L);
+            for (std::size_t d = 0; d < 3; ++d)
+                max_k_error = std::max(max_k_error,
+                                       near(cells.conductivity_diag[3 * i + d],
+                                            conductivity[layer - 1][d],
+                                            "thermal CV conductivity",
+                                            1e-13L));
+        }
+    }
+
+    std::optional<mesh::cut::CutLayerArrays> cut;
+    const auto arrays = app::build_mesh(in, &cut);
+    require(cut.has_value(), "clipped column produces cut prisms");
+    const auto grid = take(fv::build_grid(arrays, &*cut), "clipped column grid");
+    const auto p = app::product::problem(in, arrays, &*cut, grid);
+    const auto vertical = app::mixture_vertical(base, metal, .25);
+    const auto planar = app::mixture(mask, fill, .375);
+    std::set<std::size_t> parents;
+    require(p.cells.size() == 8, "all subdivided product cells retained");
+    for (const auto& cell : p.cells) {
+        const auto gid = static_cast<std::size_t>(cell.parent_elem_gid);
+        require(gid < 8 && parents.insert(gid).second, "unique subdivided product parent");
+        require(grid.cv_elem_gid.at(cell.source_cv) == cell.parent_elem_gid, "source CV identity");
+        using app::product::pf::Kind;
+        require(cell.kind == (gid < 4 ? Kind::Hex27 : Kind::Prism2), "product cell geometry");
+        const auto layer = layers[gid % 4];
+        if (layer == 1)
+            require(!cell.material.C, "dielectric remains scalar in both columns");
+        else
+            check_product_tensor(cell, layer == 2 ? vertical : planar, false);
+    }
+    std::cout << "clipped stack max relative conductivity error=" << max_k_error << '\n';
+}
+
 void entry_values(Entry entry, bool thermal) {
     const auto path = std::filesystem::path(__FILE__).parent_path().parent_path() / "fixtures" /
                       "via-vertical-mixing" / "inputs.json";
@@ -1242,6 +1335,7 @@ int main(int argc, char** argv) {
     timed("invalid_inputs_by_signature", invalid_inputs_by_signature);
     entry_enums(suite);
     timed("per-layer dispatch in a mixed stack", mixed_stack);
+    timed("thermal CV and product parent fractions in a clipped column", cut_column_dispatch);
     for (bool thermal : {false, true}) {
         const std::string prefix = thermal ? "FVM thermal " : "product ";
         timed(prefix + "planar metal", [&] { entry_values(Entry::Planar, thermal); });
@@ -1259,6 +1353,7 @@ int main(int argc, char** argv) {
     std::cout << "Entry coverage:\n"
                  "product::problem tensors and FVM thermal VTKHDF conductivity for planar metal, "
                  "vertical metal and planar opening, separately and in one stack\n"
+                 "Clipped columns use thermal CV fractions and mechanical parent fractions\n"
                  "Entry guard and both adapters reject unknown enums and opening/vertical\n"
                  "Both adapters reject missing fill and metal references\n"
                  "Legacy guard, isolated FEM and mechanical-only FVM reject vertical metal and "
