@@ -20,7 +20,12 @@ FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "via-vertical-mixin
 INPUTS = json.loads(FIXTURE.read_text(encoding="utf-8"))
 PLATE = INPUTS["kz_plate"]
 MATERIALS = INPUTS["materials"][PLATE["material"]]
-LX, LY, H = PLATE["lx_m"], PLATE["ly_m"], PLATE["thickness_m"]
+LX, LY, SINGLE_H = PLATE["lx_m"], PLATE["ly_m"], PLATE["thickness_m"]
+# Keep the fixture footprint and the single-layer thickness. In the three-layer
+# stack the smallest monotone cell is .8*H/63 high. A 4 mm stack brings its
+# width/height from 394 to 98.4 while retaining all ten cells through the stack
+# and the default GAMG iteration budget.
+H = 4 * SINGLE_H
 REFERENCE = PLATE["T_cold_K"]
 RISE = 3.0
 COORD_TOL = 1e-12
@@ -51,8 +56,10 @@ def stack(mode="symmetric", *, cut=False, single=False, top="matrix"):
     if cut:
         outline["polygon"] = [[0, 0], [LX, 0], [LX, .8 * LY], [.8 * LX, LY], [0, LY]]
     core = {"name": "core", "kind": "Explicit", "material": "matrix",
-            "thickness": H if single else .8 * H, "n_elem_min": 6,
-            "grading": 2.0, "grading_mode": mode}
+            "thickness": SINGLE_H if single else .8 * H, "n_elem_min": 6,
+            "grading": 2.0}
+    if mode is not None:
+        core["grading_mode"] = mode
     skin = {"kind": "Explicit", "thickness": .1 * H, "n_elem_min": 2, "grading": 1}
     layers = [core] if single else [
         {**skin, "name": "bottom", "material": "matrix"},
@@ -165,7 +172,7 @@ class SymmetricThermalWarpage(unittest.TestCase):
                                 capture_output=True, text=True, timeout=45)
         elapsed = time.monotonic() - start
         core = next(layer for layer in geometry["layers"] if layer["name"] == "core")
-        print(f"{self._testMethodName} order={order} mode={core['grading_mode']} "
+        print(f"{self._testMethodName} order={order} mode={core.get('grading_mode', 'omitted')} "
               f"grading={core['grading']} exit={result.returncode} elapsed={elapsed:.3f}s",
               flush=True)
         return result, output
@@ -189,6 +196,11 @@ class SymmetricThermalWarpage(unittest.TestCase):
         self.assertEqual(solid["order"], order)
         self.assertEqual(solid["pc_requested"], "gamg")
         self.assertEqual(solid["pc_used"], "gamg")
+        self.assertGreater(solid["reason"], 0, solid)
+        iterations = [point["iteration"] for event in events for point in event.get("points", ())
+                      if point["solver"] == "fem_vem.solid"]
+        self.assertTrue(iterations, "missing fem_vem.solid residual batch")
+        print(f"GAMG iterations thermal={thermal['its']} solid={iterations[-1]}")
         return read_fields(output / "out" / "step-0.vtkhdf")
 
     def check_expansion(self, order, *, cut):
@@ -198,11 +210,14 @@ class SymmetricThermalWarpage(unittest.TestCase):
             self.assertEqual(set(kinds), {0, 1}, "expected both Q2 hexes and VEM cut prisms")
         # The 3-2-1 anchors include the origin. The chamfer removes a .2 by .2 triangle.
         expected_u = MATERIALS["matrix"]["alpha"] * RISE * points
-        expected_volume = (.98 if cut else 1.0) * LX * LY * H
+        expected_volume = (.98 * H if cut else SINGLE_H) * LX * LY
+        print(f"max |T-T_target|={np.max(np.abs(temperature - (REFERENCE + RISE))):.6g} K "
+              f"max |U-U_exact|={np.max(np.abs(u - expected_u)):.6g} m "
+              f"|V-V_exact|={abs(volumes.sum() - expected_volume):.6g} m^3")
         np.testing.assert_allclose(temperature, REFERENCE + RISE, atol=1e-6, rtol=0)
         np.testing.assert_allclose(u, expected_u, atol=DISPLACEMENT_TOL, rtol=0)
         self.assertLessEqual(abs(volumes.sum() - expected_volume), VOLUME_TOL)
-        check_symmetric(points, .1 * H if cut else 0, .9 * H if cut else H)
+        check_symmetric(points, .1 * H if cut else 0, .9 * H if cut else SINGLE_H)
 
     def test_cut_free_expansion(self):
         for order in (1, 2):
@@ -224,7 +239,7 @@ class SymmetricThermalWarpage(unittest.TestCase):
             expected = .8 * H / 63 * np.array([1, 2, 4, 8, 16, 32])
             np.testing.assert_allclose(dz, expected, atol=COORD_TOL, rtol=0)
         w = center_deflection(points, u)
-        print(f"{mode} w_center={w:.17g} m max|U|={np.linalg.norm(u, axis=1).max():.17g} m")
+        print(f"{mode or 'omitted'} w_center={w:.17g} m max|U|={np.linalg.norm(u, axis=1).max():.17g} m")
         # The hotter, higher-CTE top stretches more and arches above the corners.
         self.assertGreater(w, 1e-10, mode)
         return w
@@ -238,6 +253,11 @@ class SymmetricThermalWarpage(unittest.TestCase):
             ratio = abs(deflections["symmetric"] / deflections["monotone"])
             print(f"|w_symmetric/w_monotone|={ratio:.17g}")
             self.assertTrue(.1 <= ratio <= 10, ratio)
+            # Uniform layers cannot distinguish the two grading modes. Omit the
+            # field on the graded core and check both its widths and its bending.
+            with self.subTest(mode="omitted"):
+                implicit = self.hot_copper_deflection(None)
+                self.assertAlmostEqual(implicit, deflections["monotone"], delta=DISPLACEMENT_TOL)
 
     def test_invalid_core_rejected_before_publication(self):
         for field, value in (("grading_mode", "bogus"), ("grading", .5)):
