@@ -150,9 +150,11 @@ def build_root():
     return next(parent for parent in BINARY.parents if (parent / "CMakeCache.txt").is_file())
 
 
-def enabled(option):
-    cache = (build_root() / "CMakeCache.txt").read_text()
-    return f"{option}:BOOL=ON" in cache.splitlines()
+def require_options(*options):
+    cache = (build_root() / "CMakeCache.txt").read_text().splitlines()
+    missing = [option for option in options if f"{option}:BOOL=ON" not in cache]
+    if missing:
+        raise AssertionError(f"Required CMake options are missing or disabled: {', '.join(missing)}")
 
 
 def preview(root, stack, assembled=False):
@@ -245,6 +247,11 @@ class LayerRatioTests(unittest.TestCase):
             ([9, 1, 7, 1, 5], [symmetric(4), uniform(1), symmetric(3), uniform(1), uniform(3)],
              [45 / 28, 1, 35 / 19, 1, 5 / 3]),
             ([8, 8, 1], [uniform(2), uniform(4), uniform(1)], [4, 2, 1]),
+            # Both sides violate. The smaller right endpoint sets the bound for L1.
+            ([3, 9, 1], [uniform(1), symmetric(4), uniform(1)], [3, 45 / 28, 1]),
+            # Only the inner interfaces violate initially. Each update exposes an outer one.
+            ([5, 7, 1, 7, 5], [uniform(2), symmetric(3), uniform(1), symmetric(3), uniform(2)],
+             [2.5, 35 / 19, 1, 35 / 19, 2.5]),
         ]:
             with self.subTest(thicknesses=thicknesses), workspace() as root:
                 layers = export(BINARY, synthetic_board(root, thicknesses), root)
@@ -272,16 +279,14 @@ class LayerRatioTests(unittest.TestCase):
                     close(dz[core][-1] / dz[core + 1][0], ratio, absolute=1e-12)
                     center = len(dz[core]) // 2
                     close(dz[core][center] / dz[core][center - 1], 1, absolute=1e-12)
-                if (board == "board_2layer" and enabled("CHIPCAE_ENABLE_HDF5")
-                        and enabled("CHIPCAE_ENABLE_JSONCONS")):
+                if board == "board_2layer":
                     with self.subTest(check="preview"):
+                        require_options("CHIPCAE_ENABLE_HDF5", "CHIPCAE_ENABLE_JSONCONS")
                         preview(root, root / "stack.json")
 
     def test_real_assembly_preserves_core_mode_and_budget(self):
-        if not all(enabled(option) for option in ("CHIPCAE_ENABLE_OCCT", "CHIPCAE_ENABLE_HDF5",
-                                                 "CHIPCAE_ENABLE_JSONCONS",
-                                                 "CHIPCAE_ASSEMBLY_GEOMETRY_AVAILABLE")):
-            self.skipTest("assembly roundtrip needs OCCT, JSONCONS, HDF5 and assembly geometry")
+        require_options("CHIPCAE_ENABLE_OCCT", "CHIPCAE_ENABLE_HDF5", "CHIPCAE_ENABLE_JSONCONS",
+                        "CHIPCAE_ASSEMBLY_GEOMETRY_AVAILABLE")
         generator = (build_root() / "sp4-step-fixtures"
                      / ("sp4_step_fixtures" + BINARY.suffix))
         with workspace() as root:

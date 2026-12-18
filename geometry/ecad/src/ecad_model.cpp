@@ -80,14 +80,14 @@ bool layer_plans(const EcadModel& model, std::vector<LayerPlan>& plans, std::siz
         ++scans;
         changed = false;
         for (std::size_t i = 1; i < plans.size(); ++i) {
-            if (ratio_ok(plans[i - 1].endpoint, plans[i].endpoint))
+            const double left = plans[i - 1].endpoint, right = plans[i].endpoint;
+            if (ratio_ok(left, right))
                 continue;
-            const auto thick = plans[i - 1].endpoint > plans[i].endpoint ? i - 1 : i;
-            double d = std::numeric_limits<double>::max();
-            if (thick > 0)
-                d = std::min(d, plans[thick - 1].endpoint);
-            if (thick + 1 < plans.size())
-                d = std::min(d, plans[thick + 1].endpoint);
+            const auto thick = left > right ? i - 1 : i;
+            double d = std::min(left, right);
+            // Earlier interfaces passed, so only the right layer can have a second violation.
+            if (thick == i && i + 1 < plans.size() && right / plans[i + 1].endpoint > 2)
+                d = std::min(d, plans[i + 1].endpoint);
             const double limit = 2 * d;
             if (!std::isfinite(limit))
                 return false;
@@ -138,6 +138,7 @@ bool layer_plans(const EcadModel& model, std::vector<LayerPlan>& plans, std::siz
                 return false;
             plans[thick] = selected;
             changed = true;
+            break; // Recheck from the left before processing any later interface.
         }
     } while (changed);
 
