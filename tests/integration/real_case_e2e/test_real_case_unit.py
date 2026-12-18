@@ -1876,6 +1876,7 @@ class DriverControlFlow(ContractTest):
         self.params = {"case_id": "generated-board", "data_class": "synthetic",
                        "input": str(SOURCE / "tests/integration/ecad/data/board_4layer.xml"),
                        "material_map": str(SOURCE / "tests/integration/f1130_uncut_cli/material_map.json"),
+                       "mechanics": FEMVEM, "linear": {"preconditioner": "gamg", "rtol": 1e-12},
                        "materials": None, "mesh": {"nx": 4, "ny": 4, "levels": 0,
                        "max_ratio": 100, "min_elems_per_layer": 1}, "timeout_s": FAKE_CHILD_TIMEOUT_S}
         self.out = self.root / "outputs"
