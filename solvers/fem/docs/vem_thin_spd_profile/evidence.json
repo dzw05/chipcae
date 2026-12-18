@@ -4778,6 +4778,7 @@
   "resources": {
     "within_limits": true,
     "breach_timestamps_ns": [],
+    "incomplete_target_memory": [],
     "current_rss_mib": null,
     "lifetime_peak_rss_mib": null,
     "sampled_max_rss_mib": null,
@@ -9929,6 +9930,7 @@
     "resources": {
       "within_limits": true,
       "breach_timestamps_ns": [],
+      "incomplete_target_memory": [],
       "current_rss_mib": 287.97265625,
       "lifetime_peak_rss_mib": 601.1484375,
       "sampled_max_rss_mib": 596.23828125,
@@ -12916,11 +12918,11 @@
   "tool_artifacts": [
     {
       "name": "solvers/fem/docs/vem_thin_spd_profile/profile_run.py",
-      "sha256": "a4c2b68e870275a58655d512024fe2d81e3ce1ce80bfb59b5fbfe15ef4f2d52e"
+      "sha256": "ee085ee8cb8f35acee66004d4fbf93c3d3217916cf9155e034627e04a5e81a78"
     },
     {
       "name": "solvers/fem/docs/vem_thin_spd_profile/test_profile_run.py",
-      "sha256": "0360e922c6302f02502cad2dbb36743d98099ad0ae2ec73d5d96f9c4cacc5ae8"
+      "sha256": "ff470ce13572202196e13ce9913749d7d689bf3ade3a8469c6216cad606eb60c"
     }
   ],
   "report_scope_verdict": {
@@ -12992,6 +12994,132 @@
       {
         "name": "shim-build.log",
         "sha256": "c56a407c3410999dce2ae0b4b0fa0b6180b4bd3d718d3e9d3507c127e505e3a3"
+      }
+    ]
+  },
+  "missing_target_memory_revision": {
+    "parent_sha": "42582ba413cda86c746c4e5572738cc3ba9699cb",
+    "date": "2026-12-18",
+    "initial_git_status_clean": true,
+    "raw_artifacts_unchanged": true,
+    "solver_rerun": false,
+    "host_samples_included_in_attribution": true,
+    "missing_or_null_target_memory_vetoes_gate": true,
+    "missing_target_memory_policy": "Any existing target sample missing rss_kib or vmhwm_kib makes limits unknown and vetoes the gate; known breaches retain priority. Later healthy samples cannot erase a gap.",
+    "no_target_samples_policy": "Unprobed baseline retains unavailable target memory; host observations do not become target memory samples.",
+    "synthetic_example": {
+      "synthetic": true,
+      "ctest": {
+        "classification": "passed",
+        "outcome": "passed",
+        "wall_s": 60.1,
+        "skipped": false,
+        "original_test_found": true
+      },
+      "returncode": 0,
+      "gate": {
+        "passed": false,
+        "classification": "incomplete",
+        "suite_complete": true
+      },
+      "resources": {
+        "within_limits": null,
+        "breach_timestamps_ns": [],
+        "incomplete_target_memory": [
+          {
+            "monotonic_ns": 0,
+            "missing_fields": [
+              "rss_kib"
+            ]
+          }
+        ],
+        "current_rss_mib": 200.0,
+        "lifetime_peak_rss_mib": 300.0,
+        "sampled_max_rss_mib": 200.0,
+        "sampled_max_is_lower_bound": true,
+        "sample_count": 2,
+        "max_sample_gap_s": 0.1,
+        "host_sample_count": 0,
+        "max_host_sample_gap_s": null,
+        "host_scope": "submission through CTest exit, including queue observations",
+        "min_load1": 1,
+        "max_load1": 1,
+        "min_mem_available_kib": 8388608,
+        "max_tasks": 1,
+        "unavailable_reason": "target-process samples missing rss_kib or vmhwm_kib; memory limits unknown",
+        "uncertainty": "100 ms requested; actual gaps recorded; transient peaks can be missed"
+      }
+    },
+    "tests": {
+      "methods": 64,
+      "new_methods": 5,
+      "failures": 0,
+      "errors": 0,
+      "skips": 0,
+      "red_assertion_failures": 5,
+      "red_errors": 4,
+      "prior_59_test_bodies_unchanged": true
+    },
+    "current_dispatch": {
+      "classification": "not_run",
+      "reason": "quiet window unavailable; no build/CTest dispatched, no automatic retry",
+      "monotonic_ns": 158959821016826,
+      "load1": 6.68,
+      "mem_available_kib": 7939676,
+      "path_first": "<private>/shim"
+    },
+    "frozen_source_hashes_match_collection": true,
+    "original_artifacts_verified": 72,
+    "tools": [
+      {
+        "name": "solvers/fem/docs/vem_thin_spd_profile/profile_run.py",
+        "sha256": "ee085ee8cb8f35acee66004d4fbf93c3d3217916cf9155e034627e04a5e81a78"
+      },
+      {
+        "name": "solvers/fem/docs/vem_thin_spd_profile/test_profile_run.py",
+        "sha256": "ff470ce13572202196e13ce9913749d7d689bf3ade3a8469c6216cad606eb60c"
+      }
+    ],
+    "artifacts": [
+      {
+        "name": "acceptance-before.log",
+        "sha256": "3f820a0fb2a22fbca23ca6c41ad42f9d5248e5adfdf1a74479297dee73c1148d"
+      },
+      {
+        "name": "acceptance-final.log",
+        "sha256": "6dc728d3ea911ab6af7629b57d6873afb2ab1f33b29d54f500613aba39f7aa3e"
+      },
+      {
+        "name": "acceptance-red.log",
+        "sha256": "97da570a8a8a782aa56c060f8a8bffde28b43b55cb6c101264a21a859430bb1a"
+      },
+      {
+        "name": "acceptance.log",
+        "sha256": "150c96e6744a8a3dbf9658b3e8e157215e4dd0b263fde299bd85ff1ff53d8f99"
+      },
+      {
+        "name": "baseline-summary.json",
+        "sha256": "6a59743f9a3a1a317b6b688a4b599aaaa9c85a1e19ff8bcd30127e7d34aec09d"
+      },
+      {
+        "name": "build-precheck.json",
+        "sha256": "c73811aa5aac4df93dde7a3403542d027eba45d8285e5584df68cb8297f149f4"
+      },
+      {
+        "name": "diagnostic-summary.json",
+        "sha256": "0f20de0ef1f7bcb58c2f5a4212f9961565b0bd4bc43783a548052db51fc9e30c"
+      },
+      {
+        "name": "synthetic-missing-memory-summary.json",
+        "sha256": "b3aa11540fbc828d5d048da1387a5c7fcbe1dbdcdfac0fc4d9bb9d32bc953b6b"
+      },
+      {
+        "name": "verification.json",
+        "sha256": "0f50b5bacd475972b8ea063149f24b81c60016245b9c305ecdfbb7beef41d8e9"
+      },
+      {
+        "name": "verify.py",
+        "sha256": "122b6f0c3e348291cff974620839716d8a6c3814b4e9de7634db1ffd80966831"
       }
     ]
   }

@@ -195,19 +195,26 @@ def resource_report(samples, host_samples=()):
         return {"within_limits": None, "current_rss_mib": None, "lifetime_peak_rss_mib": None,
                 "sampled_max_rss_mib": None, "sampled_max_is_lower_bound": True,
                 "max_sample_gap_s": None, "host_sample_count": 0,
+                "incomplete_target_memory": [],
                 "unavailable_reason": "no target-process samples"}
     def maximum(key, rows=samples):
         values = [s[key] for s in rows if s.get(key) is not None]
         return max(values) if values else None
     def mib(value):
         return value / 1024 if value is not None else None
+    incomplete_memory = [{"monotonic_ns": s["monotonic_ns"], "missing_fields": missing}
+                         for s in samples
+                         if (missing := [k for k in ("rss_kib", "vmhwm_kib") if s.get(k) is None])]
+    # Absence is unknown, never zero. Retain every known breach even when the
+    # other memory field is absent or a later sample is complete and in range.
     breaches = sorted({s["monotonic_ns"] for s in observations if
                 s.get("load1", 0) > 6 or s.get("mem_available_kib", 4194304) < 4194304 or
-                max(s.get("vmhwm_kib", 0), s.get("rss_kib", 0)) > 4194304})
+                any(s.get(k) is not None and s[k] > 4194304 for k in ("rss_kib", "vmhwm_kib"))})
     gaps = [(b["monotonic_ns"] - a["monotonic_ns"]) / 1e9 for a, b in zip(samples, samples[1:])]
     host_gaps = [(b["monotonic_ns"] - a["monotonic_ns"]) / 1e9
                  for a, b in zip(host_samples, host_samples[1:])]
-    return {"within_limits": not breaches, "breach_timestamps_ns": breaches,
+    return {"within_limits": False if breaches else None if incomplete_memory else True,
+            "breach_timestamps_ns": breaches, "incomplete_target_memory": incomplete_memory,
             "current_rss_mib": mib(samples[-1].get("rss_kib")) if samples else None,
             "lifetime_peak_rss_mib": mib(maximum("vmhwm_kib")),
             "sampled_max_rss_mib": mib(maximum("rss_kib")), "sampled_max_is_lower_bound": True,
@@ -219,7 +226,9 @@ def resource_report(samples, host_samples=()):
             "max_load1": maximum("load1", observations),
             "min_mem_available_kib": min(s["mem_available_kib"] for s in observations),
             "max_tasks": maximum("tasks"),
-            "unavailable_reason": None if samples else "no target-process samples; host limits only",
+            "unavailable_reason": "target-process samples missing rss_kib or vmhwm_kib; memory limits unknown"
+                                  if incomplete_memory else
+                                  None if samples else "no target-process samples; host limits only",
             "uncertainty": "100 ms requested; actual gaps recorded; transient peaks can be missed"}
 
 
@@ -409,9 +418,10 @@ def attribute(events, samples):
     if resources["within_limits"] is False:
         classification = "resource_interception"
     passed = (classification == "passed" and rc == 0 and not ctest["skipped"] and
-              wall is not None and wall <= 600 and complete)
+              wall is not None and wall <= 600 and complete and
+              not resources["incomplete_target_memory"])
     if classification == "passed" and not passed:
-        classification = "incomplete" if rc == 0 and not complete else "abnormal_exit"
+        classification = "incomplete" if rc == 0 and (not complete or resources["incomplete_target_memory"]) else "abnormal_exit"
     traced = spans(envelope, samples)
     stages = traced if envelope.get("trace") else logged_stages(envelope, parsed)
     elapsed = max(0, (envelope["end_ns"] - envelope["start_ns"]) / 1e9)
@@ -472,6 +482,9 @@ def validate_evidence(report):
         if report["gate"]["passed"] and (report["returncode"] != 0 or
                 report["ctest"]["outcome"] != "passed" or report["wall_s"] > 600 or
                 report["resources"]["within_limits"] is False or
+                (report["resources"].get("sample_count", 0) > 0 and
+                 report["resources"]["within_limits"] is not True) or
+                report["resources"].get("incomplete_target_memory") or
                 not report["gate"]["suite_complete"] or len(report["groups"]) != 6):
             return False
         keys = [tuple(s.get(k) for k in KEY) for s in report["stages"]]

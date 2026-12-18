@@ -458,6 +458,82 @@ class ProfileAcceptance(unittest.TestCase):
         report["resources"]["within_limits"] = False
         self.assertFalse(PROFILE.validate_evidence(report))
 
+    def test_missing_target_memory_is_unknown_and_vetoes_original_pass(self):
+        for missing in (("rss_kib",), ("vmhwm_kib",), ("rss_kib", "vmhwm_kib")):
+            for explicit_null in (False, True):
+                with self.subTest(missing=missing, explicit_null=explicit_null):
+                    row = sample()
+                    for field in missing:
+                        if explicit_null:
+                            row[field] = None
+                        else:
+                            del row[field]
+                    report = self.report(samples=[row])
+                    self.assertFalse(report["gate"]["passed"])
+                    self.assertEqual(report["gate"]["classification"], "incomplete")
+                    self.assertIsNone(report["resources"]["within_limits"])
+                    self.assertTrue(report["resources"]["unavailable_reason"])
+                    self.assertEqual(report["ctest"]["outcome"], "passed")
+                    self.assertEqual(report["returncode"], 0)
+                    self.assertTrue(report["gate"]["suite_complete"])
+                    if "rss_kib" in missing:
+                        self.assertIsNone(report["resources"]["current_rss_mib"])
+                        self.assertIsNone(report["resources"]["sampled_max_rss_mib"])
+                    if "vmhwm_kib" in missing:
+                        self.assertIsNone(report["resources"]["lifetime_peak_rss_mib"])
+                    self.assertTrue(PROFILE.validate_evidence(report))
+                    json.dumps(report, allow_nan=False)
+
+    def test_later_target_and_healthy_host_do_not_hide_missing_memory(self):
+        row = sample()
+        del row["rss_kib"]
+        envelope = run_envelope()
+        envelope["host_samples"] = [{"run_id": IDENTITY["run_id"], "monotonic_ns": 0,
+                                     "load1": 1, "mem_available_kib": 8388608}]
+        report = self.report(envelope, samples=[row, sample(100_000_000)])
+        self.assertFalse(report["gate"]["passed"])
+        self.assertIsNone(report["resources"]["within_limits"])
+        self.assertEqual(report["resources"]["incomplete_target_memory"],
+                         [{"monotonic_ns": 0, "missing_fields": ["rss_kib"]}])
+
+    def test_known_resource_breach_precedes_unknown_target_memory(self):
+        row = sample()
+        del row["vmhwm_kib"]
+        for breached in (sample(100_000_000, load1=6.01),
+                         row | {"monotonic_ns": 100_000_000, "rss_kib": 4194305}):
+            with self.subTest(breached=breached):
+                report = self.report(samples=[row, breached])
+                self.assertFalse(report["gate"]["passed"])
+                self.assertIs(report["resources"]["within_limits"], False)
+                self.assertEqual(report["gate"]["classification"], "resource_interception")
+                self.assertEqual(report["resources"]["breach_timestamps_ns"], [100_000_000])
+
+    def test_validator_rejects_forged_green_with_unknown_target_memory(self):
+        report = self.report()
+        report["resources"]["within_limits"] = None
+        self.assertFalse(PROFILE.validate_evidence(report))
+
+    def test_offline_missing_target_memory_still_reads_host_breaches(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "run.json").write_text(json.dumps(run_envelope()), encoding="utf-8")
+            row = sample()
+            del row["rss_kib"]
+            (root / "samples.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
+            (root / "host.jsonl").write_text(
+                '{"monotonic_ns":0,"load1":6.01,"mem_available_kib":8388608}\n',
+                encoding="utf-8")
+            output = root / "summary.json"
+            result = subprocess.run([sys.executable, "-B", str(DIRECTORY / "profile_run.py"),
+                                     "summarize", "--run", str(root), "--out", str(output)],
+                                    capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            report = json.loads(output.read_text(encoding="utf-8"))
+        self.assertFalse(report["gate"]["passed"])
+        self.assertEqual(report["gate"]["classification"], "resource_interception")
+        self.assertEqual(report["resources"]["host_sample_count"], 1)
+        self.assertTrue(report["resources"]["incomplete_target_memory"])
+
     def test_offline_summarize_checks_legacy_baseline_host_jsonl_after_recovery(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
