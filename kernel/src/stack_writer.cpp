@@ -34,6 +34,8 @@ mesh::Expected<bool> write_stack(const mesh::StackModel& model, const std::files
                 v["body"] = l.body;
             v["thickness"] = l.thickness;
             v["grading"] = l.grading;
+            if (l.grading_mode == mesh::GradingMode::Symmetric)
+                v["grading_mode"] = "symmetric";
             v["n_elem_min"] = l.n_elem_min;
             if (!l.material.empty())
                 v["material"] = l.material;
