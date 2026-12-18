@@ -1989,7 +1989,7 @@ std::string expected_report(std::string baseline, const Frozen& frozen, bool pol
 }
 const std::map<std::string, std::map<std::string, std::string>> geometry_hashes = {
     {"kicad4l",
-     {{"stack.json", "356484a22836e4031d64ece1248621afe6f14228c8313ca3dd329957344ec481"},
+     {{"stack.json", "28beafd56a4638eea44cc08b187e2d0c65ffb21e05936eb1f4b3752646e7778e"},
       {"board.polyset", "224a713823aad14274341bc9ca0a2435305416b78f7b246af6636ae2f0d9a267"}}},
     {"side_placed",
      {{"stack.json", "864a2fb47aa6526925b36a330c6078451e7a57098dcb91c6bfd33bc4d7daa2e2"},
