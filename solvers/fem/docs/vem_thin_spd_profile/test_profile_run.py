@@ -117,6 +117,104 @@ def trace_event(kind, span_id, stage, at, parent_id=None, **overrides):
 
 
 class ProfileAcceptance(unittest.TestCase):
+    def test_summary_archives_exact_original_and_checks_every_sha256(self):
+        report = self.report()
+        report["diagnostic"] = copy.deepcopy(report)
+        report["comparison"] = {"records": [{"seconds": 12}], "same_binary": True}
+        original = (json.dumps(report, indent=4) + "\n").encode()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            output, raw = root / "evidence.json", root / "raw"
+            PROFILE.write_evidence(output, report, raw, original_bytes=original)
+            summary = json.loads(output.read_text())
+            self.assertNotIn("stages", summary)
+            self.assertNotIn("diagnostic", summary)
+            self.assertNotIn("unavailable_measurements", summary)
+            for actual, original_group in zip(summary["groups"], report["groups"]):
+                for pc, original_pc in zip(actual["pcs"], original_group["pcs"]):
+                    self.assertEqual(pc, {k: v for k, v in original_pc.items() if k != "diagnostic"})
+                self.assertEqual(actual["lu"], original_group["lu"])
+            self.assertEqual(summary["diagnostic_summary"]["resources"], report["resources"])
+            manifest = summary["raw_evidence"]
+            self.assertEqual((raw / manifest["original"]["name"]).read_bytes(), original)
+            refs = [manifest["original"], *manifest["external_fields"]]
+            for ref in refs:
+                data = (raw / ref["name"]).read_bytes()
+                self.assertEqual(ref["bytes"], len(data))
+                self.assertEqual(ref["sha256"], hashlib.sha256(data).hexdigest())
+            self.assertTrue(PROFILE.validate_evidence(summary, raw))
+            self.assertTrue(PROFILE.verify_evidence(summary, raw)["gate_passed"])
+            for ref in refs:
+                target = raw / ref["name"]
+                data = target.read_bytes()
+                target.write_bytes(data[:-1] + b" ")  # Same size, different SHA-256.
+                verdict = PROFILE.verify_evidence(summary, raw)
+                self.assertFalse(verdict["valid"], ref["name"])
+                self.assertFalse(verdict["gate_passed"], ref["name"])
+                target.unlink()
+                self.assertFalse(PROFILE.verify_evidence(summary, raw)["valid"], ref["name"])
+                target.write_bytes(data)
+
+    def test_summary_missing_original_cannot_pass_verification(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            summary = PROFILE.write_evidence(root / "evidence.json", self.report(), root / "raw")
+            self.assertFalse(PROFILE.validate_evidence(summary))
+            (root / "raw" / summary["raw_evidence"]["original"]["name"]).unlink()
+            result = subprocess.run([sys.executable, "-B", str(DIRECTORY / "profile_run.py"),
+                                     "verify", "--evidence", str(root / "evidence.json"),
+                                     "--raw-dir", str(root / "raw")],
+                                    capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            verdict = json.loads(result.stdout)
+            self.assertFalse(verdict["valid"])
+            self.assertFalse(verdict["gate_passed"])
+            self.assertEqual(verdict["raw_data_status"], "原始数据不可核")
+
+    def test_summary_tampering_cannot_override_recorded_gate(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            summary = PROFILE.write_evidence(root / "evidence.json", self.report(), root / "raw")
+            summary["groups"][0]["pcs"][0]["iterations"] += 1
+            self.assertFalse(PROFILE.verify_evidence(summary, root / "raw")["valid"])
+
+    def test_default_summarize_writes_summary_and_local_full_evidence(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "run.json").write_text(json.dumps(run_envelope()))
+            output = root / "evidence.json"
+            result = subprocess.run([sys.executable, "-B", str(DIRECTORY / "profile_run.py"),
+                                     "summarize", "--run", str(root), "--out", str(output)],
+                                    capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            summary = json.loads(output.read_text())
+            self.assertIn("raw_evidence", summary)
+            self.assertNotIn("stages", summary)
+            self.assertTrue(PROFILE.validate_evidence(summary, root / "evidence-raw"))
+
+    def test_summary_size_limit_and_no_silent_truncation(self):
+        report = self.report()
+        report["unavailable_measurements"] *= 200
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            output = root / "evidence.json"
+            summary = PROFILE.write_evidence(output, report, root / "raw")
+            self.assertLessEqual(output.stat().st_size, 60000)
+            self.assertEqual(len(summary["groups"]), 6)
+            self.assertEqual(summary["gate"], report["gate"])
+            report["provenance"]["oversized"] = "x" * 60000
+            with self.assertRaisesRegex(ValueError, "60000"):
+                PROFILE.write_evidence(root / "too-large.json", report, root / "large-raw")
+            self.assertFalse((root / "too-large.json").exists())
+
+    def test_checked_in_summary_fits_review_budget(self):
+        evidence = DIRECTORY / "evidence.json"
+        self.assertLessEqual(evidence.stat().st_size, 60000)
+        summary = json.loads(evidence.read_text())
+        self.assertIn("raw_evidence", summary)
+        self.assertEqual(len(summary["groups"]), 6)
+        self.assertEqual(len(summary["diagnostic_summary"]["groups"]), 6)
+
     def test_collector_rejects_another_shim_directory_before_dispatch(self):
         self.check_untrusted_shim(symlink=False)
 

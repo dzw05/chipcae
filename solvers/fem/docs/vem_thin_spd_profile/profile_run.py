@@ -31,6 +31,11 @@ MISSING = "not exposed by frozen stdout; external entry/return trace unavailable
 # The box dispatch contract fixes this trust root; an arbitrary directory named
 # shim (or an environment-supplied substitute) does not identify the shared slot.
 QUEUE_SHIM_DIR = Path("/workspace/tasks/shim")
+SUMMARY_LIMIT_BYTES = 60000
+EXTERNAL_FIELDS = ("diagnostic", "unavailable_measurements", "historical", "stages",
+                   "comparison", "loaded_libraries", "artifact_manifest")
+REVISIONS = ("resource_gate_revision", "missing_target_memory_revision", "shim_path_revision")
+REVISION_DETAILS = ("tools", "artifacts", "tests", "synthetic_example", "current_dispatch")
 
 
 def fields(line):
@@ -465,8 +470,10 @@ def attribute(events, samples):
     return sanitize(report)
 
 
-def validate_evidence(report):
+def validate_evidence(report, raw_directory=None):
     """Validate serialization/provenance, without certifying a solver gate."""
+    if "raw_evidence" in report:
+        return verify_evidence(report, raw_directory)["valid"]
     try:
         json.dumps(report, allow_nan=False)
         if report.get("schema_version") != SCHEMA:
@@ -508,6 +515,121 @@ def validate_evidence(report):
 
 def write_json(path, value):
     Path(path).write_text(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+
+
+def review_summary(report):
+    """Keep measured numbers and verdicts; omit repeated text and local details."""
+    summary = copy.deepcopy({k: v for k, v in report.items() if k not in EXTERNAL_FIELDS})
+    for group in summary["groups"]:
+        for pc in group["pcs"]:
+            pc.pop("diagnostic", None)  # The same fields already have typed values.
+        for check in group["checks"].values():
+            check.pop("unavailable_reason", None)
+            check.pop("uncertainty", None)
+        for key in ("fixture_duration_unavailable_reason", "matrix_metadata_unavailable_reason",
+                    "summary_interval_unavailable_reason"):
+            group.pop(key, None)
+    for key in REVISIONS:
+        if key in summary:
+            summary[key] = {k: v for k, v in summary[key].items() if k not in REVISION_DETAILS}
+    if "diagnostic" in report:
+        summary["diagnostic_summary"] = review_summary(report["diagnostic"])
+    if "comparison" in report:
+        summary["comparison_summary"] = {k: v for k, v in report["comparison"].items()
+                                         if k not in ("records", "group_checks")}
+    return summary
+
+
+def external_values(report):
+    values = {k: report[k] for k in EXTERNAL_FIELDS if k in report}
+    values["group_details"] = report["groups"]
+    if any(key in report for key in REVISIONS):
+        values["revision_details"] = {key: report[key] for key in REVISIONS if key in report}
+    return values
+
+
+def json_bytes(value, *, indent=2):
+    return (json.dumps(value, ensure_ascii=False, indent=indent, allow_nan=False) + "\n").encode("utf-8")
+
+
+def evidence_reference(name, data):
+    return {"name": name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+
+
+def write_evidence(path, report, raw_directory=None, *, original_bytes=None):
+    """Write a bounded review summary plus lossless local originals and hashes."""
+    path = Path(path)
+    raw_directory = Path(raw_directory) if raw_directory is not None else path.with_name(path.stem + "-raw")
+    if "raw_evidence" in report:
+        raise ValueError("input must be full original evidence, not an existing summary")
+    original = json_bytes(report) if original_bytes is None else original_bytes
+    if json.loads(original) != report:
+        raise ValueError("original bytes do not match the report")
+    files = {"evidence-original.json": original}
+    refs = []
+    for field, value in external_values(report).items():
+        name, data = field + ".json", json_bytes(value)
+        files[name] = data
+        refs.append({"field": field, **evidence_reference(name, data)})
+    summary = review_summary(report)
+    summary["raw_evidence"] = {"format": "review-summary-1",
+                               "original": evidence_reference("evidence-original.json", original),
+                               "external_fields": refs}
+    serialized = json_bytes(summary, indent=1)
+    if len(serialized) > SUMMARY_LIMIT_BYTES:
+        raise ValueError(f"review summary exceeds {SUMMARY_LIMIT_BYTES} bytes; no values truncated")
+    # Never overwrite a previous collection with different bytes.
+    raw_directory.mkdir(parents=True, exist_ok=True)
+    for name, data in files.items():
+        target = raw_directory / name
+        if target.exists() and target.read_bytes() != data:
+            raise ValueError(f"existing original differs: {name}")
+    for name, data in files.items():
+        (raw_directory / name).write_bytes(data)
+    path.write_bytes(serialized)
+    return summary
+
+
+def verify_evidence(summary, raw_directory=None):
+    """Fail closed on missing originals, hash failures or changed summary values."""
+    verdict = {"valid": False, "gate_passed": False, "summary_valid": False,
+               "raw_data_status": "原始数据不可核", "errors": []}
+    try:
+        # Gate checks use retained values even if local originals are unavailable.
+        verdict["summary_valid"] = validate_evidence({k: v for k, v in summary.items()
+                                                       if k != "raw_evidence"} | {"stages": []})
+        if not verdict["summary_valid"]:
+            raise ValueError("invalid summary gate/provenance")
+        if raw_directory is None:
+            raise ValueError("local original directory not supplied")
+        manifest = summary["raw_evidence"]
+        if manifest["format"] != "review-summary-1":
+            raise ValueError("unknown summary format")
+        contents = {}
+        refs = [manifest["original"], *manifest["external_fields"]]
+        for ref in refs:
+            name = ref["name"]
+            if not name or Path(name).name != name or name in (".", "..") or name in contents:
+                raise ValueError("invalid or duplicate local artifact name")
+            data = (Path(raw_directory) / name).read_bytes()
+            if evidence_reference(name, data) != {k: ref[k] for k in ("name", "bytes", "sha256")}:
+                raise ValueError(f"bytes/sha256 mismatch: {name}")
+            contents[name] = json.loads(data)
+        original = contents[manifest["original"]["name"]]
+        values = external_values(original)
+        if ([r["field"] for r in manifest["external_fields"]] != list(values) or
+                any(contents[r["name"]] != values[r["field"]] for r in manifest["external_fields"])):
+            raise ValueError("external fields do not match full original")
+        expected = review_summary(original) | {"raw_evidence": manifest}
+        if summary != expected:
+            raise ValueError("summary differs from full original")
+        if not validate_evidence(original) or ("diagnostic" in original and
+                                               not validate_evidence(original["diagnostic"])):
+            raise ValueError("invalid original gate/provenance")
+        verdict.update(valid=True, gate_passed=summary["gate"]["passed"], raw_data_status="原始数据已核对")
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        verdict["errors"].append(str(exc))
+    return verdict
 
 
 def summarize_run(directory):
@@ -754,6 +876,14 @@ def main():
     summary = sub.add_parser("summarize")
     summary.add_argument("--run", type=Path, required=True)
     summary.add_argument("--out", type=Path, required=True)
+    summary.add_argument("--raw-dir", type=Path)
+    compact = sub.add_parser("compact", help="split existing evidence without running the solver")
+    compact.add_argument("--input", type=Path, required=True)
+    compact.add_argument("--out", type=Path, required=True)
+    compact.add_argument("--raw-dir", type=Path)
+    verify = sub.add_parser("verify", help="check summary verdicts against local originals")
+    verify.add_argument("--evidence", type=Path, required=True)
+    verify.add_argument("--raw-dir", type=Path)
     collector = sub.add_parser("collect")
     collector.add_argument("--build", type=Path, required=True)
     collector.add_argument("--out", type=Path, required=True)
@@ -761,8 +891,17 @@ def main():
     args = parser.parse_args()
     if args.command == "summarize":
         report = summarize_run(args.run)
-        write_json(args.out, report)
+        write_evidence(args.out, report, args.raw_dir)
         return 0
+    if args.command == "compact":
+        original = args.input.read_bytes()
+        write_evidence(args.out, json.loads(original), args.raw_dir, original_bytes=original)
+        return 0
+    if args.command == "verify":
+        raw = args.raw_dir if args.raw_dir is not None else args.evidence.with_name(args.evidence.stem + "-raw")
+        verdict = verify_evidence(json.loads(args.evidence.read_text(encoding="utf-8")), raw)
+        print(json.dumps(verdict, ensure_ascii=False, allow_nan=False))
+        return 0 if verdict["valid"] else 1
     return collect(args)
 
 

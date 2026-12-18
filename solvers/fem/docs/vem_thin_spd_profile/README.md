@@ -11,7 +11,9 @@
 
 开工 HEAD `e66ca97f2573f3d32498f64ea6f32263771f0f76`，初始工作树干净；其父提交和锁定 `origin/main` 均为 `b079ce13b2260ced653a47e01f996f6150592297`，#436 `198d421ca1bb` 可达。开工提交仅增加本目录测试和占位函数。采集时仅本目录 Python 文件有文档工具变更；产品、夹具及注册源在运行前后哈希一致。提交中的 evidence 记录采集时 HEAD，最终交付 SHA 写入仓外任务日志，避免自引用。
 
-`evidence.json` 的根记录是 baseline，`diagnostic` 单独保存副跑，`historical` 单独保存两个历史片段；它们不混成一次运行。索引为 `(run_id,pid,process_start,case_index,pc,stage,invocation)`；缺失是 `null` 加原因，不是零。原始日志、JSONL、进程映射、构建及环境文件均留在仓外。下表的“—”均表示未观测。
+`evidence.json` 现在是评审摘要：根记录是 baseline，`diagnostic_summary` 单独保存副跑的数值与判定，两跑不混合。六组/十二分支的 reason、步数、归一化 KSP 与真残差、层数、算子复杂度、setup/solve 秒数和各点 RSS 原值均保留；资源记录保留 RSS、VmHWM 的末样本、采样最大值及历史峰值与缺测说明。`gate` 是原采集判定，读取它不能替代本地原文校验。索引为 `(run_id,pid,process_start,case_index,pc,stage,invocation)`；缺失数值仍是 `null`，下表的“—”表示未观测。
+
+完整 `diagnostic`、`unavailable_measurements`、`historical`、`stages`、`comparison`、`loaded_libraries`、`artifact_manifest` 移入仓外同名 JSON；`group_details.json` 保存精简前的组记录与重复诊断原文，`revision_details.json` 保存三次修订的完整细节。摘要保留对照结论和三次修订的政策、否决规则及限制，完整分段和历史记录按原运行归属读取。`raw_evidence` 逐文件记录相对名、字节数和 SHA-256；`evidence-original.json` 保存精简前完整文件的逐字节副本，原 SHA-256 为 `703e29bd597302541dbeda25008c553a30330bcac9e9e7f4001b529ae9b00647`。原始日志、JSONL、进程映射、构建及环境文件仍留在仓外。
 
 ## 构建、库和资源条件
 
@@ -376,7 +378,7 @@ diagnostic 固定 AR 的反差比较（solve_s，47000/1；缺支保留未知）
 
 ## 重放与校验
 
-从仓库根执行，依赖目录、仓外构建/输出和原预检由环境变量提供；不在仓库内保存原始日志。`SHIM_DIR` 必须是 box 共享槽 shim 目录，保持其 PATH 第一位。所有构建/测试工具均用普通命令名。
+从仓库根执行，依赖目录、仓外构建/输出和原预检由环境变量提供；`RAW_OUT` 必须在仓库外。`SHIM_DIR` 必须是 box 共享槽 shim 目录，保持其 PATH 第一位。所有构建/测试工具均用普通命令名。以下采集命令仅供另行复现，本次精简没有派发构建或数值采集。
 
 ```bash
 set -eu
@@ -406,10 +408,12 @@ quiet_window || exit 2
 rc=0
 python3 -B "$d/profile_run.py" collect --build "$b" --out "$out/baseline" --mode baseline || rc=$?
 python3 -B "$d/profile_run.py" summarize --run "$out/baseline" --out "$out/baseline-summary.json"
-# 不因失败自动重跑。仅在 baseline-summary 的 gate.passed 为 true 且资源合格时派发副跑。
-if python3 - "$out/baseline-summary.json" <<'CHECK'
+# 不因失败自动重跑。原文核对成功、原门通过且资源合格时才派发副跑。
+if python3 -B "$d/profile_run.py" verify --evidence "$out/baseline-summary.json" >"$out/baseline-verified.json" &&
+   python3 - "$out/baseline-verified.json" <<'CHECK'
 import json, sys
-sys.exit(0 if json.load(open(sys.argv[1]))["gate"]["passed"] else 1)
+verdict = json.load(open(sys.argv[1]))
+sys.exit(0 if verdict["valid"] and verdict["gate_passed"] else 1)
 CHECK
 then
   quiet_window || exit 2
@@ -432,6 +436,22 @@ ctest --test-dir "$b" -j1 -V --no-tests=error -R '^solve_vem_thin_amg_sym_spd$' 
 
 `summarize` 可在 collect 非零后单独执行，输出返回码与结果不受总结命令的成功状态覆盖。每个输出目录必须不存在；诊断要求同级 `baseline/run.json` 已通过并复核该目录的资源记录，核对构建、库、预检、二进制与源哈希。JSONL 只容忍最后一条未完成记录，不丢弃已 flush 样本；重复、乱序、跨跑/PID/启动时间不匹配会报错。新采集的 host 行含 run_id；旧版未带身份的 host 行只按其所在 run 目录归属，不能将其拼入其他运行。外部 trace 可在仓外 `run.json` 的 trace 数组补充：kind=enter/return，span_id/parent_id，stage、tid、monotonic_ns 和上述完整身份键；不把 stdout 到达时间伪装成 trace。当前工具不会自动安装或注入追踪器。
 
+`summarize` 默认写摘要，并把完整原始 JSON 和拆出的字段写到输出文件同级的 `<文件主名>-raw/`，可用 `--raw-dir` 指定仓外目录。写出严格限制摘要不超过 60000 字节，超限报错而不截断数值。已有文件内容不同会拒绝覆盖。仅整理现有证据时使用 `compact`，不执行求解器：
+
+```bash
+d=solvers/fem/docs/vem_thin_spd_profile
+# RAW_EVIDENCE 指向本地归档目录，完整原始 evidence 已保存在其中。
+python3 -B "$d/profile_run.py" compact \
+  --input "${RAW_EVIDENCE:?}/evidence-original.json" \
+  --out "$d/evidence.json" --raw-dir "$RAW_EVIDENCE"
+python3 -B "$d/profile_run.py" verify \
+  --evidence "$d/evidence.json" --raw-dir "$RAW_EVIDENCE"
+python3 -m pytest "$d/test_profile_run.py" -q
+python3 -m json.tool "$d/evidence.json" >/dev/null
+```
+
+`verify` 先用摘要检查原 600 s、返回码、完整性与资源否决条件，再核对所有本地文件的字节数和 SHA-256、拆出字段与完整原文的一致性，以及摘要全部保留值与原文的一致性。完整原文缺失、任一分拆文件缺失或哈希不符时，输出 `原始数据不可核`、`valid=false`、`gate_passed=false`，退出 1；不将摘要中保存的历史绿门当成此次验证通过。`validate_evidence(summary, raw_directory)` 同样必须找到并核对原文。结构校验 `valid=true` 也不替代原门：原门为红时 `gate_passed` 仍为 false。历史完整输入的原结构校验接口保持可用。
+
 
 ## 验证、偏离与交付边界
 
@@ -447,7 +467,9 @@ shim 修订从合并后的 HEAD `a651481f6abf988fc291ea251aedb395c9853b05` 追�
 
 相对原计划的偏离：首次诊断采集在派发测试前，因工具将同一完整 CTest 流重复解析而停止；保留 `diagnostic-parser-failure` 工件，新增回归测试后修正，原数值测试没有重复执行。复用已有 Release 构建而非另开构建目录，并保留现有 PieceUnion 配置前置条件；精确跟踪不可用，子阶段和分阶段资源对齐未完成；baseline 无周期性目标内存采样，借助原 HWM 字段、两次快照和 host 监视；离线解析/校验在基线期间继续完善，采集器 SHA 各自保留，两个程序运行的产品/注册/依赖输入保持独立锁定。排队后资源检查有轮询延迟，已明确上界；没有将该延迟或队列算入 CTest 墙钟。若基线未通过或资源停手，诊断不派发，这是 brief 停手规则的应用。未改产品、夹具、既有注册、数值阈值、预检或预算。
 
-关键工件 SHA-256（完整清单见 JSON，名称是仓外工件逻辑名）：
+本次仅拆分 HEAD `2fff224bb1bd35d7ff7a18bad5b1beb69f4f2bdb` 上的既有 evidence，未重跑重型采集，未改变任何测量值或门值。摘要为 54944 字节。新增 6 项回归覆盖默认摘要写出、逐文件哈希/缺失否决、逐字节原文保存、摘要篡改否决和 60000 字节上限；测试使用合成输入，原有 68 项保留。历史三次修订的完整工具和验收清单改由本地 `revision_details.json` 保存。
+
+关键工件 SHA-256（完整清单见本地 `artifact_manifest.json`，名称是仓外工件逻辑名）：
 
 | 工件 | SHA-256 |
 | --- | --- |
