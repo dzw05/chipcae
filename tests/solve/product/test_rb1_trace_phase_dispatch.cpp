@@ -303,15 +303,21 @@ struct FvmCase {
         require(metadata.flush().good(), "write FVM stack metadata");
     }
 
-    void no_results(bool mechanical = false) const {
+    void no_results(int expected_code, bool mechanical = false) const {
         namespace io = chipcae::io;
-        bool running = false;
+        bool running = false, exited = false;
         for (const auto& event : io::EventLogReader(output / "events.bin").read_from(0)) {
             require(!std::holds_alternative<io::OutputAvailable>(event.payload),
                     "rejected FVM entry advertised a solve step");
+            if (const auto* exit = std::get_if<io::KernelExit>(&event.payload)) {
+                require(exit->exit_code == expected_code && exit->last_completed_window == 0,
+                        "FVM rejection must report the input error and zero completed windows");
+                exited = true;
+            }
             if (const auto* state = std::get_if<io::State>(&event.payload))
                 running |= state->value == io::State::Value::running;
         }
+        require(exited, "missing FVM rejection exit event");
         // Even a mechanical-only run constructs the thermal problem before entering
         // the running state. Both old guards produce exactly the same diagnostic.
         if (mechanical)
@@ -347,7 +353,7 @@ void mechanical_rejection(bool opening, bool omit_conductivity = false) {
     const std::string field = opening ? "role opening" : "orientation vertical";
     invalid([&] { (void)app::run_fvm(f.in, run.output); },
             "layer L1 copper " + field + " not supported until solve-via-vertical-mixing");
-    run.no_results(true);
+    run.no_results(chipcae::ErrorCode::INPUT_INVALID, true);
 }
 
 void product_without_conductivity() {
@@ -701,6 +707,21 @@ void check_component(double got, double reference, const std::string& field, boo
         near(got, reference, field, tol);
 }
 
+void check_product_tensor(const app::product::pf::Cell& cell,
+                          const app::Constitutive& ref,
+                          bool exact) {
+    require(cell.material.C.has_value(), "mixed product cell has a stiffness tensor");
+    for (int r = 0; r < 6; ++r)
+        for (int c = 0; c < 6; ++c)
+            check_component((*cell.material.C)[static_cast<std::size_t>(6 * r + c)],
+                            ref.C(r, c),
+                            "product C",
+                            exact,
+                            1e-12L);
+    for (int d = 0; d < 3; ++d)
+        check_component(cell.material.alpha3[d], ref.alpha[d], "product alpha3", exact, 1e-12L);
+}
+
 void product_values(const Fixture& f,
                     Entry entry,
                     const Material& base,
@@ -724,17 +745,27 @@ void product_values(const Fixture& f,
         const bool exact = entry != Entry::Opening && !vertical_interior;
         const auto ref = vertical_interior ? app::mixture_vertical(base, inclusion, phi)
                                            : app::mixture(base, inclusion, phi);
-        require(cell.material.C.has_value(), "mixed product cell has a stiffness tensor");
-        for (int r = 0; r < 6; ++r)
-            for (int c = 0; c < 6; ++c)
-                check_component((*cell.material.C)[static_cast<std::size_t>(6 * r + c)],
-                                ref.C(r, c),
-                                "product C",
-                                exact,
-                                1e-12L);
-        for (int d = 0; d < 3; ++d)
-            check_component(cell.material.alpha3[d], ref.alpha[d], "product alpha3", exact, 1e-12L);
+        check_product_tensor(cell, ref, exact);
     }
+}
+
+chipcae::io::ResultsPartition read_thermal_stack(app::RunInputs& in) {
+    const FvmCase run(in);
+    require(app::run_fvm(in, run.output) == 0, "thermal-only run failed");
+    const chipcae::io::ResultsReader reader(run.output / "out" / "step-0.vtkhdf");
+    auto cells = reader.read_hex(in.fields);
+    const auto count = in.stack.layers.size();
+    require(cells.elem_gid.size() == count && cells.layer_id.size() == count &&
+                cells.copper_fraction.size() == count &&
+                cells.conductivity_diag.size() == 3 * count,
+            "one GID, layer, fraction and three conductivities per thermal cell");
+    std::set<std::size_t> parents;
+    for (std::size_t cell = 0; cell < count; ++cell) {
+        const auto gid = static_cast<std::size_t>(cells.elem_gid[cell]);
+        require(gid < count && parents.insert(gid).second, "unique thermal parent GID");
+        require(static_cast<std::size_t>(cells.layer_id[cell]) == gid + 1, "thermal layer/GID");
+    }
+    return cells;
 }
 
 void thermal_values(Fixture& f, Entry entry, const Material& base, const Material& inclusion) {
@@ -754,20 +785,10 @@ void thermal_values(Fixture& f, Entry entry, const Material& base, const Materia
     last.name = "L" + std::to_string(in.stack.layers.size());
     in.stack.layers.push_back(last);
 
-    const FvmCase run(in);
-    require(app::run_fvm(in, run.output) == 0, "thermal-only run failed");
-    const chipcae::io::ResultsReader reader(run.output / "out" / "step-0.vtkhdf");
-    const auto cells = reader.read_hex(in.fields);
+    const auto cells = read_thermal_stack(in);
     const auto count = in.stack.layers.size();
-    require(cells.elem_gid.size() == count && cells.layer_id.size() == count &&
-                cells.copper_fraction.size() == count &&
-                cells.conductivity_diag.size() == 3 * count,
-            "one GID, layer, fraction and three conductivities per thermal cell");
-    std::set<std::size_t> parents;
     for (std::size_t cell = 0; cell < count; ++cell) {
         const auto gid = static_cast<std::size_t>(cells.elem_gid[cell]);
-        require(gid < count && parents.insert(gid).second, "unique thermal parent GID");
-        require(static_cast<std::size_t>(cells.layer_id[cell]) == gid + 1, "thermal layer/GID");
         const bool dielectric = gid == 0 || gid + 1 == count;
         const double phi = dielectric ? 0 : f.arrays.copper_phi.at(gid - 1);
         bytes(cells.copper_fraction[cell], phi, "thermal fraction by GID");
@@ -783,6 +804,60 @@ void thermal_values(Fixture& f, Entry entry, const Material& base, const Materia
                             ref[d],
                             "VTKHDF conductivity_diag",
                             exact,
+                            1e-13L);
+    }
+}
+
+void mixed_stack() {
+    // All layers share a base. The first two also share the metal reference, so
+    // caching the law by either material ID would misclassify the middle layer.
+    Fixture f;
+    auto& base = f.in.materials.at("synthetic");
+    base.k = 2;
+    const auto& metal = f.in.materials.at("copper");
+    auto fill = base;
+    fill.id = "mask-void-fill";
+    fill.E = 2e7;
+    fill.alpha = 0;
+    fill.k = .125;
+    f.in.materials.emplace(fill.id, fill);
+    auto& layers = f.in.stack.layers;
+    layers[0].copper = layers[1].copper;
+    layers[2].copper = layers[1].copper;
+    layers[1].copper->orientation = "vertical";
+    layers[2].copper->role = "opening";
+    layers[2].copper->metal = fill.id;
+    constexpr std::array<double, 3> fractions{.25, .5, .75};
+    for (std::size_t i = 0; i < layers.size(); ++i)
+        layers[i].copper->fraction = fractions[i];
+
+    f.arrays.copper_layer_of_layer = {2, 0, 1};
+    f.arrays.copper_phi = {.5, .75, .25};
+    f.grid = take(fv::build_grid(f.arrays), "mixed stack grid");
+    const auto p = app::product::problem(f.in, f.arrays, nullptr, f.grid);
+    const std::array tensors{app::mixture(base, metal, .25),
+                             app::mixture_vertical(base, metal, .5),
+                             app::mixture(base, fill, .75)};
+    require(p.cells.size() == layers.size(), "one product cell per mixed layer");
+    std::set<std::size_t> parents;
+    for (const auto& cell : p.cells) {
+        const auto gid = static_cast<std::size_t>(cell.parent_elem_gid);
+        require(parents.insert(gid).second, "unique mixed stack parent GID");
+        check_product_tensor(cell, tensors.at(gid), gid == 0);
+    }
+
+    // The two planar conductivities are exactly representable weighted sums.
+    const std::array<std::array<Real, 3>, 3> conductivity{
+        {{101.5, 101.5, 101.5}, oracle(base, metal, .5).k, {.59375, .59375, .59375}}};
+    const auto cells = read_thermal_stack(f.in);
+    for (std::size_t i = 0; i < cells.elem_gid.size(); ++i) {
+        const auto gid = static_cast<std::size_t>(cells.elem_gid[i]);
+        bytes(cells.copper_fraction[i], fractions.at(gid), "mixed stack fraction");
+        for (std::size_t d = 0; d < 3; ++d)
+            check_component(cells.conductivity_diag[3 * i + d],
+                            static_cast<double>(conductivity[gid][d]),
+                            "mixed stack conductivity",
+                            gid == 0,
                             1e-13L);
     }
 }
@@ -825,7 +900,7 @@ app::InputError rejected_entry(Fixture& f, bool thermal) {
         return input_error([&] { (void)app::product::problem(f.in, f.arrays, nullptr, f.grid); });
     const FvmCase run(f.in);
     auto error = input_error([&] { (void)app::run_fvm(f.in, run.output); });
-    run.no_results();
+    run.no_results(error.code);
     return error;
 }
 
@@ -1059,17 +1134,27 @@ void invalid_inputs_by_signature() {
                [&] { (void)app::detail::copper_entry_mixture(opening, m, i, phi); });
     }
     for (double phi : {0., .5, 1.}) {
-        for (double km : {0., -1., nan})
+        for (double km : {0., -1., nan}) {
             reject("copper_vertical_conductivity km",
                    [&] { app::copper_vertical_conductivity(km, i.k, phi, k); });
-        for (double ki : {0., -1., inf})
+            reject("opening conductivity km",
+                   [&] { app::detail::copper_entry_conductivity(opening, km, i.k, phi, k); });
+        }
+        for (double ki : {0., -1., inf}) {
             reject("copper_vertical_conductivity ki",
                    [&] { app::copper_vertical_conductivity(m.k, ki, phi, k); });
+            reject("opening conductivity ki",
+                   [&] { app::detail::copper_entry_conductivity(opening, m.k, ki, phi, k); });
+        }
     }
     for (bool inclusion : {false, true}) {
         auto check = [&](const Material& bad) {
             reject(inclusion ? "mixture_vertical inclusion" : "mixture_vertical matrix", [&] {
                 (void)app::mixture_vertical(inclusion ? m : bad, inclusion ? bad : i, .5);
+            });
+            reject(inclusion ? "opening fill" : "opening matrix", [&] {
+                (void)app::detail::copper_entry_mixture(
+                    opening, inclusion ? m : bad, inclusion ? bad : i, .5);
             });
         };
         const auto phase = inclusion ? i : m;
@@ -1124,6 +1209,7 @@ int main(int argc, char** argv) {
     timed("opening endpoint phases", [] { endpoint_phases(true); });
     timed("invalid_inputs_by_signature", invalid_inputs_by_signature);
     entry_enums(suite);
+    timed("per-layer dispatch in a mixed stack", mixed_stack);
     for (bool thermal : {false, true}) {
         const std::string prefix = thermal ? "FVM thermal " : "product ";
         timed(prefix + "planar metal", [&] { entry_values(Entry::Planar, thermal); });
@@ -1140,7 +1226,7 @@ int main(int argc, char** argv) {
     timed("product mechanical-only without conductivity", product_without_conductivity);
     std::cout << "Entry coverage:\n"
                  "product::problem tensors and FVM thermal VTKHDF conductivity for planar metal, "
-                 "vertical metal and planar opening\n"
+                 "vertical metal and planar opening, separately and in one stack\n"
                  "Entry guard and both adapters reject unknown enums and opening/vertical\n"
                  "Both adapters reject missing fill and metal references\n"
                  "Legacy guard, isolated FEM and mechanical-only FVM reject vertical metal and "
