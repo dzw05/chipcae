@@ -208,6 +208,7 @@ struct System {
     }
 
     void verify(Mat matrix, Vec rhs) const {
+        require(a.value != matrix && b.value != rhs, "controls own independent A and b");
         PetscInt bs{}, copy_bs{}, n{}, begin{}, end{};
         check(MatGetBlockSize(matrix, &bs));
         check(MatGetBlockSize(a, &copy_bs));
@@ -225,6 +226,11 @@ struct System {
         for (std::size_t i = 0; i < source.size(); ++i) {
             check(VecEqual(source[i], duplicate[i], &same));
             require(same && source[i] != duplicate[i], "independent identical near-null mode");
+            for (std::size_t j = 0; j <= i; ++j) {
+                PetscScalar dot{};
+                check(VecDot(duplicate[i], duplicate[j], &dot));
+                near(dot, i == j ? 1. : 0., 1e-10, 5.5e-6, "orthonormal rigid modes");
+            }
         }
     }
 };
@@ -419,12 +425,39 @@ void lu_reference(const System& system, Vector& x) {
     require(reason > 0 && std::isfinite(r) && r <= 1e-10, "LU reference true residual <= 1e-10");
 }
 
+void verify_fixed_row(const System& system, Vec lu, PetscInt index, double prescribed) {
+    PetscInt count{};
+    const PetscInt* cols{};
+    const PetscScalar* entries{};
+    check(MatGetRow(system.a, index, &count, &cols, &entries));
+    double diagonal = 0, off_diagonal = 0;
+    for (PetscInt j = 0; j < count; ++j) {
+        if (cols[j] == index)
+            diagonal = entries[j];
+        else
+            off_diagonal += std::abs(entries[j]);
+    }
+    check(MatRestoreRow(system.a, index, &count, &cols, &entries));
+    near(diagonal, 1, 1e-12, 0, "fixed unit diagonal");
+    near(off_diagonal, 0, 1e-12, 0, "fixed row has no coupling");
+    PetscScalar value{};
+    check(VecGetValues(lu, 1, &index, &value));
+    near(value, prescribed, 1e-12, 0, "fixed LU displacement");
+    check(VecGetValues(system.b, 1, &index, &value));
+    near(value, 0, 1e-12, 0, "fixed RHS");
+    for (Vec mode : rigid_modes(system.a)) {
+        check(VecGetValues(mode, 1, &index, &value));
+        near(value, 0, 1e-12, 0, "fixed component excluded from rigid mode");
+    }
+}
+
 void verify_plate(const pf::Result& result,
                   const pf::Problem& problem,
                   const Blocks& blocks,
+                  const System& system,
                   Vec lu) {
     require(result.nodes.size() == 1377 && result.displacement.size() == 4131 &&
-                blocks.size() == 81,
+                result.free_dofs == 4131 - 6 && blocks.size() == 81,
             "9 by 9 by 17 Hex27 nodes and 81 columns");
     // Map the structured lattice independently. Each column must contain all
     // three components at every z in increasing (z, global dof) order.
@@ -449,6 +482,7 @@ void verify_plate(const pf::Result& result,
                 if (auto prescribed = problem.essential(node, d)) {
                     ++fixed;
                     near(result.displacement[row + d], *prescribed, 1e-12, 0, "fixed displacement");
+                    verify_fixed_row(system, lu, block[k + d], *prescribed);
                 }
             }
         }
@@ -508,16 +542,19 @@ void acceptance() {
         std::cerr << "product rejected: " << result.error().reason << '\n';
     if (product.finest_pc.empty())
         throw std::runtime_error(result ? "missing GAMG observation" : result.error().reason);
+    System direct;
+    direct.copy(system.a, system.b);
     jacobi_control(system, product);
+    direct.verify(system.a, system.b);
     Vector reference;
-    lu_reference(system, reference);
+    lu_reference(direct, reference);
     const auto solution = take(std::move(result), "thin Hex27 CG/GAMG must converge");
     require(reason > 0 && steps <= 1000 && solution.reason == reason &&
                 solution.iterations == steps && solution.pc_used == "gamg",
             "positive product CG/GAMG reason");
     require(std::isfinite(r) && r <= 1e-7, "independent true relative residual <= 1e-7");
     require(product.finest_pc == PCSHELL, "applicable plate must use the column shell");
-    verify_plate(solution, fixture.problem, blocks, reference);
+    verify_plate(solution, fixture.problem, blocks, system, reference);
 }
 
 using Nodes = std::vector<pf::Point>;
@@ -622,10 +659,14 @@ void check_action(PC pc, Mat a, PetscInt begin, PetscInt end) {
 
     // Build the oracle by explicit set intersection, never from the PC's IS.
     Blocks expected;
+    std::size_t splits = 0;
     for (auto block : complete) {
-        std::erase_if(block, [=](auto row) { return row < begin || row >= end; });
+        const auto remote =
+            std::erase_if(block, [=](auto row) { return row < begin || row >= end; });
         if (block.empty())
             continue;
+        if (remote)
+            ++splits;
         expected.push_back(block);
         const auto n = block.size();
         std::vector<std::vector<double>> principal(n, std::vector<double>(n));
@@ -643,6 +684,8 @@ void check_action(PC pc, Mat a, PetscInt begin, PetscInt end) {
     }
     const auto* partition = pf::internal::column_partition(pc);
     require(partition && read_blocks(*partition, begin, end) == expected, "applied shell IS");
+    require(partition->split_columns == splits,
+            "only partially owned nonempty columns count as local splits");
     std::cout << "helper ownership=[" << begin << ',' << end << ") blocks=" << expected.size()
               << " local_splits=" << partition->split_columns << '\n';
 }
@@ -684,7 +727,7 @@ void helper(Case test) {
     if (test == Case::Singular) {
         fvm_test::rejected(configured, "singular column");
         const auto& why = configured.error().reason;
-        require(why.find("block") != why.npos && why.find('1') != why.npos &&
+        require(configured.error().path == "vem/solver" && why.find("block 1") != why.npos &&
                     (why.find("LU") != why.npos || why.find("factor") != why.npos),
                 "preserve LU failure and failing block 1, got " + why);
         return;
@@ -704,9 +747,9 @@ void helper(Case test) {
     check_action(pc_of(solver), a, begin, end);
 }
 
-void unchanged_path(const Fixture& f) {
+pf::Result solve_multilevel(const Fixture& f, const std::function<void(PC)>& inspect) {
     bool observed = false;
-    const auto solution =
+    auto solution =
         take(pf::internal::solve_observed(
                  f.grid,
                  f.heat,
@@ -715,28 +758,33 @@ void unchanged_path(const Fixture& f) {
                      if (assembled)
                          return;
                      auto mg = pc_of(ksp);
-                     require(type_of(ksp) == KSPCG && type_of(mg) == PCGAMG,
-                             "ineligible mesh keeps CG/GAMG");
+                     require(type_of(ksp) == KSPCG && type_of(mg) == PCGAMG, "live CG/GAMG");
                      PetscInt levels{};
                      check(PCMGGetLevels(mg, &levels));
-                     require(levels > 1, "ineligible geometry exercises multilevel GAMG");
+                     require(levels > 1, "geometry exercises multilevel GAMG");
                      const auto finest = level_solver(mg, levels - 1);
-                     require(type_of(finest) == KSPCHEBYSHEV && type_of(pc_of(finest)) == PCJACOBI,
-                             "ineligible geometry retains Chebyshev and point Jacobi");
+                     require(type_of(finest) == KSPCHEBYSHEV, "finest Chebyshev retained");
+                     inspect(pc_of(finest));
                      observed = true;
                  }),
-             "ineligible mesh");
+             "multilevel product solve");
     require(observed && solution.reason > 0 && solution.pc_used == "gamg",
-            "original solve succeeds");
+            "observed CG/GAMG solve succeeds");
+    return solution;
 }
 
-void mixed_and_irregular() {
-    Fixture f(fvm_test::cube(2));
-    // A stepped top surface breaks extrusion. Supply the same seven subcells
-    // to the thermal map so each CV still has its full quadrature measure.
-    f.problem.cells.pop_back();
+void unchanged_path(const Fixture& f) {
+    solve_multilevel(f, [](PC pc) {
+        require(type_of(pc) == PCJACOBI, "ineligible geometry retains point Jacobi");
+    });
+}
+
+// After removing a mechanical cell, give each remaining cell its own matching
+// thermal CV so the quadrature still covers that CV's full measure.
+void rebuild_thermal_grid(Fixture& f) {
     std::vector<fvm_test::Poly> cells;
     for (auto& cell : f.problem.cells) {
+        cell.source_cv = cells.size();
         cells.push_back(fvm_test::prism(cell.footprint, cell.z0, cell.z1));
         cell.parent_elem_gid = 0;
     }
@@ -744,6 +792,57 @@ void mixed_and_irregular() {
     f.problem.heat_capacity.assign(cells.size(), 1);
     f.heat.T_cell.assign(cells.size(), 120);
     f.heat.T_face.assign(f.grid.faces.size(), 120);
+}
+
+void disconnected_stacks() {
+    // The gap separates a one-layer stack from a two-layer stack. Every
+    // planar Q2 site occurs in both bodies, with 3 and 5 distinct heights.
+    Fixture f(fvm_test::boxes({{0, 1}, {0, 1}, {0, .25, .5, .75, 1}}, true));
+    f.problem.cells.erase(f.problem.cells.begin() + 1);
+    rebuild_thermal_grid(f);
+    fvm_test::rejected(pf::solve(f.grid, f.heat, f.problem), "free upper stack", "rigid mode");
+    f.problem.essential = [bottom = f.problem.essential](pf::Point x, std::size_t d) {
+        if (x[2] >= .5)
+            x[2] -= .5;
+        return bottom(x, d);
+    };
+    Blocks blocks;
+    const auto result = solve_multilevel(f, [&](PC pc) {
+        require(type_of(pc) == PCSHELL, "regular disconnected stacks require column smoothing");
+        const auto* partition = pf::internal::column_partition(pc);
+        require(partition && partition->split_columns == 0, "complete component-local columns");
+        blocks = read_blocks(*partition, 0, 216);
+    });
+    require(result.nodes.size() == 72 && result.free_dofs == 216 - 12 && blocks.size() == 18,
+            "two independently constrained 3 by 3 footprints");
+    std::size_t lower = 0;
+    for (const auto& block : blocks) {
+        const auto& base = result.nodes[static_cast<std::size_t>(block.front()) / 3];
+        const bool upper = base[2] >= .5;
+        if (!upper)
+            ++lower;
+        require(block.size() == (upper ? 15u : 9u), "column length follows its own stack");
+        for (std::size_t i = 0; i < block.size(); ++i) {
+            const auto row = static_cast<std::size_t>(block[i]);
+            const auto& node = result.nodes[row / 3];
+            require(row % 3 == i % 3, "ordered xyz components");
+            near(node[0], base[0], 1e-12, 0, "stack x");
+            near(node[1], base[1], 1e-12, 0, "stack y");
+            near(node[2],
+                 (upper ? .5 : 0.) + .125 * static_cast<double>(i / 3),
+                 1e-12,
+                 0,
+                 "ordered heights do not cross the gap");
+        }
+    }
+    require(lower == 9, "nine columns per connected body");
+}
+
+void mixed_and_irregular() {
+    Fixture f(fvm_test::cube(2));
+    // A stepped top surface breaks extrusion.
+    f.problem.cells.pop_back();
+    rebuild_thermal_grid(f);
     unchanged_path(f);
     Fixture mixed(fvm_test::cube(2));
     for (auto& cell : mixed.problem.cells)
@@ -774,8 +873,20 @@ void input_contracts() {
         fvm_test::rejected(pf::solve(f.grid, f.heat, p), "product validation", why);
     };
     reject([](auto& p) { p.preconditioner = "GAMG"; }, "invalid product preconditioner");
+    reject([](auto& p) { p.preconditioner.reset(); }, "missing preconditioner");
     reject([](auto& p) { p.cells.clear(); }, "missing cells");
     reject([](auto& p) { p.heat_capacity.clear(); }, "missing thermal");
+    fvm_test::rejected(pf::solve({}, f.heat, f.problem), "empty grid", "missing thermal");
+    auto missing = f.heat;
+    missing.T_cell.clear();
+    fvm_test::rejected(pf::solve(f.grid, missing, f.problem),
+                       "missing cell temperatures",
+                       "inconsistent field sizes");
+    missing = f.heat;
+    missing.T_face.clear();
+    fvm_test::rejected(pf::solve(f.grid, missing, f.problem),
+                       "missing face temperatures",
+                       "inconsistent field sizes");
     reject([](auto& p) { p.cells[0].footprint[0][0] = std::numeric_limits<double>::infinity(); },
            "nonfinite prism geometry");
     reject([](auto& p) { p.cells[0].z1 = p.cells[0].z0; }, "invalid prism geometry");
@@ -802,6 +913,8 @@ void input_contracts() {
 int main(int argc, char** argv) {
     fvm_test::PetscSession session(argc, argv);
     fvm_test::Suite suite;
+    // Flush the KSP view and measurements before each product diagnostic.
+    std::clog.tie(&std::cout);
     std::cout << std::setprecision(17);
     suite.run("thin plate product", acceptance);
     suite.run("stable representatives and components", representatives);
@@ -810,6 +923,7 @@ int main(int argc, char** argv) {
     suite.run("block action with empty owner at np2", [] { helper(Case::EmptyOwner); });
     suite.run("singular block diagnostic", [] { helper(Case::Singular); });
     suite.run("one-level coarse solve", [] { helper(Case::OneLevel); });
+    suite.run("disconnected stacks with unequal column lengths", disconnected_stacks);
     suite.run("mixed, VEM and irregular fallback", mixed_and_irregular);
     suite.run("product validation and zero RHS", input_contracts);
     return suite.finish();
