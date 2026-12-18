@@ -23,43 +23,150 @@ void put(std::ostream& out, U x) {
 void put_i64(std::ostream& out, std::int64_t x) {
     put(out, std::bit_cast<std::uint64_t>(x));
 }
-bool uniform_layer_counts(const EcadModel& model, std::vector<mesh::Local>& counts) {
-    counts.assign(model.layers.size(), 1);
-    for (const auto& layer : model.layers)
-        if (!(layer.thickness_m > 0) || !std::isfinite(layer.thickness_m))
-            return false;
+struct LayerPlan {
+    mesh::Local count = 1;
+    double grading = 1;
+    mesh::GradingMode mode = mesh::GradingMode::Monotone;
+    double endpoint = 0;
+};
 
-    const auto dz = [&](std::size_t i) { return model.layers[i].thickness_m / counts[i]; };
+bool ratio_ok(double left, double right) {
+    return std::max(left / right, right / left) <= 2;
+}
+
+// Match plan_z's half-sum and multiplication order, including its odd center.
+bool layer_weights(const LayerPlan& plan, std::vector<double>& weights, double& sum) {
+    weights.assign(static_cast<std::size_t>(plan.count), 1);
+    sum = static_cast<double>(plan.count);
+    if (plan.mode == mesh::GradingMode::Symmetric) {
+        const auto half = plan.count / 2;
+        double half_sum = 0, weight = 1;
+        for (mesh::Local k = 0; k < half; ++k) {
+            weights[static_cast<std::size_t>(k)] = weight;
+            weights[static_cast<std::size_t>(plan.count - 1 - k)] = weight;
+            half_sum += weight;
+            if (!std::isfinite(half_sum))
+                return false;
+            if (k + 1 < half || plan.count % 2 != 0) {
+                weight *= plan.grading;
+                if (!std::isfinite(weight))
+                    return false;
+            }
+        }
+        sum = 2 * half_sum;
+        if (plan.count % 2 != 0) {
+            weights[static_cast<std::size_t>(half)] = weight;
+            sum += weight;
+        }
+    }
+    return sum > 0 && std::isfinite(sum);
+}
+
+bool layer_plans(const EcadModel& model, std::vector<LayerPlan>& plans, std::size_t& scans) {
+    plans.assign(model.layers.size(), {});
+    scans = 0;
+    for (std::size_t i = 0; i < plans.size(); ++i) {
+        const double thickness = model.layers[i].thickness_m;
+        if (!(thickness > 0) || !std::isfinite(thickness))
+            return false;
+        plans[i].endpoint = thickness;
+    }
+    std::vector<double> weights;
+    const auto maximum = std::numeric_limits<mesh::Local>::max();
     bool changed;
     do {
+        if (scans == std::numeric_limits<std::size_t>::max())
+            return false;
+        ++scans;
         changed = false;
-        for (std::size_t i = 1; i < counts.size(); ++i) {
-            auto thick = i - 1;
-            auto thin = i;
-            if (dz(thick) < dz(thin))
-                std::swap(thick, thin);
-            const double limit = 2 * dz(thin);
-            if (dz(thick) <= limit)
+        for (std::size_t i = 1; i < plans.size(); ++i) {
+            const double left = plans[i - 1].endpoint, right = plans[i].endpoint;
+            if (ratio_ok(left, right))
                 continue;
-
-            // Find the first admissible count using the actual divided height.
-            // This avoids rounding a near-integer quotient across a ceil boundary.
-            const double thickness = model.layers[thick].thickness_m;
-            auto low = counts[thick];
-            auto high = std::numeric_limits<mesh::Local>::max();
-            if (thickness / high > limit)
+            const auto thick = left > right ? i - 1 : i;
+            double d = std::min(left, right);
+            // Earlier interfaces passed, so only the right layer can have a second violation.
+            if (thick == i && i + 1 < plans.size() && right / plans[i + 1].endpoint > 2)
+                d = std::min(d, plans[i + 1].endpoint);
+            const double limit = 2 * d;
+            if (!std::isfinite(limit))
                 return false;
-            while (high - low > 1) {
-                const auto mid = low + (high - low) / 2;
-                if (thickness / mid > limit)
-                    low = mid;
-                else
-                    high = mid;
+            const double thickness = model.layers[thick].thickness_m;
+            const auto admissible = [&](double endpoint) {
+                return endpoint <= limit && endpoint / d <= 2;
+            };
+
+            // Compare actual quotients, never ceil(T/limit), at the integer boundary.
+            mesh::Local low = 0, high = maximum;
+            const bool uniform_available = admissible(thickness / high);
+            if (uniform_available) {
+                while (high - low > 1) {
+                    const auto mid = low + (high - low) / 2;
+                    if (admissible(thickness / mid))
+                        high = mid;
+                    else
+                        low = mid;
+                }
             }
-            counts[thick] = high;
+            LayerPlan selected{high, 1, mesh::GradingMode::Monotone, thickness / high};
+            bool found = uniform_available;
+            // Only a strictly smaller symmetric count can beat the uniform candidate.
+            for (mesh::Local n = 3; !uniform_available || n < high;) {
+                LayerPlan candidate{n, 1.8, mesh::GradingMode::Symmetric, 0};
+                double sum;
+                if (!layer_weights(candidate, weights, sum))
+                    return false;
+                candidate.endpoint = thickness / sum;
+                double previous = 0;
+                for (double weight : weights) {
+                    const double dz = thickness * weight / sum;
+                    if (!(dz > 0) || !std::isfinite(dz) ||
+                        (previous > 0 && !ratio_ok(previous, dz)))
+                        return false;
+                    previous = dz;
+                }
+                if (admissible(candidate.endpoint)) {
+                    selected = candidate;
+                    found = true;
+                    break;
+                }
+                if (n == maximum)
+                    return false;
+                ++n;
+            }
+            if (!found || !(selected.endpoint > 0) || !(selected.endpoint < plans[thick].endpoint))
+                return false;
+            plans[thick] = selected;
             changed = true;
+            break; // Recheck from the left before processing any later interface.
         }
     } while (changed);
+
+    // Verify both nominal widths and the emitted, snapped axis before any output opens.
+    double z = 0, previous_dz = 0, previous_actual = 0;
+    for (std::size_t i = 0; i < plans.size(); ++i) {
+        const auto& plan = plans[i];
+        double sum;
+        if (!layer_weights(plan, weights, sum))
+            return false;
+        const double thickness = model.layers[i].thickness_m;
+        const double end = z + thickness;
+        if (!std::isfinite(end))
+            return false;
+        for (mesh::Local k = 0; k < plan.count; ++k) {
+            const double dz = thickness * weights[static_cast<std::size_t>(k)] / sum;
+            const double next = z + dz;
+            const double point = k + 1 == plan.count ? end : next;
+            const double actual = point - z;
+            if (!(dz > 0) || !std::isfinite(dz) || !std::isfinite(point) || !(point > z) ||
+                (previous_dz > 0 && !ratio_ok(previous_dz, dz)) ||
+                (previous_actual > 0 && !ratio_ok(previous_actual, actual)))
+                return false;
+            previous_dz = dz;
+            previous_actual = actual;
+            z = point;
+        }
+    }
     return true;
 }
 bool to_stack_impl(const EcadModel& model,
@@ -87,8 +194,9 @@ bool to_stack_impl(const EcadModel& model,
     if (!(context ? detail::validate_mapped_targets_openings(model, *context, error)
                   : validate_mapped_targets(model, error)))
         return false;
-    std::vector<mesh::Local> counts;
-    if (!uniform_layer_counts(model, counts))
+    std::vector<LayerPlan> plans;
+    std::size_t scans;
+    if (!layer_plans(model, plans, scans))
         return fail("invalid layer thickness or required element count exceeds range");
     std::vector<detail::ViaRingLayer> rings;
     try {
@@ -216,8 +324,12 @@ bool to_stack_impl(const EcadModel& model,
             out << ',';
         out << "{\"name\":\"" << l.name << "\",\"thickness\":" << l.thickness_m << ",\"kind\":\""
             << (l.copper || opening || rings[i].count ? "Patterned" : "Homogenized")
-            << "\",\"n_elem_min\":" << counts[i] << ",\"grading\":1,\"material\":\""
-            << (l.material.empty() ? "dielectric" : l.material) << '"';
+            << "\",\"n_elem_min\":" << plans[i].count;
+        if (plans[i].mode == mesh::GradingMode::Symmetric)
+            out << ",\"grading\":1.8,\"grading_mode\":\"symmetric\"";
+        else
+            out << ",\"grading\":1";
+        out << ",\"material\":\"" << (l.material.empty() ? "dielectric" : l.material) << '"';
         if (l.copper || opening || rings[i].count) {
             out << ",\"copper\":{\"metal\":\""
                 << (opening          ? opening->fill_material
