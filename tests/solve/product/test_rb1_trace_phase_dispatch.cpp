@@ -280,14 +280,16 @@ struct FvmCase {
         }
         require(yaml.flush().good(), "write FVM case");
 
-        // run_fvm consumes the in-memory stack. ResultsWriter copies its metadata.
+        // Positive cases reload this stack. Invalid inputs go directly to
+        // run_fvm so the schema cannot mask a missing solver guard.
         using Json = jsoncons::json;
         auto stack = Json::parse(R"({"id":"synthetic","unit":"m","outline":{"box":[0,0,1,1]},
                                      "symmetry":"none","package_type":"test","layers":[]})");
         for (const auto& layer : in.stack.layers) {
-            auto item =
-                Json::parse(R"({"kind":"Homogenized","thickness":1,"n_elem_min":1,"grading":1})");
+            auto item = Json::parse(R"({"thickness":1,"n_elem_min":1,"grading":1})");
+            item["kind"] = layer.copper ? "Patterned" : "Explicit";
             item["name"] = layer.name;
+            item["body"] = layer.body;
             item["material"] = layer.material;
             if (layer.copper) {
                 const auto& c = *layer.copper;
@@ -301,6 +303,13 @@ struct FvmCase {
         std::ofstream metadata(in.stack_path);
         metadata << stack;
         require(metadata.flush().good(), "write FVM stack metadata");
+    }
+
+    mesh::StackModel load_stack() const {
+        const auto schema =
+            std::filesystem::path(__FILE__).parent_path() / "../../../schema/stack-0.2.schema.json";
+        return take(mesh::load_stack(temp.path / "stackup.json", schema),
+                    "load FVM stack metadata");
     }
 
     void no_results(int expected_code, bool mechanical = false) const {
@@ -368,6 +377,7 @@ void product_without_conductivity() {
     f.in.materials.at("copper").k = 0;
     f.in.materials.at("synthetic").k = 0;
     const FvmCase run(f.in, true);
+    f.in.stack = run.load_stack();
     require(app::run_fvm(f.in, run.output) == 0, "mechanical-only product run failed");
     const chipcae::io::ResultsReader reader(run.output / "out" / "step-0.vtkhdf");
     const auto cells = reader.read_hex({"elem_gid", "U"});
@@ -751,10 +761,11 @@ void product_values(const Fixture& f,
 
 chipcae::io::ResultsPartition read_thermal_stack(app::RunInputs& in) {
     const FvmCase run(in);
+    const auto count = in.stack.layers.size();
+    in.stack = run.load_stack();
     require(app::run_fvm(in, run.output) == 0, "thermal-only run failed");
     const chipcae::io::ResultsReader reader(run.output / "out" / "step-0.vtkhdf");
     auto cells = reader.read_hex(in.fields);
-    const auto count = in.stack.layers.size();
     require(cells.elem_gid.size() == count && cells.layer_id.size() == count &&
                 cells.copper_fraction.size() == count &&
                 cells.conductivity_diag.size() == 3 * count,
@@ -769,11 +780,25 @@ chipcae::io::ResultsPartition read_thermal_stack(app::RunInputs& in) {
 }
 
 void thermal_values(Fixture& f, Entry entry, const Material& base, const Material& inclusion) {
+    auto& in = f.in;
+    const auto mixed = in.stack.layers.at(1);
+    // The same layer has a different fraction in each column. Its scalar stack
+    // fraction cannot substitute for the CV fraction during dispatch.
+    const auto fractions = fv::copper_fraction(f.grid, f.arrays);
+    std::vector<std::array<double, 3>> column_k(f.arrays.copper_phi.size());
+    for (std::size_t cv = 0; cv < f.grid.cv_volume.size(); ++cv) {
+        const auto gid = static_cast<std::size_t>(f.grid.cv_elem_gid.at(cv));
+        if (gid % 3 != 1)
+            continue;
+        const auto column = gid / 3;
+        bytes(fractions.at(cv), f.arrays.copper_phi.at(column), "CV fraction by column");
+        app::detail::copper_entry_conductivity(
+            mixed, base.k, inclusion.k, fractions.at(cv), column_k.at(column).data());
+    }
+
     // run_fvm rebuilds the mesh. Stack one layer per fraction between two dielectrics
     // so the expected values follow global element IDs even if output order changes.
-    auto& in = f.in;
     in.grid.nx = 1;
-    const auto mixed = in.stack.layers.at(1);
     in.stack.layers.resize(1);
     for (const double phi : f.arrays.copper_phi) {
         auto layer = mixed;
@@ -799,12 +824,16 @@ void thermal_values(Fixture& f, Entry entry, const Material& base, const Materia
         else if (!dielectric)
             chipcae::material::copper_laminate_conductivity(base.k, inclusion.k, phi, ref);
         const bool exact = dielectric || (entry != Entry::Opening && !vertical_interior);
-        for (std::size_t d = 0; d < 3; ++d)
+        for (std::size_t d = 0; d < 3; ++d) {
             check_component(cells.conductivity_diag[3 * cell + d],
                             ref[d],
                             "VTKHDF conductivity_diag",
                             exact,
                             1e-13L);
+            if (!dielectric)
+                check_component(
+                    column_k.at(gid - 1)[d], ref[d], "column conductivity", exact, 1e-13L);
+        }
     }
 }
 
@@ -997,21 +1026,24 @@ void entry_errors(fvm_test::Suite& suite, bool thermal) {
         const std::string label = entry == Entry::Opening    ? "opening fill"
                                   : entry == Entry::Vertical ? "vertical metal"
                                                              : "planar metal";
-        suite.run(prefix + "missing " + label, [&] {
-            Fixture f;
-            auto& c = *f.in.stack.layers[1].copper;
-            if (entry == Entry::Opening)
-                c.role = "opening";
-            if (entry == Entry::Vertical)
-                c.orientation = "vertical";
-            c.metal = entry == Entry::Opening ? "unmapped-fill" : "unmapped-metal";
-            const auto error = rejected_entry(f, thermal);
-            require(error.code == chipcae::ErrorCode::MATERIAL_MAPPING_MISSING && error.code == 9,
-                    "expected MATERIAL_MAPPING_MISSING (9), got " + std::to_string(error.code) +
-                        ": " + error.what());
-            require(error.what() == "material mapping missing: " + c.metal,
-                    "wrong missing material diagnostic: " + std::string(error.what()));
-        });
+        // Even a pure matrix cell must resolve the referenced inclusion.
+        for (double phi : {0., .5, 1.})
+            suite.run(prefix + "missing " + label + " f=" + std::to_string(phi), [&] {
+                Fixture f({phi});
+                auto& c = *f.in.stack.layers[1].copper;
+                if (entry == Entry::Opening)
+                    c.role = "opening";
+                if (entry == Entry::Vertical)
+                    c.orientation = "vertical";
+                c.metal = entry == Entry::Opening ? "unmapped-fill" : "unmapped-metal";
+                const auto error = rejected_entry(f, thermal);
+                require(error.code == chipcae::ErrorCode::MATERIAL_MAPPING_MISSING &&
+                            error.code == 9,
+                        "expected MATERIAL_MAPPING_MISSING (9), got " + std::to_string(error.code) +
+                            ": " + error.what());
+                require(error.what() == "material mapping missing: " + c.metal,
+                        "wrong missing material diagnostic: " + std::string(error.what()));
+            });
     }
     const double nan = std::numeric_limits<double>::quiet_NaN();
     const double inf = std::numeric_limits<double>::infinity();
