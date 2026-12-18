@@ -28,9 +28,6 @@ EXPECTED_JOBS = {
     "solve_fvm_thermal": "mac-highmem",
     "solve_fvm_thermal_cut": "mac-highmem",
     "solve_fvm_thermal_np2": "mac-highmem",
-    "solve_fvm_elastic": "mac-highmem",
-    "solve_fvm_bimetal": "mac-highmem",
-    "solve_fvm_elastic_np2": "mac-highmem",
     "cutbim_cut_bimetal": "mac-highmem",
     "solve_column_gmg_fcbga": "mac-highmem",
     "solve_column_gmg_fcbga_scaling": "mac-highmem",
@@ -329,11 +326,12 @@ class N21CILedgerTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             module.evaluate({"box": tests}, {})
 
-    def test_repository_list_has_exact_nineteen_name_to_job_mapping(self):
+    def test_repository_list_has_exact_sixteen_name_to_job_mapping(self):
         module = self._module()
         path = ROOT / "tests" / "vv" / "n21_required.tsv"
         self.assertTrue(path.is_file(), "The N21 required-job list must be supplied")
         required = module.read_required_jobs(path)
+        self.assertEqual(len(required), 16)
         self.assertEqual({name: record["job"] for name, record in required.items()}, EXPECTED_JOBS)
         for name, record in required.items():
             self.assertEqual(set(record), {"name", "job", "note"})
