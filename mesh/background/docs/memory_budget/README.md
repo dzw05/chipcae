@@ -1,133 +1,190 @@
-# 应用缺省预算：第 0 步影响盘点
+# 应用入口的背景格预算（I24 1.0）
 
-状态为 `BRIEF-CHANGE-REQUEST`。在 `c78c3a2d` 上以 `origin/main` 的
-`67cc5c53` 为只读基线复核。10:43 的裁定已覆盖原六处，11:17 的补充裁定已覆盖
-FVM 输入快照调用和该测试的环境。以下三项固定值和三项跨进程字节比较仍未获准
-固定输入。按第 0 步暂停实施，保留原断言、金标和此前的失败验收。
+## 1. 解析与复现
 
-## 1. 仍依赖缺省预算的冻结测试
+普通预览和求解未给预算时，按可用字节数 A 计算
 
-新版验收 `tests/integration/mesh_p1/memory_budget.cpp:238–276` 固定可用内存为
-8 GiB，要求无显式预算时准入 51,200 格。I24 的普通预览预算只取决于可用内存和
-默认模型。在同样的 8 GiB 输入下，以下普通预览不可能同时得到 50,000。
-该结论直接来自断言，不依赖尚未测量的模型系数。
+```text
+B = max(50000, floor((0.5 × A − base_bytes) / bytes_per_cell))
+```
 
-| CTest 与源码（相对 `tests/`） | 判定与依据 |
-| --- | --- |
-| `mesh_realcase_assembly_hierarchy_padding`，`integration/mesh_p1/realcase_assembly_hierarchy_padding.cpp:195–240` | 受影响。未给预算。区域加密令平面达到 80×40。`nz=15` 要求 48,000 格且成功事件和内嵌消息的预算都等于 50,000。`nz=16` 恰好 51,200 格，无需补齐，旧断言要求退出 4 和精确的 `HIERARCHY_INVALID`。新预算使原拒绝条件不再成立。该文件的库层断言仍使用原默认值。 |
-| `mesh_plan_z_symmetric_grading`，`integration/mesh_p1/plan_z_symmetric_grading.cpp:584–587,626–634,710–711` | 受影响。未给预算。合成装配及启用 ECAD 时的独立板均要求成功事件与内嵌消息的 `cell_budget` 为 50,000。未启用 ECAD 时，独立板走铜数据错误分支，装配仍检查成功事件。 |
-| `import_cli_layer_ratio`，`integration/import_cli/layer_ratio.py:160–175,284–285,322–323` | 受影响。#538 中的 `test_real_board_exports` 和 `test_real_assembly_preserves_core_mode_and_budget` 共用未传预算的预览命令，分别对 160 格和 38,400 格的成功事件及内嵌消息断言 50,000。仅在 ECAD 开启时注册，本地关闭该选项无法覆盖这项检查。 |
+先在浮点域检查边界，再转为 Index，超出上界时饱和。自定义模型要求有限的非负截距、
+正斜率、0 < safety ≤ 1 和非负下限，否则返回 `cell_budget` 错误。第 2 节的实测模型在
+8 GiB 下得到 **101953** 格，在 256 MiB 下得到 50000 格。该值限制的是裁切前的背景格，
+也参与自动选级。固定预算或固定 A 才能重放相同的选级决策。
 
-## 2. 跨进程字节比较
+1. `--cell-budget` 或 `mesh.cell_budget` 显式值优先，来源为 `explicit`。
+2. 缺省的 `--thickness-levels` 固定基准 50000，来源为 `floor`。三档仍按
+   25000、50000、100000 计算。以上两种情况都不读内存环境变量。
+3. `CHIPCAE_AVAILABLE_MEMORY_BYTES` 必须是能放入 uint64 的非零十进制整数字节串。
+   空串、符号、空白、0 和溢出均拒绝。可选值查询返回空，解析接口保留错误
+   `cell_budget: invalid CHIPCAE_AVAILABLE_MEMORY_BYTES`，两应用按原映射退出 14。
+4. 未设置时，Linux 取 MemAvailable（KiB 转字节）和当前进程 cgroup v2
+   `memory.max − memory.current` 的较小者。按进程所属组访问标准挂载点，
+   限额为 `max` 时仅用主机值，已耗尽则记 0。只有一路有效时用该路。
+   macOS 用 Mach 的 free、inactive、purgeable 页数之和乘页大小。
+   取得字节数即记为 `derived`，包括结果落在下限时。探测均失败才回落到 `floor`。
 
-以下用例未写死 50,000，但多次独立预览时，可用内存会波动。
-预算整数跨过取整边界会改变成功事件。即使整数不变，可用字节数变化也会改变 stderr。
-这是可复现性风险，尚无新实现运行结果。
+预览在普通网格构建返回后记录预算，保留拒绝诊断。分级在序列验证通过后记录，
+避免改变旧的无效分级错误文本。求解在全部输入校验通过后写入预算并记录。
+MPI 下仅 rank 0 探测和记录。预览广播网格使用的值，求解先广播状态，再广播错误或
+预算值、来源、字节数存在标志和字节数。未初始化 MPI 的输入库调用仍走串行路径。
+示例留痕为 `cell_budget: value=101953 source=derived available_bytes=8589934592`。
+未探测时字节数为 `unknown`。结果 schema、预览成功字段顺序、库层两个 50000 均不变。
 
-| CTest 与源码（相对 `tests/`） | 判定与依据 |
-| --- | --- |
-| `k1_coarse_eq_cap_preview`，`integration/mesh_p1/coarse_eq_cap.cpp:239–255,285–289` | 受影响。`preview_cap_default_value_identical` 仅显式指定粗层上限，两个子进程均未传单元预算，逐字节比较整个 stdout。 |
-| `preview_event_stream`，`unit/region_ls/test_preview_event_stream.py:111–123,148–188` | 受影响。`test_stdout_unchanged_without_option` 跨进程比较 stdout 和 stderr，`test_mixed_stdout_launcher` 与缓存的串行结果逐字节比较事件文件。 |
-| `preview_copper_role`，`unit/region_ls/test_preview_copper_role.py:105–143,188–198` | 受影响。`test_metal_default_bytewise` 比较两次预览的整行成功事件。这里的显式参数是铜角色和方向，未指定单元预算。 |
+## 2. 单秩内存实测和系数
 
-基线源码和已生成的预览测试注册中均未找到 `CHIPCAE_AVAILABLE_MEMORY_BYTES`。
-建议另批在上述 CTest 注册中固定一个经实测模型验证会得到 50,000 的正整数字节值，
-保留全部原断言。也可在需保持历史边界的调用中显式传 `--cell-budget 50000`。
-这些注册分布在 `tests/integration/mesh_p1`、`tests/integration/import_cli` 和
-`tests/unit/region_ls`。现有授权只允许在第一个目录追加新验收目标和测试。
-单次在本地 shell 中覆盖环境无法保证其他机器的注册行为。新验收仍须独立使用 8 GiB。
+2026-12-18，Linux x86-64 KVM，Intel Xeon，8 个逻辑 CPU，MemTotal 16386408 KiB，
+进程组 memory.max 为 max。Release，GCC 14，MPI、MFEM、PETSc、JSONCONS、HDF5，
+CPU 后端。单进程、单数值线程，OMP、OpenBLAS 和 MKL 的线程数均为 1。
+使用变更前产品程序，逐次运行 `/usr/bin/time -v` 取 Maximum resident set size（KiB）
+及墙钟时间。表中 A 是各次启动前实际读到的 MemAvailable，所有测量均显式给 50000。
+余量为 `0.5 × A / RSS`，用未取整的原始数计算。
 
-## 3. 其他检查及日志边界
+合成试板由 `tests/integration/fvm_case_e2e/fvm_case_util.py` 的 `fixture` 产生。
+保留 a、b 两层的材料和各 0.05 m 厚度，分别分 5、6 格，grading 为 1。
+单位正方形内沿对角线裁出双层试条，逆时针顶点为
+`(0,0), (1/16,0), (1,15/16), (1,1), (15/16,1), (0,1/16)`。
+三个入口用相同的几何和材料，nx=ny 依次取 32、48、64，levels=0，max_ratio=100，
+min_elems_per_layer=1。实际无补齐。由预览报告的 `nx0 × ny0 × 4^L × nz`
+复算 N，不能用保留的实体数替换这个分母。
 
-- `test_mesh_hash_preview_np.py` 和 `mesh_digest.py` 比较的是网格摘要。
-  后者显式从网格尺寸、节点和连通性构造 SHA-256 输入，未包含预算字段。
-  `test_preview_copper_area.py` 的 MPI 比较限于铜面积和网格摘要。
-  这些断言不直接依赖预算数值，未显式给预算的冻结调用仍需按 E1 统一固定环境。
-- `test_real_case_unit.py:1696,2741–2794` 由合成替身控制拒绝，测试的是透传与省略，
-  不依赖真实应用的缺省值。`test_n8_geometry.py` 的预览和求解均显式给预算。
-- `n8_thickness_cli_evidence.cpp:105–113,123,425–430` 显式给预算，但对无效分级
-  的 stderr 做整串比较。`test_fvm_case_e2e.py:469,628,655,664` 也精确比较输入
-  错误文本。后续实现须注意成功留痕的时机，避免在输入校验失败前追加诊断。
-- 11:17 补充裁定只允许在快照测试调用中给四个原本缺省的算例显式传 50,000，
-  保留 `custom` 的 12,345，并只给 `fvm_fvm_case_e2e` 固定环境。快照本身保持原样。
+| nx=ny | N | 裁后单元 | 其中切格 | L | nx0 × ny0 |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 32 | 11264 | 1694 | 660 | 2 | 8 × 8 |
+| 48 | 25344 | 3564 | 990 | 2 | 12 × 12 |
+| 64 | 45056 | 6116 | 1320 | 3 | 8 × 8 |
 
-## 历史盘点（`c78c3a2d`，FVM 阻塞已由 11:17 裁定解除）
+热场用 `thermal_case()` 仅保留稳态 FVM 导热，底面 300 K，顶面对流 h=20、
+环境 400 K，Jacobi，输出 T。力学用 `solid_case()` 改为 `fem_vem.solid`，
+均匀温升 300 → 350 K，底面固定，GAMG。结果摘要确认 Hex27 Q2 和棱柱 VEM k=2。
+下表九次均退出 0。残差为实测 RSS 减拟合值。
 
-恢复基线为 `4bf94dae`，保留 `de39a311`（失败验收）、`733b1713`（原盘点），
-并已合入后续 main。10:43 的 `cell-budget-frozen-tests-1043.md` 仅授权三个文件中的
-指定六处用例；以下 FVM 快照和注册均未在授权范围内。
+| 路径 | N | RSS KiB | 墙钟 s | 残差 MiB | A KiB | 余量倍数 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 预览 | 11264 | 49408 | 1.58 | −0.05469 | 8933592 | 90.41 |
+| 预览 | 25344 | 59640 | 1.58 | +0.09375 | 8748868 | 73.35 |
+| 预览 | 45056 | 73616 | 1.66 | −0.03906 | 8787872 | 59.69 |
+| FVM 热场 | 11264 | 65820 | 1.62 | −0.4290 | 8835236 | 67.12 |
+| FVM 热场 | 25344 | 85120 | 1.68 | +0.7354 | 9054012 | 53.18 |
+| FVM 热场 | 45056 | 109404 | 1.80 | −0.3064 | 9139192 | 41.77 |
+| 力学 | 11264 | 549380 | 10.62 | −12.51 | 9401044 | 8.556 |
+| 力学 | 25344 | 1148052 | 23.77 | +21.44 | 9002876 | 3.921 |
+| 力学 | 45056 | 1906412 | 41.02 | −8.935 | 9364836 | 2.456 |
 
-| 文件及用例 | 判定及证据 |
-| --- | --- |
-| `tests/integration/fvm_case_e2e/test_fvm_case_e2e.py:436`，`test_fem_public_inputs_match_prechange_snapshots` | 受影响。`:22–37` 的 `snapshot_cases()` 生成 `default`、`sources`、`solid`、`copper` 时均未给 `mesh.cell_budget`；`:445` 逐项精确比较整个真实 `load_inputs` 输出结构。只有 `custom` 显式给 12345，不受影响。 |
-| `tests/integration/fvm_case_e2e/fvm_case_util.py:1605`，`FEM_SNAPSHOTS` | 四个冻结快照分别在 `:1620,1865,1976,2078` 固定 `grid.cell_budget=50000`。`:709–732` 的生成器没有显式预算；`:819–823` 的 `probe()` 调用真实输入库探针；`:776–815` 的子进程继承环境，没有内存覆盖。不能把这些快照误判为已显式写预算的算例。 |
-| `tests/integration/fvm_case_e2e/CMakeLists.txt` | `:84` 的生成探针输出 `x.grid.cell_budget`；`:1,189–204` 注册和追加环境均未设置 `CHIPCAE_AVAILABLE_MEMORY_BYTES`。自动注册器只设置源码/构建目录。需要在此固定测试内存才能保留快照，而该文件不在可改清单内。 |
+各路径独立做带截距最小二乘，`RSS (MiB) = a + b × N / 1024`。
 
-这不是推测网格摘要可能变化：冻结值直接包含预算字段。8 GiB 下新验收要求默认预算
-足以准入 51,200 格；相同 resolver 的真实 `load_inputs` 输出因此不能继续等于上述
-50,000 快照。仅在本轮 CTest 外部设置低内存不能修复已提交测试在 CI/其他机器上的
-可复现性，也不能充当 E1 完成证据。不能通过按求解族分支保留旧默认、修改探针输出、
-放宽比较或删除断言绕过契约。
+| 路径 | a (MiB) | b (KiB/背景格) | R² |
+| --- | ---: | ---: | ---: |
+| 预览 | 40.43 | 0.7159 | 1.000 |
+| FVM 热场 | 50.56 | 1.286 | 0.9991 |
+| 力学 | 108.5 | 40.05 | 0.9992 |
 
-`BLOCKED-OUT-OF-SCOPE: tests/integration/fvm_case_e2e/CMakeLists.txt fvm_fvm_case_e2e 未固定内存；真实 load_inputs 的四个冻结 grid.cell_budget=50000 快照会随新默认改变，保留快照需范围外注册环境变更。`
+预览的 R² 未舍入值为 0.99995276。三条路径均高于 0.95，无须改用最大相邻增量。
+应用在获知下游代价之前就要定预算，故取同批三条曲线中的最大斜率和对应截距。
+力学拟合换算为字节后为 113730287.55963278 和 41011.282735613015，代码保留换算精度，
+避免报告舍入影响整数预算。safety=0.5 为桌面端与预览或求解共驻留、多秩和多线程额外
+工作区、MemAvailable 中可回收缓存的不确定性留出空间。最大档最小余量为 2.456 倍。
 
-本轮停止在第 0 步。未迁移获批六处、未修改产品行为、未测 RSS/拟合系数、未开展粗层
-测量或 K9 运行；默认模型仍是测试占位值。此前启动的构建等待自然结束，不取消共享
-队列任务。恢复验收仅运行四个测试名，结果仍为 0 通过、4 失败、0 跳过（缺功能 RED），
-不把它们标绿。全量 CTest 按用户要求留给 CI。
+**适用范围。** 斜切试条既触发两类力学单元，又允许在本机测完三档。它保留的实体比满铺
+矩形少得多。另一次满铺两层试跑（40 × 32 × 8，10240 格）在 3400 MiB 虚拟地址空间限制下，
+力学装配后高水位已达 2820 MiB，GAMG 建立失败，退出 1，峰值 3050740 KiB。
+该失败点没有纳入拟合。不能将试条斜率当成满铺板、不同求解器或任意并行度的内存上界。
+下限也可能超过实际可承载规模。需要严格控制资源时应给显式预算。
 
-## 原盘点记录（733b1713，历史状态）
+历史记录核对依据为 `rb1-step-memory-profile/result.md`。该次最高值 916.28 MiB 出现在
+诊断导入，预览在最低请求 68992 格时被拒绝，未运行求解，未复现 1177 MiB。
+56 × 44 × 15 实为 36960 格。即便按原标注的 46080 格对比，本次热场拟合仅约
+108.4 MiB，力学约 1911 MiB，两者与 1177 MiB 都相差超过 30%。历史记录涉及大规模展开
+几何和导入缓存，本次为简化轮廓、裁后实体占比较低的合成板，且各阶段工作区不同。
+无法据此归因历史峰值，未用它校正系数。
 
-本次检查基于 `de39a311b2d6acb437e61b656809c31bd3a4d076`，其父提交与当前
-`origin/main` 均为 `ccf4c2be732831d97ab966182d9a8b254094d171`。brief 指定的
-`fca9cc12` 之后已有 #535；本卡没有重置或迁移基线。`de39a311` 只添加了失败验收测试、
-冻结 API 和最小编译桩；默认模型仍是未测量的占位值，不能作为产品内存系数。
+## 3. coarse_eq_cap 评估
 
-### 原已确认的阻塞项（现已获 10:43 裁定）
+按现有自动选级规则，`C_L = nx0 × ny0`，`N_L = 3(2nx0+1)(2ny0+1)(2nz+1)`。
+三档均命中规则 1。为观测直接解，单独重放同批试条，保留几何和温升，改用
+`pmg_colagg` 与生成器原有的 3-2-1 约束。该求解器要求恰好六个约束分量，
+底面全固定的试跑在粗层建立前被拒绝。三次 3-2-1 重放均成功。
+表中粗矩阵阶数是产品给出的 `coarse_n`，与网格选级估算 N_L 含义不同。
 
-以下断言已在当前源码核对。按 brief 第 0 步，发现任意一项就必须停止实施；因此此表是
-已确认清单，不宣称已完成所有调用、CI 与冻结数据的全量盘点。
+利用 PETSc 的 `-log_trace` 读取 MatLUFactorSym、MatLUFactorNum 和 MatSolve
+进出事件，仅在相应窗口内约每 0.3 ms 请求一次进程 VmRSS。时间为 `-log_view`
+各事件累计秒数。RSS 为符号与数值分解窗口合并、回代窗口合并后各自的采样最大值，
+含该时刻共驻数据。采样可能漏掉短峰，不能解释为因子净分配量。整进程的历史高水位
+只用于第 2 节。没有改动求解器或添加产品插桩。
 
-| 文件及用例 | 判定及证据 | 所需裁定 |
+| N | L | C_L | N_L | 粗矩阵阶数 | 分解 RSS MiB | 分解 s | 回代次数 | 回代 RSS MiB | 回代 s |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 11264 | 2 | 64 | 19941 | 3131 | 526.5 | 0.01553 | 56 | 534.8 | 0.04580 |
+| 25344 | 2 | 144 | 43125 | 6551 | 1105 | 0.04004 | 66 | 1106 | 0.1399 |
+| 45056 | 3 | 64 | 19941 | 11211 | 1802 | 0.1050 | 73 | 1834 | 0.3196 |
+
+再用相同背景网格和层配置作 `fem.conduction + column_gmg` 对照。此路径在
+`solvers/fem/src/column_gmg.cpp` 拒绝切格，故仅此对照去除裁切轮廓，以免退回整网格
+直接求解。三次事件均确认 `T column_gmg` 和相同 L。标量导热的实际阶数也与
+三分量 Q2 估计有别。
+
+| N | 分解 RSS MiB | 分解 s | 回代次数 | 回代 RSS MiB | 回代 s |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 11264 | 367.0 | 0.4118 | 8 | 321.6 | 0.02417 |
+| 25344 | 845.7 | 1.757 | 8 | 683.7 | 0.07070 |
+| 45056 | 1131 | 0.4085 | 7 | 1086 | 0.02309 |
+
+供下一轮验证的保守估算可取列多重网格对照的最大阶段 RSS/N_L，
+即 1158120 KiB / 19941 ≈ 58.08 KiB/估算方程。留出与第 2 节相同的两倍余量，
+候选上限为 `min(50000, floor(0.25 × A / (1158120 × 1024 / 19941)))`，8 GiB 约 36109。
+首末档 N_L 相同而分解期驻留相差三倍，说明细层驻留不可忽略。聚合力学的实际粗阶数
+又随几何变化。本次不据这三点修改 50000 或自动选级规则。
+
+## 4. 第 0 步影响盘点和冻结输入
+
+初始盘点在 `733b1713`，后续补充见 `c78c3a2d`、`e702f097`。恢复实施基于
+`bf03ea95`，已包含 `origin/main` 的 `6059beac`。以下为变更前行号，均相对 `tests/`。
+表中 256 MiB 对应 268435456 字节，模型可用部分减去截距后无法支持 50000 格，
+故必定取原下限。固定字节数也使两次进程日志可逐字节重放。
+
+| 裁定 | 受影响项 | 固定输入和原断言 |
 | --- | --- | --- |
-| `tests/unit/region_ls/test_preview_mesh_params.py`：`test_success_key_order` | 受影响。default 分支没有显式预算，对有效参数 JSON 和成功摘要均精确断言 `cell_budget == 50000`。 | 批准确定性的测试环境固定方式，或另行批准期望迁移。 |
-| 同文件：`test_budget_default_rejects` | 受影响。无显式预算，以 `60×60` 和 15 层请求断言退出 14 及 `cell_budget` 错误前缀。推导预算可能准入。 | 同上。 |
-| 同文件：`test_defaults_unchanged` | 受影响。无显式预算与显式 50000 的全部成功摘要字段逐项相等，并精确断言缺省为 50000。 | 同上。 |
-| `tests/integration/mesh_p1/preview.cpp`：`tiny cell budget` | 受影响。未给显式预算，要求至少 50001 格，并断言退出 14。 | 同上；该目录 CMake 目前只允许末尾追加新测试，不能自行迁移既有注册。 |
-| `tests/unit/region_ls/test_preview_layer_kz.py`：`test_board_default_budget_rejects` | 受影响。未给显式预算，请求 `56×44×60`，断言退出 14、`cell_budget` 前缀和 `kz_min=4`。 | 批准确定性的测试环境固定方式，或另行批准期望迁移。 |
-| 同文件：`test_legacy_baseline_bytes` | 必然受影响。整个 stderr 与 `BASE_STDERR` 逐字节比较；该常量没有 I24 要求新增的 `cell_budget: value=… source=… available_bytes=…` 日志行。即使固定内存使预算仍为 50000，字节比较也会失败。 | 单独裁定日志与冻结 stderr 的迁移方式，并授权相应文件；固定内存不能解决此项。 |
+| 10:43 | `unit/region_ls/test_preview_mesh_params.py:132–186,237–250` | `test_success_key_order`、`test_defaults_unchanged` 在 256 MiB 下保留字段顺序、预算 50000 与整份摘要相等的检查。后者还区分 derived 与 explicit。 |
+| 10:43 | 同文件 `:188–190` | `test_budget_default_rejects` 显式给 50000 保留退出 14 和错误前缀，再以 8 GiB 验证同一 60 × 60 × 15 需求能通过。 |
+| 10:43 | `unit/region_ls/test_preview_layer_kz.py:35,135–140` | `test_legacy_baseline_bytes` 固定 256 MiB。仅在 BASE_STDERR 末尾追加 I24 一行，原摘要、网格哈希和字节比较不变。 |
+| 10:43 | 同文件 `:226–231` | `test_board_default_budget_rejects` 显式给 50000 保留退出 14、前缀及 kz_min=4，16 GiB 下验证 60 个厚度单元。 |
+| 10:43 | `integration/mesh_p1/preview.cpp:478–487` | 串行和 MPI 注册均固定 8 GiB。50001 × 1 边界显式给 50000 保留退出 14 和 xy 原因，同一请求省略预算再验成功。 |
+| 11:17 | `integration/fvm_case_e2e/test_fvm_case_e2e.py:436–446` | 仅在快照调用前补齐缺省值 50000。default、sources、solid、copper 四个 `grid.cell_budget` 冻结值不变。custom 原有 12345 不受影响。 |
+| 11:17 | `integration/fvm_case_e2e/CMakeLists.txt:1` | `fvm_fvm_case_e2e` 固定 256 MiB，覆盖其余未指定预算的子进程。未修改生成器或快照。 |
+| 13:56 | `integration/mesh_p1/realcase_assembly_hierarchy_padding.cpp:195–240` | 注册固定 256 MiB，保留 48000 格成功及 51200 格退出 4 的历史边界。 |
+| 13:56 | `integration/mesh_p1/plan_z_symmetric_grading.cpp:584–587,626–634,710–711` | 注册固定 256 MiB，保留装配与独立板成功事件及内嵌消息的精确预算。 |
+| 13:56 | `integration/import_cli/layer_ratio.py:166–175,285,323` | 注册固定 256 MiB，保留 160 格板和 38400 格装配的 50000 检查。 |
+| 13:56 | `integration/mesh_p1/coarse_eq_cap.cpp:239–255,285–289` | 两项预览注册固定 256 MiB，粗层默认值对照仍逐字节比较 stdout。 |
+| 13:56 | `unit/region_ls/test_preview_event_stream.py:111–123,148–188` | 注册固定 256 MiB，stdout、stderr、事件文件的跨进程比较不变。 |
+| 13:56 | `unit/region_ls/test_preview_copper_role.py:105–143,188–198` | 注册固定 256 MiB，`test_metal_default_bytewise` 仍比较整行成功事件。 |
 
-已有 `cell-budget-memory-derived-0926.md` 裁定允许程序默认预算按内存推导，但明确保留
-“冻结测试/金标如受影响仍须单独报批”。本次未找到上述测试迁移的后续书面裁定。
-未修改任何测试、golden、注册或应用行为，也未通过省略规定日志规避冲突。
+其他检查和 E1 边界如下。
 
-### 原其他已检查项与剩余盘点
+- `unit/region_ls/test_mesh_hash_preview_np.py`、`integration/mesh_p1/mesh_digest.py`
+  的哈希来自网格尺寸、节点和连通性，未纳入有效参数 JSON。其余铜面积、铜体积分数、
+  轮廓、盖板和区域切面的预览比较针对指定的物理量、网格或哈希。未发现需要迁移的
+  预算断言。未显式给预算的调用在本次基线与回归命令中统一固定 256 MiB。
+- `integration/real_case_e2e/test_real_case_unit.py:1696,2741–2794` 的拒绝由合成替身
+  控制，检查参数透传和省略。`solve/test_n8_geometry.py:179,217` 显式给预算。
+  `integration/mesh_p1/preview_thickness_levels.cpp` 和 `n8_thickness_cli_evidence.cpp`
+  也显式给预算，后者对无效分级的原错误行逐字节比较，保持不变。
+- 主 CI 及高内存作业含参考求解器构建与下游 CTest，夜间作业还使用产品二进制进行构建
+  检查。外部证据脚本的输入不由本目录维护。按裁定仅针对获批用例修改注册，
+  未改工作流、其余注册、金标、冻结哈希或精度门。未固定输入的其他调用仍需由调用环境
+  提供上述字节值才能复现，不能将本地固定环境等同于全部 CI 已设置。
 
-| 项目 | 当前结论 |
-| --- | --- |
-| `tests/solve/test_n8_geometry.py` | 预算断言不受影响：预览显式传 `--cell-budget`，求解生成的 case 显式写 `mesh.cell_budget`。 |
-| `tests/integration/mesh_p1/preview_thickness_levels.cpp` | 预算断言不受影响：应用命令显式给预算。 |
-| `tests/unit/region_ls/test_mesh_hash_preview_np.py`、`tests/integration/mesh_p1/mesh_digest.py` | 比较网格摘要，不是包含预算字段的 JSON 哈希；但应用调用未给预算，I24 E1 仍要求固定环境，不能据此宣称机器无关。 |
-| `tests/integration/mesh_p1/coarse_eq_cap.cpp` | 库测试显式设置预算；预览调用未给预算，仍须按 E1 盘点并裁定环境固定。 |
-| `tests/integration/fvm_case_e2e/fvm_case_util.py` | 已核对的生成器显式写预算；尚未逐一展开全部调用方、注册及 CI，不能认定整个目录不受影响。 |
-| 其他冻结测试、golden、CI | 全量盘点未完成；发现上述阻塞后按第 0 步停止，不把局部检查当成全部通过。 |
+## 5. 验证和限制
 
-### 测量与产品限制
-
-第 0 步未放行，未开始三个规模的 preview/FVM/力学 RSS 测量、模型拟合或粗层直接解阶段
-测量；没有实测系数、残差、余量表或建议粗层上限。不得将测试占位模型称为拟合模型。
-既有 `rb1-step-memory-profile/result.md` 报告没有复现 1177 MiB，未运行求解，并指出
-`56×44×15` 实际为 36960；该报告不能充当本卡要求的三档求解测量。
-
-桌面端 `desktop/document/CaseDocument.cpp` 仍显式写 50000，属于本卡禁止修改范围；
-未来完成应用缺省推导也不会改变这类显式预算。库层预算和 `coarse_eq_cap` 默认值仍为 50000。
-
-### 原恢复实施所需变更（历史记录）
-
-`BRIEF-CHANGE-REQUEST`：请首席先书面裁定上述预算断言的环境固定方式及 stderr 冻结
-断言的迁移方式，并调整允许文件或分派前置修复。环境固定应保留所有既有断言；stderr
-迁移不能由本卡自行选择，也不能以关闭必需日志代替。基线使用 `ccf4c2be` 也需明确。
-裁定后继续完成全量 E1 盘点，再执行测量、实现与相关测试。
-
-本次仅新增本盘点文档；未运行构建、CTest 或 K9 复核，没有新增通过证据。此前测试提交的
-RED 结果保持原状。全量 CTest 留给 CI，遵循本次用户的相关测试运行限制。
+- Release，MPI + JSONCONS + HDF5，基线 `ctest -L mesh` 55/55 通过，实施后 59/59
+  通过。逐项比较 55 个原测试的状态相同。新增四项覆盖算术、环境、51200 格准入与
+  显式拒绝、两秩的成功和失败广播。无 MPI 构建中单测通过，两项 np=2 返回 77。
+- ECAD + MFEM + MPI 构建中，基线和实现均通过 `fvm_fvm_case_e2e`、
+  `mesh_plan_z_symmetric_grading`、`solve_n8_geometry`。启用 OCCT 与装配几何并构建
+  STEP 夹具生成器后，两边均通过 `import_cli_layer_ratio`。
+- 相关测试在未启用 ECAD 的构建上 18 项通过，1 项 FVM 跳过。将外部环境设为 8 GiB
+  后重放 10 项冻结测试，全部通过。按本次执行范围未跑全量 CTest，留给 CI。
+- 在产品求解命令中验证了 8 GiB 缺省值、非法覆盖退出 14，以及显式预算跳过非法覆盖。
+  本机 Linux 探测取得可用字节。macOS 和有限额、已耗尽的 cgroup 未在本机实测。
+- K9 复核为**输入缺失**，未用其他输入代替。桌面端 `desktop/document/CaseDocument.cpp`
+  仍会写入显式 50000，这类算例保持原预算。未改桌面端、阈值或任何网格算法。

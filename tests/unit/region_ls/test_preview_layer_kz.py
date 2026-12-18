@@ -33,6 +33,7 @@ BASE_DIGEST = '32f69539c4bc346b066329cd42ca67849a0c541513f4e12694465c1815b9bd93'
 BASE_NZ = 6
 BASE_CELLS = 96
 BASE_STDERR = b'solder material name: sac305_ball_eq; verify equivalent properties\nlevels=auto(L=0, rule=3)\nrun_config levels=1 n0=4x4 part=serpentine np=1 coarse=16\nwarning: direct solve: no feasible L>=1 with C_L>=16*np and representable equation count\nwarning: METIS disabled; using serpentine column partition fallback\n'
+BASE_STDERR += b'cell_budget: value=50000 source=derived available_bytes=268435456\n'
 PADDING_BUDGET = 383  # --levels 4 --min-elems-per-layer 2; cell_count=384.
 
 
@@ -132,6 +133,7 @@ class PreviewLayerKz(unittest.TestCase):
         return events[-1]['message']
 
     def test_legacy_baseline_bytes(self):
+        self.env['CHIPCAE_AVAILABLE_MEMORY_BYTES'] = '268435456'
         invocation = self.invoke()
         summary = self.success(invocation)
         self.assertEqual(summary['mesh_sha256'], BASE_DIGEST)
@@ -224,11 +226,19 @@ class PreviewLayerKz(unittest.TestCase):
         return path
 
     def test_board_default_budget_rejects(self):
-        message = self.rejected(self.invoke([
-            '--nx', '56', '--ny', '44', '--levels', '0',
-            '--min-elems-per-layer', '4', '--kz-min', '4'], source=self.synthetic()),
-            14, prefix='cell_budget: ')
+        self.env['CHIPCAE_AVAILABLE_MEMORY_BYTES'] = '17179869184'
+        flags = ['--nx', '56', '--ny', '44', '--levels', '0',
+                 '--min-elems-per-layer', '4', '--kz-min', '4']
+        source = self.synthetic()
+        message = self.rejected(self.invoke([*flags, '--cell-budget', '50000'], source=source),
+                                14, prefix='cell_budget: ')
         self.assertIn('kz_min=4', message)
+        derived = self.invoke(flags, source=source, name='derived')
+        summary = self.success(derived, floor=4, names=[l['name'] for l in board()['layers']])
+        self.assertEqual(summary['nz'], 60)
+        self.assertGreater(summary['cell_count'], 50000)
+        self.assertLessEqual(summary['cell_count'], summary['cell_budget'])
+        self.assertIn(b'source=derived available_bytes=17179869184\n', derived[0].stderr)
 
     def test_board_kz4_memory_cap(self):
         start = time.monotonic()

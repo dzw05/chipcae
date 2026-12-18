@@ -370,3 +370,18 @@ foreach(_memory_mode IN ITEMS mpi mpi-invalid)
     set_tests_properties(${_memory_test} PROPERTIES ENVIRONMENT "CHIPCAE_DATA_DIR=${_memory_data}")
   endif()
 endforeach()
+
+# I24 replay: 256 MiB keeps the original 50,000-cell boundary and stable diagnostics.
+set_property(TEST mesh_realcase_assembly_hierarchy_padding mesh_plan_z_symmetric_grading
+  APPEND PROPERTY ENVIRONMENT "CHIPCAE_AVAILABLE_MEMORY_BYTES=268435456")
+if(CHIPCAE_ENABLE_HDF5 AND CHIPCAE_ENABLE_JSONCONS)
+  set_property(TEST k1_coarse_eq_cap_preview
+    APPEND PROPERTY ENVIRONMENT "CHIPCAE_AVAILABLE_MEMORY_BYTES=268435456")
+  # The tiny boundary case compares explicit rejection with an 8 GiB default.
+  set_property(TEST k1_preview APPEND PROPERTY ENVIRONMENT "CHIPCAE_AVAILABLE_MEMORY_BYTES=8589934592")
+  if(CHIPCAE_ENABLE_MPI)
+    set_property(TEST k1_coarse_eq_cap_preview_mpi
+      APPEND PROPERTY ENVIRONMENT "CHIPCAE_AVAILABLE_MEMORY_BYTES=268435456")
+    set_property(TEST k1_preview_mpi_surface APPEND PROPERTY ENVIRONMENT "CHIPCAE_AVAILABLE_MEMORY_BYTES=8589934592")
+  endif()
+endif()

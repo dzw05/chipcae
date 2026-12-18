@@ -124,6 +124,18 @@ int unit_tests() {
                                                 {0, 0.25, 1})) == std::numeric_limits<Index>::max(),
                "derived count saturates without overflow");
     });
+    failures += check("reject undefined model arithmetic", [&] {
+        for (const auto& invalid :
+             {MemoryBudgetModel{0, 0, 1},
+              MemoryBudgetModel{0, -1, 1},
+              MemoryBudgetModel{0, 10, 0},
+              MemoryBudgetModel{0, 10, 1.1},
+              MemoryBudgetModel{0, std::numeric_limits<double>::infinity(), 1},
+              MemoryBudgetModel{std::numeric_limits<double>::quiet_NaN(), 10, 1}}) {
+            const auto result = derive_cell_budget(gib8, invalid);
+            expect(!result && result.error().path == "cell_budget", "malformed model rejected");
+        }
+    });
     env.set("8589934592");
     failures += check("explicit budget 123 wins", [&] {
         resolved_value(resolve_cell_budget(123, false), 123, "explicit", std::nullopt);
@@ -155,6 +167,7 @@ int unit_tests() {
         failures += check(std::string("reject invalid environment [") + invalid + "]", [&] {
             const auto result = resolve_cell_budget(std::nullopt, false);
             expect(!result, "invalid environment must return an error");
+            expect(!available_memory_bytes(), "invalid override never falls through to OS probe");
             expect(result.error().path == "cell_budget", "exact cell_budget error path");
             expect(result.error().reason == "invalid CHIPCAE_AVAILABLE_MEMORY_BYTES",
                    "exact invalid environment reason");
@@ -242,20 +255,22 @@ int preview_tests(const std::string& executable) {
     write_stack(dir.path);
     // 160 * 160 * 2 = 51200, with xy=25600 below the old budget so rejection
     // specifically exercises the frozen xyz reason rather than the xy guard.
-    auto invoke = [&](const std::string& name, const std::string& extra, int expected_code) {
-        const auto command = quote(executable) + " " + quote((dir.path / "stack.json").string()) +
-                             " --nx 160 --ny 160 --levels 1 --max-ratio 10 -o " +
-                             quote((dir.path / name).string()) + extra + " >" +
-                             quote((dir.path / "stdout").string()) + " 2>" +
-                             quote((dir.path / "stderr").string());
-        const auto status = std::system(command.c_str());
-        const auto diagnostic = read_file(dir.path / "stderr");
-        if (status == -1 || !WIFEXITED(status) || WEXITSTATUS(status) != expected_code)
-            throw std::runtime_error("expected preview exit " + std::to_string(expected_code) +
-                                     ", actual wait status " + std::to_string(status) +
-                                     "\nstderr:\n" + diagnostic);
-        return diagnostic;
-    };
+    auto invoke =
+        [&](const std::string& name, const std::string& extra, int expected_code, int n = 160) {
+            const auto command =
+                quote(executable) + " " + quote((dir.path / "stack.json").string()) + " --nx " +
+                std::to_string(n) + " --ny " + std::to_string(n) +
+                " --levels 1 --max-ratio 10 -o " + quote((dir.path / name).string()) + extra +
+                " >" + quote((dir.path / "stdout").string()) + " 2>" +
+                quote((dir.path / "stderr").string());
+            const auto status = std::system(command.c_str());
+            const auto diagnostic = read_file(dir.path / "stderr");
+            if (status == -1 || !WIFEXITED(status) || WEXITSTATUS(status) != expected_code)
+                throw std::runtime_error("expected preview exit " + std::to_string(expected_code) +
+                                         ", actual wait status " + std::to_string(status) +
+                                         "\nstderr:\n" + diagnostic);
+            return diagnostic;
+        };
     int failures = 0;
     failures += check("synthetic 51200-cell stack succeeds with explicit control budget",
                       [&] { (void)invoke("control", " --cell-budget 200000", 0); });
@@ -264,6 +279,10 @@ int preview_tests(const std::string& executable) {
         expect(diagnostic.find("cell_budget") != std::string::npos, "cell_budget error path");
         expect(diagnostic.find("requested xyz resolution exceeds budget") != std::string::npos,
                "exact frozen xyz rejection reason");
+        expect(
+            diagnostic.find("cell_budget: value=50000 source=explicit available_bytes=unknown\n") !=
+                std::string::npos,
+            "rejected mesh retains the resolved budget for diagnosis");
     });
     failures += check("default derived budget admits identical stack and logs provenance", [&] {
         const auto expected = default_expected();
@@ -275,6 +294,32 @@ int preview_tests(const std::string& executable) {
         expect(pos != std::string::npos, "stderr contains exact derived budget provenance");
         expect(diagnostic.find("cell_budget: value=", pos + line.size()) == std::string::npos,
                "exactly one budget log line");
+    });
+    env.set("abc");
+    failures += check("preview reports invalid override with original input error code", [&] {
+        const auto diagnostic = invoke("invalid", "", 14);
+        expect(diagnostic == "cell_budget: invalid CHIPCAE_AVAILABLE_MEMORY_BYTES\n",
+               "invalid environment rejection text");
+    });
+    failures += check("explicit preview bypasses invalid override", [&] {
+        const auto diagnostic = invoke("bypass", " --cell-budget 51200", 0);
+        expect(
+            diagnostic.find("cell_budget: value=51200 source=explicit available_bytes=unknown\n") !=
+                std::string::npos,
+            "explicit budget provenance");
+    });
+    failures += check("thickness preview bypasses invalid override and explains fixed base", [&] {
+        const auto diagnostic = invoke("thickness", " --thickness-levels 1", 0, 4);
+        expect(diagnostic.find("cell_budget: value=50000 source=floor available_bytes=unknown\n") !=
+                   std::string::npos,
+               "machine-independent budget provenance");
+        expect(diagnostic.find("thickness-levels: fixed base budget") != std::string::npos,
+               "fixed thickness budget reason");
+    });
+    failures += check("preview preserves duplicate option rejection", [&] {
+        const auto diagnostic = invoke("duplicate", " --cell-budget 51200 --cell-budget 1", 1);
+        expect(diagnostic == "duplicate option: --cell-budget\n",
+               "duplicate rejected before probe");
     });
     return failures == 0 ? 0 : 1;
 }
