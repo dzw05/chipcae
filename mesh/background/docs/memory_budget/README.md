@@ -1,9 +1,57 @@
 # 应用缺省预算：第 0 步影响盘点
 
-状态：`BLOCKED-OUT-OF-SCOPE`。10:43 裁定已解除原六处阻塞；恢复盘点发现另一处
-范围外冻结快照，按修订 brief 第 0 步再次停止，尚未编写实现或迁移测试。
+状态为 `BRIEF-CHANGE-REQUEST`。在 `c78c3a2d` 上以 `origin/main` 的
+`67cc5c53` 为只读基线复核。10:43 的裁定已覆盖原六处，11:17 的补充裁定已覆盖
+FVM 输入快照调用和该测试的环境。以下三项固定值和三项跨进程字节比较仍未获准
+固定输入。按第 0 步暂停实施，保留原断言、金标和此前的失败验收。
 
-## 恢复盘点：新增范围外冻结快照
+## 1. 仍依赖缺省预算的冻结测试
+
+新版验收 `tests/integration/mesh_p1/memory_budget.cpp:238–276` 固定可用内存为
+8 GiB，要求无显式预算时准入 51,200 格。I24 的普通预览预算只取决于可用内存和
+默认模型。在同样的 8 GiB 输入下，以下普通预览不可能同时得到 50,000。
+该结论直接来自断言，不依赖尚未测量的模型系数。
+
+| CTest 与源码（相对 `tests/`） | 判定与依据 |
+| --- | --- |
+| `mesh_realcase_assembly_hierarchy_padding`，`integration/mesh_p1/realcase_assembly_hierarchy_padding.cpp:195–240` | 受影响。未给预算。区域加密令平面达到 80×40。`nz=15` 要求 48,000 格且成功事件和内嵌消息的预算都等于 50,000。`nz=16` 恰好 51,200 格，无需补齐，旧断言要求退出 4 和精确的 `HIERARCHY_INVALID`。新预算使原拒绝条件不再成立。该文件的库层断言仍使用原默认值。 |
+| `mesh_plan_z_symmetric_grading`，`integration/mesh_p1/plan_z_symmetric_grading.cpp:584–587,626–634,710–711` | 受影响。未给预算。合成装配及启用 ECAD 时的独立板均要求成功事件与内嵌消息的 `cell_budget` 为 50,000。未启用 ECAD 时，独立板走铜数据错误分支，装配仍检查成功事件。 |
+| `import_cli_layer_ratio`，`integration/import_cli/layer_ratio.py:160–175,284–285,322–323` | 受影响。#538 中的 `test_real_board_exports` 和 `test_real_assembly_preserves_core_mode_and_budget` 共用未传预算的预览命令，分别对 160 格和 38,400 格的成功事件及内嵌消息断言 50,000。仅在 ECAD 开启时注册，本地关闭该选项无法覆盖这项检查。 |
+
+## 2. 跨进程字节比较
+
+以下用例未写死 50,000，但多次独立预览时，可用内存会波动。
+预算整数跨过取整边界会改变成功事件。即使整数不变，可用字节数变化也会改变 stderr。
+这是可复现性风险，尚无新实现运行结果。
+
+| CTest 与源码（相对 `tests/`） | 判定与依据 |
+| --- | --- |
+| `k1_coarse_eq_cap_preview`，`integration/mesh_p1/coarse_eq_cap.cpp:239–255,285–289` | 受影响。`preview_cap_default_value_identical` 仅显式指定粗层上限，两个子进程均未传单元预算，逐字节比较整个 stdout。 |
+| `preview_event_stream`，`unit/region_ls/test_preview_event_stream.py:111–123,148–188` | 受影响。`test_stdout_unchanged_without_option` 跨进程比较 stdout 和 stderr，`test_mixed_stdout_launcher` 与缓存的串行结果逐字节比较事件文件。 |
+| `preview_copper_role`，`unit/region_ls/test_preview_copper_role.py:105–143,188–198` | 受影响。`test_metal_default_bytewise` 比较两次预览的整行成功事件。这里的显式参数是铜角色和方向，未指定单元预算。 |
+
+基线源码和已生成的预览测试注册中均未找到 `CHIPCAE_AVAILABLE_MEMORY_BYTES`。
+建议另批在上述 CTest 注册中固定一个经实测模型验证会得到 50,000 的正整数字节值，
+保留全部原断言。也可在需保持历史边界的调用中显式传 `--cell-budget 50000`。
+这些注册分布在 `tests/integration/mesh_p1`、`tests/integration/import_cli` 和
+`tests/unit/region_ls`。现有授权只允许在第一个目录追加新验收目标和测试。
+单次在本地 shell 中覆盖环境无法保证其他机器的注册行为。新验收仍须独立使用 8 GiB。
+
+## 3. 其他检查及日志边界
+
+- `test_mesh_hash_preview_np.py` 和 `mesh_digest.py` 比较的是网格摘要。
+  后者显式从网格尺寸、节点和连通性构造 SHA-256 输入，未包含预算字段。
+  `test_preview_copper_area.py` 的 MPI 比较限于铜面积和网格摘要。
+  这些断言不直接依赖预算数值，未显式给预算的冻结调用仍需按 E1 统一固定环境。
+- `test_real_case_unit.py:1696,2741–2794` 由合成替身控制拒绝，测试的是透传与省略，
+  不依赖真实应用的缺省值。`test_n8_geometry.py` 的预览和求解均显式给预算。
+- `n8_thickness_cli_evidence.cpp:105–113,123,425–430` 显式给预算，但对无效分级
+  的 stderr 做整串比较。`test_fvm_case_e2e.py:469,628,655,664` 也精确比较输入
+  错误文本。后续实现须注意成功留痕的时机，避免在输入校验失败前追加诊断。
+- 11:17 补充裁定只允许在快照测试调用中给四个原本缺省的算例显式传 50,000，
+  保留 `custom` 的 12,345，并只给 `fvm_fvm_case_e2e` 固定环境。快照本身保持原样。
+
+## 历史盘点（`c78c3a2d`，FVM 阻塞已由 11:17 裁定解除）
 
 恢复基线为 `4bf94dae`，保留 `de39a311`（失败验收）、`733b1713`（原盘点），
 并已合入后续 main。10:43 的 `cell-budget-frozen-tests-1043.md` 仅授权三个文件中的
