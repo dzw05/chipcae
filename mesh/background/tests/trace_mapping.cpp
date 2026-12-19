@@ -7,6 +7,7 @@
 #include <cmath>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <numeric>
 #include <stdexcept>
 using namespace chipcae::mesh;
@@ -202,6 +203,120 @@ void connectivity() {
     check(!map_traces(v.stack, v.poly, v.columns, v.k, v.grid, Kind::diag3, "abc"),
           "missing endpoint");
 }
+void snap_xy() {
+    Board b;
+    b.poly.dbu_m = 1e-9;
+    b.grid = {{0, .0005, .001}, {0, .001}, {0, 1}};
+    b.layer(box(500000, 200000, 1000000, 400000));
+    for (size_t d = 0; d < 2; ++d) {
+        auto m = b.run();
+        close(m.projection.fraction[0], 0);
+        close(tensor(m, 1)[d], 20.8);
+        check(m.projection.through[1] == (4 | (1 << d)), "lost DBU-aligned channel");
+        auto& axis = d ? b.grid.y : b.grid.x;
+        axis[1] = std::nextafter(.0005, 0.);
+        auto shifted = b.run();
+        close(tensor(shifted, 1)[d], 20.8);
+        check(m.projection_signature != shifted.projection_signature, "raw grid signature");
+        axis[1] = .0005 - 1e-15;
+        auto gap = b.run();
+        check(!(gap.projection.through[1] & (1 << d)), "real sub-DBU boundary gap");
+        axis[1] = .0005;
+        std::swap(b.grid.x, b.grid.y);
+        auto& xy = b.poly.layers.front().coordinates;
+        for (size_t i = 0; i < xy.size(); i += 2)
+            std::swap(xy[i], xy[i + 1]);
+    }
+    b.grid.x = {0, .0005, std::nextafter(.0005, .001), .001};
+    check(!map_traces(b.stack, b.poly, b.columns, b.k, b.grid, Kind::diag3, "abc"),
+          "collapsed DBU cell");
+}
+void snap_z() {
+    Board b;
+    for (double h : {.1, .2, .3}) {
+        b.layer();
+        b.stack.layers.back().thickness = h;
+    }
+    b.grid.z = {0, .1, .3, .6};
+    b.columns = {{Feature::via, "L3", "L3", "cu", box(2, 2, 6, 7)}};
+    auto m = b.run();
+    close(tensor(m, 2)[2], 20.8);
+    close(m.projection.vertical_fraction[2], .2);
+    check(m.projection.through[2] == 4, "dielectric leaked into via");
+    b.grid.z[2] = .3 - 1e-12;
+    check(!(b.run().projection.through[2] & 4), "real dielectric overlap lost");
+
+    // The third cell is dielectric above the via. No spurious parallel path.
+    b.grid.z[2] = .3;
+    b.columns.front().first = b.columns.front().last = "L2";
+    auto upper = b.run();
+    check(upper.projection.through[1] == 4 && !upper.projection.through[2], "via end");
+    close(tensor(upper, 1)[2], 20.8);
+    close(tensor(upper, 2)[2], 1);
+    close(upper.projection.fraction[2], 0);
+    b.grid.z = {0, .3, .1 + .2, .6};
+    check(!map_traces(b.stack, b.poly, b.columns, b.k, b.grid, Kind::diag3, "abc"),
+          "collapsed interface cell");
+}
+void shared_edges() {
+    for (int height : {3, 5}) {
+        for (int winding = 0; winding < 4; ++winding) {
+            Board b;
+            b.grid = {{0, .7, 1.3, 2.9, 5.11, 6.8, 7}, {0, .4, 1.7, 2.2, 2.93, 5}, {0, 2}};
+            PolysetLayer lower{"", {0, 3}, {0, 0, 7, 0, 7, height}};
+            PolysetLayer upper{"", {0, 3}, {0, 0, 7, height, 0, height}};
+            auto reverse = [](PolysetLayer& p) {
+                std::swap(p.coordinates[2], p.coordinates[4]);
+                std::swap(p.coordinates[3], p.coordinates[5]);
+            };
+            if (winding & 1)
+                reverse(lower);
+            if (winding & 2)
+                reverse(upper);
+            b.layer(lower);
+            b.layer(upper);
+            auto m = b.run();
+            for (size_t i = 0; i < m.projection.material.size(); ++i) {
+                close(m.projection.vertical_fraction[i], 0);
+                check(!(m.projection.through[i] & 4), "sloped contact reported through");
+                const auto f = m.projection.fraction[i];
+                close(tensor(m, i)[2], 1 / (1 - f + f / 100));
+            }
+            close(m.layer_volume[0], 3.5 * height);
+            close(m.layer_volume[1], 3.5 * height);
+
+            // In one layer, the same two features must tile without any gap.
+            Board tiled;
+            tiled.layer(lower);
+            tiled.columns = {{Feature::via, "L1", "L1", "cu", upper}};
+            tiled.grid.x = b.grid.x;
+            tiled.grid.y = b.grid.y;
+            tiled.grid.y.back() = height;
+            auto solid = tiled.run();
+            for (auto bits : solid.projection.through)
+                check(bits == 7, "artificial gap along shared edge");
+        }
+    }
+}
+void channel_floor() {
+    Board b;
+    b.layer(box(0, 0, 10, 1));
+    b.k["cu"] = 1e9;
+    constexpr double thin = 8 * std::numeric_limits<long double>::epsilon();
+    b.grid.y = {0, 1 / thin};
+    auto tiny = b.run();
+    close(tiny.projection.fraction[0], thin);
+    close(tiny.projection.vertical_fraction[0], 0);
+    check(!tiny.projection.through[0], "unresolved parallel area");
+    check(tiny.projection.unconfirmed[0], "unresolved copper must remain visible");
+    close(tensor(tiny)[0], 1);
+    close(tensor(tiny)[2], 1);
+    b.grid.y = {0, 1e12};
+    auto resolved = b.run();
+    check(resolved.projection.through[0] == 5, "lost resolved thin channel");
+    close(resolved.projection.vertical_fraction[0], 1e-12);
+    close(tensor(resolved)[0], 1.001 - 1e-12);
+}
 void direction() {
     for (int sign : {1, -1}) {
         Board b;
@@ -332,8 +447,10 @@ void reference() {
         auto refined = b.run();
         bounds(refined);
         double r20 = fine(p, 20, &refined);
-        if (p == Pattern::gap)
+        if (p == Pattern::gap) {
             check(std::abs(r20 - ref) < std::abs(mapped - ref), "resolved gap");
+            check(std::abs(r20 / ref - 1) <= .05, "20x20 gap resistance error exceeds 5%");
+        }
         std::cout << " R_map20=" << std::setprecision(12) << r20 << " " << std::setprecision(12)
                   << "pattern=" << static_cast<int>(p) << " R_map=" << mapped << " R40=" << coarse
                   << " R80=" << mid << " R160=" << ref << " relative=" << (mapped / ref - 1)
@@ -386,6 +503,14 @@ int main(int argc, char** argv) try {
         fractions();
     else if (c == "connectivity")
         connectivity();
+    else if (c == "snap_xy")
+        snap_xy();
+    else if (c == "snap_z")
+        snap_z();
+    else if (c == "shared_edges")
+        shared_edges();
+    else if (c == "channel_floor")
+        channel_floor();
     else if (c == "direction")
         direction();
     else if (c == "reference")

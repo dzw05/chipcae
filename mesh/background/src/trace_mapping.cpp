@@ -206,10 +206,7 @@ struct Slice {
 struct Segment {
     Point a, b;
     size_t slice, group;
-    Wide at(size_t axis, Wide u) const {
-        auto t = (u - a[axis]) / (b[axis] - a[axis]);
-        return a[1 - axis] + t * (b[1 - axis] - a[1 - axis]);
-    }
+    Wide at(size_t axis, Wide u) const { return copper_detail::canonical_at(a, b, axis, u); }
 };
 struct Crossing {
     Wide height;
@@ -326,6 +323,14 @@ Wide sweep(const std::vector<Segment>& edges,
     return common;
 }
 
+// Unit-cell area fractions. Allow four clips and one sweep interpolation
+// (six operations each), then averaging and integration. This resolution
+// floor applies only to certified channels, never to gaps or copper volume.
+constexpr Wide area_eps = std::numeric_limits<Wide>::epsilon();
+Wide certified_area(Wide area) {
+    return area > 32 * area_eps ? area : 0;
+}
+
 struct Coverage {
     bool direction = false;
     Wide vertical = 0;
@@ -345,7 +350,7 @@ Coverage clip(Point low,
     for (auto [ring, j] : candidates) {
         if (ring->high[0] <= low[0] || ring->low[0] >= high[0])
             continue;
-        auto path = copper_detail::clip_ring(ring->path, low, high);
+        auto path = copper_detail::clip_ring(ring->path, low, high, true);
         if (path.size() < 3)
             continue;
         for (auto& p : path)
@@ -368,6 +373,13 @@ Coverage clip(Point low,
         return result;
     result.vertical = sweep(edges, slices, groups.size(), 0, analyze);
     sweep(edges, slices, groups.size(), 1, analyze);
+    for (auto& s : slices) {
+        const Wide f = std::clamp(s.fraction, 0.L, 1.L);
+        result.vertical = std::min(result.vertical, f);
+        for (auto& width : s.straight)
+            width = certified_area(std::min(width, f));
+    }
+    result.vertical = certified_area(result.vertical);
     return result;
 }
 
@@ -452,10 +464,9 @@ mix(const std::vector<Slice>& slices, Wide common, Kind kind, bool correct, bool
         upper += s.weight * parallel[0];
         resistance += s.weight * ((1 - f) / l.base + f / l.metal);
         metal_r += s.weight / l.metal;
-        common = std::min(common, f);
         Point local{};
         for (size_t d = 0; d < 2; ++d) {
-            const Wide channel = std::min(f, s.straight[d]), rest = 1 - channel;
+            const Wide channel = s.straight[d], rest = 1 - channel;
             const Wide series = (1 - f) / l.base + (f - channel) / l.metal;
             local[d] = channel * l.metal + (rest > 0 ? rest * rest / series : 0);
             if (correct && s.gap[d] > 0 && !s.planar_oblique)
@@ -479,7 +490,8 @@ mix(const std::vector<Slice>& slices, Wide common, Kind kind, bool correct, bool
             for (size_t d = 0; d < 2; ++d)
                 rotated[d] += s.weight * local[d];
         }
-        if (!l.opening && f > std::max(s.straight[0], s.straight[1]) + 1e-15L)
+        // Compare two already integrated unit fractions (two roundings each).
+        if (!l.opening && f > std::max(s.straight[0], s.straight[1]) + 4 * area_eps)
             out.unconfirmed = true;
     }
     if (common > 0 && !slices.front().data->opening)
@@ -512,15 +524,48 @@ mix(const std::vector<Slice>& slices, Wide common, Kind kind, bool correct, bool
     return out;
 }
 
+// The grid and DBU are Real inputs even when the projection uses wider arithmetic.
+// Two rounded operands and a division cost about 3 half-epsilons. Do not
+// choose an integer when that budget could reach both neighbours.
+constexpr Wide input_eps = std::numeric_limits<Real>::epsilon();
+std::vector<Wide> dbu_axis(const std::vector<Real>& axis, Real dbu) {
+    std::vector<Wide> result;
+    result.reserve(axis.size());
+    for (Real v : axis) {
+        const Wide q = Wide(v) / dbu, nearest = std::round(q);
+        const Wide tol = 2 * input_eps * std::abs(q);
+        const Wide x = tol < .5L && std::abs(q - nearest) <= tol ? nearest : q;
+        require(std::isfinite(x) && (result.empty() || x > result.back()), "invalid DBU axis");
+        result.push_back(x);
+    }
+    return result;
+}
+
+std::vector<Real> layer_axis(std::vector<Real> axis, const std::vector<LayerData>& layers) {
+    for (size_t i = 0; i < axis.size(); ++i) {
+        auto& z = axis[i];
+        auto it = std::lower_bound(
+            layers.begin(), layers.end(), z, [](const LayerData& l, Real v) { return l.top < v; });
+        if (it == layers.end() || (it != layers.begin() && z - it->bottom < it->top - z))
+            --it;
+        // n positive thicknesses, n-1 rounded additions and the grid input.
+        const Wide n = 1 + (it - layers.begin());
+        if (std::abs(Wide(z) - it->top) <= (n + 1) * input_eps * it->top)
+            z = it->top;
+        require(!i || z > axis[i - 1], "collapsed layer axis");
+    }
+    return axis;
+}
+
 void project(const std::vector<LayerData>& layers,
              Real dbu,
              Mapping& out,
              Digest& projection,
              Analysis* analysis) {
     auto& p = out.projection;
-    const auto& [xs, ys, zs] = p.grid;
+    // Hash and export the original solver grid. Snap only the geometry used for coverage.
     size_t count = 1;
-    for (const auto* axis : {&xs, &ys, &zs}) {
+    for (const auto* axis : {&p.grid.x, &p.grid.y, &p.grid.z}) {
         require(axis->size() > 1 &&
                     (axis->size() - 1) <= std::numeric_limits<std::uint32_t>::max() / count,
                 "invalid grid size");
@@ -532,6 +577,8 @@ void project(const std::vector<LayerData>& layers,
             projection.number(v);
         }
     }
+    const auto xs = dbu_axis(p.grid.x, dbu), ys = dbu_axis(p.grid.y, dbu);
+    const auto zs = layer_axis(p.grid.z, layers);
     require(zs.front() >= 0 && zs.back() <= layers.back().top, "z outside stack");
     if (analysis)
         analysis->refinement.resize(count);
@@ -558,7 +605,7 @@ void project(const std::vector<LayerData>& layers,
             margins.below.resize((xs.size() - 1) * active.size());
         }
         for (size_t y = 1; y < ys.size(); ++y) {
-            Wide bottom = Wide(ys[y - 1]) / dbu, top = Wide(ys[y]) / dbu;
+            const Wide bottom = ys[y - 1], top = ys[y];
             std::vector<Candidate> row;
             for (size_t i = 0; i < active.size(); ++i)
                 for (const auto& ring : active[i].data->rings)
@@ -567,12 +614,12 @@ void project(const std::vector<LayerData>& layers,
             auto slices = active;
             for (size_t x = 1; x < xs.size(); ++x) {
                 slices = active;
-                auto coverage = clip({Wide(xs[x - 1]) / dbu, bottom},
-                                     {Wide(xs[x]) / dbu, top},
-                                     row,
-                                     slices,
-                                     analysis != nullptr);
-                const Wide volume = (Wide(xs[x]) - xs[x - 1]) * (Wide(ys[y]) - ys[y - 1]) * dz;
+                auto coverage =
+                    clip({xs[x - 1], bottom}, {xs[x], top}, row, slices, analysis != nullptr);
+                const auto& grid = p.grid;
+                const Wide volume = (Wide(grid.x[x]) - grid.x[x - 1]) *
+                                    (Wide(grid.y[y]) - grid.y[y - 1]) *
+                                    (Wide(grid.z[z]) - grid.z[z - 1]);
                 for (auto& s : slices) {
                     if (!(s.fraction >= 0 && s.fraction <= 1 + 1e-12L))
                         throw std::invalid_argument("invalid copper fraction");

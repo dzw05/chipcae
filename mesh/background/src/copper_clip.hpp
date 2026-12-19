@@ -37,9 +37,23 @@ inline Clipper2Lib::Paths64 native_copper_paths(const PolysetLayer& layer, Real 
 }
 
 using Point = std::array<long double, 2>;
+// Order by the interpolation axis only. Never change the winding used by the sweep.
+inline long double canonical_at(const Point& a, const Point& b, std::size_t axis, long double u) {
+    const bool forward = a[axis] < b[axis];
+    const auto& lo = forward ? a : b;
+    const auto& hi = forward ? b : a;
+    if (u <= lo[axis])
+        return lo[1 - axis];
+    if (u >= hi[axis])
+        return hi[1 - axis];
+    const auto t = (u - lo[axis]) / (hi[axis] - lo[axis]);
+    return lo[1 - axis] + t * (hi[1 - axis] - lo[1 - axis]);
+}
+
 // Cell-local half-plane clipping shared by the independent column reference
 // and the structured projection. Keep signed edges, including hole boundaries.
-inline std::vector<Point> clip_ring(const Clipper2Lib::Path64& ring, Point low, Point high) {
+inline std::vector<Point>
+clip_ring(const Clipper2Lib::Path64& ring, Point low, Point high, bool canonical = false) {
     std::vector<Point> clipped;
     clipped.reserve(ring.size());
     for (const auto& p : ring)
@@ -59,10 +73,15 @@ inline std::vector<Point> clip_ring(const Clipper2Lib::Path64& ring, Point low, 
             for (const auto& current : clipped) {
                 const bool current_inside = inside(current);
                 if (current_inside != previous_inside) {
-                    const auto t = (edge - previous[axis]) / (current[axis] - previous[axis]);
                     Point crossing = previous;
                     crossing[axis] = edge;
-                    crossing[1 - axis] += t * (current[1 - axis] - previous[1 - axis]);
+                    if (canonical) {
+                        crossing[1 - axis] = canonical_at(previous, current, axis, edge);
+                    } else {
+                        // Preserve the independent column reference's arithmetic.
+                        const auto t = (edge - previous[axis]) / (current[axis] - previous[axis]);
+                        crossing[1 - axis] += t * (current[1 - axis] - previous[1 - axis]);
+                    }
                     output.push_back(crossing);
                 }
                 if (current_inside)
