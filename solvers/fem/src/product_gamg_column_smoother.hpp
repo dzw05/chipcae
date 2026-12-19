@@ -201,9 +201,16 @@ inline ColumnPartition build_columns(Mat a,
     using Interval = std::pair<double, double>;
     using Footprint = std::array<double, 4>;
     std::map<std::size_t, std::map<Interval, std::set<Footprint>>> layers;
+    // The finest PC covers the whole mesh. Require z to be thin relative to
+    // both in-plane axes in every cell. The 4:1 disconnected stacks are the
+    // least anisotropic supported case (16:1 squared gradient scaling).
+    constexpr double min_thickness_aspect_ratio = 4.0;
     for (std::size_t i = 0; i < problem.cells.size(); ++i) {
         const auto& c = problem.cells[i];
         const auto& xy = c.footprint;
+        const double dx = xy[2][0] - xy[0][0], dy = xy[2][1] - xy[0][1];
+        if (std::min(dx, dy) < min_thickness_aspect_ratio * (c.z1 - c.z0))
+            return column::skip("not_thin");
         auto& layer = layers[ids[result.cell_nodes[i].front()]][{c.z0, c.z1}];
         if (!layer.insert({xy[0][0], xy[0][1], xy[2][0], xy[2][1]}).second)
             return column::skip("duplicate_footprint");
