@@ -52,6 +52,10 @@ def solve_runs(record):
 
 def run_synthetic(kind, source, make_params=thermal_params, inspect=None):
     # Keep this before fixtures, imports, generation or solving.
+    executables = [os.environ.get(f"CHIPCAE_{name}_EXE") for name in ("IMPORT", "PREVIEW", "SOLVE")]
+    if any(not exe or not Path(exe).is_file() or not os.access(exe, os.X_OK) for exe in executables):
+        print(f"SKIP: {kind} import/preview/solve executable missing (NEEDS-ATTENTION)")
+        return 77
     if not ready(kind, source):
         return 77
     # Each artifact lives under the temporary root and is removed on exit.
