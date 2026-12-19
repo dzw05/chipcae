@@ -78,6 +78,15 @@ if(CHIPCAE_ENABLE_JSONCONS AND CHIPCAE_ENABLE_MFEM AND CHIPCAE_ENABLE_MPI AND CH
         add_test(NAME solve_product_cli COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/solve/product/test_product_cli.py $<TARGET_FILE:chipcae_test_product_cli>)
         set_tests_properties(solve_product_cli PROPERTIES TIMEOUT 120 LABELS "solve;numerical;tierA;module;owner:M3" ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1")
 
+        if(CHIPCAE_ENABLE_KOKKOS)
+            add_test(NAME solve_kokkos_product_entry
+                COMMAND ${Python3_EXECUTABLE}
+                ${PROJECT_SOURCE_DIR}/tests/solve/product/test_kokkos_entry.py
+                $<TARGET_FILE:chipcae-solve>)
+            set_tests_properties(solve_kokkos_product_entry PROPERTIES
+                TIMEOUT 120 LABELS "solve;numerical;tierA;module;owner:M3")
+        endif()
+
         add_executable(chipcae_test_rb1_trace_phase_dispatch ${PROJECT_SOURCE_DIR}/tests/solve/product/test_rb1_trace_phase_dispatch.cpp)
         target_include_directories(chipcae_test_rb1_trace_phase_dispatch PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/src

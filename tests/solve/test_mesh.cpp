@@ -1,9 +1,6 @@
+#include "../../apps/chipcae-solve/src/kokkos_session.hpp"
 #include "../../apps/chipcae-solve/src/mesh_error_map.hpp"
 #include "chipcae/solve/case_loader.hpp"
-
-#ifdef CHIPCAE_ENABLE_KOKKOS
-#include <Kokkos_Core.hpp>
-#endif
 
 #include <iostream>
 #include <set>
@@ -89,11 +86,7 @@ bool mesh_error_acceptance() {
 }
 } // namespace
 int main() {
-#ifdef CHIPCAE_ENABLE_KOKKOS
-    // Initialize every enabled execution space before building meshes, and keep
-    // it alive until all mesh-owned Views have been destroyed.
-    Kokkos::ScopeGuard guard;
-#endif
+    chipcae::solve::detail::KokkosSession kokkos;
     const bool acceptance_passed = mesh_error_acceptance();
     chipcae::solve::Load power;
     power.target = "layer:empty";

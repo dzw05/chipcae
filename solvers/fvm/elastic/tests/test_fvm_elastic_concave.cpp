@@ -1,3 +1,4 @@
+#include "../../../../apps/chipcae-solve/src/kokkos_session.hpp"
 #include "elastic_stencil.hpp"
 #include "elastic_test_mesh.hpp"
 
@@ -981,13 +982,17 @@ int main(int argc, char** argv) {
     std::cout << std::unitbuf;
     if (PetscInitialize(&argc, &argv, nullptr, nullptr) != PETSC_SUCCESS)
         return 2;
-    KSPInitializePackage();
-    PetscLogDefaultBegin();
-    elastic_test::Suite suite(MPI_COMM_WORLD);
-    int ranks = 1;
-    MPI_Comm_size(suite.comm, &ranks);
-    elastic_test::concave_acceptance(suite, ranks);
-    const int result = suite.finish();
+    int result;
+    {
+        chipcae::solve::detail::KokkosSession kokkos;
+        KSPInitializePackage();
+        PetscLogDefaultBegin();
+        elastic_test::Suite suite(MPI_COMM_WORLD);
+        int ranks = 1;
+        MPI_Comm_size(suite.comm, &ranks);
+        elastic_test::concave_acceptance(suite, ranks);
+        result = suite.finish();
+    }
     PetscFinalize();
     return result;
 }

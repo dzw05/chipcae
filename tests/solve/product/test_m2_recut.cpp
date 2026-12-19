@@ -1,3 +1,4 @@
+#include "../../../apps/chipcae-solve/src/kokkos_session.hpp"
 #include "chipcae/adapt/m2_recut.hpp"
 
 #include <cmath>
@@ -15,6 +16,7 @@ void require(bool ok, const char* message) {
 } // namespace
 int main() {
     try {
+        chipcae::solve::detail::KokkosSession kokkos;
         // Oblique prism x+y<=1: exact triangular area 1/2, unlike an axis cut.
         CutModel model;
         model.geometry.planes = {{0, {1, 1, 0}, 1}};

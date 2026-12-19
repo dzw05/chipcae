@@ -1,3 +1,4 @@
+#include "../../../apps/chipcae-solve/src/kokkos_session.hpp"
 #include "vem_k2_solve.hpp"
 #include "vem_k2_wire.hpp"
 #include "vem_prism_k2.hpp"
@@ -1547,6 +1548,7 @@ void errors() {
 } // namespace
 int main(int argc, char** argv) {
     try {
+        chipcae::solve::detail::KokkosSession kokkos;
         require(argc == 2, "one test mode required");
         const std::string mode = argv[1];
         if (mode == "patch") {
