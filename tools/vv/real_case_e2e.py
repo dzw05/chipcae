@@ -1039,7 +1039,7 @@ def _blank_record(kind, params, source_root, w_ready):
                   digests={}, file_sha256=dict(manifest=None, vtkhdf=None),
                   checks=dict.fromkeys(_check_names(kind, w_ready, params.get("mechanics", "fem_vem.solid"))),
                   missing=[], verdict="fail", notes=[])
-    if kind == "warpage" and params.get("mechanics") == "fem_vem.solid":
+    if kind == "warpage" and params.get("mechanics", "fem_vem.solid") == "fem_vem.solid":
         record["checks"].update(W3=False, W5=False)
         record["notes"].extend((
             "W3: not covered under fem_vem: fem_vem 实现未补齐，另开卡补（产品固定面约束核对未验证）",
@@ -1206,8 +1206,24 @@ def _check_femvem_linear(events: list[dict], requested_pc: str, *, thermal_only=
             thermal_diag["final_residual"] = event_residual
 
     if thermal_only:
-        if any(e.get("solver") not in (None, "fvm.conduction") or e.get("field") == "U"
-               or e.get("message", "").startswith("VEM_LINEAR ") for e in events):
+        def mechanical_diagnostic(event):
+            if event.get("solver") not in (None, "fvm.conduction") or event.get("field") == "U":
+                return True
+            message = event.get("message", "")
+            if not isinstance(message, str):
+                return False
+            prefix, _, payload = message.partition(" ")
+            if prefix in ("VEM_LINEAR", "FVM_ELASTIC"):
+                return True
+            if prefix != "FVM_LINEAR":
+                return False
+            try:
+                value = json.loads(payload)
+            except ValueError:
+                return False  # _linear_log reports malformed candidates.
+            return isinstance(value, dict) and value.get("field") == "elastic"
+
+        if any(mechanical_diagnostic(event) for event in events):
             notes.append("thermal-only output contains mechanical diagnostics")
         return not notes, notes, diagnostics
 
