@@ -18,9 +18,10 @@ std::optional<mesh::Error> validate(const Problem& p, const Options& o) {
         return mesh::Error{"runtime", "Kokkos must be active"};
     const Field* axes[] = {&p.x, &p.y, &p.z};
     if (o.blocks[0] <= 0 || o.blocks[1] <= 0 || o.blocks[2] != 1 ||
-        !dimensions(p.x.size() - 1, p.y.size() - 1, p.z.size() - 1, o.blocks[0], o.blocks[1]))
+        !dimensions(
+            p.x.size() - 1, p.y.size() - 1, p.z.size() - 1, o.max_cells, o.blocks[0], o.blocks[1]))
         return mesh::Error{"grid", "invalid dimensions or block layout, or storage limit exceeded"};
-    if (p.materials.empty() || p.materials.size() > max_cells || p.sources.size() > max_sources ||
+    if (p.materials.empty() || p.materials.size() > o.max_cells || p.sources.size() > max_sources ||
         o.max_iterations > 10000 ||
         (o.op != Operator::stencil && o.op != Operator::sparse && o.op != Operator::matrix_free))
         return mesh::Error{"solve", "invalid operator or count limit exceeded"};
@@ -169,12 +170,13 @@ mesh::Expected<Problem> mapped_problem(Tensor kind,
                                        std::span<const Triple> materials,
                                        std::span<const std::uint32_t> material,
                                        std::span<const std::uint8_t> direction,
-                                       std::size_t direction_count) {
+                                       std::size_t direction_count,
+                                       std::size_t max_cells) {
     using namespace detail;
     if (kind != Tensor::scalar && kind != Tensor::diag3)
         return mesh::Error{"mapping", "UNSUPPORTED tensor kind"};
-    if (!dimensions(x.size() - 1, y.size() - 1, z.size() - 1) || !valid_axis(x) || !valid_axis(y) ||
-        !valid_axis(z))
+    if (!dimensions(x.size() - 1, y.size() - 1, z.size() - 1, max_cells) || !valid_axis(x) ||
+        !valid_axis(y) || !valid_axis(z))
         return mesh::Error{"mapping", "invalid grid or storage limit exceeded"};
     auto cells = (x.size() - 1) * (y.size() - 1) * (z.size() - 1);
     if (materials.empty() || materials.size() > max_cells || material.size() != cells ||
@@ -198,6 +200,7 @@ mesh::Expected<Problem> mapped_problem(Tensor kind,
     p.x = x;
     p.y = y;
     p.z = z;
+    p.direction.assign(direction.begin(), direction.end());
     p.material.assign(material.begin(), material.end());
     p.materials.reserve(materials.size());
     for (auto k : materials)

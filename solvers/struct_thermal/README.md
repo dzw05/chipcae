@@ -111,17 +111,26 @@ sed 's/^0 0 0 1 1 1 18$/1 0 0 2 1 1 22.5/' old.in >new.in
 每片是非空、互不重叠的格索引半开盒，未标片的格仍参与求解。ID 采用 ASCII
 字母、数字、点、短横或下划线，区分大小写，重复报错，输出按 ID 字典序。
 原报点是片内的零基全局格号。峰值遍历全片，完全并列取最小格号，位置为格心。
-温度场依次写 `cc_struct_tpfa/1-K`、上述第 1、2、9 项和 N 个绝对格温，保留
-17 位有效数字。它与性能基准的二进制文件用途不同。
+温度场保留 17 位有效数字，依次写 `cc_struct_tpfa/1-K-v2`、第 1 和第 2 项、
+第 7 项、源盒总功率 W、全域方向标记格数、第 9 项（每片末尾追加该片标记格数）
+和 N 个绝对格温。全域计数包括片外标记。旧版场缺少工况，需用原输入重跑
+`solve`。求解成功时标准错误列出真残差、迭代数、全局收支误差及最大逐格误差。
 
-比较要求两版片 ID 集合相同，末参数是关注片 ID。每片并列输出旧峰及位置、
+比较要求两版片 ID 集合相同，第三个位置参数是关注片 ID。每片并列输出旧峰及位置、
 旧峰原址现温和变化、新峰及位置、峰值差、旧报点两版温度及变化。差值按新版
 减旧版计。跨网格时按旧格心的物理坐标在新版同名片查包含格，界面归正侧，
 找不到则写 `POINT_MISSING`。跨网格差值可能包含离散误差。示例中 A 原热点
 下降 3.5 K，新峰移到 x=1.5 m 且峰温上升 0.25 K，B 升温 1 K。
-比较范围内除关注片外均作为邻片候选。峰值、旧峰原址、原报点任一可比温差
-绝对值超过 1e-6 K 时标记 `affected_neighbor=1`。该阈值仅用于显示，不判定
-是否超温或变化的成因。缺点时仍需核对缺项。
+比较时 CSV 逐行列出两版总功率和逐片方向标记格数。任一版含方向标记时，
+标准错误警告并给出两版全域计数。底温、环境温度、h 任一输入值不同，默认
+报错退出且不输出 CSV。显式加 `--allow-boundary-mismatch` 可带警告继续，
+此时温差包含边界变化。只改功率可直接比较。
+
+除关注片外均作为邻片候选。缺少旧峰或原报点在新版同名片上的读数时，
+`affected_neighbor=UNKNOWN`。两点齐全时，峰值、旧峰原址、原报点中任一
+温差绝对值超过阈值标记 1，否则为 0。关注片固定为 0。默认阈值 1e-6 K，
+可用 `--threshold-K 0.5` 等非负有限值设置，CSV 的 `threshold_K` 记录实际值。
+阈值仅供筛选，不能用于归因或判断超温。
 
 ### 铜走线接口
 
@@ -132,15 +141,16 @@ sed 's/^0 0 0 1 1 1 18$/1 0 0 2 1 1 22.5/' old.in >new.in
 字段构造独立的 Problem，无需在热核链接 ECAD。以下假定 m 是成功的 Mapping。
 
 ```cpp
+#include "chipcae/solvers/struct_thermal/trace_adapter.hpp"
+
 namespace st = chipcae::solvers::struct_thermal;
-using Kind = chipcae::mesh::trace::Kind;
-const auto& p = m.projection;
-const auto& g = p.grid;
-auto kind = m.kind == Kind::scalar ? st::Tensor::scalar
-          : m.kind == Kind::diag3 ? st::Tensor::diag3 : st::Tensor::inplane2_kz;
-auto input = st::mapped_problem(kind, g.x, g.y, g.z, m.materials, p.material,
-                                p.direction, m.direction_count);
+auto input = st::mapped_problem(m);
 ```
+
+给调用方添加映射仓的 `mesh/background/include` 头文件路径。配置本模块时传
+`-DCHIPCAE_TRACE_MAPPING_ROOT="$mapping_root"`，其中变量指向含 `mesh` 的仓库根目录。
+`struct_thermal_trace_mapping` 用真实类型检查适配，无该头时 CTest 显示跳过。
+`Problem::direction` 保留原始方向字节。
 
 调用方先检查返回值，再补入功率和边界。接口核对 direction 非零数，命令行在
 有标记时显示“方向性未表达、需局部精算或升级”。C++ 调用方应展示
@@ -151,9 +161,12 @@ auto input = st::mapped_problem(kind, g.x, g.y, g.z, m.materials, p.material,
 
 - 每份文件上限 512 MiB，每个词最多 96 字节。读表前检查数量及剩余字节，
   数值必须完整可解析且有限，缺项、多项、非法编号均报错。
-- 格数和材料数各至多 250 万，块数至多 256，z 不切分。包括幽灵格在内，
+- 格数和材料数默认各至多 250 万，块数至多 256，z 不切分。包括幽灵格在内，
   最细层至多 400 万槽，全层累计至多 900 万槽。细长网格或过密分块可能先触及
-  槽数限制。每层预检按 `(nx+2*bx)*(ny+2*by)*(nz+2)` 计入空粗块。
+  槽数限制。`Options::max_cells` 及 `solve`、`compare`、基准程序末尾的
+  `--max-cells N` 可显式提高上限，映射时把相同上限作为 `mapped_problem` 末参数。
+  调高时细层及累计槽限随之按 1.6 和 3.6 倍格数增长。N 不得超过有符号
+  int 上限的四分之一。请按机器实际内存选值。每层预检按 `(nx+2*bx)*(ny+2*by)*(nz+2)` 计入空粗块。
 - 最多 4096 片、10 万源盒、2500 万源盒与格的交点记录、1 万次 PCG 迭代。
   C++ 调用方已自行分配的输入、回调自留数据和外部通信实现由调用方管理。
 - 入口选项 `stencil`（默认）、`sparse`、`matrix-free` 对应
@@ -161,3 +174,16 @@ auto input = st::mapped_problem(kind, g.x, g.y, g.z, m.materials, p.material,
   后两者分别使用显式七项 ELLPACK 稀疏行和按格面坐标、材料索引即时计算的
   六面通量。只切换外层 PCG 的乘积和真残差重算。GMG 预条件器、面导通核账
   和回放仍保留共用的面系数。详见[验证报告](VERIFICATION.md)。
+
+### 基准复核
+
+```sh
+./struct_thermal_bench 800 500 1 ten-million.bin stencil --max-cells 10000000
+./struct_thermal_bench 200 200 1 high-power.bin stencil --power-W 100
+```
+
+基准默认 0.1 W，固定 25 层。输出 `median_apply_s` 为外层 PCG 每次方向向量
+乘积的耗时中位数，`operator_bytes` 为细层算子数据字节数。计时仅在基准开启。
+`tests/compare_operators.py` 可接收基准程序路径运行小算例，也可接收两份或更多
+基准二进制文件，用第一份作参考逐格、逐面比较。默认测试含百万格 100 W 核账，
+Linux 的异常输入峰值测试用 Bash 自设 3 GiB 虚拟内存上限并用 GNU time 计量。

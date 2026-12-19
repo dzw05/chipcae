@@ -25,6 +25,11 @@ int main() {
     auto r = solve(p, o);
     if (r || r.error().path != "grid")
         return 2;
+    o.max_cells = 10000000;
+    auto larger = solve(p, o);
+    if (larger || larger.error().path != "material")
+        return 7;
+    o.max_cells = Options{}.max_cells;
     p.x = p.y = {0, 1, 2, 3, 4, 5, 6, 7, 8};
     p.z.resize(30001);
     std::iota(p.z.begin(), p.z.end(), 0.);

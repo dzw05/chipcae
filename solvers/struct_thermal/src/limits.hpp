@@ -1,19 +1,29 @@
 #pragma once
 #include "chipcae/solvers/struct_thermal/thermal.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace chipcae::solvers::struct_thermal::detail {
-inline constexpr std::size_t max_cells = 2500000, max_sources = 100000, max_blocks = 256;
-inline constexpr std::size_t max_fine_slots = 4000000, max_total_slots = 9000000;
+inline constexpr std::size_t max_sources = 100000, max_blocks = 256;
+// Leave signed-index headroom for ghosts, multigrid and reduction rounding.
+inline constexpr std::size_t index_limit = std::numeric_limits<int>::max() / 4;
+inline std::size_t slots(std::size_t limit, unsigned ratio) {
+    return std::uint64_t(std::max(default_max_cells, limit)) * ratio / 5;
+}
 
 // All products are bounded before narrowing to the device's signed indices.
-inline bool
-dimensions(std::size_t nx, std::size_t ny, std::size_t nz, std::size_t bx = 1, std::size_t by = 1) {
-    if (!nx || !ny || !nz || nx > max_cells / ny || nx * ny > max_cells / nz || !bx || !by ||
-        bx > nx || by > ny || bx > max_blocks / by)
+inline bool dimensions(std::size_t nx,
+                       std::size_t ny,
+                       std::size_t nz,
+                       std::size_t max_cells,
+                       std::size_t bx = 1,
+                       std::size_t by = 1) {
+    if (max_cells > index_limit || !nx || !ny || !nz || nx > max_cells / ny ||
+        nx * ny > max_cells / nz || !bx || !by || bx > nx || by > ny || bx > max_blocks / by)
         return false;
-    return nx + 2 * bx <= max_fine_slots / (ny + 2 * by) / (nz + 2);
+    return nx + 2 * bx <= slots(max_cells, 8) / (ny + 2 * by) / (nz + 2);
 }
 
 inline bool valid_axis(const Field& v) {
@@ -55,7 +65,7 @@ struct Coarsening {
 inline bool fits_levels(const Problem& p, const Options& o) {
     Coarsening plan(p);
     int nx = int(p.x.size() - 1), ny = int(p.y.size() - 1);
-    std::size_t remaining = max_total_slots;
+    std::size_t remaining = slots(o.max_cells, 18);
     for (;;) {
         // Empty coarse blocks still have two ghost columns on each axis.
         auto slots = (p.z.size() + 1) * (nx + 2 * o.blocks[0]) * (ny + 2 * o.blocks[1]);

@@ -37,6 +37,20 @@ if(CHIPCAE_BUILD_TESTS)
         chipcae_set_warnings(test_struct_${name})
         struct_test(${name} test_struct_${name})
     endforeach()
+    set(CHIPCAE_TRACE_MAPPING_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." CACHE PATH
+        "Source tree containing mesh/background/include/chipcae/mesh/background/trace_mapping.hpp")
+    set(trace_include "${CHIPCAE_TRACE_MAPPING_ROOT}/mesh/background/include")
+    if(EXISTS "${trace_include}/chipcae/mesh/background/trace_mapping.hpp")
+        add_executable(test_struct_trace tests/trace_mapping.cpp)
+        target_include_directories(test_struct_trace PRIVATE "${trace_include}")
+        target_link_libraries(test_struct_trace PRIVATE chipcae::struct_thermal)
+        chipcae_set_warnings(test_struct_trace)
+        struct_test(trace_mapping test_struct_trace)
+    else()
+        struct_test(trace_mapping cmake -E echo
+            "SKIP: trace_mapping.hpp unavailable. Set CHIPCAE_TRACE_MAPPING_ROOT")
+        set_tests_properties(struct_thermal_trace_mapping PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP:")
+    endif()
     add_executable(test_struct_thermal tests/test_thermal.cpp)
     target_link_libraries(test_struct_thermal PRIVATE chipcae::struct_thermal)
     chipcae_set_warnings(test_struct_thermal)
@@ -60,6 +74,25 @@ if(CHIPCAE_BUILD_TESTS)
     if(Python3_Interpreter_FOUND)
         struct_test(product "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/product.py"
                     $<TARGET_FILE:struct_thermal>)
+        struct_test(cross_operators "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/compare_operators.py" $<TARGET_FILE:struct_thermal_bench>)
+    else()
+        message(WARNING "Python3 interpreter missing: product and cross-operator tests unavailable")
+    endif()
+    struct_test(high_power struct_thermal_bench 200 200 1 high-power.bin stencil --power-W 100)
+    set_tests_properties(struct_thermal_high_power PROPERTIES
+        PASS_REGULAR_EXPRESSION "input_W=100 ")
+    find_program(GNU_TIME NAMES gtime time)
+    find_program(BASH_PROGRAM bash)
+    if(GNU_TIME AND BASH_PROGRAM AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        struct_test(invalid_rss cmake -Dtimer=${GNU_TIME} -Dbash=${BASH_PROGRAM}
+            -Dcli=$<TARGET_FILE:struct_thermal> -Dbench=$<TARGET_FILE:struct_thermal_bench>
+            -Dlimits=$<TARGET_FILE:test_struct_limits>
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/invalid_rss.cmake")
+        set_tests_properties(struct_thermal_invalid_rss PROPERTIES TIMEOUT 30)
+    else()
+        struct_test(invalid_rss cmake -E echo "SKIP: Linux, GNU time and bash required")
+        set_tests_properties(struct_thermal_invalid_rss PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP:")
     endif()
     option(CHIPCAE_STRUCT_THERMAL_BENCHMARKS "Run full-process GNU time measurements" OFF)
     if(CHIPCAE_STRUCT_THERMAL_BENCHMARKS)
@@ -78,6 +111,9 @@ if(CHIPCAE_BUILD_TESTS)
             if(nx EQUAL 200 AND splits EQUAL 1)
                 set_tests_properties(struct_bench_${tag} PROPERTIES FIXTURES_SETUP struct_million)
             endif()
+            if(threads EQUAL 4 AND splits EQUAL 1)
+                set_property(TEST struct_bench_${tag} APPEND PROPERTY FIXTURES_SETUP "${nx}x${ny}")
+            endif()
         endfunction()
         foreach(mode stencil sparse matrix-free)
             foreach(threads 1 2 4)
@@ -90,11 +126,19 @@ if(CHIPCAE_BUILD_TESTS)
                  -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/bench_check.cmake")
         set_tests_properties(struct_bench_check PROPERTIES LABELS "struct_bench;perf;owner:M3"
             FIXTURES_REQUIRED struct_million TIMEOUT 120)
-        add_test(NAME struct_bench_invalid COMMAND cmake -Dtimer=${GNU_TIME}
-                 -Dcli=$<TARGET_FILE:struct_thermal> -Dbench=$<TARGET_FILE:struct_thermal_bench>
-                 -Dlimits=$<TARGET_FILE:test_struct_limits>
-                 -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/invalid_rss.cmake")
-        set_tests_properties(struct_bench_invalid PROPERTIES LABELS "struct_bench;perf;owner:M3"
-            ENVIRONMENT "OMP_PROC_BIND=false;OMP_NUM_THREADS=1" TIMEOUT 30)
+        add_test(NAME struct_bench_ten_million COMMAND struct_thermal_bench
+                 800 500 1 ten-million.bin stencil --max-cells 10000000)
+        set_tests_properties(struct_bench_ten_million PROPERTIES LABELS "struct_bench;perf;owner:M3"
+            TIMEOUT 600 RUN_SERIAL TRUE ENVIRONMENT "OMP_PROC_BIND=false;OMP_NUM_THREADS=4")
+        if(Python3_Interpreter_FOUND)
+            foreach(size 200x200 400x250)
+                set(tag "${size}_t4_b1")
+                add_test(NAME struct_bench_compare_${size} COMMAND "${Python3_EXECUTABLE}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/compare_operators.py"
+                    "${tag}.bin" "${tag}_sparse.bin" "${tag}_matrix-free.bin")
+                set_tests_properties(struct_bench_compare_${size} PROPERTIES
+                    LABELS "struct_bench;perf;owner:M3" TIMEOUT 120 FIXTURES_REQUIRED "${size}")
+            endforeach()
+        endif()
     endif()
 endif()

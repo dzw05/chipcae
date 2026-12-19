@@ -1,4 +1,5 @@
 #include "chipcae/solvers/struct_thermal/thermal.hpp"
+#include "limits.hpp"
 #include "mode.hpp"
 
 #include <Kokkos_Core.hpp>
@@ -95,23 +96,37 @@ void write_dump(const char* path, const Problem& p, const Result& r) {
 } // namespace
 
 int main(int argc, char** argv) try {
-    if (argc != 5 && argc != 6) {
+    if (argc < 5) {
         std::cerr << "usage: struct_thermal_bench nx ny partitions_per_axis dump.bin "
-                     "[stencil|sparse|matrix-free]\n";
+                     "[stencil|sparse|matrix-free] [--max-cells N] [--power-W W]\n";
         return 2;
     }
     int nx = number(argv[1]), ny = number(argv[2]), n = number(argv[3]);
-    if (nx < 4 || ny < 4 || nx > 1000 || ny > 1000 || nx * ny > 100000 || n < 1 ||
-        n > std::min({16, nx, ny})) {
+    Options opts;
+    opts.measure_products = true;
+    const char* mode = "stencil";
+    double power = .1;
+    for (int i = 5; i < argc; ++i) {
+        std::string_view arg(argv[i]);
+        if (arg == "--max-cells")
+            opts.max_cells = detail::argument<std::size_t>(i, argc, argv);
+        else if (arg == "--power-W")
+            power = detail::argument<double>(i, argc, argv);
+        else if (i == 5)
+            mode = argv[i];
+        else
+            throw std::invalid_argument("unknown benchmark option");
+    }
+    if (nx < 4 || ny < 4 || nx > 1000 || ny > 1000 || n < 1 || n > std::min({16, nx, ny}) ||
+        !detail::dimensions(nx, ny, 25, opts.max_cells, n, n) || power < 0) {
         std::cerr << "invalid benchmark dimensions or partition count\n";
         return 2;
     }
-    Options opts;
-    const char* mode = argc == 6 ? argv[5] : "stencil";
     opts.op = detail::parse_operator(mode);
     Kokkos::ScopeGuard guard;
     auto start = Clock::now();
     auto p = package(nx, ny);
+    p.sources.front().watts = power;
     opts.blocks = {n, n, 1};
     auto solution = solve(p, opts);
     if (!solution) {
@@ -134,9 +149,10 @@ int main(int argc, char** argv) try {
               << " iterations=" << r.iterations << " residual=" << r.true_relative_residual
               << " max_cell_W=" << a.max_cell_W << " global_W=" << a.global_W
               << " jump_W=" << a.max_jump_W << " robin_W=" << a.max_robin_error_W
-              << " input_W=" << a.injected_W << " bottom_W=" << a.side_W[4]
-              << " top_W=" << a.side_W[5]
+              << " input_W=" << a.input_W << " injected_W=" << a.injected_W
+              << " bottom_W=" << a.side_W[4] << " top_W=" << a.side_W[5]
               << " peak_K=" << p.bottom_K + *std::max_element(r.rise.begin(), r.rise.end())
+              << " median_apply_s=" << r.median_apply_s << " operator_bytes=" << r.operator_bytes
               << " through_audit_s=" << std::chrono::duration<double>(solved - start).count()
               << " output_s=" << std::chrono::duration<double>(Clock::now() - solved).count()
               << '\n';

@@ -1,6 +1,7 @@
 #include "grid.hpp"
 #include "limits.hpp"
 
+#include <chrono>
 #include <cmath>
 #include <limits>
 
@@ -304,6 +305,17 @@ bool pcg(const Problem& p,
     auto steps = hierarchy(p, a, comm);
     if (o.op == Operator::sparse)
         a.build_sparse();
+    if (o.op == Operator::sparse)
+        result.operator_bytes = a.rows.span() * sizeof(Row);
+    else if (o.op == Operator::matrix_free) {
+        const auto& f = a.flux;
+        result.operator_bytes =
+            f.ids.span() * sizeof(double) + sizeof(f.h) + f.materials.span() * sizeof(Conductivity);
+        for (const auto& axis : f.axis)
+            result.operator_bytes += axis.span() * sizeof(double);
+    } else
+        result.operator_bytes = (a.gx.span() + a.gy.span() + a.gz.span()) * sizeof(double);
+    std::vector<double> timings;
     result.levels = steps.size() + 1;
     auto& grid = a.grid;
     V columns("column sums", grid.nx * grid.ny), direction("direction", grid.size),
@@ -347,8 +359,14 @@ bool pcg(const Problem& p,
             result.true_relative_residual =
                 bb > 0 ? std::sqrt(actual / bb)
                        : (actual > 0 ? std::numeric_limits<double>::infinity() : 0);
-            if (result.true_relative_residual <= 3e-10)
+            if (result.true_relative_residual <= 3e-10) {
+                if (!timings.empty()) {
+                    std::sort(timings.begin(), timings.end());
+                    result.median_apply_s =
+                        .5 * (timings[(timings.size() - 1) / 2] + timings[timings.size() / 2]);
+                }
                 return true;
+            }
             if (result.iterations == o.max_iterations)
                 return false;
             last = 0;
@@ -365,7 +383,15 @@ bool pcg(const Problem& p,
                     for (int k = 0; k < b.nz; ++k)
                         direction(q + k) = u(q + k) + beta * direction(q + k);
                 });
-        a.apply(direction, scratch);
+        if (o.measure_products) {
+            using Clock = std::chrono::steady_clock;
+            Kokkos::fence();
+            auto start = Clock::now();
+            a.apply(direction, scratch);
+            Kokkos::fence();
+            timings.push_back(std::chrono::duration<double>(Clock::now() - start).count());
+        } else
+            a.apply(direction, scratch);
         double denom = dot(grid, direction, scratch, columns, red);
         if (!(denom > 0 && std::isfinite(denom)))
             return false;
