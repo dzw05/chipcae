@@ -192,12 +192,14 @@ The following conservative specification deviations are explicit:
 
 ## fem_vem 模式
 
-参数 JSON 可选 `mechanics: "fem_vem.solid"`；缺省为 `"fvm.solid"`。
+参数 JSON 的 `mechanics` 缺省为 `"fem_vem.solid"`，也只接受该值。
 该模式保持热 physics 为 `fvm.conduction`，力学为 `fem_vem.solid`，
 要求显式 `linear.preconditioner` 取 `pmg_colagg`、`gamg` 或 `boomeramg`，
-约束只接受 `{"rigid":"3-2-1"}`。`linear.rtol`、`max_iter` 若给出仍须为正；
-产品不读取这两个 case 值（`product_thermoelastic.cpp:61-62`），驱动在 notes
-说明这一点，记录的 `rtol` 仍是 case 声明值（缺省 `1e-12`）。
+约束只接受 `{"rigid":"3-2-1"}`。力学求解器读取 case 的 `solver.linear.rtol`
+和 `max_iter`，两者若给出都须为正。显式指定 `rtol` 时，求解器用自由度上的
+真残差比核验收敛。`gamg` 和 `boomeramg` 的产品缺省值为 `1e-11` 和 1000 步。
+`pmg_colagg` 保留组件的 `1e-12` 和累计 1000 步上限，case 可以进一步收紧。
+驱动记录的 `rtol` 是 case 声明值（缺省 `1e-12`）。C1 的门限独立于 case 设置。
 
 C2 保留 schema、QoI、THERMAL_ONLY 和 hex/cut 必需数据集检查。
 温度方法仍须为 `FVM cell centers`；位移方法须为 `Hex27/prism point DOFs`；
