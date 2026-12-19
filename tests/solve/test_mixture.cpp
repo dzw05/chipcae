@@ -1,3 +1,4 @@
+#include "../../apps/chipcae-solve/src/kokkos_session.hpp"
 #include "chipcae/material/copper_mixture.hpp"
 #include "chipcae/solve/mixture.hpp"
 
@@ -6,7 +7,7 @@
 #include <stdexcept>
 
 int main(int argc, char** argv) {
-    Kokkos::ScopeGuard guard(argc, argv);
+    chipcae::solve::detail::KokkosSession kokkos(argc, argv);
     using namespace chipcae::material;
     using MS = Kokkos::HostSpace;
     auto model = [](double E, double nu, double alpha) {

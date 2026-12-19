@@ -1,3 +1,4 @@
+#include "../../apps/chipcae-solve/src/kokkos_session.hpp"
 #include "chipcae/core/types.hpp"
 #include "q2_export.hpp"
 
@@ -648,6 +649,7 @@ void environment() {
 } // namespace
 
 int main() {
+    chipcae::solve::detail::KokkosSession kokkos;
     int failures = 0;
     auto run = [&](const std::string& name, auto&& test) {
         try {
