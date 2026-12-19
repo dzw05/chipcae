@@ -1,5 +1,6 @@
 function(peak name expected)
-    execute_process(COMMAND "${timer}" -q -f "%M" -o "${name}.rss" ${ARGN}
+    execute_process(COMMAND "${bash}" -c [=[ulimit -v 3145728 && exec "$@"]=] rss
+                    "${timer}" -q -f "%M" -o "${name}.rss" ${ARGN}
                     TIMEOUT 5 RESULT_VARIABLE rc)
     if(NOT rc STREQUAL "${expected}")
         message(FATAL_ERROR "${name} unexpected exit ${rc}")

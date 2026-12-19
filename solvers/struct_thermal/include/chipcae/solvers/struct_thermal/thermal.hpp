@@ -12,6 +12,7 @@
 
 namespace chipcae::solvers::struct_thermal {
 inline constexpr std::string_view method = "cc_struct_tpfa/1";
+inline constexpr std::size_t default_max_cells = 2500000;
 using Triple = std::array<double, 3>;
 using Field = std::vector<double>;
 enum class Tensor { scalar, diag3, inplane2_kz };
@@ -30,6 +31,7 @@ struct Problem {
     std::vector<std::uint32_t> material;
     std::vector<Source> sources; // input order, overlaps add
     double bottom_K = 300, ambient_K = 300, h = 20;
+    std::vector<std::uint8_t> direction; // optional mapping flags, same order as material
 };
 
 // Read trace::Mapping fields without depending on ECAD. No reordering or
@@ -41,7 +43,8 @@ mesh::Expected<Problem> mapped_problem(Tensor kind,
                                        std::span<const Triple> materials,
                                        std::span<const std::uint32_t> material,
                                        std::span<const std::uint8_t> direction,
-                                       std::size_t direction_count);
+                                       std::size_t direction_count,
+                                       std::size_t max_cells = default_max_cells);
 
 struct Load {
     double volume = 0, watts = 0;
@@ -69,6 +72,8 @@ struct Options {
     std::function<void(const Intersection&)> intersection;
     std::function<void(const Face&)> face;
     Operator op = Operator::stencil;
+    std::size_t max_cells = default_max_cells;
+    bool measure_products = false; // fence and time each outer CG direction product
 };
 struct Stencil {
     Field gx, gy, gz; // positive faces, including top Robin in gz
@@ -90,6 +95,8 @@ struct Result {
     int iterations = 0;
     std::size_t levels = 0;
     double true_relative_residual = 0;
+    std::size_t operator_bytes = 0; // fine operator data, excludes vectors and GMG
+    double median_apply_s = 0;      // zero if not measured or no CG steps
 };
 
 // Caller owns the Kokkos runtime. Temperatures are rises above bottom_K.

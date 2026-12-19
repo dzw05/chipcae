@@ -85,7 +85,7 @@ Index indices(Reader& in) {
 
 struct Die {
     Index lo, hi;
-    std::size_t report;
+    std::size_t report, direction_count = 0;
     bool contains(const Index& q) const {
         for (int d = 0; d < 3; ++d)
             if (q[d] < lo[d] || q[d] >= hi[d])
@@ -95,6 +95,9 @@ struct Die {
 };
 struct Frame {
     Index size;
+    Triple boundary{}; // bottom_K, ambient_K, h
+    double power_W = 0;
+    std::size_t direction_count = 0;
     Field axis[3], temperature;
     std::map<std::string, Die> dies;
     std::size_t cells() const { return size[0] * size[1] * size[2]; }
@@ -134,10 +137,11 @@ struct Frame {
     }
 };
 
-Frame grid(Reader& in) {
+Frame grid(Reader& in, std::size_t max_cells) {
     Frame f;
     f.size = indices(in);
-    require(dimensions(f.size[0], f.size[1], f.size[2]), "invalid grid or storage limit exceeded");
+    require(dimensions(f.size[0], f.size[1], f.size[2], max_cells),
+            "invalid grid or storage limit exceeded");
     in.available(f.size[0] + f.size[1] + f.size[2] + 3);
     for (int d = 0; d < 3; ++d) {
         auto& v = f.axis[d];
@@ -149,7 +153,10 @@ Frame grid(Reader& in) {
     return f;
 }
 
-void read_dies(Reader& in, Frame& f) {
+// Input has one flag per cell. Saved fields have a count per die.
+void read_dies(Reader& in, Frame& f, std::span<const std::uint8_t> flags = {}) {
+    auto remaining_flags = f.direction_count;
+    auto remaining_cells = f.cells();
     auto count = in.index();
     require(count > 0 && count <= 4096 && count <= f.cells(), "invalid die count");
     in.available(8 * count);
@@ -163,18 +170,29 @@ void read_dies(Reader& in, Frame& f) {
             require(die.lo[d] < die.hi[d] && die.hi[d] <= f.size[d], "invalid die box");
         require(die.report < f.cells() && die.contains(f.position(die.report)),
                 "invalid report point");
-        require(f.dies.emplace(name, die).second, "duplicate die id");
+        if (flags.empty())
+            die.direction_count = in.index();
+        std::size_t volume = 0;
         for (auto i = die.lo[0]; i < die.hi[0]; ++i)
             for (auto j = die.lo[1]; j < die.hi[1]; ++j)
                 for (auto k = die.lo[2]; k < die.hi[2]; ++k) {
                     auto c = f.id({i, j, k});
                     require(!used[c], "overlapping dies");
                     used[c] = true;
+                    ++volume;
+                    if (!flags.empty() && flags[c])
+                        ++die.direction_count;
                 }
+        require(die.direction_count <= volume && die.direction_count <= remaining_flags,
+                "invalid die direction count");
+        remaining_flags -= die.direction_count;
+        remaining_cells -= volume;
+        require(f.dies.emplace(name, die).second, "duplicate die id");
     }
+    require(remaining_flags <= remaining_cells, "inconsistent direction counts");
 }
 
-Problem problem(Reader& in, Frame& f) {
+Problem problem(Reader& in, Frame& f, std::size_t max_cells) {
     auto kind = in.token();
     require(kind == "diag3" || kind == "scalar", "UNSUPPORTED mapping kind");
     Tensor tensor = kind == "scalar" ? Tensor::scalar : Tensor::diag3;
@@ -191,8 +209,8 @@ Problem problem(Reader& in, Frame& f) {
     std::vector<std::uint8_t> direction(f.cells());
     for (auto& flag : direction)
         flag = in.number<std::uint8_t>();
-    auto mapped =
-        mapped_problem(tensor, f.axis[0], f.axis[1], f.axis[2], materials, ids, direction, warning);
+    auto mapped = mapped_problem(
+        tensor, f.axis[0], f.axis[1], f.axis[2], materials, ids, direction, warning, max_cells);
     if (!mapped)
         throw std::invalid_argument(mapped.error().reason);
     if (warning)
@@ -207,7 +225,9 @@ Problem problem(Reader& in, Frame& f) {
     p.sources.resize(sources);
     for (auto& s : p.sources)
         s = {in.triple(), in.triple(), in.number<double>()};
-    read_dies(in, f);
+    f.boundary = {p.bottom_K, p.ambient_K, p.h};
+    f.direction_count = warning;
+    read_dies(in, f, p.direction);
     in.finish();
     return p;
 }
@@ -216,7 +236,7 @@ void save(const Frame& f, const char* path) {
     std::ofstream out;
     out.exceptions(std::ios::badbit | std::ios::failbit);
     out.open(path);
-    out << std::setprecision(17) << "cc_struct_tpfa/1-K\n";
+    out << std::setprecision(17) << "cc_struct_tpfa/1-K-v2\n";
     auto line = [&](const auto& v) {
         for (auto t : v)
             out << t << ' ';
@@ -225,22 +245,31 @@ void save(const Frame& f, const char* path) {
     line(f.size);
     for (auto& v : f.axis)
         line(v);
+    line(f.boundary);
+    out << f.power_W << ' ' << f.direction_count << '\n';
     out << f.dies.size() << '\n';
     for (auto& [name, die] : f.dies) {
         out << name << ' ';
         line(die.lo);
         line(die.hi);
-        out << die.report << '\n';
+        out << die.report << ' ' << die.direction_count << '\n';
     }
     for (double t : f.temperature)
         out << t << '\n';
     out.close();
 }
 
-Frame load(const char* path) {
+Frame load(const char* path, std::size_t max_cells) {
     Reader in(path);
-    require(in.token() == "cc_struct_tpfa/1-K", "incorrect field format");
-    Frame f = grid(in);
+    require(in.token() == "cc_struct_tpfa/1-K-v2",
+            "expected v2 field with conditions, rerun solve");
+    Frame f = grid(in, max_cells);
+    f.boundary = in.triple();
+    for (double v : f.boundary)
+        require(v > 0, "invalid boundary");
+    f.power_W = in.number<double>();
+    f.direction_count = in.index();
+    require(f.power_W >= 0 && f.direction_count <= f.cells(), "invalid power or direction count");
     read_dies(in, f);
     in.available(f.cells());
     f.temperature.resize(f.cells());
@@ -256,22 +285,24 @@ void coordinates(Triple t) {
     for (double x : t)
         std::cout << ',' << x;
 }
-void run(const char* input, const char* output, Operator op) {
+void run(const char* input, const char* output, const Options& o) {
     Reader in(input);
-    auto f = grid(in);
-    auto p = problem(in, f);
+    auto f = grid(in, o.max_cells);
+    auto p = problem(in, f, o.max_cells);
     if (std::filesystem::exists(output)) {
         require(std::filesystem::is_regular_file(output) &&
                     !std::filesystem::equivalent(input, output),
                 "invalid output file");
     }
-    Options o;
-    o.op = op;
     Kokkos::ScopeGuard guard;
     auto solution = solve(p, o);
     if (!solution)
         throw std::runtime_error(solution.error().path + " " + solution.error().reason);
     auto& r = solution.value();
+    f.power_W = r.balance.input_W;
+    std::cerr << std::setprecision(17) << "residual=" << r.true_relative_residual
+              << " iterations=" << r.iterations << " global_W=" << r.balance.global_W
+              << " max_cell_W=" << r.balance.max_cell_W << '\n';
     f.temperature = std::move(r.rise);
     for (auto& t : f.temperature) {
         t += r.reference_K;
@@ -287,27 +318,50 @@ void run(const char* input, const char* output, Operator op) {
     }
 }
 
-void compare(const Frame& a, const Frame& b, const std::string& focus) {
+void compare(const Frame& a,
+             const Frame& b,
+             const std::string& focus,
+             double threshold,
+             bool allow_mismatch) {
+    if (a.direction_count || b.direction_count)
+        std::cerr << "WARNING: 方向性未表达、需局部精算或升级 old_direction_count="
+                  << a.direction_count << " new_direction_count=" << b.direction_count << '\n';
+    // These are input settings serialized losslessly, not computed temperatures.
+    if (a.boundary != b.boundary) {
+        std::cerr << std::setprecision(17) << (allow_mismatch ? "WARNING: " : "ERROR: ")
+                  << "boundary mismatch (bottom_K ambient_K h) old";
+        for (double v : a.boundary)
+            std::cerr << ' ' << v;
+        std::cerr << " new";
+        for (double v : b.boundary)
+            std::cerr << ' ' << v;
+        std::cerr << '\n';
+        require(allow_mismatch, "use --allow-boundary-mismatch to compare different conditions");
+    }
     require(a.dies.contains(focus), "unknown focus die");
     require(a.dies.size() == b.dies.size(), "different die sets");
     for (auto& [name, die] : a.dies)
         require(b.dies.contains(name), "missing die id");
     std::cout << "die_id,old_peak_K,old_x_m,old_y_m,old_z_m,old_hot_now_K,old_hot_delta_K,"
                  "new_peak_K,new_x_m,new_y_m,new_z_m,peak_delta_K,old_report_K,report_now_K,"
-                 "report_delta_K,affected_neighbor\n";
+                 "report_delta_K,affected_neighbor,threshold_K,old_power_W,new_power_W,"
+                 "old_direction_count,new_direction_count\n";
     for (auto& [name, old] : a.dies) {
         auto& current = b.dies.at(name);
         auto c = a.peak(old), d = b.peak(current);
         double peak = a.temperature[c], next = b.temperature[d], report = a.temperature[old.report];
-        bool changed = std::abs(next - peak) > 1e-6;
+        bool changed = std::abs(next - peak) > threshold;
+        bool missing = false;
         auto point = [&](std::size_t id) {
             auto t = b.sample(current, a.center(id));
             if (t) {
                 double delta = *t - a.temperature[id];
                 std::cout << ',' << *t << ',' << delta;
-                changed |= std::abs(delta) > 1e-6;
-            } else
+                changed |= std::abs(delta) > threshold;
+            } else {
+                missing = true;
                 std::cout << ",POINT_MISSING,POINT_MISSING";
+            }
         };
         std::cout << name << ',' << peak;
         coordinates(a.center(c));
@@ -316,21 +370,47 @@ void compare(const Frame& a, const Frame& b, const std::string& focus) {
         coordinates(b.center(d));
         std::cout << ',' << next - peak << ',' << report;
         point(old.report);
-        std::cout << ',' << (name != focus && changed) << '\n';
+        const char* affected = name == focus ? "0" : missing ? "UNKNOWN" : changed ? "1" : "0";
+        std::cout << ',' << affected << ',' << threshold << ',' << a.power_W << ',' << b.power_W
+                  << ',' << old.direction_count << ',' << current.direction_count << '\n';
     }
 }
 } // namespace
 
 int main(int argc, char** argv) try {
     std::cout << std::setprecision(17);
-    if ((argc == 4 || argc == 5) && std::string_view(argv[1]) == "solve")
-        run(argv[2], argv[3], argc == 5 ? parse_operator(argv[4]) : Operator::stencil);
-    else if (argc == 5 && std::string_view(argv[1]) == "compare")
-        compare(load(argv[2]), load(argv[3]), argv[4]);
-    else
+    Options o;
+    if (argc >= 4 && std::string_view(argv[1]) == "solve") {
+        for (int i = 4; i < argc; ++i) {
+            if (std::string_view(argv[i]) == "--max-cells")
+                o.max_cells = argument<std::size_t>(i, argc, argv);
+            else if (i == 4)
+                o.op = parse_operator(argv[i]);
+            else
+                throw std::invalid_argument("unknown solve option");
+        }
+        run(argv[2], argv[3], o);
+    } else if (argc >= 5 && std::string_view(argv[1]) == "compare") {
+        bool allow = false;
+        double threshold = 1e-6;
+        for (int i = 5; i < argc; ++i) {
+            std::string_view opt(argv[i]);
+            if (opt == "--allow-boundary-mismatch")
+                allow = true;
+            else if (opt == "--threshold-K")
+                threshold = argument<double>(i, argc, argv);
+            else if (opt == "--max-cells")
+                o.max_cells = argument<std::size_t>(i, argc, argv);
+            else
+                throw std::invalid_argument("unknown compare option");
+        }
+        require(threshold >= 0, "negative threshold");
+        compare(load(argv[2], o.max_cells), load(argv[3], o.max_cells), argv[4], threshold, allow);
+    } else
         throw std::invalid_argument(
-            "usage: struct_thermal solve input field [stencil|sparse|matrix-free]\n"
-            "       struct_thermal compare old_field new_field focus_die");
+            "usage: struct_thermal solve input field [stencil|sparse|matrix-free] [--max-cells N]\n"
+            "       struct_thermal compare old_field new_field focus_die [--threshold-K K] "
+            "[--allow-boundary-mismatch] [--max-cells N]");
     std::cout.flush();
     return std::cout ? 0 : 3;
 } catch (const std::exception& e) {
