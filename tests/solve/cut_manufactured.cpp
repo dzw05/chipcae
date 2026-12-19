@@ -1,3 +1,4 @@
+#include "../../apps/chipcae-solve/src/kokkos_session.hpp"
 #include "chipcae/mesh/background/tensor_grid.hpp"
 #include "chipcae/mesh/cut/plane_cut.hpp"
 #include "chipcae/solvers/fem/cut_fem.hpp"
@@ -8,7 +9,9 @@
 #include <map>
 #include <numeric>
 #include <set>
-using namespace chipcae;
+using chipcae::Index;
+namespace fem = chipcae::fem;
+namespace mesh = chipcae::mesh;
 using namespace mfem;
 namespace {
 void require(bool b, const char* message) {
@@ -323,6 +326,7 @@ std::array<double, 2> solve(Domain& d, bool elastic) {
 int main(int argc, char** argv) {
     MPI_Init(&argc, &argv);
     try {
+        chipcae::solve::detail::KokkosSession kokkos;
         std::cout << std::setprecision(17);
         for (bool sphere : {false, true})
             for (int degree : {4, 6, 8}) {

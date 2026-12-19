@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../../apps/chipcae-solve/src/kokkos_session.hpp"
 #include "chipcae/material/copper_laminate.hpp"
 #include "chipcae/mesh/background/sfc.hpp"
 #include "chipcae/mesh/cut/plane_cut.hpp"
@@ -96,11 +97,14 @@ struct Suite {
     }
 };
 struct PetscSession {
-    PetscSession(int& argc, char**& argv) {
-        require(PetscInitialize(&argc, &argv, nullptr, nullptr) == PETSC_SUCCESS,
-                "PetscInitialize");
-    }
-    ~PetscSession() { PetscFinalize(); }
+    PetscSession(int& argc, char**& argv)
+        : petsc([](PetscErrorCode code) { require(code == PETSC_SUCCESS, "PetscInitialize"); },
+                &argc,
+                &argv) {}
+
+private:
+    chipcae::solve::detail::PetscRuntime petsc;
+    chipcae::solve::detail::KokkosSession kokkos;
 };
 
 inline Vec add(Vec a, Vec b) {
