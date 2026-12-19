@@ -60,7 +60,7 @@ def hdf5_fixture(test):
             import h5py  # noqa: F401
         except ImportError:
             self.skipTest("h5py not installed")
-        make_run(self.root / "template")
+        make_run(self.root / "template", mechanics=FEMVEM)
         return test(self)
     return run
 
@@ -241,7 +241,9 @@ def make_run(root, *, thermal_only=False, endian="<", compressed=False,
     raw = event_bytes(solid=not thermal_only, mechanics=mechanics, iterations=iterations,
                       vem_linear=vem_linear, thermal_linear=thermal_linear)
     if thermal_only:
-        raw += log_frame(THERMAL_ONLY, level=2, seq=3)
+        if thermal_linear is not None:
+            raw += log_frame("FVM_LINEAR " + json.dumps(thermal_linear), seq=3)
+        raw += log_frame(THERMAL_ONLY, level=2, seq=3 if thermal_linear is None else 4)
     (root / "events.bin").write_bytes(raw)
     return root
 
@@ -1842,6 +1844,9 @@ class DriverControlFlow(ContractTest):
         elastic = self.source / "solvers/fvm/elastic/include/chipcae/solvers/fvm/elastic.hpp"
         elastic.parent.mkdir(parents=True)
         elastic.touch()
+        femvem_src = self.source / "solvers/fem/src/product_thermoelastic.cpp"
+        femvem_src.parent.mkdir(parents=True)
+        femvem_src.touch()
         (self.root / "bad-events.bin").write_bytes(event_bytes(energy=dict(ENERGY, imbalance=2e-9)))
         stack = {"id": "generated", "unit": "m", "outline": {"box": [0, 0, 2, 1]},
                  "symmetry": "none", "package_type": "FCBGA", "layers": [
@@ -1876,6 +1881,7 @@ class DriverControlFlow(ContractTest):
         self.params = {"case_id": "generated-board", "data_class": "synthetic",
                        "input": str(SOURCE / "tests/integration/ecad/data/board_4layer.xml"),
                        "material_map": str(SOURCE / "tests/integration/f1130_uncut_cli/material_map.json"),
+                       "mechanics": FEMVEM, "linear": {"preconditioner": "gamg", "rtol": 1e-12},
                        "materials": None, "mesh": {"nx": 4, "ny": 4, "levels": 0,
                        "max_ratio": 100, "min_elems_per_layer": 1}, "timeout_s": FAKE_CHILD_TIMEOUT_S}
         self.out = self.root / "outputs"
@@ -1912,6 +1918,11 @@ class DriverControlFlow(ContractTest):
         self.assertTrue((folder / "run_record.md").is_file())
         self.assertTrue((folder / "result.json").is_file())
         return folder
+
+    def prepare_thermal_only(self):
+        (self.source / "solvers/fem/src/product_thermoelastic.cpp").unlink()
+        make_run(self.root / "template", mechanics=FEMVEM, thermal_only=True,
+                 thermal_linear=THERMAL_LINEAR)
 
     def prepare_femvem(self, *, fvm_unready=False, primary_pv=1e-4, reference_pv=1e-4,
                        primary_direction=1e-4, reference_direction=1e-4,
@@ -2858,13 +2869,13 @@ raise SystemExit(driver.main(sys.argv[2:]))
                 self.persisted(record)
 
     def test_missing_weld_count_is_failure_even_if_assembly_w_is_unready(self):
-        self.pipeline.write_text(THERMAL_ONLY)
-        make_run(self.root / "template", thermal_only=True)
+        self.prepare_thermal_only()
         os.environ["REALCASE_TEST_MODE"] = "no_weld"
         record = self.invoke("assembly", params=self.assembly_params())
         self.assertEqual(record["exit_code"], 1)
         self.assertIs(record["checks"]["A1"], False)
         self.assertIsNone(record["assembly"]["welded_interfaces"])
+        self.assertIsNone(record["checks"]["C1"])
         self.assertTrue(record["needs_attention"])
         self.persisted(record)
 
@@ -3008,8 +3019,7 @@ raise SystemExit(driver.main(sys.argv[2:]))
                             for name in record["inputs"]))
 
     def test_assembly_temperature_runs_when_only_w_is_unready(self):
-        self.pipeline.write_text(THERMAL_ONLY)
-        make_run(self.root / "template", thermal_only=True)
+        self.prepare_thermal_only()
         record = self.invoke("assembly", params=self.assembly_params())
         self.assertEqual(record["exit_code"], 77)
         self.assertTrue(record["readiness"]["ready"])
@@ -3021,8 +3031,7 @@ raise SystemExit(driver.main(sys.argv[2:]))
         self.persisted(record)
 
     def test_thermal_only_runs_keep_required_physics_and_omit_mechanical_results(self):
-        self.pipeline.write_text(THERMAL_ONLY)
-        make_run(self.root / "template", thermal_only=True)
+        self.prepare_thermal_only()
         for kind, exit_code in (("thermal", 0), ("assembly", 77)):
             with self.subTest(kind=kind):
                 params = self.assembly_params() if kind == "assembly" else self.params
@@ -3031,19 +3040,43 @@ raise SystemExit(driver.main(sys.argv[2:]))
                 self.assertEqual(record["exit_code"], exit_code, record["notes"])
                 case = read_json(folder / "inputs/case.json")
                 self.assertEqual([(p["id"], p["solver"]) for p in case["physics"]],
-                                 [("thermal", "fvm.conduction"), ("mech", "fvm.solid")])
+                                 [("thermal", "fvm.conduction"), ("mech", FEMVEM)])
                 self.assertEqual(case["physics"][1]["temp_from"], "thermal")
                 self.assertIs(record["checks"]["C2"], True)
                 self.assertEqual([s["name"] for s in record["solver"]], ["fvm.conduction"])
+                self.assertEqual(record["solver"][0]["preconditioner"], "gamg")
+                self.assertFalse(any(key.startswith("solver[") for key in record["missing"]))
                 self.assertIsNone(record["displacement"])
                 self.assertEqual(set(read_json(folder / "result.json")["qoi"]), {"T_max"})
                 self.assertFalse({"W1", "W2", "W3", "W4", "W5"} & set(record["checks"]))
                 self.assertEqual(len([c for c in record["commands"]
                                       if c["stage"].startswith("solve_")]), 2)
 
+    def test_thermal_only_requires_thermal_diagnostics_and_unready_mechanics(self):
+        run = self.root / "template"
+        product = self.source / "solvers/fem/src/product_thermoelastic.cpp"
+        for fault in ("ready", "missing_pc", "wrong_pc", "unexpected_mech"):
+            with self.subTest(fault=fault):
+                if fault == "ready":
+                    product.touch()
+                else:
+                    product.unlink(missing_ok=True)
+                thermal = None if fault == "missing_pc" else dict(THERMAL_LINEAR)
+                if fault == "wrong_pc":
+                    thermal["pc"] = "jacobi"
+                make_run(run, mechanics=FEMVEM, thermal_only=True, thermal_linear=thermal)
+                if fault == "unexpected_mech":
+                    with (run / "events.bin").open("ab") as stream:
+                        stream.write(residual_frame([(FEMVEM, "U", 9, 2e-13)], seq=5))
+                record = self.invoke(repeat=1)
+                self.assertEqual(record["exit_code"], 1)
+                self.assertIs(record["checks"]["C1"], False)
+                if fault == "missing_pc":
+                    self.assertIn("solver[0].preconditioner", record["missing"])
+
     @stage_runtime()
     def test_assembly_w_dependency_does_not_hide_solver_error_or_replace_a_readiness(self):
-        self.pipeline.write_text(THERMAL_ONLY)
+        (self.source / "solvers/fem/src/product_thermoelastic.cpp").unlink()
         os.environ["REALCASE_TEST_MODE"] = "rc14"
         record = self.invoke("assembly", params=self.assembly_params())
         self.assertEqual(record["exit_code"], 1)
@@ -3144,9 +3177,16 @@ raise SystemExit(driver.main(sys.argv[2:]))
         self.assertEqual(record["exit_code"], 1)
         self.assertIs(record["checks"]["W1"], True)
         self.assertIs(record["checks"]["W2"], True)
-        self.assertIs(record["checks"]["W3"], True)
+        self.assert_femvem_evaluated_check(record, "W3", True)
         self.assertIs(record["checks"]["W4"], True)
-        self.assertIsNone(record["checks"]["W5"])
+        # W5 requires np1_r1. FEM/VEM keeps its pending failure until a comparison is made.
+        self.assertIs(record["checks"]["W5"], False)
+        self.assertTrue(any(n.startswith("W5: not covered under fem_vem") for n in record["notes"]))
+        self.assertIn("W5: primary np1_r1 unavailable; FEM comparison interrupted", record["notes"])
+        self.assertIs(record["checks"]["C1"], False)
+        self.assertEqual(set(record["digests"]), {"np1_r2"})
+        self.assertEqual([c["stage"] for c in record["commands"] if c["stage"].startswith("solve_")],
+                         ["solve_np1_r1", "solve_np1_r2", "solve_W3", "solve_W4"])
         self.assertEqual(len(self.calls("solve")), 4)
         self.persisted(record)
 
@@ -3227,7 +3267,7 @@ raise SystemExit(driver.main(sys.argv[2:]))
                     self.assertIn("stack.json", tables["Inputs"])
                     self.assertIn(record["inputs"]["stack.json"], tables["Inputs"])
                     self.assertIn("n_cells_hex | 2", tables["Mesh"])
-                    self.assertIn("fvm.conduction | jacobi | 1e-12 | 7 | 1e-13", tables["Solver"])
+                    self.assertIn("fvm.conduction | gamg | 1e-12 | 7 | 1e-13", tables["Solver"])
                     self.assertIn("heat_in | 1.0", tables["Energy"])
                     self.assertIn("imbalance | 1e-09", tables["Energy"])
                     self.assertIn("T_max | 320.0 | K | FVM cell centers", tables["Summary / QoIs"])
@@ -3260,7 +3300,7 @@ raise SystemExit(driver.main(sys.argv[2:]))
     @hdf5_fixture
     def test_success_pipeline_retains_sidecar_settings_logs_metrics_and_repeat_counts(self):
         self.params.update(loads=DEFAULT_LOADS, constraints={"rigid": "3-2-1"},
-                           linear={"preconditioner": "jacobi", "rtol": 1e-10}, T_ref=300.)
+                           mechanics=FEMVEM, linear={"preconditioner": "gamg", "rtol": 1e-10}, T_ref=300.)
         original = copy.deepcopy(self.params)
         record = self.invoke(nps=[1, 2])
         self.assertEqual(record["exit_code"], 0, {k: record[k] for k in ("checks", "missing", "notes")})
@@ -3280,7 +3320,7 @@ raise SystemExit(driver.main(sys.argv[2:]))
         cases = [json.loads(line) for line in (self.root / "cases.jsonl").read_text().splitlines()]
         self.assertEqual([row["profile"]["ranks"] for row in cases], [1, 1, 2])
         case = cases[0]["case"]
-        self.assertEqual([p["solver"] for p in case["physics"]], ["fvm.conduction", "fvm.solid"])
+        self.assertEqual([p["solver"] for p in case["physics"]], ["fvm.conduction", FEMVEM])
         self.assertEqual(case["physics"][1]["temp_from"], "thermal")
         self.assertEqual(case["physics"][1]["T_ref"], 300.)
         self.assertEqual(case["loads"], DEFAULT_LOADS)
@@ -3290,7 +3330,7 @@ raise SystemExit(driver.main(sys.argv[2:]))
         self.assertNotIn("fraction", stack["layers"][0]["copper"])
         self.assertTrue(list((folder / "inputs").rglob("*.polyset")))
         self.assertEqual(record["dofs"]["thermal"], 2)
-        self.assertEqual(record["dofs"]["mech"], 6)
+        self.assertEqual(record["dofs"]["mech"], 48)
         self.assertEqual(record["materials_provenance"], "illustrative")
         self.assertEqual(record["temperature"]["T_cell_min"], 320.)
         self.assertEqual(record["temperature"]["T_vertex_min"], 320.)
@@ -3314,11 +3354,10 @@ raise SystemExit(driver.main(sys.argv[2:]))
         self.assertEqual(record["exit_code"], 0, record["notes"])
         self.assertEqual(record["mesh"]["n_cells_hex"], 2)
         self.assertEqual(record["dofs"]["thermal"], 1)
-        self.assertEqual(record["dofs"]["mech"], 3)
+        self.assertEqual(record["dofs"]["mech"], 48)
 
     def test_thermal_only_result_never_reports_zero_mechanical_qoi(self):
-        self.pipeline.write_text(THERMAL_ONLY)
-        make_run(self.root / "template", thermal_only=True)
+        self.prepare_thermal_only()
         record = self.invoke()
         self.assertEqual(record["exit_code"], 0, {k: record[k] for k in ("checks", "missing", "notes")})
         folder = self.persisted(record)
@@ -4477,14 +4516,14 @@ class FemVemContracts(ContractTest):
             "mesh": {"type": "aligned_cartesian_cut", "nx": 4, "ny": 4, "levels": 0,
                      "max_ratio": 100, "min_elems_per_layer": 1},
             "physics": [{"id": "thermal", "solver": "fvm.conduction", "mode": "steady"},
-                        {"id": "mech", "solver": "fvm.solid", "temp_from": "thermal", "T_ref": 298.15}],
+                        {"id": "mech", "solver": FEMVEM, "temp_from": "thermal", "T_ref": 298.15}],
             "loads": [{"type": "fixed_temperature", "target": "face:zmin", "T": 298.15},
                       {"type": "convection", "target": "face:zmax", "h": 1000, "T_inf": 348.15}],
             "constraints": {"rigid": "3-2-1"},
-            "solver": {"linear": {"preconditioner": "jacobi", "rtol": 1e-12}},
+            "solver": {"linear": {"preconditioner": "gamg", "rtol": 1e-12}},
             "output": {"format": "vtkhdf"}}
         self.assertEqual(driver._case(self.params()), legacy)
-        self.assertEqual(driver._case(self.params(mechanics="fvm.solid")), legacy)
+        self.assertEqual(driver._case(self.params(mechanics=FEMVEM)), legacy)
 
     def test_femvem_case_selects_literal_physics_and_copies_other_fields(self):
         params = self.params(mechanics=FEMVEM, T_ref=300., loads=copy.deepcopy(DEFAULT_LOADS),
@@ -4508,11 +4547,21 @@ class FemVemContracts(ContractTest):
                 actual.clear()
                 self.assertEqual(params[key], before[key])
 
-    def test_default_and_explicit_fvm_validate_identically(self):
+    def test_default_and_explicit_femvem_validate_identically(self):
         params = self.params()
-        expected = driver._validate("warpage", params, self.root, [1], 2)
-        self.assertEqual(driver._validate("warpage", dict(params, mechanics="fvm.solid"),
-                                          self.root, [1], 2), expected)
+        with self.assertRaises(driver._UsageError) as default:
+            driver._validate("warpage", params, self.root, [1], 2)
+        with self.assertRaises(driver._UsageError) as explicit:
+            driver._validate("warpage", dict(params, mechanics=FEMVEM), self.root, [1], 2)
+        self.assertEqual(str(default.exception), str(explicit.exception))
+        self.assertEqual(str(default.exception),
+                         "fem_vem.solid requires explicit linear.preconditioner: pmg_colagg, gamg or boomeramg")
+
+    def test_explicit_fvm_solid_is_rejected(self):
+        params = self.params(mechanics="fvm.solid", linear={"preconditioner": "gamg", "rtol": 1e-12})
+        with self.assertRaisesRegex(driver._UsageError, "mechanics") as error:
+            driver._validate("warpage", params, self.root, [1], 2)
+        self.assertIn("fvm.solid", str(error.exception))
 
     def test_invalid_mechanics_is_usage_error(self):
         for mechanics in (None, "", "fem.solid", "FEM_VEM.solid", 1, [], {}):
@@ -4849,7 +4898,7 @@ class FemVemContracts(ContractTest):
 
     def test_legacy_fvm_collect_preserves_declared_pcs_solver_keys_and_cell_dofs(self):
         record = self.record()
-        case = driver._case(self.params(linear={"preconditioner": "gamg", "rtol": 1e-9}))
+        case = driver._case(self.params(mechanics="fvm.solid", linear={"preconditioner": "gamg", "rtol": 1e-9}))
         driver._collect_primary(record, self.fixture_run, self.events(), case, True)
         self.assertEqual(record["solver"], [
             {"name": "fvm.conduction", "preconditioner": "gamg", "rtol": 1e-9,

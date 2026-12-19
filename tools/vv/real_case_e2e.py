@@ -339,6 +339,12 @@ def _volume_blocks(output):
         yield output["VTKHDF/" + name]
 
 
+def _thermal_only_output(summary, events):
+    return (all(summary[key].get("method") == THERMAL_ONLY and summary[key]["value"] == 0
+                for key in ("warpage_pv", "U_mag_max"))
+            and any(e.get("level") == 2 and e.get("message") == THERMAL_ONLY for e in events))
+
+
 def _check_c2(run_dir: Path, events: list[dict], mechanics: str = "fvm.solid") -> bool:
     import h5py
     reader = _shared("result_summary")
@@ -350,9 +356,7 @@ def _check_c2(run_dir: Path, events: list[dict], mechanics: str = "fvm.solid") -
             return False
         mechanical = [summary[k] for k in ("warpage_pv", "U_mag_max")]
         if any(item.get("method") == THERMAL_ONLY for item in mechanical):
-            if not all(item.get("method") == THERMAL_ONLY and item["value"] == 0 for item in mechanical):
-                return False
-            if not any(e.get("level") == 2 and e.get("message") == THERMAL_ONLY for e in events):
+            if not _thermal_only_output(summary, events):
                 return False
         elif mechanics == "fem_vem.solid":
             if (re.fullmatch(r"Hex27 Q2 \+ prism VEM k=[0-9]+ top point DOFs; least-squares plane removal",
@@ -629,8 +633,10 @@ def _in_worktree(path):
 def _validate(kind, params, out_root, nps, repeat):
     _require(kind in ("thermal", "warpage", "assembly"), "unsupported kind")
     _require(isinstance(params, dict), "params must be an object")
-    mechanics = params.get("mechanics", "fvm.solid")
-    _require(mechanics in ("fvm.solid", "fem_vem.solid"), "unsupported mechanics")
+    mechanics = params.get("mechanics", "fem_vem.solid")
+    _require(mechanics == "fem_vem.solid",
+             "unsupported mechanics: only fem_vem.solid is supported. "
+             "fvm.solid mechanics has left mainline. Thermal remains fvm.conduction.")
     for field in ("case_id", "data_class", "input", "material_map", "materials", "mesh"):
         _require(field in params, f"missing required params.{field}")
     _require(isinstance(params["case_id"], str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", params["case_id"]),
@@ -670,7 +676,7 @@ def _validate(kind, params, out_root, nps, repeat):
     if "fixed" in constraints:
         _require(isinstance(constraints["fixed"], list) and all(isinstance(f, dict)
                  and isinstance(f.get("target"), str) for f in constraints["fixed"]), "invalid fixed constraints")
-    linear = params.get("linear", {"preconditioner": "jacobi", "rtol": 1e-12})
+    linear = params.get("linear", {"preconditioner": "gamg", "rtol": 1e-12})
     _require(isinstance(linear, dict), "linear must be an object")
     if mechanics == "fem_vem.solid":
         _require("linear" in params and linear.get("preconditioner") in ("pmg_colagg", "gamg", "boomeramg"),
@@ -779,10 +785,10 @@ def _case(params):
     return dict(schema="chipcae.case/1.0", stack=dict(ref="stack.json"), materials=dict(ref="materials.json"),
                 mesh=dict(type="aligned_cartesian_cut", **copy.deepcopy(params["mesh"])),
                 physics=[dict(id="thermal", solver="fvm.conduction", mode="steady"),
-                         dict(id="mech", solver=params.get("mechanics", "fvm.solid"), temp_from="thermal", T_ref=params.get("T_ref", 298.15))],
+                         dict(id="mech", solver=params.get("mechanics", "fem_vem.solid"), temp_from="thermal", T_ref=params.get("T_ref", 298.15))],
                 loads=copy.deepcopy(params.get("loads", DEFAULT_LOADS)),
                 constraints=copy.deepcopy(params.get("constraints", {"rigid": "3-2-1"})),
-                solver=dict(linear=copy.deepcopy(params.get("linear", {"preconditioner": "jacobi", "rtol": 1e-12}))),
+                solver=dict(linear=copy.deepcopy(params.get("linear", {"preconditioner": "gamg", "rtol": 1e-12}))),
                 output=dict(format="vtkhdf"))
 
 
@@ -1031,9 +1037,9 @@ def _blank_record(kind, params, source_root, w_ready):
                   summary={key: None for key in QOI_KEYS} | {"methods": {}},
                   temperature={key: None for key in _SECTION_KEYS["temperature"]},
                   digests={}, file_sha256=dict(manifest=None, vtkhdf=None),
-                  checks=dict.fromkeys(_check_names(kind, w_ready, params.get("mechanics", "fvm.solid"))),
+                  checks=dict.fromkeys(_check_names(kind, w_ready, params.get("mechanics", "fem_vem.solid"))),
                   missing=[], verdict="fail", notes=[])
-    if kind == "warpage" and params.get("mechanics") == "fem_vem.solid":
+    if kind == "warpage" and params.get("mechanics", "fem_vem.solid") == "fem_vem.solid":
         record["checks"].update(W3=False, W5=False)
         record["notes"].extend((
             "W3: not covered under fem_vem: fem_vem 实现未补齐，另开卡补（产品固定面约束核对未验证）",
@@ -1158,13 +1164,14 @@ def _linear_log(events, prefix, notes, *, field=None):
     return records[0] or {}
 
 
-def _check_femvem_linear(events: list[dict], requested_pc: str) -> tuple[bool, list[str], dict]:
+def _check_femvem_linear(events: list[dict], requested_pc: str, *, thermal_only=False) -> tuple[bool, list[str], dict]:
     """Gate primary mechanics on true norms; keep independent diagnostics on failure."""
     notes = []
-    vem = _linear_log(events, "VEM_LINEAR", notes)
     thermal = _linear_log(events, "FVM_LINEAR", notes, field="thermal")
-    diagnostics = {solver: {} for solver in ("fvm.conduction", "fem_vem.solid")}
-    mech_diag, thermal_diag = diagnostics["fem_vem.solid"], diagnostics["fvm.conduction"]
+    thermal_diag = {}
+    diagnostics = {"fvm.conduction": thermal_diag}
+    if not thermal_only:
+        diagnostics["fem_vem.solid"] = {}
 
     def number(record, key, prefix, *, integer=False, minimum=None):
         value = record.get(key)
@@ -1173,6 +1180,55 @@ def _check_femvem_linear(events: list[dict], requested_pc: str) -> tuple[bool, l
             return None
         return value
 
+    pc = thermal.get("pc")
+    if isinstance(pc, str) and pc:
+        thermal_diag["preconditioner"] = pc
+    if pc != "gamg":
+        notes.append("FVM_LINEAR thermal: pc must be gamg")
+    for key in ("its", "residual"):
+        value = number(thermal, key, "FVM_LINEAR thermal", integer=key == "its", minimum=0)
+        if value is not None:
+            thermal_diag[key] = value  # Thermal residual is diagnostic, without a threshold.
+    for solver in diagnostics:
+        field = "T" if solver == "fvm.conduction" else "U"
+        event = next((event for event in reversed(events)
+                      if event.get("kind") == 18 and event.get("solver") == solver
+                      and event.get("field") == field), {})
+        if not event:
+            notes.append(f"{solver}: missing kind-18 residual event for {field}")
+        iterations = number(event, "iterations", solver, integer=True, minimum=0)
+        event_residual = number(event, "residual", solver, minimum=0)
+        if iterations is not None:
+            diagnostics[solver]["iterations"] = iterations
+            if solver == "fem_vem.solid" and iterations > 500:
+                notes.append(f"{solver}: iterations={iterations} exceeds 500")
+        if solver == "fvm.conduction" and event_residual is not None:
+            thermal_diag["final_residual"] = event_residual
+
+    if thermal_only:
+        def mechanical_diagnostic(event):
+            if event.get("solver") not in (None, "fvm.conduction") or event.get("field") == "U":
+                return True
+            message = event.get("message", "")
+            if not isinstance(message, str):
+                return False
+            prefix, _, payload = message.partition(" ")
+            if prefix in ("VEM_LINEAR", "FVM_ELASTIC"):
+                return True
+            if prefix != "FVM_LINEAR":
+                return False
+            try:
+                value = json.loads(payload)
+            except ValueError:
+                return False  # _linear_log reports malformed candidates.
+            return isinstance(value, dict) and value.get("field") == "elastic"
+
+        if any(mechanical_diagnostic(event) for event in events):
+            notes.append("thermal-only output contains mechanical diagnostics")
+        return not notes, notes, diagnostics
+
+    vem = _linear_log(events, "VEM_LINEAR", notes)
+    mech_diag = diagnostics["fem_vem.solid"]
     reason = number(vem, "reason", "VEM_LINEAR", integer=True)
     residual = number(vem, "residual_norm", "VEM_LINEAR", minimum=0)
     rhs = number(vem, "rhs_norm", "VEM_LINEAR", minimum=0)
@@ -1200,30 +1256,6 @@ def _check_femvem_linear(events: list[dict], requested_pc: str) -> tuple[bool, l
         notes.append("VEM_LINEAR: pc_requested disagrees with case preconditioner")
     if vem.get("pc_used") != vem.get("pc_requested"):
         notes.append("VEM_LINEAR: pc_used disagrees with pc_requested")
-
-    pc = thermal.get("pc")
-    if isinstance(pc, str) and pc:
-        thermal_diag["preconditioner"] = pc
-    if pc != "gamg":
-        notes.append("FVM_LINEAR thermal: pc must be gamg")
-    for key in ("its", "residual"):
-        value = number(thermal, key, "FVM_LINEAR thermal", integer=key == "its", minimum=0)
-        if value is not None:
-            thermal_diag[key] = value  # Thermal residual is diagnostic, without a threshold.
-    for solver, field in (("fvm.conduction", "T"), ("fem_vem.solid", "U")):
-        event = next((event for event in reversed(events)
-                      if event.get("kind") == 18 and event.get("solver") == solver
-                      and event.get("field") == field), {})
-        if not event:
-            notes.append(f"{solver}: missing kind-18 residual event for {field}")
-        iterations = number(event, "iterations", solver, integer=True, minimum=0)
-        event_residual = number(event, "residual", solver, minimum=0)
-        if iterations is not None:
-            diagnostics[solver]["iterations"] = iterations
-            if solver == "fem_vem.solid" and iterations > 500:
-                notes.append(f"{solver}: iterations={iterations} exceeds 500")
-        if solver == "fvm.conduction" and event_residual is not None:
-            thermal_diag["final_residual"] = event_residual
     return not notes, notes, diagnostics
 
 
@@ -1278,11 +1310,13 @@ def _collect_primary(record, run_dir, events, case, mechanical):
             last[event["solver"]] = event
     linear = case["solver"]["linear"]
     if femvem:
-        _, _, diagnostics = _check_femvem_linear(events, linear.get("preconditioner"))
+        thermal_only = not mechanical and _thermal_only_output(summary, events)
+        _, _, diagnostics = _check_femvem_linear(events, linear.get("preconditioner"),
+                                                 thermal_only=thermal_only)
         record["solver"] = [dict(name=p["solver"], rtol=linear.get("rtol", 1e-12),
                                  **{key: diagnostics[p["solver"]].get(key) for key in
                                     ("preconditioner", "iterations", "final_residual")})
-                            for p in case["physics"]]
+                            for p in case["physics"] if p["solver"] in diagnostics]
     else:
         record["solver"] = [dict(name=p["solver"], preconditioner=linear.get("preconditioner", "jacobi"),
                                  rtol=linear.get("rtol", 1e-12),
@@ -1306,10 +1340,15 @@ def _primary_checks(record, run_dir, events, case, mechanical, expected_material
     checks = {"C2": _check_c2(run_dir, events, mechanics), "C3": _check_c3(events), "C4": _check_c4(events),
               "C5": _check_c5(run_dir, _energy(events) or {}), "C6": _check_c6(run_dir, case["loads"])}
     if mechanics == "fem_vem.solid":
-        checks["C1"], notes, _ = _check_femvem_linear(events, case["solver"]["linear"].get("preconditioner"))
+        thermal_only = not mechanical and checks["C2"] and _thermal_only_output(_summary(run_dir), events)
+        passed, notes, _ = _check_femvem_linear(events, case["solver"]["linear"].get("preconditioner"),
+                                                 thermal_only=thermal_only)
+        # A successful thermal stage leaves overall C1 pending while assembly still needs W.
+        if not thermal_only or not passed:
+            checks["C1"] = passed
         record["notes"].extend(f"{run_dir.name}: {note}" for note in notes)
         note = "fem_vem.solid 不读 case 的 rtol/max_iter（product_thermoelastic.cpp:61-62）；主运行零右端不在本门范围"
-        if note not in record["notes"]:
+        if not thermal_only and note not in record["notes"]:
             record["notes"].append(note)
     if checks["C6"] is None:
         note = "C6: custom loads / body-source bounds 待定; no invented temperature threshold"
@@ -1487,7 +1526,8 @@ def _femvem_w5_variant(case: dict) -> dict:
     return variant
 
 
-def _auxiliary(record, folder, inputs, case, exes, mpi, timeout_s, source_root, primary):
+def _auxiliary(record, folder, inputs, case, exes, mpi, timeout_s, source_root, primary, *,
+               serial_available=False):
     if record["kind"] == "thermal" or "W1" not in record["checks"]:
         return
     mechanics = ("fem_vem.solid" if any(p.get("solver") == "fem_vem.solid"
@@ -1507,7 +1547,8 @@ def _auxiliary(record, folder, inputs, case, exes, mpi, timeout_s, source_root, 
         return
     variants = ["W3", "W4", "W5"] if record["kind"] == "warpage" else ["W4"]
     for name in variants:
-        if femvem and name == "W3" and primary is None:
+        # W3 runs its own fixed-face case. Only W5 needs the original np1_r1 result.
+        if femvem and name == "W3" and primary is None and not serial_available:
             continue
         if name == "W5" and primary is None:
             record["notes"].append("W5: primary np1_r1 unavailable; FEM comparison interrupted")
@@ -1573,7 +1614,7 @@ def _auxiliary(record, folder, inputs, case, exes, mpi, timeout_s, source_root, 
 
 def _pipeline(record, folder, kind, params, resolved, nps, repeat, source_root, w_ready, *,
               no_resource_retry=False):
-    mechanics = params.get("mechanics", "fvm.solid")
+    mechanics = params.get("mechanics", "fem_vem.solid")
     if mechanics == "fem_vem.solid":
         w_ready = readiness("warpage", source_root, mechanics)[0]
         record["checks"] = {name: record["checks"].get(name)
@@ -1694,7 +1735,8 @@ def _pipeline(record, folder, kind, params, resolved, nps, repeat, source_root, 
     serial = [runs[name] for name in repeated if name in runs]
     if "np2_r1" in runs and serial:
         record["checks"]["C8"] = _parallel_check(record, serial, runs["np2_r1"], mechanical)
-    _auxiliary(record, folder, inputs, case, exes, mpi, timeout_s, source_root, runs.get("np1_r1"))
+    _auxiliary(record, folder, inputs, case, exes, mpi, timeout_s, source_root, runs.get("np1_r1"),
+               serial_available=bool(serial))
     if record["checks"]["C1"] is not False and not record["needs_attention"]:
         record["checks"]["C1"] = True
 
