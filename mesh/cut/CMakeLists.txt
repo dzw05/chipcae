@@ -14,7 +14,9 @@ if(CHIPCAE_BUILD_TESTS)
     target_compile_options(chipcae_test_mesh_prism_cells PRIVATE
       $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-ffp-contract=off>)
     foreach(case export merge_threshold merge_priority merge_layer_guard merge_topology
-                 merge_invalid merge_conservation merge_contract_fixture merge_robustness)
+                 merge_invalid merge_conservation merge_contract_fixture merge_robustness
+                 from_cut_line from_cut_slant from_cut_noop from_cut_invalid
+                 from_cut_determinism from_cut_fixture)
         add_test(NAME mesh_prism_${case} COMMAND chipcae_test_mesh_prism_cells ${case})
         set_tests_properties(mesh_prism_${case} PROPERTIES
             TIMEOUT 60 LABELS "mesh;cut;numerical"
