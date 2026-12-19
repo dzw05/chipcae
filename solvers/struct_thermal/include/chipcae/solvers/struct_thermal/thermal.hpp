@@ -1,0 +1,84 @@
+#pragma once
+
+#include "chipcae/schema/stack.hpp"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <string_view>
+#include <vector>
+
+namespace chipcae::solvers::struct_thermal {
+inline constexpr std::string_view method = "cc_struct_tpfa/1";
+using Triple = std::array<double, 3>;
+using Field = std::vector<double>;
+enum class Tensor { scalar, diag3, inplane2_kz };
+struct Material {
+    Tensor tensor;
+    Triple k; // scalar uses k[0]; diag3 uses (kx,ky,kz), W/(m K).
+};
+struct Source {
+    Triple lo, hi; // m, axis aligned, wholly inside the domain
+    double watts;
+};
+struct Problem {
+    Field x, y, z; // strictly increasing face coordinates in m
+    std::vector<Material> materials;
+    // CV == DOF == (i*ny+j)*nz+k. Indices into materials start at zero.
+    std::vector<std::uint32_t> material;
+    std::vector<Source> sources; // input order, overlaps add
+    double bottom_K = 300, ambient_K = 300, h = 20;
+};
+
+struct Load {
+    double volume = 0, watts = 0;
+    Triple geometry_Wm{}, discrete_Wm{};
+};
+struct Intersection {
+    std::size_t source, cell;
+    Triple centroid;
+    Load load;
+};
+struct Face {
+    std::size_t cell, axis;             // interior keyed by lower cell and positive axis
+    int side;                           // 0 interior, 1..6 exterior (-x,+x,-y,+y,-z,+z)
+    double rise, out_W, neighbor_out_W; // outward from each incident cell
+};
+class HaloExchange;
+class GlobalReduction;
+struct Options {
+    int max_iterations = 120;
+    std::array<int, 3> blocks{1, 1, 1};   // x,y partitions. Keep each z line intact.
+    HaloExchange* halo = nullptr;         // borrowed, null selects in-process copies
+    GlobalReduction* reduction = nullptr; // null selects ordered local sums
+    // Optional streaming sinks. Discard partial records if the solve fails.
+    std::function<void(const Intersection&)> intersection;
+    std::function<void(const Face&)> face;
+};
+struct Stencil {
+    Field gx, gy, gz; // positive faces, including top Robin in gz
+    Field bottom;     // i*ny+j
+};
+struct Balance {
+    Field cell_W; // outward minus injected
+    std::array<double, 6> side_W{};
+    double input_W = 0, injected_W = 0, external_W = 0, global_W = 0;
+    double max_cell_W = 0, max_jump_W = 0, max_robin_error_W = 0;
+    std::size_t worst_cell = 0;
+};
+struct Result {
+    Stencil op;
+    Field rise, rhs, source_W;
+    double reference_K = 0;
+    std::vector<Load> loads; // one per source, in input order
+    Balance balance;
+    int iterations = 0;
+    std::size_t levels = 0;
+    double true_relative_residual = 0;
+};
+
+// Caller owns the Kokkos runtime. Temperatures are rises above bottom_K.
+// Stream order is source then CV, and CV then axis for faces.
+mesh::Expected<Result> solve(const Problem&, const Options& = {});
+} // namespace chipcae::solvers::struct_thermal
