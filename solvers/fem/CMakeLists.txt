@@ -132,6 +132,18 @@ endif()
 add_subdirectory(../adapt ${CMAKE_CURRENT_BINARY_DIR}/adapt)
 
 if(CHIPCAE_ENABLE_MFEM AND MFEM_USE_PETSC AND CHIPCAE_BUILD_TESTS)
+    add_executable(chipcae_test_fem_thin_column_smoother tests/fem_thin_column_smoother.cpp)
+    target_include_directories(chipcae_test_fem_thin_column_smoother PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${PROJECT_SOURCE_DIR}/solvers/fvm/tests ${PROJECT_SOURCE_DIR}/solvers/fvm/src)
+    target_link_libraries(chipcae_test_fem_thin_column_smoother PRIVATE
+        chipcae::fem chipcae::fvm chipcae::adapt)
+    chipcae_set_warnings(chipcae_test_fem_thin_column_smoother)
+    add_test(NAME solve_fem_thin_column_smoother COMMAND chipcae_test_fem_thin_column_smoother)
+    set_tests_properties(solve_fem_thin_column_smoother PROPERTIES
+        LABELS "solve;numerical;module;owner:M3" TIMEOUT 600
+        ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1")
+
     add_executable(chipcae_test_vem_thin_amg tests/vem_thin_amg.cpp)
     target_include_directories(chipcae_test_vem_thin_amg PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/schema/include
