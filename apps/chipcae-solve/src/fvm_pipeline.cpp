@@ -9,6 +9,7 @@
 #include "chipcae/solvers/fvm/thermal.hpp"
 #include "copper_guard.hpp"
 #include "fvm_thermal_pc.hpp"
+#include "kokkos_session.hpp"
 #include "product_pipeline.hpp"
 #include "sha256.hpp"
 #include "vertical_mixing.hpp"
@@ -59,19 +60,8 @@ void check(PetscErrorCode code) {
         throw InputError(ErrorCode::INTERNAL, "PETSc error " + std::to_string(code));
 }
 struct PetscSession {
-    bool owned = false;
-    PetscSession() {
-        PetscBool initialized = PETSC_FALSE;
-        check(PetscInitialized(&initialized));
-        if (!initialized) {
-            check(PetscInitializeNoArguments());
-            owned = true;
-        }
-    }
-    ~PetscSession() {
-        if (owned)
-            PetscFinalize();
-    }
+    detail::PetscRuntime petsc{check};
+    detail::KokkosSession kokkos;
 };
 [[noreturn]] void fail(const mesh::Error& error, bool mechanical = false) {
     // I14 1.0 retains two producer errors with this double prefix.

@@ -1,3 +1,4 @@
+#include "../../apps/chipcae-solve/src/kokkos_session.hpp"
 #include "chipcae/mesh/background/tensor_grid.hpp"
 #include "chipcae/mesh/cut/plane_cut.hpp"
 #include "chipcae/solvers/fem/cut_fem.hpp"
@@ -340,7 +341,11 @@ int main(int argc, char** argv) {
         return 2;
     }
     MPI_Init(&argc, &argv);
-    const int status = run_group(argv[1]);
+    int status;
+    {
+        chipcae::solve::detail::KokkosSession kokkos;
+        status = run_group(argv[1]);
+    }
     MPI_Finalize();
     return status;
 }

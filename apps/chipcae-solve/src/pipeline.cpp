@@ -16,6 +16,7 @@
 #include "direct_route.hpp"
 #include "fvm_pipeline.hpp"
 #include "k1_stop.hpp"
+#include "kokkos_session.hpp"
 #include "outline_contains.hpp"
 #include "q2_export.hpp"
 #include "sha256.hpp"
@@ -173,8 +174,8 @@ GhostAssembly attach_ghost(BilinearForm& form, int dofs, Args&&... args) {
     return result;
 }
 struct PetscSession {
-    PetscSession() { check(PetscInitializeNoArguments()); }
-    ~PetscSession() { PetscFinalize(); }
+    detail::PetscRuntime petsc{check};
+    detail::KokkosSession kokkos;
 };
 struct Direct {
     // PETSc Vecs in route borrow these arrays, so destroy route first.

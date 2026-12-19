@@ -22,6 +22,7 @@ DRIVER = r'''
 #include "chipcae/mesh/cut/outline_cut.hpp"
 #include "chipcae/mesh/cut/region_cut.hpp"
 #include "chipcae/solve/case_loader.hpp"
+#include "kokkos_session.hpp"
 
 #include <algorithm>
 #include <array>
@@ -401,6 +402,9 @@ int main(int argc, char** argv) {
         int ranks = 1;
 #ifdef PARTS_BACKEND
         MPI_Comm_size(MPI_COMM_WORLD, &ranks);
+        chipcae::solve::PetscSession session;
+#else
+        chipcae::solve::detail::KokkosSession kokkos;
 #endif
         auto in = chipcae::solve::load_inputs(argv[2], argv[3], ranks);
         if (std::string(argv[6]) != "-")

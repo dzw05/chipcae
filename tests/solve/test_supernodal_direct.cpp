@@ -1,3 +1,4 @@
+#include "../../apps/chipcae-solve/src/kokkos_session.hpp"
 #include "cached_hex_elasticity.hpp"
 #include "cached_hex_load.hpp"
 #include "chipcae/mesh/background/tensor_grid.hpp"
@@ -340,6 +341,7 @@ void compare_load_cache() {
 int main(int argc, char** argv) {
     PetscInitialize(&argc, &argv, nullptr, nullptr);
     try {
+        chipcae::solve::detail::KokkosSession kokkos;
         compare_q2_poisson();
         compare_vector_q2_metis();
         indefinite_falls_back();
