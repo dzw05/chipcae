@@ -2,13 +2,18 @@
 #include "fvm_test_util.hpp"
 #include "vem_prism.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <iomanip>
+#include <limits>
 #include <locale>
 #include <petscksp.h>
+#include <sstream>
 #include <sys/resource.h>
+#include <unistd.h>
 
 namespace pf = chipcae::solvers::fem::product;
 namespace fv = chipcae::solvers::fvm;
@@ -112,6 +117,18 @@ void gate(bool ok, const std::string& why) {
     if (!ok)
         throw Stop(why);
 }
+double load_limit(long online_cpus) {
+    const double count = static_cast<double>(online_cpus > 0 ? online_cpus : 8);
+    return std::max(1.0, 0.75 * count);
+}
+void load_gate(double load, long online_cpus) {
+    const double limit = load_limit(online_cpus);
+    std::ostringstream message;
+    message.imbue(std::locale::classic());
+    message << std::setprecision(std::numeric_limits<double>::max_digits10)
+            << "STOP resource gate: load=" << load << " exceeds limit=" << limit;
+    gate(load <= limit, message.str());
+}
 void resource_gate() {
     gate(rss() <= 4096, "STOP resource gate: peak RSS exceeds 4096 MiB");
 #if defined(__linux__)
@@ -132,7 +149,7 @@ void resource_gate() {
 #endif
     double load{};
     require(getloadavg(&load, 1) == 1, "getloadavg");
-    gate(load <= 6, "STOP resource gate: load exceeds 6");
+    load_gate(load, sysconf(_SC_NPROCESSORS_ONLN));
 }
 
 struct Fixture {
