@@ -1,7 +1,6 @@
-#include "chipcae/mesh/background/trace_mapping.hpp"
-
 #include "chipcae/io/file_sha256.hpp"
 #include "chipcae/material/copper_laminate.hpp"
+#include "chipcae/mesh/background/trace_analysis.hpp"
 #include "copper_clip.hpp"
 
 #include <algorithm>
@@ -183,6 +182,26 @@ struct Slice {
     Wide weight;
     Wide fraction = 0;
     Point straight{};
+    Point gap{}, leading{}, trailing{}, strip_gain{};
+    // All interior interfaces of a laminate must share a physical tangent.
+    Point tangent{};
+    bool planar_oblique = false, incompatible = false;
+
+    void observe_edge(Point a, Point b, Point span) {
+        Point t{};
+        for (size_t d = 0; d < 2; ++d) {
+            if (!(std::abs(a[d] - b[d]) > 0) && (a[d] <= 0 || a[d] >= 1))
+                return; // clipping boundary
+            t[d] = (b[d] - a[d]) * span[d];
+        }
+        const auto length = std::hypot(t[0], t[1]);
+        if (!(length > 0))
+            return;
+        for (auto& v : t)
+            v /= length;
+        incompatible |= std::abs(t[0] * tangent[1] - t[1] * tangent[0]) > 1e-12L;
+        tangent = t;
+    }
 };
 struct Segment {
     Point a, b;
@@ -200,6 +219,15 @@ struct State {
     int active = 0;
     Wide length = 0;
     bool gap = false;
+    Wide first = 0, last = 0, internal = 0;
+    void occupy(Wide lo, Wide hi) {
+        if (!(length > 0))
+            first = lo;
+        else if (lo > last && (!(internal > 0) || lo - last < internal))
+            internal = lo - last;
+        last = hi;
+        length += hi - lo;
+    }
 };
 
 // Between consecutive projected vertices and edge crossings, the order of
@@ -209,7 +237,8 @@ struct State {
 Wide sweep(const std::vector<Segment>& edges,
            std::vector<Slice>& slices,
            size_t groups,
-           size_t axis) {
+           size_t axis,
+           bool analyze) {
     std::vector<Wide> cuts;
     for (const auto& e : edges)
         cuts.push_back(e.a[axis]);
@@ -251,7 +280,7 @@ Wide sweep(const std::vector<Segment>& edges,
             bool full = true;
             for (auto& state : states) {
                 if (state.active)
-                    state.length += height - previous;
+                    state.occupy(previous, height);
                 else {
                     state.gap = true;
                     full = false;
@@ -275,6 +304,23 @@ Wide sweep(const std::vector<Segment>& edges,
                 slices[j].straight[1 - axis] += width;
             if (axis == 0)
                 slices[j].fraction += width * states[j].length;
+            const auto& state = states[j];
+            auto& slice = slices[j];
+            if (!analyze || slice.data->opening || !(state.length > 0))
+                continue;
+            const auto d = 1 - axis;
+            auto record = [](Wide& current, Wide value) {
+                if (value > 0 && (!(current > 0) || value < current))
+                    current = value;
+            };
+            record(slice.gap[d], state.internal);
+            record(slice.leading[d], state.first);
+            record(slice.trailing[d], 1 - state.last);
+            const auto& l = *slice.data;
+            const Wide f = std::min(state.length, 1.L);
+            // Start with the base across the full face, including intervals
+            // outside the sweep. Replace each occupied strip by its series k.
+            slice.strip_gain[d] += width * (1 / ((1 - f) / l.base + f / l.metal) - l.base);
         }
     }
     return common;
@@ -288,8 +334,11 @@ struct Candidate {
     const Ring* ring;
     size_t slice;
 };
-Coverage
-clip(Point low, Point high, const std::vector<Candidate>& candidates, std::vector<Slice>& slices) {
+Coverage clip(Point low,
+              Point high,
+              const std::vector<Candidate>& candidates,
+              std::vector<Slice>& slices,
+              bool analyze) {
     std::vector<Segment> edges;
     std::map<std::pair<size_t, size_t>, size_t> groups;
     Coverage result;
@@ -307,17 +356,74 @@ clip(Point low, Point high, const std::vector<Candidate>& candidates, std::vecto
         Wide twice = 0;
         for (auto p : path) {
             edges.push_back({prev, p, j, group});
+            if (analyze)
+                slices[j].observe_edge(prev, p, {high[0] - low[0], high[1] - low[1]});
             twice += prev[0] * p[1] - prev[1] * p[0];
             prev = p;
         }
-        result.direction |= ring->oblique && std::abs(twice) > 0;
+        slices[j].planar_oblique |= ring->oblique && std::abs(twice) > 0;
+        result.direction |= slices[j].planar_oblique;
     }
     if (edges.empty())
         return result;
-    result.vertical = sweep(edges, slices, groups.size(), 0);
-    sweep(edges, slices, groups.size(), 1);
+    result.vertical = sweep(edges, slices, groups.size(), 0, analyze);
+    sweep(edges, slices, groups.size(), 1, analyze);
     return result;
 }
+
+// Target at least four subintervals across a break. Only estimate levels,
+// never allocate a patch from an unbounded geometry-to-gap ratio.
+void mark(Refinement& result, size_t d, Wide span, Wide gap) {
+    if (!(gap > 0))
+        return;
+    result.axes |= 1 << d;
+    Wide subdivisions = 4 * span / gap;
+    std::uint8_t level = 1;
+    while (subdivisions > 2 + 1e-12L && level < 31) {
+        subdivisions /= 2;
+        ++level;
+    }
+    result.level = std::max<std::uint8_t>(result.level, subdivisions > 2 + 1e-12L ? 255 : level);
+}
+
+// Carry only the preceding row and column of margins, separately per layer.
+// Paired margins are conservative: their transverse positions may differ.
+// They are used for escalation only, never to connect or enhance a path.
+struct Margins {
+    std::vector<Wide> left, below;
+
+    void locate(const std::vector<Slice>& slices,
+                size_t x,
+                size_t y,
+                size_t id,
+                const Grid& grid,
+                std::vector<Refinement>& flags) {
+        const auto nz = grid.z.size() - 1;
+        const Wide dx = Wide(grid.x[x]) - grid.x[x - 1], dy = Wide(grid.y[y]) - grid.y[y - 1];
+        for (size_t j = 0; j < slices.size(); ++j) {
+            const auto& s = slices[j];
+            const bool laminate = s.planar_oblique && !s.incompatible;
+            for (size_t d = 0; d < 2; ++d) {
+                const auto width = d ? dy : dx;
+                mark(flags[id], d, std::max(dx, dy), s.gap[d] * width);
+                auto& prior = d ? below[(x - 1) * slices.size() + j] : left[j];
+                auto pos = d ? y : x;
+                const bool present = s.fraction > 0 && !laminate;
+                if (pos > 1 && prior >= 0 && present && (prior > 0 || s.leading[d] > 0)) {
+                    const auto& axis = d ? grid.y : grid.x;
+                    const auto step = d ? nz : (grid.y.size() - 1) * nz;
+                    const Wide span = Wide(axis[pos - 1]) - axis[pos - 2];
+                    const Wide gap = prior + s.leading[d] * width;
+                    if (s.leading[d] > 0)
+                        mark(flags[id], d, std::max(dx, dy), gap);
+                    if (prior > 0)
+                        mark(flags[id - step], d, std::max(span, d ? dx : dy), gap);
+                }
+                prior = present ? s.trailing[d] * width : -1; // zero means copper at the face
+            }
+        }
+    }
+};
 
 // Put certified straight paths in parallel with the series mixture of the
 // remaining phases. In z the common column itself has series resistance
@@ -327,11 +433,15 @@ struct Equivalent {
     double fraction = 0;
     std::uint8_t through = 0;
     bool unconfirmed = false;
+    std::optional<Inplane> candidate;
 };
-Equivalent mix(const std::vector<Slice>& slices, Wide common, Kind kind) {
+Equivalent
+mix(const std::vector<Slice>& slices, Wide common, Kind kind, bool correct, bool candidate) {
     Equivalent out;
     Wide upper = 0, resistance = 0, metal_r = 0, phi = 0;
-    Point planar{};
+    Point planar{}, rotated{};
+    Wide xy = 0;
+    bool resolved = false;
     for (const auto& s : slices) {
         const auto& l = *s.data;
         Wide f = std::clamp(s.fraction, 0.L, 1.L);
@@ -343,12 +453,31 @@ Equivalent mix(const std::vector<Slice>& slices, Wide common, Kind kind) {
         resistance += s.weight * ((1 - f) / l.base + f / l.metal);
         metal_r += s.weight / l.metal;
         common = std::min(common, f);
+        Point local{};
         for (size_t d = 0; d < 2; ++d) {
             const Wide channel = std::min(f, s.straight[d]), rest = 1 - channel;
             const Wide series = (1 - f) / l.base + (f - channel) / l.metal;
-            planar[d] += s.weight * (channel * l.metal + (rest > 0 ? rest * rest / series : 0));
+            local[d] = channel * l.metal + (rest > 0 ? rest * rest / series : 0);
+            if (correct && s.gap[d] > 0 && !s.planar_oblique)
+                local[d] = l.base + s.strip_gain[d];
+            planar[d] += s.weight * local[d];
             if (!l.opening && channel > 0)
                 out.through |= 1 << d;
+        }
+        if (candidate) {
+            if (s.planar_oblique && f > 0 && f < 1) {
+                const auto [x, y] = s.tangent;
+                if (s.incompatible || !(std::abs(x * y) > 0))
+                    candidate = false;
+                const Wide across = 1 / ((1 - f) / l.base + f / l.metal);
+                // Rotate the two laminate eigenvalues in physical x/y.
+                const Wide delta = (1 - f) * l.base + f * l.metal - across;
+                local = {across + delta * x * x, across + delta * y * y};
+                xy += s.weight * delta * x * y;
+                resolved = true;
+            }
+            for (size_t d = 0; d < 2; ++d)
+                rotated[d] += s.weight * local[d];
         }
         if (!l.opening && f > std::max(s.straight[0], s.straight[1]) + 1e-15L)
             out.unconfirmed = true;
@@ -374,10 +503,20 @@ Equivalent mix(const std::vector<Slice>& slices, Wide common, Kind kind) {
         if (!std::isfinite(out.k[d]) || !(out.k[d] > 0))
             throw std::invalid_argument("nonfinite conductivity");
     }
+    if (candidate && resolved) {
+        Inplane t{double(rotated[0]), double(xy), double(rotated[1]), out.k[2]};
+        if (std::isfinite(t.xx) && std::isfinite(t.xy) && std::isfinite(t.yy) &&
+            Wide(t.xx) * t.yy > Wide(t.xy) * t.xy)
+            out.candidate = t;
+    }
     return out;
 }
 
-void project(const std::vector<LayerData>& layers, Real dbu, Mapping& out, Digest& projection) {
+void project(const std::vector<LayerData>& layers,
+             Real dbu,
+             Mapping& out,
+             Digest& projection,
+             Analysis* analysis) {
     auto& p = out.projection;
     const auto& [xs, ys, zs] = p.grid;
     size_t count = 1;
@@ -394,6 +533,8 @@ void project(const std::vector<LayerData>& layers, Real dbu, Mapping& out, Diges
         }
     }
     require(zs.front() >= 0 && zs.back() <= layers.back().top, "z outside stack");
+    if (analysis)
+        analysis->refinement.resize(count);
     p.material.resize(count);
     p.fraction.resize(count);
     p.vertical_fraction.resize(count);
@@ -411,6 +552,11 @@ void project(const std::vector<LayerData>& layers, Real dbu, Mapping& out, Diges
             if (overlap > 0)
                 active.push_back({&layer, i, overlap / dz});
         }
+        Margins margins;
+        if (analysis) {
+            margins.left.resize(active.size());
+            margins.below.resize((xs.size() - 1) * active.size());
+        }
         for (size_t y = 1; y < ys.size(); ++y) {
             Wide bottom = Wide(ys[y - 1]) / dbu, top = Wide(ys[y]) / dbu;
             std::vector<Candidate> row;
@@ -421,8 +567,11 @@ void project(const std::vector<LayerData>& layers, Real dbu, Mapping& out, Diges
             auto slices = active;
             for (size_t x = 1; x < xs.size(); ++x) {
                 slices = active;
-                auto coverage =
-                    clip({Wide(xs[x - 1]) / dbu, bottom}, {Wide(xs[x]) / dbu, top}, row, slices);
+                auto coverage = clip({Wide(xs[x - 1]) / dbu, bottom},
+                                     {Wide(xs[x]) / dbu, top},
+                                     row,
+                                     slices,
+                                     analysis != nullptr);
                 const Wide volume = (Wide(xs[x]) - xs[x - 1]) * (Wide(ys[y]) - ys[y - 1]) * dz;
                 for (auto& s : slices) {
                     if (!(s.fraction >= 0 && s.fraction <= 1 + 1e-12L))
@@ -436,11 +585,19 @@ void project(const std::vector<LayerData>& layers, Real dbu, Mapping& out, Diges
                     }
                     volumes[s.index] += s.weight * s.fraction * volume;
                 }
-                const auto cell = mix(slices, coverage.vertical, out.kind);
+                const size_t id = ((x - 1) * (ys.size() - 1) + (y - 1)) * (zs.size() - 1) + z - 1;
+                if (analysis)
+                    margins.locate(slices, x, y, id, p.grid, analysis->refinement);
+                const auto cell = mix(slices,
+                                      coverage.vertical,
+                                      out.kind,
+                                      analysis && analysis->strip_correction,
+                                      analysis && coverage.direction && out.kind == Kind::diag3);
+                if (analysis && cell.candidate)
+                    analysis->candidates.emplace(id, *cell.candidate);
                 auto [it, inserted] = ids.emplace(cell.k, static_cast<std::uint32_t>(ids.size()));
                 if (inserted)
                     out.materials.push_back(cell.k);
-                const size_t id = ((x - 1) * (ys.size() - 1) + (y - 1)) * (zs.size() - 1) + z - 1;
                 p.material[id] = it->second;
                 p.fraction[id] = cell.fraction;
                 p.vertical_fraction[id] =
@@ -460,15 +617,17 @@ void project(const std::vector<LayerData>& layers, Real dbu, Mapping& out, Diges
     }
     out.layer_volume.assign(volumes.begin(), volumes.end());
 }
-} // namespace
-Expected<Mapping> map_traces(const StackModel& stack,
-                             const Polyset& poly,
-                             const std::vector<Column>& columns,
-                             const std::map<std::string, Real>& conductivity,
-                             const Grid& grid,
-                             Kind kind,
-                             std::string_view raw_layout) try {
+Expected<Mapping> build(const StackModel& stack,
+                        const Polyset& poly,
+                        const std::vector<Column>& columns,
+                        const std::map<std::string, Real>& conductivity,
+                        const Grid& grid,
+                        Kind kind,
+                        std::string_view raw_layout,
+                        Analysis* analysis) try {
     require(kind == Kind::scalar || kind == Kind::diag3, "UNSUPPORTED tensor kind");
+    require(!analysis || !analysis->strip_correction || kind == Kind::diag3,
+            "strip correction requires diag3");
     require(!raw_layout.empty(), "missing original layout");
     Mapping out{};
     out.kind = kind;
@@ -480,7 +639,9 @@ Expected<Mapping> map_traces(const StackModel& stack,
     out.layout_signature = layout.finish();
     phases.add(out.layout_signature);
     phases.word(static_cast<unsigned>(kind));
-    project(layers, poly.dbu_m, out, projection);
+    if (analysis && analysis->strip_correction)
+        phases.add("strip-resistance/1");
+    project(layers, poly.dbu_m, out, projection, analysis);
     for (const auto& tensor : out.materials)
         for (double value : tensor)
             phases.number(value);
@@ -491,5 +652,31 @@ Expected<Mapping> map_traces(const StackModel& stack,
     return out;
 } catch (const std::invalid_argument& e) {
     return Error{"trace_mapping", e.what()};
+}
+} // namespace
+Expected<Mapping> map_traces(const StackModel& stack,
+                             const Polyset& poly,
+                             const std::vector<Column>& columns,
+                             const std::map<std::string, Real>& conductivity,
+                             const Grid& grid,
+                             Kind kind,
+                             std::string_view raw_layout) {
+    return build(stack, poly, columns, conductivity, grid, kind, raw_layout, nullptr);
+}
+Expected<Analysis> analyze_traces(const StackModel& stack,
+                                  const Polyset& poly,
+                                  const std::vector<Column>& columns,
+                                  const std::map<std::string, Real>& conductivity,
+                                  const Grid& grid,
+                                  Kind kind,
+                                  std::string_view raw_layout,
+                                  bool strip_correction) {
+    Analysis result{};
+    result.strip_correction = strip_correction;
+    auto m = build(stack, poly, columns, conductivity, grid, kind, raw_layout, &result);
+    if (!m)
+        return m.error();
+    result.mapping = std::move(m.value());
+    return result;
 }
 } // namespace chipcae::mesh::trace
