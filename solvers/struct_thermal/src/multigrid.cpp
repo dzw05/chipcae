@@ -1,0 +1,343 @@
+#include "grid.hpp"
+
+#include <cmath>
+#include <limits>
+
+namespace chipcae::solvers::struct_thermal::detail {
+
+void Level::factor() {
+    grid.halo->update(gx);
+    grid.halo->update(gy);
+    auto x = gx, y = gy, z = gz, pivot = inv;
+    for (auto block : grid.blocks)
+        Kokkos::parallel_for(
+            "factor z lines", block.columns(), KOKKOS_LAMBDA(int c) {
+                const int sx = block.stride(), sy = block.nz + 2;
+                auto q = block.base(c);
+                double previous = 0;
+                for (int k = 0; k < block.nz; ++k) {
+                    auto p = q + k;
+                    double down = z(p - 1);
+                    double diagonal = x(p) + x(p - sx) + y(p) + y(p - sy) + z(p) + down;
+                    previous = pivot(p) = 1 / (diagonal - previous * down * down);
+                }
+            });
+}
+
+void Level::apply(V a, V out, bool residual) const {
+    grid.halo->update(a);
+    auto x = gx, y = gy, z = gz, rhs = b;
+    for (auto block : grid.blocks)
+        Kokkos::parallel_for(
+            "TPFA", block.columns(), KOKKOS_LAMBDA(int c) {
+                const int sx = block.stride(), sy = block.nz + 2;
+                auto q = block.base(c);
+                for (int k = 0; k < block.nz; ++k) {
+                    auto p = q + k;
+                    double t = a(p);
+                    double v = x(p - sx) * (t - a(p - sx)) + x(p) * (t - a(p + sx)) +
+                               y(p - sy) * (t - a(p - sy)) + y(p) * (t - a(p + sy)) +
+                               z(p - 1) * (t - a(p - 1)) + z(p) * (t - a(p + 1));
+                    out(p) = residual ? rhs(p) - v : v;
+                }
+            });
+}
+
+void Level::sweep(int color) const {
+    grid.halo->update(u);
+    auto x = gx, y = gy, z = gz, pivot = inv, rhs = b, t = u;
+    for (auto block : grid.blocks)
+        Kokkos::parallel_for(
+            "red black z lines", block.columns(), KOKKOS_LAMBDA(int c) {
+                if (((block.x(c) + block.y(c)) & 1) != color)
+                    return;
+                const int sx = block.stride(), sy = block.nz + 2;
+                auto q = block.base(c);
+                for (int k = 0; k < block.nz; ++k) {
+                    auto p = q + k;
+                    double r = rhs(p) + x(p - sx) * t(p - sx) + x(p) * t(p + sx) +
+                               y(p - sy) * t(p - sy) + y(p) * t(p + sy) + z(p - 1) * t(p - 1);
+                    t(p) = r * pivot(p);
+                }
+                for (int k = block.nz - 2; k >= 0; --k) {
+                    auto p = q + k;
+                    t(p) += pivot(p) * z(p) * t(p + 1);
+                }
+            });
+}
+
+namespace {
+// From aggregate centre to aggregate centre: one crossing plus half
+// each adjacent internal resistance. Singleton end cells have no internal leg.
+KOKKOS_INLINE_FUNCTION double series(V g, std::size_t p, int i, int n, int step, int scale) {
+    if (i + 1 == n)
+        return 0;
+    if (scale == 1)
+        return g(p);
+    if (i % 2 == 0)
+        return 0;
+    double r = 1 / g(p) + .5 / g(p - step);
+    if (i + 2 < n)
+        r += .5 / g(p + step);
+    return 1 / r;
+}
+
+void aggregate(Level& f, Level& a, int sx, int sy) {
+    const int nx = f.grid.nx, ny = f.grid.ny;
+    auto gx = f.gx, gy = f.gy, gz = f.gz, x = a.gx, y = a.gy, z = a.gz;
+    auto rx = f.u, ry = f.b;
+    // Form each series path on the block that owns the crossing.
+    for (auto b : f.grid.blocks)
+        Kokkos::parallel_for(
+            "series", b.columns(), KOKKOS_LAMBDA(int col) {
+                auto q = b.base(col);
+                for (int k = 0; k < b.nz; ++k) {
+                    rx(q + k) = series(gx, q + k, b.x(col), nx, b.stride(), sx);
+                    ry(q + k) = series(gy, q + k, b.y(col), ny, b.nz + 2, sy);
+                }
+            });
+    f.grid.halo->update(rx);
+    f.grid.halo->update(ry);
+    f.grid.halo->update(gz);
+    for (std::size_t l = 0; l < a.grid.blocks.size(); ++l) {
+        auto b = f.grid.blocks[l], c = a.grid.blocks[l];
+        Kokkos::parallel_for(
+            "parallel paths", c.columns(), KOKKOS_LAMBDA(int col) {
+                int i = sx * c.x(col), j = sy * c.y(col);
+                auto q = c.base(col);
+                for (int di = 0; di < sx && i + di < nx; ++di)
+                    for (int dj = 0; dj < sy && j + dj < ny; ++dj) {
+                        auto t = b.base(i + di, j + dj);
+                        z(q - 1) += gz(t - 1);
+                        for (int k = 0; k < b.nz; ++k) {
+                            x(q + k) += rx(t + k);
+                            y(q + k) += ry(t + k);
+                            z(q + k) += gz(t + k);
+                        }
+                    }
+            });
+    }
+    a.factor();
+}
+
+// Bilinear P = F J. J replicates a parent, F exchanges 1/4 across
+// each pair straddling an aggregate boundary (reflection at outer walls).
+// F is symmetric. Splitting P^T = J^T F into two gathers needs only
+// one halo per stage, even if a block boundary splits a pair.
+void filter(const Grid& grid, int sx, int sy, V in, V out, bool add) {
+    grid.halo->update(in);
+    const int nx = grid.nx, ny = grid.ny;
+    for (auto b : grid.blocks)
+        Kokkos::parallel_for(
+            "bilinear weights", b.columns(), KOKKOS_LAMBDA(int col) {
+                int i = b.x(col), j = b.y(col);
+                int di = (i % 2 ? 1 : -1), dj = (j % 2 ? 1 : -1);
+                int dx = sx == 2 && i + di >= 0 && i + di < nx ? di * b.stride() : 0;
+                int dy = sy == 2 && j + dj >= 0 && j + dj < ny ? dj * (b.nz + 2) : 0;
+                auto q = b.base(col);
+                for (int k = 0; k < b.nz; ++k) {
+                    auto p = q + k;
+                    double v = (9 * in(p) + 3 * in(p + dy) + 3 * in(p + dx) + in(p + dx + dy)) / 16;
+                    out(p) = add ? out(p) + v : v;
+                }
+            });
+}
+
+struct Step {
+    int sx, sy;
+    Level coarse;
+    Step(Level& f, int x, int y, HaloExchange& comm)
+        : sx(x), sy(y), coarse(Grid(f.grid, x, y, comm)) {
+        aggregate(f, coarse, x, y);
+    }
+};
+
+void cycle(Level& a, std::span<Step> steps, V scratch) {
+    Kokkos::deep_copy(a.u, 0.);
+    if (steps.empty()) {
+        // Only one column remains: the z solve is exact.
+        a.sweep(0);
+        return;
+    }
+    a.sweep(0);
+    a.sweep(1);
+    auto& h = steps.front();
+    auto& coarse = h.coarse;
+    int sx = h.sx, sy = h.sy;
+    auto r = coarse.b, v = coarse.u, w = a.tmp;
+    int nx = a.grid.nx, ny = a.grid.ny;
+    a.apply(a.u, w, true);
+    filter(a.grid, sx, sy, w, scratch, false);
+    a.grid.halo->update(scratch);
+    for (std::size_t l = 0; l < a.grid.blocks.size(); ++l) {
+        auto b = a.grid.blocks[l], c = coarse.grid.blocks[l];
+        Kokkos::parallel_for(
+            "restrict power", c.columns(), KOKKOS_LAMBDA(int col) {
+                int i = sx * c.x(col), j = sy * c.y(col);
+                auto q = c.base(col);
+                for (int k = 0; k < c.nz; ++k) {
+                    double sum = 0;
+                    for (int di = 0; di < sx && i + di < nx; ++di)
+                        for (int dj = 0; dj < sy && j + dj < ny; ++dj)
+                            sum += scratch(b.base(i + di, j + dj) + k);
+                    r(q + k) = sum;
+                }
+            });
+    }
+    cycle(coarse, steps.subspan(1), scratch);
+    coarse.grid.halo->update(v);
+    for (std::size_t l = 0; l < a.grid.blocks.size(); ++l) {
+        auto b = a.grid.blocks[l], c = coarse.grid.blocks[l];
+        Kokkos::parallel_for(
+            "prolong temperature", b.columns(), KOKKOS_LAMBDA(int col) {
+                auto q = b.base(col), p = c.base(b.x(col) / sx, b.y(col) / sy);
+                for (int k = 0; k < b.nz; ++k)
+                    w(q + k) = v(p + k);
+            });
+    }
+    filter(a.grid, sx, sy, w, a.u, true);
+    a.sweep(1);
+    a.sweep(0);
+}
+
+double dot(const Grid& grid, V x, V y, V columns, GlobalReduction& comm) {
+    int ny = grid.ny;
+    for (auto b : grid.blocks)
+        Kokkos::parallel_for(
+            "dot by column", b.columns(), KOKKOS_LAMBDA(int col) {
+                auto q = b.base(col);
+                double s = 0;
+                for (int k = 0; k < b.nz; ++k)
+                    s += x(q + k) * y(q + k);
+                columns(b.x(col) * ny + b.y(col)) = s;
+            });
+    return comm.sum(columns);
+}
+
+// Preserve weak-direction resolution when kx/dx^2 and ky/dy^2 differ.
+std::vector<Step> hierarchy(const Problem& p, Level& a, HaloExchange& comm) {
+    double logRatio = 0;
+    for (const auto& m : p.materials)
+        if (m.tensor == Tensor::diag3) {
+            double r = std::log2(m.k[0]) - std::log2(m.k[1]);
+            if (std::abs(r) > std::abs(logRatio))
+                logRatio = r;
+        }
+    // Avoid overflow or 0/0 from squaring dimensional lengths.
+    double logDx = std::log2(p.x.back() - p.x.front()) - std::log2(a.grid.nx);
+    double logDy = std::log2(p.y.back() - p.y.front()) - std::log2(a.grid.ny);
+    logRatio += 2 * (logDy - logDx);
+    std::vector<Step> steps;
+    // Each step halves at least one dimension, bounded by the index bits.
+    steps.reserve(2 * std::numeric_limits<int>::digits);
+    a.factor();
+    for (;;) {
+        auto& f = steps.empty() ? a : steps.back().coarse;
+        int nx = f.grid.nx, ny = f.grid.ny;
+        if (nx == 1 && ny == 1)
+            break;
+        // Start with both axes. Never disable both, even at extreme scales.
+        int sx = nx > 1 ? 2 : 1;
+        int sy = ny > 1 ? 2 : 1;
+        if (nx > 1 && ny > 1) {
+            if (logRatio > 2)
+                sy = 1;
+            else if (logRatio < -2)
+                sx = 1;
+        }
+        steps.emplace_back(f, sx, sy, comm);
+        logRatio += 2 * (sy - sx);
+    }
+    return steps;
+}
+} // namespace
+
+bool pcg(const Problem& p,
+         const Options& o,
+         Level& a,
+         V rhs,
+         V x,
+         Result& result,
+         HaloExchange& comm,
+         GlobalReduction& red) {
+    auto steps = hierarchy(p, a, comm);
+    result.levels = steps.size() + 1;
+    auto& grid = a.grid;
+    V columns("column sums", grid.nx * grid.ny), direction("direction", grid.size),
+        scratch("Ap", grid.size);
+    auto r = a.b, u = a.u;
+    Kokkos::deep_copy(r, rhs);
+    double bb = dot(grid, rhs, rhs, columns, red);
+    if (!std::isfinite(bb))
+        return false;
+    if (!(bb > 0)) {
+        // A vanishing squared norm alone does not imply a zero RHS.
+        int ny = grid.ny;
+        for (auto b : grid.blocks)
+            Kokkos::parallel_for(
+                "check null load", b.columns(), KOKKOS_LAMBDA(int c) {
+                    auto q = b.base(c);
+                    double sum = 0;
+                    for (int k = 0; k < b.nz; ++k)
+                        sum += Kokkos::abs(rhs(q + k));
+                    columns(b.x(c) * ny + b.y(c)) = sum;
+                });
+        if (red.sum(columns) > 0)
+            return false;
+    }
+    double last = 0;
+    for (;;) {
+        double rr = dot(grid, r, r, columns, red);
+        if (rr <= 1e-24 * bb || result.iterations == o.max_iterations) {
+            // Only a fresh application of the finest unscaled equation may accept.
+            a.apply(x, scratch);
+            for (auto b : grid.blocks)
+                Kokkos::parallel_for(
+                    "true residual", b.columns(), KOKKOS_LAMBDA(int c) {
+                        auto q = b.base(c);
+                        for (int k = 0; k < b.nz; ++k)
+                            r(q + k) = rhs(q + k) - scratch(q + k);
+                    });
+            double actual = dot(grid, r, r, columns, red);
+            if (!std::isfinite(actual))
+                return false;
+            result.true_relative_residual =
+                bb > 0 ? std::sqrt(actual / bb)
+                       : (actual > 0 ? std::numeric_limits<double>::infinity() : 0);
+            if (result.true_relative_residual <= 3e-10)
+                return true;
+            if (result.iterations == o.max_iterations)
+                return false;
+            last = 0;
+        }
+        cycle(a, steps, scratch);
+        double rho = dot(grid, r, u, columns, red);
+        if (!(rho > 0 && std::isfinite(rho)))
+            return false;
+        double beta = last > 0 ? rho / last : 0;
+        for (auto b : grid.blocks)
+            Kokkos::parallel_for(
+                "CG direction", b.columns(), KOKKOS_LAMBDA(int c) {
+                    auto q = b.base(c);
+                    for (int k = 0; k < b.nz; ++k)
+                        direction(q + k) = u(q + k) + beta * direction(q + k);
+                });
+        a.apply(direction, scratch);
+        double denom = dot(grid, direction, scratch, columns, red);
+        if (!(denom > 0 && std::isfinite(denom)))
+            return false;
+        double alpha = rho / denom;
+        for (auto b : grid.blocks)
+            Kokkos::parallel_for(
+                "CG step", b.columns(), KOKKOS_LAMBDA(int c) {
+                    auto q = b.base(c);
+                    for (int k = 0; k < b.nz; ++k) {
+                        x(q + k) += alpha * direction(q + k);
+                        r(q + k) -= alpha * scratch(q + k);
+                    }
+                });
+        last = rho;
+        ++result.iterations;
+    }
+}
+} // namespace chipcae::solvers::struct_thermal::detail

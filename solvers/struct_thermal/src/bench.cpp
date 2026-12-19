@@ -1,0 +1,137 @@
+#include "chipcae/solvers/struct_thermal/thermal.hpp"
+
+#include <Kokkos_Core.hpp>
+#include <algorithm>
+#include <charconv>
+#include <chrono>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+
+namespace {
+using namespace chipcae::solvers::struct_thermal;
+using Clock = std::chrono::steady_clock;
+
+int number(std::string_view input) {
+    int n = 0;
+    const char* end = input.data() + input.size();
+    auto r = std::from_chars(input.data(), end, n);
+    return r.ec == std::errc{} && r.ptr == end ? n : 0;
+}
+
+// Five packets of five layers and an off-grid hot spot from the thin
+// prototype. Include a 400 W/(m K) plane and a .04 W/(m K) insulator.
+Problem package(int nx, int ny) {
+    Problem p;
+    for (int i = 0; i <= nx; ++i)
+        p.x.push_back(.002 * i / nx);
+    for (int j = 0; j <= ny; ++j)
+        p.y.push_back(.002 * j / ny);
+    p.z.push_back(0);
+    for (int k = 0; k < 25; ++k)
+        p.z.push_back(p.z.back() + (k / 5 == 2 ? 16e-6 : 8e-6));
+    p.materials = {{Tensor::scalar, {.04}},
+                   {Tensor::diag3, {150, 90, 1.2}},
+                   {Tensor::scalar, {.6}},
+                   {Tensor::scalar, {130}},
+                   {Tensor::scalar, {400}}};
+    p.material.reserve(nx * ny * 25);
+    for (int i = 0; i < nx; ++i)
+        for (int j = 0; j < ny; ++j) {
+            bool island =
+                4 * i + 2 >= nx && 4 * i + 2 < 3 * nx && 4 * j + 2 >= ny && 4 * j + 2 < 3 * ny;
+            for (std::uint32_t id : {0u, 1u, island ? 3u : 2u, 4u, 2u})
+                p.material.insert(p.material.end(), 5, id);
+        }
+    p.sources = {{{.000673, .000823, p.z[12]}, {.000873, .001023, p.z[13]}, .1}};
+    return p;
+}
+
+// Native binary benchmark dump, independent of decomposition. This is
+// a reproducibility artifact, not a case or receipt schema.
+void write_dump(const char* path, const Problem& p, const Result& r) {
+    std::ofstream file;
+    file.exceptions(std::ios::failbit | std::ios::badbit);
+    file.open(path, std::ios::binary);
+    auto write = [&](const auto& v) {
+        file.write(reinterpret_cast<const char*>(v.data()),
+                   std::streamsize(v.size() * sizeof(*v.data())));
+    };
+    write(method);
+    write(std::array<std::uint32_t, 4>{std::uint32_t(p.x.size() - 1),
+                                       std::uint32_t(p.y.size() - 1),
+                                       25,
+                                       std::uint32_t(p.materials.size())});
+    write(p.x);
+    write(p.y);
+    write(p.z);
+    write(Triple{p.bottom_K, p.ambient_K, p.h});
+    for (auto m : p.materials) {
+        if (m.tensor == Tensor::scalar)
+            m.k.fill(m.k[0]);
+        write(m.k);
+    }
+    write(p.material);
+    write(r.op.gx);
+    write(r.op.gy);
+    write(r.op.gz);
+    write(r.op.bottom);
+    write(r.rhs);
+    write(r.source_W);
+    write(r.rise);
+    write(r.balance.cell_W);
+    write(r.balance.side_W);
+    write(Triple{r.true_relative_residual, r.balance.global_W, r.balance.max_cell_W});
+    for (std::size_t i = 0; i < r.loads.size(); ++i) {
+        write(p.sources[i].lo);
+        write(p.sources[i].hi);
+        write(Triple{p.sources[i].watts, r.loads[i].watts, r.loads[i].volume});
+        write(r.loads[i].geometry_Wm);
+        write(r.loads[i].discrete_Wm);
+    }
+    file.close();
+}
+} // namespace
+
+int main(int argc, char** argv) {
+    Kokkos::ScopeGuard guard(argc, argv);
+    if (argc != 5) {
+        std::cerr << "usage: struct_thermal_bench nx ny partitions_per_axis dump.bin\n";
+        return 2;
+    }
+    int nx = number(argv[1]), ny = number(argv[2]), n = number(argv[3]);
+    if (nx < 4 || ny < 4 || nx > 1000 || ny > 1000 || nx * ny > 100000 || n < 1 ||
+        n > std::min({16, nx, ny}))
+        return 2;
+    auto start = Clock::now();
+    auto p = package(nx, ny);
+    Options opts;
+    opts.blocks = {n, n, 1};
+    auto solution = solve(p, opts);
+    if (!solution) {
+        std::cerr << solution.error().path << ' ' << solution.error().reason << '\n';
+        return 1;
+    }
+    auto solved = Clock::now();
+    const auto& r = solution.value();
+    try {
+        write_dump(argv[4], p, r);
+    } catch (const std::ios_base::failure& e) {
+        std::cerr << "write failed: " << e.what() << '\n';
+        return 3;
+    }
+    auto& a = r.balance;
+    std::cout << std::setprecision(16) << method
+              << " backend=" << Kokkos::DefaultExecutionSpace::name()
+              << " concurrency=" << Kokkos::DefaultExecutionSpace().concurrency()
+              << " blocks=" << n * n << " cells=" << r.rise.size() << " levels=" << r.levels
+              << " iterations=" << r.iterations << " residual=" << r.true_relative_residual
+              << " max_cell_W=" << a.max_cell_W << " global_W=" << a.global_W
+              << " jump_W=" << a.max_jump_W << " robin_W=" << a.max_robin_error_W
+              << " input_W=" << a.injected_W << " bottom_W=" << a.side_W[4]
+              << " top_W=" << a.side_W[5]
+              << " peak_K=" << p.bottom_K + *std::max_element(r.rise.begin(), r.rise.end())
+              << " through_audit_s=" << std::chrono::duration<double>(solved - start).count()
+              << " output_s=" << std::chrono::duration<double>(Clock::now() - solved).count()
+              << '\n';
+}
