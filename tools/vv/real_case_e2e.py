@@ -1347,7 +1347,8 @@ def _primary_checks(record, run_dir, events, case, mechanical, expected_material
         if not thermal_only or not passed:
             checks["C1"] = passed
         record["notes"].extend(f"{run_dir.name}: {note}" for note in notes)
-        note = "fem_vem.solid 不读 case 的 rtol/max_iter（product_thermoelastic.cpp:61-62）；主运行零右端不在本门范围"
+        note = ("fem_vem.solid 读取 case 的 rtol/max_iter（历史缺省值见 0b6f1b0e 的 "
+                "product_thermoelastic.cpp:61-62）。C1 独立检查真残差比和迭代次数，主运行零右端不在本门范围。")
         if not thermal_only and note not in record["notes"]:
             record["notes"].append(note)
     if checks["C6"] is None:

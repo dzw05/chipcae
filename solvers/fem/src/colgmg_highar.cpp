@@ -19,8 +19,7 @@ static_assert(std::is_same_v<PetscScalar, double>);
 namespace chipcae::fem::detail {
 namespace {
 using Clock = std::chrono::steady_clock;
-constexpr double residual_gate = 1e-12;
-constexpr PetscInt iteration_budget = 1000;
+constexpr ColgmgHighArOptions limits{};
 
 void check(PetscErrorCode code) {
     if (code) {
@@ -286,6 +285,9 @@ double configure(KSP ksp,
         unsupported("KSP and hierarchy P/A_c must be nonnull");
     if (opt.chebyshev_degree <= 0 || opt.max_restarts < 0 || opt.max_restarts > 3)
         unsupported("options chebyshev_degree/max_restarts out of range");
+    if (!(opt.rtol > 0 && opt.rtol <= limits.rtol) || opt.max_iter < 1 ||
+        opt.max_iter > limits.max_iter)
+        unsupported("options rtol/max_iter out of range");
     PetscInt rows = 0, coarse_n = 0;
     check(MatGetSize(h.P, &rows, &coarse_n));
     PetscInt ac_rows = 0, ac_cols = 0;
@@ -296,7 +298,7 @@ double configure(KSP ksp,
     check(KSPSetOperators(ksp, in.A, in.A));
     check(KSPSetType(ksp, KSPCG));
     check(KSPSetNormType(ksp, KSP_NORM_UNPRECONDITIONED));
-    check(KSPSetTolerances(ksp, residual_gate, 0, PETSC_DEFAULT, iteration_budget));
+    check(KSPSetTolerances(ksp, opt.rtol, 0, PETSC_DEFAULT, opt.max_iter));
     PC mg = nullptr;
     check(KSPGetPC(ksp, &mg));
     // Reconfiguration releases any preceding hierarchy, factors and shell context.
@@ -469,8 +471,7 @@ ColgmgHighArRecord solve_colgmg_highar(
         // Preserve caller convergence and post-solve callbacks on every segment.
         check(KSPSetType(ksp, KSPCG));
         check(KSPSetNormType(ksp, KSP_NORM_UNPRECONDITIONED));
-        check(KSPSetTolerances(
-            ksp, residual_gate, 0, PETSC_DEFAULT, iteration_budget - record.iterations));
+        check(KSPSetTolerances(ksp, opt.rtol, 0, PETSC_DEFAULT, opt.max_iter - record.iterations));
         check(KSPSetInitialGuessNonzero(ksp, record.restarts ? PETSC_TRUE : PETSC_FALSE));
         checked_solver(ksp, KSPSolve(ksp, b, x));
         PetscInt iterations = 0;
@@ -483,8 +484,8 @@ ColgmgHighArRecord solve_colgmg_highar(
         check(VecAYPX(residual.value, -1, b));
         check(VecNorm(residual.value, NORM_2, &rnorm));
         record.true_rel_residual = (bnorm == 0 && rnorm == 0) ? 0 : ratio(rnorm, bnorm);
-        if (reason <= 0 || record.true_rel_residual <= residual_gate ||
-            record.iterations >= iteration_budget || record.restarts >= opt.max_restarts)
+        if (reason <= 0 || record.true_rel_residual <= opt.rtol ||
+            record.iterations >= opt.max_iter || record.restarts >= opt.max_restarts)
             break;
         ++record.restarts;
     }
@@ -503,8 +504,8 @@ ColgmgHighArRecord solve_colgmg_highar(
     }
     std::sort(timings.begin(), timings.end());
     record.wu_seconds = (timings[9] + timings[10]) / 2;
-    record.converged = record.ksp_reason > 0 && record.true_rel_residual <= residual_gate &&
-                       record.iterations <= iteration_budget;
+    record.converged = record.ksp_reason > 0 && record.true_rel_residual <= opt.rtol &&
+                       record.iterations <= opt.max_iter;
 
     MatInfo fine_info{}, coarse_info{}, factor_info{};
     check(MatGetInfo(in.A, MAT_LOCAL, &fine_info));
