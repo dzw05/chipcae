@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -31,6 +32,17 @@ struct Problem {
     double bottom_K = 300, ambient_K = 300, h = 20;
 };
 
+// Read trace::Mapping fields without depending on ECAD. No reordering or
+// deduplication. Callers should surface Mapping::direction_warning() to users.
+mesh::Expected<Problem> mapped_problem(Tensor kind,
+                                       const Field& x,
+                                       const Field& y,
+                                       const Field& z,
+                                       std::span<const Triple> materials,
+                                       std::span<const std::uint32_t> material,
+                                       std::span<const std::uint8_t> direction,
+                                       std::size_t direction_count);
+
 struct Load {
     double volume = 0, watts = 0;
     Triple geometry_Wm{}, discrete_Wm{};
@@ -47,6 +59,7 @@ struct Face {
 };
 class HaloExchange;
 class GlobalReduction;
+enum class Operator { stencil, sparse, matrix_free };
 struct Options {
     int max_iterations = 120;
     std::array<int, 3> blocks{1, 1, 1};   // x,y partitions. Keep each z line intact.
@@ -55,6 +68,7 @@ struct Options {
     // Optional streaming sinks. Discard partial records if the solve fails.
     std::function<void(const Intersection&)> intersection;
     std::function<void(const Face&)> face;
+    Operator op = Operator::stencil;
 };
 struct Stencil {
     Field gx, gy, gz; // positive faces, including top Robin in gz

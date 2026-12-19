@@ -1,6 +1,7 @@
 #pragma once
 #include "chipcae/solvers/struct_thermal/communication.hpp"
 #include "chipcae/solvers/struct_thermal/thermal.hpp"
+#include "operator.hpp"
 
 #include <algorithm>
 #include <utility>
@@ -169,12 +170,14 @@ struct Level {
         : grid(std::move(g)), gx("gx", grid.size), gy("gy", grid.size), gz("gz", grid.size),
           inv("z pivots", grid.size), u("correction", grid.size), b("residual", grid.size),
           tmp("work", grid.size) {}
+    Flux flux{};
+    Kokkos::View<Row*> rows;
+    void build_sparse();
     void factor();
     void apply(V x, V y, bool residual = false) const;
     void sweep(int color) const;
 };
 
-void assemble(const Problem&, Level&, V source, V rhs);
 mesh::Expected<Result> audit(const Problem&, const Options&, Result&&);
 bool pcg(const Problem&,
          const Options&,

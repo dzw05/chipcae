@@ -1,4 +1,5 @@
 #include "grid.hpp"
+#include "limits.hpp"
 
 #include <cmath>
 #include <limits>
@@ -24,8 +25,67 @@ void Level::factor() {
             });
 }
 
+// factor() has already populated the negative x and y face halos.
+void Level::build_sparse() {
+    rows = Kokkos::View<Row*>("ELL7", grid.nx * grid.ny * grid.nz);
+    auto matrix = rows;
+    auto x = gx, y = gy, z = gz;
+    int ny = grid.ny;
+    for (auto b : grid.blocks)
+        Kokkos::parallel_for(
+            "assemble ELL7", b.columns(), KOKKOS_LAMBDA(int c) {
+                int dx = b.stride(), dy = b.nz + 2;
+                for (int k = 0; k < b.nz; ++k) {
+                    int p = int(b.base(c)) + k;
+                    double xm = x(p - dx), xp = x(p), ym = y(p - dy), yp = y(p), zm = z(p - 1),
+                           zp = z(p);
+                    matrix((b.x(c) * ny + b.y(c)) * b.nz + k) =
+                        Row{{p, p - dx, p + dx, p - dy, p + dy, p - 1, p + 1},
+                            {xm + xp + ym + yp + zm + zp, -xm, -xp, -ym, -yp, -zm, -zp}};
+                }
+            });
+}
+
 void Level::apply(V a, V out, bool residual) const {
     grid.halo->update(a);
+    // Only PCG products vary. The V-cycle always uses the same stencil.
+    if (!residual && rows.extent(0)) {
+        auto matrix = rows;
+        int ny = grid.ny;
+        for (auto block : grid.blocks)
+            Kokkos::parallel_for(
+                "ELL7 SpMV", block.columns(), KOKKOS_LAMBDA(int c) {
+                    int start = (block.x(c) * ny + block.y(c)) * block.nz;
+                    for (int k = 0; k < block.nz; ++k) {
+                        const auto& row = matrix(start + k);
+                        double sum = 0;
+                        for (int i = 0; i < 7; ++i)
+                            sum += row.value[i] * a(row.column[i]);
+                        out(block.base(c) + k) = sum;
+                    }
+                });
+        return;
+    }
+    if (!residual && flux.ids.extent(0)) {
+        auto f = flux;
+        for (auto block : grid.blocks)
+            Kokkos::parallel_for(
+                "on-demand flux", block.columns(), KOKKOS_LAMBDA(int c) {
+                    int i = block.x(c), j = block.y(c), sx = block.stride(), sy = block.nz + 2;
+                    double dx = f.width(0, i), dy = f.width(1, j);
+                    for (int k = 0; k < block.nz; ++k) {
+                        auto p = block.base(c) + k;
+                        double t = a(p), dz = f.width(2, k);
+                        out(p) = f.g(0, i, p, sx, dy * dz, false) * (t - a(p - sx)) +
+                                 f.g(0, i, p, sx, dy * dz, true) * (t - a(p + sx)) +
+                                 f.g(1, j, p, sy, dx * dz, false) * (t - a(p - sy)) +
+                                 f.g(1, j, p, sy, dx * dz, true) * (t - a(p + sy)) +
+                                 f.g(2, k, p, 1, dx * dy, false) * (t - a(p - 1)) +
+                                 f.g(2, k, p, 1, dx * dy, true) * (t - a(p + 1));
+                    }
+                });
+        return;
+    }
     auto x = gx, y = gy, z = gz, rhs = b;
     for (auto block : grid.blocks)
         Kokkos::parallel_for(
@@ -216,17 +276,7 @@ double dot(const Grid& grid, V x, V y, V columns, GlobalReduction& comm) {
 
 // Preserve weak-direction resolution when kx/dx^2 and ky/dy^2 differ.
 std::vector<Step> hierarchy(const Problem& p, Level& a, HaloExchange& comm) {
-    double logRatio = 0;
-    for (const auto& m : p.materials)
-        if (m.tensor == Tensor::diag3) {
-            double r = std::log2(m.k[0]) - std::log2(m.k[1]);
-            if (std::abs(r) > std::abs(logRatio))
-                logRatio = r;
-        }
-    // Avoid overflow or 0/0 from squaring dimensional lengths.
-    double logDx = std::log2(p.x.back() - p.x.front()) - std::log2(a.grid.nx);
-    double logDy = std::log2(p.y.back() - p.y.front()) - std::log2(a.grid.ny);
-    logRatio += 2 * (logDy - logDx);
+    Coarsening plan(p);
     std::vector<Step> steps;
     // Each step halves at least one dimension, bounded by the index bits.
     steps.reserve(2 * std::numeric_limits<int>::digits);
@@ -236,17 +286,8 @@ std::vector<Step> hierarchy(const Problem& p, Level& a, HaloExchange& comm) {
         int nx = f.grid.nx, ny = f.grid.ny;
         if (nx == 1 && ny == 1)
             break;
-        // Start with both axes. Never disable both, even at extreme scales.
-        int sx = nx > 1 ? 2 : 1;
-        int sy = ny > 1 ? 2 : 1;
-        if (nx > 1 && ny > 1) {
-            if (logRatio > 2)
-                sy = 1;
-            else if (logRatio < -2)
-                sx = 1;
-        }
+        auto [sx, sy] = plan.next(nx, ny);
         steps.emplace_back(f, sx, sy, comm);
-        logRatio += 2 * (sy - sx);
     }
     return steps;
 }
@@ -261,6 +302,8 @@ bool pcg(const Problem& p,
          HaloExchange& comm,
          GlobalReduction& red) {
     auto steps = hierarchy(p, a, comm);
+    if (o.op == Operator::sparse)
+        a.build_sparse();
     result.levels = steps.size() + 1;
     auto& grid = a.grid;
     V columns("column sums", grid.nx * grid.ny), direction("direction", grid.size),

@@ -1,4 +1,5 @@
 #include "chipcae/solvers/struct_thermal/thermal.hpp"
+#include "mode.hpp"
 
 #include <Kokkos_Core.hpp>
 #include <algorithm>
@@ -93,19 +94,24 @@ void write_dump(const char* path, const Problem& p, const Result& r) {
 }
 } // namespace
 
-int main(int argc, char** argv) {
-    Kokkos::ScopeGuard guard(argc, argv);
-    if (argc != 5) {
-        std::cerr << "usage: struct_thermal_bench nx ny partitions_per_axis dump.bin\n";
+int main(int argc, char** argv) try {
+    if (argc != 5 && argc != 6) {
+        std::cerr << "usage: struct_thermal_bench nx ny partitions_per_axis dump.bin "
+                     "[stencil|sparse|matrix-free]\n";
         return 2;
     }
     int nx = number(argv[1]), ny = number(argv[2]), n = number(argv[3]);
     if (nx < 4 || ny < 4 || nx > 1000 || ny > 1000 || nx * ny > 100000 || n < 1 ||
-        n > std::min({16, nx, ny}))
+        n > std::min({16, nx, ny})) {
+        std::cerr << "invalid benchmark dimensions or partition count\n";
         return 2;
+    }
+    Options opts;
+    const char* mode = argc == 6 ? argv[5] : "stencil";
+    opts.op = detail::parse_operator(mode);
+    Kokkos::ScopeGuard guard;
     auto start = Clock::now();
     auto p = package(nx, ny);
-    Options opts;
     opts.blocks = {n, n, 1};
     auto solution = solve(p, opts);
     if (!solution) {
@@ -121,7 +127,7 @@ int main(int argc, char** argv) {
         return 3;
     }
     auto& a = r.balance;
-    std::cout << std::setprecision(16) << method
+    std::cout << std::setprecision(16) << method << " operator=" << mode
               << " backend=" << Kokkos::DefaultExecutionSpace::name()
               << " concurrency=" << Kokkos::DefaultExecutionSpace().concurrency()
               << " blocks=" << n * n << " cells=" << r.rise.size() << " levels=" << r.levels
@@ -134,4 +140,7 @@ int main(int argc, char** argv) {
               << " through_audit_s=" << std::chrono::duration<double>(solved - start).count()
               << " output_s=" << std::chrono::duration<double>(Clock::now() - solved).count()
               << '\n';
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 2;
 }

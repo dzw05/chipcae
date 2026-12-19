@@ -20,6 +20,10 @@ add_executable(struct_thermal_bench src/bench.cpp)
 target_link_libraries(struct_thermal_bench PRIVATE chipcae::struct_thermal)
 chipcae_set_warnings(struct_thermal_bench)
 
+add_executable(struct_thermal src/product.cpp)
+target_link_libraries(struct_thermal PRIVATE chipcae::struct_thermal)
+chipcae_set_warnings(struct_thermal)
+
 if(CHIPCAE_BUILD_TESTS)
     function(struct_test name target)
         add_test(NAME struct_thermal_${name} COMMAND ${target} ${ARGN})
@@ -27,6 +31,12 @@ if(CHIPCAE_BUILD_TESTS)
             LABELS "struct_thermal;numerical;module;owner:M3" TIMEOUT 120
             ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
     endfunction()
+    foreach(name operators limits mapping)
+        add_executable(test_struct_${name} tests/${name}.cpp)
+        target_link_libraries(test_struct_${name} PRIVATE chipcae::struct_thermal)
+        chipcae_set_warnings(test_struct_${name})
+        struct_test(${name} test_struct_${name})
+    endforeach()
     add_executable(test_struct_thermal tests/test_thermal.cpp)
     target_link_libraries(test_struct_thermal PRIVATE chipcae::struct_thermal)
     chipcae_set_warnings(test_struct_thermal)
@@ -44,22 +54,47 @@ if(CHIPCAE_BUILD_TESTS)
     endif()
     struct_test(reproducible cmake -Dsolver=$<TARGET_FILE:struct_thermal_bench>
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/reproduce.cmake")
+    struct_test(modes cmake -Dsolver=$<TARGET_FILE:struct_thermal_bench>
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/repro_modes.cmake")
+    find_package(Python3 QUIET COMPONENTS Interpreter)
+    if(Python3_Interpreter_FOUND)
+        struct_test(product "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/product.py"
+                    $<TARGET_FILE:struct_thermal>)
+    endif()
     option(CHIPCAE_STRUCT_THERMAL_BENCHMARKS "Run full-process GNU time measurements" OFF)
     if(CHIPCAE_STRUCT_THERMAL_BENCHMARKS)
         find_program(GNU_TIME NAMES gtime time REQUIRED)
-        function(measure nx ny threads splits)
+        function(measure nx ny threads splits mode)
             set(tag "${nx}x${ny}_t${threads}_b${splits}")
+            if(NOT mode STREQUAL "stencil")
+                string(APPEND tag "_${mode}")
+            endif()
             add_test(NAME struct_bench_${tag}
                 COMMAND "${GNU_TIME}" -v -o "${tag}.time" $<TARGET_FILE:struct_thermal_bench>
-                        ${nx} ${ny} ${splits} "${tag}.bin")
+                        ${nx} ${ny} ${splits} "${tag}.bin" ${mode})
             set_tests_properties(struct_bench_${tag} PROPERTIES LABELS "struct_bench;perf;owner:M3"
                 TIMEOUT 300 RUN_SERIAL TRUE
-                ENVIRONMENT "OMP_PROC_BIND=false;OMP_NUM_THREADS=${threads}")
+                ENVIRONMENT "LC_ALL=C;OMP_PROC_BIND=false;OMP_NUM_THREADS=${threads}")
+            if(nx EQUAL 200 AND splits EQUAL 1)
+                set_tests_properties(struct_bench_${tag} PROPERTIES FIXTURES_SETUP struct_million)
+            endif()
         endfunction()
-        foreach(threads 1 2 4)
-            measure(200 200 ${threads} 1)
+        foreach(mode stencil sparse matrix-free)
+            foreach(threads 1 2 4)
+                measure(200 200 ${threads} 1 ${mode})
+            endforeach()
+            measure(400 250 4 1 ${mode})
         endforeach()
-        measure(200 200 4 2)
-        measure(400 250 4 1)
+        measure(200 200 4 2 stencil)
+        add_test(NAME struct_bench_check COMMAND cmake
+                 -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/bench_check.cmake")
+        set_tests_properties(struct_bench_check PROPERTIES LABELS "struct_bench;perf;owner:M3"
+            FIXTURES_REQUIRED struct_million TIMEOUT 120)
+        add_test(NAME struct_bench_invalid COMMAND cmake -Dtimer=${GNU_TIME}
+                 -Dcli=$<TARGET_FILE:struct_thermal> -Dbench=$<TARGET_FILE:struct_thermal_bench>
+                 -Dlimits=$<TARGET_FILE:test_struct_limits>
+                 -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/invalid_rss.cmake")
+        set_tests_properties(struct_bench_invalid PROPERTIES LABELS "struct_bench;perf;owner:M3"
+            ENVIRONMENT "OMP_PROC_BIND=false;OMP_NUM_THREADS=1" TIMEOUT 30)
     endif()
 endif()
