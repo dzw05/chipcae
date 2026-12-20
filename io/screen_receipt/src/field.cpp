@@ -114,40 +114,58 @@ Json search_dies(const Json& input, const Json& cells) {
         if (candidates.empty())
             throw CodecError({"INTEGRITY_FAILED", die.at("die_id"), "/dies", "die has no support"});
         std::sort(candidates.begin(), candidates.end(), before);
-        // Split the die rectangle at every spot boundary; union membership is tested per box.
-        const auto rect = die.at("rect_um").get<std::vector<double>>();
-        std::vector<double> xs{rect[0], rect[2]}, ys{rect[1], rect[3]};
-        for (const auto& s : die.at("spots")) {
-            auto r = s.at("rect_um").get<std::vector<double>>();
-            xs.push_back(std::clamp(r[0], rect[0], rect[2]));
-            xs.push_back(std::clamp(r[2], rect[0], rect[2]));
-            ys.push_back(std::clamp(r[1], rect[1], rect[3]));
-            ys.push_back(std::clamp(r[3], rect[1], rect[3]));
-        }
-        std::sort(xs.begin(), xs.end());
-        std::sort(ys.begin(), ys.end());
-        double outside = 0;
-        for (std::size_t x = 1; x < xs.size(); ++x)
-            for (std::size_t y = 1; y < ys.size(); ++y) {
-                const double px = (xs[x - 1] + xs[x]) / 2, py = (ys[y - 1] + ys[y]) / 2;
-                bool covered = false;
-                for (const auto& s : die.at("spots")) {
-                    const auto& r = s.at("rect_um");
-                    covered |= px >= r[0].get<double>() && px < r[2].get<double>() &&
-                               py >= r[1].get<double>() && py < r[3].get<double>();
+        Json outside_candidates = Json::array();
+        std::vector<double> outside_volumes;
+        // Work within each actual support box, cutting at all spot edges. Every
+        // uncovered positive-volume box contributes once, including overlap unions.
+        for (const auto& cell : cells)
+            if (cell.at("die_id") == die.at("die_id")) {
+                const auto bounds = cell.at("bounds_m").get<std::vector<std::vector<double>>>();
+                if (bounds.size() != 3)
+                    throw CodecError({"INPUT_INVALID", "cv", "/bounds_m", "box needs three axes"});
+                for (const auto& axis : bounds)
+                    if (axis.size() != 2 || !(axis[1] > axis[0]))
+                        throw CodecError({"INPUT_INVALID", "cv", "/bounds_m", "nonpositive box"});
+                std::vector<double> xs{bounds[0][0], bounds[0][1]}, ys{bounds[1][0], bounds[1][1]};
+                for (const auto& spot : die.at("spots")) {
+                    const auto r = spot.at("rect_um").get<std::vector<double>>();
+                    for (int j : {0, 2})
+                        xs.push_back(std::clamp(r[j] * 1e-6, bounds[0][0], bounds[0][1]));
+                    for (int j : {1, 3})
+                        ys.push_back(std::clamp(r[j] * 1e-6, bounds[1][0], bounds[1][1]));
                 }
-                if (!covered)
-                    outside += (xs[x] - xs[x - 1]) * (ys[y] - ys[y - 1]);
+                std::sort(xs.begin(), xs.end());
+                xs.erase(std::unique(xs.begin(), xs.end()), xs.end());
+                std::sort(ys.begin(), ys.end());
+                ys.erase(std::unique(ys.begin(), ys.end()), ys.end());
+                for (std::size_t x = 1; x < xs.size(); ++x)
+                    for (std::size_t y = 1; y < ys.size(); ++y) {
+                        const double px = (xs[x - 1] + xs[x]) / 2, py = (ys[y - 1] + ys[y]) / 2;
+                        bool covered = false;
+                        for (const auto& spot : die.at("spots")) {
+                            const auto r = spot.at("rect_um").get<std::vector<double>>();
+                            covered |= px >= r[0] * 1e-6 && px < r[2] * 1e-6 && py >= r[1] * 1e-6 &&
+                                       py < r[3] * 1e-6;
+                        }
+                        if (!covered) {
+                            outside_volumes.push_back((xs[x] - xs[x - 1]) * (ys[y] - ys[y - 1]) *
+                                                      (bounds[2][1] - bounds[2][0]));
+                            auto p = point(cell);
+                            p["xyz_um"] = Json::array(
+                                {px * 1e6, py * 1e6, (bounds[2][0] + bounds[2][1]) * 0.5e6});
+                            outside_candidates.push_back(std::move(p));
+                        }
+                    }
             }
-        const double volume = sum(volumes), mean = sum(weighted) / volume - 273.15;
-        dies.push_back(
-            Json{{"die_id", die.at("die_id")},
-                 {"candidates", candidates},
-                 {"mean_C", mean},
-                 {"outside_spot",
-                  {{"volume_m3", volume * outside / ((rect[2] - rect[0]) * (rect[3] - rect[1]))},
-                   {"peak", outside > 0 ? candidates.front() : Json(nullptr)},
-                   {"reason", outside > 0 ? Json(nullptr) : Json("spots cover die")}}}});
+        std::sort(outside_candidates.begin(), outside_candidates.end(), before);
+        const double outside = sum(outside_volumes), mean = sum(weighted) / sum(volumes) - 273.15;
+        dies.push_back(Json{{"die_id", die.at("die_id")},
+                            {"candidates", candidates},
+                            {"mean_C", mean},
+                            {"outside_spot",
+                             {{"volume_m3", outside},
+                              {"peak", outside > 0 ? outside_candidates.front() : Json(nullptr)},
+                              {"reason", outside > 0 ? Json(nullptr) : Json("spots cover die")}}}});
     }
     std::sort(dies.begin(), dies.end(), [](const auto& a, const auto& b) {
         return a.at("die_id") < b.at("die_id");

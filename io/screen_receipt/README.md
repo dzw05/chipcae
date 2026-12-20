@@ -38,8 +38,7 @@ functional conversion check, not a new physical tolerance.
 
 The field helpers operate on already assigned synthetic cell ownership; they do
 not establish geometric support or replace the required common geometry joins.
-Outside-spot volume uses rectangle-union partitioning. Outside-spot peak currently
-uses the retained whole-die peak and is not a compliant partial-coverage search.
+Outside-spot volume and peak use per-support box partitioning at all spot edges.
 Probe lookup currently supports exact cell centroids only. These limitations must
 be resolved before those helpers are connected to a package reader or writer.
 
