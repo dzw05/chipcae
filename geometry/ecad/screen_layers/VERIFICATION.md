@@ -17,3 +17,11 @@ geometry/resource limits reject excessive arrangements. General polygons and
 copper/explicit replacement overlap remain unsupported pending an approved rule.
 No existing public interface or out-of-scope repository file changed. No product
 compliance, signatures, numerical acceptance or reachability claim.
+
+Local follow-up on 6b04a9d6: all original 90 assertions plus eight archive,
+via-permutation, axis and die-overlap checks passed: 98 executed/98 manifest,
+0 failed. CTest aggregate 1/1, zero skips/timeouts; driver wall 0.0122829 s,
+process peak RSS 9990144 bytes, exchange 0 bytes. Final implementation also
+streams sealed file hashes in 64 KiB chunks rather than retaining source bytes.
+BF1 final committed-source receipt and measured results are recorded in the
+external task log; synthetic verification does not resolve engineering gates.

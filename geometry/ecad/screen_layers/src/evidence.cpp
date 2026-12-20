@@ -30,8 +30,24 @@ void seal(const InputRefV1& ref, const std::string& source, const std::string& f
     std::ifstream in(ref.file, std::ios::binary);
     if (!in)
         reject(source, field, "Cannot open sealed input");
-    const std::string bytes((std::istreambuf_iterator<char>(in)), {});
-    if (in.bad() || ref.sha256.size() != 64 || digest(bytes) != ref.sha256)
+    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> hash(EVP_MD_CTX_new(), EVP_MD_CTX_free);
+    if (!hash || EVP_DigestInit_ex(hash.get(), EVP_sha256(), nullptr) != 1)
+        reject(source, field, "SHA-256 unavailable");
+    std::array<char, 65536> buffer{};
+    while (in) {
+        in.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+        if (EVP_DigestUpdate(hash.get(), buffer.data(), static_cast<std::size_t>(in.gcount())) != 1)
+            reject(source, field, "SHA-256 update failed");
+    }
+    unsigned char out[EVP_MAX_MD_SIZE];
+    unsigned int length = 0;
+    if (in.bad() || EVP_DigestFinal_ex(hash.get(), out, &length) != 1)
+        reject(source, field, "Sealed input read/hash failed");
+    std::ostringstream hex;
+    hex << std::hex << std::setfill('0');
+    for (unsigned int i = 0; i < length; ++i)
+        hex << std::setw(2) << static_cast<unsigned int>(out[i]);
+    if (ref.sha256.size() != 64 || hex.str() != ref.sha256)
         reject(source, field, "Raw-byte SHA-256 mismatch");
 }
 void evidence(const AdaptContextV1& c, bool copper) {
