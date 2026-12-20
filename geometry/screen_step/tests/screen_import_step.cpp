@@ -174,6 +174,52 @@ int main() {
         require(resolve_materials(r).blocks.size() == 7, "sources merged");
     });
     run("different layers XY overlap allowed", [&] { success(base); });
+    for (int pair = 0; pair < 3; ++pair) {
+        for (int contact = 0; contact < 3; ++contact) {
+            run("contact pair=" + std::to_string(pair) + " dimension=" + std::to_string(contact),
+                [&] {
+                    auto r = base;
+                    // Unit-grid boxes meet at a face, edge, or point. All span their layer.
+                    r.axes_um[2] = {0, 80, 160, 240};
+                    auto& a = r.objects[1];
+                    auto& b = r.objects[2];
+                    a.bounds_um = {0, 160, 0, 80, 80, 160};
+                    b.bounds_um = {160, 320, 0, 80, 80, 160};
+                    if (contact >= 1)
+                        b.bounds_um = {160, 320, 80, 160, 80, 160};
+                    if (contact == 2) {
+                        b.bounds_um[4] = 160;
+                        b.bounds_um[5] = 240;
+                        b.layer = "L3";
+                        r.layers.push_back("L3");
+                    }
+                    if (pair >= 1) {
+                        a.die = false;
+                        a.block_id = 18.0;
+                    }
+                    if (pair == 2) {
+                        b.die = false;
+                        b.block_id = 19.0;
+                        auto die = base.objects[1];
+                        die.id = "D3";
+                        die.bounds_um = {0, 80, 160, 240, 80, 160};
+                        r.objects.push_back(die);
+                    }
+                    success(r);
+                });
+        }
+    }
+    run("case-sensitive object identity", [&] {
+        auto r = base;
+        r.objects[1].id = "die";
+        r.objects[2].id = "Die";
+        r.placed[1].id = "die";
+        r.placed[2].id = "Die";
+        success(r);
+    });
+    invalid("boundary absent from axis plan", [](auto& r) { r.axes_um[0] = {0, 160, 240, 320}; });
+    invalid("empty id", [](auto& r) { r.objects[0].id.clear(); });
+    invalid("missing occurrence", [](auto& r) { r.objects[0].occurrence = "absent"; });
     struct rusage usage{};
     getrusage(RUSAGE_SELF, &usage);
     std::cout << "executed=" << executed << " planned=" << planned << " failed=" << failed
