@@ -72,6 +72,13 @@ int main() {
         z[1] = 0;
         require(validate(v).rejected);
         z[1] = 1;
+        auto affine = execute(ObjectV1::parse(
+            R"({"schema":"layer-check-test/1","operation":"affine","data":{"gradient":[2,4,8],"tensor_diag":[1,2,4],"reference_K":300,"bounds":[0,2,0,3,0,4]}})"));
+        require(affine.actual.at("outward_W")[0].as<double>() == 24);
+        require(affine.actual.at("outward_W")[4].as<double>() == 192);
+        auto invalid_interface = ObjectV1::parse(
+            R"({"z":[0,1,2],"reference_K":300,"left_K":304,"right_K":312,"k_left":-4,"k_right":4})");
+        require(check_interfaces(invalid_interface).rejected);
         bool rejected = false;
         try {
             (void)parse_request("{\"a\":1,\"\\u0061\":2}");

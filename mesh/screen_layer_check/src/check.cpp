@@ -120,6 +120,18 @@ ResultV1 validate(const J& d) {
     return {a, false, {}};
 }
 ResultV1 check_interfaces(const J& d) {
+    for (const auto* key : {"reference_K", "left_K", "right_K", "k_left", "k_right"}) {
+        const double value = number(d, key);
+        if ((std::string(key) == "k_left" || std::string(key) == "k_right") && value <= 0)
+            return bad(key);
+    }
+    if (!d.at("z").is_array() || d.at("z").size() < 3)
+        return bad("z");
+    for (std::size_t i = 0; i < d.at("z").size(); ++i) {
+        double z = d.at("z")[i].as<double>();
+        if (!std::isfinite(z) || (i && z <= d.at("z")[i - 1].as<double>()))
+            return bad("z");
+    }
     const auto l = d.at("left_layer").as<std::size_t>(), r = d.at("right_layer").as<std::size_t>();
     if (r != l + 1 || r + 1 >= d.at("z").size())
         return bad("right_layer");
@@ -136,6 +148,9 @@ ResultV1 check_interfaces(const J& d) {
             if (v.size() != 4 || area(v) <= 0 || v[0] < p[0] || v[1] > p[1] || v[2] < p[2] ||
                 v[3] > p[3])
                 return bad(side);
+            for (const auto& coordinate : v.array_range())
+                if (!coordinate.is_number() || !std::isfinite(coordinate.as<double>()))
+                    return bad(side);
             xs.push_back(v[0].as<double>());
             xs.push_back(v[1].as<double>());
             ys.push_back(v[2].as<double>());
@@ -155,6 +170,15 @@ ResultV1 check_interfaces(const J& d) {
                 if (count != 1)
                     return bad(side);
             }
+    }
+    for (const auto& association : std::array<std::pair<const char*, const char*>, 2>{
+             {{"left", "cell_id"}, {"right", "right_cell_id"}}}) {
+        if (d.at(association.first).size() != d.at(association.second).size())
+            return bad(association.second);
+        std::set<std::string> ids;
+        for (const auto& id : d.at(association.second).array_range())
+            if (!ids.insert(id.to_string()).second)
+                return bad(association.second);
     }
     J a;
     for (const auto* k : {"area_m2", "coverage", "left_W", "right_W"})
@@ -248,8 +272,18 @@ ResultV1 execute(const J& request) {
         for (std::size_t i = 0; i < 3; ++i) {
             double q = -d.at("gradient")[i].as<double>() * d.at("tensor_diag")[i].as<double>();
             a["q_W_m2"].push_back(q);
-            out.push_back(-q);
-            out.push_back(q);
+            double area = 1;
+            if (op == "affine")
+                for (std::size_t b = 0; b < 3; ++b) {
+                    const auto& bounds = d.at("bounds");
+                    double width = bounds[2 * b + 1].as<double>() - bounds[2 * b].as<double>();
+                    if (!std::isfinite(width) || width <= 0)
+                        return bad("bounds");
+                    if (b != i)
+                        area *= width;
+                }
+            out.push_back(-q * area);
+            out.push_back(q * area);
             balance += -q + q;
         }
         if (op == "affine") {
