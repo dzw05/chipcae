@@ -69,27 +69,28 @@ for field in ['f', 'k']:
 def evidence():
     def item(source):
         return dict(version='synthetic/1', source=source, sha256='a'*64,
-                    depends_on=['z-dependency', 'a-dependency'])
+                    depends_on=['f'*64, 'b'*64])
     return dict(layout=item('layout'), equivalent=item('supplier'),
-                projection=item('projection'), recovery=item('recovery'))
+                projection=item('projection'), recovery=item('recovery'),
+                applicability='synthetic-domain', risks=[])
 
 
 def valid():
-    return dict(tensor=dict(kind='diag3', values=[12, 12, 12]),
-                material_evidence=evidence(), applicability='synthetic-domain',
+    return dict(tensor=dict(kind='diag3', values_W_mK=[12, 12, 12]),
+                material_evidence=evidence(),
                 copper_fraction=0, block_ids=[2, 10], layers=['top', 'bottom'])
 
 
 case('A4.M1.diag3', 'validate', valid(), {'status': 'PASS', 'material_evidence': evidence()})
 s = valid()
-s['tensor'] = dict(kind='scalar', values=[12])
+s['tensor'] = dict(kind='scalar', values_W_mK=[12])
 case('A4.M1.scalar', 'validate', s, {'status': 'PASS', 'material_evidence': evidence()})
 for kind, arrays in [('scalar', [[], [1, 2], [0], [-1], ['NaN'], ['Infinity']]),
                      ('diag3', [[], [1], [1, 2], [1, 2, 3, 4], [0, 1, 1],
                                 [-1, 1, 1], ['NaN', 1, 1], [1, 'Infinity', 1]])]:
     for i, values in enumerate(arrays):
         s = valid()
-        s['tensor'] = dict(kind=kind, values=values)
+        s['tensor'] = dict(kind=kind, values_W_mK=values)
         case(f'A4.shape.{kind}.{i}', 'validate', s, {'status': 'INPUT_INVALID'})
 for kind, status in [('inplane2_kz', 'UNSUPPORTED'), ('DIAG3', 'INPUT_INVALID'),
                      ('unknown', 'INPUT_INVALID')]:
@@ -100,20 +101,35 @@ for angle in [-45, 45]:
     case(f'A2.angle.{angle}', 'direction', dict(angle=angle, tensor=[12]*3),
          dict(status='UNVERIFIED', reason='方向性未表达、需局部精算或升级', directional_verified=False))
 for name, update in [('exclusive', {'k_W_mK': 12}), ('null', {'material_evidence': None}),
-                     ('scope_null', {'applicability': None}), ('no_layers', {'layers': []}),
+ ('no_layers', {'layers': []}),
                      ('volume', {'volume': -1})]:
     s = valid()
     s.update(update)
     case('A4.invalid.' + name, 'validate', s, {'status': 'INPUT_INVALID'})
-for field in ['material_evidence', 'applicability', 'layers', 'tensor']:
+for field in ['material_evidence', 'layers', 'tensor']:
     s = valid()
     del s[field]
     case('A4.missing.' + field, 'validate', s, {'status': 'INPUT_INVALID'})
+for field in ['applicability', 'risks']:
+    for mode in ['missing', 'null', 'empty_scope']:
+        if mode == 'empty_scope' and field != 'applicability':
+            continue
+        s = valid()
+        if mode == 'missing':
+            del s['material_evidence'][field]
+        else:
+            s['material_evidence'][field] = None if mode == 'null' else ''
+        case(f'A3.evidence.{field}.{mode}', 'validate', s, {'status': 'INPUT_INVALID'})
+for layer in ['layout', 'equivalent', 'projection', 'recovery']:
+    for field in ['version', 'source', 'sha256', 'depends_on']:
+        s = valid()
+        del s['material_evidence'][layer][field]
+        case(f'A4.evidence.{layer}.{field}', 'validate', s, {'status': 'INPUT_INVALID'})
 for kind in ['scalar', 'diag3']:
     for field in ['equivalent', 'projection', 'recovery']:
         for null in [False, True]:
             s = valid()
-            s['tensor'] = dict(kind=kind, values=[12] if kind == 'scalar' else [12]*3)
+            s['tensor'] = dict(kind=kind, values_W_mK=[12] if kind == 'scalar' else [12]*3)
             if null:
                 s['material_evidence'][field] = None
             else:
@@ -121,6 +137,7 @@ for kind in ['scalar', 'diag3']:
             case(f'A4.M1.{kind}.{field}.{null}', 'validate', s, {'status': 'INPUT_INVALID'})
 s = valid()
 s['material_evidence']['layout'] = None
+s['material_evidence']['risks'] = ['NO_LAYOUT']
 case('A4.no_layout', 'validate', s,
      dict(status='PASS', material_evidence=s['material_evidence'], risks=['NO_LAYOUT']))
 for supplied in [False, True]:
@@ -211,7 +228,15 @@ def main():
         try:
             run = subprocess.run([sys.argv[1]], input=json.dumps(payload, allow_nan=False)+'\n',
                                  text=True, capture_output=True, timeout=5, check=True)
-            subset(json.loads(run.stdout), expected)
+            result = json.loads(run.stdout)
+            if key == 'A5.M3':
+                for field in expected['changed']:
+                    if result.get('before', {}).get(field) == result.get('after', {}).get(field):
+                        raise AssertionError(field + ': source-only change did not invalidate binding')
+                for field in expected['unchanged']:
+                    if field not in result.get('before', {}) or result['before'][field] != result.get('after', {}).get(field):
+                        raise AssertionError(field + ': physical identity changed or absent')
+            subset(result, expected)
             print('PASS', key)
         except (AssertionError, ValueError, subprocess.SubprocessError) as exc:
             failed += 1
