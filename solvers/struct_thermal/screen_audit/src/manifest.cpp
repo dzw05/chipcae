@@ -3,6 +3,7 @@
 #include <charconv>
 #include <cmath>
 #include <jsoncons/json.hpp>
+#include <jsoncons/json_cursor.hpp>
 #include <limits>
 #include <memory>
 #include <openssl/evp.h>
@@ -10,6 +11,50 @@
 #include <stdexcept>
 namespace chipcae::solvers::struct_thermal::screen_audit::v1 {
 namespace {
+void reject_duplicates(const std::string& input) {
+    jsoncons::json_string_cursor cursor(input);
+    std::vector<std::set<std::string>> keys;
+    for (; !cursor.done(); cursor.next()) {
+        auto type = cursor.current().event_type();
+        if (type == jsoncons::staj_event_type::begin_object)
+            keys.emplace_back();
+        if (type == jsoncons::staj_event_type::end_object)
+            keys.pop_back();
+        if (type == jsoncons::staj_event_type::key)
+            if (keys.empty() || !keys.back().insert(cursor.current().get<std::string>()).second)
+                throw std::invalid_argument("duplicate JSON key");
+    }
+}
+std::u16string utf16(std::string_view text) {
+    std::u16string out;
+    for (std::size_t i = 0; i < text.size();) {
+        auto c = static_cast<unsigned char>(text[i++]);
+        std::uint32_t cp = c;
+        unsigned more = 0;
+        if (c >= 0xf0) {
+            cp = c & 7;
+            more = 3;
+        } else if (c >= 0xe0) {
+            cp = c & 15;
+            more = 2;
+        } else if (c >= 0xc0) {
+            cp = c & 31;
+            more = 1;
+        }
+        while (more--) {
+            if (i == text.size())
+                throw std::invalid_argument("truncated UTF8");
+            cp = (cp << 6) | (static_cast<unsigned char>(text[i++]) & 63);
+        }
+        if (cp > 0xffff) {
+            cp -= 0x10000;
+            out.push_back(static_cast<char16_t>(0xd800 + (cp >> 10)));
+            out.push_back(static_cast<char16_t>(0xdc00 + (cp & 1023)));
+        } else
+            out.push_back(static_cast<char16_t>(cp));
+    }
+    return out;
+}
 std::string number(double value) {
     if (!std::isfinite(value))
         throw std::invalid_argument("nonfinite canonical number");
@@ -58,13 +103,17 @@ std::string number(double value) {
 }
 std::string canonical(const jsoncons::json& value) {
     if (value.is_object()) {
+        std::vector<std::pair<std::u16string, std::string>> keys;
+        for (const auto& kv : value.object_range())
+            keys.emplace_back(utf16(kv.key()), std::string(kv.key()));
+        std::sort(keys.begin(), keys.end());
         std::string out = "{";
         bool first = true;
-        for (const auto& kv : value.object_range()) {
+        for (const auto& item : keys) {
             if (!first)
                 out += ",";
             first = false;
-            out += jsoncons::json(kv.key()).to_string() + ":" + canonical(kv.value());
+            out += jsoncons::json(item.second).to_string() + ":" + canonical(value.at(item.second));
         }
         return out + "}";
     }
@@ -90,6 +139,7 @@ std::string canonical(const jsoncons::json& value) {
 } // namespace
 Error canonical_digest(const std::string& type, const std::string& metadata, std::string& digest) {
     try {
+        reject_duplicates(metadata);
         auto payload = jsoncons::json::parse(metadata);
         jsoncons::json preimage = jsoncons::json::array();
         preimage.push_back(type);
@@ -117,6 +167,9 @@ Error canonical_digest(const std::string& type, const std::string& metadata, std
 }
 Error validate_metadata(const StructuredProductionViewV1& v) {
     try {
+        reject_duplicates(v.mg_json);
+        reject_duplicates(v.order_json);
+        reject_duplicates(v.binding_json);
         auto mg = jsoncons::json::parse(v.mg_json), order = jsoncons::json::parse(v.order_json),
              binding = jsoncons::json::parse(v.binding_json);
         if (!mg.is_object() || !order.is_object() || !binding.is_object() || !mg.contains("pc") ||

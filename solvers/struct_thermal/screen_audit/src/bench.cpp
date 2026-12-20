@@ -123,6 +123,16 @@ int main(int argc, char** argv) {
             std::cerr << adapter_error.reason;
             return 13;
         }
+        std::string canonical;
+        auto canonical_error = canonical_digest("operator", "{\"b\":0.000001,\"a\":1}", canonical);
+        if (canonical_error ||
+            canonical != "fda1a57f1215192e7190d1e5d2ab0fe5e354f94499fc97e405d28491fb99316a") {
+            std::cerr << "canonical digest known vector";
+            return 14;
+        }
+        auto duplicate_error = canonical_digest("operator", "{\"a\":1,\"a\":2}", canonical);
+        if (!duplicate_error)
+            return 15;
         const auto path = argc >= 5 ? std::filesystem::path(argv[4])
                                     : std::filesystem::path("structured-bench.h5");
         Error failure;
