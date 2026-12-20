@@ -133,8 +133,8 @@ Json run_request(const Json& req) {
         Json rows = Json::array();
         if (nx <= 0 || ny <= 0 || nz <= 0 || nx > 100 || ny > 100 || nz > 100)
             fail("INPUT_INVALID", "/input", "invalid helper dimensions");
-        for (int i = 0; i < nx; ++i)
-            for (int j = 0; j < ny; ++j)
+        for (int j = 0; j < ny; ++j)
+            for (int i = 0; i < nx; ++i)
                 for (int k = 0; k < nz; ++k)
                     rows.push_back({{"i", i},
                                     {"j", j},

@@ -5,79 +5,36 @@
 #include <cmath>
 #include <set>
 namespace chipcae::screen_compare::internal {
-std::string digest(std::string_view s) {
-    return jobmgr::sha256_hex(s);
-}
 namespace {
-// C++ shortest-roundtrip conversion, followed by ECMAScript decimal placement.
-std::string numeric(double v) {
-    if (!std::isfinite(v))
-        fail("INPUT_INVALID", "", "nonfinite number");
-    if (v == 0)
-        return "0";
-    bool negative = v < 0;
-    if (negative)
-        v = -v;
-    char buf[64];
-    auto [end, ec] = std::to_chars(buf, buf + sizeof(buf), v, std::chars_format::scientific);
-    if (ec != std::errc{})
-        fail("INPUT_INVALID", "", "number conversion failed");
-    std::string s(buf, end);
-    auto e = s.find('e');
-    auto mantissa = s.substr(0, e);
-    int exp = std::stoi(s.substr(e + 1));
-    std::string digits;
-    for (char c : mantissa)
-        if (c != '.')
-            digits += c;
-    int point = exp + 1;
-    std::string out;
-    if (exp >= -6 && exp < 21) {
-        if (point <= 0)
-            out = "0." + std::string(static_cast<std::size_t>(-point), '0') + digits;
-        else if (static_cast<std::size_t>(point) >= digits.size())
-            out = digits + std::string(static_cast<std::size_t>(point) - digits.size(), '0');
-        else
-            out = digits.substr(0, static_cast<std::size_t>(point)) + "." +
-                  digits.substr(static_cast<std::size_t>(point));
-    } else {
-        out = digits.substr(0, 1);
-        if (digits.size() > 1)
-            out += "." + digits.substr(1);
-        out += "e";
-        if (exp >= 0)
-            out += "+";
-        out += std::to_string(exp);
+void refs(const Json& a, const std::string& p) {
+    if (!a.is_array())
+        fail("INPUT_INVALID", p, "reference array required");
+    std::string previous;
+    bool first = true;
+    for (const auto& x : a) {
+        text(x, p);
+        auto v = x.get<std::string>();
+        if (!first && previous >= v)
+            fail("INPUT_INVALID", p, "references must be unique and UTF-8 sorted");
+        previous = v;
+        first = false;
     }
-    return (negative ? "-" : "") + out;
 }
-void emit(const Json& v, std::string& out) {
-    if (v.is_object()) {
-        out += '{';
-        bool first = true;
-        for (auto it = v.begin(); it != v.end(); ++it) {
-            if (!first)
-                out += ',';
-            first = false;
-            out += Json(it.key()).dump(-1, ' ', false, Json::error_handler_t::strict);
-            out += ':';
-            emit(it.value(), out);
-        }
-        out += '}';
-    } else if (v.is_array()) {
-        out += '[';
-        bool first = true;
-        for (const auto& x : v) {
-            if (!first)
-                out += ',';
-            first = false;
-            emit(x, out);
-        }
-        out += ']';
-    } else if (v.is_number())
-        out += numeric(v.get<double>());
-    else
-        out += v.dump(-1, ' ', false, Json::error_handler_t::strict);
+void xyz(const Json& a, const std::string& p) {
+    if (a.is_null())
+        return;
+    if (!a.is_array() || a.size() != 3)
+        fail("INPUT_INVALID", p, "three coordinates required");
+    for (const auto& x : a)
+        number(x, p);
+}
+void probe_key(const Json& a, const std::string& p) {
+    if (a.is_null())
+        return;
+    keys(a, {"source_result_id", "die_id", "frame", "xyz_um", "material_side", "read_method"}, p);
+    for (auto k : {"source_result_id", "die_id", "frame", "material_side", "read_method"})
+        text(a[k], p + "/" + k);
+    xyz(a["xyz_um"], p + "/xyz_um");
 }
 void missing(const Json& a, const std::string& p) {
     if (!a.is_array())
@@ -94,14 +51,6 @@ void missing(const Json& a, const std::string& p) {
     }
 }
 } // namespace
-std::string canonical_bytes(const Json& v) {
-    std::string out;
-    emit(v, out);
-    return out;
-}
-std::string typed_digest(std::string_view type, const Json& v) {
-    return digest(canonical_bytes(Json::array({type, "screen-c14n/1", v})));
-}
 std::string write_comparison(Json& v) {
     v.erase("assessment_hash");
     auto raw = canonical_bytes(v);
@@ -157,6 +106,22 @@ Json read_comparison(std::string_view raw) {
     if (status != "comparable" && status != "incomparable" && status != "unverified")
         fail("INPUT_INVALID", "/comparability/status", "unknown status");
     keys(v["evidence"], {"rule_version", "validation_refs", "tolerance_lock_sha256"}, "/evidence");
+    refs(v["relations"]["reuse_sources"], "/relations/reuse_sources");
+    refs(v["evidence"]["validation_refs"], "/evidence/validation_refs");
+    refs(v["cost_refs"], "/cost_refs");
+    text(v["evidence"]["rule_version"], "/evidence/rule_version");
+    if (!v["relations"]["design_parent_id"].is_null())
+        text(v["relations"]["design_parent_id"], "/relations/design_parent_id");
+    if (!v["comparability"]["reasons"].is_array())
+        fail("INPUT_INVALID", "/comparability/reasons", "reason array required");
+    for (auto& reason : v["comparability"]["reasons"])
+        text(reason, "/comparability/reasons");
+    auto& effect = v["comparability"]["method_effect"];
+    if (!effect.is_null()) {
+        keys(effect, {"reference_result_ids", "description"}, "/comparability/method_effect");
+        refs(effect["reference_result_ids"], "/comparability/method_effect/reference_result_ids");
+        text(effect["description"], "/comparability/method_effect/description");
+    }
     unique(v["dies"], "die_id", "/dies");
     if (v["dies"].empty())
         fail("INPUT_INVALID", "/dies", "empty die union");
@@ -182,6 +147,17 @@ Json read_comparison(std::string_view raw) {
               "missing"},
              p);
         missing(d["missing"], p + "/missing");
+        for (auto k : {"material_side", "read_method"})
+            text(d[k], p + "/" + k);
+        for (auto k : {"left_peak_xyz_um", "right_peak_xyz_um", "peak_shift_um"})
+            xyz(d[k], p + "/" + k);
+        if (!d["risks"].is_array())
+            fail("INPUT_INVALID", p + "/risks", "risk array required");
+        for (auto& risk : d["risks"])
+            text(risk, p + "/risks");
+        if (i > 0 &&
+            v["dies"][i - 1]["die_id"].get<std::string>() >= d["die_id"].get<std::string>())
+            fail("INPUT_INVALID", p + "/die_id", "die union must be UTF-8 sorted");
         for (auto k : {"left_peak_C",
                        "right_peak_C",
                        "peak_delta_K",
@@ -193,6 +169,32 @@ Json read_comparison(std::string_view raw) {
                 number(d[k], p + "/" + k);
         keys(d["old_point"], {"key", "left_C", "right_C", "delta_K", "missing"}, p + "/old_point");
         missing(d["old_point"]["missing"], p + "/old_point/missing");
+        probe_key(d["old_point"]["key"], p + "/old_point/key");
+        for (auto k : {"left_C", "right_C", "delta_K"})
+            if (!d["old_point"][k].is_null())
+                number(d["old_point"][k], p + "/old_point/" + k);
+        for (auto it = d.begin(); it != d.end(); ++it)
+            if (it.value().is_null()) {
+                bool found = false;
+                for (auto& m : d["missing"])
+                    if (m["field"] == it.key())
+                        found = true;
+                if (!found)
+                    fail("INPUT_INVALID",
+                         p + "/" + it.key(),
+                         "null requires attributed missing value");
+            }
+        for (auto k : {"left_C", "right_C", "delta_K"})
+            if (d["old_point"][k].is_null()) {
+                bool found = false;
+                for (auto& m : d["old_point"]["missing"])
+                    if (m["field"] == k)
+                        found = true;
+                if (!found)
+                    fail("INPUT_INVALID",
+                         p + "/old_point/" + k,
+                         "null requires attributed missing value");
+            }
     }
     auto claimed = v["assessment_hash"];
     auto pre = v;

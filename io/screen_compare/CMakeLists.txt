@@ -18,8 +18,22 @@ else()
     chipcae_set_warnings(screen_compare_hash)
     set(screen_hash_target screen_compare_hash)
 endif()
+# Native configure gate: the chosen standard-library conversion must pass the
+# literal internal-format vectors and binary64 round trips before it can be used.
+try_run(screen_c14n_run screen_c14n_compile
+    SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/tests/canonical_check.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/canonical.cpp"
+            "${SCREEN_REPO_ROOT}/jobmgr/src/sha256.cpp"
+    CMAKE_FLAGS "-DCMAKE_CXX_STANDARD=20"
+    COMPILE_DEFINITIONS "-I${SCREEN_REPO_ROOT}/jobmgr/include"
+    LINK_LIBRARIES nlohmann_json::nlohmann_json
+    COMPILE_OUTPUT_VARIABLE screen_c14n_log)
+if(NOT screen_c14n_compile OR NOT screen_c14n_run EQUAL 0)
+    message(FATAL_ERROR "Required vector-validated canonicalizer unavailable: ${screen_c14n_log}")
+endif()
+message(STATUS "comparison-c14n/1: literal vectors and 10000 binary64 round trips validated")
 add_library(screen_compare STATIC src/input_validation.cpp src/compare.cpp src/reuse.cpp
-    src/comparison_codec.cpp src/comparison_store.cpp src/driver.cpp)
+    src/canonical.cpp src/comparison_codec.cpp src/comparison_store.cpp src/driver.cpp)
 target_compile_features(screen_compare PUBLIC cxx_std_20)
 target_include_directories(screen_compare PRIVATE "${SCREEN_REPO_ROOT}/io/include")
 target_link_libraries(screen_compare PUBLIC nlohmann_json::nlohmann_json PRIVATE ${screen_hash_target})

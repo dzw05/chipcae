@@ -207,6 +207,21 @@ void validate_result(const Json& v) {
         if (!d["candidates"].is_array())
             fail("INPUT_INVALID", p + "/candidates", "array required");
     }
+    for (std::size_t i = 0; i < v["dies"].size(); ++i) {
+        const auto& candidates = v["dies"][i]["candidates"];
+        for (std::size_t j = 0; j < candidates.size(); ++j) {
+            auto p = "/dies/" + std::to_string(i) + "/candidates/" + std::to_string(j);
+            const auto& c = candidates[j];
+            keys(c, {"temperature_C", "xyz_um", "material_side", "support_key"}, p);
+            number(c["temperature_C"], p + "/temperature_C");
+            for (auto k : {"material_side", "support_key"})
+                text(c[k], p + "/" + k);
+            if (!c["xyz_um"].is_array() || c["xyz_um"].size() != 3)
+                fail("INPUT_INVALID", p + "/xyz_um", "three coordinates required");
+            for (auto& x : c["xyz_um"])
+                number(x, p + "/xyz_um");
+        }
+    }
     if (v["dies"].empty() || total == 0)
         fail("INPUT_INVALID", "/dies", "empty or all-zero package");
     unique(v["files"], "name", "/files");
@@ -216,6 +231,8 @@ void validate_result(const Json& v) {
 Json SyntheticSource::resolve(std::string_view id, std::string_view side) const {
     const auto& obj = source_.at("results").at(std::string(id));
     auto raw = obj.at("raw").get<std::string>();
+    if (raw.size() > 1024 * 1024)
+        fail("INPUT_INVALID", "", "synthetic result view exceeds 1 MiB limit");
     auto prefix = "/" + std::string(side);
     if (digest(raw) != obj.at("result_hash").get<std::string>())
         fail("INTEGRITY_FAILED", prefix + "/result_hash", "original result hash mismatch");
