@@ -55,9 +55,11 @@ ResultV1 validate(const StructuredViewV1& v) {
     for (const auto& b : v.blocks) {
         if (b.tensor >= v.tensor_diag.size())
             return invalid("block_tensor");
-        if (b.input_source_id && !std::binary_search(v.input_block_ids.begin(),
-                                                     v.input_block_ids.end(),
-                                                     b.input_source_id))
+        if (b.input_source_id < -1)
+            return invalid("block_source_id");
+        if (b.input_source_id > 0 && !std::binary_search(v.input_block_ids.begin(),
+                                                         v.input_block_ids.end(),
+                                                         b.input_source_id))
             return invalid("block_source_id");
         for (std::size_t a = 0; a < 3; ++a)
             if (b.begin[a] >= b.end[a] || b.end[a] > n[a])
@@ -87,11 +89,16 @@ ResultV1 validate(const StructuredViewV1& v) {
         if (plane > std::numeric_limits<std::size_t>::max() / 2 - nb / 2)
             return invalid("shape");
         nb += 2 * plane;
-        if (v.conductance[a].size() != plane * (n[a] - 1))
+        if (v.conductance[a].size() != count)
             return invalid("conductance");
-        for (double g : v.conductance[a])
-            if (!finite(g) || g <= 0)
-                return invalid("conductance");
+        for (std::size_t j = 0; j < n[1]; ++j)
+            for (std::size_t i = 0; i < n[0]; ++i)
+                for (std::size_t k = 0; k < n[2]; ++k) {
+                    std::array<std::size_t, 3> p{i, j, k};
+                    double g = v.conductance[a][cv(p, n)];
+                    if (!finite(g) || (p[a] + 1 == n[a] ? g != 0 : g <= 0))
+                        return invalid("conductance");
+                }
     }
     if (v.boundary.size() != nb)
         return invalid("boundary");
@@ -134,7 +141,6 @@ ResultV1 check_interfaces(const StructuredViewV1& v) {
                 }
             }
     for (std::size_t a = 0; a < 3; ++a) {
-        std::size_t gi = 0;
         // All planes, stable (j,i,k) per direction; no explicit production face table.
         for (std::size_t j = 0; j < n[1] + (a == 1 ? 1 : 0); ++j)
             for (std::size_t i = 0; i < n[0] + (a == 0 ? 1 : 0); ++i)
@@ -170,7 +176,7 @@ ResultV1 check_interfaces(const StructuredViewV1& v) {
                         f["lo"] = lc;
                         f["hi"] = hc;
                         f["G_recomputed_W_K"] = g;
-                        f["G_production_W_K"] = v.conductance[a][gi++];
+                        f["G_production_W_K"] = v.conductance[a][lc];
                         f["face_K"] = xf + v.reference_K;
                         f["out_lo_W"] = w1;
                         f["out_hi_W"] = w2;

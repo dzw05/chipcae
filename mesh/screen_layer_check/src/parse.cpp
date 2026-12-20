@@ -5,7 +5,7 @@
 #include <vector>
 namespace chipcae::mesh::screen_layer_check {
 ObjectV1 parse_request(const std::string& bytes) {
-    jsoncons::json_cursor cursor(bytes);
+    jsoncons::json_string_cursor cursor(bytes);
     std::vector<std::set<std::string>> keys;
     for (; !cursor.done(); cursor.next()) {
         const auto& event = cursor.current();

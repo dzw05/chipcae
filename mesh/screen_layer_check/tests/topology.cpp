@@ -21,7 +21,15 @@ int main() {
                 }
         std::vector<BlockV1> blocks{{0, 0, 0, {0, 0, 0}, {2, 3, 4}}};
         std::vector<std::array<double, 3>> tensor{{1, 2, 4}};
-        std::vector<double> gx(12, 1), gy(16, 2), gz(18, 4);
+        std::vector<double> gx(24), gy(24), gz(24);
+        for (std::size_t j = 0; j < 3; ++j)
+            for (std::size_t i = 0; i < 2; ++i)
+                for (std::size_t k = 0; k < 4; ++k) {
+                    auto c = (j * 2 + i) * 4 + k;
+                    gx[c] = i + 1 < 2 ? 1 : 0;
+                    gy[c] = j + 1 < 3 ? 2 : 0;
+                    gz[c] = k + 1 < 4 ? 4 : 0;
+                }
         std::vector<BoundaryV1> bs;
         for (std::size_t j = 0; j < 3; ++j)
             for (std::size_t i = 0; i < 2; ++i)
@@ -57,8 +65,10 @@ int main() {
         require(validate(v).rejected);
         ids[1] = 1;
         blocks.push_back(blocks[0]);
+        v.blocks = blocks;
         require(validate(v).rejected);
         blocks.pop_back();
+        v.blocks = blocks;
         z[1] = 0;
         require(validate(v).rejected);
         z[1] = 1;

@@ -20,7 +20,8 @@ ObjectV1 report(const std::string&, const ResultV1&);
 #include <vector>
 namespace chipcae::mesh::screen_layer_check {
 struct BlockV1 {
-    std::size_t input_source_id, region, tensor;
+    std::int64_t input_source_id;
+    std::size_t region, tensor;
     std::array<std::size_t, 3> begin, end;
 };
 struct BoundaryV1 {
