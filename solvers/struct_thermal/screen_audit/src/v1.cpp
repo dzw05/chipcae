@@ -148,8 +148,45 @@ Error write_f8(const std::string& path, std::span<const double> values, std::siz
         return {"write", "empty input or chunk"};
     H5Eset_auto2(H5E_DEFAULT, nullptr, nullptr);
     hid_t file = H5Fcreate(path.c_str(), H5F_ACC_EXCL, H5P_DEFAULT, H5P_DEFAULT);
-    if (file < 0)
-        return {"write", "exclusive HDF5 create failed"};
+    if (file < 0) {
+        // A repeated identical logical request is idempotent. Conflicts and
+        // damaged existing artifacts are retained and rejected.
+        auto existing = H5Fopen(path.c_str(), H5F_ACC_RDONLY, H5P_DEFAULT);
+        if (existing < 0)
+            return {"write", "exclusive HDF5 create failed"};
+        auto ds = H5Dopen2(existing, "/eq/x_K", H5P_DEFAULT);
+        auto space = ds >= 0 ? H5Dget_space(ds) : -1;
+        auto type = ds >= 0 ? H5Dget_type(ds) : -1;
+        auto props = ds >= 0 ? H5Dget_create_plist(ds) : -1;
+        hsize_t length = 0;
+        bool same =
+            space >= 0 && type >= 0 && props >= 0 && H5Sget_simple_extent_ndims(space) == 1 &&
+            H5Sget_simple_extent_dims(space, &length, nullptr) >= 0 && length == values.size() &&
+            H5Tequal(type, H5T_IEEE_F64LE) > 0 && H5Pget_layout(props) == H5D_CHUNKED;
+        constexpr std::size_t batch = 4096;
+        std::vector<double> buffer(std::min(batch, values.size()));
+        for (std::size_t offset = 0; same && offset < values.size(); offset += batch) {
+            hsize_t start = offset, size = std::min(batch, values.size() - offset);
+            auto mem = H5Screate_simple(1, &size, nullptr);
+            same =
+                mem >= 0 &&
+                H5Sselect_hyperslab(space, H5S_SELECT_SET, &start, nullptr, &size, nullptr) >= 0 &&
+                H5Dread(ds, H5T_NATIVE_DOUBLE, mem, space, H5P_DEFAULT, buffer.data()) >= 0 &&
+                std::memcmp(buffer.data(), values.data() + offset, size * sizeof(double)) == 0;
+            if (mem >= 0)
+                H5Sclose(mem);
+        }
+        if (props >= 0)
+            H5Pclose(props);
+        if (type >= 0)
+            H5Tclose(type);
+        if (space >= 0)
+            H5Sclose(space);
+        if (ds >= 0)
+            H5Dclose(ds);
+        H5Fclose(existing);
+        return same ? Error{} : Error{"write", "existing artifact conflicts or is damaged"};
+    }
     hid_t group = H5Gcreate2(file, "eq", H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
     hsize_t len = values.size(), block = std::min(chunk, values.size());
     hid_t space = H5Screate_simple(1, &len, nullptr), props = H5Pcreate(H5P_DATASET_CREATE);
