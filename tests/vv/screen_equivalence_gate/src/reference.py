@@ -18,7 +18,17 @@ def grid_reference(geometry, gradient, n, window):
             return abs(y+x)<math.sqrt(0.5)
         # Contact/via tasks require a 3-D geometry adapter; no fictitious through path.
         return False
-    k = array('d',(400.0 if copper((i+.5)*h-window/2,(j+.5)*h-window/2) else 1.0 for i in range(n) for j in range(n)))
+    fractions = []
+    for i in range(n):
+        for j in range(n):
+            if geometry == 'island':
+                x0, y0 = i*h-window/2, j*h-window/2
+                overlap_x = max(0., min(x0+h, 1.)-max(x0, -1.))
+                overlap_y = max(0., min(y0+h, .5)-max(y0, -.5))
+                fractions.append(overlap_x*overlap_y/(h*h))
+            else:
+                fractions.append(float(copper((i+.5)*h-window/2,(j+.5)*h-window/2)))
+    k = array('d',(1.+399.*fraction for fraction in fractions))
     edges=[]
     diagonal=array('d',[0.0])*(n*n)
     rhs=array('d',[0.0])*(n*n)
@@ -57,7 +67,7 @@ def grid_reference(geometry, gradient, n, window):
     flux=sum(2*k[i*n+j]*(1-x[i*n+j]) for i in range(n) for j in range(n) if (i if gradient=='X' else j)==0)
     transverse=sum(g*(x[a]-x[b]) for a,b,g in edges if (b-a==1 if gradient=='X' else b-a==n))
     peak=max(range(len(x)),key=x.__getitem__)
-    return dict(n=n,window=window,resistance=1/flux,signed_transverse_flux=transverse,local_drop=x[0]-x[-1],peak_temperature=x[peak],peak_position=[peak//n,peak%n],original_position_temperature=x[(n//2)*n+n//2],residual_l2=math.sqrt(rr),geometry_error_bound=h, cells=n*n)
+    return dict(copper_cells=sum(f > 0 for f in fractions),copper_area=sum(fractions)*h*h,n=n,window=window,resistance=1/flux,signed_transverse_flux=transverse,local_drop=x[0]-x[-1],peak_temperature=x[peak],peak_position=[peak//n,peak%n],original_position_temperature=x[(n//2)*n+n//2],residual_l2=math.sqrt(rr),geometry_error_bound=h, cells=n*n)
 
 
 def solve_reference(request):
@@ -73,4 +83,4 @@ def solve_reference(request):
         return dict(status='UNVERIFIED',reason='reference authorization missing')
     levels=request['refinements']; windows=request['windows']
     records=[grid_reference(request['synthetic_geometry'],request['gradient'],4*level,w) for w in windows for level in levels]
-    return dict(level_count=len(levels),window_count=len(windows),metrics=METRICS,records=records,stability='UNVERIFIED',window_status='UNVERIFIED',eligible=False, limitations=['2-D development reference only; via and pad 3-D adapter unavailable','cell center geometry sampling; intersection integration unavailable'])
+    return dict(level_count=len(levels),window_count=len(windows),metrics=METRICS,records=records,stability='UNVERIFIED',window_status='UNVERIFIED',eligible=False, limitations=['2-D development reference only; via and pad 3-D adapter unavailable','island uses exact intersection area; other geometries use cell center sampling; subcell stability unsigned'])

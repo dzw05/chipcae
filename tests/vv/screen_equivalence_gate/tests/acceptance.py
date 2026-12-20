@@ -45,11 +45,15 @@ def main():
             actual = function(v["request"])
             assert_subset(self, v["expected"], actual)
         setattr(Acceptance, f"test_{index:03d}_{vector['name']}", run)
+    from test_rework import Rework
+    suite = unittest.TestSuite([unittest.defaultTestLoader.loadTestsFromTestCase(Acceptance),
+                                unittest.defaultTestLoader.loadTestsFromTestCase(Rework)])
+    expected_count = suite.countTestCases()
     start = time.monotonic()
     result = unittest.TextTestRunner(verbosity=2).run(
-        unittest.defaultTestLoader.loadTestsFromTestCase(Acceptance))
+        suite)
     report = dict(schema="screen-vv-acceptance/1", eligible=False,
-                  expected=len(names), executed=result.testsRun,
+                  expected=expected_count, executed=result.testsRun,
                   failures=[name.id() for name, _ in result.failures],
                   errors=[name.id() for name, _ in result.errors],
                   skipped=result.skipped, wall_seconds=time.monotonic()-start,
@@ -58,7 +62,7 @@ def main():
                   input_vectors=len(vectors), product_resource_gate_claimed=False)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(report, indent=2) + "\n")
-    return 0 if result.wasSuccessful() and not result.skipped and result.testsRun == len(names) else 1
+    return 0 if result.wasSuccessful() and not result.skipped and result.testsRun == expected_count else 1
 
 
 if __name__ == "__main__":

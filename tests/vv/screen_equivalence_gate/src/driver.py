@@ -31,7 +31,9 @@ def main():
         lock=load_locks(strict_json(args.locks.read_text())) if args.locks else dict(dispatch=False)
         result=score_suite(request)
         result['lock']=lock
-        result['status']='UNVERIFIED' if result['status']!='FAIL' else 'FAIL'
+        result['missing_signoff'] = True
+        if result['status'] not in ('FAIL', 'CONFLICT'):
+            result['status']='UNVERIFIED'
         result['exit_code']=1 if result['status']=='FAIL' else 2
     result.update(wall_seconds=time.monotonic()-start,peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,exchange_bytes=source.stat().st_size,product_resource_gate_claimed=False)
     args.out.parent.mkdir(parents=True,exist_ok=True)

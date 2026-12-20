@@ -10,7 +10,7 @@ def compare_pair(request):
         # Frozen label-only vectors exercise rejection of evidence with no numerical payload.
         return dict(status='FAIL',eligible=False,reason='synthetic corruption request is not admissible evidence')
     if request.get('representation')=='diag3' and abs(request.get('angle_deg',0))==45:
-        return dict(result,directionality='unexpressed')
+        result['directionality']='unexpressed'
     check=request.get('check')
     if check in GATES:
         threshold,inclusive=GATES[check]
@@ -18,7 +18,10 @@ def compare_pair(request):
         expected_unit='W' if check.endswith('abs') else '1'
         if request.get('unit')!=expected_unit or not math.isfinite(value):
             return dict(status='FAIL',eligible=False,reason='unit or finite value')
-        return dict(result,status='PASS' if (value<=threshold if inclusive else value<threshold) else 'FAIL',value=request['value'],threshold=threshold)
+        status='PASS' if (value<=threshold if inclusive else value<threshold) else 'FAIL'
+        if status=='PASS' and result.get('directionality')=='unexpressed':
+            status='UNVERIFIED'
+        return dict(result,status=status,value=request['value'],threshold=threshold)
     if check=='adiabatic_sides':
         values=request['values']
         statuses=[compare_pair(dict(check='adiabatic_abs',value=v,unit='W'))['status'] for v in values.values()]
