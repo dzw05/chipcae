@@ -14,6 +14,7 @@
 #include <optional>
 
 namespace {
+constexpr std::uintmax_t max_field_bytes = 512ULL * 1024 * 1024;
 using namespace chipcae::solvers::struct_thermal;
 using namespace chipcae::solvers::struct_thermal::detail;
 
@@ -48,7 +49,7 @@ public:
     explicit Reader(const char* path) {
         require(std::filesystem::is_regular_file(path), "expected regular input file");
         remaining = std::filesystem::file_size(path);
-        require(remaining <= 512ULL * 1024 * 1024, "file too large");
+        require(remaining <= max_field_bytes, "file too large");
         in.open(path, std::ios::binary);
         require(bool(in), "cannot open input");
     }
@@ -256,6 +257,8 @@ void save(const Frame& f, const char* path) {
     }
     for (double t : f.temperature)
         out << t << '\n';
+    require(out.tellp() >= 0 && std::uintmax_t(out.tellp()) <= max_field_bytes,
+            "saved field exceeds reader size limit");
     out.close();
 }
 
@@ -346,6 +349,8 @@ void compare(const Frame& a,
                  "new_peak_K,new_x_m,new_y_m,new_z_m,peak_delta_K,old_report_K,report_now_K,"
                  "report_delta_K,affected_neighbor,threshold_K,old_power_W,new_power_W,"
                  "old_direction_count,new_direction_count\n";
+    const bool same_grid =
+        a.axis[0] == b.axis[0] && a.axis[1] == b.axis[1] && a.axis[2] == b.axis[2];
     for (auto& [name, old] : a.dies) {
         auto& current = b.dies.at(name);
         auto c = a.peak(old), d = b.peak(current);
@@ -353,7 +358,19 @@ void compare(const Frame& a,
         bool changed = std::abs(next - peak) > threshold;
         bool missing = false;
         auto point = [&](std::size_t id) {
-            auto t = b.sample(current, a.center(id));
+            std::optional<double> t;
+            if (same_grid) {
+                if (current.contains(a.position(id)))
+                    t = b.temperature[id];
+            } else {
+                auto center = a.center(id);
+                auto q = a.position(id);
+                for (int axis = 0; axis < 3; ++axis)
+                    require(center[axis] > a.axis[axis][q[axis]] &&
+                                center[axis] < a.axis[axis][q[axis] + 1],
+                            "unrepresentable interior midpoint in cross-grid comparison");
+                t = b.sample(current, center);
+            }
             if (t) {
                 double delta = *t - a.temperature[id];
                 std::cout << ',' << *t << ',' << delta;
