@@ -71,6 +71,22 @@ std::vector<Vector> positive_vectors() {
     v.observation.bridges = {{"bridge", "L0", "x", true}};
     v.expected.push_back({"connectivity", "bridge", Status::pass, "1"});
     out.push_back(v);
+    v = half("shared_edge_bridge");
+    v.layout.copper = {rectangle("left", "L0", 0, 0, 2, 2), rectangle("right", "L0", 2, 0, 4, 2)};
+    v.observation.bridges = {{"bridge", "L0", "x", true}};
+    v.expected.push_back({"connectivity", "bridge", Status::pass, "1"});
+    out.push_back(v);
+    v = half("crossing_diagonals_union");
+    v.layout.copper = {{"plus", "L0", {{0, 0}, {4, 4}, {0, 4}}, {}},
+                       {"minus", "L0", {{0, 4}, {4, 0}, {4, 4}}, {}}};
+    v.observation.cells = {{12, {0.25, 0.75}, {2.5, 2.5, 2.5}}};
+    v.observation.layer_copper_volumes = {12};
+    v.expected.push_back({"directionality", "cell/0", Status::unverified, "1", true});
+    out.push_back(v);
+    v = half("unsupported_slope_evidence");
+    v.layout.copper = {{"slope", "L0", {{0, 0}, {4, 3}, {0, 3}}, {}}};
+    v.expected = {{"cell_volume", "cell/0", Status::unverified, "m^3", true}};
+    out.push_back(v);
     return out;
 }
 

@@ -201,7 +201,8 @@ Report check_mapping(const LayoutV1& l, const MappingObservationV1& o) {
         bad("layout", "physical unit conversion overflow or underflow");
         return r;
     }
-    std::vector<double> layer_expected(l.layers.size());
+    std::vector<detail::Q> layer_exact(l.layers.size());
+    std::vector<double> layer_annular(l.layers.size());
     std::vector<bool> layer_known(l.layers.size(), l.original_layout);
     const double kd = materials.at("dielectric"), kc = materials.at("copper");
     try {
@@ -216,11 +217,13 @@ Report check_mapping(const LayoutV1& l, const MappingObservationV1& o) {
                         std::max<std::int64_t>(0,
                                                std::min(l.layers[a].top, l.z.back()) -
                                                    std::max(l.layers[a].bottom, l.z.front()));
-                    layer_expected[a] += ar.value * static_cast<double>(dz) * scale3;
+                    layer_exact[a] = layer_exact[a] + ar.planar * detail::Q(dz);
+                    layer_annular[a] += ar.annular * static_cast<double>(dz);
                     layer_known[a] = layer_known[a] && ar.known;
                 }
                 for (std::size_t k = 0; k < nz; ++k) {
-                    double reference = 0;
+                    detail::Q exact;
+                    double annular = 0;
                     bool known = l.original_layout, diagonal = false;
                     for (std::size_t a = 0; a < l.layers.size(); ++a) {
                         const auto dz =
@@ -229,10 +232,12 @@ Report check_mapping(const LayoutV1& l, const MappingObservationV1& o) {
                                                        std::max(l.layers[a].bottom, l.z[k]));
                         if (!dz)
                             continue;
-                        reference += areas[a].value * static_cast<double>(dz) * scale3;
+                        exact = exact + areas[a].planar * detail::Q(dz);
+                        annular += areas[a].annular * static_cast<double>(dz);
                         known = known && areas[a].known;
                         diagonal = diagonal || areas[a].diagonal;
                     }
+                    const double reference = (exact.real() + annular) * scale3;
                     if (!std::isfinite(reference))
                         throw std::overflow_error("reference volume overflow");
                     const auto index = cell_index(i, j, k, nx, ny, nz);
@@ -301,7 +306,9 @@ Report check_mapping(const LayoutV1& l, const MappingObservationV1& o) {
                 }
             }
         for (std::size_t a = 0; a < l.layers.size(); ++a) {
-            auto status = volume(o.layer_copper_volumes[a], layer_expected[a], layer_known[a]);
+            auto status = volume(o.layer_copper_volumes[a],
+                                 (layer_exact[a].real() + layer_annular[a]) * scale3,
+                                 layer_known[a]);
             emit("layer_volume",
                  l.layers[a].id,
                  status,

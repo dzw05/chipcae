@@ -74,8 +74,9 @@ are horizontal, vertical, and ±45 degrees. Simple polygon rings use even/odd
 interior semantics; holes subtract from their own polygon before polygon union.
 Slabs split at vertices, edge intersections and cell clipping intersections. The
 occupied interval length at the slab midpoint integrates the affine length exactly.
-Area is converted to binary64 at the physical comparison boundary, with actual
-integer layer overlap and the explicit DBU scale. The SI volume unit is m³;
+Planar area and actual integer layer overlap are accumulated as exact rational
+volumes, then converted to binary64 at the physical comparison boundary using
+the explicit DBU scale. Analytic annular contributions use binary64 pi. The SI volume unit is m³;
 fractions are dimensionless and conductivity is W/(m·K).
 
 Planar integration is cached only for a single XY column, then reused across Z.

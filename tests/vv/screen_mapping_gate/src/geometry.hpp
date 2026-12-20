@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#include "rational.hpp"
 #include "screen_mapping_gate/checker.hpp"
 
 #include <optional>
 #include <stdexcept>
 namespace screen_mapping_gate::detail {
 struct Area {
-    double value{};
+    Q planar;
+    double annular{};
     bool known{true}, diagonal{};
 };
 void validate_polygon(const Polygon&);

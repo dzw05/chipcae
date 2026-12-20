@@ -11,56 +11,6 @@
 namespace screen_mapping_gate::detail {
 namespace {
 using I = std::int64_t;
-I add(I a, I b) {
-    I v;
-    if (__builtin_add_overflow(a, b, &v))
-        throw std::overflow_error("rational addition overflow");
-    return v;
-}
-I mul(I a, I b) {
-    I v;
-    if (__builtin_mul_overflow(a, b, &v))
-        throw std::overflow_error("rational multiplication overflow");
-    return v;
-}
-struct Q {
-    I n{}, d{1};
-    Q(I a = 0, I b = 1) : n(a), d(b) {
-        if (d == 0 || n == std::numeric_limits<I>::min() || d == std::numeric_limits<I>::min())
-            throw std::overflow_error("rational range");
-        if (d < 0) {
-            n = -n;
-            d = -d;
-        }
-        const I g = std::gcd(n, d);
-        n /= g;
-        d /= g;
-    }
-    double real() const { return static_cast<double>(n) / static_cast<double>(d); }
-};
-Q operator+(Q a, Q b) {
-    const I g = std::gcd(a.d, b.d);
-    return {add(mul(a.n, b.d / g), mul(b.n, a.d / g)), mul(a.d / g, b.d)};
-}
-Q operator-(Q a, Q b) {
-    return a + Q(-b.n, b.d);
-}
-Q operator*(Q a, Q b) {
-    I g = std::gcd(a.n, b.d), h = std::gcd(b.n, a.d);
-    return {mul(a.n / g, b.n / h), mul(a.d / h, b.d / g)};
-}
-Q operator/(Q a, Q b) {
-    return a * Q(b.d, b.n);
-}
-bool operator<(Q a, Q b) {
-    return mul(a.n, b.d) < mul(b.n, a.d);
-}
-bool operator==(Q a, Q b) {
-    return a.n == b.n && a.d == b.d;
-}
-bool operator<=(Q a, Q b) {
-    return !(b < a);
-}
 struct Edge {
     Q x0, x1, m, b;
     Q at(Q x) const { return m * x + b; }
@@ -231,7 +181,7 @@ void validate_polygon(const Polygon& p) {
 }
 Area area(const LayoutV1& l, std::size_t layer, I x0, I x1, I y0, I y1) {
     Sweep s(l, layer, x0, x1, y0, y1);
-    Area result{s.integral().real(), s.supported, s.diagonal};
+    Area result{s.integral(), 0, s.supported, s.diagonal};
     for (const auto& v : l.vias) {
         auto first = layer_index(l, v.first_layer), last = layer_index(l, v.last_layer);
         if (layer < first || layer > last)
@@ -258,7 +208,7 @@ Area area(const LayoutV1& l, std::size_t layer, I x0, I x1, I y0, I y1) {
                 if (std::hypot(dx, dy) < static_cast<double>(w.outer_radius + r))
                     result.known = false;
             }
-        result.value +=
+        result.annular +=
             std::numbers::pi * (Q(r) * Q(r) - Q(v.inner_radius) * Q(v.inner_radius)).real();
     }
     return result;

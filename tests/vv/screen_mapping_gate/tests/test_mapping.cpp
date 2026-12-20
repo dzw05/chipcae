@@ -164,7 +164,11 @@ int main(int argc, char** argv) {
     try {
         Runner runner(argv[1]);
         // Independent manifest: removing a generated vector cannot shrink required coverage.
-        runner.required = {"half_copper",
+        runner.required = {"shared_edge_bridge",
+                           "crossing_diagonals_union",
+                           "unsupported_slope_evidence",
+                           "serialization_rejects_malformed",
+                           "half_copper",
                            "full_copper",
                            "zero_copper",
                            "zero_power_empty_source_keeps_geometry",
@@ -308,6 +312,25 @@ int main(int argc, char** argv) {
                 check_vector(v);
             });
         runner.run("serialization_f8", 0, [&] { runner.exchange_bytes = serialization(); });
+        runner.run("serialization_rejects_malformed", 0, [&] {
+            Report input{{{"test", "object", Status::pass, 1, "1", ""}}};
+            const auto valid = serialize_report(input);
+            std::vector<std::string> broken = {
+                "", "SMGR/2", valid.substr(0, valid.size() - 1), valid + "x"};
+            auto bad_count = valid;
+            bad_count[6] = static_cast<char>(255);
+            broken.push_back(bad_count);
+            for (const auto& bytes : broken) {
+                bool rejected = false;
+                try {
+                    (void)deserialize_report(bytes);
+                } catch (const std::invalid_argument&) {
+                    rejected = true;
+                }
+                runner.exchange_bytes += bytes.size();
+                require(rejected, "malformed exchange accepted");
+            }
+        });
         runner.run("display_rounding_decision", 0, [&] {
             const auto high = std::nextafter(threshold, std::numeric_limits<double>::infinity());
             Report input{{{"volume_relative", "cell/0", Status::fail, high, "1", "above gate"}}};
