@@ -1,16 +1,25 @@
 cmake_minimum_required(VERSION 3.28)
-project(chipcae_screen_receipt_acceptance LANGUAGES C CXX)
+project(chipcae_screen_receipt LANGUAGES C CXX)
 
 option(CHIPCAE_BUILD_TESTS "Build receipt acceptance tests" ON)
 set(SCREEN_REPO_ROOT "${CMAKE_CURRENT_LIST_DIR}/../.." CACHE PATH "Same-tree dependency root")
 find_package(HDF5 REQUIRED COMPONENTS C)
 find_package(nlohmann_json 3.10 REQUIRED CONFIG)
+add_library(chipcae_screen_receipt src/json_codec.cpp src/canonical.cpp src/field.cpp
+    src/validation.cpp src/external_sort.cpp)
+add_library(chipcae::screen_receipt ALIAS chipcae_screen_receipt)
+target_compile_features(chipcae_screen_receipt PUBLIC cxx_std_20)
+target_include_directories(chipcae_screen_receipt PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    PRIVATE "${SCREEN_REPO_ROOT}/io/include")
+target_link_libraries(chipcae_screen_receipt PUBLIC nlohmann_json::nlohmann_json PRIVATE HDF5::HDF5)
+target_compile_options(chipcae_screen_receipt PRIVATE
+    $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall;-Wextra;-Wpedantic;-Werror>)
 if(CHIPCAE_BUILD_TESTS)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     enable_testing()
     add_executable(screen_receipt_fixture_driver tests/fixture_driver.cpp tests/receipt_tests.cpp)
     target_compile_features(screen_receipt_fixture_driver PRIVATE cxx_std_20)
-    target_link_libraries(screen_receipt_fixture_driver PRIVATE HDF5::HDF5 nlohmann_json::nlohmann_json)
+    target_link_libraries(screen_receipt_fixture_driver PRIVATE chipcae_screen_receipt HDF5::HDF5 nlohmann_json::nlohmann_json)
     target_include_directories(screen_receipt_fixture_driver PRIVATE "${SCREEN_REPO_ROOT}/io/include")
     target_compile_options(screen_receipt_fixture_driver PRIVATE
         $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall;-Wextra;-Wpedantic;-Werror>)

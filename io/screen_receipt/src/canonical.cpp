@@ -1,0 +1,147 @@
+#include <algorithm>
+#include <charconv>
+#include <chipcae/io/file_sha256.hpp>
+#include <chipcae/io/screen_receipt/codec.hpp>
+#include <cmath>
+#include <codecvt>
+#include <locale>
+namespace chipcae::io::screen_receipt {
+namespace {
+std::u16string utf16(const std::string& text) {
+    std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t> converter;
+    return converter.from_bytes(text);
+}
+std::string number(double value) {
+    if (!std::isfinite(value))
+        throw CodecError({"INPUT_INVALID", "json", "/", "nonfinite number"});
+    if (value == 0)
+        return "0";
+    char buffer[64];
+    const auto result = std::to_chars(buffer, buffer + sizeof(buffer), value);
+    if (result.ec != std::errc{})
+        throw std::runtime_error("number formatting failed");
+    std::string s(buffer, result.ptr);
+    auto e = s.find_first_of("eE");
+    int exponent = e == std::string::npos ? 0 : std::stoi(s.substr(e + 1));
+    std::string digits = s.substr(0, e);
+    const bool negative = digits.front() == '-';
+    if (negative)
+        digits.erase(0, 1);
+    auto dot = digits.find('.');
+    int decimal =
+        dot == std::string::npos ? static_cast<int>(digits.size()) : static_cast<int>(dot);
+    if (dot != std::string::npos)
+        digits.erase(dot, 1);
+    decimal += exponent;
+    while (digits.size() > 1 && digits.front() == '0') {
+        digits.erase(0, 1);
+        --decimal;
+    }
+    while (digits.size() > 1 && digits.back() == '0')
+        digits.pop_back();
+    std::string out;
+    if (decimal > 0 && decimal <= 21) {
+        out = digits;
+        if (decimal >= static_cast<int>(digits.size()))
+            out.append(decimal - digits.size(), '0');
+        else
+            out.insert(static_cast<std::size_t>(decimal), ".");
+    } else if (decimal <= 0 && decimal > -6) {
+        out = "0." + std::string(static_cast<std::size_t>(-decimal), '0') + digits;
+    } else {
+        out = digits.substr(0, 1);
+        if (digits.size() > 1)
+            out += "." + digits.substr(1);
+        const int power = decimal - 1;
+        out += "e" + std::string(power >= 0 ? "+" : "") + std::to_string(power);
+    }
+    return negative ? "-" + out : out;
+}
+void emit(std::string& out, const Json& j) {
+    if (j.is_number_float())
+        out += number(j.get<double>());
+    else if (j.is_number_integer() || j.is_number_unsigned()) {
+        const double v = j.get<double>();
+        if (std::abs(v) > 9007199254740991.)
+            throw CodecError({"INPUT_INVALID", "json", "/", "unsafe integer"});
+        out += number(v);
+    } else if (j.is_object()) {
+        std::vector<std::string> keys;
+        for (auto it = j.begin(); it != j.end(); ++it)
+            keys.push_back(it.key());
+        std::sort(keys.begin(), keys.end(), [](const auto& a, const auto& b) {
+            return utf16(a) < utf16(b);
+        });
+        out += '{';
+        bool first = true;
+        for (const auto& key : keys) {
+            if (!first)
+                out += ',';
+            first = false;
+            out += Json(key).dump();
+            out += ':';
+            emit(out, j.at(key));
+        }
+        out += '}';
+    } else if (j.is_array()) {
+        out += '[';
+        bool first = true;
+        for (const auto& item : j) {
+            if (!first)
+                out += ',';
+            first = false;
+            emit(out, item);
+        }
+        out += ']';
+    } else
+        out += j.dump();
+}
+void sort_id(Json& array, const char* key) {
+    std::sort(array.begin(), array.end(), [key](const auto& a, const auto& b) {
+        return a.at(key).template get<std::string>() < b.at(key).template get<std::string>();
+    });
+    for (std::size_t i = 1; i < array.size(); ++i)
+        if (array[i - 1].at(key) == array[i].at(key))
+            throw CodecError({"INPUT_INVALID", "case", key, "duplicate stable id"});
+}
+} // namespace
+std::string canonical(const Json& value) {
+    std::string out;
+    emit(out, value);
+    return out;
+}
+std::string byte_hash(std::string_view bytes) {
+    file_sha256_detail::Sha256 hash;
+    hash.update(bytes.data(), bytes.size());
+    return hash.hex_final();
+}
+std::string typed_hash(std::string_view kind, Json payload) {
+    if (kind == "input" || kind == "physics") {
+        if (payload.contains("materials"))
+            sort_id(payload["materials"], "material_id");
+        if (payload.contains("dies")) {
+            sort_id(payload["dies"], "die_id");
+            for (auto& die : payload["dies"]) {
+                sort_id(die["spots"], "spot_id");
+                if (kind == "physics")
+                    die.erase("display_name");
+            }
+        }
+        if (payload.contains("metrics"))
+            std::sort(payload["metrics"].begin(), payload["metrics"].end());
+        if (kind == "input")
+            payload = Json{{"case", payload}, {"files", Json::array()}};
+        else {
+            payload.erase("metrics");
+            payload.erase("material_evidence");
+        }
+    } else if (kind == "command")
+        payload.erase("case");
+    else if (kind == "model") {
+        payload.erase("model_id");
+        payload.erase("model_hash");
+    } else if (kind == "result")
+        payload.erase("result_hash");
+    return byte_hash(canonical(Json::array({std::string(kind), "screen-c14n/1", payload})));
+}
+} // namespace chipcae::io::screen_receipt
