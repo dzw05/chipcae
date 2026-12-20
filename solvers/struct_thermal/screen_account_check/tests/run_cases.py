@@ -1,4 +1,8 @@
 """All cases execute even when earlier assertions fail. No skip or xfail path."""
+# Every entry point importing the shared acceptance helpers must preserve assertions.
+if not __debug__:
+    raise RuntimeError("acceptance requires Python assertions enabled; disable optimization")
+
 import json
 import math
 from pathlib import Path

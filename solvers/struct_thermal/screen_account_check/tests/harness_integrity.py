@@ -1,5 +1,9 @@
 """Shared result contract and deliberate corruptions of the aggregation boundary."""
 import copy
+import os
+from pathlib import Path
+import subprocess
+import sys
 
 
 def inventory(required, observed):
@@ -51,3 +55,20 @@ def self_checks():
         except (AssertionError,KeyError): rejected+=1
     assert rejected==11, 'aggregator accepted corrupt evidence'
     print('PASS harness.integrity corruptions_rejected=11')
+    # Under optimization the intentionally wrong actual value must never be accepted.
+    script = '''import run_cases
+from harness_integrity import validate_row
+row = dict(case_id='bad', expected=0, actual=99, status='PASS', missing_reason='')
+report = dict(implementation=[row], engineering=[], eligible=False,
+              retain_baseline=True, solver_calls=0)
+validate_row(report, 'bad', 0)
+print('ACCEPTED CORRUPT EVIDENCE')
+'''
+    for flags, environment in [([], dict(os.environ, PYTHONOPTIMIZE='1')),
+                               (['-O'], os.environ), (['-OO'], os.environ)]:
+        p = subprocess.run([sys.executable, *flags, '-c', script],
+                           cwd=Path(__file__).parent, env=environment,
+                           capture_output=True, text=True, timeout=5)
+        if p.returncode == 0 or 'acceptance requires Python assertions enabled' not in p.stderr:
+            raise AssertionError('optimized acceptance accepted corrupt evidence: '+p.stdout+p.stderr)
+    print('PASS regression.optimized_python_rejected modes=3')
