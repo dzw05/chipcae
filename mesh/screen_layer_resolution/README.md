@@ -1,7 +1,8 @@
-# Layer resolution acceptance tests (RED phase)
+# Independent layer resolution offline candidate
 
-This leaf contains synthetic acceptance tests and link-only `NOT_IMPLEMENTED`
-stubs. It implements no mesh, solver, audit, validation or dispatch behavior.
+This leaf implements independent layer grids, overlap subfaces, a basic TPFA
+thermal candidate and independent physical accounting. It remains an offline
+candidate; authorization always rejects dispatch.
 The private `v1` interface is a test-first proposal; existing public interfaces
 and the `cc_struct_tpfa/1` capability are unchanged.
 
@@ -63,7 +64,42 @@ publish an executable capability. No HMM thresholds are borrowed.
 
 Leaf wall time and getrusage raw high-water RSS are reported with platform,
 original unit and conversion to B (Linux KiB; Apple B). Fixture sizes/bytes are
-explicitly labeled fixture data. Candidate stage counts and exchange sizes are
-UNVERIFIED until the missing operations run. These metrics cannot establish the
+explicitly labeled fixture data. `screen_layer_bench [resolution]` reports actual candidate stage times, cell and
+subface counts and solution exchange bytes. These metrics cannot establish the
 million-cell complete-process resource gate. Failures and elapsed costs remain
 in the log. No real board or private challenge data is included.
+
+
+Implementation details and deviations from the original plan:
+
+- Geometry validates the complete stack before allocating axes. Intersections use
+  one-dimensional interval sweeps, then sort by layer/lower/upper cell identity.
+- Kokkos is required (an existing Kokkos::kokkos target or installed CONFIG package).
+  Callers own runtime initialization. PCG uses device CSR and resident vectors;
+  geometry, assembly, face recovery and evidence stay on the host. This CPU Kokkos
+  validation does not establish CUDA support; long-double reductions need separate
+  backend verification.
+- Thin-layer absolute temperatures need more information than a single f8 at
+  300 K. The leaf-private Temperature stores base and increment separately.
+  Differences retain the increment before converting an absolute value for display.
+  No frozen public interface changes. This representation change was not in the
+  initial plan and was necessary for unchanged independent half-cell assertions.
+- The base TPFA tangential-offset error remains visible in the manufactured
+  slanted/local diagnostics. No tangential reconstruction or signed local accuracy
+  claim is made. Local/coarse criteria remain UNVERIFIED, reported for Zhiwei.
+- PCG has a 10000-iteration limit and an internal squared-residual stopping target
+  of 1e-28; these are algorithm controls, not new acceptance tolerances.
+- The benchmark reports solution payload bytes, not total allocator or device
+  traffic. Full-chain million-cell RSS, signed method locks and local/coarse
+  engineering criteria remain missing and block formal PASS.
+
+Benchmark through the shared queue, for example:
+
+```sh
+/workspace/tasks/slot.sh --bench build/c1218-mesh-layer ./screen_layer_bench 16
+```
+
+Inputs use metres, kelvin, W/(m K), W and W/(m² K). No contact resistance
+schema exists in this private version; only the exact `none` contact token is
+accepted. The f8 helper is a typed binary bit-pattern roundtrip; it does not define
+an independent file-container protocol.
