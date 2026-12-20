@@ -27,7 +27,7 @@ if(CHIPCAE_BUILD_TESTS)
         DEPENDS fixtures/generate.py fixtures/case-v3-mesh.json fixtures/non-square-index.json
         VERBATIM)
     add_executable(screen_axes_tests tests/mesh_axes.cpp tests/capacity.cpp tests/validation.cpp
-                   "${vectors}/fixture.hpp")
+                   tests/allocations.cpp "${vectors}/fixture.hpp")
     target_include_directories(screen_axes_tests PRIVATE "${vectors}")
     target_link_libraries(screen_axes_tests PRIVATE chipcae::screen_axes_v1)
     screen_axes_warnings(screen_axes_tests)

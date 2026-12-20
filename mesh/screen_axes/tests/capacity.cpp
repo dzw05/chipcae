@@ -1,8 +1,6 @@
 #include "checks.hpp"
 
 #include <atomic>
-#include <cstdlib>
-#include <new>
 
 namespace {
 // Observe real vector allocations, including temporary arrays discarded before
@@ -17,30 +15,12 @@ struct Probe {
 };
 } // namespace
 
-void* operator new(std::size_t size) {
+namespace acceptance {
+void record_allocation(std::size_t size) noexcept {
     if (auto limit = threshold.load(); limit && size >= limit)
         ++allocations;
-    if (auto* p = std::malloc(size ? size : 1))
-        return p;
-    throw std::bad_alloc();
-}
-void* operator new[](std::size_t size) {
-    return ::operator new(size);
-}
-void operator delete(void* ptr) noexcept {
-    std::free(ptr);
-}
-void operator delete[](void* ptr) noexcept {
-    std::free(ptr);
-}
-void operator delete(void* ptr, std::size_t) noexcept {
-    std::free(ptr);
-}
-void operator delete[](void* ptr, std::size_t) noexcept {
-    std::free(ptr);
 }
 
-namespace acceptance {
 std::vector<double> split(double low, double high, Size intervals) {
     std::vector<double> axis{low};
     for (Size i = 1; i < intervals; ++i)
