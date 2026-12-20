@@ -188,6 +188,18 @@ for name, prisms in [('horizontal', [[0, 0, 0, 8, 1, 1]]),
     if name in ['slit', 'islands']:
         case('MAP.bridge.' + name, 'mapping', dict(prisms=prisms, cells=cells, claimed_bridge=True),
              dict(status='FAIL', bridge=False))
+case('MAP.overlap', 'mapping',
+     dict(prisms=[[0, 0, 0, 1, 1, 1]]*2, cells=[[0, 0, 0, 1, 1, 1]], projected=[2]),
+     dict(status='INPUT_INVALID'))
+for name, ps, endpoints, expected in [
+        ('isolated', [[2, 0, 0, 3, 1, 1]], [[0, 0, 0, 1, 1, 1], [4, 0, 0, 5, 1, 1]], False),
+        ('connected', [[1, 0, 0, 2, 1, 1], [2, 0, 0, 4, 1, 1]],
+         [[0, 0, 0, 1, 1, 1], [4, 0, 0, 5, 1, 1]], True),
+        ('gap', [[1, 0, 0, 2, 1, 1], [3, 0, 0, 4, 1, 1]],
+         [[0, 0, 0, 1, 1, 1], [4, 0, 0, 5, 1, 1]], False)]:
+    case('MAP.endpoint.' + name, 'mapping',
+         dict(prisms=ps, cells=cells, endpoints=endpoints, claimed_bridge=True),
+         dict(status='UNVERIFIED' if expected else 'FAIL', bridge=expected))
 for name in ['reversed_via', 'false_through', 'missing_contact', 'duplicate_via']:
     case('MAP.' + name, 'mapping', dict(via_layers=['top', 'middle'], fault=name),
          dict(status='FAIL'))

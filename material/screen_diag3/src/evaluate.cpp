@@ -1,3 +1,5 @@
+#include "sha256_stream.hpp"
+
 #include <Kokkos_Core.hpp>
 #include <algorithm>
 #include <bit>
@@ -9,7 +11,6 @@
 #include <jsoncons/utility/unicode_traits.hpp>
 #include <map>
 #include <memory>
-#include <openssl/evp.h>
 #include <set>
 #include <sstream>
 
@@ -111,18 +112,9 @@ std::string hash(const std::string& type, const J& payload) {
     preimage.push_back("screen-c14n/1");
     preimage.push_back(payload);
     auto bytes = canonical(preimage);
-    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> ctx(EVP_MD_CTX_new(), EVP_MD_CTX_free);
-    unsigned char result[EVP_MAX_MD_SIZE];
-    unsigned int size = 0;
-    if (!ctx || EVP_DigestInit_ex(ctx.get(), EVP_sha256(), nullptr) != 1 ||
-        EVP_DigestUpdate(ctx.get(), bytes.data(), bytes.size()) != 1 ||
-        EVP_DigestFinal_ex(ctx.get(), result, &size) != 1)
-        throw std::runtime_error("SHA256 unavailable");
-    std::ostringstream out;
-    out << std::hex << std::setfill('0');
-    for (unsigned int i = 0; i < size; ++i)
-        out << std::setw(2) << static_cast<unsigned int>(result[i]);
-    return out.str();
+    chipcae::jobmgr::detail::Sha256 digest;
+    digest.update(bytes);
+    return digest.hex_final();
 }
 J bindings(const J& input) {
     J r = J::object(), payload = J::object();
@@ -374,8 +366,10 @@ jsoncons::json evaluate(const J& q, std::span<const MaterialParams> materials) {
                 r[a.at(field) == b.at(field) ? "unchanged" : "changed"].push_back(field);
             }
             bool changed = before.at("material_evidence") != after.at("material_evidence");
-            r["projection_rechecked"] = changed;
-            r["recovery_rechecked"] = changed;
+            r["projection_invalidated"] = changed;
+            r["recovery_invalidated"] = changed;
+            r["projection_rechecked"] = false;
+            r["recovery_rechecked"] = false;
             r["old_dependency_reusable"] = !changed;
             return r;
         }
@@ -418,6 +412,27 @@ jsoncons::json evaluate(const J& q, std::span<const MaterialParams> materials) {
             }
             J reference = J::array();
             if (q.contains("prisms") && q.contains("cells")) {
+                const auto& prisms = q.at("prisms");
+                for (std::size_t i = 0; i < prisms.size(); ++i) {
+                    const auto& p = prisms[i];
+                    if (p.size() != 6)
+                        return status("INPUT_INVALID");
+                    for (std::size_t a = 0; a < 3; ++a)
+                        if (!std::isfinite(p[a].as<double>()) ||
+                            !std::isfinite(p[a + 3].as<double>()) ||
+                            p[a + 3].as<double>() < p[a].as<double>())
+                            return status("INPUT_INVALID");
+                    for (std::size_t j = 0; j < i; ++j) {
+                        bool overlap = true;
+                        for (std::size_t a = 0; a < 3; ++a)
+                            overlap =
+                                overlap &&
+                                std::min(p[a + 3].as<double>(), prisms[j][a + 3].as<double>()) >
+                                    std::max(p[a].as<double>(), prisms[j][a].as<double>());
+                        if (overlap)
+                            return status("INPUT_INVALID");
+                    }
+                }
                 for (const auto& c : q.at("cells").array_range()) {
                     if (c.size() != 6)
                         return status("INPUT_INVALID");
@@ -446,8 +461,25 @@ jsoncons::json evaluate(const J& q, std::span<const MaterialParams> materials) {
                     // contacts do not prove a conducting bridge.
                     const auto& ps = q.at("prisms");
                     std::vector<bool> reached(ps.size(), false);
-                    if (!ps.empty())
-                        reached[0] = true;
+                    auto contact = [](const J& a, const J& b) {
+                        if (a.size() != 6 || b.size() != 6)
+                            return false;
+                        int positive = 0;
+                        for (std::size_t axis = 0; axis < 3; ++axis) {
+                            double lo = b[axis].as<double>(), hi = b[axis + 3].as<double>();
+                            if (!std::isfinite(lo) || !std::isfinite(hi) || hi < lo)
+                                return false;
+                            double width = std::min(a[axis + 3].as<double>(), hi) -
+                                           std::max(a[axis].as<double>(), lo);
+                            if (width < 0)
+                                return false;
+                            positive += width > 0;
+                        }
+                        return positive >= 2;
+                    };
+                    bool endpoints = q.contains("endpoints") && q.at("endpoints").size() == 2;
+                    for (std::size_t i = 0; endpoints && i < ps.size(); ++i)
+                        reached[i] = contact(ps[i], q.at("endpoints")[0]);
                     for (std::size_t iteration = 0; iteration < ps.size(); ++iteration)
                         for (std::size_t i = 0; i < ps.size(); ++i)
                             for (std::size_t j = 0; j < ps.size(); ++j) {
@@ -466,9 +498,9 @@ jsoncons::json evaluate(const J& q, std::span<const MaterialParams> materials) {
                                 if (contact && positive_axes >= 2)
                                     reached[j] = true;
                             }
-                    bool bridge =
-                        !reached.empty() &&
-                        std::all_of(reached.begin(), reached.end(), [](bool b) { return b; });
+                    bool bridge = false;
+                    for (std::size_t i = 0; endpoints && i < ps.size(); ++i)
+                        bridge = bridge || (reached[i] && contact(ps[i], q.at("endpoints")[1]));
                     r["bridge"] = bridge;
                     r["status"] = bridge ? "UNVERIFIED" : "FAIL";
                 }

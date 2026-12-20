@@ -8,7 +8,7 @@ contiguous-array Kokkos tensor checker. It changes no production entry point.
 
 Configure independently with CMAKE_BUILD_TYPE=Release, CHIPCAE_BUILD_TESTS=ON
 and CMAKE_PREFIX_PATH pointing at Kokkos. CHIPCAE_REPOSITORY_ROOT selects the
-existing MaterialParams/common headers. Kokkos, jsoncons, OpenSSL Crypto and
+existing MaterialParams/common headers. Kokkos, jsoncons, repository jobmgr SHA-256 and
 Python are required. A parent may call enable_testing() and add_subdirectory().
 CTest screen_material_diag3 has labels screen;material;tierA;numerical and a
 120 second timeout. Its 205 deterministic vectors use Fraction bounds and
@@ -23,7 +23,7 @@ and bounds are retained. Device comparisons use contiguous arrays and no
 floating point reduction, with explicitly copied small test transport inputs.
 
 Provenance preserves full supplied evidence and ordered dependencies. Structure
-bindings use SHA-256 through OpenSSL over screen-c14n/1 domain-separated JSON,
+bindings use SHA-256 through repository jobmgr over screen-c14n/1 domain-separated JSON,
 shortest binary64 decimal spellings and UTF-16 member ordering. The M3 seam
 constructs synthetic preview/command/model contexts; those hashes cannot be
 substituted for complete product contexts. Source changes invalidate prior reuse;
