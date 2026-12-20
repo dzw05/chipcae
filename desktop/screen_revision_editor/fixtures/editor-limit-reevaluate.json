@@ -1,0 +1,222 @@
+{
+  "initial": {
+    "case": {
+      "schema": "chipcae.screen-case/1",
+      "footprint_um": [
+        320,
+        240
+      ],
+      "materials": [
+        {
+          "material_id": "M1",
+          "k_W_mK": 12
+        },
+        {
+          "material_id": "M2",
+          "k_W_mK": 8
+        },
+        {
+          "material_id": "M3",
+          "k_W_mK": 45
+        }
+      ],
+      "layers": [
+        {
+          "layer_id": "L1",
+          "thickness_um": 40,
+          "material_id": "M1"
+        },
+        {
+          "layer_id": "L2",
+          "thickness_um": 40,
+          "material_id": "M2"
+        }
+      ],
+      "dies": [
+        {
+          "die_id": "D1",
+          "display_name": "synthetic front",
+          "layer_id": "L2",
+          "material_id": "M3",
+          "rect_um": [
+            0,
+            0,
+            160,
+            160
+          ],
+          "power_W": 0.08,
+          "spots": [
+            {
+              "spot_id": "S1",
+              "rect_um": [
+                21,
+                33,
+                61,
+                73
+              ],
+              "power_W": 0.03
+            }
+          ]
+        },
+        {
+          "die_id": "D2",
+          "display_name": "synthetic bypass",
+          "layer_id": "L2",
+          "material_id": "M3",
+          "rect_um": [
+            160,
+            0,
+            320,
+            160
+          ],
+          "power_W": 0,
+          "spots": []
+        }
+      ],
+      "boundary": {
+        "ambient_C": 35,
+        "bottom_C": 35,
+        "top_W_m2K": 5000,
+        "stress_free_C": 25,
+        "sides": "adiabatic",
+        "contact": "none"
+      },
+      "metrics": [
+        "die_peak",
+        "hotspot"
+      ]
+    },
+    "original_case": {
+      "schema": "chipcae.screen-case/1",
+      "footprint_um": [
+        320,
+        240
+      ],
+      "materials": [
+        {
+          "material_id": "M1",
+          "k_W_mK": 12
+        },
+        {
+          "material_id": "M2",
+          "k_W_mK": 8
+        },
+        {
+          "material_id": "M3",
+          "k_W_mK": 45
+        }
+      ],
+      "layers": [
+        {
+          "layer_id": "L1",
+          "thickness_um": 40,
+          "material_id": "M1"
+        },
+        {
+          "layer_id": "L2",
+          "thickness_um": 40,
+          "material_id": "M2"
+        }
+      ],
+      "dies": [
+        {
+          "die_id": "D1",
+          "display_name": "synthetic front",
+          "layer_id": "L2",
+          "material_id": "M3",
+          "rect_um": [
+            0,
+            0,
+            160,
+            160
+          ],
+          "power_W": 0.08,
+          "spots": [
+            {
+              "spot_id": "S1",
+              "rect_um": [
+                21,
+                33,
+                61,
+                73
+              ],
+              "power_W": 0.03
+            }
+          ]
+        },
+        {
+          "die_id": "D2",
+          "display_name": "synthetic bypass",
+          "layer_id": "L2",
+          "material_id": "M3",
+          "rect_um": [
+            160,
+            0,
+            320,
+            160
+          ],
+          "power_W": 0,
+          "spots": []
+        }
+      ],
+      "boundary": {
+        "ambient_C": 35,
+        "bottom_C": 35,
+        "top_W_m2K": 5000,
+        "stress_free_C": 25,
+        "sides": "adiabatic",
+        "contact": "none"
+      },
+      "metrics": [
+        "die_peak",
+        "hotspot"
+      ]
+    },
+    "current_version": "V1",
+    "published_index": [
+      "R1"
+    ],
+    "active_field": "F1",
+    "old_field_current": true,
+    "selection": [
+      "D1",
+      "S1"
+    ],
+    "result_id": "R1",
+    "physics_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+    "numerical_summary": {
+      "peak_C": 60.63768216846236
+    },
+    "native_calls": 1,
+    "submit_calls": 0,
+    "eligible": false,
+    "confirmed": false
+  },
+  "scenarios": [
+    {
+      "name": "limit_60",
+      "events": [
+        {
+          "action": "trial_limit",
+          "assessment_id": "A60",
+          "limit_C": 60
+        }
+      ]
+    },
+    {
+      "name": "limit_61",
+      "events": [
+        {
+          "action": "trial_limit",
+          "assessment_id": "A60",
+          "limit_C": 60
+        },
+        {
+          "action": "trial_limit",
+          "assessment_id": "A61",
+          "limit_C": 61
+        }
+      ]
+    }
+  ]
+}

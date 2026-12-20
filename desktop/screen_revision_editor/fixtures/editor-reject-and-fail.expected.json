@@ -1,0 +1,87 @@
+{
+  "move_outside": {
+    "ok": false,
+    "rows": null,
+    "case": null,
+    "total_W": null,
+    "submit_calls": 0
+  },
+  "fractional_move": {
+    "ok": false,
+    "rows": null,
+    "case": null,
+    "total_W": null,
+    "submit_calls": 0
+  },
+  "overflow_move": {
+    "ok": false,
+    "rows": null,
+    "case": null,
+    "total_W": null,
+    "submit_calls": 0
+  },
+  "wrong_enum": {
+    "ok": false,
+    "rows": null,
+    "case": null,
+    "total_W": null,
+    "submit_calls": 0
+  },
+  "missing_reference": {
+    "ok": false,
+    "rows": null,
+    "case": null,
+    "total_W": null,
+    "submit_calls": 0
+  },
+  "accepted_failed": {
+    "current_version": "V2",
+    "old_field_current": false,
+    "active_field": null,
+    "submit_calls": 1,
+    "history_result_id": "R1",
+    "history_summary": {
+      "peak_C": 60.63768216846236
+    }
+  },
+  "accepted_cancelled": {
+    "current_version": "V2",
+    "old_field_current": false,
+    "active_field": null,
+    "submit_calls": 1,
+    "history_result_id": "R1",
+    "history_summary": {
+      "peak_C": 60.63768216846236
+    }
+  },
+  "accepted_timeout": {
+    "current_version": "V2",
+    "old_field_current": false,
+    "active_field": null,
+    "submit_calls": 1,
+    "history_result_id": "R1",
+    "history_summary": {
+      "peak_C": 60.63768216846236
+    }
+  },
+  "unconfirmed_submit": {
+    "submit_calls": 0,
+    "confirmed": false,
+    "eligible": false
+  },
+  "missing_lock": {
+    "submit_calls": 0,
+    "confirmed": false,
+    "eligible": false
+  },
+  "late_preview": {
+    "submit_calls": 0,
+    "confirmed": false,
+    "eligible": false
+  },
+  "confirm_then_edit": {
+    "submit_calls": 0,
+    "confirmed": false,
+    "eligible": false
+  }
+}

@@ -1,0 +1,22 @@
+cmake_minimum_required(VERSION 3.20)
+project(ScreenRevisionEditorAcceptance LANGUAGES CXX)
+option(CHIPCAE_BUILD_TESTS "Build acceptance tests" ON)
+set(CHIPCAE_SDK_PREFIX "" CACHE PATH "Desktop SDK prefix")
+set(CHIPCAE_REPOSITORY_ROOT "${CMAKE_CURRENT_LIST_DIR}/../.." CACHE PATH "Repository root")
+if(CHIPCAE_SDK_PREFIX)
+    list(APPEND CMAKE_PREFIX_PATH "${CHIPCAE_SDK_PREFIX}")
+endif()
+find_package(Qt6 REQUIRED COMPONENTS Core Widgets)
+# RED phase only: explicitly named stub, never a production fallback or installed target.
+if(CHIPCAE_BUILD_TESTS)
+    enable_testing()
+    add_executable(screen_desktop_editor_test tests/editor_test.cpp tests/missing_editor_stub.cpp)
+    target_include_directories(screen_desktop_editor_test PRIVATE include)
+    target_compile_features(screen_desktop_editor_test PRIVATE cxx_std_20)
+    target_compile_options(screen_desktop_editor_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    target_link_libraries(screen_desktop_editor_test PRIVATE Qt6::Core Qt6::Widgets)
+    add_test(NAME screen_desktop_editor COMMAND screen_desktop_editor_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/fixtures" "${CMAKE_CURRENT_BINARY_DIR}/editor-evidence.json")
+    set_tests_properties(screen_desktop_editor PROPERTIES TIMEOUT 120
+        LABELS "screen;M7;tierA;numerical" ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
