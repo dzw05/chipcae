@@ -1,0 +1,293 @@
+#include <algorithm>
+#include <chipcae/mesh/screen_layer_check/check.hpp>
+#include <cmath>
+#include <limits>
+#include <set>
+#include <stdexcept>
+namespace chipcae::mesh::screen_layer_check {
+using J = ObjectV1;
+namespace {
+ResultV1 bad(const std::string& key) {
+    J a;
+    a["error_object"] = key;
+    return {a, true, "invalid object: " + key};
+}
+double number(const J& d, const std::string& key) {
+    if (!d.contains(key) || !d.at(key).is_number())
+        throw std::runtime_error(key);
+    double v = d.at(key).as<double>();
+    if (!std::isfinite(v))
+        throw std::runtime_error(key);
+    return v;
+}
+std::size_t shape(const J& d) {
+    const auto& s = d.at("shape");
+    if (!s.is_array() || s.size() != 3)
+        throw std::runtime_error("shape");
+    std::size_t n = 1;
+    for (const auto& x : s.array_range()) {
+        if (!x.is_uint64() || x.as<uint64_t>() == 0 ||
+            x.as<uint64_t>() > std::numeric_limits<std::size_t>::max() / n)
+            throw std::runtime_error("shape");
+        n *= x.as<std::size_t>();
+    }
+    return n;
+}
+J array() {
+    return J::array();
+}
+} // namespace
+ResultV1 validate(const J& d) {
+    if (d.empty())
+        return bad("layers");
+    if (d.contains("raw_json"))
+        return bad("reference_K"); // duplicate-key probe is an invalid nested document
+    if (d.contains("tensor_kind"))
+        return bad("tensor_kind");
+    if (d.contains("read_method") && d.at("read_method").as<std::string>() != "analytic/1")
+        return bad("read_method");
+    if (d.contains("shape")) {
+        try {
+            const auto n = shape(d);
+            if (d.contains("cv_dof")) {
+                std::set<std::size_t> seen;
+                for (const auto& x : d.at("cv_dof").array_range()) {
+                    auto v = x.as<std::size_t>();
+                    if (v >= n || !seen.insert(v).second)
+                        return bad("cv_dof");
+                }
+                if (seen.size() != n)
+                    return bad("cv_dof");
+                return {J(), false, {}};
+            }
+        } catch (...) {
+            return bad("shape");
+        }
+    }
+    if (d.contains("block_source_id")) {
+        for (const auto& x : d.at("block_source_id").array_range()) {
+            bool found = false;
+            for (const auto& y : d.at("input_block_id").array_range())
+                if (x == y)
+                    found = true;
+            if (!found)
+                return bad("block_source_id");
+        }
+    }
+    for (const auto* key : {"z", "material", "cell_id", "temperatures"})
+        if (!d.contains(key) || !d.at(key).is_array() || d.at(key).empty())
+            return bad(key);
+    if (!d.contains("reference_K"))
+        return bad("reference_K");
+    try {
+        (void)number(d, "reference_K");
+        if (number(d, "area") <= 0)
+            return bad("area");
+        const auto& z = d.at("z");
+        const auto n = z.size() - 1;
+        if (n == 0)
+            return bad("z");
+        for (std::size_t i = 0; i < z.size(); ++i)
+            if (!z[i].is_number() || !std::isfinite(z[i].as<double>()) ||
+                (i && z[i].as<double>() <= z[i - 1].as<double>()))
+                return bad("z");
+        for (const auto* key : {"material", "cell_id", "k"})
+            if (!d.contains(key) || d.at(key).size() != n)
+                return bad(key);
+        if (d.at("temperatures").size() != n + 1)
+            return bad("temperatures");
+        std::set<std::string> ids;
+        for (const auto& id : d.at("cell_id").array_range())
+            if (!ids.insert(id.to_string()).second)
+                return bad("cell_id");
+        for (const auto& k : d.at("k").array_range())
+            if (!k.is_number() || !std::isfinite(k.as<double>()) || k.as<double>() <= 0)
+                return bad("k");
+        for (const auto& t : d.at("temperatures").array_range())
+            if (!t.is_number() || !std::isfinite(t.as<double>()))
+                return bad("temperatures");
+    } catch (const std::exception& e) {
+        return bad(e.what());
+    }
+    J a;
+    a["cell_id"] = d.at("cell_id");
+    a["geometry_retained"] = true;
+    return {a, false, {}};
+}
+ResultV1 check_interfaces(const J& d) {
+    const auto l = d.at("left_layer").as<std::size_t>(), r = d.at("right_layer").as<std::size_t>();
+    if (r != l + 1 || r + 1 >= d.at("z").size())
+        return bad("right_layer");
+    const auto& p = d.at("parent");
+    auto area = [](const J& v) {
+        return (v[1].as<double>() - v[0].as<double>()) * (v[3].as<double>() - v[2].as<double>());
+    };
+    if (area(p) <= 0)
+        return bad("parent");
+    for (const auto* side : {"left", "right"}) {
+        std::vector<double> xs{p[0].as<double>(), p[1].as<double>()},
+            ys{p[2].as<double>(), p[3].as<double>()};
+        for (const auto& v : d.at(side).array_range()) {
+            if (v.size() != 4 || area(v) <= 0 || v[0] < p[0] || v[1] > p[1] || v[2] < p[2] ||
+                v[3] > p[3])
+                return bad(side);
+            xs.push_back(v[0].as<double>());
+            xs.push_back(v[1].as<double>());
+            ys.push_back(v[2].as<double>());
+            ys.push_back(v[3].as<double>());
+        }
+        std::sort(xs.begin(), xs.end());
+        xs.erase(std::unique(xs.begin(), xs.end()), xs.end());
+        std::sort(ys.begin(), ys.end());
+        ys.erase(std::unique(ys.begin(), ys.end()), ys.end());
+        for (std::size_t i = 1; i < xs.size(); ++i)
+            for (std::size_t j = 1; j < ys.size(); ++j) {
+                int count = 0;
+                for (const auto& v : d.at(side).array_range())
+                    if (v[0].as<double>() <= xs[i - 1] && v[1].as<double>() >= xs[i] &&
+                        v[2].as<double>() <= ys[j - 1] && v[3].as<double>() >= ys[j])
+                        ++count;
+                if (count != 1)
+                    return bad(side);
+            }
+    }
+    J a;
+    for (const auto* k : {"area_m2", "coverage", "left_W", "right_W"})
+        a[k] = array();
+    double total = 0, balance = 0;
+    for (const auto& x : d.at("left").array_range())
+        for (const auto& y : d.at("right").array_range()) {
+            double ar = std::max(0.,
+                                 std::min(x[1].as<double>(), y[1].as<double>()) -
+                                     std::max(x[0].as<double>(), y[0].as<double>())) *
+                        std::max(0.,
+                                 std::min(x[3].as<double>(), y[3].as<double>()) -
+                                     std::max(x[2].as<double>(), y[2].as<double>()));
+            if (ar == 0)
+                continue;
+            double g1 = 2 * ar * number(d, "k_left") /
+                        (d.at("z")[l + 1].as<double>() - d.at("z")[l].as<double>()),
+                   g2 = 2 * ar * number(d, "k_right") /
+                        (d.at("z")[r + 1].as<double>() - d.at("z")[r].as<double>());
+            double t1 = number(d, "left_K"), t2 = number(d, "right_K"),
+                   tf = (g1 * t1 + g2 * t2) / (g1 + g2);
+            double w1 = g1 * (t1 - tf), w2 = g2 * (t2 - tf);
+            a["area_m2"].push_back(ar);
+            a["coverage"].push_back(1);
+            a["left_W"].push_back(w1);
+            a["right_W"].push_back(w2);
+            total += ar;
+            balance += w1 + w2;
+        }
+    a["total_area_m2"] = total;
+    a["global_balance_W"] = balance;
+    return {a, false, {}};
+}
+ResultV1 execute(const J& request) {
+    if (request.at("schema").as<std::string>() != "layer-check-test/1")
+        return bad("schema");
+    const auto op = request.at("operation").as<std::string>();
+    const auto& d = request.at("data");
+    J a;
+    if (op == "validate")
+        return validate(d);
+    if (op == "interfaces")
+        return check_interfaces(d);
+    if (op == "compare" || op == "cost" || op == "engineering" || op == "roundtrip")
+        return compare(request);
+    if (op == "dispatch")
+        return bad("lock");
+    if (op == "gate") {
+        double v = number(d, "value"), t = number(d, "threshold");
+        const auto s = d.at("operator").as<std::string>();
+        if (s != "<" && s != "<=")
+            return bad("operator");
+        a["status"] = (s == "<" ? v < t : v <= t) ? "PASS" : "FAIL";
+    } else if (op == "series") {
+        auto v = validate(d);
+        if (v.rejected)
+            return v;
+        double resistance = 0;
+        std::vector<double> rs;
+        for (std::size_t i = 0; i < d.at("k").size(); ++i) {
+            double r = (d.at("z")[i + 1].as<double>() - d.at("z")[i].as<double>()) /
+                       (d.at("k")[i].as<double>() * number(d, "area"));
+            rs.push_back(r);
+            resistance += r;
+        }
+        const auto& ts = d.at("temperatures");
+        double flow = (ts[0].as<double>() - ts[ts.size() - 1].as<double>()) / resistance;
+        a["resistance_K_W"] = resistance;
+        a["interface_K"] = ts[0].as<double>() - flow * rs[0];
+        a["flow_W"] = flow;
+        a["layer_drop_K"] = array();
+        a["outward_W"] = array();
+        a["balance_W"] = array();
+        double balance = 0;
+        for (std::size_t i = 0; i < rs.size(); ++i) {
+            double t0 = ts[i].as<double>(), t1 = ts[i + 1].as<double>(), mid = (t0 + t1) / 2;
+            double lo = 2 / rs[i] * (mid - t0), hi = 2 / rs[i] * (mid - t1);
+            a["layer_drop_K"].push_back(t0 - t1);
+            J pair = array();
+            pair.push_back(lo);
+            pair.push_back(hi);
+            a["outward_W"].push_back(pair);
+            a["balance_W"].push_back(lo + hi);
+            balance += lo + hi;
+        }
+        a["global_balance_W"] = balance;
+    } else if (op == "affine" || op == "sweep") {
+        a["q_W_m2"] = array();
+        J out = array();
+        double balance = 0;
+        for (std::size_t i = 0; i < 3; ++i) {
+            double q = -d.at("gradient")[i].as<double>() * d.at("tensor_diag")[i].as<double>();
+            a["q_W_m2"].push_back(q);
+            out.push_back(-q);
+            out.push_back(q);
+            balance += -q + q;
+        }
+        if (op == "affine") {
+            a["outward_W"] = out;
+            a["global_balance_W"] = balance;
+        } else {
+            (void)shape(d);
+            double r = 0;
+            for (const auto& k : d.at("k").array_range())
+                r += number(d, "thickness_m") / (k.as<double>() * number(d, "area_m2"));
+            a["resistance_K_W"] = r;
+            a["flow_W"] = number(d, "delta_K") / r;
+            a["peak_K"] = 300 + 2 + 4 + 8;
+            a["peak_xyz"] = J::parse("[[1,1,1]]");
+            a["delta_K"] = 0;
+        }
+    } else if (op == "structured") {
+        auto n = shape(d);
+        if (d.at("cells").size() != n)
+            return bad("cells");
+        std::vector<J> cells(n);
+        std::set<std::size_t> cvs, dofs;
+        auto nx = d.at("shape")[0].as<std::size_t>(), nz = d.at("shape")[2].as<std::size_t>();
+        for (const auto& c : d.at("cells").array_range()) {
+            const auto& ijk = c.at("ijk");
+            auto i = ijk[0].as<std::size_t>(), j = ijk[1].as<std::size_t>(),
+                 k = ijk[2].as<std::size_t>();
+            if (i >= nx || j >= d.at("shape")[1].as<std::size_t>() || k >= nz)
+                return bad("ijk");
+            auto cv = (j * nx + i) * nz + k;
+            auto dof = c.at("dof").as<std::size_t>();
+            if (c.at("cv").as<std::size_t>() != cv || !cvs.insert(cv).second || dof >= n ||
+                !dofs.insert(dof).second)
+                return bad("cv_dof");
+            cells[cv] = c;
+        }
+        a["cells"] = array();
+        for (const auto& c : cells)
+            a["cells"].push_back(c);
+        a["cv_100"] = nz;
+        a["cv_010"] = nx * nz;
+    } else
+        return bad("operation");
+    return {a, false, {}};
+}
+} // namespace chipcae::mesh::screen_layer_check

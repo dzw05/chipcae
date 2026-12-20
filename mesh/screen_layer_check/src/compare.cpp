@@ -1,0 +1,106 @@
+#include <bit>
+#include <chipcae/mesh/screen_layer_check/check.hpp>
+#include <cmath>
+#include <iomanip>
+#include <set>
+#include <sstream>
+#include <stdexcept>
+namespace chipcae::mesh::screen_layer_check {
+ResultV1 compare(const ObjectV1& request) {
+    using J = ObjectV1;
+    const auto op = request.at("operation").as<std::string>();
+    const auto& d = request.at("data");
+    J a;
+    if (op == "compare") {
+        const auto& pts = d.at("points");
+        const auto n = pts.size();
+        for (const auto* key : {"baseline_K",
+                                "candidate_K",
+                                "material_side",
+                                "read_method",
+                                "baseline_cell_id",
+                                "candidate_cell_id"})
+            if (d.at(key).size() != n)
+                throw std::runtime_error(key);
+        if (!n)
+            throw std::runtime_error("points");
+        double peak = -std::numeric_limits<double>::infinity();
+        a["delta_K"] = J::array();
+        a["peak_xyz"] = J::array();
+        std::set<std::string> keys;
+        for (std::size_t i = 0; i < n; ++i) {
+            auto key = pts[i].to_string() + d.at("material_side")[i].to_string() +
+                       d.at("read_method")[i].to_string();
+            if (!keys.insert(key).second)
+                throw std::runtime_error("duplicate sample key");
+            double b = d.at("baseline_K")[i].as<double>(), c = d.at("candidate_K")[i].as<double>();
+            if (!std::isfinite(b) || !std::isfinite(c))
+                throw std::runtime_error("temperature");
+            a["delta_K"].push_back(c - b);
+            if (c > peak) {
+                peak = c;
+                a["peak_xyz"] = J::array();
+            }
+            if (c == peak)
+                a["peak_xyz"].push_back(pts[i]);
+        }
+        a["peak_K"] = peak;
+    } else if (op == "roundtrip") {
+        a["bits"] = J::array();
+        for (const auto& v : d.at("values").array_range()) {
+            double x = v.as<double>();
+            if (!std::isfinite(x))
+                throw std::runtime_error("values");
+            std::ostringstream s;
+            s << std::hex << std::setfill('0') << std::setw(16) << std::bit_cast<uint64_t>(x);
+            a["bits"].push_back(s.str());
+        }
+    } else if (op == "engineering") {
+        const auto e = d.at("evidence").as<std::string>();
+        a["status"] = e == "known_violation" ? "FAIL" : "UNVERIFIED";
+        a["eligible"] = false;
+        a["retain_baseline"] = true;
+        a["owner"] = "Zhiwei";
+        a["provenance_required"] = true;
+        a["conflict_both_required"] = e == "conflict";
+        a["provenance"] =
+            "I25@3.2 checker-lock; real adapter, same-digest method signatures and limits required";
+        if (e == "conflict")
+            a["conflict_sources"] =
+                J::parse("[\"code evidence absent\",\"locked criterion unresolved\"]");
+    } else if (op == "cost") {
+        const auto& b = d.at("baseline");
+        const auto& c = d.at("candidate");
+        bool complete = d.at("binding") == d.at("candidate_binding");
+        J delta;
+        delta["stages"] = J();
+        for (const auto* stage : {"import", "mapping", "assembly", "solve", "write", "exit"}) {
+            if (!b.at("stages").contains(stage) || !c.at("stages").contains(stage)) {
+                complete = false;
+                continue;
+            }
+            delta["stages"][stage] =
+                c.at("stages").at(stage).as<double>() - b.at("stages").at(stage).as<double>();
+        }
+        for (const auto* key :
+             {"total_wall_s", "rss_B", "pss_B", "exchange_B", "calls", "failed_wall_s"}) {
+            if (!b.contains(key) || !c.contains(key)) {
+                complete = false;
+                continue;
+            }
+            double bv = b.at(key).as<double>(), cv = c.at(key).as<double>();
+            if (!std::isfinite(bv) || !std::isfinite(cv) || bv < 0 || cv < 0)
+                complete = false;
+            delta[key] = cv - bv;
+        }
+        bool benefit = complete && delta.at("total_wall_s").as<double>() < 0;
+        a["eligible"] = false;
+        a["retain_baseline"] = !benefit;
+        a["cost_status"] = benefit ? "PASS" : "UNVERIFIED";
+        if (benefit)
+            a["delta"] = delta;
+    } else
+        throw std::runtime_error("operation");
+    return {a, false, {}};
+}
+} // namespace chipcae::mesh::screen_layer_check
