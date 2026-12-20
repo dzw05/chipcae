@@ -76,6 +76,7 @@ def vectors():
         ('duplicate_die', 'identity', lambda f: f.update(die_ids=['A', 'A'])),
         ('wrong_unit', 'UNIT_MISMATCH', lambda f: f['units'].update(power='kW')),
         ('wrong_die', 'source.per_die', lambda f: f['sources'][0].update(die_id='B')),
+        ('same_watts_wrong_die', 'source.per_die', lambda f: (f['sources'][0].update(die_id='B'), f['sources'][1].update(die_id='A'))),
         ('rhs', 'operator.rhs', lambda f: f['equation'].update(rhs=[3, 6])),
         ('conductance', 'operator.conductance', lambda f: f['equation'].update(gx_W_K=[4])),
         ('dof', 'validation.reference', lambda f: f['equation'].update(dof_cv=[0, 99])),
@@ -89,6 +90,30 @@ def vectors():
         f = copy.deepcopy(load)
         change(f)
         add('direct.'+name, 'source.total', 'REJECT', f, diagnostic)
+    f = physical()
+    f['boundary'] = dict(top_h=4, cell_T=301, ambient_T=303)
+    add('physical.robin', 'robin.series', dict(B=2, face_T=302, outward=-4), f)
+    f = physical()
+    f['spot'] = dict(bounds=[0, .5, 0, 1, 0, 1], power=1)
+    f['cells'][0]['Q'] = 1
+    add('physical.eccentric', 'eccentric.moments',
+        dict(geometry=[.25, .5, .5], load=[.5, .5, .5]), f)
+    f = physical()
+    f.update(spots=[[0, .5], [.25, .75]], spot_power=[1, 1], domain=[0, 1])
+    add('physical.overlap_outside', 'overlap.outside', .25, f)
+    add('physical.overlap_power', 'overlap.power', 2, f)
+    for item, key in [('empty.spots', 'spots'), ('empty.refinements', 'refinements')]:
+        f = physical()
+        f[key] = []
+        add('physical.'+item, item, 2, f)
+    f = physical()
+    f['die_ids'] = ['a', 'A']
+    add('physical.case_sensitive', 'identifiers.case_sensitive', ['A', 'a'], f)
+    f = physical()
+    f['selected_cells'], f['temperatures'] = [1, 0], [304, 304]
+    for c in f['cells']:
+        c['T'] = 304
+    add('physical.tie_order', 'peak.tie_order', [0, 1], f)
     f = physical()
     f['cells'][0]['Q'], f['cells'][1]['Q'] = -1, 1
     add('local.cancelled_global', 'constant.cell_balance', [1, -1], f)
@@ -133,7 +158,7 @@ def run(exe):
     failed = 0
     cases = vectors()
     names = [c[0] for c in cases]
-    assert len(names) == len(set(names)) and len(names) == 55, 'extended inventory missing/duplicate'
+    assert len(names) == len(set(names)) and len(names) == 64, 'extended inventory missing/duplicate'
     with tempfile.TemporaryDirectory(prefix='account-physical-') as directory:
         for name, item, expected, fixture, diagnostic in cases:
             started = time.monotonic()
