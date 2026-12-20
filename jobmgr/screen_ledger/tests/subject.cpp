@@ -27,9 +27,12 @@ int main() {
                     factory.seed_previous(*ledger);
             } else if (action == "close")
                 ledger.reset();
-            else if (action == "handle")
-                reply = ledger->handle(factory.prepare(text(request, "raw"), *ledger));
-            else if (action == "observe")
+            else if (action == "handle") {
+                const auto raw = factory.prepare(text(request, "raw"), *ledger);
+                reply = factory.death_on_handle()
+                            ? factory.writer_death([&] { return ledger->handle(raw); })
+                            : ledger->handle(raw);
+            } else if (action == "observe")
                 reply = ledger->observe();
             else if (action == "poll") {
                 const auto name = text(request, "evidence");
@@ -43,7 +46,11 @@ int main() {
                         if (boundary == "cancellation-barrier") {
                             auto cancel = parse_strict(
                                 R"({"schema":"screen/1","project_id":"P","request_id":"injected-cancel","op":"cancel","task_id":"T","attempt_id":"A1","generation":"G1"})");
-                            ledger->handle(cancel.to_string());
+                            if (factory.death_requested() && !factory.fired)
+                                factory.writer_death(
+                                    [&] { return ledger->handle(cancel.to_string()); });
+                            else
+                                ledger->handle(cancel.to_string());
                         }
                         if (boundary == "sealed-copy" || boundary == "result-index") {
                             factory.finish(attempt);
@@ -93,7 +100,13 @@ int main() {
                     ledger =
                         std::make_unique<Ledger>(factory.root, factory.adapters(), factory.hook());
                 }
-                reply = ledger->poll(event);
+                const bool at_death_boundary =
+                    name == "drive-to-injection" ||
+                    (factory.fault() == "publication-lost-response" &&
+                     name == "verified-receipt-normal-exit-clean-tree-unlocked");
+                reply = at_death_boundary && factory.death_requested() && !factory.fired
+                            ? factory.writer_death([&] { return ledger->poll(event); })
+                            : ledger->poll(event);
                 if (name == "constructed-material-table" && before.contains("attempt"))
                     reply = parse_strict(test::bytes(factory.evidence_root(before.at("attempt")) /
                                                      "artifacts/material-table.json"));

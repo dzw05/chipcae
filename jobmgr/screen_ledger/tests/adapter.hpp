@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <fstream>
 #include <sys/file.h>
+#include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
 
@@ -45,6 +46,54 @@ public:
     Json owned = Json::object();
     Json exits = Json::object();
     bool fired = false;
+    bool death_armed = false;
+    int fault_exit = 0;
+    bool death_requested() const {
+        return (controls.contains("fault") && controls.at("fault").is_object() &&
+                text(controls.at("fault"), "failure") == "process-death") ||
+               fault() == "crash-after-reserve" || fault() == "intent-only" ||
+               fault() == "publication-lost-response";
+    }
+    bool death_on_handle() const {
+        if (fired || !death_requested())
+            return false;
+        if (fault() == "crash-after-reserve" || fault() == "intent-only")
+            return true;
+        if (!controls.at("fault").is_object())
+            return false;
+        const auto b = text(controls.at("fault"), "boundary");
+        return b == "mkdir-parent-sync" || b == "request-decision" || b == "reservation" ||
+               b == "intent";
+    }
+    Json writer_death(const std::function<Json()>& action) {
+        death_armed = true;
+        const auto pid = fork();
+        if (pid < 0) {
+            death_armed = false;
+            throw std::runtime_error("writer death helper fork failed");
+        }
+        if (pid == 0) {
+            try {
+                action();
+            } catch (...) {
+                _exit(88);
+            }
+            _exit(87); // A missing injection is a failure, never a successful test.
+        }
+        int status = 0;
+        pid_t result;
+        do {
+            result = waitpid(pid, &status, 0);
+        } while (result < 0 && errno == EINTR);
+        death_armed = false;
+        if (result != pid || !WIFEXITED(status) || WEXITSTATUS(status) != 86)
+            throw std::runtime_error("writer death injection was not reached");
+        fired = true;
+        fault_exit = WEXITSTATUS(status);
+        Json observation = Json::object();
+        observation["writer_process_exit"] = fault_exit;
+        return observation;
+    }
     Json prepared = Json::object();
     Json current_case = Json::object();
     std::uint64_t baseline_dispatches = 0, baseline_entries = 0;
@@ -443,6 +492,8 @@ public:
             observed["dispatches"] =
                 state.at("dispatches").as<std::uint64_t>() - baseline_dispatches;
             observed["test_prepared_commands"] = prepared;
+            observed["test_fault_applied"] = fired;
+            observed["test_fault_exit"] = fault_exit;
             return observed;
         };
         return a;
@@ -475,6 +526,8 @@ public:
                 hit = boundary == "consumption" && operation == "exclusive-install";
             if (hit) {
                 fired = true;
+                if (death_armed && operation == "process-death")
+                    _exit(86);
                 throw std::runtime_error("injected " + std::string(boundary) + "/" +
                                          std::string(operation));
             }
