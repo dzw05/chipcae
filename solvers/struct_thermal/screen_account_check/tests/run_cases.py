@@ -46,6 +46,15 @@ def assert_nonempty_mutation(f):
     assert value != baseline, 'empty rejection mutation: '+key
 
 
+def checked_run(runner, exe, required):
+    from harness_integrity import inventory
+    completed = []
+    failures = runner(exe, completed)
+    inventory(required, completed)
+    assert type(failures) is int and failures >= 0
+    return failures
+
+
 def main():
     from harness_integrity import inventory, validate_row, self_checks
     self_checks()
@@ -107,11 +116,18 @@ def main():
                           process_tree_RSS_PSS='UNVERIFIED', production_cost='UNVERIFIED',
                           retain_baseline=True, eligible=False)))
     from acceptance_extended import run
-    extended_failures = run(exe)
+    extended_required = json.loads(Path(__file__).with_name('required_extended.json').read_text())
+    extended_required += ['regression.truncated_spot', 'regression.residual_recorded_conductance',
+                          'regression.topology.coherent', 'regression.topology.old_constants']
+    extended_failures = checked_run(run, exe, extended_required)
     from acceptance_arrays import run as run_arrays
-    arrays_failures = run_arrays(exe)
+    arrays_required = json.loads(Path(__file__).with_name('required_arrays.json').read_text())
+    arrays_required += ['regression.block_source_reference', 'regression.mean_sum',
+                        'regression.mean_product', 'regression.mean_finite']
+    arrays_failures = checked_run(run_arrays, exe, arrays_required)
     from acceptance_io import run as run_io
-    io_failures = run_io(exe)
+    io_failures = checked_run(run_io, exe, ['no_arg', 'missing', 'directory', 'symlink',
+                                              'malformed', 'nonfinite'])
     return 1 if failures or extended_failures or arrays_failures or io_failures else 0
 
 

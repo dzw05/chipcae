@@ -5,7 +5,8 @@ import subprocess
 import tempfile
 
 
-def run(exe):
+def run(exe, completed=None):
+    completed = [] if completed is None else completed
     failed=0
     with tempfile.TemporaryDirectory(prefix='account-io-') as directory:
         root=Path(directory)
@@ -30,8 +31,9 @@ def run(exe):
                 assert cost['solver_calls']==0 and cost['failed'] is True
                 assert cost['self_peak_rss_bytes']>0 and cost['wall_s']>0
                 assert cost['exchange_bytes']==cost['input_bytes']+len(p.stdout.encode())
+                completed.append(name)
                 print('PASS io.'+name)
             except (AssertionError,ValueError,KeyError,subprocess.TimeoutExpired) as e:
                 failed+=1; print(f'FAIL io.{name}: {e}')
-    print(json.dumps(dict(io_executed=6,io_failures=failed,skips=0)))
+    print(json.dumps(dict(io_executed=len(completed),io_failures=failed,skips=0)))
     return failed

@@ -30,6 +30,17 @@ def validate_row(report, name, expected, diagnostic=None, engineering=False):
 
 
 def self_checks():
+    from run_cases import checked_run
+    for observed in [[], ['one'], ['one', 'one'], ['one', 'three']]:
+        def early_return(exe, completed):
+            completed.extend(observed)
+            return 0
+        try:
+            checked_run(early_return, '', ['one', 'two'])
+        except AssertionError:
+            pass
+        else:
+            raise AssertionError('aggregate accepted incomplete runner')
     cases=['one','two']
     rejected=0
     for broken in [[],['one'],['one','one'],['one','three']]:

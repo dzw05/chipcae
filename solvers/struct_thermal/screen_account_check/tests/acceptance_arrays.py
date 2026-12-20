@@ -189,7 +189,8 @@ def vectors():
     return out
 
 
-def run(exe):
+def run(exe, completed=None):
+    completed = [] if completed is None else completed
     cases=vectors(); ids=[x[0] for x in cases]
     required=json.loads(Path(__file__).with_name('required_arrays.json').read_text())
     assert set(ids)==set(required) and len(ids)==len(set(ids)), 'array inventory missing/duplicate'
@@ -258,11 +259,12 @@ def run(exe):
                         assert exact(q['load_moment'],[10,4,4])
                     if name=='overlap':
                         assert q['source_total']==2 and exact(q['outside_volume'],[.25])
+                completed.append(name)
                 print('PASS arrays.'+name)
             except (AssertionError,ValueError,KeyError,StopIteration,subprocess.TimeoutExpired) as e:
                 failures+=1; print(f'FAIL arrays.{name}: {e}')
             print(f'COST arrays.{name} wall_s={time.monotonic()-started:.6f}')
-    print(json.dumps(dict(arrays_executed=len(cases),arrays_failures=failures,skips=0,
+    print(json.dumps(dict(arrays_executed=len(completed),arrays_failures=failures,skips=0,
                           wall_s=time.monotonic()-wall_started, self_peak_rss_bytes=peak_rss,
                           exchange_bytes=exchange_bytes, solver_calls=0,
                           production_cost='UNVERIFIED',tree_RSS_PSS='UNVERIFIED')))
