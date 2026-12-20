@@ -3,6 +3,7 @@
 #include <cmath>
 #include <iomanip>
 #include <sstream>
+#include <unistd.h>
 using namespace chipcae::io::screen_receipt;
 namespace {
 std::string decode(const std::string& hex) {
@@ -36,7 +37,59 @@ Json receipt_under_test(const Json& r) {
     try {
         const std::string op = r.at("operation");
         Json result = Json::object();
-        if (op == "hash") {
+        if (op == "write_receipt") {
+            auto ctx = r.value("context", Json::object());
+            const auto failure = r.value("fail_at", std::string{});
+            // The fixture has no native process. Supply explicitly labelled test identities
+            // and preimages only. Geometry, loads and checks go through the library.
+            if (!ctx.contains("origin")) {
+                const auto mode =
+                    r.value("evidence_mode", std::string("synthetic-functional-only"));
+                if (mode != "synthetic-functional-only")
+                    throw std::runtime_error("native originals required");
+                const auto pid = getpid();
+                const auto instance = mode + "-" + std::to_string(pid);
+                const auto intent =
+                    Json{{"fixture", instance}, {"input", typed_hash("input", r.at("case"))}}
+                        .dump();
+                const auto start =
+                    Json{{"fixture", instance}, {"intent", byte_hash(intent)}}.dump();
+                ctx["origin"] = {
+                    {"attempt_id", "A1"},
+                    {"model_id", "M01"},
+                    {"attempt_no", 1},
+                    {"generation", "G1"},
+                    {"run_id", instance},
+                    {"process_instance", instance},
+                    {"pid", pid},
+                    {"native_calls", 1},
+                    {"native_version", mode},
+                    {"case", r.at("case").dump()},
+                    {"intent", intent},
+                    {"start", start},
+                    {"synced", Json{{"fixture", instance}, {"start", byte_hash(start)}}.dump()},
+                    {"request", canonical(ctx.value("submit_without_case", Json::object()))},
+                    {"solver_version",
+                     {{"kernel", mode},
+                      {"commit", "unverified"},
+                      {"exe_sha256", byte_hash(mode)},
+                      {"method_version", "1"}}}};
+            }
+            result = write_receipt(r.at("path").get<std::string>(),
+                                   r.at("case"),
+                                   r.value("geometry", Json::object()),
+                                   r.value("model", Json::object()),
+                                   ctx,
+                                   [&](std::string_view point) {
+                                       if (point == failure)
+                                           throw std::runtime_error(
+                                               "injected persistence fault at " + failure);
+                                   });
+        } else if (op == "read_receipt") {
+            result = read_receipt(r.at("path").get<std::string>(),
+                                  r.at("expected_case"),
+                                  r.value("expected_context", Json::object()));
+        } else if (op == "hash") {
             const std::string kind = r.at("kind");
             const std::string bytes = r.contains("raw_hex") ? decode(r.at("raw_hex")) : "";
             result["sha256"] =
@@ -126,11 +179,7 @@ Json receipt_under_test(const Json& r) {
                                  r.at("destination").get<std::string>(),
                                  r.at("merge_run_records"));
         else
-            throw CodecError(
-                {"UNSUPPORTED",
-                 "A1",
-                 "/binding/method",
-                 "package codec and complete production method streams are not implemented"});
+            throw CodecError({"UNSUPPORTED", "A1", "/binding/method", "unknown fixture operation"});
         result["ok"] = true;
         return result;
     } catch (const CodecError& e) {

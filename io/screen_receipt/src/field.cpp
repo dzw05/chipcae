@@ -43,13 +43,13 @@ Json point(const Json& c) {
         xyz.push_back(x * 1e6);
     const double t = c.at("T_cell_K").get<double>() - 273.15;
     return Json{{"die_id", c.at("die_id")},
-                {"material_side", c.at("die_id")},
+                {"material_side", c.value("material_side", c.at("die_id"))},
                 {"read_method", "cv-cell/1"},
                 {"xyz_um", xyz},
                 {"cv_id", c.at("cv_id")},
-                {"parts", Json::array({c.at("cv_id")})},
+                {"parts", c.value("parts", Json::array({c.at("cv_id")}))},
                 {"temperature_C", t},
-                {"rise_ambient_K", t - 35.}};
+                {"rise_ambient_K", t - c.value("ambient_C", 35.)}};
 }
 bool before(const Json& a, const Json& b) {
     const double ta = a.at("temperature_C"), tb = b.at("temperature_C");

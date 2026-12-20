@@ -1,8 +1,16 @@
 #pragma once
 #include "types.hpp"
 
+#include <functional>
 #include <string_view>
 namespace chipcae::io::screen_receipt {
+Json write_receipt(const std::filesystem::path&,
+                   const Json& input,
+                   const Json& geometry,
+                   const Json& model,
+                   const Json& context,
+                   std::function<void(std::string_view)> checkpoint = {});
+Json read_receipt(const std::filesystem::path&, const Json& input, const Json& context);
 Json parse_json(std::string_view bytes, const Limits& limits = {});
 std::string canonical(const Json& value);
 std::string typed_hash(std::string_view kind, Json payload);
