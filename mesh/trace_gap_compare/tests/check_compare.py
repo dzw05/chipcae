@@ -72,9 +72,11 @@ def number(row, name, key):
 def check_metadata(row, case, key):
     for field in ("normal", "sides"):
         require(row[field] == case[field], f"{key}: changed {field}")
-    for field in ("sections_dbu", "branch_y_dbu", "coarse_pitch_dbu", "extraction_pitch_dbu"):
+    for field in ("sections_dbu", "branch_y_dbu", "coarse_pitch_dbu", "extraction_pitch_dbu",
+                  "reference_pitches_dbu", "extent_dbu", "sources"):
         require(json.loads(row[field]) == case[field], f"{key}: changed {field}")
-    for field in ("tile_origin_x_dbu", "tile_width_dbu", "bottom_K", "ambient_K", "h_W_m2K"):
+    for field in ("tile_origin_x_dbu", "tile_width_dbu", "bottom_K", "ambient_K", "h_W_m2K",
+                  "dbu_m", "k_base_W_mK", "k_cu_W_mK"):
         near(number(row, field, key), case[field], (key, field))
     cells = row["temperature_cells"]
     require(int(cells) == cells and cells > 0, f"{key}: temperature cell count")
@@ -107,14 +109,17 @@ def check_measurement(key, row, case, fine):
          (key, "specimen_K_W"))
     near(row["total_K_W"], (case["ambient_K"] - case["bottom_K"]) / row["bottom_W"],
          (key, "total_K_W"))
-    if method == "reference":
-        if name in CONTACTS:
-            number(row, "staircase_error_dbu3", key)
-        return
-
     # Exact integer shoelace on the disjoint fixture rings, independent of mapping.
     volume = sum(abs(area2(p)) * layer["thickness_dbu"] for layer in case["layers"]
                  for p in layer["polygons_dbu"]) / 2
+    near(number(row, "analytic_copper_dbu3", key), volume, (key, "analytic volume"))
+    if method == "reference":
+        if name in CONTACTS:
+            number(row, "staircase_error_dbu3", key)
+        else:
+            near(number(row, "copper_dbu3", key), volume, (key, "fitted reference volume"))
+        return
+
     near(number(row, "copper_dbu3", key), volume, (key, "transferred volume"))
     if name == "narrow":
         require(row.get("gap_status") in ("gap_resolved", "gap_missed"),
@@ -272,6 +277,10 @@ def check_reports(inputs, output):
                    rows[f, "before", method, "wide"][metric],
                    rows[f, "after", method, "wide"][metric], (f, method, metric, "wide"))
 
+    for dataset in (rows, performance, convergence, ranks, wide):
+        for key, row in dataset.items():
+            require(row.get("evidence") == "实测", f"{key}: missing measurement label")
+
     manifest = json.loads((output / "manifest.json").read_bytes())
     for name, sha in (("mapping", "c4106a7334a699731cd207173f4f6b98857a6e27"),
                       ("solver", "32c09f2b7d41744d7aa95f3cb7c1c9607604b196")):
@@ -351,7 +360,8 @@ class ReportValidation(unittest.TestCase):
                    section_low_K=300.25, drop_K=0.25, retention=2)
         with self.assertRaisesRegex(AssertionError, "retention"):
             check_measurement(key, row, case, {"drop_K": 0.5})
-        for field in ("coarse_pitch_dbu", "sections_dbu", "h_W_m2K"):
+        for field in ("coarse_pitch_dbu", "sections_dbu", "h_W_m2K", "sources",
+                      "extent_dbu", "reference_pitches_dbu", "k_cu_W_mK"):
             with self.subTest(field=field), self.assertRaisesRegex(AssertionError, field):
                 check_metadata(row | {field: "0"}, case, key)
 
