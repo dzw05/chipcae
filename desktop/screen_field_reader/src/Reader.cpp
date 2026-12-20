@@ -190,6 +190,20 @@ QString hash(const QByteArray& b) {
 QString signature(const QString& kind, const QJsonValue& v) {
     return hash(canonical(QJsonArray{kind, "screen-c14n/1", v}));
 }
+void keys(const QJsonObject& object,
+          std::initializer_list<const char*> allowed,
+          const QString& path) {
+    std::set<QString> names;
+    for (auto key : allowed)
+        names.insert(QString::fromLatin1(key));
+    for (auto it = object.begin(); it != object.end(); ++it)
+        if (!names.contains(it.key()))
+            fail("unknown " + path + " key: " + it.key(), "INPUT_INVALID");
+}
+void requireType(const QJsonObject& object, const char* key, QJsonValue::Type type) {
+    if (object[key].type() != type)
+        fail("invalid or missing field: " + QString(key), "INPUT_INVALID");
+}
 struct H {
     hid_t id;
     herr_t (*close)(hid_t);
@@ -246,6 +260,27 @@ struct Dataset {
             fail("invalid shape: " + path);
     }
 };
+QString attribute(hid_t object, const QString& name) {
+    H attr(H5Aopen(object, name.toUtf8(), H5P_DEFAULT), H5Aclose);
+    H type(H5Aget_type(attr.id), H5Tclose), space(H5Aget_space(attr.id), H5Sclose);
+    if (H5Tget_class(type.id) != H5T_STRING || H5Sget_simple_extent_npoints(space.id) != 1)
+        fail("invalid binding attribute: " + name);
+    if (H5Tis_variable_str(type.id) > 0) {
+        char* value = nullptr;
+        if (H5Aread(attr.id, type.id, &value) < 0)
+            fail("invalid binding attribute: " + name);
+        QString result = QString::fromUtf8(value);
+        H5free_memory(value);
+        return result;
+    }
+    auto width = H5Tget_size(type.id);
+    if (width > 4096)
+        fail("oversized binding attribute");
+    QByteArray bytes(static_cast<qsizetype>(width) + 1, '\0');
+    if (H5Aread(attr.id, type.id, bytes.data()) < 0)
+        fail("invalid binding attribute: " + name);
+    return QString::fromUtf8(bytes.constData());
+}
 herr_t links(hid_t group, const char* name, const H5L_info_t* info, void* context) {
     auto& reason = *static_cast<QString*>(context);
     if (info->type != H5L_TYPE_HARD) {
@@ -323,7 +358,7 @@ OpenResult Reader::open(const PublishedResultContext& ctx) const {
             fail("result identity differs from publication");
         const auto binding = pub["binding"].toObject();
         if (binding["preview_sha256"].toString() != ctx.confirmedPreviewSha256 ||
-            hash(canonical(ctx.previewSnapshot)) != ctx.confirmedPreviewSha256)
+            signature("preview", ctx.previewSnapshot) != ctx.confirmedPreviewSha256)
             fail("preview digest differs from user confirmation");
         std::map<QString, std::unique_ptr<QTemporaryFile>> snapshots;
         std::set<QString> names;
@@ -425,6 +460,54 @@ OpenResult Reader::open(const PublishedResultContext& ctx) const {
             fail("native signature preimage mismatch");
         if (signature("model", model["definition"]) != binding["model_hash"].toString())
             fail("model signature preimage mismatch");
+        keys(mb,
+             {"attempt_id",
+              "generation",
+              "native_version",
+              "selection_mesh_sig",
+              "native_mesh_sig",
+              "method",
+              "capability_version",
+              "process_instance",
+              "input_hash",
+              "model_id",
+              "model_hash",
+              "preview_sha256",
+              "checker_lock_sha256"},
+             "binding");
+        const auto selection = model["selection"].toObject();
+        keys(selection,
+             {"method",
+              "axes_m",
+              "partitions",
+              "refinements",
+              "method_version",
+              "selection_constraints",
+              "settings"},
+             "selection");
+        keys(model["native"].toObject(),
+             {"method", "method_version", "settings", "regions", "arrays"},
+             "native");
+        keys(model["definition"].toObject(),
+             {"read_method", "temperature_kind", "selection_mesh_sig", "native_mesh_sig"},
+             "definition");
+        keys(selection["axes_m"].toObject(), {"x", "y", "z"}, "axes");
+        keys(selection["selection_constraints"].toObject(),
+             {"resolution_mode"},
+             "selection constraints");
+        keys(selection["settings"].toObject(),
+             {"solver", "pc", "tolerances", "iteration_limit", "transfer", "process"},
+             "selection settings");
+        keys(selection["settings"].toObject()["process"].toObject(),
+             {"ranks", "threads"},
+             "process");
+        if (b.method != "cc_struct_tpfa/1")
+            fail("unsupported method: " + b.method, "UNSUPPORTED");
+        if (model["definition"].toObject()["read_method"] != "cv-cell/1" ||
+            b.readMethod != "cv-cell/1")
+            fail("unsupported read_method: " + b.readMethod, "UNSUPPORTED");
+        for (auto name : {"selection", "native", "definition"})
+            requireType(model, name, QJsonValue::Object);
         data->summary = pub["summary"].toObject();
         if (!data->summary["temperature_kind"].isString() || !data->summary["ambient_C"].isDouble())
             fail("stored temperature reference is missing", "REFERENCE_MISSING");
@@ -438,6 +521,17 @@ OpenResult Reader::open(const PublishedResultContext& ctx) const {
         std::map<std::int64_t, std::size_t> owners;
         for (const auto& value : pub["dies"].toArray()) {
             auto d = value.toObject();
+            keys(d,
+                 {"die_id", "native_region_id", "material_side", "read_method", "power_W"},
+                 "die");
+            requireType(d, "die_id", QJsonValue::String);
+            requireType(d, "native_region_id", QJsonValue::Double);
+            requireType(d, "material_side", QJsonValue::String);
+            requireType(d, "read_method", QJsonValue::String);
+            requireType(d, "power_W", QJsonValue::Double);
+            if (d["native_region_id"].toDouble() !=
+                static_cast<double>(d["native_region_id"].toInteger()))
+                fail("invalid native_region_id");
             Die die;
             die.id = d["die_id"].toString();
             die.materialSide = d["material_side"].toString();
@@ -465,6 +559,12 @@ OpenResult Reader::open(const PublishedResultContext& ctx) const {
         }
         if (data->dies.empty())
             fail("missing dies");
+        auto selected = std::find_if(data->dies.begin(), data->dies.end(), [&](const Die& die) {
+            return die.id == b.dieId && die.materialSide == b.materialSide &&
+                   die.readMethod == b.readMethod;
+        });
+        if (selected == data->dies.end())
+            fail("trusted die binding mismatch");
         H audit(H5Fopen(snapshots.at("artifacts/audit.h5")->fileName().toUtf8(),
                         H5F_ACC_RDONLY,
                         H5P_DEFAULT),
@@ -475,6 +575,13 @@ OpenResult Reader::open(const PublishedResultContext& ctx) const {
                 H5Fclose);
         checkLinks(audit.id);
         checkLinks(field.id);
+        H fieldGroup(H5Gopen2(field.id, "/VTKHDF", H5P_DEFAULT), H5Gclose);
+        if (attribute(audit.id, "schema") != "screen-audit/1")
+            fail("unsupported audit schema", "UNSUPPORTED");
+        for (auto it = mb.begin(); it != mb.end(); ++it)
+            if (attribute(audit.id, it.key()) != it.value().toString() ||
+                attribute(fieldGroup.id, it.key()) != it.value().toString())
+                fail("HDF binding mismatch: " + it.key());
         std::array<hsize_t, 3> lengths{};
         for (int d = 0; d < 3; ++d) {
             Dataset axis(audit.id, "/struct/" + QString("xyz"[d]) + "_m", true);
@@ -575,6 +682,35 @@ OpenResult Reader::open(const PublishedResultContext& ctx) const {
                     std::bit_cast<std::uint64_t>(v[i]) != std::bit_cast<std::uint64_t>(volumes[c]))
                     fail("field CV join mismatch");
             }
+        }
+        const std::uint64_t points = lengths[0] * lengths[1] * lengths[2];
+        Dataset np(field.id, "/VTKHDF/NumberOfPoints", false),
+            nc(field.id, "/VTKHDF/NumberOfCells", false),
+            ni(field.id, "/VTKHDF/NumberOfConnectivityIds", false);
+        np.expect(1);
+        nc.expect(1);
+        ni.expect(1);
+        if (np.read<std::int64_t>(0, 1)[0] != static_cast<std::int64_t>(points) ||
+            nc.read<std::int64_t>(0, 1)[0] != static_cast<std::int64_t>(count) ||
+            ni.read<std::int64_t>(0, 1)[0] != static_cast<std::int64_t>(count * 8))
+            fail("VTK geometry count mismatch");
+        Dataset offsets(field.id, "/VTKHDF/Offsets", false),
+            connectivity(field.id, "/VTKHDF/Connectivity", false);
+        offsets.expect(count + 1);
+        connectivity.expect(count * 8);
+        for (std::uint64_t begin = 0; begin < count + 1; begin += 65536) {
+            auto chunk = offsets.read<std::int64_t>(
+                begin, std::min<std::uint64_t>(65536, count + 1 - begin));
+            for (std::size_t i = 0; i < chunk.size(); ++i)
+                if (chunk[i] != static_cast<std::int64_t>((begin + i) * 8))
+                    fail("invalid VTK offset");
+        }
+        for (std::uint64_t begin = 0; begin < count * 8; begin += 65536) {
+            auto chunk = connectivity.read<std::int64_t>(
+                begin, std::min<std::uint64_t>(65536, count * 8 - begin));
+            for (auto reference : chunk)
+                if (reference < 0 || static_cast<std::uint64_t>(reference) >= points)
+                    fail("invalid VTK point reference");
         }
         for (const auto& die : data->dies)
             if (die.cvIds.empty())
