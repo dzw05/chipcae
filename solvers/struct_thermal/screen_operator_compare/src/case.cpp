@@ -196,7 +196,7 @@ std::string validate(const Json& j) {
         }
         check(load <= power);
     }
-    check(sum > 0 && std::isfinite(sum));
+    check(std::isfinite(sum));
     if (j.contains("material_blocks")) {
         std::uint64_t last = 0;
         for (const auto& block : entries(j.at("material_blocks"))) {

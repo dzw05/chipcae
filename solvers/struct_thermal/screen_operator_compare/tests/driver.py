@@ -9,12 +9,31 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "fixtures"))
-from generate import compact, projected_case
+from generate import compact, projected_case, zero_power_case
 
 
 def require(test, message):
     if not test:
         raise AssertionError(message)
+
+
+def check_zero_power(exe, root, powered):
+    input_file = root / "zero.json"
+    output = root / "zero-results"
+    input_file.write_text(compact(zero_power_case()), encoding="utf-8")
+    subprocess.run([exe, "--input", input_file, "--output", output, "--cells", "5000",
+                    "--scenario", "cold"], check=True)
+    for name in ("x_m.f8", "y_m.f8", "z_m.f8", "k_W_mK.f8"):
+        require((output / name).read_bytes() == (powered / name).read_bytes(),
+                f"zero power changed {name}")
+    report = json.loads((output / "report.json").read_bytes())
+    require([r["mode"] for r in report["matched"]] == ["sparse", "stencil", "matrix_free"],
+            "missing zero-power CLI modes")
+    for row in report["matched"]:
+        solution, = row["solutions"]
+        require(solution["zero_rhs"] and solution["residual"] == "ZERO_RHS"
+                and solution["native_relative"] is None, f"wrong zero RHS in {row['mode']}")
+    print("CLI zero power preserves geometry and produces zero RHS in all modes")
 
 
 def check_driver(exe, root):
@@ -62,6 +81,7 @@ def check_driver(exe, root):
             require(row["solutions"][i]["overall"] == "UNVERIFIED", "unsigned solve")
     require(subprocess.run(command).returncode != 0, "overwrote existing run")
     require(manifest.read_bytes() == original, "changed prior evidence")
+    check_zero_power(exe, root, output)
     case["materials"][1]["tensor"]["values_W_mK"][2] = 7
     input_file.write_text(compact(case), encoding="utf-8")
     command[4] = root / "drift"

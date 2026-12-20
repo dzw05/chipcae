@@ -52,9 +52,22 @@ def projected_case():
     return case
 
 
+def zero_power_case():
+    case = projected_case()
+    for die in case["dies"]:
+        die["power_W"] = 0
+        die["spots"] = []
+    return case
+
+
 def validation_vectors():
     raw = compact(CASE)
     yield "zero-power die and empty spots", raw, "OK"
+    yield "all dies at zero power with empty spots", compact(zero_power_case()), "OK"
+    overflow = zero_power_case()
+    for die in overflow["dies"]:
+        die["power_W"] = 1e308
+    yield "overflowing total die power", compact(overflow), "INPUT_INVALID"
     yield "duplicate key", raw.replace('{"schema"', '{"schema":"bad","schema"'), "INPUT_INVALID"
     for name, path, value in (
         ("wrong schema", ["schema"], "chipcae.Screen-case/1"),
