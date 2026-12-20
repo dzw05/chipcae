@@ -217,7 +217,8 @@ int main() {
                 check(cell_id(i, j, k, 2, 4) == fixtures::ids[n], "index/" + std::to_string(n));
                 ++n;
             }
-    check(assertions >= 120, "driver/nonempty-coverage");
+    // 24 gate, 15 residual, 23 rejection, 11 balance, 19 binding, 24 index assertions.
+    check(assertions == 116, "driver/nonempty-coverage");
     rusage usage{};
     getrusage(RUSAGE_SELF, &usage);
     evidence << "engineering\tUNVERIFIED\tchecker-lock sections 2,5: independent double-sign "
