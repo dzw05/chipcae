@@ -419,7 +419,7 @@ void mutation(std::string name, std::function<void(reference::Fixture&)> mutate)
             check(!a.synthetic_ok, "known violation accepted");
             check(std::any_of(a.items.begin(),
                               a.items.end(),
-                              [](const auto& e) { return e.status == "FAIL"; }),
+                              [](const auto& item) { return item.status == "FAIL"; }),
                   "known violation must be FAIL, not merely UNVERIFIED");
             no_eligibility(a);
         }
