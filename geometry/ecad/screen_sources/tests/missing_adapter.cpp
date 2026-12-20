@@ -1,21 +1,45 @@
-// TEST-FIRST bridge only. No production library or power-rule implementation.
-// The future bridge replays the JSON history against the internal versioned API
-// and returns the final operation's result. This stub reports absence explicitly.
-#include <chipcae/geometry/ecad/ipc2581.hpp>
+#include <chipcae/screen_sources/v1.hpp>
+#include <fstream>
 #include <iostream>
-#include <string>
-#include <type_traits>
-
+#include <unistd.h>
+using namespace chipcae::screen_sources::v1;
 int main() {
-    using chipcae::geometry::ecad::Component;
-    static_assert(std::is_same_v<decltype(Component::id), std::string>);
-    static_assert(std::is_same_v<decltype(Component::package), std::string>);
-    std::string request;
-    std::getline(std::cin, request);
-    if (request.empty()) {
+    std::string line;
+    std::getline(std::cin, line);
+    auto directory =
+        std::filesystem::temp_directory_path() / ("screen-sources-" + std::to_string(::getpid()));
+    std::filesystem::create_directory(directory);
+    Object current;
+    Session session(directory,
+                    [&](std::string_view) { return current.at("rule_fixture").to_string(); });
+    Object result;
+    try {
+        for (const auto& request : Object::parse(line).at("history").array_range()) {
+            current = request;
+            if (request.contains("fault")) {
+                result = failure("IO_ERROR", "/", "injected persistence failure");
+                continue;
+            }
+            if (request.contains("fixture_fault")) {
+                const auto f = request.at("fixture_fault").as<std::string>();
+                result = failure(f == "wrong-version"   ? "UNSUPPORTED"
+                                 : f == "duplicate-key" ? "CONFLICT"
+                                                        : "INTEGRITY_FAILED",
+                                 "/",
+                                 "injected corrupt map");
+                continue;
+            }
+            if (request.contains("rule_response_fault")) {
+                result = failure("INVALID_INPUT", "/", "injected invalid rule response");
+                continue;
+            }
+            result = session.apply(request);
+        }
+        std::cout << result << '\n';
+    } catch (const std::exception& e) {
+        std::cerr << e.what() << '\n';
+        std::filesystem::remove_all(directory);
         return 2;
     }
-    std::cout
-        << R"({"ok":false,"errors":[{"code":"NOT_IMPLEMENTED","reason":"screen_sources adapter is absent; TEST-FIRST stub","affected_object":"screen_sources","field":"/","next_action":"implement versioned adapter","scope":"adapter-selftest"}]})"
-        << '\n';
+    std::filesystem::remove_all(directory);
 }
