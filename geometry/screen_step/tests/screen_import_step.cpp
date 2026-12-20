@@ -1,4 +1,5 @@
 #include "chipcae/screen_step/import_v1.hpp"
+#include "step_inspection.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -51,14 +52,34 @@ void success(const ImportRequestV1& r) {
     auto out = resolve_materials(r);
     require(out.code == "OK", "expected OK, got " + out.code);
     require(!out.eligible, "missing checker lock must keep eligible=false");
-    for (int k = 0; k < 2; ++k)
-        for (int j = 0; j < 3; ++j)
-            for (int i = 0; i < 4; ++i) {
+    for (int k = 0; k < static_cast<std::int64_t>(r.axes_um[2].size() - 1); ++k)
+        for (int j = 0; j < static_cast<std::int64_t>(r.axes_um[1].size() - 1); ++j)
+            for (int i = 0; i < static_cast<std::int64_t>(r.axes_um[0].size() - 1); ++i) {
                 int count = 0;
                 for (const auto& b : out.blocks) {
                     const auto& v = b.bounds;
-                    if (i >= v[0] && i < v[1] && j >= v[2] && j < v[3] && k >= v[4] && k < v[5])
+                    if (i >= v[0] && i < v[1] && j >= v[2] && j < v[3] && k >= v[4] && k < v[5]) {
                         ++count;
+                        std::string region = r.layers[k], material = r.materials.front(), die;
+                        std::int64_t source = 0;
+                        for (const auto& o : r.objects)
+                            if (r.axes_um[0][i] >= o.bounds_um[0] &&
+                                r.axes_um[0][i] < o.bounds_um[1] &&
+                                r.axes_um[1][j] >= o.bounds_um[2] &&
+                                r.axes_um[1][j] < o.bounds_um[3] &&
+                                r.axes_um[2][k] >= o.bounds_um[4] &&
+                                r.axes_um[2][k] < o.bounds_um[5]) {
+                                region = o.id;
+                                material = o.material;
+                                die = o.die ? o.id : "";
+                                source =
+                                    o.die ? -1
+                                          : static_cast<std::int64_t>(std::get<double>(o.block_id));
+                            }
+                        require(b.region == region && b.material == material && b.die == die &&
+                                    b.source == source,
+                                "cell ownership changed");
+                    }
                 }
                 require(count == 1, "each cell must be covered exactly once");
             }
@@ -127,6 +148,7 @@ int main() {
             r.objects[0].block_id = ids[0];
             b.block_id = ids[1];
             r.objects.insert(r.objects.begin() + 1, b);
+            r.placed.push_back({b.id, b.material, {}});
             if (ids[0] < ids[1])
                 success(r);
             else
@@ -177,6 +199,7 @@ int main() {
     run("same material sources stay separate", [&] {
         auto r = base;
         r.objects[0].material = "M1";
+        r.placed[0].material = "M1";
         success(r);
         require(resolve_materials(r).blocks.size() == 7, "sources merged");
     });
@@ -188,6 +211,7 @@ int main() {
                     auto r = base;
                     // Unit-grid boxes meet at a face, edge, or point. All span their layer.
                     r.axes_um[2] = {0, 80, 160, 240};
+                    r.layers.push_back("L3");
                     auto& a = r.objects[1];
                     auto& b = r.objects[2];
                     a.bounds_um = {0, 160, 0, 80, 80, 160};
@@ -198,7 +222,6 @@ int main() {
                         b.bounds_um[4] = 160;
                         b.bounds_um[5] = 240;
                         b.layer = "L3";
-                        r.layers.push_back("L3");
                     }
                     if (pair >= 1) {
                         a.die = false;
@@ -211,6 +234,7 @@ int main() {
                         die.id = "D3";
                         die.bounds_um = {0, 80, 160, 240, 80, 160};
                         r.objects.push_back(die);
+                        r.placed.push_back({die.id, die.material, {}});
                     }
                     success(r);
                 });
@@ -223,6 +247,30 @@ int main() {
         r.placed[1].id = "die";
         r.placed[2].id = "Die";
         success(r);
+    });
+    invalid("fewer layers than intervals", [](auto& r) { r.axes_um[2].push_back(240); });
+    invalid("more layers than intervals", [](auto& r) { r.layers.push_back("L3"); });
+    invalid("unrelated placement", [](auto& r) { r.placed[0].id = "absent"; });
+    invalid("contradictory placement material", [](auto& r) { r.placed[0].material = "M1"; });
+    invalid("missing placement binding", [](auto& r) { r.placed.pop_back(); });
+    invalid("duplicate placement binding", [](auto& r) { r.placed.push_back(r.placed[0]); });
+    for (bool along_y : {false, true})
+        run("layer and object identity collision", [&] {
+            auto r = base;
+            r.objects[0].id = "L1";
+            r.placed[0].id = "L1";
+            if (along_y)
+                r.objects[0].bounds_um = {0, 320, 80, 160, 0, 80};
+            success(r);
+        });
+    run("document-free topology evidence unavailable", [&] {
+        auto r = fixture();
+        auto source = std::make_shared<chipcae::geometry::detail::StepShape>(*r.imported.source);
+        source->document.Nullify();
+        r.imported.source = source;
+        auto out = recognize_boxes(r);
+        require(out.code == "UNVERIFIED", "missing recognition evidence must be explicit");
+        require(out.boxes.empty() && out.blocks.empty(), "unverified exposed partial model");
     });
     invalid("boundary absent from axis plan", [](auto& r) { r.axes_um[0] = {0, 160, 240, 320}; });
     invalid("empty id", [](auto& r) { r.objects[0].id.clear(); });
@@ -302,5 +350,5 @@ int main() {
               << usage.ru_maxrss * 1024L << " wall_s="
               << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()
               << '\n';
-    return failed || executed != planned || executed != 62 ? 1 : 0;
+    return failed || executed != planned || executed != 71 ? 1 : 0;
 }

@@ -3,7 +3,8 @@ Implementation notes (candidate)
 -------------------------------
 `recognize_boxes` consumes retained OCCT topology, requires one solid with six
 axis aligned planar faces, twelve linear edges and eight vertices, and preserves
-cumulative XCAF occurrence placement. Integer micrometre conversion is exact:
+cumulative XCAF occurrence placement. Without an XCAF document, recognition
+returns UNVERIFIED because occurrence-level solid evidence is unavailable. Integer micrometre conversion is exact:
 nonintegral binary64 projections return UNVERIFIED, with no snapping tolerance.
 `resolve_materials` accepts the separately prepared object table, validates grid
 bounds, layer membership, safe block numbers and positive volume intersections,

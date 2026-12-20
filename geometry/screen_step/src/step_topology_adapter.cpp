@@ -4,14 +4,12 @@
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepCheck_Analyzer.hxx>
-#include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <TDF_LabelSequence.hxx>
 #include <TDataStd_Name.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
-#include <TopoDS_Compound.hxx>
 #include <XCAFDoc_DocumentTool.hxx>
 #include <XCAFDoc_ShapeTool.hxx>
 #include <algorithm>
@@ -24,18 +22,6 @@ namespace chipcae::screen_step {
 namespace {
 namespace detail = geometry::detail;
 TopoDS_Shape body_shape(const detail::StepShape& source, std::string_view body) {
-    if (source.document.IsNull()) {
-        BRep_Builder builder;
-        TopoDS_Compound shape;
-        builder.MakeCompound(shape);
-        bool found = false;
-        for (int i = 1; i <= source.faces.Extent(); ++i)
-            if (static_cast<std::size_t>(i) <= source.names.size() && source.names[i - 1] == body) {
-                builder.Add(shape, source.faces(i));
-                found = true;
-            }
-        return found ? TopoDS_Shape(shape) : TopoDS_Shape{};
-    }
     auto tool = XCAFDoc_DocumentTool::ShapeTool(source.document->Main());
     TopoDS_Shape result;
     std::function<void(TDF_Label, std::string, TopLoc_Location)> visit;
@@ -80,6 +66,8 @@ ResultV1 recognize_boxes(const ImportRequestV1& r) {
                 1)
             return {"INPUT_INVALID", {}, {}, false};
     }
+    if (r.imported.source->document.IsNull())
+        return {"UNVERIFIED", {}, {}, false};
     ResultV1 out{"OK", {}, {}, false};
     for (const auto& o : r.objects) {
         auto shape = body_shape(*r.imported.source, o.occurrence);
