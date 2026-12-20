@@ -161,6 +161,10 @@ std::string_view ax_status(const Delta& d) {
     return pass ? "PASS" : "FAIL";
 }
 OperatorCheck compare_ax(const Field& a, const Field& b) {
+    for (const auto* field : {&a, &b})
+        for (double value : *field)
+            if (!std::isfinite(value))
+                return {{}, 1e-12, operator_rule, false, "FAIL"};
     auto delta = difference(a, b, "W");
     const auto status = ax_status(delta);
     return {std::move(delta), 1e-12, operator_rule, false, std::string(status)};
