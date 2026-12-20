@@ -31,6 +31,8 @@
   "strict-json-11",
   "binary64-roundtrip",
   "receipt-model-all-fields-roundtrip",
+  "receipt-package-all-fields-roundtrip",
+  "stricter-applicable-gate",
   "independent-power-and-moments",
   "die-search-no-spots",
   "die-search-full-coverage",

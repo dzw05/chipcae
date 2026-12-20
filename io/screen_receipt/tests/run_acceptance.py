@@ -208,6 +208,28 @@ def roundtrip(s):
     require(got['eligible'] is False, 'synthetic result acquired engineering eligibility')
 
 
+@case('receipt-package-all-fields-roundtrip')
+def receipt_roundtrip(s):
+    root,original=s.package('roundtrip-complete')
+    got=s.ok('read_receipt',path=str(root),expected_case=s.input,expected_context=s.vectors)
+    require(got['receipt']==original, 'receipt bindings, loads, checks, cost or files changed')
+    # JSON equality alone ignores integer/float and signed-zero distinctions.
+    def bits(value):
+        if isinstance(value,float): return ('f8',struct.pack('<d',value).hex())
+        if isinstance(value,list): return [bits(x) for x in value]
+        if isinstance(value,dict): return {k:bits(v) for k,v in value.items()}
+        return (type(value).__name__,value)
+    require(bits(got['receipt'])==bits(original), 'receipt numeric types or f8 bits changed')
+
+
+@case('stricter-applicable-gate')
+def stricter_gate(s):
+    value=math.nextafter(2e-10,math.inf)
+    got=s.ok('numerical_gate',gate='residual_relative',value_hex=value.hex(),
+             mandatory_evidence=True,applicable_limits_hex=[(3e-10).hex(),(2e-10).hex()])
+    require(got['status']=='FAIL', 'less strict common threshold overrode applicable gate')
+
+
 @case('independent-power-and-moments')
 def power(s):
     rows=s.geometry['source_rows']
@@ -235,6 +257,7 @@ for variant in ('no-spots','full-coverage','partial-intersection','tied-peaks','
         value=copy.deepcopy(s.input)
         if variant=='no-spots': value['dies'][0]['spots']=[]
         if variant=='full-coverage': value['dies'][0]['spots'][0]['rect_um']=[0,0,160,160]
+        if variant=='partial-intersection': value['dies'][0]['spots'][0]['rect_um']=[61,33,101,73]
         grid=s.gen.structured(value)
         got=s.ok('search_dies',case=value,cells=grid['cells'],source_rows=grid['source_rows'])
         require([d['die_id'] for d in got['dies']] == ['D1','D2'], 'lost zero-power neighbor')
@@ -243,6 +266,10 @@ for variant in ('no-spots','full-coverage','partial-intersection','tied-peaks','
             require(len(die['candidates']) == len(cells), 'candidate lost, including ties')
             require(sorted(p['cv_id'] for p in die['candidates']) == [c['cv_id'] for c in cells],
                     'candidate support not bijective')
+            keys=[(-p['temperature_C'],p['die_id'].encode(),*p['xyz_um'],
+                   p['material_side'].encode(),p['cv_id'],tuple(p['parts']))
+                  for p in die['candidates']]
+            require(keys==sorted(keys), 'candidate tie order differs from contract')
             weighted=math.fsum(c['T_cell_K']*c['volume_m3'] for c in cells)/math.fsum(c['volume_m3'] for c in cells)-273.15
             require(abs(die['mean_C']-weighted)<=1e-12, 'mean not volume weighted')
             if die['die_id']=='D1' and variant=='full-coverage':
@@ -426,7 +453,7 @@ for fault in AUDIT_FAULTS:
             'wrong-z-contiguous-order':('/struct/cv_dof','reverse'),
             'substituted-CSR':('/eq/substituted_CSR','add'),
             'missing-order':('/struct/order','delete'),
-            'bad-MG-reference':('/struct/mg','delete')}
+            'bad-MG-reference':('/struct/mg_arrays','delete')}
         path,edit=edits[fault]
         if edit=='material-evidence':
             model_path=root/'artifacts/model.json'
