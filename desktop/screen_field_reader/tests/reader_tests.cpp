@@ -89,7 +89,7 @@ void run(const QString& name, const std::function<void()>& body) {
     std::cout << "CASE " << name.toStdString() << (failures == before ? " PASS" : " FAIL")
               << std::endl;
 }
-bool seed(SelectionModel& model, const OpenResult& valid) {
+bool seed(SelectionModel& model, const OpenResult& valid, const QJsonObject& expectedBinding) {
     check(valid.field != nullptr,
           "valid stored field must open; got " + valid.error.code + ": " + valid.error.reason);
     if (!valid.field)
@@ -97,7 +97,7 @@ bool seed(SelectionModel& model, const OpenResult& valid) {
     check(model.trySelect(valid.field, "Die-A"), "initial selection must succeed");
     const auto snapshot = model.snapshot();
     check(snapshot.dieId == "Die-A" && snapshot.revision == 1 &&
-              snapshot.binding.resultId == "result-Synthetic-001",
+              snapshot.binding == binding(expectedBinding),
           "selection must match independently prewritten before snapshot");
     return true;
 }
@@ -189,6 +189,16 @@ int main(int argc, char** argv) {
         check(field.readCells(24, 1).empty() && field.readCells(23, UINT64_MAX).empty(),
               "out-of-range and overflowing chunks must be rejected");
         dies(field, expected["die_ids"].toArray());
+        SelectionModel selection;
+        check(selection.trySelect(opened.field, "Die-A"), "select powered die");
+        check(selection.trySelect(opened.field, "die-a"), "select case-sensitive zero-power die");
+        const auto before = selection.snapshot();
+        check(before.dieId == "die-a" && before.revision == 2 &&
+                  before.binding.materialSide == "silicon-a" &&
+                  before.binding.readMethod == "cv-cell/1",
+              "selection preserves zero-power die identity and side");
+        check(!selection.trySelect(opened.field, "DIE-A") && selection.snapshot() == before,
+              "unknown case-variant die rejected atomically");
     });
     const auto cases = negative["cases"].toArray();
     check(cases.size() == 38, "all 38 prewritten negative cases must be present");
@@ -198,7 +208,7 @@ int main(int argc, char** argv) {
         run(name, [&] {
             SelectionModel selection;
             const auto initial = reader.open(good);
-            seed(selection, initial);
+            seed(selection, initial, nonSquare["binding"].toObject());
             const auto before = selection.snapshot();
             LivePort live;
             if (name == "stale_field")
@@ -241,7 +251,7 @@ int main(int argc, char** argv) {
     run("history-and-live-revalidation", [&] {
         SelectionModel selection;
         const auto opened = reader.open(good);
-        seed(selection, opened);
+        seed(selection, opened, nonSquare["binding"].toObject());
         LivePort live;
         ReaderWidget widget(selection, live);
         widget.display(opened, "Die-A");
