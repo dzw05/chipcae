@@ -30,3 +30,6 @@ fixtures/expected.json 是事前手算值；fixtures/generate.py 只生成合成
 
 本次按计划实现，无范围偏离。A10 acceptance.md 在本工作树尚未合入，暂按本卡简报计数，
 合入后仍需逐项核对；未设性能通过线。
+
+计划补充：叶构建生成 score_bench 可执行脚本，供 slot.sh --bench 构建目录 ./score_bench 使用；
+该入口生成临时万题输入、仅评分一次并逐项断言，性能不设门限，不增加 CTest 注册。
