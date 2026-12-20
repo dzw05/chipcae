@@ -164,6 +164,9 @@ def run(exe):
     assert len(names) == len(set(names)) and len(names) == 64, 'extended inventory missing/duplicate'
     from harness_integrity import inventory, validate_row
     inventory(json.loads(Path(__file__).with_name('required_extended.json').read_text()), names)
+    bad = physical()
+    bad['spot'] = dict(bounds=[0, .5], power=1)
+    cases.append(('regression.truncated_spot', 'eccentric.moments', 'REJECT', bad, 'validation.reference'))
     with tempfile.TemporaryDirectory(prefix='account-physical-') as directory:
         for name, item, expected, fixture, diagnostic in cases:
             started = time.monotonic()

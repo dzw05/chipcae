@@ -354,6 +354,7 @@ J compute(const J& f, const std::string& item) {
     }
     if (item == "eccentric.moments") {
         auto b = values(f["spot"]["bounds"]);
+        require(b.size() == 6, "validation.reference");
         double q = num(f["spot"]["power"]);
         std::vector<double> gm(3), lm(3);
         for (std::size_t d = 0; d < 3; ++d) {
