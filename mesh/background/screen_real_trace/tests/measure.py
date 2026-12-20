@@ -57,6 +57,8 @@ def invoke(cli, manifest, output, name, million):
                   tree_pss_bytes=pss * 1024)
     with Path("trace-real-costs.jsonl").open("a", encoding="utf-8") as stream:
         print(json.dumps(result), file=stream)
+    # Remote builds retain the test log even when the build tree is discarded.
+    print("CLI", json.dumps(result), (work / "stdout").read_text(encoding="utf-8").strip())
     if million:
         print("whole-process measurement", result)
         if code == 0:

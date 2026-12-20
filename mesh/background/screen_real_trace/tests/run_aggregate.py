@@ -9,6 +9,7 @@ import traceback
 import xml.etree.ElementTree as ET
 
 import evidence
+import layout_integral
 import measure
 import reference_geometry as geometry
 
@@ -54,6 +55,8 @@ class Run:
             return
         # JSON round-trip normalizes the fixture's polygon tuples to lists.
         arrays = evidence.check_output(output, json.loads(text), report)
+        if self.name in ("ring", "odb", "gap", "span", "scalar", "change-axes", "change-connections"):
+            layout_integral.check_layout(self.source, self.manifest, arrays)
         return report, arrays
 
 
@@ -180,6 +183,8 @@ INVALID = {
     "reversed-axis": ("grid_m", lambda m: m["grid_m"]["y"].reverse()),
     "equal-axis": ("grid_m", lambda m: m["grid_m"].update(x=[0, 0, 6e-6])),
     "missing-interface": ("grid_m", lambda m: m["grid_m"]["z"].pop(2)),
+    "volume-overflow": ("grid_m", lambda m: m["grid_m"].update(x=[0, 1e200], y=[0, 1e200])),
+    "volume-underflow": ("grid_m", lambda m: m["grid_m"].update(x=[0, 1e-200], y=[0, 1e-200])),
     # Exceeds the mapper's uint32 count before any cell allocation.
     "cell-overflow": ("grid_m", lambda m: m["grid_m"].update(
         x=[i * 2e-10 for i in range(30001)], y=[i * 2e-10 for i in range(30001)])),

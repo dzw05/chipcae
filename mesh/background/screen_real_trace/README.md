@@ -131,3 +131,27 @@ No compilation, linking, CTest or performance measurement ran on that worker;
 linked-library provenance and all projection assertions remain unverified.
 The dependency must be supplied by the build environment before further
 verification. This configuration result does not establish functional success.
+
+## 离线配置与实接续验
+
+上段保留首次失败记录。该次派发的选项缺少 `CHIPCAE_ENABLE_ECAD` 与
+`CHIPCAE_ENABLE_JSONCONS`。此前只在函数内赋值，读取缓存的构建器无法判断
+需要哪些离线包。独立源码配置现在默认将两项写为 `BOOL=ON`。可通过
+`CMAKE_PREFIX_PATH` 指定 jsoncons 安装前缀。断网时应另外提供仓库依赖脚本
+所需的 miniz、Clipper2 与 Expat 包或对应的 `FETCHCONTENT_SOURCE_DIR_*`
+源码目录。父项目已提供目标时直接链接，委托本叶构建依赖时保留父项目设置，
+显式关闭所需依赖会使源码配置失败。
+
+在包含上述合入提交的 `543faca0` 上，显式开启两项后，盒子 Release 构建和
+原聚合均返回 0，合成功能 55/55。链接命令和 CLI 符号表确认调用
+`chipcae::mesh::trace::map_traces`，本次源码构建的
+`deps/mesh/background/libchipcae_mesh_background.a` SHA-256 为
+`3ba2b642b7f221d6db5c4e182be996934400c028ea4fb492dad17ffaf42d828a`。
+库摘要与工具链相关，后续每次聚合在测试日志中另记实际库路径和摘要。
+
+独立积分检查直接读取合成 IPC XML、ODB++ ZIP 中的矩形、孔和层厚，按清单
+连接的起止层加入补柱。以原件边界和网格线分区，用有理数逐块累计并集体积，
+与输出的逐格体积分数和逐层体积核对。该方法只覆盖这些合成矩形用例。
+独立单配置构建目录中的 `./screen-trace-bench` 单独执行同一个百万格合成投影，
+记录 GNU time 高水位和进程树 RSS/PSS。测试和跑分均不执行热解。
+铜体积、跨层、连通性与真板验收仍为 UNVERIFIED，保留 `eligible=false`。

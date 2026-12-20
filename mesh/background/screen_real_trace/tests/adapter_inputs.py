@@ -11,6 +11,20 @@ import run_aggregate
 from run_aggregate import evidence, generate
 
 
+def check_build(record, cache=None):
+    info = dict(line.split("=", 1) for line in Path(record).read_text().splitlines())
+    assert sha256(Path(info["header"]).read_bytes()).hexdigest() == info["sha256"]
+    library = Path(info["library"])
+    print("mapper header", info["sha256"], "library", library,
+          "SHA256", sha256(library.read_bytes()).hexdigest())
+    if cache:
+        # Standalone offline builds select dependency packages from the cache.
+        entries = Path(cache).read_text().splitlines()
+        missing = [name for name in ("CHIPCAE_ENABLE_ECAD", "CHIPCAE_ENABLE_JSONCONS")
+                   if f"{name}:BOOL=ON" not in entries]
+        assert not missing, f"missing dependency switches in CMake cache: {missing}"
+
+
 def check_inputs(executable):
     if not __debug__:
         raise RuntimeError("Python assertions must be enabled")
@@ -36,4 +50,5 @@ if __name__ == "__main__":
     # The component test can never substitute for the CLI or skip its branches.
     status = run_aggregate.main(Path(sys.argv[1]).resolve())
     check_inputs(Path(sys.argv[2]).resolve())
+    check_build(*sys.argv[3:])
     sys.exit(status)

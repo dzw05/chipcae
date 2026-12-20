@@ -257,6 +257,8 @@ void files(ManifestV1& m, const fs::path& root) {
 void grid(ManifestV1& m, const Json& axes) {
     fields(axes, "grid_m", {"x", "y", "z"});
     m.cells = 1;
+    // On a Cartesian grid the extrema occur at combinations of axis extrema.
+    long double smallest = 1, largest = 1;
     for (std::size_t d = 0; d < 3; ++d) {
         const std::string key(1, "xyz"[d]);
         const auto& values = axes.at(key);
@@ -266,13 +268,23 @@ void grid(ManifestV1& m, const Json& axes) {
             invalid(path, "cell count overflow");
         m.cells *= values.size() - 1;
         auto& axis = m.axes_m[d];
+        double narrowest = std::numeric_limits<double>::max(), widest = 0;
         for (const auto& v : values.array_range()) {
             double x = number(v, path);
-            if (!axis.empty() && (!(x > axis.back()) || !std::isfinite(x - axis.back())))
-                invalid(path, "strictly increasing finite intervals required");
+            if (!axis.empty()) {
+                const double width = x - axis.back();
+                if (!(width > 0) || !std::isfinite(width))
+                    invalid(path, "strictly increasing finite intervals required");
+                narrowest = std::min(narrowest, width);
+                widest = std::max(widest, width);
+            }
             axis.push_back(x);
         }
+        smallest *= narrowest;
+        largest *= widest;
     }
+    if (largest > std::numeric_limits<double>::max() || !(static_cast<double>(smallest) > 0))
+        invalid("grid_m", "cell volume outside positive binary64 range");
     if (m.cells > 1000000)
         throw Error{"grid_m", "BUDGET_EXCEEDED I25 structured cell limit"};
     const auto& z = m.axes_m[2];
