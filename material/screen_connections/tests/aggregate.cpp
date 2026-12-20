@@ -73,6 +73,10 @@ void run(const std::string& name,
     const auto r = assess_v1(in);
     check(r.accepted, name + " accepted");
     check(r.connections == connections, name + " topology");
+    check(r.connection_sources.size() == r.connections.size(), name + " source count");
+    for (std::size_t i = 0; i < r.connections.size() && i < r.connection_sources.size(); ++i)
+        check(r.connection_sources[i] == r.connections[i] + "/P1/7/synthetic/fixture:7",
+              name + " connection-specific source");
     check(r.duplicate_contributions == 0, name + " no duplicate contributions");
     check(!r.eligible, name + " ineligible without formal signoff");
     check(r.equivalence == "UNVERIFIED" && !r.owner.empty() && !r.criterion.empty(),
@@ -160,6 +164,7 @@ int main() {
         in.features[0].first = first;
         in.features[0].last = first + 1;
         in.length = 1;
+        in.model.vias[0].dielectric_layers.clear();
         in.model.vias[0].start_layer = "L" + std::to_string(first);
         in.model.vias[0].end_layer = "L" + std::to_string(first + 1);
         run("equal-length-layer-" + std::to_string(first), in, {"V1"}, 2, 0, 2, 8);
@@ -175,6 +180,9 @@ int main() {
     auto other = in.features[0];
     other.id = "V2";
     in.features.push_back(other);
+    auto matching = in.model.vias[0];
+    matching.id = other.id;
+    in.model.vias.push_back(matching);
     run("different-id-same-geometry", in, {"V1", "V2"}, 2, 0, 2, 4);
     in = base();
     in.projected = {{0, 0, 0.5, 2}};
@@ -266,6 +274,9 @@ int main() {
     other = in.features[0];
     other.id = "v1";
     in.features.push_back(other);
+    matching = in.model.vias[0];
+    matching.id = other.id;
+    in.model.vias.push_back(matching);
     run("case-sensitive-identities", in, {"V1", "v1"}, 2, 0, 2, 4);
     in = base();
     // Square annulus: outer 2x2 minus inner 1x1, represented without filling the hole.
@@ -281,6 +292,9 @@ int main() {
     other.id = "distinct";
     other.copper = {{1, 0, 1.5, 2}};
     in.features.push_back(other);
+    matching = in.model.vias[0];
+    matching.id = other.id;
+    in.model.vias.push_back(matching);
     in.model.layers[0].thickness_m = 0.25;
     in.model.layers[1].thickness_m = 2.5;
     run("distinct-parallel-thickness", in, {"V1", "distinct"}, 3, 0, 3, 6);
@@ -299,7 +313,47 @@ int main() {
     in.features[0].last = 1;
     in.nx = in.ny = std::numeric_limits<unsigned>::max();
     reject("two-layer-vector-capacity", in);
-    check(executed.size() == 59, "coverage manifest: all 59 vectors executed");
+    in = base();
+    in.model.vias.clear();
+    reject("missing-via-evidence", in);
+    in = base();
+    in.model.vias[0].id = "unrelated";
+    reject("unmatched-via-evidence", in);
+    in = base();
+    in.model.vias[0].end_layer = "L3";
+    in.model.vias[0].dielectric_layers = {1, 2};
+    reject("mismatched-feature-span", in);
+    for (const auto& indices : std::vector<std::vector<std::size_t>>{{}, {99}, {0}, {1, 1}, {2}}) {
+        in = base();
+        in.model.vias[0].dielectric_layers = indices;
+        reject("invalid-dielectrics-" + std::to_string(executed.size()), in);
+    }
+    in = base();
+    in.model.layers[1].copper = true;
+    in.model.vias[0].dielectric_layers.clear();
+    run("copper-interior", in, {"V1"}, 2, 0, 2, 4);
+    in = base();
+    auto unrelated = in.model.vias[0];
+    unrelated.id = "unrelated";
+    unrelated.plating_reference = "unrelated";
+    in.model.vias.insert(in.model.vias.begin(), unrelated);
+    run("unrelated-via-first", in, {"V1"}, 2, 0, 2, 4);
+    std::reverse(in.model.vias.begin(), in.model.vias.end());
+    run("unrelated-via-last", in, {"V1"}, 2, 0, 2, 4);
+    in = base();
+    in.model.vias.push_back(in.model.vias[0]);
+    reject("ambiguous-via-id", in);
+    in = base();
+    in.conductivity = std::numeric_limits<double>::max();
+    reject("conductance-intermediate-overflow", in);
+    in = base();
+    in.length = std::numeric_limits<double>::min();
+    in.conductivity = std::numeric_limits<double>::max() / 4;
+    reject("conductance-division-overflow", in);
+    in = base();
+    in.model.layers[0].thickness_m = std::numeric_limits<double>::max();
+    reject("cell-volume-overflow", in);
+    check(executed.size() == 74, "coverage manifest: all 74 vectors executed");
     rusage usage{};
     getrusage(RUSAGE_SELF, &usage);
     std::cout << "vectors=" << executed.size() << " failures=" << failures << " wall_s="
