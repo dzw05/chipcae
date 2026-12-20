@@ -183,6 +183,9 @@ def vectors():
     add('nonfinite_field',g,diagnostic='validation.finite')
     g=fixture(); g['cells'][0]['volume']=0
     add('zero_volume',g,diagnostic='validation.volume')
+    g=fixture()
+    g['native_residual']=dict(roundtrip=[-0.0, 1.0000000000000002, 5e-324, 1.7976931348623157e308])
+    add('native_f8_roundtrip',g)
     return out
 
 
@@ -215,7 +218,7 @@ def run(exe):
                 assert report['engineering'] and all(r['status']=='UNVERIFIED' for r in report['engineering'])
                 if name.startswith('native_') and not diagnostic:
                     evidence=next(r for r in report['engineering'] if r['case_id']=='engineering.native_residual_zero_rhs_underflow')
-                    assert evidence['observed']==f['native_residual'] and evidence['status']=='UNVERIFIED'
+                    assert exact(evidence['observed'],f['native_residual']) and evidence['status']=='UNVERIFIED'
                 assert report['cost']['cells']==len(f['cells'])
                 assert report['cost']['self_peak_rss_bytes']>0
                 assert report['cost']['exchange_bytes']==report['cost']['input_bytes']+len(p.stdout.encode())

@@ -499,7 +499,8 @@ J compute(const J& f, const std::string& item) {
 void canonical_numbers(Json& value) {
     if (value.is_double()) {
         const double x = value.as<double>();
-        if (std::isfinite(x) && std::trunc(x) == x && std::abs(x) < 9007199254740992.0)
+        if (std::isfinite(x) && std::trunc(x) == x && std::abs(x) < 9007199254740992.0 &&
+            !(x == 0 && std::signbit(x)))
             value = static_cast<std::int64_t>(x);
     } else if (value.is_array()) {
         for (auto& x : value.array_range())
