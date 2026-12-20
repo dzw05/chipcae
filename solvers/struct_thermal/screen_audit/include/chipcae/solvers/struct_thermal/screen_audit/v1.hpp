@@ -54,4 +54,28 @@ struct Replay {
 };
 Error replay(const ProductionAuditViewV1&, Replay&);
 Error write_f8(const std::string& path, std::span<const double>, std::size_t chunk);
+struct Halfcell {
+    double g1, g2, G, difference;
+};
+Halfcell check_halfcell(double area, double d1, double d2, double k1, double k2, double production);
+struct Balance {
+    std::array<bool, 4> side_pass;
+    double global, external_minus_injected, cell_sum, internal_jump_sum;
+    std::size_t argmax;
+};
+Balance balance(std::span<const double, 6> sides,
+                std::span<const double> source,
+                double rated,
+                std::span<const double> cells,
+                std::span<const double> jumps);
+struct GridInputV1 {
+    std::array<std::vector<double>, 3> axes;
+    std::vector<double> rhs, x, source, volume;
+    std::vector<std::size_t> block_id, tensor, region, tensor_kind;
+    std::vector<std::array<std::size_t, 6>> bounds;
+    std::vector<std::array<double, 3>> conductivity;
+    std::vector<std::size_t> cv_dof, boundary_cv, boundary_side;
+};
+// Structural validation alone does not certify production provenance or eligibility.
+Error validate(const GridInputV1&);
 } // namespace chipcae::solvers::struct_thermal::screen_audit::v1

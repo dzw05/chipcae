@@ -173,4 +173,119 @@ Error write_f8(const std::string& path, std::span<const double> values, std::siz
     ok = H5Fclose(file) >= 0 && ok;
     return ok ? Error{} : Error{"write", "HDF5 chunk write failed; partial file retained"};
 }
+
+Halfcell
+check_halfcell(double area, double d1, double d2, double k1, double k2, double production) {
+    double g1 = area * k1 / d1, g2 = area * k2 / d2;
+    double G = 1 / (1 / g1 + 1 / g2);
+    return {g1, g2, G, production - G};
+}
+Balance balance(std::span<const double, 6> sides,
+                std::span<const double> source,
+                double rated,
+                std::span<const double> cells,
+                std::span<const double> jumps) {
+    Balance r{};
+    long double ext = 0, injected = 0, cs = 0, js = 0;
+    for (std::size_t a = 0; a < 6; ++a) {
+        ext += sides[a];
+        if (a < 4)
+            r.side_pass[a] = compare(Gate::side, sides[a]);
+    }
+    for (auto v : source)
+        injected += v;
+    for (std::size_t c = 0; c < cells.size(); ++c) {
+        cs += cells[c];
+        if (std::abs(cells[c]) > std::abs(cells[r.argmax]))
+            r.argmax = c;
+    }
+    for (auto v : jumps)
+        js += v;
+    r.global = static_cast<double>(ext - rated);
+    r.external_minus_injected = static_cast<double>(ext - injected);
+    r.cell_sum = static_cast<double>(cs);
+    r.internal_jump_sum = static_cast<double>(js);
+    return r;
+}
+Error validate(const GridInputV1& g) {
+    std::array<std::size_t, 3> n{};
+    for (std::size_t a = 0; a < 3; ++a) {
+        auto& axis = g.axes[a];
+        if (axis.size() < 2)
+            return {"validate", "empty axis"};
+        n[a] = axis.size() - 1;
+        for (std::size_t i = 0; i < axis.size(); ++i)
+            if (!std::isfinite(axis[i]) || (i && !(axis[i] > axis[i - 1])))
+                return {"validate", "invalid axis"};
+    }
+    std::size_t count;
+    if (auto e = checked_shape(n, count))
+        return e;
+    for (auto* values : {&g.rhs, &g.x, &g.source, &g.volume}) {
+        if (values->size() != count)
+            return {"validate", "truncated cell array"};
+        for (auto v : *values)
+            if (!std::isfinite(v))
+                return {"validate", "nonfinite"};
+    }
+    for (auto v : g.volume)
+        if (!(v > 0))
+            return {"validate", "nonpositive volume"};
+    if (g.tensor_kind.empty() || g.tensor_kind.size() != g.conductivity.size())
+        return {"validate", "tensor shape"};
+    for (std::size_t q = 0; q < g.tensor_kind.size(); ++q) {
+        auto k = g.conductivity[q];
+        if (g.tensor_kind[q] > 1)
+            return {"validate", "tensor kind"};
+        for (auto v : k)
+            if (!(v > 0) || !std::isfinite(v))
+                return {"validate", "conductivity"};
+        if (!g.tensor_kind[q] && (k[0] != k[1] || k[1] != k[2]))
+            return {"validate", "scalar tensor mismatch"};
+    }
+    auto blocks = g.block_id.size();
+    if (!blocks || g.tensor.size() != blocks || g.region.size() != blocks ||
+        g.bounds.size() != blocks)
+        return {"validate", "block shape"};
+    std::vector<unsigned char> coverage(count, 0);
+    for (std::size_t b = 0; b < blocks; ++b) {
+        if (g.block_id[b] != b || g.tensor[b] >= g.tensor_kind.size())
+            return {"validate", "block key or tensor reference"};
+        auto v = g.bounds[b];
+        for (std::size_t a = 0; a < 3; ++a)
+            if (v[2 * a] >= v[2 * a + 1] || v[2 * a + 1] > n[a])
+                return {"validate", "block bounds"};
+        for (std::size_t j = v[2]; j < v[3]; ++j)
+            for (std::size_t i = v[0]; i < v[1]; ++i)
+                for (std::size_t k = v[4]; k < v[5]; ++k) {
+                    auto c = (j * n[0] + i) * n[2] + k;
+                    if (coverage[c]++)
+                        return {"validate", "block overlap"};
+                }
+    }
+    for (auto v : coverage)
+        if (v != 1)
+            return {"validate", "block hole"};
+    if (!g.cv_dof.empty()) {
+        if (g.cv_dof.size() != count)
+            return {"validate", "dof shape"};
+        for (std::size_t c = 0; c < count; ++c)
+            if (g.cv_dof[c] != c)
+                return {"validate", "dof mapping"};
+    }
+    if (g.boundary_cv.size() != g.boundary_side.size())
+        return {"validate", "boundary shape"};
+    std::pair<std::size_t, std::size_t> previous{};
+    for (std::size_t b = 0; b < g.boundary_cv.size(); ++b) {
+        auto key = std::pair{g.boundary_cv[b], g.boundary_side[b]};
+        if (key.first >= count || key.second < 1 || key.second > 6 || (b && key <= previous))
+            return {"validate", "boundary key"};
+        previous = key;
+    }
+    // This structural entry point has no boundary RHS; only homogeneous RHS is checkable.
+    for (std::size_t c = 0; c < count; ++c)
+        if (g.rhs[c] != g.source[c])
+            return {"validate", "rhs/source mismatch (no boundary terms supplied)"};
+    return {};
+}
 } // namespace chipcae::solvers::struct_thermal::screen_audit::v1
