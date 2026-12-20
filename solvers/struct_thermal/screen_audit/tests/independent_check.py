@@ -26,3 +26,25 @@ def read_roundtrip(path, values):
         for offset in range(0, len(values), 7):
             for actual, expected in zip(data[offset:offset+7], values[offset:offset+7]):
                 assert same_bits(actual, expected), (actual, expected)
+
+
+def read_structured(path):
+    """Read the separate typed streaming workload; no candidate helpers imported."""
+    with h5py.File(path, 'r') as f:
+        assert f['face/lo'].shape == (98,)
+        assert f['face/internal'].shape == (46,)
+        assert list(np.bincount(f['face/side'][:], minlength=7)) == [46, 12, 12, 8, 8, 6, 6]
+        assert list(f['struct/cv_dof'][:]) == list(range(24))
+        assert list(f['struct/dof_cv'][:]) == list(range(24))
+        assert np.all(f['cv/T_cell_K'][:] == 300.)
+        assert np.all(f['cv/volume_m3'][:] == 1.)
+        assert np.all(f['face/out_lo_W'][:] == 0.)
+        assert np.all(f['face/out_hi_W'][:] == 0.)
+        assert np.all(f['balance/side_W'][:] == 0.)
+        for name in ('T_face_K', 'out_lo_W', 'out_hi_W'):
+            exact, rounded = f['exact/face/'+name], f['face/'+name]
+            assert exact.dtype.itemsize == 96 and exact.shape == rounded.shape
+            for raw, value in zip(exact[:], rounded[:]):
+                assert same_bits(float.fromhex(raw.decode('ascii')), value)
+        assert f['struct/order'].asstr()[()]
+        assert f['struct/mg'].asstr()[()]

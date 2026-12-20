@@ -93,3 +93,4 @@ signature.invalidates.PC
 signature.invalidates.tolerance
 signature.invalidates.transfer
 signature.invalidates.threads
+structured.streaming.independent_read

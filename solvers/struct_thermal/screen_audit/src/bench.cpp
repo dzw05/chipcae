@@ -80,6 +80,49 @@ int main(int argc, char** argv) {
             v, r, [](const FaceEvidenceV1&) { return Error{"sink", "deliberate stop"}; });
         if (stopped.stage != "sink")
             return 5;
+        std::array<SourceBoxV1, 1> patches{{{{0, 0, 0}, {.5, 1, 1}, 4}}};
+        std::array<SourceInjectionV1, 1> injection{{{0, 0, 2}}};
+        std::size_t intersections = 0;
+        auto source_error = source_intersections(
+            {axes[0], axes[1], axes[2]}, patches, injection, [&](const SourceIntersectionV1& row) {
+                ++intersections;
+                if (row.volume_m3 != .5 || row.geometry_moment[0] != .5 || row.load_moment[0] != 1.)
+                    return Error{"source", "eccentric geometry/load moment selfcheck"};
+                return Error{};
+            });
+        if (source_error || intersections != 1) {
+            std::cerr << source_error.reason;
+            return 11;
+        }
+        std::array<std::vector<double>, 3> prototype_G;
+        for (std::size_t a = 0; a < 3; ++a) {
+            prototype_G[a].resize(count);
+            if (auto err = permute(n, G[a], false, prototype_G[a])) {
+                std::cerr << err.reason;
+                return 12;
+            }
+        }
+        for (std::size_t i = 0; i < n[0]; ++i)
+            for (std::size_t j = 0; j < n[1]; ++j)
+                prototype_G[2][(i * n[1] + j) * n[2] + n[2] - 1] = 2. / 3.;
+        std::vector<double> bottom(n[0] * n[1], 2.);
+        AdaptedPrototypeV1 adapted;
+        auto adapter_error = adapt_prototype({"32c09f2b7d41744d7aa95f3cb7c1c9607604b196",
+                                              "prototype-ijk/1",
+                                              n,
+                                              {prototype_G[0], prototype_G[1], prototype_G[2]},
+                                              bottom,
+                                              zero,
+                                              zero,
+                                              zero,
+                                              300,
+                                              300},
+                                             adapted);
+        if (adapter_error || adapted.eligible || adapted.missing.size() != 2 || adapted.G != G ||
+            adapted.boundary.size() != boundary.size()) {
+            std::cerr << adapter_error.reason;
+            return 13;
+        }
         const auto path = argc >= 5 ? std::filesystem::path(argv[4])
                                     : std::filesystem::path("structured-bench.h5");
         Error failure;

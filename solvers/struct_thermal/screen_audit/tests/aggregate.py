@@ -14,7 +14,7 @@ import sys
 import time
 import traceback
 
-from independent_check import check_face, read_roundtrip, same_bits
+from independent_check import check_face, read_roundtrip, read_structured, same_bits
 
 spec = importlib.util.spec_from_file_location('synthetic', Path(__file__).parents[1] / 'fixtures/generate.py')
 fixture = importlib.util.module_from_spec(spec)
@@ -198,6 +198,18 @@ case('signature.source_change_preserves_operator', 'compare_signatures',
 for component in ['axes', 'tensor', 'G', 'PC', 'tolerance', 'transfer', 'threads']:
     case('signature.invalidates.' + component, 'signature_mutation',
          {'baseline': fixture.grid(), 'change': component}, equal('operator_same', False))
+
+def structured_streaming(_):
+    output = evidence / ('structured-' + str(time.monotonic_ns()) + '.h5')
+    run = subprocess.run([str(Path(bridge).with_name('screen_audit_bench')), '2', '3', '4', str(output)],
+                         text=True, capture_output=True, timeout=30, check=False)
+    assert run.returncode == 0, (run.returncode, run.stdout, run.stderr)
+    report = json.loads(run.stdout)
+    assert report['cells'] == 24 and report['faces'] == 98 and not report['eligible']
+    read_structured(output)
+
+
+cases['structured.streaming.independent_read'] = (None, None, structured_streaming)
 
 inventory = (Path(__file__).with_name('expected_cases.txt')).read_text().splitlines()
 expected = frozenset(inventory)
