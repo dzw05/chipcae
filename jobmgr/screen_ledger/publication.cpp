@@ -3,10 +3,48 @@
 #include "chipcae/jobmgr/local_paths.hpp"
 #include "sha256_stream.hpp"
 
+#include <algorithm>
 #include <fcntl.h>
+#include <map>
 #include <sys/stat.h>
 #include <unistd.h>
 namespace chipcae::screen {
+void validate_result_files(const Json& declared, const Json& verified) {
+    auto fail = [] {
+        throw Rejection("INTEGRITY_FAILED",
+                        "file",
+                        "",
+                        "/files",
+                        "receipt dependencies differ from verified copies");
+    };
+    if (!declared.is_array() || !verified.is_array() || declared.size() != verified.size())
+        fail();
+    std::map<std::string, Json> originals;
+    for (const auto& file : declared.array_range()) {
+        const auto name = text(file, "name");
+        const auto hash = text(file, "sha256");
+        if (name.empty() || text(file, "path").empty() || hash.size() != 64 ||
+            !std::all_of(hash.begin(),
+                         hash.end(),
+                         [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); }) ||
+            !file.contains("bytes") || !file.at("bytes").is_uint64())
+            fail();
+        jobmgr::check_snapshot_ref(name);
+        jobmgr::check_snapshot_ref(text(file, "path"));
+        if (!originals.emplace(name, file).second)
+            fail();
+    }
+    for (const auto& file : verified.array_range()) {
+        const auto found = originals.find(text(file, "name"));
+        if (found == originals.end() || text(file, "source").empty())
+            fail();
+        auto copy = file;
+        copy.erase("source");
+        if (copy != found->second)
+            fail();
+        originals.erase(found);
+    }
+}
 SealedFile seal_file(Store& store,
                      const std::filesystem::path& source,
                      std::string_view destination,

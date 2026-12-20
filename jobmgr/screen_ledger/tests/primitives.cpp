@@ -1,5 +1,6 @@
 #include "ledger.hpp"
 #include "process.hpp"
+#include "publication.hpp"
 
 #include <chrono>
 #include <fstream>
@@ -78,6 +79,34 @@ int main(int argc, char** argv) try {
             locked = true;
         }
         require(locked, "second writer acquired lock");
+    }
+    {
+        auto declared = parse_strict(
+            R"([{"name":"mesh","path":"mesh.bin","bytes":1,"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}])");
+        auto verified = declared;
+        verified[0]["source"] = "controlled-copy";
+        validate_result_files(declared, verified);
+        for (unsigned mode = 0; mode < 5; ++mode) {
+            auto bad = verified;
+            if (mode == 0)
+                bad.clear();
+            if (mode == 1)
+                bad[0]["bytes"] = 2;
+            if (mode == 2)
+                bad[0]["path"] = "other.bin";
+            if (mode == 3)
+                bad[0]["name"] = "other";
+            if (mode == 4)
+                bad.push_back(bad[0]);
+            bool rejected = false;
+            try {
+                validate_result_files(declared, bad);
+            } catch (const Rejection& error) {
+                rejected = error.code == "INTEGRITY_FAILED" && error.kind == "file" &&
+                           error.field == "/files";
+            }
+            require(rejected, "receipt dependency drift accepted");
+        }
     }
     {
         Store store(root / "failure", [](std::string_view, std::string_view op) {

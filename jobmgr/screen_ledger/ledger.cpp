@@ -884,6 +884,7 @@ Json Ledger::publish(const Json& e) {
         ids.push_back(d.at("die_id"));
     if (ids != a.at("die_ids"))
         fail("INTEGRITY_FAILED", "die coverage differs from accepted case");
+    validate_result_files(receipt.at("files"), verified.at("files"));
     const auto prefix = "objects/" + text(a, "run_id");
     Json deps = Json::array();
     std::set<std::string> names;
@@ -894,6 +895,8 @@ Json Ledger::publish(const Json& e) {
         jobmgr::check_snapshot_ref(name);
         const auto sealed =
             seal_file(store_, text(f, "source"), prefix + "-" + name, text(f, "sha256"));
+        if (sealed.bytes != f.at("bytes").as<std::uintmax_t>())
+            fail("INTEGRITY_FAILED", "sealed file size differs from receipt");
         Json dep = Json::object();
         dep["path"] = sealed.name;
         dep["sha256"] = sealed.sha256;
