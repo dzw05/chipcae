@@ -4,22 +4,9 @@
 #include <cmath>
 #include <set>
 namespace chipcae::mesh::screen_local_refine {
-namespace {
-struct Runtime {
-    bool owner = !Kokkos::is_initialized();
-    Runtime() {
-        if (owner)
-            Kokkos::initialize();
-    }
-    ~Runtime() {
-        if (owner && Kokkos::is_initialized())
-            Kokkos::finalize();
-    }
-};
-} // namespace
 ProjectionV1 project_sources(const PatchMeshV1& mesh, const std::vector<Source>& sources) {
     ProjectionV1 out;
-    if (!mesh.ok)
+    if (!mesh.ok || !Kokkos::is_initialized() || Kokkos::is_finalized())
         return out;
     std::set<std::string> ids;
     for (const auto& s : sources) {
@@ -55,8 +42,6 @@ ProjectionV1 project_sources(const PatchMeshV1& mesh, const std::vector<Source>&
                 centers.push_back(center);
             }
         }
-    static Runtime runtime;
-    (void)runtime;
     {
         Kokkos::View<double* [11]> data("projection", out.entries.size());
         auto h = Kokkos::create_mirror_view(data);

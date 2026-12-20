@@ -1,3 +1,4 @@
+#include <Kokkos_Core.hpp>
 #include <algorithm>
 #include <bit>
 #include <chipcae/mesh/screen_local_refine/v1.hpp>
@@ -300,7 +301,16 @@ void run() {
 } // namespace
 int main() {
     const auto begin = std::chrono::steady_clock::now();
-    run();
+    PatchMeshV1 valid_mesh;
+    valid_mesh.ok = true;
+    check(!project_sources(valid_mesh, {}).ok, "projection requires caller runtime");
+    {
+        Kokkos::ScopeGuard runtime;
+        run();
+        check(Kokkos::is_initialized(), "projection preserves caller runtime");
+    }
+    check(Kokkos::is_finalized(), "caller finalizes runtime");
+    check(!project_sources(valid_mesh, {}).ok, "projection rejects finalized runtime");
     check(cases == 12, "fixed case manifest fully executed");
     rusage usage{};
     getrusage(RUSAGE_SELF, &usage);

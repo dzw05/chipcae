@@ -24,9 +24,9 @@ explicit Cell boxes describe refined geometry. These are leaf objects, not froze
 structured-solver arrays or final material block numbers.
 
 Geometry planning and face grouping run on CPU; source moment arithmetic uses
-Kokkos device views. The runtime is initialized once when needed and finalized
-at process exit only if owned by this leaf. Callers already owning Kokkos must
-keep it alive during calls. Calls are intended to be serialized. Faces store
+Kokkos device views. Callers own Kokkos initialization and finalization and must
+keep it alive during calls. Projection returns an unsuccessful result when the
+runtime is uninitialized or finalized; the leaf never initializes or finalizes it. Calls are intended to be serialized. Faces store
 cell indices and local backlinks, with normal pointing from left to right and
 adjacency on both sides. Half-cell recovery independently evaluates each side.
 Source intersections retain both geometric and cell-center load moments.
