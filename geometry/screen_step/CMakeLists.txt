@@ -35,7 +35,7 @@ if(CHIPCAE_BUILD_TESTS)
   enable_testing()
   add_executable(screen_import_step tests/screen_import_step.cpp fixtures/generate.cpp)
   target_include_directories(screen_import_step SYSTEM PRIVATE ${OpenCASCADE_INCLUDE_DIR})
-  target_link_libraries(screen_import_step PRIVATE screen_step_v1 TKPrim TKSTEP TKXDESTEP TKXCAF)
+  target_link_libraries(screen_import_step PRIVATE screen_step_v1 TKFillet TKPrim TKSTEP TKXDESTEP TKXCAF)
   chipcae_set_warnings(screen_import_step)
   add_test(NAME screen_import_step COMMAND screen_import_step)
   set_tests_properties(screen_import_step PROPERTIES
