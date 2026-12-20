@@ -9,8 +9,12 @@ struct Adapters {
     std::function<Json(const Json&)> capability;
     std::function<Json(const Json&)> plan;
     std::function<Json(const Json&)> preview_lookup;
+    // Read-only upstream original binding and actual delivered input byte count.
+    std::function<Json(const Json&)> source;
     std::function<Json(const Json&, const Json&)> verify_start;
     std::function<Json(const Json&, const Json&)> verify_result;
+    std::function<Json(const Json&, const Json&)> verify_exit;
+    std::function<std::string()> utc_now;
     std::function<long(const Json&)> launch;
     std::function<void(const Json&)> terminate;
     std::function<Json(const Json&)> limits;
@@ -37,6 +41,7 @@ private:
     Json attempt_reply(const Json& c, const Json& attempt) const;
     Json accept(const Json& c);
     Json capability(const Json& c) const;
+    void validate_input(const Json& c) const;
     Json preview(const Json& c);
     Json read_result(const Json& c);
     Json publish(const Json& evidence);

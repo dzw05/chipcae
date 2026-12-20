@@ -170,6 +170,13 @@ public:
             snapshot["selection"]["settings"]["pc"] = pc;
             return snapshot;
         };
+        a.source = [](const Json&) {
+            const auto raw = bytes(std::filesystem::path(SCREEN_FIXTURE_DIR) / "case-v3.json");
+            Json original = Json::object();
+            original["source_hash"] = jobmgr::sha256_hex(raw);
+            original["input_bytes"] = raw.size();
+            return original;
+        };
         a.preview_lookup = [this](const Json& c) -> Json {
             const auto snapshot = vectors.at("preview_snapshot");
             return digest("preview", snapshot) == text(c, "preview_sha256") ? snapshot
@@ -226,6 +233,20 @@ public:
                 return Json::object();
             }
             return proof;
+        };
+        a.verify_exit = [this](const Json& attempt, const Json&) {
+            collect();
+            Json exit = exits.contains(text(attempt, "run_id")) ? exits.at(text(attempt, "run_id"))
+                                                                : Json::object();
+            exit["tree_clean"] = exits.contains(text(attempt, "run_id"));
+            exit["lock_released"] = false;
+            const auto file = evidence_root(attempt) / "resource.lock";
+            const int fd = open(file.c_str(), O_RDWR | O_CLOEXEC);
+            if (fd >= 0) {
+                exit["lock_released"] = flock(fd, LOCK_EX | LOCK_NB) == 0;
+                close(fd);
+            }
+            return exit;
         };
         a.verify_result = [this](const Json& attempt, const Json&) {
             Json verified = Json::object();

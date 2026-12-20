@@ -142,6 +142,28 @@ Json canonical_case(Json c) {
     if (c.contains("dies"))
         for (auto& d : c["dies"].array_range())
             sort_ids(d, "spots", "spot_id");
+    if (c.contains("material_blocks")) {
+        auto& blocks = c["material_blocks"];
+        if (!blocks.is_array())
+            throw Rejection("INPUT_INVALID", "case", "", "/material_blocks", "expected list");
+        std::sort(blocks.array_range().begin(),
+                  blocks.array_range().end(),
+                  [](const Json& a, const Json& b) {
+                      return a.at("block_id").as<std::uint64_t>() <
+                             b.at("block_id").as<std::uint64_t>();
+                  });
+        std::uint64_t last = 0;
+        for (const auto& block : blocks.array_range()) {
+            const auto id = block.at("block_id").as<std::uint64_t>();
+            if (id == 0 || id <= last || id > 9007199254740991ULL)
+                throw Rejection("INPUT_INVALID",
+                                "case",
+                                "",
+                                "/material_blocks",
+                                "duplicate or unsafe block ID");
+            last = id;
+        }
+    }
     if (c.contains("metrics"))
         std::sort(
             c["metrics"].array_range().begin(),
@@ -149,19 +171,23 @@ Json canonical_case(Json c) {
             [](const Json& a, const Json& b) { return a.as<std::string>() < b.as<std::string>(); });
     return c;
 }
-Json hashes(std::string_view raw, Json snapshot, Json command) {
-    auto c = canonical_case(parse_strict(raw));
+Json input_identity(Json c, Json files) {
+    c = canonical_case(std::move(c));
     Json payload = Json::object();
     payload["case"] = c;
-    payload["files"] = Json::array();
+    payload["files"] = std::move(files);
     Json r = Json::object();
-    r["source_hash"] = jobmgr::sha256_hex(raw);
     r["input_hash"] = digest("input", payload);
     c.erase("metrics");
     c.erase("material_evidence");
     for (auto& d : c["dies"].array_range())
         d.erase("display_name");
     r["physics_hash"] = digest("physics", c);
+    return r;
+}
+Json hashes(std::string_view raw, Json snapshot, Json command) {
+    auto r = input_identity(parse_strict(raw));
+    r["source_hash"] = jobmgr::sha256_hex(raw);
     r["selection_mesh_sig"] = digest("selection-mesh", snapshot["selection"]);
     r["preview_sha256"] = digest("preview", snapshot);
     command.erase("case");

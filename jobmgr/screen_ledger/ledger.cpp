@@ -5,10 +5,22 @@
 #include "evidence.hpp"
 #include "publication.hpp"
 
+#include <chrono>
+#include <ctime>
 #include <limits>
 #include <set>
 namespace chipcae::screen {
 namespace {
+std::string utc_now() {
+    const auto value = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+    struct tm utc{};
+    if (!gmtime_r(&value, &utc))
+        throw std::runtime_error("UTC clock conversion failed");
+    char text[32];
+    if (std::strftime(text, sizeof text, "%Y-%m-%dT%H:%M:%SZ", &utc) == 0)
+        throw std::runtime_error("UTC clock formatting failed");
+    return text;
+}
 std::uint64_t integer(const Json& j, const char* key) {
     if (!j.contains(key) || !j.at(key).is_number())
         throw Rejection("INPUT_INVALID",
@@ -264,15 +276,20 @@ Json Ledger::command(const Json& c) {
                     read_result(state_["attempt"]);
                 return attempt_reply(c, state_["attempt"]);
             }
-            if (state_["attempts"].contains(id))
+            if (state_["attempts"].contains(id)) {
+                if (state_["attempts"][id].contains("result_id"))
+                    read_result(state_["attempts"][id]);
                 return attempt_reply(c, state_["attempts"][id]);
+            }
         }
         return old.at("reply");
     }
     if (op == "status") {
         if (!state_.contains("attempt") ||
             text(c, "attempt_id") != text(state_["attempt"], "attempt_id") ||
-            text(c, "generation") != text(state_["attempt"], "generation"))
+            text(c, "generation") != text(state_["attempt"], "generation") ||
+            text(c, "project_id") != text(state_["attempt"], "project_id") ||
+            text(c, "task_id") != text(state_["attempt"], "task_id"))
             throw Rejection("RESULT_UNAVAILABLE",
                             "attempt",
                             text(c, "attempt_id"),
@@ -305,7 +322,9 @@ Json Ledger::command(const Json& c) {
         else if (op == "cancel") {
             if (!state_.contains("attempt") ||
                 text(c, "attempt_id") != text(state_["attempt"], "attempt_id") ||
-                text(c, "generation") != text(state_["attempt"], "generation"))
+                text(c, "generation") != text(state_["attempt"], "generation") ||
+                text(c, "project_id") != text(state_["attempt"], "project_id") ||
+                text(c, "task_id") != text(state_["attempt"], "task_id"))
                 throw Rejection("RESULT_UNAVAILABLE",
                                 "attempt",
                                 text(c, "attempt_id"),
@@ -344,9 +363,39 @@ Json Ledger::command(const Json& c) {
     }
     return reply;
 }
+void Ledger::validate_input(const Json& c) const {
+    const auto actual = input_identity(c.at("case"));
+    for (const auto* k : {"input_hash", "physics_hash"})
+        if (actual.at(k) != c.at(k))
+            throw Rejection("INTEGRITY_FAILED",
+                            "case",
+                            "",
+                            "/" + std::string(k),
+                            "case differs from submitted identity");
+    if (!adapters_.source)
+        throw Rejection("UNSUPPORTED",
+                        "file",
+                        "source",
+                        "/source_hash",
+                        "trusted upstream original lookup unavailable");
+    const auto source = adapters_.source(c);
+    if (text(source, "source_hash") != text(c, "source_hash"))
+        throw Rejection("INTEGRITY_FAILED",
+                        "file",
+                        "source",
+                        "/source_hash",
+                        "upstream original digest mismatch");
+    if (integer(source, "input_bytes") > 1048576 || canonical(c.at("case")).size() > 1048576)
+        throw Rejection("BUDGET_EXCEEDED",
+                        "task",
+                        text(c, "task_id"),
+                        "/budget/mesh_cells",
+                        "input exceeds 1 MiB");
+}
 Json Ledger::preview(const Json& c) {
     validate_case(c);
     const auto cap = capability(c);
+    validate_input(c);
     if (!adapters_.plan)
         throw Rejection("UNSUPPORTED",
                         "task",
@@ -370,6 +419,9 @@ Json Ledger::accept(const Json& c) {
     validate_case(c);
     const auto cap = capability(c);
     const auto task = adapters_.original_task ? adapters_.original_task(c) : text(c, "task_id");
+    auto original = c;
+    original["task_id"] = task;
+    const auto dk = design_key(original);
     auto budget_error = [&](const char* field) {
         throw Rejection("BUDGET_EXCEEDED",
                         "task",
@@ -380,8 +432,9 @@ Json Ledger::accept(const Json& c) {
     const auto& budget = c.at("budget");
     const auto solves = integer(budget, "heat_solves"), cells = integer(budget, "mesh_cells"),
                cumulative = integer(budget, "total_heat_cells");
-    if (solves == 0)
+    if (solves == 0 || state_["designs"].contains(dk))
         budget_error("heat_solves");
+    validate_input(c);
     if (!adapters_.plan)
         throw Rejection("UNSUPPORTED", "task", task, "/method", "planner absent");
     const auto reference = text(c, "preview_sha256");
@@ -402,9 +455,6 @@ Json Ledger::accept(const Json& c) {
     const auto limit = integer(cap.at("limits"), "mesh_cells");
     if (planned == 0 || planned > cells || planned > cumulative || planned > limit)
         budget_error("mesh_cells");
-    auto original = c;
-    original["task_id"] = task;
-    const auto dk = design_key(original);
     const auto limits = adapters_.limits ? adapters_.limits(c) : Json::object();
     auto within = [&](const char* key, std::uint64_t usage) {
         return !limits.contains(key) || usage <= integer(limits, key);
@@ -418,10 +468,15 @@ Json Ledger::accept(const Json& c) {
         state_["accounts"].contains(account_key) ? state_["accounts"][account_key] : Json::object();
     const auto used = account.contains("cells") ? integer(account, "cells") : 0;
     const auto versions = account.contains("versions") ? integer(account, "versions") : 0;
+    if (!account.contains("versions_seen"))
+        account["versions_seen"] = Json::object();
+    const auto design = text(c, "design_id");
+    const bool new_version = !account["versions_seen"].contains(design);
     const auto ceiling = account.contains("ceiling")
                              ? std::min(cumulative, integer(account, "ceiling"))
                              : cumulative;
-    if (versions >= 32 || !within("versions", versions + 1) || used > ceiling ||
+    if (versions + static_cast<unsigned>(new_version) > 32 ||
+        !within("versions", versions + static_cast<unsigned>(new_version)) || used > ceiling ||
         planned > ceiling - used)
         budget_error("mesh_cells");
     if (state_["designs"].contains(dk))
@@ -455,7 +510,8 @@ Json Ledger::accept(const Json& c) {
     next = state_;
     archive(next);
     account["cells"] = used + planned;
-    account["versions"] = versions + 1;
+    account["versions"] = versions + static_cast<unsigned>(new_version);
+    account["versions_seen"][design] = true;
     account["ceiling"] = ceiling;
     next["accounts"][account_key] = account;
     a["account_key"] = account_key;
@@ -501,11 +557,29 @@ Json Ledger::accept(const Json& c) {
         commit(next, "dispatch-closure");
         return attempt_reply(c, state_["attempt"]);
     }
-    const auto intent = canonical(a);
+    const auto case_bytes = canonical(c.at("case"));
+    store_.install("objects/" + text(a, "run_id") + "-case.json", case_bytes, "sealed-copy");
+    Json intent_record = Json::object();
+    for (const auto* k : {"schema",
+                          "project_id",
+                          "task_id",
+                          "design_id",
+                          "request_id",
+                          "attempt_id",
+                          "attempt_no",
+                          "generation",
+                          "run_id",
+                          "input_hash",
+                          "command_hash"})
+        intent_record[k] = a.at(k);
+    intent_record["event"] = "call_intent";
+    intent_record["time_utc"] = adapters_.utc_now ? adapters_.utc_now() : utc_now();
+    const auto intent = canonical(intent_record);
     const auto intent_hash = jobmgr::sha256_hex(intent);
     store_.install("objects/" + a["run_id"].as<std::string>() + "-intent.json", intent, "intent");
     next = state_;
     next["attempt"]["intent_sha256"] = intent_hash;
+    next["attempt"]["case_sha256"] = jobmgr::sha256_hex(case_bytes);
     commit(next, "intent");
     next = state_;
     next["attempt"]["handoff_authorized"] = true;
@@ -563,9 +637,12 @@ Json Ledger::poll(const Json& e) {
         if (e.contains("exited") && e.at("exited").as<bool>()) {
             auto next = state_;
             next["attempt"]["status"] = "failed";
-            if (text(state_, "call_state") == "CALLED" && e.contains("tree_clean") &&
-                e.at("tree_clean").as<bool>() && e.contains("lock_released") &&
-                e.at("lock_released").as<bool>())
+            const auto exit = adapters_.verify_exit ? adapters_.verify_exit(state_.at("attempt"), e)
+                                                    : Json::object();
+            next["attempt"]["process_cost"] = exit;
+            if (text(state_, "call_state") == "CALLED" && exit.contains("tree_clean") &&
+                exit.at("tree_clean").as<bool>() && exit.contains("lock_released") &&
+                exit.at("lock_released").as<bool>())
                 next["busy"] = false;
             commit(next, "exit");
         }
@@ -666,6 +743,7 @@ Json Ledger::publish(const Json& e) {
     store_.install(prefix + "-cost.json", canonical(verified.at("cost")), "sealed-copy");
     Json index = Json::object();
     index["attempt_id"] = a.at("attempt_id");
+    index["binding"] = receipt.at("binding");
     index["receipt"] = prefix + "-receipt.json";
     index["receipt_sha256"] = jobmgr::sha256_hex(raw);
     index["dependencies"] = deps;
@@ -698,6 +776,12 @@ Json Ledger::read_result(const Json& c) {
             durable.at("results").at(id).at("isolated").as<bool>())
             throw std::runtime_error("result absent or isolated");
         const auto& index = durable.at("results").at(id);
+        if (text(c, "project_id") != text(index.at("binding"), "project_id"))
+            throw Rejection("RESULT_UNAVAILABLE",
+                            "result",
+                            id,
+                            "/result_id",
+                            "result belongs to another project");
         const auto raw = store_.read(text(index, "receipt"));
         if (jobmgr::sha256_hex(raw) != text(index, "receipt_sha256") ||
             jobmgr::sha256_hex(store_.read(text(index, "cost"))) != text(index, "cost_sha256"))
@@ -718,6 +802,8 @@ Json Ledger::read_result(const Json& c) {
         r["receipt"] = parse_strict(raw);
         r["eligible"] = false;
         return r;
+    } catch (const Rejection&) {
+        throw;
     } catch (const std::exception& ex) {
         if (state_["results"].contains(id) && !state_["results"][id]["isolated"].as<bool>()) {
             auto next = state_;
