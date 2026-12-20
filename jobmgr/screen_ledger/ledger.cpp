@@ -313,7 +313,7 @@ Json Ledger::attempt_reply(const Json& c, const Json& a) const {
     return r;
 }
 Json Ledger::command(const Json& c) {
-    const auto op = text(c, "op"), key = request_key(c), binding = canonical(c);
+    const auto op = text(c, "op"), key = request_key(c), binding = canonical(canonical_command(c));
     const bool write = op == "submit" || op == "preview" || op == "cancel" || op == "evaluate";
     const auto& requests = state_.at("requests");
     if (requests.contains(key)) {
@@ -512,8 +512,9 @@ Json Ledger::preview(const Json& c) {
     definition["material_evidence"] = c.at("case").contains("material_evidence")
                                           ? c.at("case").at("material_evidence")
                                           : Json::null();
-    if (definition.at("material_evidence").is_object())
-        for (const auto& field : definition.at("material_evidence").object_range())
+    const auto material = definition.at("material_evidence");
+    if (material.is_object())
+        for (const auto& field : material.object_range())
             definition[field.key()] = field.value();
     r["definition"] = definition;
     r["model_hash"] = digest("model", definition);
@@ -629,7 +630,7 @@ Json Ledger::accept(const Json& c) {
     a["run_id"] = jobmgr::make_run_id();
     a["process_instance"] = jobmgr::make_run_id();
     a["status"] = "accepted";
-    Json cmd = c;
+    Json cmd = canonical_command(c);
     cmd.erase("case");
     a["command_hash"] = digest("command", cmd);
     next = state_;
@@ -659,7 +660,7 @@ Json Ledger::accept(const Json& c) {
     for (const auto* k : {"attempt_id", "attempt_no", "generation", "run_id"})
         reply[k] = a[k];
     Json record = Json::object();
-    record["command"] = canonical(c);
+    record["command"] = canonical(canonical_command(c));
     record["reply"] = reply;
     next["requests"][request_key(c)] = record;
     // A per-attempt directory certificate also exercises parent-directory durability
@@ -1003,7 +1004,7 @@ Json Ledger::evaluate(const Json& c) {
     index["result_id"] = c.at("result_id");
     next["assessments"][id] = index;
     Json decision = Json::object();
-    decision["command"] = canonical(c);
+    decision["command"] = canonical(canonical_command(c));
     decision["reply"] = reply;
     next["requests"][request_key(c)] = decision;
     commit(next, "assessment-index");

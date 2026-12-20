@@ -217,6 +217,16 @@ void validate_envelope(const Json& c) {
         fail("UNSUPPORTED", "/op", "unsupported operation: " + op);
         finish();
     }
+    if ((op == "preview" || op == "submit") && c.contains("case") && c.at("case").is_object()) {
+        const auto version = text(c.at("case"), "schema");
+        if (version.empty())
+            errors.emplace_back(
+                "INPUT_INVALID", "case", "", "/case/schema", "required case schema absent");
+        else if (version != "chipcae.screen-case/1")
+            errors.emplace_back(
+                "UNSUPPORTED", "case", version, "/case/schema", "supported chipcae.screen-case/1");
+        finish();
+    }
     for (const auto& p : c.object_range())
         if (!allowed.contains(std::string(p.key())))
             fail("INPUT_INVALID", "/" + std::string(p.key()), "unknown key");

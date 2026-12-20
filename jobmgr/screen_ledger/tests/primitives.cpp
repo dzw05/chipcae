@@ -141,7 +141,7 @@ int main(int argc, char** argv) try {
         std::string error;
         require(process.acquire_resource(root / "tree-resource", "tree-instance", &error),
                 "tree resource claim failed");
-        jobmgr::detail::LaunchCommand command;
+        chipcae::jobmgr::detail::LaunchCommand command;
         command.program = std::filesystem::absolute(argv[0]).string();
         command.arguments = {"--tree-worker", control.string()};
         require(process.start("tree-run", command, &error).has_value(), "tree worker start failed");

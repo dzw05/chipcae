@@ -171,6 +171,25 @@ Json canonical_case(Json c) {
             [](const Json& a, const Json& b) { return a.as<std::string>() < b.as<std::string>(); });
     return c;
 }
+Json canonical_command(Json value) {
+    if (value.contains("case")) {
+        // Comparison precedes semantic rejection: malformed content must still
+        // conflict with an already bound request rather than bypass identity.
+        try {
+            value["case"] = canonical_case(value.at("case"));
+        } catch (const Rejection&) {
+        }
+    }
+    if (value.contains("probes") && value.at("probes").is_array()) {
+        auto& points = value["probes"];
+        std::sort(points.array_range().begin(),
+                  points.array_range().end(),
+                  [](const Json& a, const Json& b) { return canonical(a) < canonical(b); });
+        auto last = std::unique(points.array_range().begin(), points.array_range().end());
+        points.erase(last, points.array_range().end());
+    }
+    return value;
+}
 Json input_identity(Json c, Json files) {
     c = canonical_case(std::move(c));
     Json payload = Json::object();
