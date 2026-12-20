@@ -88,7 +88,13 @@ Report check_arrays(const Json& input) {
     try {
         result = account(parse_fixture(input));
     } catch (const std::exception& e) {
-        result.quantities["diagnostic"] = e.what();
+        const std::string code = e.what();
+        const bool stable = code.starts_with("validation.") || code.starts_with("operator.") ||
+                            code.starts_with("source.") || code.starts_with("face.") ||
+                            code.starts_with("balance.") || code.starts_with("readout.") ||
+                            code == "UNIT_MISMATCH" || code == "identity" ||
+                            code == "POINT_MISSING";
+        result.quantities["diagnostic"] = stable ? code : "validation.shape";
     }
     return make_report(input, result);
 }

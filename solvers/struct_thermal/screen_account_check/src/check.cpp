@@ -293,12 +293,42 @@ J compute(const J& f, const std::string& item) {
                 a.push_back(s["power"]);
         return a;
     }
-    if (item == "constant.flux")
-        return numbers({0, 0, 0});
-    if (item == "constant.cell_balance" || item == "constant.original_residual")
-        return f["equation"].contains("dof_cv")
-                   ? numbers(balance(f, item == "constant.original_residual"))
-                   : numbers(std::vector<double>(cells.size(), 0));
+    if (item == "constant.flux") {
+        const auto nx = f["axes"]["x"].size() - 1, nz = f["axes"]["z"].size() - 1;
+        const std::array<std::size_t, 3> sizes{nx, f["axes"]["y"].size() - 1, nz};
+        const std::array<std::size_t, 3> steps{nz, nx * nz, 1};
+        std::vector<double> flux(3);
+        std::array<std::size_t, 3> samples{};
+        for (std::size_t c = 0; c < cells.size(); ++c) {
+            const std::array<std::size_t, 3> at{(c / nz) % nx, c / (nx * nz), c % nz};
+            for (std::size_t d = 0; d < 3; ++d)
+                if (at[d] + 1 < sizes[d] && c + steps[d] < cells.size()) {
+                    const auto& other = cells[c + steps[d]];
+                    const auto ta = f["blocks"][cells[c]["block_id"].as<std::size_t>()]["tensor"]
+                                        .as<std::size_t>();
+                    const auto tb = f["blocks"][other["block_id"].as<std::size_t>()]["tensor"]
+                                        .as<std::size_t>();
+                    const double distance = num(other["center"][d]) - num(cells[c]["center"][d]);
+                    const double k =
+                        2 / (1 / num(f["tensor"][ta][d]) + 1 / num(f["tensor"][tb][d]));
+                    flux[d] += -k * (num(other["T"]) - num(cells[c]["T"])) / distance;
+                    ++samples[d];
+                }
+        }
+        for (std::size_t d = 0; d < 3; ++d)
+            if (samples[d])
+                flux[d] /= static_cast<double>(samples[d]);
+        return numbers(flux);
+    }
+    if (item == "constant.cell_balance" || item == "constant.original_residual") {
+        if (f["equation"].contains("dof_cv"))
+            return numbers(balance(f, item == "constant.original_residual"));
+        // Historical /1 scalar probes declare the isolated source field separately.
+        J isolated = f;
+        for (auto& c : isolated["cells"].array_range())
+            c["Q"] = f["field"]["Q"];
+        return numbers(balance(isolated, false));
+    }
     if (item == "affine.fourier" || item == "affine.side_power") {
         const auto axis = str(f["field"]["axis"]);
         const std::size_t d = axis == "x" ? 0 : axis == "y" ? 1 : 2;
@@ -501,7 +531,13 @@ Report check(const Json& f) {
             mutation(f);
         row["actual"] = compute(f, item);
         row["expected"] = f.contains("reference_result") ? f["reference_result"] : J::null();
-        row["status"] = "PASS";
+        const bool mismatch =
+            f.contains("reference_result") && row["actual"] != f["reference_result"];
+        row["status"] = mismatch ? "FAIL" : "PASS";
+        if (mismatch) {
+            row["diagnostic"] = "reference.mismatch";
+            rejected = true;
+        }
     } catch (const std::exception& e) {
         rejected = true;
         row["actual"] = "REJECT";
