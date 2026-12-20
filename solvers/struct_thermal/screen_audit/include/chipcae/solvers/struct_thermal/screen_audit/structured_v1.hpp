@@ -17,6 +17,27 @@ struct StructuredBoundaryV1 {
     unsigned char side;
     double diag, rhs;
 };
+struct PrototypeAdapterV1 {
+    std::string producer_commit, grid_order;
+    std::array<std::size_t, 3> shape;
+    std::array<std::span<const double>, 3> G;
+    std::span<const double> bottom_G, rhs, x, source;
+    double reference_K, ambient_K;
+};
+struct AdaptedPrototypeV1 {
+    std::array<std::vector<double>, 3> G;
+    std::vector<double> rhs, x, source;
+    std::vector<StructuredBoundaryV1> boundary;
+    double reference_K = 0;
+    bool eligible = false;
+    std::vector<std::string> missing;
+};
+Error adapt_prototype(const PrototypeAdapterV1&, AdaptedPrototypeV1&);
+struct RawArrayViewV1 {
+    std::string path, dtype;
+    std::span<const std::size_t> shape;
+    std::span<const std::byte> little_endian_bytes;
+};
 struct StructuredProductionViewV1 {
     std::array<std::span<const double>, 3> axes, G;
     std::span<const BlockV1> blocks;
@@ -28,6 +49,7 @@ struct StructuredProductionViewV1 {
     std::array<unsigned char, 6> directions;
     std::string order_json, mg_json, binding_json;
     int native_exit = 0;
+    std::span<const RawArrayViewV1> raw_arrays{};
 };
 struct FaceEvidenceV1 {
     Face face;
@@ -46,6 +68,7 @@ struct StructuredResultV1 {
                 reason = "independent method lock signatures unavailable";
 };
 Error validate(const StructuredProductionViewV1&);
+Error validate_metadata(const StructuredProductionViewV1&);
 Error replay_and_recover(const StructuredProductionViewV1&,
                          StructuredResultV1&,
                          const std::function<Error(const FaceEvidenceV1&)>&);
@@ -62,9 +85,10 @@ public:
     begin(const std::string&, const std::string& dtype, std::span<const std::size_t> shape) = 0;
     virtual Error
     write(const std::string&, std::size_t element_offset, std::span<const std::byte>) = 0;
+    virtual Error text(const std::string&, const std::string&) = 0;
     virtual Error finish(std::vector<LogicalArrayV1>&) = 0;
 };
-// Exclusive file creation. Failed files are retained with an incomplete marker.
+// Exclusive file creation. Failed partial files are retained for diagnostics.
 std::unique_ptr<AuditSinkV1> make_hdf5_sink(const std::string&, std::size_t chunk_elements, Error&);
 Error write_audit(const StructuredProductionViewV1&,
                   AuditSinkV1&,

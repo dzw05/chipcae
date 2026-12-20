@@ -1,6 +1,7 @@
 #include "chipcae/solvers/struct_thermal/screen_audit/structured_v1.hpp"
 
 #include <bit>
+#include <cmath>
 #include <cstring>
 #include <type_traits>
 namespace chipcae::solvers::struct_thermal::screen_audit::v1 {
@@ -114,6 +115,18 @@ Error write_audit(const StructuredProductionViewV1& v,
         return e;
     if (auto e = column(sink, "/struct/boundary_rhs_W", std::span<const double>(rhs)))
         return e;
+    if (auto e = sink.text("/struct/order", v.order_json))
+        return e;
+    if (auto e = sink.text("/struct/mg", v.mg_json))
+        return e;
+    if (auto e = sink.text("/diagnostic/binding", v.binding_json))
+        return e;
+    if (auto e =
+            sink.text("/diagnostic/eligibility",
+                      "{\"eligible\":false,\"status\":\"UNVERIFIED\",\"owner\":\"Zhiwei\","
+                      "\"reason\":\"external dual method signatures, source intersection originals "
+                      "and original precision provenance require independent delivery\"}"))
+        return e;
     auto n = std::array<std::size_t, 3>{
         v.axes[0].size() - 1, v.axes[1].size() - 1, v.axes[2].size() - 1};
     std::size_t count = 0, internal = 0;
@@ -208,6 +221,85 @@ Error write_audit(const StructuredProductionViewV1& v,
         return e;
     if (auto e = column(sink, "/balance/side_W", std::span<const double>(result.side_W)))
         return e;
+    std::vector<double> volumes(v.x.size()), temperature(v.x.size()), density(v.x.size());
+    std::vector<std::int64_t> regions(v.x.size()), parts(v.x.size()), offsets(v.x.size() + 1);
+    std::array<std::size_t, 2> cv_vectors{v.x.size(), 3};
+    if (auto e = sink.begin("/cv/centroid_m", "f8", cv_vectors))
+        return e;
+    if (auto e = sink.begin("/cv/moment_Wm", "f8", cv_vectors))
+        return e;
+    for (std::size_t c = 0; c < v.x.size(); ++c) {
+        std::array<std::size_t, 3> p{c / n[2] % n[0], c / (n[0] * n[2]), c % n[2]};
+        std::array<double, 3> center{}, moment{};
+        double volume = 1;
+        for (std::size_t a = 0; a < 3; ++a) {
+            auto lo = v.axes[a][p[a]], hi = v.axes[a][p[a] + 1];
+            volume *= hi - lo;
+            center[a] = lo + (hi - lo) * .5;
+            moment[a] = v.source[c] * center[a];
+        }
+        for (const auto& block : v.blocks)
+            if (p[0] >= block.bounds[0] && p[0] < block.bounds[1] && p[1] >= block.bounds[2] &&
+                p[1] < block.bounds[3] && p[2] >= block.bounds[4] && p[2] < block.bounds[5])
+                regions[c] = block.region;
+        volumes[c] = volume;
+        temperature[c] = v.x[c] + v.reference_K;
+        density[c] = v.source[c] / volume;
+        parts[c] = static_cast<std::int64_t>(c);
+        offsets[c] = static_cast<std::int64_t>(c);
+        auto bytes = little(std::span<const double>(center));
+        if (auto e = sink.write("/cv/centroid_m", c * 3, bytes))
+            return e;
+        bytes = little(std::span<const double>(moment));
+        if (auto e = sink.write("/cv/moment_Wm", c * 3, bytes))
+            return e;
+    }
+    offsets.back() = static_cast<std::int64_t>(v.x.size());
+    if (auto e = column(sink, "/cv/volume_m3", std::span<const double>(volumes)))
+        return e;
+    if (auto e = column(sink, "/cv/T_cell_K", std::span<const double>(temperature)))
+        return e;
+    if (auto e = column(sink, "/cv/q_vol_W_m3", std::span<const double>(density)))
+        return e;
+    if (auto e = column(sink, "/cv/native_region_id", std::span<const std::int64_t>(regions)))
+        return e;
+    if (auto e = column(sink, "/cv/part", std::span<const std::int64_t>(parts)))
+        return e;
+    if (auto e = column(sink, "/cv/part_off", std::span<const std::int64_t>(offsets)))
+        return e;
+    double external = 0;
+    for (auto w : result.side_W)
+        external += w;
+    const std::array<std::pair<const char*, double>, 8> scalars{
+        {{"/balance/input_W", v.rated_W},
+         {"/balance/external_W", external},
+         {"/balance/global_W", result.global_W},
+         {"/balance/external_minus_injected_W", result.external_minus_injected_W},
+         {"/balance/cell_sum_W", result.cell_sum_W},
+         {"/balance/internal_jump_sum_W", result.internal_jump_sum_W},
+         {"/balance/max_cell_abs_W", std::abs(result.cell_balance[result.argmax_cv])},
+         {"/diagnostic/residual_relative", result.residual_relative}}};
+    for (const auto& [name, value] : scalars) {
+        std::array<double, 1> row{value};
+        if (auto e = column(sink, name, std::span<const double>(row)))
+            return e;
+    }
+    std::array<std::int64_t, 1> argmax{static_cast<std::int64_t>(result.argmax_cv)};
+    if (auto e = column(sink, "/balance/argmax_cv", std::span<const std::int64_t>(argmax)))
+        return e;
+    for (const auto& a : v.raw_arrays) {
+        if (auto e = sink.begin(a.path, a.dtype, a.shape))
+            return e;
+        const std::size_t width = a.dtype == "u1" ? 1 : a.dtype == "ascii96" ? 96 : 8;
+        constexpr std::size_t chunk = 4096;
+        for (std::size_t offset = 0; offset < a.little_endian_bytes.size() / width;
+             offset += chunk) {
+            auto size = std::min(chunk, a.little_endian_bytes.size() / width - offset);
+            if (auto e = sink.write(
+                    a.path, offset, a.little_endian_bytes.subspan(offset * width, size * width)))
+                return e;
+        }
+    }
     return sink.finish(manifest);
 }
 } // namespace chipcae::solvers::struct_thermal::screen_audit::v1

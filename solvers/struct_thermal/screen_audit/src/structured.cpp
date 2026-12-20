@@ -27,6 +27,8 @@ Error validate(const StructuredProductionViewV1& v) {
             if (!std::isfinite(axis[i]) || (i && axis[i] <= axis[i - 1]))
                 return {"validate", "axis order or nonfinite"};
     }
+    if (auto e = validate_metadata(v))
+        return e;
     auto n = shape(v);
     std::size_t count;
     if (auto e = checked_shape(n, count))

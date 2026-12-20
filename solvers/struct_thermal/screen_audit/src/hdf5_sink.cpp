@@ -39,6 +39,7 @@ class Hdf5Sink final : public AuditSinkV1 {
     std::size_t chunk;
     bool failed = false, finished = false;
     std::map<std::string, Dataset> datasets;
+    std::map<std::string, LogicalArrayV1> metadata;
     Error fail(std::string reason) {
         failed = true;
         return {"hdf5", std::move(reason)};
@@ -69,6 +70,14 @@ public:
         } else if (dtype == "u1") {
             type = H5T_STD_U8LE;
             width = 1;
+        } else if (dtype == "ascii96") {
+            type = H5Tcopy(H5T_C_S1);
+            width = 96;
+            if (type < 0 || H5Tset_size(type, 96) < 0 || H5Tset_strpad(type, H5T_STR_NULLPAD) < 0) {
+                if (type >= 0)
+                    H5Tclose(type);
+                return fail("exact type setup");
+            }
         } else
             return fail("unsupported dtype");
         std::size_t count = 1;
@@ -93,6 +102,8 @@ public:
                   H5Pset_chunk(dcpl, static_cast<int>(chunks.size()), chunks.data()) >= 0 &&
                   H5Pset_create_intermediate_group(lcpl, 1) >= 0;
         auto ds = ok ? H5Dcreate2(file, path.c_str(), type, space, lcpl, dcpl, H5P_DEFAULT) : -1;
+        if (dtype == "ascii96")
+            H5Tclose(type);
         if (space >= 0)
             H5Sclose(space);
         if (dcpl >= 0)
@@ -157,6 +168,37 @@ public:
         d.written += items;
         return {};
     }
+    Error text(const std::string& path, const std::string& value) override {
+        if (failed || finished || path.empty() || path[0] != '/' ||
+            path.find("..") != std::string::npos || datasets.contains(path) ||
+            metadata.contains(path) || value.find('\0') != std::string::npos)
+            return fail("invalid or duplicate metadata");
+        auto space = H5Screate(H5S_SCALAR), type = H5Tcopy(H5T_C_S1),
+             lcpl = H5Pcreate(H5P_LINK_CREATE);
+        bool ok = space >= 0 && type >= 0 && lcpl >= 0 && H5Tset_size(type, H5T_VARIABLE) >= 0 &&
+                  H5Tset_cset(type, H5T_CSET_UTF8) >= 0 &&
+                  H5Pset_create_intermediate_group(lcpl, 1) >= 0;
+        auto ds =
+            ok ? H5Dcreate2(file, path.c_str(), type, space, lcpl, H5P_DEFAULT, H5P_DEFAULT) : -1;
+        const char* ptr = value.c_str();
+        ok = ds >= 0 && H5Dwrite(ds, type, H5S_ALL, H5S_ALL, H5P_DEFAULT, &ptr) >= 0;
+        if (ds >= 0)
+            H5Dclose(ds);
+        if (lcpl >= 0)
+            H5Pclose(lcpl);
+        if (type >= 0)
+            H5Tclose(type);
+        if (space >= 0)
+            H5Sclose(space);
+        if (!ok)
+            return fail("metadata write failed");
+        std::string digest;
+        auto error = digest_bytes(std::as_bytes(std::span(value.data(), value.size())), digest);
+        if (error)
+            return fail(error.reason);
+        metadata.emplace(path, LogicalArrayV1{path, "utf8", {}, digest});
+        return {};
+    }
     Error finish(std::vector<LogicalArrayV1>& arrays) override {
         if (failed || finished || datasets.empty())
             return fail("incomplete or finalized sink");
@@ -207,6 +249,13 @@ public:
             d.logical.sha256 = hex(result, length);
             arrays.push_back(d.logical);
         }
+        for (const auto& [path, array] : metadata) {
+            (void)path;
+            arrays.push_back(array);
+        }
+        std::sort(arrays.begin(), arrays.end(), [](const auto& a, const auto& b) {
+            return a.path < b.path;
+        });
         if (H5Fflush(file, H5F_SCOPE_GLOBAL) < 0)
             return fail("file flush failed");
         finished = true;
