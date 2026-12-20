@@ -137,6 +137,19 @@ if(CHIPCAE_BUILD_TESTS)
     target_link_libraries(screen_compare_ax_failure PRIVATE screen_operator_compare)
     screen_target(screen_compare_ax_failure)
     add_dependencies(screen_ls_operator_tests screen_compare screen_compare_ax_failure)
+    add_executable(screen_core_acceptance tests/core_acceptance.cpp tests/oracle.cpp
+        tests/validation.cpp "${CMAKE_CURRENT_BINARY_DIR}/cases.hpp")
+    target_include_directories(screen_core_acceptance PRIVATE
+        "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+    target_link_libraries(screen_core_acceptance PRIVATE screen_operator_compare)
+    screen_target(screen_core_acceptance)
+    foreach(group binding ax reject)
+        add_test(NAME screen_ls_operators_core_${group}
+            COMMAND screen_core_acceptance ${group})
+        set_tests_properties(screen_ls_operators_core_${group} PROPERTIES
+            TIMEOUT 600 LABELS "screen;owner:M3;numerical;tierA"
+            ENVIRONMENT "OMP_NUM_THREADS=2;OMP_PROC_BIND=false;KOKKOS_NUM_THREADS=2")
+    endforeach()
     add_test(NAME screen_ls_operators COMMAND Python3::Interpreter -B
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/driver.py"
         "$<TARGET_FILE:screen_ls_operator_tests>" "$<TARGET_FILE:screen_compare>"
