@@ -66,5 +66,9 @@ public:
 };
 // Exclusive file creation. Failed files are retained with an incomplete marker.
 std::unique_ptr<AuditSinkV1> make_hdf5_sink(const std::string&, std::size_t chunk_elements, Error&);
+Error write_audit(const StructuredProductionViewV1&,
+                  AuditSinkV1&,
+                  StructuredResultV1&,
+                  std::vector<LogicalArrayV1>&);
 Error digest_bytes(std::span<const std::byte>, std::string&);
 } // namespace chipcae::solvers::struct_thermal::screen_audit::v1
