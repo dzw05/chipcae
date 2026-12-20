@@ -119,7 +119,7 @@ ResultV1 validate(const J& d) {
     a["geometry_retained"] = true;
     return {a, false, {}};
 }
-ResultV1 check_interfaces(const J& d) {
+ResultV1 check_interfaces(const J& d) try {
     for (const auto* key : {"reference_K", "left_K", "right_K", "k_left", "k_right"}) {
         const double value = number(d, key);
         if ((std::string(key) == "k_left" || std::string(key) == "k_right") && value <= 0)
@@ -211,6 +211,8 @@ ResultV1 check_interfaces(const J& d) {
     a["total_area_m2"] = total;
     a["global_balance_W"] = balance;
     return {a, false, {}};
+} catch (const std::exception& e) {
+    return bad(e.what());
 }
 ResultV1 execute(const J& request) {
     if (request.at("schema").as<std::string>() != "layer-check-test/1")

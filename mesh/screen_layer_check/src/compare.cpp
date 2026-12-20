@@ -6,7 +6,7 @@
 #include <sstream>
 #include <stdexcept>
 namespace chipcae::mesh::screen_layer_check {
-ResultV1 compare(const ObjectV1& request) {
+ResultV1 compare(const ObjectV1& request) try {
     using J = ObjectV1;
     const auto op = request.at("operation").as<std::string>();
     const auto& d = request.at("data");
@@ -56,6 +56,8 @@ ResultV1 compare(const ObjectV1& request) {
             a["bits"].push_back(s.str());
         }
     } else if (op == "engineering") {
+        if (!d.at("evidence").is_string())
+            throw std::runtime_error("evidence");
         const auto e = d.at("evidence").as<std::string>();
         a["status"] = e == "known_violation" ? "FAIL" : "UNVERIFIED";
         a["eligible"] = false;
@@ -117,5 +119,9 @@ ResultV1 compare(const ObjectV1& request) {
     } else
         throw std::runtime_error("operation");
     return {a, false, {}};
+} catch (const std::exception& e) {
+    ObjectV1 actual;
+    actual["error_object"] = e.what();
+    return {actual, true, std::string("invalid object: ") + e.what()};
 }
 } // namespace chipcae::mesh::screen_layer_check
