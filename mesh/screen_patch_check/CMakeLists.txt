@@ -1,7 +1,12 @@
 cmake_minimum_required(VERSION 3.20)
 project(screen_patch_check LANGUAGES CXX)
 option(CHIPCAE_BUILD_TESTS "Build acceptance tests" ON)
-add_executable(patch_check_stub src/stub.cpp)
+find_path(PATCH_CHECK_JSON_INCLUDE jsoncons/json.hpp
+  HINTS "${CMAKE_CURRENT_SOURCE_DIR}/../../desktop/third_party/jsoncons/include"
+  REQUIRED)
+add_executable(patch_check_stub src/stub.cpp src/input.cpp)
+target_include_directories(patch_check_stub PRIVATE include)
+target_include_directories(patch_check_stub SYSTEM PRIVATE "${PATCH_CHECK_JSON_INCLUDE}")
 target_compile_features(patch_check_stub PRIVATE cxx_std_20)
 if(MSVC)
   target_compile_options(patch_check_stub PRIVATE /W4 /WX)
