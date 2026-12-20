@@ -43,7 +43,7 @@ ResultV1 resolve_materials(const ImportRequestV1& r) {
             if (!std::isfinite(a[i]) || (i && a[i] <= a[i - 1]))
                 return bad();
     }
-    if (r.layers.size() > r.axes_um[2].size() - 1)
+    if (r.layers.size() != r.axes_um[2].size() - 1)
         return bad();
     std::set<std::string> ids;
     double last = 0;
@@ -83,6 +83,16 @@ ResultV1 resolve_materials(const ImportRequestV1& r) {
             last = *n;
         }
     }
+    std::set<std::string> placed_ids;
+    for (const auto& p : r.placed) {
+        const auto object = std::find_if(
+            r.objects.begin(), r.objects.end(), [&](const auto& o) { return o.id == p.id; });
+        if (!placed_ids.insert(p.id).second || object == r.objects.end() ||
+            object->material != p.material)
+            return bad();
+    }
+    if (placed_ids != ids)
+        return bad();
     if (!die)
         return bad();
     for (std::size_t i = 0; i < r.objects.size(); ++i)
@@ -102,6 +112,10 @@ ResultV1 resolve_materials(const ImportRequestV1& r) {
     // Bound work and allocation before building any row or output table.
     if (product > 100000000 || r.axes_um[0].size() > 1000001)
         return bad();
+    const auto same_owner = [](const auto& a, const auto& b) {
+        return std::tie(a.region, a.material, a.source, a.die) ==
+               std::tie(b.region, b.material, b.source, b.die);
+    };
     ResultV1 out{"OK", r.objects, {}, false};
     for (std::size_t k = 0; k < r.layers.size(); ++k) {
         std::vector<FinalBlockV1> active;
@@ -127,14 +141,14 @@ ResultV1 resolve_materials(const ImportRequestV1& r) {
                             static_cast<std::int64_t>(j + 1),
                             static_cast<std::int64_t>(k),
                             static_cast<std::int64_t>(k + 1)};
-                if (!row.empty() && row.back().region == b.region)
+                if (!row.empty() && same_owner(row.back(), b))
                     row.back().bounds[1] = b.bounds[1];
                 else
                     row.push_back(b);
             }
             for (auto& b : row) {
                 auto it = std::find_if(active.begin(), active.end(), [&](const auto& a) {
-                    return a.region == b.region && a.bounds[0] == b.bounds[0] &&
+                    return same_owner(a, b) && a.bounds[0] == b.bounds[0] &&
                            a.bounds[1] == b.bounds[1] && a.bounds[3] == b.bounds[2];
                 });
                 if (it != active.end())
