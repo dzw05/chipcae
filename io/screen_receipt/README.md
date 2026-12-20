@@ -1,40 +1,60 @@
-# Receipt acceptance tests (TEST-FIRST)
+# Screen receipt primitives — incomplete implementation
 
-This leaf contains tests and a deliberately empty **test-only** C++ seam. There
-is no production codec, library, public header, solver adapter or registration.
-`receipt_tests.cpp` must be replaced with calls to the implementation during the
-next pass. The JSON operation names in the test harness are internal test adapter
-commands, not a proposed extension of screen/1. Empty results must fail both
-positive and negative assertions; they never count as protocol rejections.
+The C++20 `chipcae_screen_receipt` library (alias `chipcae::screen_receipt`) currently
+provides strict bounded JSON parsing, canonical JSON and typed hash projections,
+source sums, numerical boundary predicates, synthetic candidate/probe helpers,
+material lookup, HMM source projection, and an external JSONL merge sort. These
+are leaf-owned declarations. They do not provide a usable screen/1 package codec.
 
-The fixed manifest is aggregated into exactly one CTest,
-`screen_coupling_receipt`, with labels `screen;M5;numerical` and a 900 s timeout.
-Every case is counted, failures are collected, and any missing case, exception,
-subprocess timeout or nonzero status makes the aggregate fail. No skip exit code
-is configured. Expectations are checked in or independently enumerated, never
-learned from codec output. Numerical boundaries use original binary64 hex values;
-finite round trips compare bit patterns. Synthetic tests confer no numerical,
-engineering, executable capability or product performance certification.
+Configure independently with CMake >=3.28, C++20, installed HDF5 and
+nlohmann_json >=3.10; Python 3 is required when CHIPCAE_BUILD_TESTS is enabled.
+Set SCREEN_REPO_ROOT to the same source tree and use CMAKE_PREFIX_PATH for installed
+packages. Dependencies are required and never fetched or copied. A parent may use
+add_subdirectory; it must enable testing to discover the leaf from its root.
 
-Configure independently with CMake >=3.28 and C++20, HDF5, installed
-nlohmann_json >=3.10 and Python 3. Point `CMAKE_PREFIX_PATH` at installed packages
-and `SCREEN_REPO_ROOT` at the repository. No dependency is fetched or copied.
-`add_subdirectory` uses the same target and one registration under a parent that
-has enabled testing. All outputs belong in the binary directory. C++ tests always
-compile with warnings as errors.
+Exactly one CTest, `screen_coupling_receipt`, aggregates the unchanged fixed
+150-case manifest, with labels `screen;M5;numerical` and TIMEOUT 900. The test adapter
+calls the primitives; unimplemented operations return an explicit rejection and
+continue to fail their positive prerequisites. No assertion or manifest entry has
+been removed or weakened. Test JSON operation names are private adapter commands,
+not additions to screen/1.
 
-The public synthetic case bytes and hash expectations reproduce I25@3.2
-contract sections 1.2 and 6.1. The generator independently enumerates intersections
-and distinguishes geometric moments from injected-power times CV-center moments.
-HDF5 materialization is test infrastructure only, with checked write/close status.
-The geometry datasets are fragments, not a certified solved audit package.
+The parser performs a SAX validation pass before constructing a size-limited DOM.
+It rejects duplicates, BOM, invalid UTF-8, unsafe integers, nonfinite values and
+excessive nesting. It does not yet enforce the closed screen key tables. Large
+JSONL sorting uses bounded runs and a maximum 32-way merge; receipt candidate
+arrays are not yet streamed. Canonical key order is UTF-16; case collection order
+is handled separately. Binary64 numbers use shortest round-trip digits with JCS
+fixed/exponent presentation. Full RFC 8785 conformance remains unverified beyond
+the checked-in vectors. Source byte hashing uses the existing SHA-256 primitives.
 
-Remaining implementation-pass work includes wiring the test adapter to real leaf
-entry points, generating complete solved method packages from authoritative source
-streams, and validating the complete-package fixtures against the implementation. Audit
-mutations are concrete HDF5 edits; baseline writer/reader success is mandatory
-before any mutation can count as a passing negative case. Complete-package
-hash expectations, HMM local replay, independently signed lock integration,
-Apple-clang arm64 compilation, full boundaries 5–7 compatibility comparisons and
-product resource/speed evidence remain unverified. A red aggregate is not leaf
-acceptance. No existing target or protected file has been changed.
+Numerical predicates retain the exact inclusive residual and strict W boundaries,
+including stricter applicable limits. Synthetic PASS means only that the predicate
+worked; engineering eligibility is always false. HMM projection preserves native
+CSR order and both independently supplied face powers. It explicitly reports
+recovery UNVERIFIED and does not certify a method replay. The temperature helper
+replays the specified binary64 conversion; its exact output comparison is a
+functional conversion check, not a new physical tolerance.
+
+The field helpers operate on already assigned synthetic cell ownership; they do
+not establish geometric support or replace the required common geometry joins.
+Outside-spot volume uses rectangle-union partitioning. Outside-spot peak currently
+uses the retained whole-die peak and is not a compliant partial-coverage search.
+Probe lookup currently supports exact cell centroids only. These limitations must
+be resolved before those helpers are connected to a package reader or writer.
+
+The following planned work is absent: write_receipt/read_receipt, authoritative
+request/start/synced binding, closed schema inventories, controlled attachment
+paths and identity checks, transactional durable installation, HDF5 block I/O
+using the mandatory existing H5/check primitives, exact mirrors, independent
+geometry/source/face joins, structured coefficient reconstruction and row replay,
+full HMM elimination/recovery, and complete solved-package golden fixtures. The
+required receipt.cpp and controlled_files.cpp have not been added as empty stubs.
+No package rejection mutation has reached a production reader.
+
+The external sort retains every input row and installs its output without replacing
+an existing destination. Its RSS measurements describe the leaf process at the
+measurement point, not full-product lifetime certification. Product speed gates,
+method double-signatures, cross-leaf connections, Apple-clang arm64 compilation,
+and boundaries sections 5–7 compatibility comparisons remain unverified. This
+partial implementation must not be treated as leaf acceptance or dispatch support.
