@@ -357,7 +357,10 @@ Error exact_roundtrip(const std::string& input, std::size_t width, ExactValue& o
     if (decoded != value || decoded_end != mirror.data() + input.size())
         return {"exact", "lossy mirror"};
     std::ostringstream rounded;
-    rounded << std::hexfloat << static_cast<double>(decoded);
+    const double binary64 = std::strtod(input.c_str(), nullptr);
+    if (!std::isfinite(binary64))
+        return {"exact", "binary64 mirror is not finite"};
+    rounded << std::hexfloat << binary64;
     // Normalize trailing fractional zeros for the binary64 test reader.
     auto text = rounded.str();
     auto exponent = text.find('p');
