@@ -90,7 +90,7 @@ Boundary recover_boundary(
     }
     if (side == 6) {
         f = (static_cast<long double>(g) * x + static_cast<long double>(h) * (ambient - ref)) /
-            (g + h);
+            (static_cast<long double>(g) + h);
         diag = 1 / (1 / g + 1 / h);
         rhs = diag * (ambient - ref);
     }

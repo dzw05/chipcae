@@ -40,24 +40,26 @@ int main(int argc, char** argv) {
         }
         std::array<BlockV1, 1> blocks{{{0, 0, 0, 0, {0, n[0], 0, n[1], 0, n[2]}}}};
         std::array<TensorV1, 1> tensors{{{0, {1, 1, 1}}}};
-        StructuredProductionViewV1 v{{axes[0], axes[1], axes[2]},
-                                     {G[0], G[1], G[2]},
-                                     blocks,
-                                     tensors,
-                                     boundary,
-                                     zero,
-                                     zero,
-                                     zero,
-                                     300,
-                                     300,
-                                     300,
-                                     1,
-                                     0,
-                                     {0, 1, 2, 3, 4, 5},
-                                     "{\"precision\":\"binary64\",\"sum\":\"compensated\"}",
-                                     "{\"pc\":\"none\",\"arrays\":[]}",
-                                     "{\"attempt_id\":\"synthetic\"}",
-                                     0};
+        StructuredProductionViewV1 v{
+            {axes[0], axes[1], axes[2]},
+            {G[0], G[1], G[2]},
+            blocks,
+            tensors,
+            boundary,
+            zero,
+            zero,
+            zero,
+            300,
+            300,
+            300,
+            1,
+            0,
+            {0, 1, 2, 3, 4, 5},
+            "{\"grid\":\"jik\",\"directions\":[\"-x\",\"+x\",\"-y\",\"+y\",\"-z\",\"+z\"],"
+            "\"precision\":\"binary64\",\"rounding\":\"nearest\",\"sum\":\"compensated\"}",
+            "{\"pc\":\"none\",\"arrays\":[]}",
+            "{\"attempt_id\":\"synthetic\",\"native_version\":\"test/1\"}",
+            0};
         if (auto e = validate(v)) {
             std::cerr << e.reason;
             return 3;

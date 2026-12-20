@@ -90,7 +90,7 @@ Error validate(const StructuredProductionViewV1& v) {
             return {"validate", "invalid direction order"};
     if (v.order_json.empty() || v.mg_json.empty() || v.binding_json.empty())
         return {"validate", "missing actual order/mg/binding"};
-    std::vector<long double> expected(v.source.begin(), v.source.end());
+    std::vector<double> expected(v.source.begin(), v.source.end());
     std::pair<std::size_t, unsigned> previous{};
     std::size_t boundary_count = 0;
     for (std::size_t c = 0; c < count; ++c) {

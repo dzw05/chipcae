@@ -175,6 +175,22 @@ Error validate_metadata(const StructuredProductionViewV1& v) {
         if (!mg.is_object() || !order.is_object() || !binding.is_object() || !mg.contains("pc") ||
             !mg.contains("arrays"))
             return {"metadata", "missing actual metadata"};
+        // Only this replay arithmetic and grid traversal are implemented.
+        if (order.at("grid").as<std::string>() != "jik" ||
+            order.at("precision").as<std::string>() != "binary64" ||
+            order.at("rounding").as<std::string>() != "nearest" ||
+            order.at("sum").as<std::string>() != "compensated" ||
+            binding.at("attempt_id").as<std::string>().empty() ||
+            binding.at("native_version").as<std::string>().empty())
+            return {"metadata", "unsupported replay metadata or missing binding"};
+        const auto& directions = order.at("directions");
+        const std::array<const char*, 6> names{"-x", "+x", "-y", "+y", "-z", "+z"};
+        if (!directions.is_array() || directions.size() != names.size())
+            return {"metadata", "missing direction order"};
+        for (std::size_t i = 0; i < names.size(); ++i)
+            if (v.directions[i] >= names.size() ||
+                directions.at(i).as<std::string>() != names[v.directions[i]])
+                return {"metadata", "direction order contradicts replay"};
         std::set<std::string> supplied;
         for (const auto& a : v.raw_arrays) {
             if (!supplied.insert(a.path).second)

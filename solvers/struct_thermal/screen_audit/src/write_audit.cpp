@@ -152,7 +152,8 @@ Error write_audit(const StructuredProductionViewV1& v,
                              "/diagnostic/independent_G",
                              "/diagnostic/G_difference",
                              "/diagnostic/boundary_diag_difference",
-                             "/diagnostic/boundary_rhs_difference"})
+                             "/diagnostic/boundary_rhs_difference",
+                             "/diagnostic/jump_W"})
         if (auto e = sink.begin(name, "f8", face_shape))
             return e;
     std::array<std::size_t, 2> vector_shape{count, 3};
@@ -172,7 +173,8 @@ Error write_audit(const StructuredProductionViewV1& v,
         if (auto e = sink.begin("/exact/face/out_hi_W", "ascii96", internal_shape))
             return e;
     if (auto e = sink.text("/diagnostic/exact_paths",
-                           "[\"/face/T_face_K\",\"/face/out_hi_W\",\"/face/out_lo_W\"]"))
+                           internal ? "[\"/face/T_face_K\",\"/face/out_hi_W\",\"/face/out_lo_W\"]"
+                                    : "[\"/face/T_face_K\",\"/face/out_lo_W\"]"))
         return e;
     std::size_t face_id = 0, internal_id = 0;
     auto error = replay_and_recover(v, result, [&](const FaceEvidenceV1& f) {
@@ -202,7 +204,7 @@ Error write_audit(const StructuredProductionViewV1& v,
              {"/diagnostic/boundary_diag_difference", f.boundary_diag_difference},
              {"/diagnostic/boundary_rhs_difference", f.boundary_rhs_difference},
              {"/diagnostic/jump_W", f.out_lo_W + f.out_hi_W}}};
-        for (std::size_t c = 0; c < 10; ++c) {
+        for (std::size_t c = 0; c < columns.size(); ++c) {
             std::array<double, 1> value{columns[c].second};
             if (auto e = put(columns[c].first, face_id, std::span<const double>(value)))
                 return e;

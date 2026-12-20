@@ -250,7 +250,8 @@ json dispatch(const json& request) {
     if (op == "publish") {
         // This leaf exposes evidence only; no capability publication entry point exists.
         return object(
-            {{"executable", false},
+            {{"status", "UNSUPPORTED"},
+             {"executable", false},
              {"eligible", false},
              {"reason", "external dual method signatures must be independently verified"}});
     }
