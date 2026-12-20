@@ -80,6 +80,7 @@ int main(int argc, char** argv) {
                 const auto spec = scenario.toObject();
                 const auto name = spec["name"].toString();
                 const auto before = failures;
+                const auto assertions_before = assertions;
                 RevisionEditorWidget widget(initial);
                 for (const auto event : spec["events"].toArray()) {
                     widget.dispatch(event.toObject());
@@ -134,13 +135,14 @@ int main(int argc, char** argv) {
                     QJsonObject{{"name", name},
                                 {"category", stem == "editor-power-scale" ? "numerical" : "tierA"},
                                 {"failures", failures - before},
+                                {"assertions", assertions - assertions_before},
                                 {"executed", true}});
             }
         }
     } catch (const std::exception& e) {
         check(false, QString::fromUtf8(e.what()));
     }
-    check(cases >= 38 && assertions > cases, "coverage/nonempty aggregate");
+    check(cases >= 41 && assertions > cases, "coverage/nonempty aggregate");
     struct rusage usage{};
     getrusage(RUSAGE_SELF, &usage);
     const auto elapsed =
@@ -151,7 +153,8 @@ int main(int argc, char** argv) {
         {"failures", failures},
         {"wall_seconds", elapsed},
         {"peak_rss_bytes", static_cast<double>(usage.ru_maxrss) * 1024},
-        {"exchange_bytes", 0},
+        {"exchange_bytes", QJsonValue::Null},
+        {"exchange_measurement", "UNVERIFIED: no product transport linked"},
         {"subcases", evidence},
         {"missing_evidence",
          QJsonArray{QJsonObject{{"status", "UNVERIFIED"},

@@ -204,5 +204,36 @@
     "published_index": [
       "R1"
     ]
+  },
+  "utf8_case_sensitive_order": {
+    "ok": true,
+    "rows": [
+      {
+        "die_id": "A",
+        "power_W": 0,
+        "background_W": 0,
+        "spots": []
+      },
+      {
+        "die_id": "é",
+        "power_W": 0.08,
+        "background_W": 0.05,
+        "spots": [
+          {
+            "spot_id": "S1",
+            "power_W": 0.03
+          }
+        ]
+      }
+    ],
+    "material_ids": [
+      "M2",
+      "M3",
+      "a"
+    ],
+    "layer_ids": [
+      "L1",
+      "L2"
+    ]
   }
 }

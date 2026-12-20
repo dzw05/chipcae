@@ -283,6 +283,34 @@
           ]
         }
       ]
+    },
+    {
+      "name": "move_valid",
+      "events": [
+        {
+          "action": "edit",
+          "op": "move",
+          "die_id": "D1",
+          "spot_id": "S1",
+          "delta_um": [
+            1,
+            -1
+          ]
+        }
+      ]
+    },
+    {
+      "name": "transfer_uniform",
+      "events": [
+        {
+          "action": "edit",
+          "op": "transfer",
+          "from_die_id": "D1",
+          "to_die_id": "D2",
+          "power_W": 0.04,
+          "receiver_distribution": "uniform"
+        }
+      ]
     }
   ]
 }

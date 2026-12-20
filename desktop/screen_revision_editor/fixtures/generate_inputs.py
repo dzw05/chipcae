@@ -26,6 +26,10 @@ for name, distribution, target in [("scale", "scale", 0.16), ("clear", "clear", 
     events = [] if name in ("scale", "clear") else [event("edit", op="set", die_id="D1", power_W=0, distribution="clear")]
     events.append(event("edit", op="set", die_id="D1", power_W=target, **({"distribution": distribution} if distribution is not None else {})))
     power.append({"name": name, "events": events})
+power.extend([
+    {"name": "move_valid", "events": [event("edit", op="move", die_id="D1", spot_id="S1", delta_um=[1, -1])]},
+    {"name": "transfer_uniform", "events": [event("edit", op="transfer", from_die_id="D1", to_die_id="D2", power_W=0.04, receiver_distribution="uniform")]},
+])
 write("editor-power-scale", power)
 scenarios = [{"name": "move_outside", "events": [event("edit", op="move", die_id="D1", spot_id="S1", delta_um=[200, 0]), event("preview")]}]
 for terminal in ["failed", "cancelled", "timeout"]:
@@ -55,5 +59,11 @@ for name in ["method", "budget", "checker_lock", "plan", "candidate"]:
     scenarios.append({"name": "invalidate_" + name, "events": [event("preview"), event("confirm"), event("change_" + name, value="changed"), event("submit")]})
 for status in ["BUSY", "REQUEST_CONFLICT", "duplicate"]:
     scenarios.append({"name": "preaccept_" + status, "events": [event("preview"), event("confirm"), event("submit", request_id="Q1"), event("submit_reply", request_id="Q1", status=status)]})
+ordered = copy.deepcopy(CASE)
+ordered["dies"][0]["die_id"] = "é"
+ordered["dies"][1]["die_id"] = "A"
+ordered["materials"][0]["material_id"] = "a"
+ordered["layers"][0]["material_id"] = "a"
+scenarios.append({"name": "utf8_case_sensitive_order", "events": [event("load_candidate_utf8", raw=json.dumps(ordered)), event("edit", op="validate")]})
 write("editor-reject-and-fail", scenarios)
 write("editor-limit-reevaluate", [{"name": "limit_60", "events": [event("trial_limit", assessment_id="A60", limit_C=60)]}, {"name": "limit_61", "events": [event("trial_limit", assessment_id="A60", limit_C=60), event("trial_limit", assessment_id="A61", limit_C=61)]}])

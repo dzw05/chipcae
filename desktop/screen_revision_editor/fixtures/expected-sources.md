@@ -17,3 +17,11 @@ RED phase links tests/missing_editor_stub.cpp explicitly. It only preserves
 initial state. It is not a power implementation, service fake, production
 fallback or accepted product component. Real N1, signed checker, bind and N4
 are mandatory for subsequent integration and remain UNVERIFIED here.
+
+Additional independent literals: half-transfer leaves D1 background 0.025 W,
+spot 0.015 W and D2 uniform 0.04 W. Move (+1,-1) translates all four
+rectangle coordinates, retaining identity and power. UTF-8 ordering places
+A before é, and M2/M3 before a; L1/L2 physical layer order remains intact.
+Raw duplicate-key input is intentionally a string so the fixture JSON parser
+cannot erase the duplicate before the editor sees it. Nonfinite tokens are
+likewise carried inside raw input strings. Unsorted/duplicate block ids reject.
