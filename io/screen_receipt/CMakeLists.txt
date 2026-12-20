@@ -9,6 +9,9 @@ add_library(chipcae_screen_receipt src/json_codec.cpp src/canonical.cpp src/fiel
     src/validation.cpp src/external_sort.cpp src/model.cpp src/audit.cpp)
 add_library(chipcae::screen_receipt ALIAS chipcae_screen_receipt)
 target_compile_features(chipcae_screen_receipt PUBLIC cxx_std_20)
+# A JSON SDK prefix may also contain unrelated HDF5 headers. Keep the headers
+# selected by FindHDF5 ahead of other imported dependency include directories.
+target_include_directories(chipcae_screen_receipt SYSTEM BEFORE PUBLIC ${HDF5_INCLUDE_DIRS})
 target_include_directories(chipcae_screen_receipt PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
     PRIVATE "${SCREEN_REPO_ROOT}/io/include")
 target_link_libraries(chipcae_screen_receipt PUBLIC nlohmann_json::nlohmann_json PRIVATE HDF5::HDF5)
