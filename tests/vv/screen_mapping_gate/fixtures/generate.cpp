@@ -165,7 +165,7 @@ std::vector<Vector> mutations() {
     }
     add(
         "wrong_fraction_inside_wiener",
-        [](auto& v) { v.observation.cells[0].fractions = {0.25, 0.75}; },
+        [](auto& v) { v.observation.cells[0].fractions = {0.4, 0.6}; },
         "fraction");
     add(
         "fraction_out_of_range",
