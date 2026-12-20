@@ -70,7 +70,8 @@ Input fixture(const std::filesystem::path& dir, int count = 3) {
         e.records.emplace_back(field, r);
     }
     e.applicability = "synthetic rectangular functional test only";
-    e.risks = {"Numerical acceptance lacks approved evidence and dual signatures"};
+    e.risks = std::vector<std::string>{
+        "Numerical acceptance lacks approved evidence and dual signatures"};
     f.context.material_evidence = e;
     f.context.x_um = {0, 80, 160, 240, 320};
     f.context.y_um = {0, 80, 160, 240};
@@ -371,7 +372,7 @@ int main(int argc, char** argv) {
                 if (field == "applicability")
                     e.applicability.clear();
                 else if (field == "risks")
-                    e.risks.clear();
+                    e.risks.reset();
                 else
                     std::erase_if(e.records, [&](const auto& r) { return r.first == field; });
             },
@@ -395,7 +396,7 @@ int main(int argc, char** argv) {
     run("E.layout_null_allowed", [&] {
         auto f = fixture(dir, 2);
         f.context.material_evidence->records[0].second.reset();
-        f.context.material_evidence->risks.push_back("missing-layout: no copper layout");
+        f.context.material_evidence->risks->push_back("missing-layout: no copper layout");
         require(accepted(f).material_evidence == *f.context.material_evidence,
                 "null layout/risk lost");
     });

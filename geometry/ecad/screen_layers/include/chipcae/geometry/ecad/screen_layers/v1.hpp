@@ -30,7 +30,7 @@ struct EvidenceRecordV1 {
 struct EvidenceV1 {
     std::vector<std::pair<std::string, std::optional<EvidenceRecordV1>>> records;
     std::string applicability;
-    std::vector<std::string> risks;
+    std::optional<std::vector<std::string>> risks;
     bool operator==(const EvidenceV1&) const = default;
 };
 struct MaterialV1 {

@@ -2,6 +2,9 @@ cmake_minimum_required(VERSION 3.28)
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     project(chipcae_screen_layers LANGUAGES C CXX)
 endif()
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 option(CHIPCAE_BUILD_TESTS "Build acceptance tests" ON)
 option(CHIPCAE_WARNINGS_AS_ERRORS "Treat warnings as errors" ON)
 get_filename_component(_inferred_root "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABSOLUTE)
@@ -38,7 +41,13 @@ if(CHIPCAE_BUILD_TESTS)
     add_executable(screen_import_ecad_driver tests/screen_import_ecad.cpp)
     target_link_libraries(screen_import_ecad_driver PRIVATE chipcae_screen_layers)
     chipcae_set_warnings(screen_import_ecad_driver)
-    add_test(NAME screen_import_ecad COMMAND screen_import_ecad_driver
-        "${CMAKE_CURRENT_SOURCE_DIR}/fixtures" "${CMAKE_CURRENT_BINARY_DIR}")
+    file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/screen-dependency.txt"
+        CONTENT "chipcae::geometry_ecad\n")
+    add_test(NAME screen_import_ecad COMMAND ${CMAKE_COMMAND}
+        "-DDRIVER=$<TARGET_FILE:screen_import_ecad_driver>"
+        "-DFIXTURES=${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+        "-DLEAF=${CMAKE_CURRENT_SOURCE_DIR}"
+        "-DBUILD=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_configuration.cmake")
     set_tests_properties(screen_import_ecad PROPERTIES TIMEOUT 120 LABELS "screen;geometry;tierA;numerical")
 endif()
