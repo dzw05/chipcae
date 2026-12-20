@@ -10,8 +10,25 @@ int main() {
         std::filesystem::temp_directory_path() / ("screen-sources-" + std::to_string(::getpid()));
     std::filesystem::create_directory(directory);
     Object current;
-    Session session(directory,
-                    [&](std::string_view) { return current.at("rule_fixture").to_string(); });
+    Session session(directory, [&](std::string_view wire) {
+        if (current.contains("rule_response_fault")) {
+            auto reply = Object::parse(wire);
+            Object out;
+            out["ok"] = true;
+            out["case"] = reply.at("case");
+            auto fault = current.at("rule_response_fault").as<std::string>();
+            if (fault == "wrong-binding")
+                out["case"]["dies"][0]["die_id"] = "different";
+            if (fault == "wrong-shape")
+                out["case"]["dies"][0]["rect_um"][2] = 150;
+            if (fault == "nonfinite")
+                out["case"]["dies"][0]["power_W"] = "NaN";
+            if (fault == "missing-errors")
+                out = Object::parse(R"({"ok":false})");
+            return out.to_string();
+        }
+        return current.at("rule_fixture").to_string();
+    });
     Object result;
     try {
         const auto envelope = Object::parse(line);
@@ -30,11 +47,10 @@ int main() {
                                  "injected corrupt map");
                 continue;
             }
-            if (request.contains("rule_response_fault")) {
-                result = failure("INVALID_INPUT", "/", "injected invalid rule response");
-                continue;
-            }
+            const auto before = session.state_bytes();
             result = session.apply(request);
+            if (!result.at("ok").as<bool>())
+                result["state_unchanged"] = before == session.state_bytes();
         }
         std::cout << result << '\n';
     } catch (const std::exception& e) {

@@ -12,6 +12,8 @@ class Session {
 public:
     explicit Session(std::filesystem::path directory, Rules rules = {});
     Object apply(const Object& request);
+    std::string state_bytes() const;
+    std::string snapshot_bytes() const;
 
 private:
     std::filesystem::path directory_;

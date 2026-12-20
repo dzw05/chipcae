@@ -1,9 +1,42 @@
 #include <algorithm>
+#include <bit>
 #include <charconv>
 #include <chipcae/screen_sources/v1.hpp>
 #include <cmath>
+#include <iomanip>
+#include <sstream>
 #include <vector>
 namespace chipcae::screen_sources::v1 {
+static std::u16string utf16(std::string_view text) {
+    std::u16string out;
+    for (std::size_t i = 0; i < text.size();) {
+        auto c = static_cast<unsigned char>(text[i++]);
+        std::uint32_t cp = c;
+        unsigned int count = 0;
+        if (c >= 0xf0) {
+            cp = c & 7;
+            count = 3;
+        } else if (c >= 0xe0) {
+            cp = c & 15;
+            count = 2;
+        } else if (c >= 0xc0) {
+            cp = c & 31;
+            count = 1;
+        }
+        for (unsigned int j = 0; j < count; ++j) {
+            if (i == text.size())
+                throw std::runtime_error("invalid UTF-8");
+            cp = (cp << 6) | (static_cast<unsigned char>(text[i++]) & 63);
+        }
+        if (cp > 0xffff) {
+            cp -= 0x10000;
+            out.push_back(static_cast<char16_t>(0xd800 + (cp >> 10)));
+            out.push_back(static_cast<char16_t>(0xdc00 + (cp & 1023)));
+        } else
+            out.push_back(static_cast<char16_t>(cp));
+    }
+    return out;
+}
 std::string canonical(const Object& v) {
     if (v.is_array()) {
         std::string s = "[";
@@ -16,14 +49,20 @@ std::string canonical(const Object& v) {
     }
     if (v.is_object()) {
         std::string s = "{";
-        for (const auto& m : v.object_range()) {
+        std::vector<std::string> keys;
+        for (const auto& m : v.object_range())
+            keys.emplace_back(m.key());
+        std::sort(keys.begin(), keys.end(), [](const auto& a, const auto& b) {
+            return utf16(a) < utf16(b);
+        });
+        for (const auto& key : keys) {
             if (s.size() > 1)
                 s += ",";
-            s += Object(m.key()).to_string() + ":" + canonical(m.value());
+            s += Object(key).to_string() + ":" + canonical(v.at(key));
         }
         return s + "}";
     }
-    if (v.is_double()) {
+    if (v.is_number()) {
         auto n = v.as<double>();
         if (!std::isfinite(n))
             throw std::runtime_error("nonfinite JSON");
@@ -31,13 +70,45 @@ std::string canonical(const Object& v) {
             return "0";
         char b[64];
         auto result = std::to_chars(b, b + 64, n);
-        return std::string(b, result.ptr);
+        std::string text(b, result.ptr);
+        auto e = text.find('e');
+        if (e == std::string::npos)
+            return text;
+        int exponent = std::stoi(text.substr(e + 1));
+        std::string mantissa = text.substr(0, e), sign;
+        if (mantissa.front() == '-') {
+            sign = "-";
+            mantissa.erase(0, 1);
+        }
+        auto dot = mantissa.find('.');
+        int position =
+            dot == std::string::npos ? static_cast<int>(mantissa.size()) : static_cast<int>(dot);
+        if (dot != std::string::npos)
+            mantissa.erase(dot, 1);
+        position += exponent;
+        if (exponent >= -6 && exponent < 21) {
+            if (position <= 0)
+                return sign + "0." + std::string(static_cast<std::size_t>(-position), '0') +
+                       mantissa;
+            if (position >= static_cast<int>(mantissa.size()))
+                return sign + mantissa +
+                       std::string(static_cast<std::size_t>(position) - mantissa.size(), '0');
+            mantissa.insert(static_cast<std::size_t>(position), ".");
+            return sign + mantissa;
+        }
+        return text.substr(0, e) + "e" + (exponent >= 0 ? "+" : "") + std::to_string(exponent);
     }
     return v.to_string();
 }
 Session::Session(std::filesystem::path directory, Rules rules)
     : directory_(std::move(directory)), rules_(std::move(rules)),
       map_(Object::parse(R"({"next_id":1,"records":[]})")), snapshot_(nullptr) {}
+std::string Session::state_bytes() const {
+    return map_.to_string() + snapshot_.to_string();
+}
+std::string Session::snapshot_bytes() const {
+    return snapshot_.to_string();
+}
 Object Session::apply(const Object& r) {
     try {
         const auto op = r.at("op").as<std::string>();
@@ -91,7 +162,28 @@ Object Session::apply(const Object& r) {
         if (op == "roundtrip") {
             Object out;
             out["ok"] = true;
-            out["bits"] = r.at("bits");
+            out["bits"] = Object::array();
+            for (const auto& item : r.at("bits").array_range()) {
+                auto text = item.as<std::string>();
+                std::uint64_t bits = 0;
+                auto parsed = std::from_chars(text.data(), text.data() + text.size(), bits, 16);
+                if (text.size() != 16 || parsed.ec != std::errc{})
+                    return failure("INVALID_INPUT", "/bits", "invalid binary64 encoding");
+                auto value = std::bit_cast<double>(bits);
+                if (!std::isfinite(value))
+                    return failure("INVALID_INPUT", "/bits", "nonfinite binary64");
+                char buffer[64];
+                auto end = std::to_chars(buffer, buffer + 64, value).ptr;
+                // General text round trip, including negative zero and subnormals.
+                double restored = 0;
+                auto decoded = std::from_chars(buffer, end, restored);
+                if (decoded.ec != std::errc{})
+                    return failure("INVALID_INPUT", "/bits", "binary64 roundtrip failed");
+                std::ostringstream hex;
+                hex << std::hex << std::setfill('0') << std::setw(16)
+                    << std::bit_cast<std::uint64_t>(restored);
+                out["bits"].push_back(hex.str());
+            }
             return out;
         }
         if (op == "production_request" || op == "collect_evidence") {

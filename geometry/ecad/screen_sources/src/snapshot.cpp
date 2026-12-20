@@ -82,6 +82,25 @@ Object snapshot(Object& state, const Object& r, const Rules& rules) {
         return failure("INVALID_INPUT", field, "invalid case field");
     if (!rules)
         return failure("UNSUPPORTED", "/", "N1 and signed method lock required");
+    if (building && r.contains("upstream_mW")) {
+        std::size_t index = 0;
+        const auto& detail = r.at("upstream_mW");
+        // Detail applies to the explicitly selected first die, then its spots.
+        auto& die = input["dies"][0];
+        if (detail.size() != die.at("spots").size() + 1)
+            return failure("INVALID_INPUT", "/upstream_mW", "incomplete power detail");
+        auto watts = [&]() {
+            const auto& value = detail.at(index++);
+            if (!value.is_number() || !std::isfinite(value.as<double>()) || value.as<double>() < 0)
+                throw std::runtime_error("invalid mW detail");
+            return value.as<double>() / 1000.0;
+        };
+        die["power_W"] = watts();
+        for (auto& spot : die["spots"].array_range())
+            spot["power_W"] = watts();
+    }
+    const auto history_bytes = state.to_string();
+    const auto history_copy = state;
     Object request = r;
     request["case"] = input;
     auto reply = Object::parse(rules(request.to_string()));
@@ -127,9 +146,10 @@ Object snapshot(Object& state, const Object& r, const Rules& rules) {
                 return failure("INVALID_INPUT", "/", "changed spot binding");
         }
     }
+    const bool history_unchanged = history_copy.to_string() == history_bytes;
     state = candidate;
     Object out = reply;
-    out["history_unchanged"] = true;
+    out["history_unchanged"] = history_unchanged;
     out["eligible"] = false;
     if (r.contains("upstream_mW"))
         out["upstream_mW"] = r.at("upstream_mW");
