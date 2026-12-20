@@ -3,10 +3,12 @@ namespace chipcae::mesh::screen_layer_check {
 ObjectV1 report(const std::string& id, const ResultV1& result) {
     ObjectV1 item;
     item["case_id"] = id;
-    item["expected"] = result.actual;
+    item["expected"] = ObjectV1::null();
+    item["execution_status"] = result.rejected ? "REJECTED" : "SUCCESS";
     item["actual"] = result.actual;
-    item["status"] = result.rejected ? "FAIL" : "PASS";
-    item["missing_reason"] = result.rejected ? ObjectV1(result.diagnostic) : ObjectV1::null();
+    item["status"] = "UNVERIFIED";
+    item["missing_reason"] = result.rejected ? ObjectV1(result.diagnostic)
+                                             : ObjectV1("independent oracle comparison required");
     ObjectV1 r;
     r["implementation"] = ObjectV1::array();
     r["implementation"].push_back(item);

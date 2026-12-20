@@ -71,7 +71,19 @@ ResultV1 compare(const ObjectV1& request) {
     } else if (op == "cost") {
         const auto& b = d.at("baseline");
         const auto& c = d.at("candidate");
-        bool complete = d.at("binding") == d.at("candidate_binding");
+        bool complete = d.contains("binding") && d.contains("candidate_binding") &&
+                        d.at("binding").is_object() && d.at("binding") == d.at("candidate_binding");
+        if (complete) {
+            const auto& binding = d.at("binding");
+            for (const auto* key :
+                 {"hardware", "sha", "input", "boundary", "material", "power", "output"})
+                if (!binding.contains(key) || !binding.at(key).is_string() ||
+                    binding.at(key).as<std::string>().empty())
+                    complete = false;
+            if (!binding.contains("threads") || !binding.at("threads").is_uint64() ||
+                binding.at("threads").as<uint64_t>() == 0)
+                complete = false;
+        }
         J delta;
         delta["stages"] = J();
         for (const auto* stage : {"import", "mapping", "assembly", "solve", "write", "exit"}) {
@@ -79,8 +91,11 @@ ResultV1 compare(const ObjectV1& request) {
                 complete = false;
                 continue;
             }
-            delta["stages"][stage] =
-                c.at("stages").at(stage).as<double>() - b.at("stages").at(stage).as<double>();
+            double bv = b.at("stages").at(stage).as<double>();
+            double cv = c.at("stages").at(stage).as<double>();
+            if (!std::isfinite(bv) || !std::isfinite(cv) || bv < 0 || cv < 0)
+                complete = false;
+            delta["stages"][stage] = cv - bv;
         }
         for (const auto* key :
              {"total_wall_s", "rss_B", "pss_B", "exchange_B", "calls", "failed_wall_s"}) {

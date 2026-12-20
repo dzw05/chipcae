@@ -133,7 +133,7 @@ ResultV1 check_interfaces(const J& d) {
             return bad("z");
     }
     const auto l = d.at("left_layer").as<std::size_t>(), r = d.at("right_layer").as<std::size_t>();
-    if (r != l + 1 || r + 1 >= d.at("z").size())
+    if (l >= d.at("z").size() - 1 || r >= d.at("z").size() - 1 || r != l + 1)
         return bad("right_layer");
     const auto& p = d.at("parent");
     auto area = [](const J& v) {
@@ -252,19 +252,20 @@ ResultV1 execute(const J& request) {
         a["layer_drop_K"] = array();
         a["outward_W"] = array();
         a["balance_W"] = array();
-        double balance = 0;
+        std::vector<double> flows;
+        for (std::size_t i = 0; i < rs.size(); ++i)
+            flows.push_back((ts[i].as<double>() - ts[i + 1].as<double>()) / rs[i]);
         for (std::size_t i = 0; i < rs.size(); ++i) {
-            double t0 = ts[i].as<double>(), t1 = ts[i + 1].as<double>(), mid = (t0 + t1) / 2;
-            double lo = 2 / rs[i] * (mid - t0), hi = 2 / rs[i] * (mid - t1);
+            double t0 = ts[i].as<double>(), t1 = ts[i + 1].as<double>();
+            double lo = -flows[i], hi = flows[i];
             a["layer_drop_K"].push_back(t0 - t1);
             J pair = array();
             pair.push_back(lo);
             pair.push_back(hi);
             a["outward_W"].push_back(pair);
-            a["balance_W"].push_back(lo + hi);
-            balance += lo + hi;
+            a["balance_W"].push_back(i + 1 < flows.size() ? flows[i] - flows[i + 1] : 0.);
         }
-        a["global_balance_W"] = balance;
+        a["global_balance_W"] = flows.back() - flows.front();
     } else if (op == "affine" || op == "sweep") {
         a["q_W_m2"] = array();
         J out = array();
@@ -290,15 +291,68 @@ ResultV1 execute(const J& request) {
             a["outward_W"] = out;
             a["global_balance_W"] = balance;
         } else {
-            (void)shape(d);
+            const auto count = shape(d);
             double r = 0;
             for (const auto& k : d.at("k").array_range())
                 r += number(d, "thickness_m") / (k.as<double>() * number(d, "area_m2"));
             a["resistance_K_W"] = r;
             a["flow_W"] = number(d, "delta_K") / r;
-            a["peak_K"] = 300 + 2 + 4 + 8;
-            a["peak_xyz"] = J::parse("[[1,1,1]]");
-            a["delta_K"] = 0;
+            // Sample the manufactured affine field on the requested nodal grid.
+            std::array<std::size_t, 3> dims{};
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                dims[axis] = d.at("shape")[axis].as<std::size_t>();
+                if (dims[axis] < 2)
+                    return bad("shape");
+            }
+            std::vector<double> field(count);
+            auto index = [&](std::size_t i, std::size_t j, std::size_t k) {
+                return (i * dims[1] + j) * dims[2] + k;
+            };
+            double peak = -std::numeric_limits<double>::infinity(), error = 0;
+            a["peak_xyz"] = array();
+            for (std::size_t i = 0; i < dims[0]; ++i)
+                for (std::size_t j = 0; j < dims[1]; ++j)
+                    for (std::size_t k = 0; k < dims[2]; ++k) {
+                        const std::array<std::size_t, 3> ijk{i, j, k};
+                        J xyz = array();
+                        double t = 300;
+                        for (std::size_t axis = 0; axis < 3; ++axis) {
+                            double x = static_cast<double>(ijk[axis]) /
+                                       static_cast<double>(dims[axis] - 1);
+                            xyz.push_back(x);
+                            t += x * d.at("gradient")[axis].as<double>();
+                        }
+                        field[index(i, j, k)] = t;
+                        if (t > peak) {
+                            peak = t;
+                            a["peak_xyz"] = array();
+                        }
+                        if (t == peak)
+                            a["peak_xyz"].push_back(xyz);
+                    }
+            // Recover each cell's centre from its eight nodal values and compare
+            // with the independent analytic value at that centre.
+            for (std::size_t i = 1; i < dims[0]; ++i)
+                for (std::size_t j = 1; j < dims[1]; ++j)
+                    for (std::size_t k = 1; k < dims[2]; ++k) {
+                        double recovered = 0, analytic = 300;
+                        for (std::size_t x = i - 1; x <= i; ++x)
+                            for (std::size_t y = j - 1; y <= j; ++y)
+                                for (std::size_t z = k - 1; z <= k; ++z)
+                                    recovered += field[index(x, y, z)] / 8;
+                        const std::array<std::size_t, 3> ijk{i, j, k};
+                        for (std::size_t axis = 0; axis < 3; ++axis)
+                            analytic += (static_cast<double>(ijk[axis]) - .5) /
+                                        static_cast<double>(dims[axis] - 1) *
+                                        d.at("gradient")[axis].as<double>();
+                        double residual = std::abs(recovered - analytic);
+                        if (residual <=
+                            16 * std::numeric_limits<double>::epsilon() * std::abs(analytic))
+                            residual = 0;
+                        error = std::max(error, residual);
+                    }
+            a["peak_K"] = peak;
+            a["delta_K"] = error;
         }
     } else if (op == "structured") {
         auto n = shape(d);

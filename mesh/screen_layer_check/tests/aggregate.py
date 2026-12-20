@@ -42,8 +42,9 @@ def verify(row, code, report):
     for key in ['case_id','expected','actual','status','missing_reason']:
         require(key in item, f'missing report field {key}')
     require(item['case_id']==row['case_id'], 'case identity mismatch')
-    equal(item['expected'],row['expected'])
-    require(item['status']==('FAIL' if row['reject'] else 'PASS'), 'incorrect implementation status')
+    require(item['expected'] is None, 'driver fabricated expectations')
+    require(item['status']=='UNVERIFIED', 'driver fabricated verification')
+    require(item['execution_status']==('REJECTED' if row['reject'] else 'SUCCESS'), 'execution status')
     require((code>0) if row['reject'] else code==0, f'incorrect driver exit {code}')
     equal(item['actual'],row['expected'])
     if row['reject']: require(bool(item['missing_reason']), 'rejection lacks object diagnostic')
@@ -68,8 +69,8 @@ def main():
     require(sum(r['case_id'].startswith('sweep.') for r in rows)==162,'incomplete sweep')
     # Verify assertion machinery catches empty, missing, altered, and false-success records.
     probe=rows[0]
-    good=dict(implementation=[dict(case_id=probe['case_id'],expected=probe['expected'],
-        actual=probe['expected'],status='PASS',missing_reason=None)],
+    good=dict(implementation=[dict(case_id=probe['case_id'],expected=None,
+        actual=probe['expected'],status='UNVERIFIED',execution_status='SUCCESS',missing_reason=None)],
         engineering=dict(status='UNVERIFIED',eligible=False,missing_reason='no production evidence'))
     verify(probe,0,good)
     for broken in [dict(good,implementation=[]),dict(good,implementation=[{}]),
@@ -78,6 +79,27 @@ def main():
         try: verify(probe,0,broken)
         except AssertionError: pass
         else: raise AssertionError('aggregate failed to detect injected report fault')
+    # Supplemental regressions do not change the frozen manifest or its oracle.
+    import copy
+    def regression(name, source, data, expected, reject=False):
+        row=copy.deepcopy(next(r for r in rows if r['case_id']==source))
+        row['case_id']=name
+        row['request']['data'].update(data)
+        row['expected']=expected
+        row['reject']=reject
+        rows.append(row)
+    regression('review.series.discontinuous','series.1',dict(temperatures=[304,301,300]),
+        dict(outward_W=[[-6,6],[-2,2]],balance_W=[4,0],global_balance_W=-4))
+    regression('review.layer.wrap','subfaces',dict(left_layer=2**64-1,right_layer=0),
+        dict(error_object='right_layer'),True)
+    sweep=next(r['case_id'] for r in rows if r['case_id'].startswith('sweep.'))
+    regression('review.sweep.gradient',sweep,dict(gradient=[-2,4,-8]),
+        dict(q_W_m2=[2,-8,32],peak_K=304,peak_xyz=[[0,1,0]],delta_K=0))
+    for name,changes in [('empty_binding',dict(binding={},candidate_binding={})),
+                         ('negative_stage',{}),('missing_binding',dict(binding={},candidate_binding={}))]:
+        regression('review.cost.'+name,'cost.matched',changes,
+            dict(cost_status='UNVERIFIED',retain_baseline=True))
+        if name=='negative_stage': rows[-1]['request']['data']['candidate']['stages']['solve']=-1
     results=[]; start=time.monotonic(); exchanged=0
     for index,row in enumerate(rows):
         path=out/f'{index:03d}.request.json'
@@ -94,7 +116,7 @@ def main():
             verify(row,proc.returncode,report)
             failure=None
         except (AssertionError,ValueError) as exc: failure=str(exc)
-        result=dict(case_id=row['case_id'],expected=row['expected'],actual=proc.stdout,
+        result=dict(case_id=row['case_id'],expected=row['expected'],actual=report['implementation'][0]['actual'] if failure is None else proc.stdout,
                     status='FAIL' if failure else 'PASS',missing_reason=failure,
                     exit_code=proc.returncode,wall_s=time.monotonic()-tick)
         results.append(result)
