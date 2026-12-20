@@ -21,6 +21,9 @@ private:
     Object map_;
     Object snapshot_;
 };
+#ifdef SCREEN_SOURCES_HAVE_N1
+Rules linked_power_rules();
+#endif
 std::string digest(std::string_view bytes);
 Object failure(std::string code, std::string field, std::string reason);
 Object reconcile(Object& map, const Object& request);

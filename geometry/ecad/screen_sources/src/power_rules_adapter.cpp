@@ -212,3 +212,12 @@ Object Session::apply(const Object& r) {
     }
 }
 } // namespace chipcae::screen_sources::v1
+
+#ifdef SCREEN_SOURCES_HAVE_N1
+#include <power_rules.hpp>
+namespace chipcae::screen_sources::v1 {
+Rules linked_power_rules() {
+    return [](std::string_view request) { return chipcae::screen::power_rules_v1(request); };
+}
+} // namespace chipcae::screen_sources::v1
+#endif

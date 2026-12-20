@@ -1,3 +1,4 @@
+#include <array>
 #include <chipcae/screen_sources/v1.hpp>
 #include <limits>
 #include <map>
@@ -19,11 +20,12 @@ Object failure(std::string code, std::string field, std::string reason) {
     r["errors"].push_back(e);
     return r;
 }
-static std::string key(const Object& c) {
-    Object k = Object::array();
-    for (auto f : {"project_id", "namespace", "source_id", "object_type"})
-        k.push_back(c.at(f));
-    return k.to_string();
+using SourceKey = std::array<std::string, 4>;
+static SourceKey key(const Object& c) {
+    return {c.at("project_id").as<std::string>(),
+            c.at("namespace").as<std::string>(),
+            c.at("source_id").as<std::string>(),
+            c.at("object_type").as<std::string>()};
 }
 Object reconcile(Object& map, const Object& r) {
     auto next = map;
@@ -45,7 +47,7 @@ Object reconcile(Object& map, const Object& r) {
             }
         return failure("IDENTITY_AMBIGUOUS", "/", "deleted source not found");
     }
-    std::map<std::string, Object> candidates;
+    std::map<SourceKey, Object> candidates;
     std::set<std::string> engineering;
     std::size_t i = 0;
     for (auto c : r.at("candidates").array_range()) {
