@@ -141,6 +141,68 @@ void identities(Suite& s) {
 void geometry(Suite& s) {
     bad_input(
         s,
+        "footprint_pitch",
+        [](MeshInput& x) { x.footprint_um[0] = 321; },
+        "/footprint_um/0",
+        "case",
+        "");
+    bad_input(
+        s,
+        "die_pitch",
+        [](MeshInput& x) { x.dies[1].rect_um[0] = 161; },
+        "/dies/1/rect_um",
+        "die",
+        "D2");
+    bad_input(
+        s,
+        "block_fraction",
+        [](MeshInput& x) { x.blocks[0].rect_um[2] = 159.5; },
+        "/material_blocks/0/rect_um",
+        "block",
+        "2");
+    bad_input(
+        s,
+        "layer_depth",
+        [](MeshInput& x) { x.layers[0].thickness_um = 60; },
+        "/layers/0/thickness_um",
+        "layer",
+        "L1");
+    bad_input(
+        s,
+        "cross_die_spot_id",
+        [](MeshInput& x) {
+            x.dies[1].power_W = 1;
+            x.dies[1].spots.push_back({"S1", {161, 1, 170, 10}, 0.1});
+        },
+        "/dies/1/spots/0/spot_id",
+        "spot",
+        "S1");
+    bad_input(
+        s,
+        "nan_power",
+        [](MeshInput& x) { x.dies[0].power_W = nan; },
+        "/dies/0/power_W",
+        "die",
+        "D1");
+    bad_input(
+        s,
+        "inf_spot",
+        [](MeshInput& x) { x.dies[0].spots[0].power_W = inf; },
+        "/dies/0/spots/0/power_W",
+        "spot",
+        "S1");
+    bad_input(
+        s,
+        "enclosed_overlap",
+        [](MeshInput& x) {
+            x.blocks[0].rect_um = {60, 50, 65, 55};
+            x.blocks[1].rect_um = {10, 10, 120, 120};
+        },
+        "/material_blocks/1/rect_um",
+        "block",
+        "10");
+    bad_input(
+        s,
         "zero_width",
         [](MeshInput& x) { x.blocks[1].rect_um[2] = 160; },
         "/material_blocks/1/rect_um",

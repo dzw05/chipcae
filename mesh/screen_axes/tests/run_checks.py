@@ -12,7 +12,9 @@ REQUIRED = set("""
 transpose_control cell_order inverse_dof neighbours mandatory_axes physical_layer_order nonuniform_f8 spot_edges
 allocation_control below_cap at_cap above_cap reservation budget zero_x zero_y zero_z
 xy_overflow xyz_overflow id_narrowing byte_overflow valid_counts
-coverage_controls coverage full_replacement
+coverage_controls coverage full_replacement invalid_topology staggered_gaps
+long_axis_over_cap fragmented_sweep
+footprint_pitch die_pitch block_fraction layer_depth cross_die_spot_id nan_power inf_spot enclosed_overlap
 duplicate_die duplicate_layer duplicate_material duplicate_spot empty_id duplicate_block
 descending_blocks zero_id negative_id fractional_id floating_id string_id boolean_id unsafe_id
 no_dies no_layers no_materials layer_material die_layer die_material block_layer block_material
@@ -96,6 +98,12 @@ def main(executable, generator, config, build_root):
     stage("construction_path", path_check)
     stage("add_subdirectory", consumer)
     passed = all(s["status"] == "PASS" for s in stages.values())
+    # The remote build collects the CTest log. Retain measurements there
+    # as well as in the build tree, separate from compiler child peaks.
+    for name in ("below_cap", "at_cap", "above_cap", "long_axis_over_cap", "fragmented_sweep"):
+        if name in cases:
+            print(name, json.dumps(cases[name]))
+    print("Stage wall times (ns)", {k: s["wall_ns"] for k, s in stages.items()})
     report = {
         "synthetic_functional": "PASS" if passed else "FAIL",
         "cases": cases, "stages": stages,
@@ -110,7 +118,8 @@ def main(executable, generator, config, build_root):
             "owner": "Zhiwei",
             "checker": "I25 v3.2 signoff.md:126-133, checker-lock.md:93-95",
             "capacity": "screen-checks-struct.json draft_index 24",
-            "full_process_rss_and_speed": "contract-draft.md:125, screen-checks-struct.json draft_index 198",
+            "binding": "screen-checks-struct.json draft_index 13-17",
+            "full_process_rss_and_speed": "contract-draft.md:125, screen-checks-struct.json draft_index 197-198",
             "auxiliary_tolerances": "32c09f2b desktop/tests/viewer_test.cpp:1459 (scope unresolved)",
             "method_evidence": ["screen-checks-struct.json", "screen-checks-hmm.json"],
         },

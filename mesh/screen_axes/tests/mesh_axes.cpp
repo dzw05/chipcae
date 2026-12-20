@@ -78,6 +78,15 @@ void indexing(Suite& suite) {
                 }
         check(!wrong, "wrong implicit neighbour count " + std::to_string(wrong));
     });
+    suite.run("invalid_topology", 24, [=](Check& check) {
+        check(!neighbour(shape, 0, 3, 1) && !neighbour(shape, 0, 1, 0) &&
+                  !neighbour(shape, 0, 1, 2) && !neighbour(shape, -1, 0, 1),
+              "invalid neighbour request");
+        for (Shape bad : {Shape{0, 1, 1}, Shape{1ULL << 63, 2, 1}, Shape{1, 1, 1000001}})
+            check(!cell_id(bad, {0, 0, 0}) && !coordinates(bad, 0) && !cv_dof(bad, 0) &&
+                      !dof_cv(bad, 0),
+                  "invalid topology accepted");
+    });
 }
 
 void axes(Suite& suite) {
@@ -290,6 +299,31 @@ void coverage(Suite& suite, const char* output) {
               "used tensor order");
         for (const auto& r : p.regions)
             check(r.material_id != "M1", "orphaned background region");
+    });
+    suite.run("staggered_gaps", 24, [](Check& check) {
+        auto input = coverage_input();
+        input.blocks[0].rect_um = {80, 0, 160, 240};
+        input.blocks[1].rect_um = {240, 80, 320, 160};
+        input.layers[1].thickness_um = 80;
+        auto p = success(check, plan_mesh(input, {}, {}));
+        check(p.shape == Shape{4, 3, 2}, "mandatory planes alone");
+        check_axis(check, p.axes.z_m, {0, um(40), um(120)});
+        // The left gap survives an unrelated event. The right gap must
+        // restart even when it returns to exactly its former x interval.
+        const std::vector<Bounds> want{{0, 1, 0, 3, 0, 1},
+                                       {1, 2, 0, 3, 0, 1},
+                                       {2, 4, 0, 1, 0, 1},
+                                       {2, 3, 1, 2, 0, 1},
+                                       {3, 4, 1, 2, 0, 1},
+                                       {2, 4, 2, 3, 0, 1},
+                                       {0, 2, 0, 2, 1, 2},
+                                       {2, 4, 0, 2, 1, 2},
+                                       {0, 4, 2, 3, 1, 2}};
+        check(p.block_bounds == want, "nonadjacent or nonmaximal background merge");
+        check(p.block_source_id == std::vector<Id>{0, 2, 0, 0, 10, 0, -1, -1, 0},
+              "staggered source order");
+        check(p.block_region == std::vector<Id>{0, 1, 0, 0, 2, 0, 3, 4, 5},
+              "first-use region order");
     });
 }
 
