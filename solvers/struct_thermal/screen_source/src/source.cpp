@@ -60,7 +60,7 @@ Result integrate(const std::vector<double>& x,
     r.load_moments.resize(count);
     const auto nx = x.size() - 1, nz = z.size() - 1;
     for (const auto& s : sources) {
-        double volume = 1, integrated = 0;
+        double volume = 1, integrated = 0, correction = 0;
         std::array<std::size_t, 3> begin{}, end{};
         for (std::size_t a = 0; a < 3; ++a) {
             const auto& v = *axes[a];
@@ -126,11 +126,26 @@ Result integrate(const std::vector<double>& x,
         for (std::size_t t = 0; t < n; ++t) {
             auto c = intersections[t].cell;
             r.source_W[c] += hi(t, 0);
-            integrated += hi(t, 0);
+            // Kahan summation of the actual injections in deterministic cell order.
+            const double adjusted = hi(t, 0) - correction;
+            const double next = integrated + adjusted;
+            if (!std::isfinite(r.source_W[c]) || !std::isfinite(next)) {
+                Result bad;
+                bad.error = s.id + " /source: nonfinite injected power";
+                return bad;
+            }
+            correction = (next - integrated) - adjusted;
+            integrated = next;
             for (std::size_t a = 0; a < 3; ++a) {
                 r.geometric_moment[a] += hi(t, a + 1);
                 r.load_moment[a] += hi(t, a + 4);
                 r.load_moments[c][a] += hi(t, a + 4);
+                if (!std::isfinite(r.geometric_moment[a]) || !std::isfinite(r.load_moment[a]) ||
+                    !std::isfinite(r.load_moments[c][a])) {
+                    Result bad;
+                    bad.error = s.id + " /source: nonfinite moment";
+                    return bad;
+                }
             }
         }
         r.integrated_W.push_back(integrated);
@@ -170,8 +185,14 @@ Result integrate(const std::vector<double>& x,
         Kokkos::RangePolicy<Kokkos::IndexType<std::size_t>>(0, count),
         KOKKOS_LAMBDA(std::size_t c) { density(c) = power(c) / volume(c); });
     auto hd = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), density);
-    for (std::size_t c = 0; c < count; ++c)
+    for (std::size_t c = 0; c < count; ++c) {
+        if (!std::isfinite(hd(c))) {
+            Result bad;
+            bad.error = "/q_vol/" + std::to_string(c) + ": nonfinite density";
+            return bad;
+        }
         r.q_vol[c] = hd(c);
+    }
     return r;
 }
 } // namespace chipcae::screen_source::v1

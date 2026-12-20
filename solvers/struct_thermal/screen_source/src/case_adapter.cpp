@@ -6,6 +6,22 @@
 #include <jsoncons/json.hpp>
 #include <map>
 namespace chipcae::screen_source::v1 {
+namespace {
+// Escape each opaque ID as a JSON Pointer token before joining internal source paths.
+std::string source_token(std::string_view id) {
+    std::string token;
+    for (char ch : id) {
+        if (ch == '~')
+            token += "~0";
+        else if (ch == '/')
+            token += "~1";
+        else
+            token += ch;
+    }
+    return token;
+}
+} // namespace
+
 AdaptedCase adapt_case(std::string_view request) {
     using J = jsoncons::json;
     AdaptedCase result;
@@ -38,8 +54,9 @@ AdaptedCase adapt_case(std::string_view request) {
                                              lo,
                                              hi};
             };
+            const auto prefix = source_token(id);
             result.sources.push_back(
-                {id + "/background", bounds(die["rect_um"]), row["background_W"].as<double>()});
+                {prefix + "/background", bounds(die["rect_um"]), row["background_W"].as<double>()});
             double sum = 0;
             std::vector<double> xs;
             for (const auto& spot : die["spots"].array_range()) {
@@ -51,9 +68,10 @@ AdaptedCase adapt_case(std::string_view request) {
             for (const auto& sr : row["spots"].array_range())
                 for (const auto& spot : die["spots"].array_range())
                     if (spot["spot_id"] == sr["spot_id"])
-                        result.sources.push_back({id + "/spot/" + sr["spot_id"].as<std::string>(),
-                                                  bounds(spot["rect_um"]),
-                                                  sr["power_W"].as<double>()});
+                        result.sources.push_back(
+                            {prefix + "/spot/" + source_token(sr["spot_id"].as<std::string>()),
+                             bounds(spot["rect_um"]),
+                             sr["power_W"].as<double>()});
             std::sort(xs.begin(), xs.end());
             xs.erase(std::unique(xs.begin(), xs.end()), xs.end());
             double area = 0;
