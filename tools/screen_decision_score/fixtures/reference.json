@@ -1,0 +1,80 @@
+{
+  "schema": "pm-score-reference/1",
+  "answers": [
+    {
+      "qid": "v1/case1/old_hotspot",
+      "verdict": "worse",
+      "location": "L"
+    },
+    {
+      "qid": "v1/case1/neighbor",
+      "verdict": "keep",
+      "location": null
+    },
+    {
+      "qid": "v1/case1/new_peak",
+      "verdict": "worse",
+      "location": null
+    },
+    {
+      "qid": "v1/case2/neighbor",
+      "verdict": "undecidable",
+      "location": null
+    },
+    {
+      "qid": "v1/case2/new_peak",
+      "verdict": "worse",
+      "location": null
+    },
+    {
+      "qid": "v2/case1/old_hotspot",
+      "verdict": "worse",
+      "location": "L"
+    },
+    {
+      "qid": "v2/case1/neighbor",
+      "verdict": "keep",
+      "location": null
+    },
+    {
+      "qid": "v2/case1/new_peak",
+      "verdict": "worse",
+      "location": null
+    },
+    {
+      "qid": "v2/case2/neighbor",
+      "verdict": "undecidable",
+      "location": null
+    },
+    {
+      "qid": "v2/case2/new_peak",
+      "verdict": "worse",
+      "location": null
+    },
+    {
+      "qid": "v3/case1/old_hotspot",
+      "verdict": "worse",
+      "location": "L"
+    },
+    {
+      "qid": "v3/case1/neighbor",
+      "verdict": "keep",
+      "location": null
+    },
+    {
+      "qid": "v3/case1/new_peak",
+      "verdict": "worse",
+      "location": null
+    },
+    {
+      "qid": "v3/case2/neighbor",
+      "verdict": "undecidable",
+      "location": null
+    },
+    {
+      "qid": "v3/case2/new_peak",
+      "verdict": "worse",
+      "location": null
+    }
+  ]
+}
