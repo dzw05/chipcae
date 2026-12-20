@@ -42,6 +42,11 @@ def subset(actual, expected, context):
         equal(actual[key], value, context + "." + key)
 
 
+class Observation(dict):
+    def __missing__(self, key):
+        raise AssertionError(f"required production observation {key!r} absent: {dict(self)!r}")
+
+
 class Subject:
     def __init__(self, executable, root):
         self.root = Path(root)
@@ -62,15 +67,15 @@ class Subject:
             raise AssertionError("adapter timed out: " + action)
         line = self.p.stdout.readline()
         self.bytes += len(line.encode())
-        reply = json.loads(line)
+        reply = json.loads(line, object_hook=Observation)
         self.trace.append(dict(action=action, input=payload, output=reply))
         return reply
 
     def setup(self, **controls):
         # Controls install synthetic read-only verifier/clock/fault hooks only. Never grant
         # production execution rights to the C1/a/b fixture capabilities.
-        self.rpc("open", root=str(self.root / "ledger"), test_executor=True,
-                 signed_fixture="independent-test-double", **controls)
+        controls.setdefault("signed_fixture", "independent-test-double")
+        self.rpc("open", root=str(self.root / "ledger"), test_executor=True, **controls)
 
     def cmd(self, command):
         return self.rpc("handle", raw=json.dumps(command, ensure_ascii=False))
@@ -87,7 +92,7 @@ class Subject:
         self.rpc("open", root=str(self.root / "ledger"), recover_only=True)
         after = self.rpc("observe")
         for key in ("dispatches", "real_entries"):
-            equal(after.get(key), before.get(key), "reopen adds zero " + key)
+            equal(after[key], before[key], "reopen adds zero " + key)
         return after
 
     def close(self):
@@ -230,7 +235,7 @@ for row in FAULT_ROWS:
         after = s.reopen()
         for key in ("sequence", "reserved", "spent", "reserved_cells", "spent_cells",
                     "published", "attempt_no"):
-            equal(after.get(key), before.get(key), "recovery preserves " + key)
+            equal(after[key], before[key], "recovery preserves " + key)
         if state == "CALL_UNKNOWN":
             s.cmd(fixtures.command(request_id="Q2"))
             s.observe(dispatches=dispatches, real_entries=entries, reserved=1)
@@ -389,31 +394,126 @@ def digests(s):
                            command_hash="71f6df5131e0e19efab32a5e60688c6cb5ad3c83949e8e769b8de58bf7d7ab49"), "P1 alternate")
 
 
-for vector in ("P1", "P2", "K1", "K2", "M1", "M2", "M3", "E1"):
-    @case("vectors/" + vector)
-    def vector_case(s, vector=vector):
-        s.setup()
-        # Fixed independent recipes are expanded in the adapter below the production boundary.
-        result = s.rpc("binding_vector", vector=vector, case=fixtures.load("case-v3.json"),
-                       vectors=fixtures.load("vectors.json"))
-        expected = {
-            "P1": {"changed_reference_code": "REQUEST_CONFLICT", "extra_dispatches": 0},
-            "P2": {"plan_drift_code": "INTEGRITY_FAILED", "published": 0},
-            "K1": {"selected_locks": ["a" * 64, "b" * 64], "duplicate_key_rejected": True},
-            "K2": {"swapped_lock_code": "INTEGRITY_FAILED", "published": 0},
-            "M1": {"tensor": [12, 12, 12], "layout": None, "recovery_preserved": True,
-                   "missing_evidence_code": "INPUT_INVALID"},
-            "M2": {"block_source_ids": [0, 17, 0, 0, -1, -1, 0],
+@case("vectors/P1")
+def p1(s):
+    s.setup()
+    p0 = fixtures.command("preview", "P0")
+    first = s.cmd(p0)
+    equal(first.get("preview_sha256"),
+          "4176eb1f5d4f2eb1e181c05f333b90fe2336da7d0a1ddeee617689f73eb4dcc1", "P0")
+    s.rpc("set_selection", selection_pc="GMG-z-B")
+    second = s.cmd(fixtures.command("preview", "P1"))
+    equal(second.get("preview_sha256"),
+          "b58c106e8848501fd0454b80fcab0feef04cf76495956530f8d42afda4ab5336", "P1")
+    command = fixtures.command()
+    s.cmd(command)
+    command["preview_sha256"] = second["preview_sha256"]
+    error(s.cmd(command), "REQUEST_CONFLICT", "request", "Q1", "/request_id")
+    s.observe(dispatches=1, real_entries=1, reserved=1)
+
+
+for field, value in (("axes_m.x", [0, 0.00004, 0.00016, 0.00024, 0.00032]),
+                     ("settings.pc", "GMG-z-B"), ("settings.tolerances.rtol", "changed"),
+                     ("settings.transfer", []), ("settings.process.threads", 2),
+                     ("settings.process.ranks", 2),
+                     ("selection_constraints.resolution_mode", "inlayer_refined")):
+    for phase in ("execute", "construction", "readback"):
+        @case(f"vectors/P2/{phase}/{field}")
+        def p2(s, field=field, value=value, phase=phase):
+            s.setup(tamper={"phase": phase, "field": field, "value": value},
+                    rehash_outer_files=True)
+            s.cmd(fixtures.command())
+            s.event("valid-start-and-confirmation")
+            reply = s.event("verified-receipt-normal-exit-clean-tree-unlocked")
+            equal(reply.get("code"), "INTEGRITY_FAILED", "sealed plan versus actual drift")
+            s.observe(published=0, eligible=False)
+
+
+@case("vectors/K1")
+def k1(s):
+    s.setup(method_locks={"cc_struct_tpfa/1": "a" * 64, "fvm_hmm_face/1": "b" * 64})
+    for method, lock in (("cc_struct_tpfa/1", "a" * 64), ("fvm_hmm_face/1", "b" * 64)):
+        reply = s.cmd(dict(schema="screen/1", project_id="P", request_id=method,
+                           op="capabilities", generation="G1", method=method))
+        equal(reply.get("checker_lock_sha256"), lock, "lookup uses method and version")
+    for corruption in ("duplicate-method-key", "foreign-method-row", "missing-dual-signature",
+                       "two-lock-digests"):
+        s.rpc("replace_trusted_lock_fixture", corruption=corruption)
+        reply = s.cmd(fixtures.command("preview", corruption))
+        equal(reply.get("status"), "rejected", "ambiguous method locks fail closed")
+    s.observe(dispatches=0, real_entries=0)
+
+
+for layer in ("top", "methods", "preview", "submit", "execute", "model", "attachment",
+              "receipt-check", "readback-index", "whole-chain"):
+    @case("vectors/K2/" + layer)
+    def k2(s, layer=layer):
+        s.setup(tamper={"layer": layer, "checker_lock_sha256": "b" * 64},
+                external_lock_sha256="a" * 64, rehash_outer_files=True)
+        s.cmd(fixtures.command())
+        reply = s.event("drive-to-injection")
+        equal(reply.get("code"), "INTEGRITY_FAILED", "independent lock detects substitution")
+        s.observe(published=0, eligible=False)
+
+
+@case("vectors/M1")
+def m1(s):
+    s.setup()
+    command = fixtures.command("preview", "M1")
+    material = command["case"]["materials"][0]
+    material["k_W_mK"] = {"kind": "diag3", "value": [12, 12, 12]}
+    # The complete material evidence is supplied by the synthetic evidence factory,
+    # not inferred from tensor values or a successful solve.
+    s.rpc("install_material_evidence", material_id="M1", layout=None, source="synthetic-A")
+    reply = s.cmd(command)
+    equal(reply.get("status"), "previewed", "diag3 with complete evidence round trips")
+    subset(reply["definition"], {"layout": None}, "layout provenance")
+    if not reply["definition"].get("recovery"):
+        raise AssertionError("material recovery evidence was dropped")
+    s.rpc("remove_material_evidence", material_id="M1")
+    command["request_id"] = "M1-missing"
+    equal(s.cmd(command).get("code"), "INPUT_INVALID", "missing material evidence")
+
+
+@case("vectors/M2")
+def m2(s):
+    s.setup(material_block={"block_id": 17, "layer_id": "L1", "material_id": "M2",
+                            "rect_um": [80, 0, 160, 160]}, complete_material_evidence=True)
+    s.cmd(fixtures.command())
+    table = s.event("constructed-material-table")
+    subset(table, {"block_source_ids": [0, 17, 0, 0, -1, -1, 0],
                    "block_bounds": [[0, 1, 0, 2, 0, 1], [1, 2, 0, 2, 0, 1],
                                     [2, 4, 0, 2, 0, 1], [0, 4, 2, 3, 0, 1],
                                     [0, 2, 0, 2, 1, 2], [2, 4, 0, 2, 1, 2],
-                                    [0, 4, 2, 3, 1, 2]], "material_block_die_id": None},
-            "M3": {"changed_hashes": ["input_hash", "preview_sha256", "command_hash", "model_hash"],
-                   "physics_hash_unchanged": True, "extra_credit": 0},
-            "E1": {"status": "UNVERIFIED", "executable_capabilities": [],
-                   "screen_sources_pass": False, "eligible": False},
-        }
-        subset(result, expected[vector], vector)
+                                    [0, 4, 2, 3, 1, 2]], "material_block_die_id": None}, "M2")
+
+
+@case("vectors/M3")
+def m3(s):
+    s.setup(complete_material_evidence=True)
+    command = fixtures.command("preview", "M3-A")
+    s.rpc("install_material_evidence", material_id="M1", source="synthetic-A")
+    first = s.cmd(command)
+    s.rpc("install_material_evidence", material_id="M1", source="synthetic-B")
+    command["request_id"] = "M3-B"
+    second = s.cmd(command)
+    for field in ("input_hash", "preview_sha256", "command_hash", "model_hash"):
+        if first[field] == second[field]:
+            raise AssertionError("source-only material change did not rebind " + field)
+    equal(first["physics_hash"], second["physics_hash"], "same physical values")
+    s.observe(dispatches=0, real_entries=0, reserved=0)
+
+
+for missing in ("boundary-input", "boundary-output", "independent-log", "solver-signature",
+                "verifier-signature", "matching-sha256", "predeclared-equivalence", "machine-version"):
+    @case("vectors/E1/" + missing)
+    def e1(s, missing=missing):
+        s.setup(missing_lock_evidence=missing, signed_fixture=None)
+        reply = s.cmd(dict(schema="screen/1", project_id="P", request_id="E1",
+                           op="capabilities", generation="G1", method="cc_struct_tpfa/1"))
+        equal(reply.get("code"), "UNSUPPORTED", "no executable capability without dual signatures")
+        s.observe(executable_capabilities=[], screen_sources_pass=False, eligible=False,
+                  dispatches=0, real_entries=0)
 
 
 @case("canonical/non-square-empty-zero-neighbor")
