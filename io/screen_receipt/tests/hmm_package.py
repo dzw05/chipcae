@@ -138,3 +138,12 @@ for path in ('/eq/A_W_K', '/local/load_W', '/face/out_lo_W', '/eq/lambda_K', '/c
         if result.get('ok') or result['errors'][0]['code'] != 'INTEGRITY_FAILED' or list(Path(root).iterdir()):
             raise AssertionError((path, result))
 print('HMM package and five independent corruptions passed')
+key = dict(source_result_id='R', die_id='A', xyz_um=[1, 2, 3], frame='design',
+           material_side='A', read_method='cv-cell/1')
+probe = call('probe_merge', probes=[dict(key=key, origins=['fixed'])],
+             cells=[dict(cv_id=0, die_id='A', bounds_m=[[0, 1]]*3, xyz_m=[.5]*3,
+                         T_cell_K=274.65, ambient_C=0)])
+point = probe['probes'][0]['point']
+if not point or point['xyz_um'] != [1, 2, 3] or point['rise_ambient_K'] != 1.5:
+    raise AssertionError(probe)
+print('Six resealed metadata corruptions and off-centre probe passed')
