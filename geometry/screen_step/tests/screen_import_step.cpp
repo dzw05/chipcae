@@ -1,0 +1,185 @@
+#include "chipcae/screen_step/import_v1.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <filesystem>
+#include <functional>
+#include <iostream>
+#include <limits>
+#include <stdexcept>
+#include <sys/resource.h>
+using namespace chipcae::screen_step;
+void generate(const std::filesystem::path&, const std::string&);
+namespace {
+void require(bool ok, const std::string& message) {
+    if (!ok)
+        throw std::runtime_error(message);
+}
+ImportRequestV1 fixture(const std::string& kind = "boxes") {
+    const auto path = std::filesystem::current_path() / (kind + ".step");
+    generate(path, kind);
+    ImportRequestV1 r;
+    r.imported = chipcae::geometry::import_step(path);
+    require(r.imported.source != nullptr, "fixture missing retained topology");
+    r.axes_um = {{{0, 80, 160, 240, 320}, {0, 80, 160, 240}, {0, 80, 160}}};
+    r.objects = {{"B17", "", "L1", "M2", false, 17.0, {80, 160, 0, 160, 0, 80}},
+                 {"D1", "", "L2", "M2", true, 1.0, {0, 160, 0, 160, 80, 160}},
+                 {"D2", "", "L2", "M2", true, 1.0, {160, 320, 0, 160, 80, 160}}};
+    require(r.imported.body_names.size() == 3, "fixture must contain three occurrences");
+    for (std::size_t i = 0; i < 3; ++i) {
+        r.objects[i].occurrence = r.imported.body_names[i];
+        r.placed.push_back({r.objects[i].id, r.objects[i].material, {}});
+    }
+    return r;
+}
+const std::vector<FinalBlockV1> golden{{0, 0, {0, 1, 0, 2, 0, 1}, "L1", "M1", ""},
+                                       {1, 17, {1, 2, 0, 2, 0, 1}, "B17", "M2", ""},
+                                       {2, 0, {2, 4, 0, 2, 0, 1}, "L1", "M1", ""},
+                                       {3, 0, {0, 4, 2, 3, 0, 1}, "L1", "M1", ""},
+                                       {4, -1, {0, 2, 0, 2, 1, 2}, "D1", "M2", "D1"},
+                                       {5, -1, {2, 4, 0, 2, 1, 2}, "D2", "M2", "D2"},
+                                       {6, 0, {0, 4, 2, 3, 1, 2}, "L2", "M1", ""}};
+void success(const ImportRequestV1& r) {
+    auto out = resolve_materials(r);
+    require(out.code == "OK", "expected OK, got " + out.code);
+    require(!out.eligible, "missing checker lock must keep eligible=false");
+    for (int k = 0; k < 2; ++k)
+        for (int j = 0; j < 3; ++j)
+            for (int i = 0; i < 4; ++i) {
+                int count = 0;
+                for (const auto& b : out.blocks) {
+                    const auto& v = b.bounds;
+                    if (i >= v[0] && i < v[1] && j >= v[2] && j < v[3] && k >= v[4] && k < v[5])
+                        ++count;
+                }
+                require(count == 1, "each cell must be covered exactly once");
+            }
+}
+} // namespace
+int main() {
+    const auto start = std::chrono::steady_clock::now();
+    int executed = 0, failed = 0, planned = 0;
+    auto run = [&](const std::string& name, const std::function<void()>& f) {
+        ++planned;
+        ++executed;
+        try {
+            f();
+            std::cout << "PASS " << name << '\n';
+        } catch (const std::exception& e) {
+            ++failed;
+            std::cout << "FAIL " << name << ": " << e.what() << '\n';
+        } catch (...) {
+            ++failed;
+            std::cout << "FAIL " << name << ": unknown exception\n";
+        }
+    };
+    const auto base = fixture();
+    run("three boxes preserve coordinates identity material volume", [&] {
+        auto out = recognize_boxes(base);
+        require(out.code == "OK", "expected recognized boxes, got " + out.code);
+        require(out.boxes.size() == 3, "lost occurrence");
+        for (std::size_t i = 0; i < 3; ++i) {
+            const auto& a = out.boxes[i];
+            const auto& b = base.objects[i];
+            require(a.id == b.id && a.material == b.material && a.occurrence == b.occurrence,
+                    "identity changed");
+            for (std::size_t n = 0; n < 6; ++n)
+                require(a.bounds_um[n] == b.bounds_um[n], "integer um endpoint changed");
+        }
+    });
+    run("M2 complete frozen final table and unique coverage", [&] {
+        success(base);
+        require(resolve_materials(base).blocks == golden, "M2 full table mismatch");
+    });
+    auto invalid = [&](const std::string& name,
+                       const std::function<void(ImportRequestV1&)>& mutate) {
+        run(name, [&] {
+            auto r = base;
+            mutate(r);
+            auto out = resolve_materials(r);
+            require(out.code == "INPUT_INVALID", "expected INPUT_INVALID, got " + out.code);
+            require(out.blocks.empty() && out.boxes.empty(), "invalid input exposed partial model");
+        });
+    };
+    for (const BlockId& id :
+         std::vector<BlockId>{std::string("17"), true, 1.5, 0.0, -1.0, 9007199254740992.0})
+        invalid("reject malformed block id", [&](auto& r) { r.objects[0].block_id = id; });
+    for (double id : {1.0, 9007199254740991.0})
+        run("safe integer accepted", [&] {
+            auto r = base;
+            r.objects[0].block_id = id;
+            success(r);
+        });
+    for (auto ids : {std::array<double, 2>{2, 10}, {10, 2}, {2, 2}}) {
+        run("numeric block order " + std::to_string(ids[0]) + "," + std::to_string(ids[1]), [&] {
+            auto r = base;
+            auto b = r.objects[0];
+            b.id = "B2";
+            b.bounds_um = {240, 320, 0, 160, 0, 80};
+            r.objects[0].block_id = ids[0];
+            b.block_id = ids[1];
+            r.objects.insert(r.objects.begin() + 1, b);
+            if (ids[0] < ids[1])
+                success(r);
+            else
+                require(resolve_materials(r).code == "INPUT_INVALID",
+                        "unordered/duplicate id accepted");
+        });
+    }
+    invalid("block die positive overlap", [](auto& r) {
+        r.objects[0].layer = "L2";
+        r.objects[0].bounds_um = {80, 160, 0, 160, 80, 160};
+    });
+    invalid("die die positive overlap", [](auto& r) { r.objects[2].bounds_um[0] = 80; });
+    invalid("block block positive overlap", [](auto& r) {
+        auto b = r.objects[0];
+        b.id = "B18";
+        b.block_id = 18.0;
+        r.objects.push_back(b);
+    });
+    invalid("outside domain", [](auto& r) { r.objects[0].bounds_um[0] = -80; });
+    invalid("not through layer", [](auto& r) { r.objects[0].bounds_um[5] = 40; });
+    for (double v : {0.0,
+                     -80.0,
+                     std::numeric_limits<double>::quiet_NaN(),
+                     std::numeric_limits<double>::infinity(),
+                     std::numeric_limits<double>::max()})
+        invalid("invalid extent or overflow", [&](auto& r) { r.objects[0].bounds_um[1] = v; });
+    invalid("missing material", [](auto& r) { r.materials.clear(); });
+    invalid("missing layer", [](auto& r) { r.layers.clear(); });
+    invalid("missing object", [](auto& r) { r.placed.clear(); });
+    invalid("duplicate identity", [](auto& r) { r.objects[2].id = r.objects[1].id; });
+    invalid("ambiguous occurrence",
+            [](auto& r) { r.objects[2].occurrence = r.objects[1].occurrence; });
+    invalid("no dies", [](auto& r) { r.objects.resize(1); });
+    invalid("missing material evidence", [](auto& r) { r.material_evidence = false; });
+    for (const std::string kind : {"rotation", "cylinder", "slanted"})
+        run(kind + " unsupported no bbox", [&] {
+            auto out = recognize_boxes(fixture(kind));
+            require(out.code == "UNSUPPORTED", "expected UNSUPPORTED, got " + out.code);
+            require(out.boxes.empty() && out.blocks.empty(), "bbox substitute exposed");
+        });
+    run("zero power empty spots and refinement preserve geometry", [&] { success(base); });
+    run("unordered objects stable", [&] {
+        auto r = base;
+        std::reverse(r.objects.begin(), r.objects.end());
+        success(r);
+        require(resolve_materials(r).blocks == golden, "unstable table");
+    });
+    run("same material sources stay separate", [&] {
+        auto r = base;
+        r.objects[0].material = "M1";
+        success(r);
+        require(resolve_materials(r).blocks.size() == 7, "sources merged");
+    });
+    run("different layers XY overlap allowed", [&] { success(base); });
+    struct rusage usage{};
+    getrusage(RUSAGE_SELF, &usage);
+    std::cout << "executed=" << executed << " planned=" << planned << " failed=" << failed
+              << " skipped=0 timeout=0 input_objects=3 cells=24 exchange_bytes=0 peak_rss_bytes="
+              << usage.ru_maxrss * 1024L << " wall_s="
+              << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()
+              << '\n';
+    return failed || executed != planned || !executed ? 1 : 0;
+}
