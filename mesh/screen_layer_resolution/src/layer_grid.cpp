@@ -50,12 +50,17 @@ Expected<Mesh> build_layers(const Input& in) {
             return bad(p + ".dx");
         if (!positive(a.dy))
             return bad(p + ".dy");
-        const long double nx = std::ceil(static_cast<long double>(in.width) / a.dx),
-                          ny = std::ceil(static_cast<long double>(in.height) / a.dy);
+        long double nx = std::ceil(static_cast<long double>(in.width) / a.dx),
+                    ny = std::ceil(static_cast<long double>(in.height) / a.dy);
         const auto limit = std::numeric_limits<std::size_t>::max() / sizeof(double);
         if (nx < 1 || ny < 1 || nx >= limit || ny >= limit || nx * ny >= limit ||
             nx * ny + static_cast<long double>(m.cells) >= limit)
             return bad(p + ".count");
+        // Use the same rounded coordinates as edge generation.
+        if (nx > 1 && static_cast<double>(nx - 1) * a.dx >= in.width)
+            --nx;
+        if (ny > 1 && static_cast<double>(ny - 1) * a.dy >= in.height)
+            --ny;
         if (!positive(std::min(in.width, a.dx) * std::min(in.height, a.dy) * a.thickness))
             return bad(p + ".volume");
         LayerGrid l;

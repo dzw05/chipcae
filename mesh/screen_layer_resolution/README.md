@@ -14,7 +14,7 @@ cmake --build build/c1218-mesh-layer -j2
 ctest --test-dir build/c1218-mesh-layer --output-on-failure --no-tests=error -R '^screen_mesh_layer$'
 ```
 
-The aggregate executes 149 named vectors, catches each assertion separately,
+The aggregate executes 153 named vectors, catches each assertion separately,
 returns nonzero on any failure, and writes `screen_mesh_layer.results.txt` into
 the CTest working directory. There are no skip paths or expected-failure CTest
 properties. Empty or incomplete execution is an error. Both standalone use and

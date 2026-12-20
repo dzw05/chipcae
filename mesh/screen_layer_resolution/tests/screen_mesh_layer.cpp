@@ -159,6 +159,15 @@ void geometry(const api::Input& input, const std::array<fixtures::Face, N>& expe
     }
 }
 void geometry_cases() {
+    add("geometry/rounded_thirds", [] {
+        api::Input p;
+        p.layers = {{"a", "m", 1, 1.0 / 3, 1.0 / 3}};
+        const auto m = need(api::build_layers(p));
+        check(m.cells == 9, "rounded terminal edge created extra cells");
+        for (std::size_t i = 0; i < 3; ++i)
+            check(m.layers[0].x_edges[i + 1] > m.layers[0].x_edges[i], "nonpositive rounded cell");
+    });
+
     add("geometry/ratio1", [] { geometry(reference::pair(1, 1, 1), fixtures::ratio1); });
     add("geometry/ratio2", [] { geometry(reference::pair(), fixtures::ratio2); });
     add("geometry/ratio4", [] { geometry(reference::pair(1, .25, .25), fixtures::ratio4); });
@@ -309,6 +318,17 @@ void gate_cases() {
     }
 }
 void thermal_cases() {
+    add("thermal/tiny_area", [] {
+        api::Input p;
+        p.width = p.height = 1e-8;
+        p.layers = {{"a", "m", 1, 1e-8, 1e-8}};
+        const auto m = need(api::build_layers(p));
+        const auto f = need(api::build_interfaces(m));
+        const auto s = need(api::solve_candidate(m, f, {}));
+        near(s.temperature_K[0] - 300, 2.25, 1e-12, "tiny-area analytic rise");
+        check(need(api::audit(m, f, {}, s)).synthetic_ok, "tiny-area audit");
+    });
+
     for (const bool thin : {false, true})
         for (const double step : {1., .5, .25})
             add("thermal/layered/" + std::to_string(thin) + "/" + std::to_string(step),
@@ -377,6 +397,7 @@ void thermal_cases() {
             const auto s = need(api::solve_candidate(m, f, t));
             check(s.temperature_K.size() == m.cells, "missing local field");
             const auto a = need(api::audit(m, f, t, s));
+            check(a.synthetic_ok, "manufactured applicable audit gates failed");
             no_eligibility(a);
             for (std::size_t c = 0; c < m.cells; ++c) {
                 check(std::isfinite(s.temperature_K[c]), "nonfinite local temperature");
@@ -427,6 +448,38 @@ void mutation(std::string name, std::function<void(reference::Fixture&)> mutate)
     });
 }
 void audit_cases() {
+    add("audit/parent_orientations", [] {
+        api::Input p;
+        p.layers = {{"a", "m", 1, .5, .5}, {"b", "m", 1, 1, 1}, {"c", "m", 1, .5, .5}};
+        const auto m = need(api::build_layers(p));
+        const auto f = need(api::build_interfaces(m));
+        const auto sol = need(api::solve_candidate(m, f, {}));
+        const auto a = need(api::audit(m, f, {}, sol));
+        check(a.coarse_W.size() == 2, "middle cell needs two parent face accounts");
+        unverified(evidence(a, "coarse_face", "4/zmin"));
+        unverified(evidence(a, "coarse_face", "4/zmax"));
+        check(a.synthetic_ok, "three-layer balance");
+        p.layers = {{"a", "m", 1, 1, 1}, {"b", "m", 1, 1, 1}, {"c", "m", 1, 1, 1}};
+        const auto conforming = need(api::build_layers(p));
+        const auto faces = need(api::build_interfaces(conforming));
+        const auto solution = need(api::solve_candidate(conforming, faces, {}));
+        check(need(api::audit(conforming, faces, {}, solution)).coarse_W.empty(),
+              "conforming middle cell misclassified as coarse");
+    });
+    add("audit/global_excludes_internal_jump", [] {
+        auto f = reference::balanced();
+        const double shift = 2e-9;
+        f.thermal.source_W[0] += shift;
+        auto& p = f.solution.powers[0];
+        const double delta = -shift / (p.g_lower + p.g_upper);
+        p.face_K += delta;
+        p.lower_W -= p.g_lower * delta;
+        p.upper_W -= p.g_upper * delta;
+        const auto a = need(api::audit(f.mesh, f.interfaces, f.thermal, f.solution));
+        near(a.global_W, -shift, 1e-14, "external imbalance hidden by internal jump");
+        check(evidence(a, "global", "all").status == "FAIL", "global gate concealed");
+    });
+
     add("audit/independent_two_sides_six_boundaries", [] {
         const auto f = reference::balanced();
         const auto a = need(api::audit(f.mesh, f.interfaces, f.thermal, f.solution));
@@ -442,7 +495,7 @@ void audit_cases() {
                   "adiabatic side");
         near(a.side_W[4], 2, 1e-9, "bottom outward independent power");
         near(a.side_W[5], -2, 1e-9, "top outward independent power");
-        unverified(evidence(a, "coarse_face", "0"));
+        unverified(evidence(a, "coarse_face", "0/zmax"));
         no_eligibility(a);
         powers(f.mesh, f.interfaces, f.solution);
     });
@@ -483,9 +536,14 @@ void audit_cases() {
         check(!a.synthetic_ok, "opposite adiabatic side violations cancelled");
         check(std::abs(a.side_W[0]) >= 1e-9 && std::abs(a.side_W[1]) >= 1e-9,
               "individual side violation missing");
-        check(evidence(a, "adiabatic", "xmin").status == "FAIL" &&
-                  evidence(a, "adiabatic", "xmax").status == "FAIL",
-              "sides must fail separately");
+        check(std::none_of(a.items.begin(),
+                           a.items.end(),
+                           [](const auto& e) { return e.check == "adiabatic"; }),
+              "Dirichlet boundaries must not receive adiabatic gates");
+        check(std::any_of(a.items.begin(),
+                          a.items.end(),
+                          [](const auto& e) { return e.check == "cell" && e.status == "FAIL"; }),
+              "inconsistent field must fail physical cell balance");
     });
     add("evidence/empty_method_lock_blocks", [] {
         const auto result = api::authorize({});
@@ -591,8 +649,8 @@ int main(int argc, char** argv) {
     report << "registered=" << cases.size() << " executed=" << executed << " failed=" << failed
            << " skipped=0 wall_s=" << seconds << " platform=" << platform << " raw=" << raw
            << " raw_unit=" << unit << " rss_B=" << rss_B << " eligible=false\n";
-    if (cases.size() != 149 || executed != 149) {
-        std::cerr << "FAIL coverage: expected all 149 acceptance vectors to execute\n";
+    if (cases.size() != 153 || executed != 153) {
+        std::cerr << "FAIL coverage: expected all 153 acceptance vectors to execute\n";
         return 2;
     }
     return failed == 0 ? 0 : 1;

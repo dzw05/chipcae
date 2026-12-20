@@ -72,9 +72,10 @@ Expected<Solution> solve_candidate(const Mesh& m, const Interfaces& f, const The
             return result;
         };
         long double rz = dot(r, z);
+        const long double residual_scale = dot(r, r);
         bool converged = false;
         for (std::size_t it = 0; it < 10000; ++it) {
-            if (dot(r, r) < 1e-28L) {
+            if (dot(r, r) <= residual_scale * 1e-28L) {
                 converged = true;
                 break;
             }
