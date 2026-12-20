@@ -51,7 +51,33 @@ std::map<std::string, Json> probes(const Json& result) {
 }
 } // namespace
 Json compare(const Json& req, const ResultSource& source) {
+    keys(req,
+         {"op",
+          "project_id",
+          "comparison_id",
+          "left",
+          "right",
+          "purpose",
+          "rule_ref",
+          "validation_refs",
+          "cost_refs",
+          "source",
+          "spots",
+          "requested_points",
+          "workspace",
+          "output_dir"},
+         "",
+         false);
+    for (auto k : {"project_id", "comparison_id", "left", "right", "purpose", "rule_ref"}) {
+        if (!req.contains(k))
+            fail("INPUT_INVALID", "/" + std::string(k), "required request field absent");
+        text(req[k], "/" + std::string(k));
+    }
+    for (auto k : {"spots", "requested_points"})
+        if (req.contains(k) && !req[k].is_array())
+            fail("INPUT_INVALID", "/" + std::string(k), "array required");
     const auto& s = source.snapshot();
+    keys(s, {"project_id", "results", "relations", "rules", "validation", "costs", "reuse"});
     if (req.at("project_id") != s.at("project_id"))
         fail("INTEGRITY_FAILED", "/project_id", "project scope mismatch");
     auto left = source.resolve(req.at("left").get<std::string>(), "left");
@@ -194,12 +220,25 @@ Json compare(const Json& req, const ResultSource& source) {
         std::sort(candidates.begin(), candidates.end(), [](const Json& a, const Json& b) {
             if (a.at("temperature_C") != b.at("temperature_C"))
                 return a.at("temperature_C").get<double>() > b.at("temperature_C").get<double>();
-            return canonical_bytes(a) < canonical_bytes(b);
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                auto x = a.at("xyz_um")[axis].get<double>(), y = b.at("xyz_um")[axis].get<double>();
+                if (x != y)
+                    return x < y;
+            }
+            if (a.at("material_side") != b.at("material_side"))
+                return a.at("material_side").get<std::string>() <
+                       b.at("material_side").get<std::string>();
+            return a.at("support_key").get<std::string>() < b.at("support_key").get<std::string>();
         });
         bool ambiguous = candidates.size() > 1 &&
                          candidates[0]["temperature_C"] == candidates[1]["temperature_C"];
-        if (!ld.is_null() && ld["candidates"].size() > 1)
-            ambiguous = true;
+        if (!ld.is_null()) {
+            std::size_t tied = 0;
+            for (const auto& candidate : ld["candidates"])
+                if (candidate["temperature_C"] == ld["peak_C"])
+                    ++tied;
+            ambiguous = ambiguous || tied > 1;
+        }
         ev["peaks"][id] = {{"ambiguous", ambiguous},
                            {"candidates", candidates},
                            {"left_candidates", ld.is_null() ? Json::array() : ld["candidates"]}};

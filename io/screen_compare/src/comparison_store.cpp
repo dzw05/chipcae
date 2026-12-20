@@ -48,11 +48,17 @@ Json store_comparison(const Json& req,
                         "project request identity already has different normalized content"}}})},
                 {"store_hash", store_hash}};
         read_comparison(stored.at("assessment_bytes").get<std::string>());
+        if (load(dir / "comparison.json") != stored.at("assessment_bytes").get<std::string>() ||
+            load(dir / "evidence.json") != canonical_bytes(stored.at("evidence")) ||
+            digest(canonical_bytes(stored.at("evidence"))) !=
+                stored.at("evidence_hash").get<std::string>())
+            fail("INTEGRITY_FAILED", "/store", "immutable persisted evidence mismatch");
         stored["store_hash"] = store_hash;
         return stored;
     }
     // Validate everything before creating output. Directory rename publishes a complete record.
     auto response = compare(req, source);
+    response["evidence_hash"] = digest(canonical_bytes(response.at("evidence")));
     std::filesystem::create_directories(output);
     auto staging = output / (scope + ".pending");
     if (!std::filesystem::create_directory(staging))
