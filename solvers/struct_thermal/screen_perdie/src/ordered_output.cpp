@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <memory>
 #include <openssl/evp.h>
 #include <random>
@@ -61,12 +62,11 @@ public:
     }
 };
 
-// Runs contain CV indices only. Two independent readers merge adjacent runs
+// Runs contain array indices only. Two independent readers merge adjacent runs
 // into the alternate file, so the number of open files and buffers is fixed.
-template <class Emit>
-void ordered(const Field& f, const Die& d, const OutputOptions& options, Emit emit) {
-    const Id limit = std::min({options.chunk, d.region->parts.size(), Id{65536}});
-    auto less = [&](Id a, Id b) { return precedes(f, candidate(f, a), candidate(f, b)); };
+template <class Include, class Less, class Emit>
+void ordered(Id length, const OutputOptions& options, Include include, Less less, Emit emit) {
+    const Id limit = std::min({options.chunk, length, Id{65536}});
     std::vector<Id> run;
     run.reserve(limit);
     Id count = 0;
@@ -78,8 +78,8 @@ void ordered(const Field& f, const Die& d, const OutputOptions& options, Emit em
                    static_cast<std::streamsize>(run.size() * sizeof(Id)));
         run.clear();
     };
-    for (Id c = 0; c < f.region.size(); ++c) {
-        if (f.region[c] != d.region->id)
+    for (Id c = 0; c < length; ++c) {
+        if (!include(c))
             continue;
         if (run.size() == limit) {
             if (!work) {
@@ -156,6 +156,12 @@ std::string fingerprint(const Field& f) {
     }
     return result;
 }
+
+struct Coverage {
+    bool ambiguous = false, requested = false;
+    Id missing = 0;
+};
+using CoverageByDie = std::map<std::string_view, Coverage>;
 
 class Writer {
     std::ostream& out;
@@ -281,14 +287,19 @@ public:
         xyz(scale(peak.xyz_m, 1e6));
         out << R"(,"candidates":[)";
         bool first = true;
-        ordered(f, d, options, [&](Id c) {
-            if (!first)
-                out << ',';
-            first = false;
-            cell(f, d, candidate(f, c));
-            if (!out)
-                io_error("candidate write");
-        });
+        ordered(
+            f.region.size(),
+            options,
+            [&](Id c) { return f.region[c] == d.region->id; },
+            [&](Id a, Id b) { return precedes(f, candidate(f, a), candidate(f, b)); },
+            [&](Id c) {
+                if (!first)
+                    out << ',';
+                first = false;
+                cell(f, d, candidate(f, c));
+                if (!out)
+                    io_error("candidate write");
+            });
         out << R"(],"outside_spot":{"volume_m3":)";
         number(d.outside_volume);
         out << R"(,"peak":)";
@@ -310,58 +321,103 @@ public:
         string(e.reason);
         out << '}';
     }
-    void probes(const Probes& readings) {
-        out << R"("probes":[)";
-        bool first = true;
-        for (const auto& p : readings) {
-            if (!first)
-                out << ',';
-            first = false;
-            out << R"({"key":{"source_result_id":)";
-            string(p.key.result);
-            out << ',';
-            identity(p.key.die, p.key.side);
-            out << R"(,"frame":)";
-            string(p.key.frame);
-            out << R"(,"xyz_um":)";
-            xyz(p.key.xyz_um);
-            out << R"(},"origins":[)";
-            for (Id i = 0; i < p.origins.size(); ++i) {
-                if (i)
-                    out << ',';
-                string(p.origins[i]);
-            }
-            out << R"(],"point":)";
-            if (p.missing)
-                out << "null";
-            else
-                point(p.key.die, p.key.side, p.key.xyz_um, p.cv, p.parts, p.temperature_C, p.rise);
-            out << R"(,"missing":[)";
-            if (p.missing)
-                missing(*p.missing);
-            out << "]}";
-        }
-        out << ']';
+    void begin_probe(const Key& k) {
+        out << R"({"key":{"source_result_id":)";
+        string(k.result);
+        out << ',';
+        identity(k.die, k.side);
+        out << R"(,"frame":)";
+        string(k.frame);
+        out << R"(,"xyz_um":)";
+        xyz(k.xyz_um);
+        out << R"(},"origins":[)";
     }
-    void evidence(const Field& f, const Dies& dies, const Probes& readings) {
+    void end_probe(const Key& k, const Reading& p) {
+        out << R"(],"point":)";
+        if (p.missing)
+            out << "null";
+        else
+            point(k.die, p.side, p.xyz_um, p.cv, p.parts, p.temperature_C, p.rise);
+        out << R"(,"missing":[)";
+        if (p.missing)
+            missing(*p.missing);
+        out << "]}";
+        if (!out)
+            io_error("probe write");
+    }
+    CoverageByDie probes(const ProbePlan& plan, const OutputOptions& options) {
+        CoverageByDie coverage;
+        if (plan.dies)
+            for (const auto& d : *plan.dies)
+                coverage.emplace(d.source->die, Coverage{});
+        out << R"("probes":[)";
+        const Key* key = nullptr;
+        std::optional<Id> match;
+        std::string_view origin;
+        Id row = 0;
+        auto finish = [&] {
+            if (origin.empty())
+                return;
+            auto p = plan.read(*key, match, row++);
+            end_probe(*key, p);
+            if (auto it = coverage.find(key->die); it != coverage.end()) {
+                it->second.requested = true;
+                it->second.ambiguous |= p.parts.size() > 1;
+                if (p.missing)
+                    ++it->second.missing;
+            }
+        };
+        ordered(
+            plan.size(),
+            options,
+            [](Id) { return true; },
+            [&](Id a, Id b) { return plan.less(a, b); },
+            [&](Id i) {
+                if (!key || *key != plan.key(i)) {
+                    finish();
+                    key = &plan.key(i);
+                    origin = {};
+                    match.reset();
+                }
+                if (i >= plan.requests.size()) {
+                    if (match)
+                        invalid(plan.field ? "/correspondence" : "/saved", "duplicate point key");
+                    match = i - plan.requests.size();
+                    return;
+                }
+                const auto& next = plan.requests[i].origin;
+                if (next == origin)
+                    return;
+                if (origin.empty()) {
+                    if (row)
+                        out << ',';
+                    begin_probe(*key);
+                } else
+                    out << ',';
+                origin = next;
+                string(origin);
+            });
+        finish();
+        out << ']';
+        return coverage;
+    }
+    void
+    evidence(const Field& f, const Dies& dies, const CoverageByDie& coverage, bool include_dies) {
         out << R"("evidence":{"field_sha256":)";
         string(fingerprint(f));
         out << R"(,"metrics":[)";
         bool first = true;
         for (const auto& d : dies) {
-            auto belongs = [&](const Probe& p) { return p.key.die == d.source->die; };
+            const auto& stats = coverage.at(d.source->die);
             for (std::string_view metric : {"die_peak", "hotspot", "probe"}) {
                 const bool probe = metric == "probe";
-                if (probe && !std::ranges::any_of(readings, belongs))
+                if (probe ? !stats.requested : !include_dies)
                     continue;
                 if (!first)
                     out << ',';
                 first = false;
                 bool ambiguous =
-                    probe ? std::ranges::any_of(
-                                readings,
-                                [&](const Probe& p) { return belongs(p) && p.parts.size() > 1; })
-                          : (metric == "die_peak" ? d.peak.tied : d.outside.tied);
+                    probe ? stats.ambiguous : (metric == "die_peak" ? d.peak.tied : d.outside.tied);
                 out << R"({"die_id":)";
                 string(d.source->die);
                 out << R"(,"metric":)";
@@ -372,18 +428,13 @@ public:
                 out << R"(,"risks":)";
                 risks(d);
                 out << R"(,"missing":[)";
-                bool complete = true;
-                if (probe)
-                    for (const auto& p : readings)
-                        if (belongs(p) && p.missing) {
-                            if (!complete)
-                                out << ',';
-                            missing(*p.missing);
-                            complete = false;
-                        }
+                if (probe && stats.missing)
+                    missing({"POINT_MISSING",
+                             "/probes",
+                             std::to_string(stats.missing) + " unavailable points for this die"});
                 out << R"(],"coverage":)";
                 if (probe)
-                    string(complete ? "all requested points" : "missing points");
+                    string(stats.missing ? "missing points" : "all requested points");
                 else if (metric == "die_peak")
                     string("whole die");
                 else
@@ -395,29 +446,30 @@ public:
     }
 };
 } // namespace
-void write_probes(std::ostream& out, const Probes& readings) {
+
+void write_report(std::ostream& out,
+                  const ProbePlan& plan,
+                  const OutputOptions& options,
+                  bool include_dies) {
+    if (!options.chunk)
+        invalid("/chunk", "zero run length");
+    plan.check();
     Writer writer(out);
     out << '{';
-    writer.probes(readings);
-    out << '}';
-    writer.check();
-}
-void write_report(const Field& f,
-                  const Dies& dies,
-                  const Probes& readings,
-                  std::ostream& out,
-                  const OutputOptions& options) {
-    Writer writer(out);
-    out << R"({"dies":[)";
-    for (Id i = 0; i < dies.size(); ++i) {
-        if (i)
-            out << ',';
-        writer.row(f, dies[i], options);
+    if (include_dies) {
+        out << R"("dies":[)";
+        for (Id i = 0; i < plan.dies->size(); ++i) {
+            if (i)
+                out << ',';
+            writer.row(*plan.field, (*plan.dies)[i], options);
+        }
+        out << "],";
     }
-    out << "],";
-    writer.probes(readings);
-    out << ',';
-    writer.evidence(f, dies, readings);
+    auto stats = writer.probes(plan, options);
+    if (plan.field) {
+        out << ',';
+        writer.evidence(*plan.field, *plan.dies, stats, include_dies);
+    }
     out << '}';
     writer.check();
 }

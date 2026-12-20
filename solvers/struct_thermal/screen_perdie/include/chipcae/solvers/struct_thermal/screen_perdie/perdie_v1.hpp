@@ -4,6 +4,7 @@
 #include <compare>
 #include <cstddef>
 #include <filesystem>
+#include <limits>
 #include <optional>
 #include <ostream>
 #include <span>
@@ -56,7 +57,7 @@ struct FieldViewV1 {
 };
 struct FieldV1 {
     std::string method = "cc_struct_tpfa/1", temperature_kind = "absolute_K";
-    double ambient_C = 35;
+    double ambient_C = std::numeric_limits<double>::quiet_NaN();
     std::array<Id, 3> shape{};
     std::vector<double> x_m, y_m, z_m, temperature, volume_m3, source_W;
     std::vector<XYZ> centroid_m;
@@ -105,11 +106,17 @@ struct CorrespondenceV1 {
     std::string version, target_side;
     XYZ design_xyz_um;
 };
+struct PointLocation {
+    std::string side;
+    XYZ xyz_um;
+};
 struct Saved {
     Key key;
     Id cv;
     std::vector<Id> parts;
     double temperature_C, rise_ambient_K;
+    // Material-frame history must retain the actual resolved design point.
+    std::optional<PointLocation> resolved = std::nullopt;
 };
 struct Error {
     std::string code, field, reason;
@@ -150,9 +157,12 @@ struct OutputOptions {
 [[nodiscard]] Failure query_points(FieldViewV1,
                                    std::span<const Request>,
                                    std::ostream&,
-                                   std::span<const CorrespondenceV1> = {});
-[[nodiscard]] Failure
-lookup_saved_points(std::span<const Saved>, std::span<const Request>, std::ostream&);
+                                   std::span<const CorrespondenceV1> = {},
+                                   OutputOptions = {});
+[[nodiscard]] Failure lookup_saved_points(std::span<const Saved>,
+                                          std::span<const Request>,
+                                          std::ostream&,
+                                          OutputOptions = {});
 [[nodiscard]] Comparison
 diagnose_supplied_snapshots(FieldViewV1 before, FieldViewV1 after, std::string_view die_id);
 [[nodiscard]] std::optional<bool> refinement_temperature_risk(double delta_K);

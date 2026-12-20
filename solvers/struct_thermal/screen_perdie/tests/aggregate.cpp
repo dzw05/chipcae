@@ -288,6 +288,16 @@ void additional_cases(Suite& s, const std::filesystem::path& output) {
         std::ofstream out(output / "mapped.json");
         checked(api::query_points(f.view(), std::span(&request, 1), out, std::span(&map, 1)));
     });
+    s.run("material-history", [&] {
+        Key key{"old", "D1", "material", {4, 5, 6}, "old-side"};
+        Saved saved{key, 1, {0, 1}, 44.85, 9.85, PointLocation{"Si-A", {1, 0.5, 0.5}}};
+        std::vector<Request> requests{{key, "stored"}};
+        key.result = "unresolved";
+        requests.push_back({key, "incomplete"});
+        std::array records{saved, Saved{key, 1, {0, 1}, 44.85, 9.85}};
+        std::ofstream out(output / "material-history.json");
+        checked(lookup_saved_points(records, requests, out, {1, output}));
+    });
     auto f = grid({0, 2, 5}, {0, 2, 4});
     f.temperature = {310, 321, 330, 320};
     f.sources[0].active = {{"b", {1, 1, 4, 4}, 0.5}, {"a", {0, 2, 3, 4}, 0.5}};

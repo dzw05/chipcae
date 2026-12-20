@@ -159,11 +159,8 @@ Failure summarize_dies(FieldViewV1 f,
                        OutputOptions options,
                        std::span<const CorrespondenceV1> mappings) {
     return detail::guarded([&] {
-        if (!options.chunk)
-            detail::invalid("/chunk", "zero run length");
         auto dies = detail::prepare(f);
-        auto probes = detail::read_points(f, dies, requests, mappings);
-        detail::write_report(f, dies, probes, out, options);
+        detail::write_report(out, {requests, mappings, {}, &f, &dies}, options, true);
     });
 }
 } // namespace chipcae::solvers::struct_thermal::screen_perdie::v1

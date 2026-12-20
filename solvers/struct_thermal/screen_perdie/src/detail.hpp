@@ -70,15 +70,28 @@ struct Die {
     bool fallback = false;
 };
 using Dies = std::vector<Die>;
-struct Probe {
-    Key key;
-    std::vector<std::string> origins;
+struct Reading {
+    XYZ xyz_um{};
+    std::string_view side;
     std::vector<Id> parts;
     Id cv = 0;
     double temperature_C = 0, rise = 0;
     Failure missing;
 };
-using Probes = std::vector<Probe>;
+// Merge requests with the corresponding saved or mapping records by full key.
+// The first requests.size() indices refer to requests, the others to the lookup table.
+struct ProbePlan {
+    std::span<const Request> requests;
+    std::span<const CorrespondenceV1> mappings;
+    std::span<const Saved> saved;
+    const Field* field;
+    const Dies* dies;
+    void check() const;
+    Id size() const { return requests.size() + mappings.size() + saved.size(); }
+    const Key& key(Id i) const;
+    bool less(Id a, Id b) const;
+    Reading read(const Key&, std::optional<Id> match, Id row) const;
+};
 
 bool identifier(std::string_view);
 void check_geometry(const Field&, bool prototype);
@@ -88,8 +101,5 @@ Candidate candidate(const Field&, Id, bool* fallback = nullptr);
 bool precedes(const Field&, const Candidate&, const Candidate&);
 void outside_spot(const Field&, Die&);
 std::vector<Id> locate(const Field&, const Region&, const XYZ& xyz_m);
-Probes
-read_points(const Field&, const Dies&, std::span<const Request>, std::span<const CorrespondenceV1>);
-void write_probes(std::ostream&, const Probes&);
-void write_report(const Field&, const Dies&, const Probes&, std::ostream&, const OutputOptions&);
+void write_report(std::ostream&, const ProbePlan&, const OutputOptions&, bool include_dies);
 } // namespace chipcae::solvers::struct_thermal::screen_perdie::v1::detail

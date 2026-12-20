@@ -118,6 +118,13 @@ def mapped(data):
                 for m in data["evidence"]["metrics"]), "no mapped ambiguity evidence")
 
 
+def material_history(data):
+    value = probe(data, ["stored"], [4, 5, 6], frame="material", side="old-side")
+    point(value, 1, [0, 1], (1, 0.5, 0.5), 44.85)
+    probe(data, ["incomplete"], [4, 5, 6], frame="material", side="old-side",
+          result="unresolved", missing=True)
+
+
 def escaped(data):
     name = 'D\\"\n'
     row, = dies(data, (name,))
@@ -300,6 +307,7 @@ REPORTS = {
     "union": lambda data: outside(data, 20, 9),
     "covered": lambda data: outside(data, 0, None),
     "probes": probes, "probes-wide": probes, "history": history, "mapped": mapped, "escaped": escaped,
+    "material-history": material_history,
     "rectangles": rectangles, "rectangles-reversed": rectangles,
 }
 REQUIRED = DIRECT | REPORTS.keys() | {"million"}
