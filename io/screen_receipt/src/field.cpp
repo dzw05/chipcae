@@ -120,42 +120,49 @@ Json search_dies(const Json& input, const Json& cells) {
         // uncovered positive-volume box contributes once, including overlap unions.
         for (const auto& cell : cells)
             if (cell.at("die_id") == die.at("die_id")) {
-                const auto bounds = cell.at("bounds_m").get<std::vector<std::vector<double>>>();
-                if (bounds.size() != 3)
-                    throw CodecError({"INPUT_INVALID", "cv", "/bounds_m", "box needs three axes"});
-                for (const auto& axis : bounds)
-                    if (axis.size() != 2 || !(axis[1] > axis[0]))
-                        throw CodecError({"INPUT_INVALID", "cv", "/bounds_m", "nonpositive box"});
-                std::vector<double> xs{bounds[0][0], bounds[0][1]}, ys{bounds[1][0], bounds[1][1]};
-                for (const auto& spot : die.at("spots")) {
-                    const auto r = spot.at("rect_um").get<std::vector<double>>();
-                    for (int j : {0, 2})
-                        xs.push_back(std::clamp(r[j] / 1e6, bounds[0][0], bounds[0][1]));
-                    for (int j : {1, 3})
-                        ys.push_back(std::clamp(r[j] / 1e6, bounds[1][0], bounds[1][1]));
-                }
-                std::sort(xs.begin(), xs.end());
-                xs.erase(std::unique(xs.begin(), xs.end()), xs.end());
-                std::sort(ys.begin(), ys.end());
-                ys.erase(std::unique(ys.begin(), ys.end()), ys.end());
-                for (std::size_t x = 1; x < xs.size(); ++x)
-                    for (std::size_t y = 1; y < ys.size(); ++y) {
-                        const double px = (xs[x - 1] + xs[x]) / 2, py = (ys[y - 1] + ys[y]) / 2;
-                        bool covered = false;
-                        for (const auto& spot : die.at("spots")) {
-                            const auto r = spot.at("rect_um").get<std::vector<double>>();
-                            covered |= px >= r[0] / 1e6 && px < r[2] / 1e6 && py >= r[1] / 1e6 &&
-                                       py < r[3] / 1e6;
-                        }
-                        if (!covered) {
-                            outside_volumes.push_back((xs[x] - xs[x - 1]) * (ys[y] - ys[y - 1]) *
-                                                      (bounds[2][1] - bounds[2][0]));
-                            auto p = point(cell);
-                            p["xyz_um"] = Json::array(
-                                {px * 1e6, py * 1e6, (bounds[2][0] + bounds[2][1]) * 0.5e6});
-                            outside_candidates.push_back(std::move(p));
-                        }
+                for (const auto& support :
+                     cell.value("boxes", Json::array({cell.at("bounds_m")}))) {
+                    const auto bounds = support.get<std::vector<std::vector<double>>>();
+                    if (bounds.size() != 3)
+                        throw CodecError(
+                            {"INPUT_INVALID", "cv", "/bounds_m", "box needs three axes"});
+                    for (const auto& axis : bounds)
+                        if (axis.size() != 2 || !(axis[1] > axis[0]))
+                            throw CodecError(
+                                {"INPUT_INVALID", "cv", "/bounds_m", "nonpositive box"});
+                    std::vector<double> xs{bounds[0][0], bounds[0][1]},
+                        ys{bounds[1][0], bounds[1][1]};
+                    for (const auto& spot : die.at("spots")) {
+                        const auto r = spot.at("rect_um").get<std::vector<double>>();
+                        for (int j : {0, 2})
+                            xs.push_back(std::clamp(r[j] / 1e6, bounds[0][0], bounds[0][1]));
+                        for (int j : {1, 3})
+                            ys.push_back(std::clamp(r[j] / 1e6, bounds[1][0], bounds[1][1]));
                     }
+                    std::sort(xs.begin(), xs.end());
+                    xs.erase(std::unique(xs.begin(), xs.end()), xs.end());
+                    std::sort(ys.begin(), ys.end());
+                    ys.erase(std::unique(ys.begin(), ys.end()), ys.end());
+                    for (std::size_t x = 1; x < xs.size(); ++x)
+                        for (std::size_t y = 1; y < ys.size(); ++y) {
+                            const double px = (xs[x - 1] + xs[x]) / 2, py = (ys[y - 1] + ys[y]) / 2;
+                            bool covered = false;
+                            for (const auto& spot : die.at("spots")) {
+                                const auto r = spot.at("rect_um").get<std::vector<double>>();
+                                covered |= px >= r[0] / 1e6 && px < r[2] / 1e6 &&
+                                           py >= r[1] / 1e6 && py < r[3] / 1e6;
+                            }
+                            if (!covered) {
+                                outside_volumes.push_back((xs[x] - xs[x - 1]) *
+                                                          (ys[y] - ys[y - 1]) *
+                                                          (bounds[2][1] - bounds[2][0]));
+                                auto p = point(cell);
+                                p["xyz_um"] = Json::array(
+                                    {px * 1e6, py * 1e6, (bounds[2][0] + bounds[2][1]) * 0.5e6});
+                                outside_candidates.push_back(std::move(p));
+                            }
+                        }
+                }
             }
         std::sort(outside_candidates.begin(), outside_candidates.end(), before);
         const double outside = sum(outside_volumes), mean = sum(weighted) / sum(volumes) - 273.15;
@@ -189,21 +196,49 @@ Json merge_probes(const Json& probes, const Json& cells) {
         origins.erase(std::unique(origins.begin(), origins.end()), origins.end());
         item["point"] = nullptr;
         item["missing"] = Json::array();
-        for (const auto& c : cells)
-            if (!c.at("die_id").is_null() && c.at("die_id") == item["key"].at("material_side") &&
-                c.at("die_id") == item["key"].at("die_id")) {
-                auto p = point(c);
-                if (p["xyz_um"] == item["key"].at("xyz_um")) {
-                    item["point"] = p;
-                    break;
-                }
+        auto& requested = item.at("key");
+        auto xyz = requested.at("xyz_um").get<std::array<double, 3>>();
+        std::map<std::size_t, const Json*> hits;
+        for (const auto& c : cells) {
+            if (c.at("die_id") != requested.at("die_id") ||
+                c.value("material_side", c.at("die_id")) != requested.at("material_side") ||
+                requested.at("read_method") != "cv-cell/1")
+                continue;
+            auto boxes = c.value("boxes", Json::array({c.at("bounds_m")}));
+            auto parts = c.value("parts", Json::array({c.at("cv_id")}));
+            for (std::size_t p = 0; p < boxes.size(); ++p) {
+                auto bounds = boxes.at(p).get<std::array<std::array<double, 2>, 3>>();
+                bool inside = true;
+                for (int d = 0; d < 3; ++d)
+                    inside = inside && bounds[d][0] <= xyz[d] / 1e6 && xyz[d] / 1e6 <= bounds[d][1];
+                if (inside)
+                    hits.emplace(parts.at(p).get<std::size_t>(), &c);
             }
+        }
+        if (!hits.empty()) {
+            auto value = point(*hits.begin()->second);
+            value["xyz_um"] = xyz;
+            value["parts"] = Json::array();
+            for (auto& hit : hits)
+                value["parts"].push_back(hit.first);
+            item["point"] = std::move(value);
+        }
         if (item["point"].is_null())
             item["missing"].push_back(Json{{"field", "point"},
                                            {"code", "POINT_MISSING"},
                                            {"reason", "no same-side support at requested point"}});
         out.push_back(item);
     }
+    std::sort(out.begin(), out.end(), [](const Json& a, const Json& b) {
+        for (auto k :
+             {"source_result_id", "die_id", "frame", "xyz_um", "material_side", "read_method"}) {
+            auto& l = a.at("key").at(k);
+            auto& r = b.at("key").at(k);
+            if (l != r)
+                return l < r;
+        }
+        return false;
+    });
     return Json{{"probes", out}};
 }
 } // namespace chipcae::io::screen_receipt

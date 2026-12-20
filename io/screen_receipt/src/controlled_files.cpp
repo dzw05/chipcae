@@ -25,7 +25,79 @@ void regular(const fs::path& p) {
     require(lstat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_nlink == 1 && st.st_size > 0,
             "expected unique regular file");
 }
+struct Descriptor {
+    int fd;
+    explicit Descriptor(int file) : fd(file) { io(fd >= 0, "open controlled file"); }
+    ~Descriptor() {
+        if (fd >= 0)
+            close(fd);
+    }
+    void finish() {
+        int current = fd;
+        fd = -1;
+        io(close(current) == 0, "close controlled file");
+    }
+};
+void snapshot_file(int parent, const char* name, const fs::path& destination) {
+    Descriptor file(openat(parent, name, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC));
+    struct stat st{};
+    require(fstat(file.fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_nlink == 1 && st.st_size > 0,
+            "file identity");
+    Descriptor out(open(destination.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0400));
+    std::array<char, 65536> block;
+    for (off_t remain = st.st_size; remain > 0;) {
+        auto n = read(file.fd, block.data(), std::min<std::size_t>(remain, block.size()));
+        io(n > 0, "short controlled read");
+        for (ssize_t offset = 0; offset < n;) {
+            auto written = write(out.fd, block.data() + offset, n - offset);
+            io(written > 0, "snapshot write");
+            offset += written;
+        }
+        remain -= n;
+    }
+    struct stat after{};
+    require(fstatat(parent, name, &after, AT_SYMLINK_NOFOLLOW) == 0 && st.st_dev == after.st_dev &&
+                st.st_ino == after.st_ino && st.st_size == after.st_size && after.st_nlink == 1 &&
+                read(file.fd, block.data(), 1) == 0,
+            "file changed during read");
+    out.finish();
+    file.finish();
+}
 } // namespace
+Snapshot::Snapshot(const fs::path& root) {
+    std::string pattern = (root.parent_path() / ".read-XXXXXX").string();
+    io(mkdtemp(pattern.data()) != nullptr, "private snapshot");
+    path = pattern;
+    try {
+        Descriptor dir(open(root.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+        snapshot_file(dir.fd, "receipt.json", path / "receipt.json");
+        Descriptor files(
+            openat(dir.fd, "artifacts", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+        require(fs::create_directory(path / "artifacts"), "private artifacts");
+        for (int i = 0; i < 3; ++i) {
+            try {
+                auto name = fs::path(attachments[i]);
+                snapshot_file(files.fd, name.filename().c_str(), path / name);
+            } catch (const std::exception& e) {
+                throw CodecError(
+                    {"INTEGRITY_FAILED", attachments[i], "/files/" + std::to_string(i), e.what()});
+            }
+        }
+        files.finish();
+        dir.finish();
+        require(std::distance(fs::directory_iterator(root / "artifacts"),
+                              fs::directory_iterator{}) == 3,
+                "extra artifacts");
+    } catch (...) {
+        std::error_code ec;
+        fs::remove_all(path, ec);
+        throw;
+    }
+}
+Snapshot::~Snapshot() {
+    std::error_code ec;
+    fs::remove_all(path, ec);
+}
 Publication::Publication(const fs::path& p, std::string id, FaultHook f)
     : root(p), attempt(std::move(id)), hook(std::move(f)) {
     require(is_directory(symlink_status(root)), "attempt directory");

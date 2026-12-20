@@ -92,6 +92,13 @@ struct Package {
     std::size_t dofs = 0;
 };
 using FaultHook = std::function<void(std::string_view)>;
+struct Snapshot {
+    fs::path path;
+    explicit Snapshot(const fs::path&);
+    ~Snapshot();
+    Snapshot(const Snapshot&) = delete;
+    Snapshot& operator=(const Snapshot&) = delete;
+};
 struct Publication {
     fs::path root, stage;
     std::string attempt;

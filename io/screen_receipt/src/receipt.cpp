@@ -273,6 +273,11 @@ Json report(const Json& input,
             const Json& probes) {
     auto& bc = input.at("boundary");
     double ambient = bc.at("ambient_C"), stress = bc.at("stress_free_C");
+    for (auto key : {"skipped_refinements", "simplifications", "reuse"})
+        require(summary.at(key).is_array(), key);
+    for (auto key : {"skipped_refinements", "simplifications"})
+        for (auto& str : summary.at(key))
+            require(str.is_string() && !str.get_ref<const std::string&>().empty(), key);
     auto m = subset(summary,
                     {"temperature_kind",
                      "ambient_C",
@@ -488,6 +493,26 @@ Json write_receipt(const fs::path& root,
         auto pkg = replay(input, selection, supplied, functional);
         if (!partial)
             compare(pkg.data, supplied);
+        else {
+            // The functional source has one background label shared by all layers.
+            // Rebuild native regions from the input, checking all other supplied fields.
+            for (auto name : {"audit", "field"})
+                for (auto& [path, a] : descriptors(geometry.at(name))) {
+                    if (path == "/VTKHDF/CellData/native_region_id")
+                        continue;
+                    require(pkg.data.contains(path) && pkg.data.at(path) == a,
+                            "provided array differs: " + path);
+                }
+            require(geometry.at("cells").size() == pkg.cells.size(), "missing input cell");
+            for (std::size_t c = 0; c < pkg.cells.size(); ++c)
+                for (auto k : {"cv_id", "die_id", "bounds_m", "xyz_m", "volume_m3", "T_cell_K"})
+                    require(geometry.at("cells").at(c).at(k) == pkg.cells.at(c).at(k),
+                            std::string("input support differs: ") + k);
+        }
+        require(input.value("material_blocks", Json::array()) == summary.at("material_blocks") &&
+                    input.value("material_evidence", Json(nullptr)) ==
+                        summary.at("material_evidence"),
+                "material evidence");
         auto model = model_file(input, plan, binding, pkg, origin.at("solver_version"));
         validate_binding(binding, context, origin.at("solver_version"));
         auto receipt = report(
@@ -515,10 +540,12 @@ Json write_receipt(const fs::path& root,
         reject(id, "/binding/attempt_id", e.what(), "PERSISTENCE_FAILED");
     }
 }
-Json read_receipt(const fs::path& root, const Json& input, const Json& context) {
+Json read_receipt(const fs::path& attempt, const Json& input, const Json& context) {
     try {
-        require(is_directory(symlink_status(root)) && !fs::exists(root / "failure.json"),
+        require(is_directory(symlink_status(attempt)) && !fs::exists(attempt / "failure.json"),
                 "invalid attempt");
+        Snapshot snapshot(attempt);
+        const auto& root = snapshot.path;
         auto receipt = read_document(root / "receipt.json");
         keys(receipt,
              {"schema",

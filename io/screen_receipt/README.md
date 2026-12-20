@@ -1,59 +1,33 @@
-# Screen receipt primitives — incomplete implementation
+# screen/1 回执读写
 
-The C++20 `chipcae_screen_receipt` library (alias `chipcae::screen_receipt`) currently
-provides strict bounded JSON parsing, canonical JSON and typed hash projections,
-source sums, numerical boundary predicates, synthetic candidate/probe helpers,
-material lookup, HMM source projection, and an external JSONL merge sort. These
-are leaf-owned declarations. They do not provide a usable screen/1 package codec.
+独立构建需要 CMake 3.28、C++20、HDF5 C 和 nlohmann_json 3.10 以上版本。
+聚合工程可通过 add_subdirectory 引入 chipcae::screen_receipt。
+测试还需要 Python 3。依赖由 CMAKE_PREFIX_PATH 和 SCREEN_REPO_ROOT 定位。
 
-Configure independently with CMake >=3.28, C++20, installed HDF5 and
-nlohmann_json >=3.10; Python 3 is required when CHIPCAE_BUILD_TESTS is enabled.
-Set SCREEN_REPO_ROOT to the same source tree and use CMAKE_PREFIX_PATH for installed
-packages. Dependencies are required and never fetched or copied. A parent may use
-add_subdirectory; it must enable testing to discover the leaf from its root.
+叶内接口在 include/chipcae/io/screen_receipt/codec.hpp。write_receipt 在独占尝试目录中
+暂存输入快照，检查模型及原始记录，写入三个附件，逐文件同步，独占安装，
+同步目录，最后安装 receipt.json。read_receipt 只从尝试目录的固定文件名取数，
+通过目录描述符拒绝跳转和别名，将原件固定到同级临时目录再散列和解析。
+回读需要在尝试目录的上级创建临时目录的权限。调用方负责保证尝试目录独占。
 
-Exactly one CTest, `screen_coupling_receipt`, aggregates the unchanged fixed
-150-case manifest, with labels `screen;M5;numerical` and TIMEOUT 900. The test adapter
-calls the primitives; unimplemented operations return an explicit rejection and
-continue to fail their positive prerequisites. No assertion or manifest entry has
-been removed or weakened. Test JSON operation names are private adapter commands,
-not additions to screen/1.
+- context 保存 submit_without_case、preview_snapshot 和外部原件。origin 中 case、
+  request、intent、start、synced 为原始 UTF-8 字节串。非合成调用需要外部核签的
+  方法原件及两方摘要。库比较摘要和身份，外部签署者身份认证由上层负责。
+- geometry.datasets 的每项给出 path、dtype、shape、data。数值按逻辑行序展开。
+  HDF5 读写按行切成有限大小的块。结构化方法按轴、输入材料及块重建隐式行和
+  面方向。HMM 保留局部面和 CSR 行内顺序，复核边界消元、原行、载荷及恢复。
+- 聚合 CTest 保持原 150 项清单。额外的 screen_receipt_hmm_regression 构建目标
+  验证单胞制造系统的 HMM 编解码、破坏行、重封的元数据及非中心测点。
+  单胞仅用于核验代数关系，不用于产品算例准入。
+- 合成驱动提供标明 synthetic-functional-only 的过程标识。结构化样本仅有部分
+  数组，按实给温度和分项注入重建其余核账列，按层拆分原来的共用背景标签。
+  该样本没有真实粗层或迭代记录。其越门量保留 FAIL，缺锁项保留 UNVERIFIED。
+  两个接口的成功仅表示编解码成功，均返回 eligible=false、publication_blocked=true。
 
-The parser performs a SAX validation pass before constructing a size-limited DOM.
-It rejects duplicates, BOM, invalid UTF-8, unsafe integers, nonfinite values and
-excessive nesting. It does not yet enforce the closed screen key tables. Large
-JSONL sorting uses bounded runs and a maximum 32-way merge; receipt candidate
-arrays are not yet streamed. Canonical key order is UTF-16; case collection order
-is handled separately. Binary64 numbers use shortest round-trip digits with JCS
-fixed/exponent presentation. Full RFC 8785 conformance remains unverified beyond
-the checked-in vectors. Source byte hashing uses the existing SHA-256 primitives.
+## 仍需独立验证
 
-Numerical predicates retain the exact inclusive residual and strict W boundaries,
-including stricter applicable limits. Synthetic PASS means only that the predicate
-worked; engineering eligibility is always false. HMM projection preserves native
-CSR order and both independently supplied face powers. It explicitly reports
-recovery UNVERIFIED and does not certify a method replay. The temperature helper
-replays the specified binary64 conversion; its exact output comparison is a
-functional conversion check, not a new physical tolerance.
-
-The field helpers operate on already assigned synthetic cell ownership; they do
-not establish geometric support or replace the required common geometry joins.
-Outside-spot volume and peak use per-support box partitioning at all spot edges.
-Probe lookup currently supports exact cell centroids only. These limitations must
-be resolved before those helpers are connected to a package reader or writer.
-
-The following planned work is absent: write_receipt/read_receipt, authoritative
-request/start/synced binding, closed schema inventories, controlled attachment
-paths and identity checks, transactional durable installation, HDF5 block I/O
-using the mandatory existing H5/check primitives, exact mirrors, independent
-geometry/source/face joins, structured coefficient reconstruction and row replay,
-full HMM elimination/recovery, and complete solved-package golden fixtures. The
-required receipt.cpp and controlled_files.cpp have not been added as empty stubs.
-No package rejection mutation has reached a production reader.
-
-The external sort retains every input row and installs its output without replacing
-an existing destination. Its RSS measurements describe the leaf process at the
-measurement point, not full-product lifetime certification. Product speed gates,
-method double-signatures, cross-leaf connections, Apple-clang arm64 compilation,
-and boundaries sections 5–7 compatibility comparisons remain unverified. This
-partial implementation must not be treated as leaf acceptance or dispatch support.
+百万条外排仅覆盖 JSONL 排序。整包读写仍保留二进制列和候选 JSON，
+回执文档上限 64 MiB，尚不满足百万格整包有界内存要求。尚缺实际求解器
+产生的全精度数据、完整粗层和全部锁项的跨叶对照。精度镜像当前覆盖
+扩展精度累加的收支，无法据此签认其他原生精度或平台。双签、原始判据冲突、
+旧链兼容、Apple arm64 和整进程性能仍待验证。
