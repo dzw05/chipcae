@@ -99,7 +99,7 @@ def online(p, output):
 
 def compare(p, output):
     c = p['case']
-    child = subprocess.run([sys.executable, '-B', str(Path(__file__).resolve()), '--worker'],
+    child = subprocess.run([sys.executable, '-B', str(Path(__file__).resolve()), '--worker', p['representation']],
                            input=encoded(c), capture_output=True, check=True)
     cold = strict_load(child.stdout)
     backend = SyntheticBackend()
@@ -112,7 +112,6 @@ def compare(p, output):
     for mode, r in zip(('cold', 'rebuild', 'incremental'), runs):
         r.update(mode=mode, controls=dict(pc='jacobi', rtol=3e-10, representation=p['representation']),
                  independently_reconstructed=mode == 'cold', forced_rebuild=mode == 'rebuild')
-        r['discretization'] = runs[1]['discretization']
         reference(r, c)
     return dict(runs=runs)
 
@@ -144,7 +143,7 @@ def batch(p, output):
 def main():
     if '--worker' in sys.argv:
         c = strict_load(sys.stdin.read())
-        result = run(c)
+        result = run(c, sys.argv[2] if len(sys.argv) > 2 else 'diag3')
         result['process_id'] = os.getpid()
         print(json.dumps(result))
         return

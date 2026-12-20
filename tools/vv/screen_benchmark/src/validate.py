@@ -148,7 +148,7 @@ def evidence(p):
         if native(dict(rhs=c['rhs_W'], x=x, residual=residual, native_exit='converged', rtol=3e-10))['status'] != 'PASS':
             diagnostics.append('residual')
         # Independent network: diagonal remainder conducts to datum; off-diagonal is shared.
-        expected = [[(sum(row))*x[i]] + [(-row[j])*(x[i]-x[j]) for j in range(n) if j != i] for i, row in enumerate(c['operator'])]
+        expected = [[(-row[j])*(x[i]-x[j]) for j in range(i)] + [(sum(row))*x[i]] + [(-row[j])*(x[i]-x[j]) for j in range(i+1, n)] for i, row in enumerate(c['operator'])]
         if len(e.get('face_outward_W', [])) != n or any(len(a) != len(b) or any(abs(u-v) >= 1e-9 for u, v in zip(a, b)) for a, b in zip(e.get('face_outward_W', []), expected)):
             diagnostics.append('face_orientation')
     return dict(harness_status='FAIL' if diagnostics else 'PASS', diagnostics=diagnostics,
