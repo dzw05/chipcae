@@ -1,6 +1,7 @@
 #include "screen_account_check/fixture.hpp"
 
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -8,6 +9,21 @@
 #include <sys/resource.h>
 #endif
 
+namespace {
+void representable(const screen_account_check::Json& value) {
+    if (value.tag() == jsoncons::semantic_tag::bigdec ||
+        value.tag() == jsoncons::semantic_tag::bigint)
+        throw std::runtime_error("numeric literal exceeds the fixture representation");
+    if (value.is_number() && !std::isfinite(value.as<double>()))
+        throw std::runtime_error("nonfinite numeric literal");
+    if (value.is_array())
+        for (const auto& item : value.array_range())
+            representable(item);
+    if (value.is_object())
+        for (const auto& item : value.object_range())
+            representable(item.value());
+}
+} // namespace
 int main(int argc, char** argv) {
     using screen_account_check::Json;
     const auto started = std::chrono::steady_clock::now();
@@ -25,6 +41,7 @@ int main(int argc, char** argv) {
         if (!input)
             throw std::runtime_error("cannot read fixture");
         fixture = Json::parse(input);
+        representable(fixture);
         report = screen_account_check::check(fixture);
     } catch (const std::exception& error) {
         screen_account_check::Accounting result;
