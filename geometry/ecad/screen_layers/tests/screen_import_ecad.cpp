@@ -60,14 +60,18 @@ Input fixture(const std::filesystem::path& dir, int count = 3) {
              std::vector<ec::Polygon>{}});
     }
     sl::EvidenceV1 e;
-    for (const auto& field : {"layout", "equivalent", "projection", "recovery"}) {
-        sl::EvidenceRecordV1 r{"synthetic/1",
-                               "evidence.txt",
-                               "d7174ae811413b495e92eaf899c678dd1be1cc6135ae5f97df473206d53a411f",
-                               {}};
-        if (std::string(field) != "layout")
-            r.depends_on.push_back(r.sha256);
+    const std::vector<std::pair<std::string, std::string>> evidence_files{
+        {"layout", "233b89111ec98cc8887059470e236e94ea5294e498745ebd53ebab727e714b0a"},
+        {"equivalent", "34b2f65e628c6e7973997913569a97efaccd9b9482435704285816e1fd36db90"},
+        {"projection", "e132736d59325c78fbae287b60365548959fadd741ae93d54cb41954da033b89"},
+        {"recovery", "f3aa05e1fad379cb44a0f1aa9063ca635c3817a0d3386ba3f19a7d5d111432e6"}};
+    std::string prior;
+    for (const auto& [field, digest] : evidence_files) {
+        sl::EvidenceRecordV1 r{"synthetic/1", field + "-evidence.txt", digest, {}};
+        if (!prior.empty())
+            r.depends_on.push_back(prior);
         e.records.emplace_back(field, r);
+        prior = digest;
     }
     e.applicability = "synthetic rectangular functional test only";
     e.risks = std::vector<std::string>{
@@ -397,6 +401,7 @@ int main(int argc, char** argv) {
     run("E.layout_null_allowed", [&] {
         auto f = fixture(dir, 2);
         f.context.material_evidence->records[0].second.reset();
+        f.context.material_evidence->records[1].second->depends_on.clear();
         f.context.material_evidence->risks->push_back("missing-layout: no copper layout");
         require(accepted(f).material_evidence == *f.context.material_evidence,
                 "null layout/risk lost");
