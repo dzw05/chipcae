@@ -93,6 +93,20 @@ if(_solve_backend)
         ENVIRONMENT "OMP_NUM_THREADS=2;OPENBLAS_NUM_THREADS=1;OMPI_ALLOW_RUN_AS_ROOT=1;OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1")
 endif()
 
+# The loader probe is defined later by tests/integration/fvm_case_e2e. Use
+# its target reference here so registration does not depend on directory order.
+if(_solve_backend AND MFEM_USE_PETSC AND CHIPCAE_ENABLE_ECAD
+        AND TARGET chipcae_solve_backend AND TARGET chipcae::fvm_elastic)
+    string(REPLACE ";" "|" _failure_mpi_pre "${MPIEXEC_PREFLAGS}")
+    string(REPLACE ";" "|" _failure_mpi_post "${MPIEXEC_POSTFLAGS}")
+    add_test(NAME solve_cli_mpi_failure_reason COMMAND ${Python3_EXECUTABLE}
+        -m unittest -v ${CMAKE_CURRENT_SOURCE_DIR}/test_cli_mpi_failure_reason.py)
+    set_tests_properties(solve_cli_mpi_failure_reason PROPERTIES
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+        PROCESSORS 2 TIMEOUT 1200 LABELS "solve;mpi;io;numerical;fvm;tierA"
+        ENVIRONMENT "CHIPCAE_SOURCE_DIR=${PROJECT_SOURCE_DIR};CHIPCAE_BINARY_DIR=${PROJECT_BINARY_DIR};CHIPCAE_SOLVE_EXE=$<TARGET_FILE:chipcae-solve>;CHIPCAE_FVM_LOADER_PROBE=$<TARGET_FILE:fvm_case_loader_probe>;CHIPCAE_MPIEXEC=${MPIEXEC_EXECUTABLE};CHIPCAE_MPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG};CHIPCAE_MPIEXEC_PREFLAGS=${_failure_mpi_pre};CHIPCAE_MPIEXEC_POSTFLAGS=${_failure_mpi_post};OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1;OMPI_ALLOW_RUN_AS_ROOT=1;OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1")
+endif()
+
 # Compare the public solver and preview canonical mesh contracts at np=1 and np=2.
 if(_solve_backend)
     add_test(NAME solve_preview_mesh_digest COMMAND ${Python3_EXECUTABLE}

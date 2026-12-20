@@ -1,3 +1,4 @@
+#include "../../apps/chipcae-solve/src/kokkos_session.hpp"
 #include "chipcae/solve/case_loader.hpp"
 #include "chipcae/solvers/fem/cut_fem.hpp"
 
@@ -302,7 +303,9 @@ std::pair<double, double> compare(solve::RunInputs inputs, int n, int layer = -1
 } // namespace
 int main(int argc, char** argv) {
     MPI_Init(&argc, &argv);
+    bool gamma_scan = false;
     try {
+        chipcae::solve::detail::KokkosSession kokkos;
         auto inputs = solve::load_inputs(std::filesystem::path(argv[1]) / "case.json",
                                          std::filesystem::path(argv[1]) / "profile.json",
                                          1);
@@ -320,28 +323,31 @@ int main(int argc, char** argv) {
                 if (gamma == .1 && change > .005)
                     throw std::runtime_error("gamma PV sensitivity exceeds 0.5%");
             }
-            return MPI_Finalize();
-        }
-        double coarse = 0, fine = 0;
-        for (int n : {6, 8, 12, 16}) {
-            for (int layer = 0; layer + 1 < int(inputs.stack.layers.size()); ++layer) {
-                auto [layer_cut, layer_fitted] = compare(inputs, n, layer);
-                if (std::abs(layer_cut / layer_fitted - 1) > .01)
-                    throw std::runtime_error("bilayer layer PV reference error exceeds 1%");
+            gamma_scan = true;
+        } else {
+            double coarse = 0, fine = 0;
+            for (int n : {6, 8, 12, 16}) {
+                for (int layer = 0; layer + 1 < int(inputs.stack.layers.size()); ++layer) {
+                    auto [layer_cut, layer_fitted] = compare(inputs, n, layer);
+                    if (std::abs(layer_cut / layer_fitted - 1) > .01)
+                        throw std::runtime_error("bilayer layer PV reference error exceeds 1%");
+                }
+                auto [cut, fitted] = compare(inputs, n);
+                double error = std::abs(cut / fitted - 1);
+                if (n == 6)
+                    coarse = error;
+                fine = error;
+                if (error > .01)
+                    throw std::runtime_error("bilayer PV reference error exceeds 1%");
             }
-            auto [cut, fitted] = compare(inputs, n);
-            double error = std::abs(cut / fitted - 1);
-            if (n == 6)
-                coarse = error;
-            fine = error;
-            if (error > .01)
-                throw std::runtime_error("bilayer PV reference error exceeds 1%");
+            if (fine >= coarse)
+                throw std::runtime_error("bilayer finest reference error must improve on coarsest");
         }
-        if (fine >= coarse)
-            throw std::runtime_error("bilayer finest reference error must improve on coarsest");
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         MPI_Abort(MPI_COMM_WORLD, 1);
     }
+    if (gamma_scan)
+        return MPI_Finalize();
     MPI_Finalize();
 }

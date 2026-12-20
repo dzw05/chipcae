@@ -1,5 +1,6 @@
 #include "ipc2581_stream.hpp"
 #include "soldermask_opening_internal.hpp"
+#include "via_rings.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -11,6 +12,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <numbers>
 #include <set>
 #include <string_view>
 
@@ -36,6 +38,7 @@ constexpr const char *kNetlist = "netlist", *kContent = "content", *kBom = "bom"
                      *kEmptyDict = "empty-dict", *kInstanced = "def-instanced";
 struct Parser {
     EcadModel model;
+    detail::ViaFractionPolicy via_fraction_policy = detail::ViaFractionPolicy::FullModel;
     detail::SoldermaskOpeningContext* opening_context = nullptr;
     Polygon opening_profile;
     struct HoleDef {
@@ -53,6 +56,7 @@ struct Parser {
     std::map<std::string, std::pair<std::string, std::string>> spans;
     std::map<std::string, std::string> layer_specs;
     std::map<std::string, double> plating;
+    std::map<std::string, double> plating_m;
     std::string definition_layer, package, padstack, spec;
     struct Pending {
         Via via;
@@ -345,6 +349,7 @@ struct Parser {
             circle_uses[artwork.use].modeled = true;
         }
         resolve_metadata();
+        resolve_slots();
         for (const auto& use : circle_uses)
             if (use.modeled)
                 reports[use.slot] = {};
@@ -420,6 +425,8 @@ struct Parser {
                 c.pads[i].position = transform(package_pins[c.package][i]);
         }
         std::map<std::pair<std::size_t, std::size_t>, std::size_t> missing_plating;
+        std::size_t via_index = 0;
+        std::set<std::string> via_names;
         for (auto& p : pending) {
             // Copper pad instances describe artwork, not additional drilled vias.
             if (p.artwork)
@@ -436,6 +443,10 @@ struct Parser {
             }
             if (!p.plated)
                 continue;
+            p.via.parse_index = via_index++;
+            const auto raw_name = p.via.id;
+            if (raw_name.empty() || !via_names.insert(raw_name).second)
+                p.via.id = raw_name + "#" + std::to_string(p.via.parse_index);
             auto span = spans.find(p.layer);
             if (span != spans.end()) {
                 p.via.start_layer = span->second.first;
@@ -452,8 +463,20 @@ struct Parser {
             }
             if (thickness == plating.end()) {
                 ++missing_plating[{a->second, b->second}];
+                model.vias_missing_plating.push_back({p.via.id,
+                                                      p.via.start_layer,
+                                                      p.via.end_layer,
+                                                      p.via.position,
+                                                      p.diameter,
+                                                      p.via.parse_index,
+                                                      p.via.slot_length_dbu,
+                                                      p.via.slot_angle_rad});
                 continue;
             }
+            p.via.plating_source = "file";
+            const auto& selected_spec = p.spec.empty() ? layer_specs[p.layer] : p.spec;
+            p.via.plating_reference = "file:" + selected_spec;
+            p.via.plating_thickness_m = plating_m.at(selected_spec);
             p.via.outer_radius_dbu = p.diameter / 2;
             p.via.inner_radius_dbu = std::max(0.0, p.diameter / 2 - thickness->second);
             for (auto i = std::min(a->second, b->second) + 1; i < std::max(a->second, b->second);
@@ -468,26 +491,7 @@ struct Parser {
                  "ViaPlatingMissing:" + model.layers[pair.first].name + ":" +
                      model.layers[pair.second].name + ":" + std::to_string(count),
                  0});
-        for (std::size_t i = 0; i < model.layers.size(); ++i) {
-            ViaFraction cell;
-            cell.layer = i;
-            bool found = false;
-            for (const auto& v : model.vias) {
-                if (std::find(v.dielectric_layers.begin(), v.dielectric_layers.end(), i) ==
-                    v.dielectric_layers.end())
-                    continue;
-                for (std::size_t axis = 0; axis < 2; ++axis) {
-                    const double lo = v.position[axis] - v.outer_radius_dbu,
-                                 hi = v.position[axis] + v.outer_radius_dbu;
-                    cell.lower[axis] = found ? std::min(cell.lower[axis], lo) : lo;
-                    cell.upper[axis] = found ? std::max(cell.upper[axis], hi) : hi;
-                }
-                found = true;
-            }
-            if (found)
-                model.via_fractions.push_back(cell);
-        }
-        rasterize_vias(model, model.via_fractions);
+        detail::rebuild_via_fractions(model, &failure, via_fraction_policy);
     }
     std::vector<std::string> path;
     std::map<std::string, std::size_t> layer_index;
@@ -652,6 +656,98 @@ struct Parser {
         errno = 0;
         v = std::strtod(s, &end);
         return end != s && *end == '\0' && errno != ERANGE && std::isfinite(v);
+    }
+    bool read_oval(const XML_Char** a, Oval& oval) const {
+        if (!finite_number(attr(a, "width"), oval.width) ||
+            !finite_number(attr(a, "height"), oval.height))
+            return false;
+        oval.width *= scale();
+        oval.height *= scale();
+        return std::isfinite(oval.width) && std::isfinite(oval.height) && oval.width > 0 &&
+               oval.height > 0;
+    }
+    static void read_transform(const XML_Char** a, Pending& p) {
+        double rotation = 0, factor = 1;
+        const bool valid_rotation =
+            !attr(a, "rotation") || finite_number(attr(a, "rotation"), rotation);
+        const bool valid_scale =
+            !attr(a, "scaleFactor") || finite_number(attr(a, "scaleFactor"), factor);
+        const auto mirror = uppercase(value(a, "mirror"));
+        const bool unmirrored = !attr(a, "mirror") || mirror == "FALSE" || mirror == "NONE";
+        if (valid_rotation)
+            p.rotation = rotation;
+        // Only exact identity scaling is supported, including for near-unit factors.
+        p.oval_transform_supported &= valid_rotation && valid_scale && factor == 1 && unmirrored;
+    }
+    // Record the original diagnostic positions until forward layer references are resolved.
+    // Keep this state off Pending: most inputs consist entirely of round holes and pads.
+    struct Slot {
+        std::size_t pending_index, report;
+        std::size_t oval = no_slot, xform = no_slot;
+        Oval dimensions{};
+        bool located = false, valid = true;
+    };
+    std::vector<Slot> slots;
+    std::size_t slot_depth = 0;
+    void track_slot(const std::string& name, const XML_Char** a) {
+        const auto report = model.report.unsupported.size();
+        if (!slot_depth) {
+            slot_depth = path.size();
+            slots.push_back({pending.size(), report});
+            auto& p = pending.emplace_back();
+            p.layer = current_layer;
+            p.via.id = value(a, "name");
+            p.plated = value(a, "platingStatus") != "NONPLATED";
+            return;
+        }
+        auto& slot = slots.back();
+        auto& p = pending[slot.pending_index];
+        if (path.size() != slot_depth + 1) {
+            slot.valid = false;
+        } else if (name == "Location" && !slot.located) {
+            Bounds bounds;
+            slot.valid &= bounds_point(bounds, a, "x", "y", &p.via.position);
+            slot.located = true;
+        } else if (name == "Oval" && slot.oval == no_slot) {
+            slot.oval = report;
+            slot.valid &= read_oval(a, slot.dimensions);
+        } else if (name == "Xform" && slot.xform == no_slot) {
+            slot.xform = report;
+            read_transform(a, p);
+        } else if (name == "SpecRef") {
+            p.spec = value(a, "id");
+        } else {
+            // Includes duplicate shape, location or transform and unsupported geometry.
+            slot.valid = false;
+        }
+    }
+    void resolve_slots() {
+        const auto copper = [&](const std::string& name) {
+            const auto it = layer_index.find(name);
+            return it != layer_index.end() && model.layers[it->second].copper;
+        };
+        auto& reports = model.report.unsupported;
+        for (const auto& slot : slots) {
+            auto& p = pending[slot.pending_index];
+            const auto span = spans.find(p.layer);
+            if (!p.plated || !slot.valid || !slot.located || slot.oval == no_slot ||
+                !p.oval_transform_supported || span == spans.end() || !copper(span->second.first) ||
+                !copper(span->second.second)) {
+                // Bypass via numbering, plating and geometry diagnostics for unsupported slots.
+                p.plated = false;
+                continue;
+            }
+            const auto [width, height] = slot.dimensions;
+            p.diameter = std::min(width, height);
+            p.via.slot_length_dbu = std::abs(width - height);
+            if (p.via.slot_length_dbu > 0)
+                p.via.slot_angle_rad = std::remainder(p.rotation, 360.) * std::numbers::pi / 180 +
+                                       (height > width ? std::numbers::pi / 2 : 0);
+            reports[slot.report] = {};
+            reports[slot.oval] = {};
+            if (slot.xform != no_slot)
+                reports[slot.xform] = {};
+        }
     }
     bool bounds_point(Bounds& b,
                       const XML_Char** a,
@@ -1251,6 +1347,10 @@ struct Parser {
             pending.back().artwork = true;
         const auto parent = path.size() > 1 ? path[path.size() - 2] : std::string{};
         metadata_start(name, a, parent);
+        // Continue through normal dispatch so unsupported slots keep the exact source reports.
+        if (slot_depth || (name == "SlotCavity" && !current_layer.empty() && !in_hole && !in_pad &&
+                           !in_component && ancestor("LayerFeature")))
+            track_slot(name, a);
         if (name == "DictionaryUser")
             dictionary_user_depth = path.size();
         if (name == "EntryUser" && dictionary_user_depth)
@@ -1323,8 +1423,6 @@ struct Parser {
             Pending p;
             p.layer = current_layer;
             p.via.id = value(a, "name");
-            if (p.via.id.empty())
-                p.via.id = "via" + std::to_string(pending.size());
             p.via.padstack = value(a, "padstackDefRef");
             p.via.position = point(a);
             p.source_center_m = {number(attr(a, "x")) * units_to_m,
@@ -1335,19 +1433,7 @@ struct Parser {
             in_hole = name == "Hole";
             in_pad = name == "Pad";
         } else if (name == "Xform" && parent == "Pad" && in_pad) {
-            auto& p = pending.back();
-            double rotation = 0, factor = 1;
-            const bool valid_rotation =
-                !attr(a, "rotation") || finite_number(attr(a, "rotation"), rotation);
-            const bool valid_scale =
-                !attr(a, "scaleFactor") || finite_number(attr(a, "scaleFactor"), factor);
-            const auto mirror = uppercase(value(a, "mirror"));
-            const bool unmirrored = !attr(a, "mirror") || mirror == "FALSE" || mirror == "NONE";
-            if (valid_rotation)
-                p.rotation = rotation;
-            // Only exact identity scaling is supported, including for near-unit factors.
-            p.oval_transform_supported = p.oval_transform_supported && valid_rotation &&
-                                         valid_scale && factor == 1 && unmirrored;
+            read_transform(a, pending.back());
         } else if (name == "Location" && in_pad) {
             pending.back().via.position = point(a);
             pending.back().source_center_m = {number(attr(a, "x")) * units_to_m,
@@ -1367,7 +1453,8 @@ struct Parser {
                 unit = 0.0254;
             else if (u == "MILLIMETER")
                 unit = 1e-3;
-            plating[spec] = number(attr(a, "value")) * unit / model.dbu_m;
+            plating_m[spec] = number(attr(a, "value")) * unit;
+            plating[spec] = plating_m[spec] / model.dbu_m;
         } else if (name == "SpecRef") {
             if (in_hole)
                 pending.back().spec = value(a, "id");
@@ -1449,16 +1536,11 @@ struct Parser {
         } else if (name == "Oval" && parent == "EntryStandard" && !standard.empty() &&
                    path.size() >= 3 && path[path.size() - 3] == "DictionaryStandard") {
             oval_ids.insert(standard);
-            double width = 0, height = 0;
-            if (finite_number(attr(a, "width"), width) &&
-                finite_number(attr(a, "height"), height)) {
-                width *= scale();
-                height *= scale();
-                if (std::isfinite(width) && std::isfinite(height) && width > 0 && height > 0) {
-                    ovals[standard] = {width, height};
-                    standard_entries.back().consumed = true;
-                    return;
-                }
+            Oval oval{};
+            if (read_oval(a, oval)) {
+                ovals[standard] = oval;
+                standard_entries.back().consumed = true;
+                return;
             }
             model.report.unsupported.push_back({"IMPORT_UNSUPPORTED_ELEMENT", name, line_number()});
         } else if (name == "StandardPrimitiveRef") {
@@ -1601,6 +1683,8 @@ struct Parser {
     void end(const char* raw) {
         auto n = local(raw);
         metadata_end();
+        if (path.size() == slot_depth)
+            slot_depth = 0;
         if (!user_specials.empty() && path.size() == user_specials.back().depth)
             user_specials.pop_back();
         if (path.size() == entry_user_depth)
@@ -1696,6 +1780,10 @@ ImportResult finish_parser(Parser& parser, std::string error) {
         return result;
     }
     parser.resolve();
+    if (!parser.failure.empty()) {
+        result.error = std::move(parser.failure);
+        return result;
+    }
     result.model = std::move(parser.model);
     for (auto& l : result.model.layers)
         if (l.function.find("SIGNAL") != std::string::npos ||
@@ -1733,6 +1821,7 @@ ImportResult detail::read_ipc2581_openings(const std::filesystem::path& file,
         return result;
     }
     Parser parser;
+    parser.via_fraction_policy = ViaFractionPolicy::IpcFileExport;
     parser.opening_context = &context;
     std::unique_ptr<XML_ParserStruct, decltype(&XML_ParserFree)> handle(
         XML_ParserCreateNS(nullptr, ':'), XML_ParserFree);

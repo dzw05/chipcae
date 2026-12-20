@@ -1,5 +1,7 @@
 #include "colgmg_highar.hpp"
 
+#include "../../../apps/chipcae-solve/src/kokkos_session.hpp"
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -1718,6 +1720,7 @@ int main(int argc, char** argv) {
     PetscPushErrorHandler(PetscReturnErrorHandler, nullptr);
     int result = 0;
     try {
+        chipcae::solve::detail::KokkosSession kokkos;
         Checks checks;
         if (mode == "maps")
             maps(checks, executable);

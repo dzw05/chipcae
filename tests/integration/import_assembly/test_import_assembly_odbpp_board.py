@@ -69,10 +69,10 @@ with tempfile.TemporaryDirectory() as tmp:
     order = ['F.CU', 'DIELECTRIC_1', 'IN1.CU', 'DIELECTRIC_2',
              'IN2.CU', 'DIELECTRIC_3', 'B.CU']
     # Fixture thicknesses converted from mm to m; copper uses the adjacent FR4 base.
-    expected = [(0.00003, 'Patterned'), (0.00020, 'Homogenized'),
-                (0.00003, 'Patterned'), (0.00106, 'Homogenized'),
-                (0.00003, 'Patterned'), (0.00020, 'Homogenized'),
-                (0.00003, 'Patterned')]
+    expected = [(0.000035, 'Patterned'), (0.00020, 'Homogenized'),
+                (0.000035, 'Patterned'), (0.00106, 'Homogenized'),
+                (0.000035, 'Patterned'), (0.00020, 'Homogenized'),
+                (0.000035, 'Patterned')]
     for stack in (single, assembled):
         assert [layer['name'] for layer in stack['layers']] == order
         for layer, (thickness, kind) in zip(stack['layers'], expected):

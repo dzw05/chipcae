@@ -1,4 +1,5 @@
 // Consumer acceptance: JSON expectations are independent of the cutter output.
+#include "../../apps/chipcae-solve/src/kokkos_session.hpp"
 #include "chipcae/mesh/background/tensor_grid.hpp"
 #include "chipcae/mesh/cut/detail/convex_pieces.hpp"
 #include "chipcae/mesh/cut/detail/outline_nonconvex.hpp"
@@ -634,6 +635,7 @@ int main(int argc, char** argv) {
         std::cerr << "expected fixture directory argument\n";
         return 1;
     }
+    chipcae::solve::detail::KokkosSession kokkos;
     int failures = 0;
     for (const std::string name :
          {"l_shape", "v_shape", "r_shape", "l1_corner", "chamfer_lid_octagon"}) {

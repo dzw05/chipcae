@@ -23,12 +23,12 @@ ACTIONS = ("non-physical metadata ignored", "definition expressed by modeled ins
 DEFECT_KEYS = {"defect_id", "tier", "kind", "reason", "dimension", "size", "size_unit",
                "suggestion", "action", "rejection_reason", "material_ambiguous"}
 BASELINE_ID_SHA256 = {
-    "kicad4l": "cc82f9df7da379dbf4191e048111b50446eb981225343ced49af0304ee8da783",
+    "kicad4l": "2e1a00926573e841c7a75eda149c4d1bed1d09135fa1521384a32c59c1cdb0b4",
     "definitions": "01d30642e3493fadda567686fff4ea8299ac242ce8cde691c43d2456adf86b23",
 }
 BASELINE_REPORT_SHA256 = {
-    ("kicad4l", False): "352354eee52ae95f9c0b169bfabf92efdd4f22c11bf4dfdce4cb553a373e65dc",
-    ("kicad4l", True): "992945e6836e0866dbc304932ee6d403e825632c5199efdfa01739d9dcbe36ae",
+    ("kicad4l", False): "a519390b522d621a71c94d1098a8d9a6edc05f4056c8939d4d95361e14cb2ae2",
+    ("kicad4l", True): "fa283c0795e1a38432abf362425b143c6843d6a32a37b4590975927ca3654640",
     ("definitions", False): "e44e2551bb7fec57e4f54a1b9ce6ee471d32e5775d7bd5d319cdcac9f05f5cc0",
     ("definitions", True): "4b31a0728aef9ae0c31446fd88edfe7a85cad7cb11d84ba6793a5261115b79c0",
 }
@@ -189,19 +189,19 @@ class MetadataTierCLI(unittest.TestCase):
                     self.assertEqual(dict(Counter(d["defect_id"].split("/")[1] for d in changed)),
                                      FIXTURE_PROMOTIONS)
 
-    def test_original_kicad_ovals_still_reject_and_preserve_absent_artifacts(self):
+    def test_original_kicad_requires_b_confirmation_for_artifacts(self):
         for accept in (False, True):
             process, report, _ = self.runs["kicad4l", accept]
             with self.subTest(accepted=accept):
-                self.assertEqual(process.returncode, 7, process.stderr)
-                self.assertEqual(process.stderr, "IMPORT_REJECTED: unsupported board geometry\n")
-                self.assertEqual(report["tier_counts"]["C"], 1)
+                self.assertEqual(process.returncode, 0 if accept else 6, process.stderr)
+                self.assertEqual(process.stderr, "" if accept else
+                                 "IMPORT_CONFIRMATION_REQUIRED: tier B defects require confirmation\n")
+                self.assertEqual(report["tier_counts"]["C"], 0)
                 directory = self.directory / f"kicad4l-{accept}"
                 for name in ARTIFACT_SHA256:
-                    self.assertFalse((directory / name).exists())
+                    self.assertEqual((directory / name).exists(), accept)
 
     def test_successful_synthetic_geometry_bytes_match_baseline(self):
-        # The public fixture cannot emit geometry because of its three C Ovals.
         # This inline input exercises all definition forms using a genuinely modeled Circle.
         process, _, public = self.runs["definitions", True]
         self.assertEqual(process.returncode, 0, process.stderr)

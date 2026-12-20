@@ -157,6 +157,8 @@ def _homogenize(stack, stack_dir):
             raise invalid('copper fraction outside [0, 1]')
         fraction = min(1.0, max(0.0, fraction))
         layer['copper'] = {'metal': copper['metal'], 'fraction': fraction}
+        if 'orientation' in copper:
+            layer['copper']['orientation'] = copper['orientation']
         report.append(dict(layer=layer['name'], copper_area_m2=copper_area,
                            outline_area_m2=area, fraction=fraction))
     return result, report

@@ -261,3 +261,202 @@ by the local MPI installation.
 CTest runs independent h5py structure/dtype/empty-partition/manifest checks,
 and vtkHDFReader checks when Python vtk is installed (`pip install h5py vtk`).
 Missing optional Python packages are reported as skipped readback checks.
+
+## 产品运行统计
+
+`chipcae-solve` 在运行目录发布可选的 `io_stats.json`，供普通消费者读取 I/O
+统计。它采用固定 schema `chipcae.io_stats/1.0`，包含下表八个字段（schema
+加七项统计）。消费者只需读取文件，无需初始化 MPI 或调用集体写 API。
+
+### 字段与统计口径
+
+表中源码路径均相对仓库根目录。`IoStats` 指
+`io/include/chipcae/io/vtkhdf_results.hpp` 中的 `ResultsWriter::IoStats`；
+`reduce_io_stats` 和 `format_io_stats_json` 均在 `io/src/io_stats_export.cpp`，
+其声明和导出结构在 `io/include/chipcae/io/io_stats_export.hpp`。
+
+| 字段 | 类型、单位及含义 | 源码依据 |
+| --- | --- | --- |
+| `schema` | 字符串，固定为 `chipcae.io_stats/1.0`。 | `io/src/io_stats_export.cpp`：`format_io_stats_json` |
+| `ranks` | 整数，参与统计的 rank 数；单进程为 1。 | `io/src/io_stats_export.cpp`：`reduce_io_stats`、`format_io_stats_json` |
+| `write_step_seconds` | 秒，每个 rank 在此写者生命周期内成功 `write_step()` 的耗时累计，再取各 rank 最大值。 | `io/include/chipcae/io/vtkhdf_results.hpp`：`IoStats`；`io/src/io_stats_export.cpp`：`reduce_io_stats` |
+| `finalize_seconds` | 秒，每个 rank 最近一次成功 `finalize()` 的耗时，再取各 rank 最大值；不是累计值。 | `io/include/chipcae/io/vtkhdf_results.hpp`：`IoStats`；`io/src/io_stats_export.cpp`：`reduce_io_stats` |
+| `last_write_step_seconds` | 秒，每个 rank 最近一次成功 `write_step()` 的耗时，再取各 rank 最大值。 | `io/include/chipcae/io/vtkhdf_results.hpp`：`IoStats`；`io/src/io_stats_export.cpp`：`reduce_io_stats` |
+| `write_step_count` | 整数，成功写步调用次数，取 rank 0 的值；rank 间不一致时告警。 | `io/include/chipcae/io/vtkhdf_results.hpp`：`IoStats`；`io/src/io_stats_export.cpp`：`reduce_io_stats` |
+| `bytes_written` | 整数字节数，成功写步文件大小累计，加最近一次成功发布的 manifest 大小；各 rank 正常相同，规约实现取最大值，不一致时告警。 | `io/include/chipcae/io/vtkhdf_results.hpp`：`IoStats`；`io/src/io_stats_export.cpp`：`reduce_io_stats` |
+| `peak_rss_bytes` | 整数字节数，成功 finalize 时采集的整个进程峰值 RSS，再取各 rank 最大值；不是 I/O 增量内存，也不是各进程内存总和。 | `io/include/chipcae/io/vtkhdf_results.hpp`：`IoStats`；`io/src/io_stats_export.cpp`：`reduce_io_stats` |
+
+本地统计的成功调用更新点是 `io/src/vtkhdf_results.cpp`：
+`ResultsWriter::write_step` 在约 892–900 行更新字节、累计耗时、最近耗时及次数；
+`ResultsWriter::finalize` 在约 1036–1041 行更新最新 manifest 字节、进程峰值 RSS
+和最近 finalize 耗时。`ResultsWriter::set_mesh`（约 264 行）内部也调用
+`finalize()`，因此也会更新 finalize 统计；后续成功 finalize 会覆盖该次耗时。
+
+`bytes_written` 不乘 `ranks`，不等于整个运行目录的大小；它不包含
+`io_stats.json`、`stackup.json`、事件文件或日志，也不累计多次发布的旧 manifest。
+三项时间各自独立取最大值，可能来自不同 rank；不能据此推导精确求解耗时或
+整体运行耗时。进程峰值 RSS 也不能直接当作结果写出的额外内存。
+
+### 产品发布位置与结果判断
+
+以下三处都依次执行写步、添加摘要、成功 `finalize()`，随后调用
+`write_io_stats_json(output, writer.io_stats())`：
+
+| 产品族 | 仓库相对源码位置（finalize → 导出） |
+| --- | --- |
+| `fem_vem` | `apps/chipcae-solve/src/fvm_pipeline.cpp:1220` → `:1221` |
+| `fvm` | `apps/chipcae-solve/src/fvm_pipeline.cpp:1306` → `:1307` |
+| `fem` | `apps/chipcae-solve/src/pipeline.cpp:1400` → `:1401` |
+
+所有参与 rank 都调用辅助函数；已初始化的多 rank `MPI_COMM_WORLD` 上该函数为
+集体调用。仅 rank 0 在运行目录写 `io_stats.json.tmp`，关闭临时文件后通过
+rename 发布 `io_stats.json`（`io/src/io_stats_export.cpp` 的 `publish`、
+`write_io_stats_json`）。三个产品调用点都仅由 rank 0 打印规约或发布告警。
+普通消费者直接打开最终的 `io_stats.json`，不要调用这些写出接口。
+
+导出失败只在这些调用点告警，不改变该处求解退出逻辑；随后仍继续
+`OutputAvailable` 结果通知、completed 状态和 `KernelExit` 完成事件。
+这并不承诺后续通知、哈希等操作不会另行失败。
+
+`io_stats.json` 不进入 manifest。缺失统计或存在统计，都不足以单独判定求解成功
+或失败。应结合进程退出码、完成/错误事件、manifest 引用的结果文件和正常读回
+检查判断；manifest 存在本身也不充分，因为 `set_mesh()` 可以在物理求解之前
+发布尚无结果步的 manifest。
+
+### Python 标准库读取示例
+
+将代码保存为自己的消费者脚本，例如 `read_io_stats.py`，通过
+`python3 read_io_stats.py <既有运行目录>` 指定目录。代码只打开该目录下的
+`io_stats.json`，不遍历目录、不写文件、不启动求解，也不初始化 MPI。
+它先验证结构与 schema，再检查字段，最后打印七项统计及单位；失败时不补零。
+数值检查沿用冻结 1.0 checker 的类型、有限非负、rank 下限及时间关系规则；
+其中 `1e-12` 是既有规则，不是新增容差或性能门。
+
+```python
+import argparse
+import json
+import math
+from pathlib import Path
+import sys
+
+SCHEMA = "chipcae.io_stats/1.0"
+FIELDS = {
+    "ranks": (int, "个 rank"),
+    "write_step_seconds": (float, "秒"),
+    "finalize_seconds": (float, "秒"),
+    "last_write_step_seconds": (float, "秒"),
+    "write_step_count": (int, "次成功写步"),
+    "bytes_written": (int, "字节"),
+    "peak_rss_bytes": (int, "字节"),
+}
+
+
+def fail(message):
+    print(message, file=sys.stderr)
+    return 1
+
+
+def main():
+    parser = argparse.ArgumentParser(description="读取既有运行目录的 I/O 统计")
+    parser.add_argument("run_dir", type=Path, help="用户指定的既有运行目录")
+    args = parser.parse_args()
+    path = args.run_dir / "io_stats.json"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return fail(f"缺失文件：{path}；请确认目录、版本及最终发布点，并另查求解结果")
+    except UnicodeDecodeError as exc:
+        return fail(f"UTF-8 编码错误：{path}；字节位置 {exc.start}：{exc.reason}")
+    except OSError as exc:
+        return fail(f"无法读取文件：{path}；{exc}")
+    if not text.strip():
+        return fail(f"空文件或仅空白：{path}；不属于正常完整发布，请保留原文件排查")
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        return fail(f"坏 JSON：{path}；行 {exc.lineno}，列 {exc.colno}：{exc.msg}")
+    if not isinstance(data, dict):
+        return fail("顶层必须是 JSON 对象")
+    if "schema" not in data:
+        return fail("缺少字段：schema")
+    if data["schema"] != SCHEMA:
+        return fail(f"未知 schema：{data['schema']!r}；停止按 {SCHEMA} 解释")
+    missing = sorted(set(FIELDS) - set(data))
+    if missing:
+        return fail("缺少字段：" + ", ".join(missing))
+    extra = sorted(set(data) - (set(FIELDS) | {"schema"}))
+    if extra:
+        return fail("1.0 未知字段：" + ", ".join(extra))
+    for key, (kind, unit) in FIELDS.items():
+        value = data[key]
+        if isinstance(value, bool):
+            return fail(f"非法字段 {key}：布尔值不能作为数值")
+        if kind is int and not isinstance(value, int):
+            return fail(f"非法字段 {key}：需要整数")
+        if kind is float and not isinstance(value, (int, float)):
+            return fail(f"非法字段 {key}：需要数值")
+        try:
+            finite = math.isfinite(value)
+        except OverflowError:
+            return fail(f"非法字段 {key}：数值超出有限性检查范围")
+        if not finite or value < 0:
+            return fail(f"非法字段 {key}：需要有限非负数值")
+    if data["ranks"] < 1:
+        return fail("非法字段 ranks：至少为 1")
+    if (data["write_step_count"] > 0 and
+            data["last_write_step_seconds"] > data["write_step_seconds"] + 1e-12):
+        return fail("非法时间关系：last_write_step_seconds 超过 write_step_seconds + 1e-12")
+    for key, (kind, unit) in FIELDS.items():
+        print(f"{key}: {data[key]} {unit}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+```
+
+合成示例（仅用于说明格式，非实测数据）：
+
+```json
+{"schema": "chipcae.io_stats/1.0", "ranks": 2, "write_step_seconds": 0.25, "finalize_seconds": 0.02, "last_write_step_seconds": 0.25, "write_step_count": 1, "bytes_written": 4096, "peak_rss_bytes": 1048576}
+```
+
+合成示例的打印结果（非实测）：
+
+```text
+ranks: 2 个 rank
+write_step_seconds: 0.25 秒
+finalize_seconds: 0.02 秒
+last_write_step_seconds: 0.25 秒
+write_step_count: 1 次成功写步
+bytes_written: 4096 字节
+peak_rss_bytes: 1048576 字节
+```
+
+### 故障排查
+
+| 情况 | 消费者诊断与排查动作 |
+| --- | --- |
+| 缺文件 | 确认传入目录、生产该目录的产品版本，以及是否已到达最终统计发布点；检查 rank 0 标准错误中的发布告警。另行核实退出码、事件及结果读回，不把缺统计当作求解结论。 |
+| 空文件或仅空白 | 不属于正常完整发布。保留原文件，检查复制、截断、外部改写及发布告警；不要自动填入空对象或零值。 |
+| 坏 JSON / 编码错误 | 报告 JSON 行列或 UTF-8 错误字节位置，检查文件来源及传输完整性；不自动修复原文件。其他读取错误单独报告路径与系统错误。 |
+| 未知 schema | 报告实际值，查对应生产版本或更新消费者；停止按 1.0 解释，不强行套用字段语义。 |
+| 缺字段 / 非法字段 | 明确报告字段名；缺失值保持未知，不补零、不猜测。完整性检查通过也不等于求解通过。 |
+
+产品发布失败的固定告警前缀为（末尾包含一个空格）：
+`chipcae-solve: warning: io_stats.json export failed: `。
+其后为辅助函数返回的错误；未能提供错误详情时使用 `error details unavailable`。
+以下是 `io/src/io_stats_export.cpp` 中 `publish` 的固定错误原文：
+
+| 错误原文 | 排查方向 |
+| --- | --- |
+| `io_stats.json: cannot open temporary file` | 检查运行目录权限、临时路径是否被目录等对象占用。 |
+| `io_stats.json: cannot write temporary file` | 检查磁盘空间、配额和文件系统写入错误。 |
+| `io_stats.json: cannot close temporary file` | 检查关闭时报告的写入错误及存储状态。 |
+| `io_stats.json: cannot publish temporary file: ` | 此固定前缀末尾有空格，后接系统错误消息；检查 rename 的源、目标及目录状态。 |
+
+规约不一致时的告警正文分别为
+`io_stats.json write_step_count differs across ranks; using rank 0` 和
+`io_stats.json bytes_written differs across ranks; using maximum`，产品在前面加
+`chipcae-solve: warning: `。它们说明统计输入存在不一致，应核对生产端各 rank
+调用；不要将字节再按 rank 求和。排查期间保留原始文件与标准错误记录。

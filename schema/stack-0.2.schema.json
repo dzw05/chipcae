@@ -164,6 +164,23 @@
             ]
           }
         ],
+        "if": {
+          "required": [
+            "grading_mode"
+          ],
+          "properties": {
+            "grading_mode": {
+              "const": "symmetric"
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "grading": {
+              "minimum": 1
+            }
+          }
+        },
         "properties": {
           "name": {
             "type": "string",
@@ -225,6 +242,14 @@
           "grading": {
             "type": "number",
             "exclusiveMinimum": 0
+          },
+          "grading_mode": {
+            "type": "string",
+            "enum": [
+              "monotone",
+              "symmetric"
+            ],
+            "default": "monotone"
           },
           "copper": {
             "$ref": "#/$defs/copper"

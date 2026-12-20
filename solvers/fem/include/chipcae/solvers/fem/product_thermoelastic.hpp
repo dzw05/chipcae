@@ -33,6 +33,8 @@ struct Problem {
     // integrated by the assembler. Partial essential faces fail closed.
     std::function<std::optional<double>(const Point&, std::size_t)> essential;
     std::function<Point(const Point&)> body;
+    std::optional<double> rtol = std::nullopt;
+    std::optional<int> max_iter = std::nullopt;
 };
 struct Result {
     std::vector<Point> nodes; // point DOFs or representative locations of means
@@ -44,6 +46,10 @@ struct Result {
     bool zero_rhs{};
     double residual_norm{}, rhs_norm{};
     std::string pc_requested, pc_used;
+    double max_slave_essential_deviation{};
+    std::size_t slave_essential_checked{};
+    // Process-local temperature rise, in the same quadrature order as temperature.
+    std::vector<double> temperature_delta;
 };
 // Sparse production assembly; same entry point is consumed by the application
 // and the manufactured tests. No direct solve or fallback exists here.

@@ -1,3 +1,4 @@
+#include "../../apps/chipcae-solve/src/kokkos_session.hpp"
 #include "vertical_mixing.hpp"
 
 #include <algorithm>
@@ -294,6 +295,7 @@ struct Cases {
 
 int main(int argc, char** argv) {
     try {
+        chipcae::solve::detail::KokkosSession kokkos;
         require(argc == 2, "usage: test_via_vertical_mixing <repository fixture inputs.json>");
         std::ifstream input(argv[1]);
         require(input.good(), "fixture must be readable");

@@ -132,6 +132,18 @@ endif()
 add_subdirectory(../adapt ${CMAKE_CURRENT_BINARY_DIR}/adapt)
 
 if(CHIPCAE_ENABLE_MFEM AND MFEM_USE_PETSC AND CHIPCAE_BUILD_TESTS)
+    add_executable(chipcae_test_fem_thin_column_smoother tests/fem_thin_column_smoother.cpp)
+    target_include_directories(chipcae_test_fem_thin_column_smoother PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${PROJECT_SOURCE_DIR}/solvers/fvm/tests ${PROJECT_SOURCE_DIR}/solvers/fvm/src)
+    target_link_libraries(chipcae_test_fem_thin_column_smoother PRIVATE
+        chipcae::fem chipcae::fvm chipcae::adapt)
+    chipcae_set_warnings(chipcae_test_fem_thin_column_smoother)
+    add_test(NAME solve_fem_thin_column_smoother COMMAND chipcae_test_fem_thin_column_smoother)
+    set_tests_properties(solve_fem_thin_column_smoother PROPERTIES
+        LABELS "solve;numerical;module;owner:M3" TIMEOUT 600
+        ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1")
+
     add_executable(chipcae_test_vem_thin_amg tests/vem_thin_amg.cpp)
     target_include_directories(chipcae_test_vem_thin_amg PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/schema/include
@@ -152,6 +164,56 @@ if(CHIPCAE_ENABLE_MFEM AND MFEM_USE_PETSC AND CHIPCAE_BUILD_TESTS)
     chipcae_set_warnings(chipcae_test_product_thermoelastic)
     add_test(NAME solve_product_thermoelastic COMMAND chipcae_test_product_thermoelastic)
     set_tests_properties(solve_product_thermoelastic PROPERTIES TIMEOUT 120 LABELS "solve;numerical;tierA;module;owner:M3" ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1")
+
+    add_executable(chipcae_test_product_vem_k1_cut_rate
+        ${PROJECT_SOURCE_DIR}/tests/solve/product/test_vem_k1_cut_rate.cpp)
+    target_include_directories(chipcae_test_product_vem_k1_cut_rate PRIVATE
+        ${PROJECT_SOURCE_DIR}/solvers/fvm/tests ${PROJECT_SOURCE_DIR}/solvers/fvm/src)
+    target_link_libraries(chipcae_test_product_vem_k1_cut_rate PRIVATE
+        chipcae::fem chipcae::fvm chipcae::adapt)
+    chipcae_set_warnings(chipcae_test_product_vem_k1_cut_rate)
+    add_test(NAME solve_product_vem_k1_cut_rate COMMAND chipcae_test_product_vem_k1_cut_rate)
+    set_tests_properties(solve_product_vem_k1_cut_rate PROPERTIES
+        TIMEOUT 300 LABELS "solve;vem;numerical;module;owner:M3"
+        ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1")
+
+    add_executable(chipcae_test_product_vem_interface_slave
+        ${PROJECT_SOURCE_DIR}/tests/solve/product/test_vem_interface_slave.cpp)
+    target_include_directories(chipcae_test_product_vem_interface_slave PRIVATE
+        ${PROJECT_SOURCE_DIR}/solvers/fvm/tests ${PROJECT_SOURCE_DIR}/solvers/fvm/src)
+    target_link_libraries(chipcae_test_product_vem_interface_slave PRIVATE
+        chipcae::fem chipcae::fvm chipcae::adapt)
+    chipcae_set_warnings(chipcae_test_product_vem_interface_slave)
+    add_test(NAME solve_product_vem_interface_slave COMMAND chipcae_test_product_vem_interface_slave)
+    set_tests_properties(solve_product_vem_interface_slave PROPERTIES
+        TIMEOUT 120 LABELS "solve;vem;numerical;tierA;module;owner:M3"
+        ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1")
+
+    add_executable(chipcae_test_product_vem_k1_cut_thermal_warpage_rate
+        ${PROJECT_SOURCE_DIR}/tests/solve/product/test_vem_k1_cut_thermal_warpage_rate.cpp)
+    target_include_directories(chipcae_test_product_vem_k1_cut_thermal_warpage_rate PRIVATE
+        ${PROJECT_SOURCE_DIR}/solvers/fvm/tests ${PROJECT_SOURCE_DIR}/solvers/fvm/src)
+    target_link_libraries(chipcae_test_product_vem_k1_cut_thermal_warpage_rate PRIVATE
+        chipcae::fem chipcae::fvm chipcae::adapt)
+    chipcae_set_warnings(chipcae_test_product_vem_k1_cut_thermal_warpage_rate)
+    add_test(NAME solve_product_vem_k1_cut_thermal_warpage_rate
+        COMMAND chipcae_test_product_vem_k1_cut_thermal_warpage_rate)
+    set_tests_properties(solve_product_vem_k1_cut_thermal_warpage_rate PROPERTIES
+        TIMEOUT 300 LABELS "solve;vem;numerical;module;owner:M3"
+        ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1")
+
+    add_executable(chipcae_test_product_vem_k1_cut_bimetal_warpage_rate
+        ${PROJECT_SOURCE_DIR}/tests/solve/product/test_vem_k1_cut_bimetal_warpage_rate.cpp)
+    target_include_directories(chipcae_test_product_vem_k1_cut_bimetal_warpage_rate PRIVATE
+        ${PROJECT_SOURCE_DIR}/solvers/fvm/tests ${PROJECT_SOURCE_DIR}/solvers/fvm/src)
+    target_link_libraries(chipcae_test_product_vem_k1_cut_bimetal_warpage_rate PRIVATE
+        chipcae::fem chipcae::fvm chipcae::adapt)
+    chipcae_set_warnings(chipcae_test_product_vem_k1_cut_bimetal_warpage_rate)
+    add_test(NAME solve_product_vem_k1_cut_bimetal_warpage_rate
+        COMMAND chipcae_test_product_vem_k1_cut_bimetal_warpage_rate)
+    set_tests_properties(solve_product_vem_k1_cut_bimetal_warpage_rate PROPERTIES
+        TIMEOUT 300 LABELS "solve;vem;numerical;module;owner:M3"
+        ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1")
 
     add_executable(chipcae_test_product_vem_copper
         ${PROJECT_SOURCE_DIR}/tests/solve/product/test_vem_copper.cpp)

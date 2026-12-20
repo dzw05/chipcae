@@ -281,6 +281,7 @@ int main() {
 #else
 // Region consumer acceptance: catches dropped unions, incorrect body dispatch,
 // internal caps and per-piece rather than union volume accounting.
+#include "../../apps/chipcae-solve/src/kokkos_session.hpp"
 #include "chipcae/mesh/background/tensor_grid.hpp"
 #include "chipcae/mesh/cut/detail/convex_pieces.hpp"
 #include "chipcae/mesh/cut/detail/outline_nonconvex.hpp"
@@ -1092,6 +1093,7 @@ int main(int argc, char** argv) {
         std::cerr << "expected fixture directory argument\n";
         return 1;
     }
+    chipcae::solve::detail::KokkosSession kokkos;
     int failures = 0;
     for (const auto& [name, test] : std::array<std::pair<const char*, void (*)()>, 2>{
              {{"empty region geometry early return", empty_region_geometry},
