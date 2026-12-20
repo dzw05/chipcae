@@ -229,6 +229,26 @@ int main() {
                   !r.criterion.empty() && !r.owner.empty(),
               name);
     }
+    in = base();
+    in.features[0].lower_contact = false;
+    run("lower-pad-absent", in, {}, 0, 2, 0, std::nullopt);
+    in = base();
+    in.features[0].lower_contact = std::nullopt;
+    run("lower-pad-unknown", in, {}, 0, 2, 0, std::nullopt);
+    in = base();
+    other = in.features[0];
+    other.id = "v1";
+    in.features.push_back(other);
+    run("case-sensitive-identities", in, {"V1", "v1"}, 2, 0, 2, 4);
+    in = base();
+    // Square annulus: outer 2x2 minus inner 1x1, represented without filling the hole.
+    in.features[0].copper = {
+        {0, 0, 2, 0.5}, {0, 1.5, 2, 2}, {0, 0.5, 0.5, 1.5}, {1.5, 0.5, 2, 1.5}};
+    run("annular-hole", in, {"V1"}, 3, 0, 3, 6);
+    in.projected = in.features[0].copper;
+    run("annular-hole-projected", in, {"V1"}, 3, 0, 0, 6);
+    in.projected = {{0, 0, 2, 0.5}};
+    run("annular-hole-partial-overlap", in, {"V1"}, 3, 0, 2, 6);
     check(executed.size() == 54, "coverage manifest: all 54 vectors executed");
     rusage usage{};
     getrusage(RUSAGE_SELF, &usage);
