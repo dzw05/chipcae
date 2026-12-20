@@ -132,21 +132,31 @@ ResultV1 check_interfaces(const J& d) try {
         if (!std::isfinite(z) || (i && z <= d.at("z")[i - 1].as<double>()))
             return bad("z");
     }
+    for (const auto* key : {"left_layer", "right_layer"}) {
+        const double value = number(d, key);
+        if (value < 0 || std::trunc(value) != value ||
+            value >= static_cast<double>(std::numeric_limits<std::size_t>::max()))
+            return bad("right_layer");
+    }
     const auto l = d.at("left_layer").as<std::size_t>(), r = d.at("right_layer").as<std::size_t>();
     if (l >= d.at("z").size() - 1 || r >= d.at("z").size() - 1 || r != l + 1)
         return bad("right_layer");
     const auto& p = d.at("parent");
-    auto area = [](const J& v) {
-        return (v[1].as<double>() - v[0].as<double>()) * (v[3].as<double>() - v[2].as<double>());
+    auto valid_face = [](const J& v) {
+        if (!v.is_array() || v.size() != 4)
+            return false;
+        for (const auto& coordinate : v.array_range())
+            if (!coordinate.is_number() || !std::isfinite(coordinate.as<double>()))
+                return false;
+        return v[0].as<double>() < v[1].as<double>() && v[2].as<double>() < v[3].as<double>();
     };
-    if (area(p) <= 0)
+    if (!valid_face(p))
         return bad("parent");
     for (const auto* side : {"left", "right"}) {
         std::vector<double> xs{p[0].as<double>(), p[1].as<double>()},
             ys{p[2].as<double>(), p[3].as<double>()};
         for (const auto& v : d.at(side).array_range()) {
-            if (v.size() != 4 || area(v) <= 0 || v[0] < p[0] || v[1] > p[1] || v[2] < p[2] ||
-                v[3] > p[3])
+            if (!valid_face(v) || v[0] < p[0] || v[1] > p[1] || v[2] < p[2] || v[3] > p[3])
                 return bad(side);
             for (const auto& coordinate : v.array_range())
                 if (!coordinate.is_number() || !std::isfinite(coordinate.as<double>()))

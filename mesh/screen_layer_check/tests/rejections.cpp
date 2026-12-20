@@ -20,6 +20,24 @@ int main() {
         })");
         if (check_interfaces(interfaces).rejected)
             throw std::runtime_error("valid interfaces rejected");
+        for (const auto* key : {"left_layer", "right_layer"}) {
+            for (double value : {-1., 1.5, 1e100}) {
+                auto data = interfaces;
+                data[key] = value;
+                rejected(check_interfaces(data));
+            }
+        }
+        for (const auto* side : {"left", "right"}) {
+            auto data = interfaces;
+            data[side].push_back(ObjectV1::parse("[1,0,1,0]"));
+            data[std::string(side) == "left" ? "cell_id" : "right_cell_id"].push_back(3);
+            rejected(check_interfaces(data));
+        }
+        {
+            auto data = interfaces;
+            data["parent"] = ObjectV1::parse("[1,0,1,0]");
+            rejected(check_interfaces(data));
+        }
         for (const auto& member : interfaces.object_range()) {
             auto data = interfaces;
             data.erase(member.key());
