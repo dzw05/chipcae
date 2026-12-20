@@ -320,7 +320,7 @@ for raw in ('0.1', '1.0000000000000002', '2.2250738585072014e-308', '90071992547
         writes=False, checks=[dict(kind='roundtrip', raw=raw, path='/canonical')])
 
 # Copying these PUBLIC synthetic bytes preserves the raw-byte vs typed-digest distinction.
-add('case_v3_LF_and_section_6_1', dict(op='contract_vectors', case_file='case-v3.json'),
+add('case_v3_LF_and_section_6_1', dict(op='contract_vectors', case_file='case-v3.json', vector_file='section-6-1.json'),
     {'/trailing_LF': True,
      '/source_hash': 'd962902d4b04ecd1b182a165d296cddc836e88a73c8681355de5fdebea016b28',
      '/input_hash': '6fc9816d3f0f12e393dadac3295f09d575149585f2e522d78309bcd67993aa23',

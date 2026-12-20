@@ -107,7 +107,7 @@ def main():
             shutil.rmtree(work)
         work.mkdir()
         # Real bytes for protected inputs, immutable source, index and ledger.
-        for file in ('case-v3.json', 'non-square-index.json', 'source.json'):
+        for file in ('case-v3.json', 'non-square-index.json', 'section-6-1.json', 'source.json'):
             shutil.copyfile(args.fixtures/file, work/file)
         for rid in ('R01', 'R02'):
             (work/(rid+'.bin')).write_bytes(b'abc')

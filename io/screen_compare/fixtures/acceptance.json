@@ -19422,7 +19422,8 @@
     "name": "case_v3_LF_and_section_6_1",
     "request": {
       "op": "contract_vectors",
-      "case_file": "case-v3.json"
+      "case_file": "case-v3.json",
+      "vector_file": "section-6-1.json"
     },
     "assertions": {
       "/trailing_LF": true,
