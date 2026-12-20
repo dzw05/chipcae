@@ -99,6 +99,9 @@ ResultV1 resolve_materials(const ImportRequestV1& r) {
                 r.objects[j].die)
                 return bad();
         }
+    // Bound work and allocation before building any row or output table.
+    if (product > 100000000 || r.axes_um[0].size() > 1000001)
+        return bad();
     ResultV1 out{"OK", r.objects, {}, false};
     for (std::size_t k = 0; k < r.layers.size(); ++k) {
         std::vector<FinalBlockV1> active;

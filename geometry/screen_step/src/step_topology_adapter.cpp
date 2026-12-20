@@ -19,6 +19,7 @@
 #include <functional>
 #include <gp_Pln.hxx>
 #include <limits>
+#include <set>
 namespace chipcae::screen_step {
 namespace {
 namespace detail = geometry::detail;
@@ -70,6 +71,15 @@ TopoDS_Shape body_shape(const detail::StepShape& source, std::string_view body) 
 ResultV1 recognize_boxes(const ImportRequestV1& r) {
     if (!r.imported.source)
         return {"INPUT_INVALID", {}, {}, false};
+    if (r.objects.size() != r.imported.body_names.size())
+        return {"INPUT_INVALID", {}, {}, false};
+    std::set<std::string> paths, ids;
+    for (const auto& o : r.objects) {
+        if (o.id.empty() || !ids.insert(o.id).second || !paths.insert(o.occurrence).second ||
+            std::count(r.imported.body_names.begin(), r.imported.body_names.end(), o.occurrence) !=
+                1)
+            return {"INPUT_INVALID", {}, {}, false};
+    }
     ResultV1 out{"OK", {}, {}, false};
     for (const auto& o : r.objects) {
         auto shape = body_shape(*r.imported.source, o.occurrence);
