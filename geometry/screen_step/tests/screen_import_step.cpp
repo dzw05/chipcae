@@ -8,6 +8,7 @@
 #include <functional>
 #include <iostream>
 #include <limits>
+#include <numeric>
 #include <stdexcept>
 #include <sys/resource.h>
 using namespace chipcae::screen_step;
@@ -287,6 +288,13 @@ int main() {
         require(out.boxes[0].bounds_um == std::array<double, 6>{-160, -80, -160, 0, 0, 80},
                 "orthogonal endpoints changed");
     });
+    invalid("axis product overflows 64-bit cell index", [](auto& r) {
+        // 2^22 cells per axis: product 2^66. Only axes (~96 MiB), never a dense grid.
+        for (auto& axis : r.axes_um) {
+            axis.resize((std::size_t{1} << 22) + 1);
+            std::iota(axis.begin(), axis.end(), 0.0);
+        }
+    });
     struct rusage usage{};
     getrusage(RUSAGE_SELF, &usage);
     std::cout << "executed=" << executed << " planned=" << planned << " failed=" << failed
@@ -294,5 +302,5 @@ int main() {
               << usage.ru_maxrss * 1024L << " wall_s="
               << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()
               << '\n';
-    return failed || executed != planned || executed != 61 ? 1 : 0;
+    return failed || executed != planned || executed != 62 ? 1 : 0;
 }
