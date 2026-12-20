@@ -22,7 +22,6 @@ if(NOT TARGET Kokkos::kokkos)
     endif()
     find_package(Kokkos 4.3 CONFIG REQUIRED PATHS ${perdie_prefixes})
 endif()
-find_package(OpenSSL REQUIRED COMPONENTS Crypto)
 
 function(perdie_warnings target)
     set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF)
@@ -37,7 +36,7 @@ add_library(chipcae_screen_perdie_v1
 add_library(chipcae::screen_perdie_v1 ALIAS chipcae_screen_perdie_v1)
 target_compile_features(chipcae_screen_perdie_v1 PUBLIC cxx_std_20)
 target_include_directories(chipcae_screen_perdie_v1 PUBLIC include)
-target_link_libraries(chipcae_screen_perdie_v1 PUBLIC Kokkos::kokkos PRIVATE OpenSSL::Crypto)
+target_link_libraries(chipcae_screen_perdie_v1 PUBLIC Kokkos::kokkos PRIVATE)
 perdie_warnings(chipcae_screen_perdie_v1)
 
 option(CHIPCAE_BUILD_TESTS "Build the per-die acceptance test" ON)
@@ -62,3 +61,9 @@ if(CHIPCAE_BUILD_TESTS)
         ENVIRONMENT "OMP_NUM_THREADS=2;OMP_PROC_BIND=false"
         TIMEOUT 600 LABELS "screen;M3;tierA;numerical")
 endif()
+
+# Reuse the repository streaming SHA-256 implementation.
+get_filename_component(screen_hash_root "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABSOLUTE)
+target_sources(chipcae_screen_perdie_v1 PRIVATE "${screen_hash_root}/jobmgr/src/sha256.cpp")
+target_include_directories(chipcae_screen_perdie_v1 PRIVATE
+    "${screen_hash_root}/jobmgr/include" "${screen_hash_root}/jobmgr/src")

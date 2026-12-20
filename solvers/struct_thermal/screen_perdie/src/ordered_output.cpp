@@ -1,4 +1,5 @@
 #include "detail.hpp"
+#include "sha256_stream.hpp"
 
 #include <bit>
 #include <charconv>
@@ -7,7 +8,6 @@
 #include <limits>
 #include <map>
 #include <memory>
-#include <openssl/evp.h>
 #include <random>
 #include <type_traits>
 
@@ -127,10 +127,7 @@ void ordered(Id length, const OutputOptions& options, Include include, Less less
 
 std::string fingerprint(const Field& f) {
     static_assert(sizeof(double) == 8 && std::numeric_limits<double>::is_iec559);
-    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> context(EVP_MD_CTX_new(),
-                                                                    EVP_MD_CTX_free);
-    if (!context || EVP_DigestInit_ex(context.get(), EVP_sha256(), nullptr) != 1)
-        io_error("SHA-256 initialization");
+    chipcae::jobmgr::detail::Sha256 context;
     std::array<unsigned char, 8192> bytes;
     Id n = 0;
     for (const Part& p : f.parts) {
@@ -138,23 +135,12 @@ std::string fingerprint(const Field& f) {
         for (unsigned shift = 0; shift < 64; shift += 8)
             bytes[n++] = static_cast<unsigned char>(bits >> shift);
         if (n == bytes.size()) {
-            if (EVP_DigestUpdate(context.get(), bytes.data(), n) != 1)
-                io_error("SHA-256 field block");
+            context.update(bytes.data(), n);
             n = 0;
         }
     }
-    unsigned size = 0;
-    std::array<unsigned char, EVP_MAX_MD_SIZE> digest;
-    if (EVP_DigestUpdate(context.get(), bytes.data(), n) != 1 ||
-        EVP_DigestFinal_ex(context.get(), digest.data(), &size) != 1 || size != 32)
-        io_error("SHA-256 field digest");
-    constexpr char hex[] = "0123456789abcdef";
-    std::string result;
-    for (unsigned i = 0; i < size; ++i) {
-        result += hex[digest[i] >> 4];
-        result += hex[digest[i] & 15];
-    }
-    return result;
+    context.update(bytes.data(), n);
+    return context.hex_final();
 }
 
 struct Coverage {
