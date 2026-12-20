@@ -1,3 +1,4 @@
+#include "../../../../apps/chipcae-solve/src/kokkos_session.hpp"
 #include "elastic_test_mesh.hpp"
 
 #include <iomanip>
@@ -212,12 +213,16 @@ int main(int argc, char** argv) {
     std::cout << std::unitbuf;
     if (PetscInitialize(&argc, &argv, nullptr, nullptr) != PETSC_SUCCESS)
         return 2;
-    Suite s(MPI_COMM_WORLD);
-    s.run("independent curvature reference and signed fit", reference_sanity);
-    s.run("free Timoshenko heating three refinements", [] { timoshenko_refinements(80); });
-    s.run("free Timoshenko cooling three refinements", [] { timoshenko_refinements(-80); });
-    s.run("orthotropic copper laminate plane-strain CLT", orthotropic_plane_strain);
-    const int result = s.finish();
+    int result;
+    {
+        chipcae::solve::detail::KokkosSession kokkos;
+        Suite s(MPI_COMM_WORLD);
+        s.run("independent curvature reference and signed fit", reference_sanity);
+        s.run("free Timoshenko heating three refinements", [] { timoshenko_refinements(80); });
+        s.run("free Timoshenko cooling three refinements", [] { timoshenko_refinements(-80); });
+        s.run("orthotropic copper laminate plane-strain CLT", orthotropic_plane_strain);
+        result = s.finish();
+    }
     PetscFinalize();
     return result;
 }

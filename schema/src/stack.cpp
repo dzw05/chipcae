@@ -117,6 +117,17 @@ Expected<StackModel> load_stack(const std::filesystem::path& file,
             refs.insert("layer:" + v.name);
             v.thickness = l.at("thickness").as<Real>();
             v.grading = l.at("grading").as<Real>();
+            if (!l.contains("grading_mode")) {
+                v.grading_mode = GradingMode::Monotone;
+            } else {
+                const auto mode = l.at("grading_mode").as<std::string>();
+                if (mode == "monotone")
+                    v.grading_mode = GradingMode::Monotone;
+                else if (mode == "symmetric")
+                    v.grading_mode = GradingMode::Symmetric;
+                else
+                    return Error{path + "/grading_mode", "unknown grading mode"};
+            }
             v.n_elem_min = l.at("n_elem_min").as<Local>();
             if (l.contains("material"))
                 v.material = l.at("material").as<std::string>();

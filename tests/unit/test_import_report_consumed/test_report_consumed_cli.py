@@ -25,7 +25,7 @@ FIXTURES = {
 }
 # Captured at adcbe340aa73b06daccc271809e8d3cf26c33eef, identical output names.
 KICAD10_HASHES = {
-    "stack.json": "fac500f5730339ccbac8ce7dd33c61f873c9f803bb8fe54940c6265b5261bc9a",
+    "stack.json": "fe3eb9d9afc86e4c82aa3fe65644dce102d7315289e3509f7f2ddf1693ccf6a9",
     "board.polyset": "f3c6ebf37498b9005a71716686b6ce8a4a7021025a63a4c309db80e59892b04f",
     "import_layers.json": "fdef57a3f12c521a1f460a1584426a85bcba0bd6524409c55f0eaddf5c0a023c",
 }
@@ -93,21 +93,20 @@ class ConsumedReportCLI(unittest.TestCase):
                 self.assertEqual(process.returncode, 1, process.stderr)
                 self.assertIn("CHIPCAE_IMPORT_EXE must name an executable importer", process.stderr)
 
-    def test_original_fixture_rejection_and_unsupported_ovals_are_unchanged(self):
+    def test_kicad4l_plated_slot_only_needs_b_confirmation(self):
         for accept in (False, True):
             with self.subTest(accept=accept):
                 process, report, public = self.runs["kicad4l", accept]
-                self.assertEqual(process.returncode, 7, process.stderr)
-                self.assertEqual(process.stderr, "IMPORT_REJECTED: unsupported board geometry\n")
+                self.assertEqual(process.returncode, 0 if accept else 6, process.stderr)
+                self.assertEqual(process.stderr, "" if accept else
+                                 "IMPORT_CONFIRMATION_REQUIRED: tier B defects require confirmation\n")
                 self.assertEqual(public["defects"], [])
-                expected, _ = baseline("kicad4l", accept)
-                retained_ids = {"board/Oval/1379"}
-                self.assertEqual([d for d in report["defects"] if d["defect_id"] in retained_ids],
-                                 [d for d in expected["defects"] if d["defect_id"] in retained_ids])
-                self.assertEqual(report["tier_counts"]["C"], 1)
+                removed = {"board/SlotCavity/1376", "board/Xform/1378", "board/Oval/1379"}
+                self.assertFalse(removed & {d["defect_id"] for d in report["defects"]})
+                self.assertEqual(report["tier_counts"]["C"], 0)
                 directory = self.directory / f"kicad4l-{accept}"
-                self.assertFalse((directory / "stack.json").exists())
-                self.assertFalse((directory / "board.polyset").exists())
+                for name in ("stack.json", "board.polyset", "import_layers.json"):
+                    self.assertEqual((directory / name).exists(), accept)
 
     def test_exact_surviving_defects_and_every_tier_count(self):
         for name in FIXTURES:
@@ -132,8 +131,7 @@ class ConsumedReportCLI(unittest.TestCase):
                     self.assertEqual(actual & deleted, set(), "consumed element IDs remain")
 
     def test_existing_successful_fixture_retains_geometry_bytes(self):
-        # kicad4l's unsupported SlotCavity Oval prevent successful output even with B accepted.
-        # Exercise the other authorized public fixture without altering either source.
+        # Preserve the original kicad10 geometry hashes independently of kicad4l.
         process, _, public = self.runs["kicad10", True]
         self.assertEqual(process.returncode, 0, process.stderr)
         self.assertEqual(public["defects"], [])

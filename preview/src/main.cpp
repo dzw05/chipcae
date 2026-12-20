@@ -28,6 +28,7 @@
 #ifdef CHIPCAE_PREVIEW_ENABLED
 #include "chipcae/mesh/background/column_hierarchy.hpp"
 #include "chipcae/mesh/background/copper_map.hpp"
+#include "chipcae/mesh/background/memory_budget.hpp"
 #include "chipcae/mesh/background/tensor_grid.hpp"
 #include "chipcae/mesh/background/thickness_levels.hpp"
 #include "chipcae/mesh/background/vtkhdf_writer.hpp"
@@ -167,7 +168,7 @@ CopperColumnAreas copper_column_areas(const chipcae::mesh::HexMeshArrays& mesh, 
         }
     return result;
 }
-int run(int argc, char** argv, std::ostream* events) {
+int run(int argc, char** argv, std::ostream* events, int rank) {
     using namespace chipcae::mesh;
     std::filesystem::path input, output, surface, polyset, events_path;
     GridOptions options;
@@ -268,6 +269,22 @@ int run(int argc, char** argv, std::ostream* events) {
                     throw std::runtime_error("surface and grid paths must differ");
         }
     }
+    Expected<ResolvedCellBudget> budget =
+        ResolvedCellBudget{options.cell_budget, "explicit", std::nullopt};
+    if (!seen.contains("--cell-budget")) {
+        if (rank == 0)
+            budget = resolve_cell_budget(std::nullopt, thickness_levels_min.has_value());
+        // Never enter a collective grid build with different rank-local budgets.
+        // Zero is reserved for a probe error, reported by rank zero below.
+        options.cell_budget = budget ? budget.value().value : 0;
+#ifdef CHIPCAE_ENABLE_MPI
+        MPI_Bcast(&options.cell_budget, 1, MPI_INT64_T, 0, MPI_COMM_WORLD);
+#endif
+        if (!budget)
+            throw MeshFailure(budget.error());
+        if (options.cell_budget == 0)
+            return chipcae::ErrorCode::INPUT_INVALID;
+    }
     event("load", 0, "Loading stack 0.2", events);
     auto stack = checked_io(load_stack(input, chipcae::data_path(CHIPCAE_PREVIEW_SCHEMA)));
     if (min_elems_per_layer)
@@ -311,10 +328,6 @@ int run(int argc, char** argv, std::ostream* events) {
             nonconvex_outline
                 ? cut::detail::apply_outline_cut_general(mesh, stack.outline, {}, region_planes)
                 : cut::apply_outline_cut(mesh, stack.outline, {}, region_planes));
-        int rank = 0;
-#ifdef CHIPCAE_ENABLE_MPI
-        MPI_Comm_rank(MPI_COMM_WORLD, &rank);
-#endif
         if (report_layer_kz && rank == 0) {
             std::ostringstream diagnostic;
             // The launcher can insert this write after another rank's partial log line.
@@ -409,6 +422,19 @@ int run(int argc, char** argv, std::ostream* events) {
             effective << ",\"opening_area_m2\":{" << opening_areas.str() << '}';
         return effective.str();
     };
+    const auto log_budget = [&] {
+        if (rank != 0)
+            return;
+        const auto& resolved = budget.value();
+        std::ostringstream log;
+        log << "cell_budget: value=" << resolved.value << " source=" << resolved.source
+            << " available_bytes="
+            << (resolved.available_bytes ? std::to_string(*resolved.available_bytes) : "unknown")
+            << '\n';
+        if (thickness_levels_min && resolved.source == "floor")
+            log << "thickness-levels: fixed base budget for machine-independent refinement\n";
+        std::cerr << log.str();
+    };
     std::ostringstream effective;
     if (thickness_levels_min) {
         std::string production_summary;
@@ -424,6 +450,7 @@ int run(int argc, char** argv, std::ostream* events) {
                 ? for_each_thickness_level(bounding_stack, options, *thickness_levels_min, visitor)
                 : for_each_thickness_level(
                       bounding_stack, options, *thickness_levels_min, polygons, visitor));
+        log_budget();
         effective << production_summary << ",\"thickness_levels\":[";
         for (std::size_t i = 0; i < report.levels.size(); ++i) {
             if (i)
@@ -441,9 +468,10 @@ int run(int argc, char** argv, std::ostream* events) {
         const auto ratio = cells == 0 ? 0 : static_cast<chipcae::Real>(report.total_cells) / cells;
         effective << "],\"cost_ratio\":" << ratio;
     } else {
-        auto mesh = sidecars.empty()
-                        ? checked(build_tensor_grid(bounding_stack, options))
-                        : checked(build_tensor_grid(bounding_stack, options, polygons));
+        auto built = sidecars.empty() ? build_tensor_grid(bounding_stack, options)
+                                      : build_tensor_grid(bounding_stack, options, polygons);
+        log_budget();
+        auto mesh = checked(std::move(built));
         effective << process(mesh, stem);
     }
     effective << '}';
@@ -539,7 +567,7 @@ int main(int argc, char** argv) {
 #ifdef CHIPCAE_ENABLE_KOKKOS
             Kokkos::ScopeGuard guard;
 #endif
-            code = run(argc, argv, events);
+            code = run(argc, argv, events, rank);
         }
     } catch (const MeshFailure& error) {
         std::cerr << error.what() << '\n';

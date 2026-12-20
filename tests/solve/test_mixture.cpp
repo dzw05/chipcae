@@ -1,12 +1,23 @@
+#include "../../apps/chipcae-solve/src/kokkos_session.hpp"
 #include "chipcae/material/copper_mixture.hpp"
 #include "chipcae/solve/mixture.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <stdexcept>
 
 int main(int argc, char** argv) {
-    Kokkos::ScopeGuard guard(argc, argv);
+#ifdef CHIPCAE_ENABLE_KOKKOS
+    chipcae::solve::detail::KokkosSession kokkos(argc, argv);
+#else
+    // The material library uses Kokkos even when the core backend is disabled.
+    if (Kokkos::is_finalized())
+        throw std::runtime_error("Kokkos has already been finalized");
+    std::optional<Kokkos::ScopeGuard> guard;
+    if (!Kokkos::is_initialized())
+        guard.emplace(argc, argv);
+#endif
     using namespace chipcae::material;
     using MS = Kokkos::HostSpace;
     auto model = [](double E, double nu, double alpha) {

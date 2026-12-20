@@ -36,6 +36,7 @@ def thermal_params(root, source):
     shutil.copyfile(source / "tests/integration/f1130_uncut_cli/material_map.json", root / "map.json")
     return {"case_id": "generated-board", "data_class": "synthetic", "input": str(root / "board.xml"),
             "material_map": str(root / "map.json"), "materials": None,
+            "mechanics": "fem_vem.solid", "linear": {"preconditioner": "gamg", "rtol": 1e-12},
             "mesh": {"nx": 4, "ny": 4, "levels": 0, "max_ratio": 100, "min_elems_per_layer": 1}}
 
 
@@ -51,6 +52,10 @@ def solve_runs(record):
 
 def run_synthetic(kind, source, make_params=thermal_params, inspect=None):
     # Keep this before fixtures, imports, generation or solving.
+    executables = [os.environ.get(f"CHIPCAE_{name}_EXE") for name in ("IMPORT", "PREVIEW", "SOLVE")]
+    if any(not exe or not Path(exe).is_file() or not os.access(exe, os.X_OK) for exe in executables):
+        print(f"SKIP: {kind} import/preview/solve executable missing (NEEDS-ATTENTION)")
+        return 77
     if not ready(kind, source):
         return 77
     # Each artifact lives under the temporary root and is removed on exit.

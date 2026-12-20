@@ -38,12 +38,13 @@ void process_exit(jobs::Job& job, bool mpi, const ProcessExit& exit) {
         if (std::filesystem::is_regular_file(file)) {
             chipcae::io::EventLogReader reader(file);
             std::uint64_t offset = 0;
-            const auto events = reader.read_from(0, &offset);
-            if (offset == std::filesystem::file_size(file))
-                for (const auto& event : events)
-                    if (const auto* kernel_exit =
-                            std::get_if<chipcae::io::KernelExit>(&event.payload))
-                        last_exit = *kernel_exit;
+            reader.for_each(0, &offset, [&](const chipcae::io::Event& event) {
+                if (const auto* kernel_exit = std::get_if<chipcae::io::KernelExit>(&event.payload))
+                    last_exit = *kernel_exit;
+                return true;
+            });
+            if (offset != std::filesystem::file_size(file))
+                last_exit.reset();
         }
     } catch (const std::exception&) {
         last_exit.reset();

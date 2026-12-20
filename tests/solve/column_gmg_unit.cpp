@@ -1,3 +1,4 @@
+#include "../../apps/chipcae-solve/src/kokkos_session.hpp"
 #include "chipcae/mesh/background/tensor_grid.hpp"
 #include "chipcae/mesh/cut/plane_cut.hpp"
 #include "chipcae/solvers/fem/column_gmg.hpp"
@@ -1213,9 +1214,8 @@ void check_coarse_zero_pivot() {
 
 } // namespace
 
-int main(int argc, char** argv) {
-    if (PetscInitialize(&argc, &argv, nullptr, nullptr))
-        return 2;
+static int run_tests(int argc, char** argv) {
+    chipcae::solve::detail::KokkosSession kokkos;
     int failures = 0;
     const auto run = [&](const std::string& name, const std::function<void()>& test) {
         try {
@@ -1357,7 +1357,14 @@ int main(int argc, char** argv) {
         std::cerr << "expected prolongation, unsupported or coarse_321\n";
         ++failures;
     }
+    return failures == 0 ? 0 : 1;
+}
+
+int main(int argc, char** argv) {
+    if (PetscInitialize(&argc, &argv, nullptr, nullptr))
+        return 2;
+    const int result = run_tests(argc, argv);
     if (PetscFinalize())
         return 2;
-    return failures == 0 ? 0 : 1;
+    return result;
 }

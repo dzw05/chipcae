@@ -3194,6 +3194,125 @@ with h5py.File(sys.argv[1], 'r+') as f:
         require(view.tmaxText() != previousTmax, "step combo did not load the next step");
         checkSummaryLabel(controls, view);
     });
+    run("step switch failure reason", [&] {
+        ResultSession source;
+        require(source.open(root.filePath("default")), qPrintable(source.error()));
+        const auto original = source.manifest();
+        QTemporaryDir temp;
+        require(temp.isValid(), "temporary step failure directory");
+        for (auto value : original["steps"].toArray()) {
+            const auto relative = value.toObject()["file"].toString();
+            const auto target = temp.filePath(relative);
+            require(QDir().mkpath(QFileInfo(target).absolutePath()), "temporary step directory");
+            if (!QFileInfo::exists(target))
+                require(
+                    QFile::copy(QDir(root.filePath("default")).absoluteFilePath(relative), target),
+                    "temporary step copy");
+        }
+        auto writeManifest = [&](const QJsonObject& manifest) {
+            QFile file(temp.filePath("manifest.json"));
+            require(file.open(QIODevice::WriteOnly | QIODevice::Truncate),
+                    "temporary step failure manifest open");
+            const auto bytes = QJsonDocument(manifest).toJson();
+            require(file.write(bytes) == bytes.size(), "temporary step failure manifest write");
+            file.close();
+        };
+        auto secondStepManifest = [&](const QJsonObject& changes, bool removeChecksum = false) {
+            auto manifest = original;
+            auto entries = manifest["steps"].toArray();
+            bool modified = false;
+            for (int i = 0; i < entries.size(); ++i) {
+                auto entry = entries[i].toObject();
+                if (entry["n"].toInteger(-1) != 1)
+                    continue;
+                for (auto it = changes.begin(); it != changes.end(); ++it)
+                    entry[it.key()] = it.value();
+                if (removeChecksum)
+                    entry.remove("checksum");
+                entries[i] = entry;
+                modified = true;
+            }
+            require(modified, "fixture step n=1 missing");
+            manifest["steps"] = entries;
+            return manifest;
+        };
+        auto checkSwitch = [&](const QJsonObject& manifest,
+                               const QString& expectedText,
+                               const QString& expectedError,
+                               bool repeatFailure = false) {
+            writeManifest(manifest);
+            ResultSession session;
+            require(session.open(temp.path()), qPrintable(session.error()));
+            ResultView view;
+            require(view.loadStep(session, 0), qPrintable(view.error()));
+            const auto previousTmax = view.tmaxText();
+            ResultControls controls(view, session);
+            QComboBox* steps = nullptr;
+            for (auto combo : controls.findChildren<QComboBox*>())
+                if (combo->count() > 1 && combo->itemText(0) == "0" && combo->itemText(1) == "1")
+                    steps = combo;
+            require(steps, "step combo missing for failure reason");
+            auto label = controls.findChild<QLabel*>("stepFailureLabel");
+            require(label, "stepFailureLabel missing");
+            require(label->wordWrap(), "step failure reason must wrap");
+            require(label->text().isEmpty() && label->isHidden(),
+                    "step failure reason must start empty and hidden");
+            controls.show();
+            controls.layout()->activate();
+            require(label->text().isEmpty() && label->isHidden(),
+                    "showing controls exposed an initial failure reason");
+            if (expectedText.isEmpty())
+                return;
+            auto checkFailure = [&] {
+                require(label->text() == expectedText, "step failure reason text mismatch");
+                require(label->isVisible(), "step failure reason must be visible");
+                require(view.error() == expectedError, "step failure changed view error");
+                require(view.error() == session.error(), "step failure changed session error");
+                checkClearedResultScene(view);
+            };
+            steps->setCurrentIndex(1);
+            checkFailure();
+            steps->setCurrentIndex(0);
+            require(label->text().isEmpty() && label->isHidden(),
+                    "successful step switch retained failure reason");
+            require(view.tmaxText() == previousTmax, "step switch did not restore step 0 T_max");
+            if (repeatFailure) {
+                steps->setCurrentIndex(1);
+                checkFailure();
+            }
+        };
+        checkSwitch(original, {}, {});
+        checkSwitch(
+            secondStepManifest({{"complete", false}}),
+            QStringLiteral(
+                "无法载入第 1 步结果：该步尚未写完（complete=false），请等求解结束后再打开"),
+            {});
+        checkSwitch(
+            secondStepManifest({{"file", "absent.vtkhdf"}}, true),
+            QStringLiteral("无法载入第 1 步结果：该步的 VTKHDF 文件不存在，求解可能未完成或已失败"),
+            {},
+            true);
+        checkSwitch(secondStepManifest({{"checksum", QString(64, QLatin1Char('0'))}}),
+                    QStringLiteral("无法载入第 1 步结果：step checksum mismatch"),
+                    QStringLiteral("step checksum mismatch"));
+
+        auto empty = original;
+        empty["steps"] = QJsonArray{};
+        writeManifest(empty);
+        ResultSession session;
+        require(session.open(temp.path()), qPrintable(session.error()));
+        require(session.steps().isEmpty(), "empty step fixture was not empty");
+        ResultView view;
+        ResultControls controls(view, session);
+        auto label = controls.findChild<QLabel*>("stepFailureLabel");
+        require(label, "stepFailureLabel missing for empty steps");
+        require(label->text().isEmpty() && label->isHidden(),
+                "empty steps must leave failure reason empty and hidden");
+        controls.show();
+        controls.layout()->activate();
+        require(label->text().isEmpty() && label->isHidden(),
+                "showing empty step controls exposed a failure reason");
+    });
     run("optional T_max location", [&] {
         ResultSession source;
         require(source.open(root.filePath("default")), qPrintable(source.error()));

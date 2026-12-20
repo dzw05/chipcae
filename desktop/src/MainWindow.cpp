@@ -374,6 +374,7 @@ void MainWindow::monitorRun(const QString& directory,
         guardedBroker->Cancel(request);
     });
     auto opened = std::make_shared<bool>(false);
+    auto openFailure = std::make_shared<QString>();
     auto* timer = new QTimer(panel);
     connect(
         timer,
@@ -390,7 +391,8 @@ void MainWindow::monitorRun(const QString& directory,
          eventFile,
          cancel,
          stop,
-         opened] {
+         opened,
+         openFailure] {
             model->poll();
             QString reason;
             if (guardedBroker) {
@@ -410,16 +412,24 @@ void MainWindow::monitorRun(const QString& directory,
                         cancel->hide();
                         if (!*opened) {
                             *opened = true;
-                            if (job.state() == chipcae::desktop::jobs::JOB_STATE_COMPLETED)
-                                openResultsPath(QString::fromStdString(job.result_dir()) +
-                                                "/manifest.json");
-                            else if (job.state() == chipcae::desktop::jobs::JOB_STATE_FAILED) {
+                            if (job.state() == chipcae::desktop::jobs::JOB_STATE_COMPLETED) {
+                                if (!openResultsPath(QString::fromStdString(job.result_dir()) +
+                                                     "/manifest.json"))
+                                    *openFailure = property("openResultsErrorText").toString();
+                            } else if (job.state() == chipcae::desktop::jobs::JOB_STATE_FAILED) {
                                 const auto dir =
                                     chipcae::desktop::DesktopConfig::current().precomputed().runDir;
-                                if (!dir.isEmpty() && QFile::exists(dir + "/manifest.json") &&
-                                    openResultsPath(dir + "/manifest.json")) {
-                                    fallback_ = true;
-                                    refreshSourceUi();
+                                if (!dir.isEmpty() && QFile::exists(dir + "/manifest.json")) {
+                                    if (openResultsPath(dir + "/manifest.json")) {
+                                        fallback_ = true;
+                                        refreshSourceUi();
+                                    } else {
+                                        const auto error =
+                                            property("openResultsErrorText").toString();
+                                        if (!error.isEmpty())
+                                            *openFailure =
+                                                QStringLiteral("预计算兜底未能打开：") + error;
+                                    }
                                 }
                             }
                         }
@@ -451,6 +461,8 @@ void MainWindow::monitorRun(const QString& directory,
             text += " | " + eventFile + " | " + sourceBadgeText();
             if (!reason.isEmpty())
                 text += " | 失败原因: " + reason;
+            if (!openFailure->isEmpty())
+                text += " | " + *openFailure;
             monitorStatus_ = text;
             status->setText(text);
             logs->setEntries(model->logEntries());
@@ -704,6 +716,25 @@ bool MainWindow::openResultsPath(const QString& manifestPath) {
     resultDock_ = new QDockWidget(tr("Result controls"), this);
     resultDock_->setWidget(
         new chipcae::desktop::ResultControls(*resultView_, *session_, resultDock_));
+    for (auto* button : resultDock_->findChildren<QPushButton*>()) {
+        if (button->text() != QStringLiteral("导出 PNG"))
+            continue;
+        QObject::disconnect(button, &QPushButton::clicked, nullptr, nullptr);
+        connect(button, &QPushButton::clicked, this, [this] {
+            auto path = property("exportScreenshotPath").toString();
+            if (!path.isEmpty())
+                setProperty("exportScreenshotPath", QString{});
+            else
+                path = QFileDialog::getSaveFileName(
+                    this, QStringLiteral("导出截图"), {}, "PNG (*.png)");
+            if (!path.isEmpty()) {
+                if (QFileInfo(path).suffix().isEmpty())
+                    path += QStringLiteral(".png");
+                captureResults(path);
+            }
+        });
+        break;
+    }
     addDockWidget(Qt::RightDockWidgetArea, resultDock_);
     watermarkLabel_ = new QLabel(resultView_);
     watermarkLabel_->setAttribute(Qt::WA_TransparentForMouseEvents);

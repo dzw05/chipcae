@@ -1,5 +1,7 @@
 #include "batched_dense_lu.hpp"
 
+#include "../../../apps/chipcae-solve/src/kokkos_session.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -309,6 +311,7 @@ void check_gaps_and_reuse() {
 } // namespace
 
 int main() {
+    chipcae::solve::detail::KokkosSession kokkos;
     int failures = 0;
     const auto run = [&](const std::string& name, const std::function<void()>& test) {
         try {

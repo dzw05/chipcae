@@ -62,14 +62,14 @@ int main() {
         (void)direct.solve(a, b, x, options, "U");
         // PREONLY performs one iteration per solve, counted across the initial LU and corrections.
         PetscInt total_iterations;
-        chipcae::solve::check(KSPGetTotalIterations(direct.ksp, &total_iterations));
+        chipcae::solve::check(KSPGetTotalIterations(direct.route.ksp, &total_iterations));
         if (!direct.k1_ir || !direct.k1_stats.accepted || direct.k1_stats.corrections < 2 ||
             total_iterations != direct.k1_stats.corrections + 1)
             throw std::runtime_error("Expected initial LU solve and repeated IR corrections");
         const PetscScalar* data = nullptr;
-        chipcae::solve::check(VecGetArrayRead(direct.rhs, &data));
+        chipcae::solve::check(VecGetArrayRead(direct.route.rhs, &data));
         const bool aliases = data == direct.scaled_rhs.GetData();
-        chipcae::solve::check(VecRestoreArrayRead(direct.rhs, &data));
+        chipcae::solve::check(VecRestoreArrayRead(direct.route.rhs, &data));
         if (!aliases || std::abs(x[0] - 1.0 / 3) > std::numeric_limits<double>::epsilon() ||
             std::abs(b[0] - 1) > std::numeric_limits<double>::epsilon())
             throw std::runtime_error("RHS alias or manufactured scalar solution is incorrect");

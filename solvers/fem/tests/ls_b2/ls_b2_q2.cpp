@@ -1,3 +1,4 @@
+#include "../../../../apps/chipcae-solve/src/kokkos_session.hpp"
 #include "colgmg_highar.hpp"
 
 #include <algorithm>
@@ -45,12 +46,10 @@ void require(bool condition, const std::string& message, int code = 2) {
 void check(PetscErrorCode code, int exit_code = 2) {
     if (code) {
         const char* message = nullptr;
-        const char* detail = nullptr;
-        PetscErrorMessage(code, &message, &detail);
+        PetscErrorMessage(code, &message, nullptr);
         throw Failure(exit_code,
                       std::string(code == PETSC_ERR_SUP ? "PETSC_ERR_SUP: " : "") +
-                          (message ? message : "PETSc error") +
-                          (detail ? std::string(": ") + detail : ""));
+                          (message ? message : "PETSc error"));
     }
 }
 template <typename T, PetscErrorCode (*Destroy)(T*)>
@@ -2526,6 +2525,7 @@ int main(int argc, char** argv) {
         const auto c = parse(argc, argv);
         check(PetscInitializeNoArguments());
         initialized = true;
+        chipcae::solve::detail::KokkosSession kokkos;
         check(PetscPushErrorHandler(PetscReturnErrorHandler, nullptr));
         code = c.selftest.empty() ? run(c) : selftest(c);
     } catch (const Failure& error) {

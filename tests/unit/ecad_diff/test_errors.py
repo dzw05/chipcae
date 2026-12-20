@@ -1,4 +1,5 @@
 """API codes and CLI diagnostics must agree and never leave a report."""
+import contextlib
 import copy
 import hashlib
 import struct
@@ -10,8 +11,14 @@ from test_identical import ROOT, EcadDiffError, board, diff_stacks, polyset, sav
 
 
 def main():
-    with tempfile.TemporaryDirectory() as tmp:
-        directory = Path(tmp)
+    with tempfile.TemporaryDirectory() as parent, contextlib.ExitStack() as cleanup:
+        # Exercise a symlinked temporary parent even when the host /tmp is physical.
+        real = Path(parent) / 'real'
+        real.mkdir()
+        link = Path(parent) / 'link'
+        link.symlink_to(real, target_is_directory=True)
+        tmp = cleanup.enter_context(tempfile.TemporaryDirectory(dir=link))
+        directory = Path(tmp).resolve()
         good = save(directory / 'good.json', board())
         for case, code, name in (
                 ('missing_stack', 12, 'INPUT_REFERENCE_MISSING'),
