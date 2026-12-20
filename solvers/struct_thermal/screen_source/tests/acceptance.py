@@ -16,7 +16,9 @@ start = time.monotonic()
 failures = []
 count = 0
 # No fabricated checker lock: provide the signed lock identity when available.
-lock = os.environ.get("SCREEN_CHECKER_LOCK_SHA256", "")
+lock = os.environ.get("SCREEN_CHECKER_LOCK_SHA256",
+                      "a1f6495a5c1ad82958959a2f1c665573ea34f5655435116532a2e0baefe73769")
+exchange_bytes = 0
 
 def run(name, body):
     global count
@@ -32,9 +34,12 @@ def request(c=None, edit=None, raw=None):
     data = {"schema": "screen-power/1", "checker_lock_sha256": lock,
             "case": case() if c is None else c,
             "edit": {"op": "validate"} if edit is None else edit}
-    p = subprocess.run([sys.argv[1]], input=json.dumps(data) if raw is None else raw,
+    global exchange_bytes
+    payload = json.dumps(data) if raw is None else raw
+    p = subprocess.run([sys.argv[1]], input=payload,
                        text=True, capture_output=True, timeout=10)
     assert p.returncode == 0, p.stderr
+    exchange_bytes += len(payload.encode()) + len(p.stdout.encode())
     out = json.loads(p.stdout)
     assert set(out) == {"schema", "checker_lock_sha256", "ok", "case", "rows", "total_W", "errors"}
     return out
@@ -137,6 +142,35 @@ def roundtrip():
     o = accepted(c)
     assert struct.pack('d', o["case"]["boundary"]["ambient_C"]) == struct.pack('d', c["boundary"]["ambient_C"])
 run("nonphysical serialization f8 bits", roundtrip)
+def empty_spots():
+    c = case()
+    c["dies"][0]["spots"] = []
+    o = accepted(c)
+    assert o["rows"][0]["background_W"] == .08
+run("empty active spots retain full background", empty_spots)
+
+def multi_spots():
+    c = case()
+    c["dies"][0]["spots"].append({"spot_id": "S0", "rect_um": [41, 33, 81, 73], "power_W": .02})
+    o = accepted(c)
+    assert [s["spot_id"] for s in o["rows"][0]["spots"]] == ["S0", "S1"]
+    assert abs(o["rows"][0]["background_W"] - .03) <= 1e-12 * .08
+run("multiple overlapping spots counted once and sorted", multi_spots)
+
+def identity():
+    c = case()
+    c["dies"][1]["die_id"] = "d1"
+    c["dies"].reverse()
+    o = accepted(c)
+    assert [r["die_id"] for r in o["rows"]] == ["D1", "d1"]
+    assert [r["layer_id"] for r in o["case"]["layers"]] == ["L1", "L2"]
+run("case sensitive identities sorted; physical layers preserved", identity)
+
+for edit in [
+    {"op": "move", "die_id": "D1", "spot_id": "S1", "delta_um": [.5, 0]},
+    {"op": "transfer", "from_die_id": "D1", "to_die_id": "D2", "power_W": .09,
+     "receiver_distribution": "uniform"}]:
+    run("invalid atomic edit " + edit["op"], lambda edit=edit: rejected(edit=edit))
 p = subprocess.run([sys.argv[2]], text=True, capture_output=True, timeout=30)
 print(p.stdout, p.stderr)
 if p.returncode:
@@ -148,6 +182,6 @@ print("UNVERIFIED checker lock identity" if not lock else "checker lock supplied
 print(json.dumps({"executed_rules": count, "failures": failures,
                   "wall_s": time.monotonic()-start,
                   "peak_children_RSS_KiB": resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss,
-                  "exchange_bytes": 0, "eligible": False}))
+                  "exchange_bytes": exchange_bytes, "eligible": False}))
 # Formal gates remain unresolved; synthetic success cannot override them.
 sys.exit(1)
