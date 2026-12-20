@@ -74,7 +74,7 @@ public:
                        ? controls.at("aliases").at(id).as<std::string>()
                        : id;
         };
-        a.capability = [this](const Json& c) {
+        a.capability = [this](const Json& c) -> Json {
             if (text(controls, "signed_fixture") != "independent-test-double" ||
                 !lock_corruption.empty())
                 return Json::object();
@@ -131,7 +131,7 @@ public:
             return *pid;
         };
         a.terminate = [this](const Json& attempt) { process.terminate(text(attempt, "run_id")); };
-        a.verify_start = [this](const Json& attempt, const Json&) {
+        a.verify_start = [this](const Json& attempt, const Json&) -> Json {
             Json proof = Json::object();
             const auto path = evidence_root(attempt) / "objects";
             try {
