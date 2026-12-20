@@ -4,6 +4,7 @@
 #include <functional>
 #include <string_view>
 namespace chipcae::io::screen_receipt {
+Json verify_method(const std::string& method, const std::string& capability, const Json& originals);
 Json write_receipt(const std::filesystem::path&,
                    const Json& input,
                    const Json& geometry,

@@ -114,6 +114,7 @@ Package structured(const Json&, const Json&, const Tables&, bool);
 Package hmm(const Json&, const Json&, const Tables&);
 Tables descriptors(const Json&);
 void sources(Package&, const Json&, const Tables&, const Json&, bool);
+void validate_binding(const Json&, const Json&, const Json&);
 void balances(Package&,
               const Json&,
               const std::vector<long double>&,

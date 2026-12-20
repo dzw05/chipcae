@@ -167,10 +167,8 @@ Json receipt_under_test(const Json& r) {
             result["publication_blockers"] =
                 Json::array({"mandatory evidence not independently verified"});
         } else if (op == "verify_method")
-            throw CodecError({"UNSUPPORTED",
-                              "A1",
-                              "/binding/method",
-                              "externally verified method lock required"});
+            result =
+                verify_method(r.at("method"), r.at("capability_version"), r.at("external_locks"));
         else if (op == "validate_block_header") {
             block_size(BlockHeader{
                 r.at("dataset"), r.at("dtype"), r.at("shape").get<std::vector<std::size_t>>(), 0});

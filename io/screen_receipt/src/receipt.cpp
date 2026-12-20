@@ -118,7 +118,10 @@ void identity(const Json& input, const Json& ctx, const Json& receipt) {
                      "preview_sha256"})
         if (b.at(key) != command.at(key))
             reject(attempt, std::string("/binding/") + key, "request binding differs");
-    if (b.at("request_sha256") != ctx.value("request_sha256", byte_hash(canonical(command))) ||
+    if (b.at("request_sha256") !=
+            (ctx.contains("origin")
+                 ? byte_hash(ctx.at("origin").at("request").get_ref<const std::string&>())
+                 : byte_hash(canonical(command))) ||
         b.at("command_hash") != typed_hash("command", command))
         reject(command.at("request_id"),
                "/binding/request_sha256",
@@ -140,6 +143,30 @@ void check_plan(const Json& input, const Json& context) {
     auto& plan = context.at("preview_snapshot");
     auto& selection = plan.at("selection");
     auto& command = context.at("submit_without_case");
+    keys(plan, {"context", "selection", "planned_cells"});
+    keys(command,
+         {"schema",
+          "project_id",
+          "request_id",
+          "op",
+          "task_id",
+          "design_id",
+          "design_parent_id",
+          "source_hash",
+          "input_hash",
+          "physics_hash",
+          "budget",
+          "probes",
+          "purpose",
+          "capability_version",
+          "method",
+          "object_map_version",
+          "checker_lock_sha256",
+          "preview_sha256"});
+    keys(selection.at("axes_m"), {"x", "y", "z"});
+    require(plan.at("planned_cells").is_number_integer() && plan.at("planned_cells").get<I>() > 0 &&
+                plan.at("planned_cells") <= command.at("budget").at("mesh_cells"),
+            "planned cells or budget");
     auto expected = command;
     for (auto k : {"op", "request_id", "preview_sha256"})
         expected.erase(k);
@@ -462,6 +489,7 @@ Json write_receipt(const fs::path& root,
         if (!partial)
             compare(pkg.data, supplied);
         auto model = model_file(input, plan, binding, pkg, origin.at("solver_version"));
+        validate_binding(binding, context, origin.at("solver_version"));
         auto receipt = report(
             input, binding, pkg, model, summary, context.at("submit_without_case").at("probes"));
         require(fs::create_directory(tx.stage / "artifacts"), "staging");
@@ -510,6 +538,7 @@ Json read_receipt(const fs::path& root, const Json& input, const Json& context) 
         require(receipt.at("result_hash") == typed_hash("result", receipt), "result digest");
         auto model = read_document(root / attachments[2]);
         auto binding = receipt.at("binding");
+        validate_binding(binding, context, model.at("definition").at("solver_version"));
         auto& plan = context.at("preview_snapshot");
         require(model.at("binding") == common(binding), "model binding");
         Tables data;
@@ -531,13 +560,19 @@ Json read_receipt(const fs::path& root, const Json& input, const Json& context) 
                                context.at("submit_without_case").at("probes"));
         auto& fees = receipt.at("cost");
         keys(fees, {"native_calls", "stages", "self_peak_rss_bytes", "self_step_rss_bytes"});
-        require(fees.at("native_calls") == 1 && fees.at("self_peak_rss_bytes").get<I>() > 0 &&
+        require(fees.at("native_calls").is_number_integer() &&
+                    fees.at("self_peak_rss_bytes").is_number_integer() &&
+                    fees.at("self_step_rss_bytes").is_number_integer() &&
+                    fees.at("stages").is_array() && fees.at("native_calls") == 1 &&
+                    fees.at("self_peak_rss_bytes").get<I>() > 0 &&
                     fees.at("self_step_rss_bytes").get<I>() > 0 && !fees.at("stages").empty(),
                 "cost");
         std::set<std::string> stages;
         for (auto& s : fees.at("stages")) {
             keys(s, {"name", "wall_s"});
-            require(stages.insert(s.at("name")).second && s.at("wall_s").get<double>() >= 0,
+            require(s.at("name").is_string() &&
+                        !s.at("name").get_ref<const std::string&>().empty() &&
+                        stages.insert(s.at("name")).second && s.at("wall_s").get<double>() >= 0,
                     "stage");
         }
         expected.update(subset(receipt, {"cost", "files", "result_hash"}));
