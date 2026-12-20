@@ -48,13 +48,8 @@ endif()
 if(NOT TARGET jsoncons::jsoncons)
     find_package(jsoncons CONFIG REQUIRED HINTS ${prefixes} PATH_SUFFIXES jsoncons)
 endif()
-find_package(OpenSSL REQUIRED COMPONENTS Crypto)
 
-# N1 has no installed private API. A packaged provider must explicitly
-# advertise the revision and private include directory on its target.
-if(NOT TARGET chipcae::struct_thermal AND NOT SCREEN_N1_ROOT)
-    find_package(ChipcaeStructThermal CONFIG QUIET)
-endif()
+# Use the same-repository target directly when provided by the parent.
 if(TARGET chipcae::struct_thermal)
     set(provider chipcae::struct_thermal)
     get_target_property(private_dir ${provider} CHIPCAE_N1_PRIVATE_DIR)
@@ -111,7 +106,7 @@ add_library(screen_operator_compare STATIC src/compare.cpp src/prototype_adapter
 target_include_directories(screen_operator_compare PUBLIC include PRIVATE "${private_dir}")
 target_compile_definitions(screen_operator_compare PRIVATE SCREEN_N1_REVISION="${n1_revision}")
 target_link_libraries(screen_operator_compare PRIVATE ${provider} Kokkos::kokkos
-    jsoncons::jsoncons OpenSSL::Crypto)
+    jsoncons::jsoncons)
 screen_target(screen_operator_compare)
 
 add_executable(screen_compare src/main.cpp)
@@ -146,3 +141,9 @@ if(CHIPCAE_BUILD_TESTS)
         ENVIRONMENT "OMP_NUM_THREADS=2;OMP_PROC_BIND=false;KOKKOS_NUM_THREADS=2"
         WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
 endif()
+
+# Reuse the repository streaming SHA-256 implementation.
+get_filename_component(screen_hash_root "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABSOLUTE)
+target_sources(screen_operator_compare PRIVATE "${screen_hash_root}/jobmgr/src/sha256.cpp")
+target_include_directories(screen_operator_compare PRIVATE
+    "${screen_hash_root}/jobmgr/include" "${screen_hash_root}/jobmgr/src")

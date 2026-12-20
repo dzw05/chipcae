@@ -1,4 +1,5 @@
 #include "driver.hpp"
+#include "sha256_stream.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -6,7 +7,6 @@
 #include <cstdio>
 #include <fstream>
 #include <jsoncons/json.hpp>
-#include <openssl/evp.h>
 #include <stdexcept>
 
 namespace chipcae::screen_compare::v1 {
@@ -34,17 +34,9 @@ Field read_f8(const std::filesystem::path& path) {
 }
 
 std::string sha256(std::string_view raw) {
-    unsigned char digest[EVP_MAX_MD_SIZE];
-    unsigned size = 0;
-    if (EVP_Digest(raw.data(), raw.size(), digest, &size, EVP_sha256(), nullptr) != 1 || size != 32)
-        throw std::runtime_error("SHA-256 failed");
-    std::string hex;
-    constexpr auto digits = "0123456789abcdef";
-    for (unsigned i = 0; i < size; ++i) {
-        hex += digits[digest[i] >> 4];
-        hex += digits[digest[i] & 15];
-    }
-    return hex;
+    chipcae::jobmgr::detail::Sha256 hash;
+    hash.update(raw);
+    return hash.hex_final();
 }
 
 namespace {
