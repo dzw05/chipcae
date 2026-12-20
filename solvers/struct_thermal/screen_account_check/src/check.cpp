@@ -154,6 +154,7 @@ std::vector<double> balance(const J& f, bool residual) {
     const std::array<const char*, 3> axes{"x", "y", "z"};
     const std::array<std::size_t, 3> steps{nz, nx * nz, 1};
     const std::array<std::size_t, 3> sizes{nx, f["axes"]["y"].size() - 1, nz};
+    std::array<std::size_t, 3> faces{};
     for (std::size_t c = 0; c < cells.size(); ++c)
         out[c] = -num(cells[c]["Q"]);
     for (std::size_t c = 0; c < cells.size(); ++c) {
@@ -176,6 +177,14 @@ std::vector<double> balance(const J& f, bool residual) {
             const double rb =
                 (num(f["axes"][axes[d]][at[d] + 2]) - num(f["axes"][axes[d]][at[d] + 1])) /
                 (2 * num(f["tensor"][tb][d]) * area);
+            if (residual) {
+                const auto key = std::array{"gx_W_K", "gy_W_K", "gz_W_K"}[d];
+                const auto& e = f["equation"];
+                require(e.contains(key) && e[key].is_array() && faces[d] < e[key].size() &&
+                            num(e[key][faces[d]]) == 1 / (ra + rb),
+                        "operator.conductance");
+                ++faces[d];
+            }
             const double power = (num(cells[c]["T"]) - num(cells[other]["T"])) / (ra + rb);
             out[c] += power;
             out[other] -= power;

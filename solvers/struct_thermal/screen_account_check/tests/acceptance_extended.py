@@ -167,6 +167,12 @@ def run(exe):
     bad = physical()
     bad['spot'] = dict(bounds=[0, .5], power=1)
     cases.append(('regression.truncated_spot', 'eccentric.moments', 'REJECT', bad, 'validation.reference'))
+    bad = physical()
+    bad['cells'][1]['T'] = 302
+    bad['equation']['x'] = [0, 2]
+    bad['equation']['gx_W_K'] = [4]
+    cases.append(('regression.residual_recorded_conductance', 'constant.original_residual',
+                  'REJECT', bad, 'operator.conductance'))
     with tempfile.TemporaryDirectory(prefix='account-physical-') as directory:
         for name, item, expected, fixture, diagnostic in cases:
             started = time.monotonic()
