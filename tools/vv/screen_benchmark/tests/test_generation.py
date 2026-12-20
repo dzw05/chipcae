@@ -163,3 +163,42 @@ for _kind in ("empty", "missing_dies", "missing_layers", "missing_materials", "m
               "duplicate_id", "bad_reference", "negative_volume", "nan", "inf", "overflow",
               "fractional_dimension", "unknown_schema", "unknown_key", "enum_case", "duplicate_key"):
     setattr(Generation, f"test_reject_{_kind}_before_allocation", invalid_test(_kind))
+
+
+class BuildIntegration(Acceptance):
+    def test_parent_inclusion_registers_exactly_one_test_with_required_properties(self):
+        import subprocess
+        from support import ROOT
+        parent = self.output / "parent"
+        parent.mkdir()
+        (parent / "CMakeLists.txt").write_text(
+            'cmake_minimum_required(VERSION 3.24)\n'
+            'project(benchmark_parent LANGUAGES CXX)\n'
+            'enable_testing()\n'
+            'add_subdirectory("${BENCHMARK_SOURCE}" benchmark)\n')
+        binary = self.output / "binary"
+        configured = subprocess.run(["cmake", "-S", str(parent), "-B", str(binary),
+                                     f"-DBENCHMARK_SOURCE={ROOT}", "-DCHIPCAE_BUILD_TESTS=ON"],
+                                    capture_output=True, text=True)
+        self.assertEqual(configured.returncode, 0, configured.stdout + configured.stderr)
+        listed = subprocess.run(["ctest", "--test-dir", str(binary), "--show-only=json-v1"],
+                                capture_output=True, text=True)
+        self.assertEqual(listed.returncode, 0, listed.stdout + listed.stderr)
+        tests = json.loads(listed.stdout)["tests"]
+        self.assertEqual([test["name"] for test in tests], ["screen_vv_benchmark"])
+        properties = {p["name"]: p["value"] for p in tests[0]["properties"]}
+        self.assertEqual(properties["TIMEOUT"], 300)
+        self.assertEqual(set(properties["LABELS"]), {"screen", "INT", "numerical"})
+
+    def test_requested_missing_production_dependency_must_fail_configuration(self):
+        import subprocess
+        from support import ROOT
+        configured = subprocess.run([
+            "cmake", "-S", str(ROOT), "-B", str(self.output / "missing-build"),
+            "-DCHIPCAE_BUILD_TESTS=ON", "-DSCREEN_BENCHMARK_BACKEND=structured",
+            f"-DSCREEN_BENCHMARK_ACCEPTED_BACKEND_ROOT={self.output / 'absent'}"],
+            capture_output=True, text=True)
+        self.assertNotEqual(configured.returncode, 0,
+                            "Requested missing production backend was silently ignored:\n" +
+                            configured.stdout + configured.stderr)
+        self.assertIn("accepted production backend", (configured.stdout + configured.stderr).lower())

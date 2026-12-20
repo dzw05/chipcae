@@ -58,3 +58,16 @@ require full process lifetime RSS, failure/recovery costs and all stages, separa
 interactive latency and batch throughput, declared nearest-rank P95, and no
 qualification time without qualification criteria. No million-cell solve is run:
 the formal 1e9-byte gate is exercised with scalar boundary records.
+
+Build integration assertions configure a small parent project and inspect CTest's
+JSON registry. A separate assertion requests the future CMake controls
+`SCREEN_BENCHMARK_BACKEND=structured` and
+`SCREEN_BENCHMARK_ACCEPTED_BACKEND_ROOT=<missing>`; configuration currently
+succeeds while warning that these variables are unused. This is an intentional
+red test for silent omission of a requested dependency. It adds no production
+configuration behavior. These nested commands use plain cmake/ctest names.
+
+The mutation control is a separate two-node thermal network, not a truncated
+24-cell physical case. Unit ground conductances and one unit shared conductance
+give A=[[2,-1],[-1,2]], b=[1,0], x=[2/3,1/3]; independent outward powers balance
+both nodes. The 3D source/readout scenarios use the full synthetic case instead.

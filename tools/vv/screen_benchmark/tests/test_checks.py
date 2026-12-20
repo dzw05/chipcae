@@ -212,3 +212,23 @@ def memory_test(value, expected):
 
 for _value, _expected in ((999999999, "PASS"), (1000000000, "PASS"), (1000000001, "FAIL")):
     setattr(Checks, f"test_million_cell_memory_{_value}", memory_test(_value, _expected))
+
+
+def error_cost_test(kind):
+    def test(self):
+        result = self.call("thermal_experiment", {"kind": kind, "backend": "synthetic/1",
+                           "reference_authorization": "independent-synthetic-reference"})
+        self.assertGreater(result["executed_cases"], 0)
+        self.assertGreater(len(result["errors"]), 0)
+        for value in result["errors"].values():
+            self.assertGreaterEqual(value, 0)
+            self.assertTrue(math.isfinite(value))
+        self.assertTrue(result["independent_reference"])
+        self.cost(result)
+        self.assertEqual(result["engineering_status"], "UNVERIFIED")
+        self.assertFalse(result["cell_savings_prove_speedup"])
+    return test
+
+
+for _kind in ("interlayer_oblique_gradient", "layered_1d", "local_source", "local_refinement"):
+    setattr(Checks, f"test_error_and_total_cost_{_kind}", error_cost_test(_kind))

@@ -24,7 +24,7 @@ MUTATIONS = {
 
 class Mutations(Acceptance):
     def test_valid_synthetic_control_retains_missing_engineering_evidence(self):
-        result = self.call("validate_evidence", {"case": fixture("synthetic.json"),
+        result = self.call("validate_evidence", {"case": fixture("evidence_problem.json"),
                                                "evidence": fixture("valid_evidence.json")})
         self.assertEqual(result["harness_status"], "PASS")
         self.assertEqual(result["engineering_status"], "UNVERIFIED")
@@ -50,7 +50,7 @@ class Mutations(Acceptance):
 def mutation_test(name):
     def test(self):
         control = fixture("valid_evidence.json")
-        payload = {"case": fixture("synthetic.json"), "evidence": control}
+        payload = {"case": fixture("evidence_problem.json"), "evidence": control}
         valid = self.call("validate_evidence", payload)
         self.assertEqual(valid["harness_status"], "PASS", "Checker must accept valid control first")
         key, value, diagnostic = MUTATIONS[name]
