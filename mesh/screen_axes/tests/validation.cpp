@@ -225,7 +225,7 @@ void geometry(Suite& s) {
         input.blocks[1].id = Id{9007199254740991};
         auto seed = coverage_seed();
         seed.y_m.insert(seed.y_m.begin() + 1, um(80));
-        auto p = success(plan_mesh(input, seed, {}));
+        auto p = success(check, plan_mesh(input, seed, {}));
         check(p.block_source_id == std::vector<Id>{2, 0, 0, -1, -1, 0, 9007199254740991},
               "legal contacts, largest safe id and split background");
         check(p.block_region.at(1) == p.block_region.at(2), "split background has one region");
@@ -320,15 +320,15 @@ void tensors(Suite& s) {
             "/material_evidence",
             "case",
             "");
-    s.run("legacy_scalar", 24, [](Check& check) {
+    s.run("legacy_scalar", 16, [](Check& check) {
         auto input = coverage_input();
         input.blocks.clear();
         auto a = plan_mesh(input, coverage_seed(), {});
         auto supplied = input.material_evidence;
         input.material_evidence.reset();
         auto b = plan_mesh(input, coverage_seed(), {});
-        check(success(std::move(a)).material_evidence == supplied, "optional evidence lost");
-        check(!success(std::move(b)).material_evidence, "fabricated evidence");
+        check(success(check, std::move(a)).material_evidence == supplied, "optional evidence lost");
+        check(!success(check, std::move(b)).material_evidence, "fabricated evidence");
     });
     s.run("tensor_order", 24, [](Check& check) {
         auto input = coverage_input();
@@ -341,7 +341,7 @@ void tensors(Suite& s) {
             d.material_id = "铜";
         input.dies[1].id = "d1";
         std::reverse(input.materials.begin(), input.materials.end());
-        auto p = success(plan_mesh(input, coverage_seed(), {}));
+        auto p = success(check, plan_mesh(input, coverage_seed(), {}));
         check(p.tensors.size() == 3 && p.tensors[0].material_id == "M1" &&
                   p.tensors[1].material_id == "m1" && p.tensors[2].material_id == "铜",
               "UTF-8 order and case-sensitive identities");

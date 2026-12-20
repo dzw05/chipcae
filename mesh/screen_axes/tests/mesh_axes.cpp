@@ -82,11 +82,20 @@ void indexing(Suite& suite) {
 
 void axes(Suite& suite) {
     suite.run("mandatory_axes", 24, [](Check& check) {
-        auto p = success(plan_mesh(coverage_input(), coverage_seed(), {}));
+        auto p = success(check, plan_mesh(coverage_input(), coverage_seed(), {}));
         check(p.shape == Shape{4, 3, 2}, "dimensions after insertion");
         check_axis(check, p.axes.x_m, {0, um(80), um(160), um(240), um(320)});
         check_axis(check, p.axes.y_m, {0, um(80), um(160), um(240)});
         check_axis(check, p.axes.z_m, {0, um(40), um(80)});
+    });
+    suite.run("physical_layer_order", 24, [](Check& check) {
+        auto input = coverage_input();
+        std::reverse(input.layers.begin(), input.layers.end());
+        auto p = success(check, plan_mesh(input, coverage_seed(), {}));
+        check(p.block_source_id == std::vector<Id>{-1, -1, 0, 2, 10, 0}, "layers reordered by id");
+        check(p.block_bounds.at(0) == Bounds{0, 2, 0, 2, 0, 1} &&
+                  p.block_bounds.at(3) == Bounds{0, 2, 0, 1, 1, 2},
+              "wrong z intervals after reversing stack");
     });
     suite.run("nonuniform_f8", 60, [](Check& check) {
         auto input = coverage_input();
@@ -96,7 +105,7 @@ void axes(Suite& suite) {
         const auto adjacent = std::nextafter(um(160), um(320));
         AxisSeed seed{
             {0, um(120), adjacent, um(307), um(320)}, {0, um(5), um(240)}, {0, um(10), um(80)}};
-        auto p = success(plan_mesh(input, seed, {}));
+        auto p = success(check, plan_mesh(input, seed, {}));
         check(p.shape == Shape{5, 4, 3}, "nonuniform dimensions");
         check_axis(check, p.axes.x_m, {0, um(120), um(160), adjacent, um(307), um(320)});
         check_axis(check, p.axes.y_m, {0, um(5), um(80), um(160), um(240)});
@@ -119,8 +128,8 @@ void axes(Suite& suite) {
         auto with = plan_mesh(input, coverage_seed(), {});
         input.dies[0].spots.clear();
         auto without = plan_mesh(input, coverage_seed(), {});
-        auto a = success(std::move(with));
-        auto b = success(std::move(without));
+        auto a = success(check, std::move(with));
+        auto b = success(check, std::move(without));
         check_axis(check, a.axes.x_m, b.axes.x_m);
         check_axis(check, a.axes.y_m, b.axes.y_m);
         check_axis(check, a.axes.z_m, b.axes.z_m);
@@ -171,6 +180,38 @@ bool unique_cover(std::span<const Bounds> boxes) {
     return row == owners.size();
 }
 
+// Reconstruct input supports from the actual source and region columns.
+// The independent reference uses the fixture's integer 80 um pitch.
+void reconstruct(Check& check, const MeshInput& input, const MeshPlan& p) {
+    using Key = std::pair<Id, std::string>;
+    std::map<Key, std::set<Cell>> wanted, got;
+    auto add_rect = [&](Key key, const std::string& layer, const Rect& rect) {
+        for (Id j = 0; j < 3; ++j)
+            for (Id i = 0; i < 4; ++i)
+                if (rect[0] <= 80 * i && 80 * (i + 1) <= rect[2] && rect[1] <= 80 * j &&
+                    80 * (j + 1) <= rect[3])
+                    wanted[key].insert({i, j, layer == "L1" ? 0 : 1});
+    };
+    for (const auto& b : input.blocks)
+        add_rect({std::get<Id>(b.id), ""}, b.layer_id, b.rect_um);
+    for (const auto& d : input.dies)
+        add_rect({-1, d.id}, d.layer_id, d.rect_um);
+    for (std::size_t b = 0; b < p.block_id.size(); ++b) {
+        const Id source = p.block_source_id[b];
+        if (source == 0)
+            continue;
+        const auto& r = p.regions.at(static_cast<std::size_t>(p.block_region[b]));
+        auto& group = got[{source, r.die_id.value_or("")}];
+        auto [x0, x1, y0, y1, z0, z1] = p.block_bounds[b];
+        for (Id k = z0; k < z1; ++k)
+            for (Id j = y0; j < y1; ++j)
+                for (Id i = x0; i < x1; ++i)
+                    group.insert({i, j, k});
+    }
+    check(wanted.size() == 4 && got == wanted,
+          "source groups do not reconstruct input blocks and dies");
+}
+
 void provenance(Check& check, const MeshPlan& p) {
     check(p.regions.size() == 6 && p.tensors.size() == 3, "region or used tensor count");
     std::set<std::string> sides;
@@ -198,8 +239,6 @@ void provenance(Check& check, const MeshPlan& p) {
         for (double k : t.diag)
             check(exact(k, conductivity[tensor]), "scalar tensor diagonal");
     }
-    // Matching the complete cell sets by source also reconstructs the two
-    // input rectangles and the two die footprints (including zero-power D2).
     std::size_t visited = 0;
     visit_cells(p, [&](const CellOwner& cell) {
         const auto b = static_cast<std::size_t>(owners.at(visited));
@@ -227,13 +266,14 @@ void coverage(Suite& suite, const char* output) {
     });
     suite.run("coverage", 24, [=](Check& check) {
         auto input = coverage_input();
-        auto p = success(plan_mesh(input, coverage_seed(), {}));
+        auto p = success(check, plan_mesh(input, coverage_seed(), {}));
         check(p.block_id.size() == 6 && p.block_source_id.size() == 6 &&
                   p.block_region.size() == 6 && p.block_tensor.size() == 6,
               "block column lengths");
         check(unique_cover(p.block_bounds), "missing, duplicate or misplaced cell");
         check(std::ranges::equal(bounds, p.block_bounds), "sorted maximal half-open bounds");
         provenance(check, p);
+        reconstruct(check, input, p);
         check(p.material_evidence == input.material_evidence, "evidence bytes or order lost");
         fixture::write_plan(p, output);
     });
@@ -243,7 +283,7 @@ void coverage(Suite& suite, const char* output) {
             block.rect_um[3] = 240;
         auto seed = coverage_seed();
         seed.y_m.insert(seed.y_m.begin() + 1, um(80));
-        auto p = success(plan_mesh(input, seed, {}));
+        auto p = success(check, plan_mesh(input, seed, {}));
         check(p.regions.size() == 5 && p.tensors.size() == 2, "empty L1 background or unused M1");
         check(p.block_source_id == std::vector<Id>{2, 10, -1, -1, 0}, "replaced layer sources");
         check(p.tensors[0].material_id == "M2" && p.tensors[1].material_id == "M3",

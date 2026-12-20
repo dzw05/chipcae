@@ -58,9 +58,9 @@ void capacity_tests(Suite& suite) {
                 return plan_mesh(input, seed, limits);
             }();
             if (allowed) {
-                auto p = success(std::move(result));
+                auto p = success(check, std::move(result));
                 check(p.shape == shape, "capacity plan shape");
-                check(success(checked_cells(p.shape, limits)) == static_cast<Id>(count),
+                check(success(check, checked_cells(p.shape, limits)) == static_cast<Id>(count),
                       "capacity count");
             } else {
                 check(allocations == 0, "allocated cell storage before limit rejection");
@@ -92,8 +92,8 @@ void capacity_tests(Suite& suite) {
     invalid("id_narrowing", [] { return checked_cells({1ULL << 62, 2, 1}, {}); });
     invalid("byte_overflow", [] { return checked_bytes((1ULL << 61) + 1, sizeof(double)); });
     suite.run("valid_counts", 24, [](Check& check) {
-        check(success(checked_cells({2, 3, 4}, {})) == 24, "small checked product");
-        check(success(checked_bytes(24, sizeof(double))) == 192, "valid byte count");
+        check(success(check, checked_cells({2, 3, 4}, {})) == 24, "small checked product");
+        check(success(check, checked_bytes(24, sizeof(double))) == 192, "valid byte count");
     });
 }
 } // namespace acceptance

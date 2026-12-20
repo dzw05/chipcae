@@ -57,9 +57,11 @@ struct Suite {
 };
 
 template <class T>
-T success(Result<T> result) {
-    if (const auto* error = std::get_if<Error>(&result))
-        throw std::runtime_error("expected success, got " + error->code + " " + error->field);
+T success(Check& check,
+          Result<T> result,
+          std::source_location where = std::source_location::current()) {
+    const auto* error = std::get_if<Error>(&result);
+    check(!error, error ? "expected success, got " + error->code + " " + error->field : "", where);
     return std::get<T>(std::move(result));
 }
 

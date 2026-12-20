@@ -9,7 +9,7 @@ import time
 
 LEAF = Path(__file__).resolve().parents[1]
 REQUIRED = set("""
-transpose_control cell_order inverse_dof neighbours mandatory_axes nonuniform_f8 spot_edges
+transpose_control cell_order inverse_dof neighbours mandatory_axes physical_layer_order nonuniform_f8 spot_edges
 allocation_control below_cap at_cap above_cap reservation budget zero_x zero_y zero_z
 xy_overflow xyz_overflow id_narrowing byte_overflow valid_counts
 coverage_controls coverage full_replacement
