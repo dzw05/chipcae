@@ -14,7 +14,8 @@ int main() {
                     [&](std::string_view) { return current.at("rule_fixture").to_string(); });
     Object result;
     try {
-        for (const auto& request : Object::parse(line).at("history").array_range()) {
+        const auto envelope = Object::parse(line);
+        for (const auto& request : envelope.at("history").array_range()) {
             current = request;
             if (request.contains("fault")) {
                 result = failure("IO_ERROR", "/", "injected persistence failure");
