@@ -1,0 +1,113 @@
+# Offline ECAD trace projection
+
+`screen-trace-real` imports authorized artwork, projects metal and records evidence.
+It never starts a thermal solve. All runs keep `eligible=false`, real-board and
+`screen_sources` status UNVERIFIED. The runner publishes no executable screening
+capability. Copper volume and connectivity still need independent verification,
+a threshold ruling where applicable and method-specific dual signoff.
+
+## Build and run
+
+Use a reviewed mainline tree containing `map_traces`. Before linking, check its
+review, actual merge commit, mapper header SHA-256 and library origin. The
+in-flight mapper branch is a read-only interface reference. Missing development
+files or a background target without the mapper stop configuration. No stub
+or fallback algorithm is provided.
+
+```sh
+cmake -S mesh/background/screen_real_trace -B build/c1218-trace-real -DCHIPCAE_BUILD_TESTS=ON
+cmake --build build/c1218-trace-real -j2
+ctest --test-dir build/c1218-trace-real --output-on-failure --no-tests=error -R '^screen_trace_real$'
+build/c1218-trace-real/screen-trace-real --manifest "$SCREEN_BOARD_MANIFEST" --output build/c1218-trace-real/real
+```
+
+Standalone configuration uses the containing repository by default. Set
+`CHIPCAE_TRACE_ROOT` to select a compatible checkout and `CMAKE_PREFIX_PATH`
+for jsoncons and ECAD dependencies. The source build uses the repository's
+Clipper2, static miniz and Expat discovery. An integrating parent can supply
+`chipcae_mesh_background`, `chipcae_stack`, `chipcae::geometry_ecad` and
+`jsoncons` before `add_subdirectory`. A development package selected by
+`chipcae_DIR` must export those targets. Set `CHIPCAE_TRACE_INCLUDE`,
+`CHIPCAE_TRACE_IO_INCLUDE` and `CHIPCAE_TRACE_STACK_SCHEMA` to matching
+development files if outside the tree. An executable-only package is insufficient.
+The build directory records header provenance and the resolved library path
+in `mapper-<configuration>.txt`. Retain the linked library's digest with the
+build log. The CLI uses POSIX file APIs. The RSS test requires GNU time and Linux procfs.
+
+## Local manifest
+
+[manifest-v1.schema.json](manifest-v1.schema.json) describes a complete request.
+The reader additionally checks duplicate keys, references, finite binary64
+values and ECAD consistency. [fixtures/generate.py](fixtures/generate.py)
+generates synthetic examples. From the repository root, create a fresh one with
+
+```sh
+python3 -B - <<'PY'
+import json, sys
+from pathlib import Path
+sys.path.insert(0, "mesh/background/screen_real_trace/fixtures")
+import generate
+directory = Path("build/c1218-trace-real/example")
+data = generate.board(directory, "ring")
+(directory / "manifest.json").write_text(json.dumps(data), encoding="utf-8")
+PY
+```
+
+* Supply one IPC XML file or an ODB++ ZIP as the original. For directory jobs,
+  package the job into a single archive and retain its exact bytes. The fixture
+  uses sorted member names, fixed ZIP timestamps and stored members. The raw
+  layout hash covers the complete original, including archive metadata.
+* Resolve file paths against the manifest directory. The board owner supplies
+  the authorization document and trusted manifest. The runner checks the
+  nonempty document's length and SHA-256 before opening artwork. Human review
+  of the authorization's scope remains external. References must name distinct
+  files with unique case-sensitive logical names. Keep real inputs and output
+  directories outside public source control.
+* The two import product names are distinct relative basenames. The reader
+  consumes private snapshots of verified bytes and regenerates both products.
+  The stack references the polyset by name and digest. Layer order and source
+  thickness must agree with the manifest. For planar copper layers the stated
+  copper thickness equals the layer thickness. Dielectrics specify zero even
+  where a vertical barrel crosses them. Material IDs refer to mapped base or
+  inclusion roles. Supply positive constant scalar conductivity for each.
+* Preserve layer and connection order. Supply a connection source even for an
+  empty list. Imported circular vias match the importer's unique ID, endpoints,
+  position, outer diameter, radial wall thickness and barrel metal. Their rings
+  stay exclusively in the polyset. Supplemental rings use micrometres on the
+  exported DBU lattice and nonzero winding, with reversed winding for holes.
+  The mapper unions separate features across inclusive endpoint spans in either
+  direction. Unsupported features, unresolved ownership and mixed inclusion
+  metals in one layer cannot be silently approximated.
+* Grid axes are strictly increasing in metres. Include zero, every stack
+  interface and the top in z. The structured cell limit is one million.
+  Supported outputs are scalar and diag3. The optional recovery file identifies
+  an existing rule and supplies no result field.
+
+## Output and checks
+
+Exit 0 means the projection was written or an identical verified run was
+replayed. Exit 77 records missing artwork, authorization or connection evidence
+with the responsible party and no projection. Other failures report the field
+and reason on stderr. Run directories are immutable. Use a new directory for
+changed input. The writer compares prior files and the sealed evidence, retaining
+the original timings on replay.
+
+`evidence.json` and `evidence.sha256` bind source references, ordered inputs,
+import products, risks, costs and typed little-endian binary files. The six
+cell arrays have C shape [ny,nx,nz]. The material table holds three components
+per zero-based material ID. Axes and volumes use metres and cubic metres.
+Native trace-mapping/1 signatures describe the mapper's own order.
+
+For each structural node, hash the RFC 8785 UTF-8 encoding of
+`["trace-<node>","screen-c14n/1",{"depends_on":[...],"data":...}]` with SHA-256.
+Layout binds the original digest to source, layers, connection source and
+connections. Equivalent binds layout and material-map digests to materials in
+UTF-8 ID order and representation. Projection binds equivalent to array shapes,
+types, storage order, lengths and digests. Recovery binds projection and rule
+digests to an empty object. Absent recovery stays null with a missing record.
+
+The aggregate runs the same CLI for fixtures and negative cases, checks
+independent cell and layer integrals and records per-process costs in
+`trace-real-costs.jsonl`. The million-cell case measures launch through exit,
+including raw artwork, mapping and writing. Report synthetic errors separately
+from formal numerical and authorized-board acceptance.
