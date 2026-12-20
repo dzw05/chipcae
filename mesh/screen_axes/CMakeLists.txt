@@ -11,7 +11,8 @@ function(screen_axes_warnings target)
         $<$<AND:$<BOOL:${CHIPCAE_WARNINGS_AS_ERRORS}>,$<CXX_COMPILER_ID:MSVC>>:/WX>)
 endfunction()
 
-add_library(chipcae_screen_axes_v1 STATIC tests/unimplemented.cpp)
+add_library(chipcae_screen_axes_v1 STATIC
+    src/validate.cpp src/axes.cpp src/blocks.cpp src/topology.cpp)
 add_library(chipcae::screen_axes_v1 ALIAS chipcae_screen_axes_v1)
 target_compile_features(chipcae_screen_axes_v1 PUBLIC cxx_std_20)
 target_include_directories(chipcae_screen_axes_v1 PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
