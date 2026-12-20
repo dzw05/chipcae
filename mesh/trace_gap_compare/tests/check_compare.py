@@ -218,7 +218,7 @@ def check_reports(inputs, output):
                  "temperature_cells staircase_error_dbu3 overlap_dbu2 gap_width_dbu "
                  "local_solves local_max_residual",
                  "path_status gap_status extraction_gap_status normal sides sections_dbu branch_y_dbu coarse_pitch_dbu extraction_pitch_dbu")
-    performance = table(output / "performance.csv", KEY, KEYS, "wall_s peak_rss_kib extraction_cells")
+    performance = table(output / "performance.csv", KEY, KEYS, "wall_s peak_rss_kib peak_virtual_kib extraction_cells")
     convergence = table(output / "reference_convergence.csv", "fixture revision metric",
                         list(product(FIXTURES, REVISIONS, METRICS)), "mid_minus_initial fine_minus_mid")
     ranks = table(output / "rankings.csv", "fixture method metric",
@@ -239,6 +239,10 @@ def check_reports(inputs, output):
                     near(rows[key][field], rows["shared", r, method, level][field], (key, field))
             perf = performance[key]
             require(perf["wall_s"] > 0 and perf["peak_rss_kib"] > 0, f"{key}: timing or RSS")
+            # A peak from the launcher before exec can exceed the worker's entire
+            # virtual address space. This check sets no machine-specific RSS limit.
+            require(perf["peak_rss_kib"] <= perf["peak_virtual_kib"],
+                    f"{key}: worker RSS exceeds virtual peak {perf}")
             count = perf["extraction_cells"]
             require(count.is_integer() and count >= 0, f"{key}: extraction count")
             if method in ("fraction", "network", "local_field"):
@@ -259,6 +263,14 @@ def check_reports(inputs, output):
         check_rank(rank, reference(f, "before", metric), reference(f, "after", metric),
                    rows[f, "before", method, "coarse"][metric],
                    rows[f, "after", method, "coarse"][metric], (f, method, metric))
+
+    wide = table(output / "window_rankings.csv", "fixture method metric",
+                 list(product(FIXTURES, ["local_field"], METRICS)), "delta reference_delta",
+                 "reference_order method_order reversal conclusion")
+    for (f, method, metric), rank in wide.items():
+        check_rank(rank, reference(f, "before", metric), reference(f, "after", metric),
+                   rows[f, "before", method, "wide"][metric],
+                   rows[f, "after", method, "wide"][metric], (f, method, metric, "wide"))
 
     manifest = json.loads((output / "manifest.json").read_bytes())
     for name, sha in (("mapping", "c4106a7334a699731cd207173f4f6b98857a6e27"),

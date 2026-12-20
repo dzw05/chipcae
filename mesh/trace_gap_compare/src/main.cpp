@@ -57,7 +57,18 @@ json run(const Fixture& c, std::string_view method, std::string_view resolution)
     rusage usage{};
     if (getrusage(RUSAGE_SELF, &usage) != 0)
         throw std::runtime_error("cannot obtain peak RSS");
+    std::ifstream status("/proc/self/status");
+    std::string key;
+    long peak_virtual = 0;
+    while (status >> key) {
+        if (key == "VmPeak:") {
+            status >> peak_virtual;
+            break;
+        }
+        std::getline(status, key);
+    }
     json row;
+    row["peak_virtual_kib"] = peak_virtual;
     row["wall_s"] = seconds;
     row["peak_rss_kib"] = usage.ru_maxrss;
     row["extraction_cells"] = d.extraction_cells;

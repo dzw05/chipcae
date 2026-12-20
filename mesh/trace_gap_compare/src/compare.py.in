@@ -20,7 +20,7 @@ RUNS = [(m, "coarse") for m in METHODS] + [("local_field", "wide")]
 RUNS += [("reference", level) for level in LEVELS]
 METRICS = ("drop_K", "specimen_K_W", "total_K_W")
 KEY = ("fixture", "revision", "method", "resolution")
-PERFORMANCE = ("wall_s", "peak_rss_kib", "extraction_cells")
+PERFORMANCE = ("wall_s", "peak_rss_kib", "peak_virtual_kib", "extraction_cells")
 os.environ.update(OMP_NUM_THREADS="1", OMP_PROC_BIND="false")
 sys.dont_write_bytecode = True
 
