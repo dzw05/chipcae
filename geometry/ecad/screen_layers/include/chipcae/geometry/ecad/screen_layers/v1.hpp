@@ -10,7 +10,7 @@
 #include <vector>
 
 namespace chipcae::geometry::ecad::screen_layers {
-// Provisional leaf-only test seam; no existing I1/I25 type is extended.
+// Leaf-owned v1 interface; no existing I1/I25 type is extended.
 struct InputRefV1 {
     std::filesystem::path file;
     std::string sha256;
@@ -83,6 +83,13 @@ struct RequirementV1 {
     std::string method, item, status, source, missing, responsible_role;
 };
 struct ProjectionV1 {
+    // Sealed producer associations and SI axes retained for independent replay.
+    InputRefV1 material_map;
+    std::vector<LayerSourceV1> sources;
+    std::vector<MaterialV1> materials;
+    std::vector<std::string> expected_layers;
+    std::vector<double> x_m, y_m;
+    double dbu_m = 0;
     std::vector<LayerV1> layers;
     std::vector<double> z_m;
     std::vector<BlockV1> material_blocks;
