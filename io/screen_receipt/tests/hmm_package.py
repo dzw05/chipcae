@@ -114,6 +114,21 @@ with tempfile.TemporaryDirectory(dir=output) as root:
     checks = got['receipt']['checks']
     if checks['residual_relative'] != 0 or checks['side_W']['zmin'] != .5 or checks['global_W'] != 0:
         raise AssertionError(checks)
+    failures = []
+    for group, key, replacement in [
+            ('binding', 'extra', 1), ('binding', 'native_calls', 2),
+            ('binding', 'pid', 0), ('binding', 'start_sha256', 'invalid'),
+            ('cost', 'self_step_rss_bytes', 10.5), ('model', 'reuse', [None])]:
+        broken = copy.deepcopy(got['receipt'])
+        broken[group][key] = replacement
+        del broken['result_hash']
+        broken['result_hash'] = digest('result', broken)
+        (Path(root)/'receipt.json').write_text(json.dumps(broken))
+        rejected = call('read_receipt', path=root, expected_case=case, expected_context=ctx)
+        if rejected.get('ok') or not rejected.get('publication_blocked'):
+            failures.append((group, key))
+    if failures:
+        raise AssertionError(f'resealed corruptions accepted: {failures}')
 for path in ('/eq/A_W_K', '/local/load_W', '/face/out_lo_W', '/eq/lambda_K', '/cv/T_cell_K'):
     with tempfile.TemporaryDirectory(dir=output) as root:
         bad = copy.deepcopy(rows)
