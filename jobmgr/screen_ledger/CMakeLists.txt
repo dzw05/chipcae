@@ -37,7 +37,13 @@ option(CHIPCAE_BUILD_TESTS "Build ledger acceptance tests" ON)
 if(CHIPCAE_BUILD_TESTS)
     enable_testing()
     find_package(Python3 3 REQUIRED COMPONENTS Interpreter)
+    add_executable(screen_ledger_test_executor tests/executor.cpp)
+    target_link_libraries(screen_ledger_test_executor PRIVATE screen_ledger)
     add_executable(screen_ledger_test_subject tests/subject.cpp)
+    target_compile_definitions(screen_ledger_test_subject PRIVATE
+        SCREEN_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+        SCREEN_TEST_EXECUTOR="$<TARGET_FILE:screen_ledger_test_executor>")
+    add_dependencies(screen_ledger_test_subject screen_ledger_test_executor)
     target_compile_features(screen_ledger_test_subject PRIVATE cxx_std_20)
     target_link_libraries(screen_ledger_test_subject PRIVATE screen_ledger)
     target_compile_options(screen_ledger_test_subject PRIVATE

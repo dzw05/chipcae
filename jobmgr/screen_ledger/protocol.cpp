@@ -1,5 +1,6 @@
 #include "protocol.hpp"
 
+#include <cmath>
 #include <jsoncons/json_cursor.hpp>
 #include <map>
 #include <set>
@@ -14,32 +15,57 @@ std::string text(const Json& j, std::string_view key, std::string fallback) {
 }
 Json parse_strict(std::string_view bytes) {
     try {
+        if (bytes.starts_with("\xef\xbb\xbf"))
+            throw Rejection("INPUT_INVALID", "envelope", "", "", "UTF-8 BOM is forbidden");
         const std::string owned(bytes);
         jsoncons::json_string_cursor cursor{owned};
-        std::vector<std::set<std::string>> keys;
-        std::string duplicate, addressing, current_key;
+        struct Frame {
+            bool array;
+            std::string path, key;
+            std::size_t index = 0;
+            std::set<std::string> keys;
+        };
+        std::vector<Frame> frames;
+        std::string duplicate, addressing;
+        auto escape = [](std::string_view key) {
+            std::string out;
+            for (char c : key)
+                out += c == '~' ? "~0" : c == '/' ? "~1" : std::string(1, c);
+            return out;
+        };
+        auto value_path = [&]() {
+            if (frames.empty())
+                return std::string{};
+            auto& p = frames.back();
+            return p.path + "/" + (p.array ? std::to_string(p.index++) : escape(p.key));
+        };
         for (; !cursor.done(); cursor.next()) {
             const auto& e = cursor.current();
             switch (e.event_type()) {
             case jsoncons::staj_event_type::begin_object:
-                keys.emplace_back();
+            case jsoncons::staj_event_type::begin_array: {
+                const auto path = value_path();
+                frames.push_back(
+                    {e.event_type() == jsoncons::staj_event_type::begin_array, path, {}, 0, {}});
                 break;
+            }
             case jsoncons::staj_event_type::end_object:
-                keys.pop_back();
+            case jsoncons::staj_event_type::end_array:
+                frames.pop_back();
                 break;
             case jsoncons::staj_event_type::key: {
                 const auto k = e.get<std::string>();
-                if (!keys.back().insert(k).second && duplicate.empty())
-                    duplicate = "/" + k;
-                current_key = k;
+                auto& p = frames.back();
+                if (!p.keys.insert(k).second && duplicate.empty())
+                    duplicate = p.path + "/" + escape(k);
+                p.key = k;
                 break;
             }
-            case jsoncons::staj_event_type::string_value:
-                if (keys.size() == 1 && current_key == "request_id")
-                    addressing = e.get<std::string>();
-                current_key.clear();
-                break;
             default:
+                if (e.event_type() == jsoncons::staj_event_type::string_value &&
+                    frames.size() == 1 && !frames.back().array && frames.back().key == "request_id")
+                    addressing = e.get<std::string>();
+                value_path();
                 break;
             }
         }
@@ -69,7 +95,19 @@ Json reject(const Json& c, const Rejection& e) {
     item["field"] = e.field;
     item["reason"] = e.what();
     item["next_action"] = "inspect original evidence and correct the addressed field";
-    item["scope"] = "request";
+    const std::map<std::string, std::string> scopes{{"BUDGET_EXCEEDED", "dispatch"},
+                                                    {"BUSY", "dispatch"},
+                                                    {"STALE_FIELD", "query"},
+                                                    {"POINT_MISSING", "point"},
+                                                    {"IDENTITY_AMBIGUOUS", "mapping"},
+                                                    {"REFERENCE_MISSING", "temperature"},
+                                                    {"RESULT_UNAVAILABLE", "read"},
+                                                    {"INTEGRITY_FAILED", "publication"},
+                                                    {"PERSISTENCE_FAILED", "publication"},
+                                                    {"EXECUTION_FAILED", "execution"},
+                                                    {"CANCELLED", "publication"},
+                                                    {"VERIFICATION_FAILED", "publication"}};
+    item["scope"] = scopes.contains(e.code) ? scopes.at(e.code) : "request";
     Json r = envelope(c, "rejected");
     for (const auto& p : item.object_range())
         r[p.key()] = p.value();
@@ -128,5 +166,58 @@ void validate_envelope(const Json& c) {
     for (const auto& k : allowed)
         if (k != "field" && !c.contains(k))
             fail("INPUT_INVALID", "/" + k, "required key absent");
+    for (const auto* k : {"task_id",
+                          "attempt_id",
+                          "generation",
+                          "result_id",
+                          "die_id",
+                          "rule_version",
+                          "design_id",
+                          "source_hash",
+                          "input_hash",
+                          "physics_hash",
+                          "purpose",
+                          "capability_version",
+                          "object_map_version",
+                          "method",
+                          "checker_lock_sha256",
+                          "preview_sha256"})
+        if (c.contains(k) && text(c, k).empty())
+            fail("INPUT_INVALID", std::string("/") + k, "required nonempty string");
+    if (op == "preview" || op == "submit") {
+        if (!c.at("design_parent_id").is_null() && text(c, "design_parent_id").empty())
+            fail("INPUT_INVALID", "/design_parent_id", "parent must be null or a nonempty string");
+        if (!c.at("case").is_object())
+            fail("INPUT_INVALID", "/case", "expected object");
+        if (!c.at("budget").is_object())
+            fail("INPUT_INVALID", "/budget", "expected object");
+        if (!c.at("probes").is_array())
+            fail("INPUT_INVALID", "/probes", "expected list");
+        const std::set<std::string> budget_keys{"heat_solves", "mesh_cells", "total_heat_cells"};
+        for (const auto& p : c.at("budget").object_range())
+            if (!budget_keys.contains(std::string(p.key())))
+                fail("INPUT_INVALID", "/budget/" + std::string(p.key()), "unknown budget key");
+        for (const auto& k : budget_keys) {
+            if (!c.at("budget").contains(k) || !c.at("budget").at(k).is_number())
+                fail("INPUT_INVALID", "/budget/" + k, "safe nonnegative integer required");
+            const auto v = c.at("budget").at(k).as<double>();
+            if (!std::isfinite(v) || v < 0 || v > 9007199254740991.0 || std::floor(v) != v)
+                fail("INPUT_INVALID", "/budget/" + k, "safe nonnegative integer required");
+        }
+        for (const auto* k : {"source_hash",
+                              "input_hash",
+                              "physics_hash",
+                              "checker_lock_sha256",
+                              "preview_sha256"}) {
+            if (!c.contains(k))
+                continue;
+            const auto hash = text(c, k);
+            if (hash.size() != 64 ||
+                hash.find_first_not_of("0123456789abcdef") != std::string::npos)
+                fail("INPUT_INVALID", std::string("/") + k, "lowercase SHA-256 required");
+        }
+    }
+    if (op == "read" && c.contains("field") && !c.at("field").is_object())
+        fail("INPUT_INVALID", "/field", "expected active field binding object");
 }
 } // namespace chipcae::screen

@@ -74,7 +74,16 @@ void Store::point(std::string_view b, std::string_view op) const {
 void Store::install(std::string_view relative, std::string_view bytes, std::string_view boundary) {
     if (uncertain_)
         throw std::runtime_error("store requires reopen after uncertain installation");
+    install_stream(relative, [&](const Sink& sink) { sink(bytes); }, boundary);
+}
+void Store::install_stream(std::string_view relative,
+                           const Producer& produce,
+                           std::string_view boundary) {
+    if (uncertain_)
+        throw std::runtime_error("store requires reopen after uncertain installation");
     jobmgr::check_snapshot_ref(relative);
+    if (relative.empty() || std::filesystem::path(relative).filename().empty())
+        throw std::runtime_error("empty object reference");
     const auto destination = root_ / relative;
     durable_directory(destination.parent_path());
     const auto temp = destination.parent_path() / (".stage-" + jobmgr::make_run_id());
@@ -82,14 +91,17 @@ void Store::install(std::string_view relative, std::string_view bytes, std::stri
     check(fd >= 0, "exclusive temporary open");
     bool installed = false;
     try {
-        while (!bytes.empty()) {
-            point(boundary, "short-write");
-            const auto n = write(fd, bytes.data(), std::min<std::size_t>(bytes.size(), 1U << 20));
-            if (n < 0 && errno == EINTR)
-                continue;
-            check(n > 0, "write");
-            bytes.remove_prefix(static_cast<std::size_t>(n));
-        }
+        produce([&](std::string_view bytes) {
+            while (!bytes.empty()) {
+                point(boundary, "short-write");
+                const auto n =
+                    write(fd, bytes.data(), std::min<std::size_t>(bytes.size(), 1U << 20));
+                if (n < 0 && errno == EINTR)
+                    continue;
+                check(n > 0, "write");
+                bytes.remove_prefix(static_cast<std::size_t>(n));
+            }
+        });
         point(boundary, "file-sync");
         check(fsync(fd) == 0, "file sync");
         point(boundary, "close");
@@ -137,6 +149,46 @@ std::string Store::read(std::string_view relative) const {
     }
     check(close(fd) == 0, "read close");
     return out;
+}
+bool Store::verify(std::string_view relative,
+                   std::uintmax_t expected_bytes,
+                   std::string_view expected_hash) const {
+    jobmgr::check_snapshot_ref(relative);
+    const int fd = open((root_ / relative).c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0)
+        return false;
+    struct stat before{};
+    bool valid = fstat(fd, &before) == 0 && S_ISREG(before.st_mode) && before.st_nlink == 1 &&
+                 before.st_size >= 0 &&
+                 static_cast<std::uintmax_t>(before.st_size) == expected_bytes;
+    jobmgr::detail::Sha256 hash;
+    std::uintmax_t bytes = 0;
+    char block[65536];
+    while (valid) {
+        const auto n = ::read(fd, block, sizeof block);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n < 0) {
+            valid = false;
+            break;
+        }
+        if (n == 0)
+            break;
+        const auto count = static_cast<std::size_t>(n);
+        if (bytes > expected_bytes || count > expected_bytes - bytes) {
+            valid = false;
+            break;
+        }
+        bytes += count;
+        hash.update(block, count);
+    }
+    struct stat after{};
+    const bool unchanged = fstat(fd, &after) == 0 && before.st_dev == after.st_dev &&
+                           before.st_ino == after.st_ino && before.st_size == after.st_size &&
+                           before.st_mtime == after.st_mtime && before.st_ctime == after.st_ctime;
+    const auto closed = close(fd);
+    return valid && unchanged && closed == 0 && bytes == expected_bytes &&
+           hash.hex_final() == expected_hash;
 }
 Json Store::reopen() const {
     std::vector<std::pair<std::uint64_t, std::string>> records;
