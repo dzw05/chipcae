@@ -94,6 +94,10 @@ void visit_cells(const MeshPlan& p, const std::function<void(const CellOwner&)>&
             layer.begin_strip(p.block_bounds, j);
         for (Id i = 0; i < static_cast<Id>(p.shape[0]); ++i) {
             for (auto& layer : layers) {
+                // Successful plans cover every strip. Also tolerate an exhausted
+                // cursor without dereferencing the end iterator.
+                if (layer.run == layer.active.end())
+                    continue;
                 const auto b = layer.run->second;
                 const auto& bounds = p.block_bounds[b];
                 const auto& region = p.regions[static_cast<std::size_t>(p.block_region[b])];

@@ -12,7 +12,7 @@ REQUIRED = set("""
 transpose_control cell_order inverse_dof neighbours mandatory_axes physical_layer_order nonuniform_f8 spot_edges
 allocation_control below_cap at_cap above_cap reservation budget zero_x zero_y zero_z
 xy_overflow xyz_overflow id_narrowing byte_overflow valid_counts
-coverage_controls coverage full_replacement invalid_topology staggered_gaps
+coverage_controls coverage full_replacement invalid_topology staggered_gaps strip_cursor_regression
 long_axis_over_cap fragmented_sweep
 footprint_pitch die_pitch block_fraction layer_depth cross_die_spot_id nan_power inf_spot enclosed_overlap
 duplicate_die duplicate_layer duplicate_material duplicate_spot empty_id duplicate_block

@@ -327,6 +327,42 @@ void coverage(Suite& suite, const char* output) {
     });
 }
 
+void strip_cursor_regression(Suite& suite) {
+    suite.run("strip_cursor_regression", 24, [](Check& check) {
+        auto input = coverage_input();
+        input.blocks[0].rect_um = {80, 0, 160, 240};
+        input.blocks[1].rect_um = {240, 80, 320, 160};
+        for (auto& die : input.dies) {
+            die.rect_um[3] = 80;
+            die.spots.clear();
+        } // L2 has no foreground after strip zero; background still covers it.
+        auto p = success(check, plan_mesh(input, coverage_seed(), {}));
+        check(p.shape == Shape{4, 3, 2}, "regression dimensions");
+        check(std::ranges::find(p.block_bounds, Bounds{0, 4, 1, 3, 1, 2}) != p.block_bounds.end(),
+              "background must span strips with no foreground events");
+        std::vector<Id> expected;
+        for (Id j = 0; j < 3; ++j)
+            for (Id i = 0; i < 4; ++i)
+                for (Id k = 0; k < 2; ++k) {
+                    std::vector<Id> hits;
+                    for (std::size_t b = 0; b < p.block_bounds.size(); ++b) {
+                        const auto& r = p.block_bounds[b];
+                        if (r[0] <= i && i < r[1] && r[2] <= j && j < r[3] && r[4] <= k && k < r[5])
+                            hits.push_back(p.block_id[b]);
+                    }
+                    check(hits.size() == 1, "independent unique coverage");
+                    expected.push_back(hits.at(0));
+                }
+        std::size_t visited = 0;
+        visit_cells(p, [&](const CellOwner& cell) {
+            check(cell.cv == static_cast<Id>(visited) && cell.block == expected.at(visited),
+                  "strip cursor ownership or order");
+            ++visited;
+        });
+        check(visited == expected.size(), "strip cursor missed cells");
+    });
+}
+
 void spots(Suite& suite) {
     // Unit geometry only, independent of the micrometre case constraints.
     constexpr Box cell{{0, 0, 0}, {1, 1, 1}};
@@ -357,6 +393,7 @@ int main(int argc, char** argv) {
     capacity_tests(suite);
     coverage(suite, argv[1]);
     validation_tests(suite);
+    strip_cursor_regression(suite);
     spots(suite);
     return suite.failures ? 1 : 0;
 }
