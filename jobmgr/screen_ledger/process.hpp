@@ -3,6 +3,7 @@
 #include "store.hpp"
 
 #include <chrono>
+#include <map>
 #include <memory>
 namespace chipcae::screen {
 // Production ownership wrapper. No test executor selector exists in this adapter.
@@ -22,6 +23,11 @@ public:
     bool tree_cleanup_verified() const { return false; }
 
 private:
+    void refresh_descendants();
+    bool observed_descendants_closed() const;
+    std::map<long, std::uint64_t> descendants_;
+    long root_pid_ = -1;
+    std::uint64_t root_identity_ = 0;
     jobmgr::detail::PosixSpawner spawner_;
     std::unique_ptr<Store> resource_;
     Json claim_ = Json::object();
