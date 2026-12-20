@@ -19,3 +19,18 @@ def report(p):
                 missing=[dict(id=m, owner='verification/product' if m == 'engineering_tolerances' else 'solver') for m in missing],
                 owners={'engineering_tolerances': 'verification/product', 'solver_evidence': 'solver'},
                 stages_s=p.get('stage_s', {}))
+
+
+def main():
+    import argparse
+    from pathlib import Path
+    from common import strict_load, encoded, publish
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--input', required=True, type=Path)
+    parser.add_argument('--output', required=True, type=Path)
+    args = parser.parse_args()
+    publish(args.output, 'report.json', encoded(report(strict_load(args.input.read_text()))))
+
+
+if __name__ == '__main__':
+    main()

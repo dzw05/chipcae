@@ -56,6 +56,8 @@ def dispatch(op, p, output):
         return dict(status='PASS', allocated_bytes=0)
     if op == 'index_maps':
         nx, ny, nz = p['nx'], p['ny'], p['nz']
+        from common import dimensions
+        dimensions([nx, ny, nz])
         f = [0]*(nx*ny*nz)
         for j in range(ny):
             for i in range(nx):

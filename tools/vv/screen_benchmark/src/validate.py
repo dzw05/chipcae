@@ -154,3 +154,23 @@ def evidence(p):
     return dict(harness_status='FAIL' if diagnostics else 'PASS', diagnostics=diagnostics,
                 engineering_status='UNVERIFIED', formal_product_acceptance=False,
                 missing=sorted(set(e.get('missing', []) + MISSING)))
+
+
+def main():
+    import argparse
+    import json
+    from common import strict_load, rejected
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--case', required=True, type=Path)
+    args = parser.parse_args()
+    try:
+        case_check(strict_load(args.case.read_text()))
+        result = dict(status='PASS', allocated_bytes=0)
+    except (ValueError, KeyError, TypeError, OSError) as error:
+        result = rejected(error)
+    print(json.dumps(result))
+    raise SystemExit(0 if result['status'] == 'PASS' else 1)
+
+
+if __name__ == '__main__':
+    main()

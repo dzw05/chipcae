@@ -27,6 +27,7 @@ class SyntheticBackend:
                     production_evidence=False)
 
     def prepare(self, case, selection=None):
+        prepare_start = time.perf_counter()
         case_check(case)
         force = (selection or {}).get('mode') in ('cold', 'rebuild')
         changes = dependencies(self.previous, case, force)
@@ -41,7 +42,7 @@ class SyntheticBackend:
             provenance.append(dict(object=key, dependency_identity=self.objects[key]['dependency'],
                                    observed_object_identity=str(id(self.objects[key])), source='observed_in_process'))
         self.previous = copy.deepcopy(case)
-        return dict(case=case, actual_reuse=changes, reuse_provenance=provenance,
+        return dict(case=case, prepare_s=time.perf_counter()-prepare_start, actual_reuse=changes, reuse_provenance=provenance,
                     representation=(selection or {}).get('representation', 'diag3'))
 
     def execute(self, context, request):
@@ -51,6 +52,8 @@ class SyntheticBackend:
         prepared = (matrix, [b+s for b, s in zip(boundary_rhs, source)],
                     self.objects['M']['value'], edges, boundaries, source)
         result = run(context['case'], context['representation'], prepared)
+        result['cost']['wall_s'] += context['prepare_s']
+        result['cost']['stages_s']['operator'] += context['prepare_s']
         self.calls += 1
         result.update(actual_reuse=context['actual_reuse'], reuse_provenance=context['reuse_provenance'])
         self.evidence = result

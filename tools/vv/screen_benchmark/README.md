@@ -1,73 +1,116 @@
-# Screen benchmark acceptance tests (red phase)
+# Screen benchmark (private schema v1)
 
-This directory contains tests and one deliberately unimplemented Python API stub.
-It provides no generator, replay engine, independent checker, report implementation,
-production adapter or synthetic solver. The C++20 program only supplies independent
-binary64 boundary vectors; it is not a backend. No product behavior is changed.
+This leaf contains deterministic synthetic inputs, durable replay, independent
+checks, and CPU TPFA comparisons. It changes no production interface. Synthetic
+PASS means harness correctness and specified numerical gates passed. Engineering
+applicability remains UNVERIFIED; formal product acceptance is false.
 
-Run from the repository root:
+From the repository root:
 
 ```sh
 cmake -S tools/vv/screen_benchmark -B build/c1218-vv-benchmark -DCHIPCAE_BUILD_TESTS=ON
 cmake --build build/c1218-vv-benchmark -j2
 ctest --test-dir build/c1218-vv-benchmark --output-on-failure --no-tests=error -R '^screen_vv_benchmark$'
+python3 -B tools/vv/screen_benchmark/src/generate.py --seed 1218 --suite interactive --output build/c1218-vv-benchmark/input
+python3 -B tools/vv/screen_benchmark/src/replay.py --manifest build/c1218-vv-benchmark/input/manifest-1218-interactive.json --backend synthetic/1 --mode incremental --output build/c1218-vv-benchmark/replay
 ```
 
-There is exactly one CTest entry, with a 300 second timeout and labels
-`screen;INT;numerical`. Tests use standard-library Python and independent C++20
-numerical vectors, compiled with warnings as errors. Results and temporary files
-stay below the binary directory. A parent project can enable testing and use
-`add_subdirectory` on this directory; no source copying is needed. Root project
-discovery does not currently include this leaf and is outside this card's scope.
+Use a distinct output directory for each mode (`cold`, `rebuild`, `incremental`).
+All generated files belong in the build tree or an explicit output directory.
+The leaf also supports parent `add_subdirectory`; it registers exactly one CTest,
+`screen_vv_benchmark`, TIMEOUT 300, labels `screen;INT;numerical`. Nested build
+integration tests use plain cmake/ctest names. The aggregate never skips unavailable
+production checks: it records mandatory gaps and exercises synthetic branches.
 
-The future implementation can replace `src/benchmark.py::request(operation,
-payload, output)` while retaining the tests. This is a benchmark-only test seam,
-not a public screen contract. Operations are named at each behavioral test call;
-returned dictionaries and side effects are asserted there. It intentionally returns
-None today so missing behavior fails an assertion, without an import or compile
-failure. Payloads define the intended generation/replay requests; actual command
-line frontends remain unimplemented and are not claimed as covered here.
+`generate --seed N --suite interactive|batch|thermal --output DIR` writes a
+versioned manifest. Interactive has exactly 20 versions (1 initial, 7 power,
+5 source moves, 3 cooling, 4 joint), plus separate branch, undo/redo, reopen,
+zero/reactivation, same-count changed-axis and commuting copper/source scenarios.
+Batch defaults to 32 mixed candidates; the private request API accepts 32 or 64
+and same_operator/changed_operator/mixed. Thermal currently emits the same input
+sequence; thermal reference cases are separate explicit authorized operations.
+Inputs use integer/rational geometry. Expected integration/index/dependency facts
+are prewritten fixtures, never generated from solver output.
 
-The fixtures are synthetic and hand written. Index maps cover all 24 cells of a
-2 by 3 by 4 grid. Thermal facts use rational volumes, moments, a two-layer series
-resistance, an independently solvable 2 by 2 system and diagonal affine flux.
-The dependency table uses a fixed geometric selection: power changes retain M;
-source moves rebuild source integration M; copper changes alter conductivity with
-fixed axes and boundary coefficients. Other edits may require a different table.
+`replay --manifest FILE --backend NAME --mode cold|rebuild|incremental --output DIR`
+freezes each response before an independently authorized rational reconstruction.
+Cold launches a fresh Python process per version. Forced rebuild and incremental
+use a persistent backend. Python's small dense solver is limited to 256 cells.
+Each screening request has one native solve. Reference costs and authorization
+are separate. Identical request identity returns the frozen result with no solve;
+conflicting request IDs or logical files fail without replacement. Immutable
+publication uses exclusive file creation. File references reject traversal,
+absolute paths, symlinks, size/shape/type/digest mismatches before array allocation.
+The current publication model assumes one writer per output directory.
 
-Mutation tests run first. Each requires an accepted valid control before checking
-a known-broken copy and its specific diagnostic. They cannot yet demonstrate
-checker sensitivity because the checker is absent. All test groups still run,
-and empty groups, skips and missing mandatory branches cannot pass the aggregate.
-The threshold tests preserve strict versus inclusive comparisons, adjacent
-binary64 values and both signs. Only auxiliary quantities use the general
-absolute/relative tolerance.
+Private `types.hpp` / `backend.hpp` define contiguous in-process arrays and the
+capabilities/prepare/execute/collect_evidence lifecycle. The Python adapter retains
+actual dependency objects used in execution; evidence includes their process-local
+identities and input dependency digests. Preparation currently computes candidate
+assemblies even for retained objects, so this implementation makes no reuse speedup
+claim. Cost accounting must include this overhead. IDs are case-sensitive;
+materials/dies/spots sort by UTF-8 bytes, layers and connections retain physical
+order. `sorted-json/1` is an explicitly private canonicalization using Python's
+standard JSON implementation; it is not the public screen JCS scheme. Raw bytes
+use hashlib SHA-256. Binary64 round trips preserve bits, including negative zero.
 
-Comparisons require identical discretization, controls and fixed PC across CSR,
-shared-face and matrix-free experiments before optimized PC experiments. HMM is
-a separate cross-discretization comparison. No accepted production revision is
-linked or imported. The required production-dependency failure is a red behavior
-test, not an implemented CMake production dependency switch.
+The independent C++20 executable compares CSR, shared-face and matrix-free products
+with identical uniform grids, TPFA equations, diagonal conductivity and Jacobi PC
+at 5,000, 50,000 and 100,000 cells. It solves a top-loaded column and audits each
+cell's face flux independently, comparing against a long-double resistance
+reference. Fields store temperature rise from the fixed datum. It reports actual
+iterations, setup/solve/recovery/whole-run wall times, exchange bytes and complete
+process-lifetime RSS. The aggregate preserves raw records in
+`acceptance/cpu-operator-measurements.json`. These are benchmark operators, not
+the real structured implicit operator. No product limit is expanded. Optimized
+PC and HMM remain separate experiment descriptions, with no executed results.
 
-Unsupported later mesh capabilities, absent signed method checkers, original
-engineering tolerances and accepted backend revisions must remain UNVERIFIED.
-Missing numerical evidence belongs to the solver group; quantitative engineering
-tolerances belong to verification/product. Synthetic harness correctness cannot
-establish engineering applicability or formal product acceptance. Cost tests
-require full process lifetime RSS, failure/recovery costs and all stages, separate
-interactive latency and batch throughput, declared nearest-rank P95, and no
-qualification time without qualification criteria. No million-cell solve is run:
-the formal 1e9-byte gate is exercised with scalar boundary records.
+Physical gates retain their exact inequalities: relative residual <=3e-10,
+cell imbalance <1e-8 W, global and every lateral imbalance <1e-9 W. Signed
+nextafter vectors test each boundary. Zero RHS has an explicit zero branch.
+Layered reference <=1e-6 K, same-grid rational reference <=1e-5 K, each diag3
+nonzero-reference face <=1e-9 relative, copper <=1e-12 relative (exact zero branch),
+positive diagonal eigenvalues within Wiener bounds, and MMS order >=1.8 are
+separate gates. MMS is a nonuniform variable-coefficient 1D member of a diagonal
+3D tensor, with inactive transverse gradients; it does not establish general 3D
+MMS accuracy. The exact rational reference is converted once to binary64 for
+comparison. Auxiliary abs+relative comparisons never replace physical gates.
 
-Build integration assertions configure a small parent project and inspect CTest's
-JSON registry. A separate assertion requests the future CMake controls
-`SCREEN_BENCHMARK_BACKEND=structured` and
-`SCREEN_BENCHMARK_ACCEPTED_BACKEND_ROOT=<missing>`; configuration currently
-succeeds while warning that these variables are unused. This is an intentional
-red test for silent omission of a requested dependency. It adds no production
-configuration behavior. These nested commands use plain cmake/ctest names.
+Known-broken copies run first: stale RHS/K, indexing, units, mirrored flux,
+missing die, duplicate keys, tampered binding, invented reuse, extra native calls
+and wrong method. A valid control must pass before each mutation is diagnosed.
+Local source readout scans full die support, including unpowered neighbours and
+spot-exterior cells. Peak delta >0.1 K or a changed cell flags resolution risk
+without an automatic solve. No engineering tolerances are invented.
 
-The mutation control is a separate two-node thermal network, not a truncated
-24-cell physical case. Unit ground conductances and one unit shared conductance
-give A=[[2,-1],[-1,2]], b=[1,0], x=[2/3,1/3]; independent outward powers balance
-both nodes. The 3D source/readout scenarios use the full synthetic case instead.
+Reports separate harness/numerical/applicability/cost status, nearest-rank P95,
+median/max interactive latency, batch throughput, failures/recovery and net
+whole-run savings. Missing qualification criteria/records give no first qualifying
+time. Fewer cells alone never establish speedup. The formal million-cell gate
+is <=1e9 bytes over complete process lifetime; only scalar boundary records are
+tested here, with no million-cell solve or memory acceptance claim.
+
+## Deviations and mandatory gaps
+
+* No accepted merged production revision and signed method/checker manifest were
+  supplied. `src/adapters/` has no production adapter. Any requested production
+  backend fails CMake explicitly, even if a root path exists; no in-flight branch
+  is imported. Structured production evidence needs its real implicit operator.
+  HMM convergence needs native residual_dot2 plus independent absolute-W audits.
+* Later layerwise/local-refinement meshes are descriptions marked UNVERIFIED and
+  execute zero native calls. The local-refinement thermal experiment currently
+  supplies a global-grid synthetic control/error/cost and lists the missing
+  capability. It is not a local-refinement result. Interlayer/local-source
+  experiments use the small diag3 synthetic grid and rational same-grid reference.
+* Batch grouping uses actual operator/DOF digests. Multi-RHS is serial per-RHS
+  execution; field combination is checked by linear superposition. No fused
+  factorization or optimized batch throughput is claimed. Peak values are never
+  combined. No optimized-PC, GPU, production HMM or production structured run.
+* Original engineering tolerances, signed checker evidence, accepted revisions,
+  and stable engineering references remain mandatory gaps. Solver evidence is
+  assigned to solver; quantitative engineering tolerances to verification/product.
+  Synthetic success cannot remove these gaps or authorize ranking/elimination.
+
+The user-supplied plan's unavailable production linkage and later capabilities
+remain explicit limitations. No copied solver implementation, public enums,
+root CMake edits, real board data or production solves are included.
