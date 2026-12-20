@@ -7,7 +7,7 @@ def vectors():
     cases = []
 
     def add(name, api, request, expected):
-        cases.append(dict(name=name, api=api, request=request, expected=expected))
+        cases.append(dict(name=name, api=api, request=copy.deepcopy(request), expected=copy.deepcopy(expected)))
 
     base = dict(schema="chipcae.screen-case/1", footprint_um=[4, 4],
                 materials=[dict(material_id="M", k_W_mK=2)],
