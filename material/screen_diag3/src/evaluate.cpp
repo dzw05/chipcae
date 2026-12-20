@@ -1,3 +1,4 @@
+#include <Kokkos_Core.hpp>
 #include <algorithm>
 #include <bit>
 #include <charconv>
@@ -5,6 +6,7 @@
 #include <cmath>
 #include <iomanip>
 #include <jsoncons/json_cursor.hpp>
+#include <jsoncons/utility/unicode_traits.hpp>
 #include <map>
 #include <memory>
 #include <openssl/evp.h>
@@ -84,14 +86,20 @@ std::string canonical(const J& x) {
         return out + "]";
     }
     if (x.is_object()) {
-        // jsoncons json maintains sorted member names. Synthetic seam names are ASCII.
+        std::vector<std::pair<std::u16string, std::string>> keys;
+        for (const auto& a : x.object_range()) {
+            std::u16string utf16;
+            jsoncons::unicode_traits::convert(a.key().data(), a.key().size(), utf16);
+            keys.emplace_back(std::move(utf16), std::string(a.key()));
+        }
+        std::sort(keys.begin(), keys.end());
         std::string out = "{";
         bool first = true;
-        for (const auto& a : x.object_range()) {
+        for (const auto& key : keys) {
             if (!first)
                 out += ",";
             first = false;
-            out += J(a.key()).to_string() + ":" + canonical(a.value());
+            out += J(key.second).to_string() + ":" + canonical(x.at(key.second));
         }
         return out + "}";
     }
@@ -242,6 +250,10 @@ J wiener(const J& q) {
             return bad;
         pass = pass && x.as<double>() >= lower && x.as<double>() <= upper64;
     }
+    std::array<double, 3> components{t[0].as<double>(), t[1].as<double>(), t[2].as<double>()};
+    auto device_result =
+        check_tensors(std::span<const std::array<double, 3>>(&components, 1), lower, upper64);
+    pass = pass && device_result[0] != 0;
     auto r = status(pass ? "PASS" : "FAIL");
     r["lower"] = lower;
     r["upper"] = upper64;
@@ -249,6 +261,33 @@ J wiener(const J& q) {
     return r;
 }
 } // namespace
+std::vector<unsigned char>
+check_tensors(std::span<const std::array<double, 3>> tensors, double lower, double upper) {
+    if (!Kokkos::is_initialized())
+        throw std::runtime_error("Kokkos initialization required");
+    Kokkos::View<double* [3]> values("screen_diag3_tensors", tensors.size());
+    Kokkos::View<unsigned char*> result("screen_diag3_results", tensors.size());
+    auto host = Kokkos::create_mirror_view(values);
+    for (std::size_t i = 0; i < tensors.size(); ++i)
+        for (std::size_t a = 0; a < 3; ++a)
+            host(i, a) = tensors[i][a];
+    Kokkos::deep_copy(values, host);
+    Kokkos::parallel_for(
+        "screen_diag3_wiener",
+        Kokkos::RangePolicy<Kokkos::DefaultExecutionSpace, Kokkos::IndexType<std::size_t>>(
+            0, tensors.size()),
+        KOKKOS_LAMBDA(std::size_t i) {
+            bool valid = true;
+            for (int a = 0; a < 3; ++a)
+                valid = valid && values(i, a) >= lower && values(i, a) <= upper && values(i, a) > 0;
+            result(i) = static_cast<unsigned char>(valid);
+        });
+    auto output = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace{}, result);
+    std::vector<unsigned char> out(tensors.size());
+    for (std::size_t i = 0; i < out.size(); ++i)
+        out[i] = output(i);
+    return out;
+}
 jsoncons::json evaluate(const J& q, std::span<const MaterialParams> materials) {
     try {
         auto op = q.at("op").as<std::string>();

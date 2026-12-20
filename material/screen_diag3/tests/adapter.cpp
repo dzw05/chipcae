@@ -1,8 +1,10 @@
+#include <Kokkos_Core.hpp>
 #include <chipcae/material/screen_diag3/v1.hpp>
 #include <iostream>
 #include <string>
 #include <vector>
 int main() {
+    Kokkos::ScopeGuard kokkos;
     std::string line;
     while (std::getline(std::cin, line)) {
         const auto request = jsoncons::json::parse(line);
