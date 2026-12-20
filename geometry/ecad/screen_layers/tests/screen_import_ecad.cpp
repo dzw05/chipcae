@@ -227,6 +227,56 @@ int main(int argc, char** argv) {
             require(!r.projection && !r.diagnostics.empty(),
                     "checksum-correct illegal archive accepted");
         });
+    for (const std::string mutation : {"missing_coverage",
+                                       "missing_layout",
+                                       "missing_openings",
+                                       "extra_coverage",
+                                       "duplicate_coverage",
+                                       "wrong_source",
+                                       "wrong_block_layer",
+                                       "wrong_block_range",
+                                       "unknown_source",
+                                       "max_z",
+                                       "min_z",
+                                       "end_z"})
+        run("R2.restore." + mutation, [&] {
+            auto p = mutation == "wrong_source" || mutation == "wrong_block_layer" ||
+                             mutation == "wrong_block_range" || mutation == "unknown_source"
+                         ? accepted(m2(dir))
+                         : accepted(fixture(dir));
+            if (mutation == "missing_coverage" || mutation == "missing_layout")
+                p.coverage.clear();
+            if (mutation == "missing_layout") {
+                p.material_evidence.records[0].second.reset();
+                p.material_evidence.records[1].second->depends_on.clear();
+                p.material_evidence.risks->push_back("missing-layout: no copper layout");
+            }
+            if (mutation == "missing_openings")
+                p.sources[1].openings.reset();
+            if (mutation == "extra_coverage")
+                p.coverage[0].layer = p.layers[0].source;
+            if (mutation == "duplicate_coverage")
+                p.coverage.push_back(p.coverage[0]);
+            if (mutation == "wrong_source" || mutation == "unknown_source") {
+                auto it = std::find_if(p.partitions.begin(),
+                                       p.partitions.end(),
+                                       [](const auto& row) { return row.source_id == 17; });
+                require(it != p.partitions.end(), "missing block 17 control");
+                it->source_id = mutation == "wrong_source" ? 0 : 18;
+            }
+            if (mutation == "wrong_block_layer")
+                p.material_blocks[0].layer = p.layers.back().source;
+            if (mutation == "wrong_block_range")
+                p.material_blocks[0].rect_um[2] = p.material_blocks[0].rect_um[0];
+            if (mutation == "max_z")
+                p.partitions[0].bounds[4] = std::numeric_limits<std::int64_t>::max();
+            if (mutation == "min_z")
+                p.partitions[0].bounds[4] = std::numeric_limits<std::int64_t>::min();
+            if (mutation == "end_z")
+                p.partitions[0].bounds[4] = static_cast<std::int64_t>(p.layers.size());
+            const auto r = sl::deserialize_v1(sl::serialize_v1(p));
+            require(!r.projection && !r.diagnostics.empty(), "illegal restore accepted");
+        });
     for (const std::string mutation : {"zero", "missed_window", "wrong_unit"})
         run("R3.volume." + mutation, [&] {
             constexpr std::int64_t area = 320 * 240 - 80 * 80;

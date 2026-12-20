@@ -110,3 +110,15 @@ X.axis_boundary
 X.axis_order
 X.die_overlap
 X.via_permutation
+R2.restore.missing_coverage
+R2.restore.missing_layout
+R2.restore.missing_openings
+R2.restore.extra_coverage
+R2.restore.duplicate_coverage
+R2.restore.wrong_source
+R2.restore.wrong_block_layer
+R2.restore.wrong_block_range
+R2.restore.unknown_source
+R2.restore.max_z
+R2.restore.min_z
+R2.restore.end_z

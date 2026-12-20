@@ -157,7 +157,40 @@ void validate_projection(const ProjectionV1& p) {
     }
     AdaptContextV1 c;
     c.material_evidence = p.material_evidence;
-    evidence(c, !p.coverage.empty(), false);
+    std::set<std::string> covered;
+    for (const auto& cov : p.coverage) {
+        const auto it = std::find_if(
+            p.layers.begin(), p.layers.end(), [&](const auto& l) { return l.source == cov.layer; });
+        if (it == p.layers.end() || it->metal.empty() || !covered.insert(cov.layer).second)
+            invalid("coverage");
+    }
+    bool copper = false;
+    for (std::size_t i = 0; i < p.layers.size(); ++i) {
+        const auto& l = p.layers[i];
+        if (!l.metal.empty()) {
+            copper = true;
+            if (l.metal == l.material || !p.sources[i].openings || !covered.contains(l.source))
+                invalid("copper evidence");
+        } else if (p.sources[i].openings && !p.sources[i].openings->empty()) {
+            invalid("openings");
+        }
+    }
+    evidence(c, copper, false);
+    std::int64_t prior_block = 0;
+    for (const auto& block : p.material_blocks) {
+        const auto* id = std::get_if<std::int64_t>(&block.id);
+        const auto& r = block.rect_um;
+        if (!id || *id <= prior_block || *id > 9007199254740991LL ||
+            !layers.contains(block.layer) || !materials.contains(block.material) || r[0] >= r[2] ||
+            r[1] >= r[3])
+            invalid("material_blocks");
+        prior_block = *id;
+        for (std::size_t n = 0; n < 4; ++n) {
+            const auto& axis = n % 2 == 0 ? p.x_m : p.y_m;
+            if (std::find(axis.begin(), axis.end(), static_cast<double>(r[n]) * 1e-6) == axis.end())
+                invalid("material_blocks bounds");
+        }
+    }
     if (p.partitions.empty())
         invalid("partitions");
     for (std::size_t i = 0; i < p.partitions.size(); ++i) {
@@ -166,12 +199,36 @@ void validate_projection(const ProjectionV1& p) {
         if (a.block_id != static_cast<std::int64_t>(i) || !materials.contains(a.material) ||
             b[0] < 0 || b[0] >= b[1] || b[1] >= static_cast<std::int64_t>(p.x_m.size()) ||
             b[2] < 0 || b[2] >= b[3] || b[3] >= static_cast<std::int64_t>(p.y_m.size()) ||
-            b[4] < 0 || b[5] != b[4] + 1 || b[5] > static_cast<std::int64_t>(p.layers.size()))
+            b[4] < 0 || b[4] >= static_cast<std::int64_t>(p.layers.size()) || b[5] != b[4] + 1 ||
+            b[5] > static_cast<std::int64_t>(p.layers.size()))
             invalid("partitions");
         if (a.layer != p.layers[static_cast<std::size_t>(b[4])].source ||
             (a.source_id == -1 ? (!a.die_id || !dies.contains(*a.die_id)) : a.die_id.has_value()) ||
             a.source_id < -1)
             invalid("partition provenance");
+        const std::array<double, 4> rect{p.x_m[static_cast<std::size_t>(b[0])],
+                                         p.y_m[static_cast<std::size_t>(b[2])],
+                                         p.x_m[static_cast<std::size_t>(b[1])],
+                                         p.y_m[static_cast<std::size_t>(b[3])]};
+        bool matched = false;
+        for (const auto& block : p.material_blocks) {
+            if (block.layer != a.layer)
+                continue;
+            std::array<double, 4> original{};
+            for (std::size_t n = 0; n < 4; ++n)
+                original[n] = static_cast<double>(block.rect_um[n]) * 1e-6;
+            const bool overlaps = rect[0] < original[2] && original[0] < rect[2] &&
+                                  rect[1] < original[3] && original[1] < rect[3];
+            if (!overlaps)
+                continue;
+            if (rect[0] < original[0] || rect[1] < original[1] || rect[2] > original[2] ||
+                rect[3] > original[3] || a.source_id != std::get<std::int64_t>(block.id) ||
+                a.material != block.material || a.die_id)
+                invalid("partition block provenance");
+            matched = true;
+        }
+        if (a.source_id > 0 && !matched)
+            invalid("partition block provenance");
     }
 }
 void requirements(ProjectionV1& p) {
