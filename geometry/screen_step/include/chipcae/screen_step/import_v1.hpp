@@ -37,6 +37,8 @@ struct ResultV1 {
     std::vector<FinalBlockV1> blocks;
     bool eligible = false;
 };
+std::string encode_f8(const std::vector<double>&);
+std::vector<double> decode_f8(const std::string&);
 ResultV1 recognize_boxes(const ImportRequestV1&);
 ResultV1 resolve_materials(const ImportRequestV1&);
 } // namespace chipcae::screen_step
