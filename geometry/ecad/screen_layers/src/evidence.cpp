@@ -35,7 +35,7 @@ void seal(const InputRefV1& ref, const std::string& source, const std::string& f
     if (ref.sha256.size() != 64 || hash.hex_final() != ref.sha256)
         reject(source, field, "Raw-byte SHA-256 mismatch");
 }
-void evidence(const AdaptContextV1& c, bool copper) {
+void evidence(const AdaptContextV1& c, bool copper, bool verify_files) {
     if (!c.material_evidence)
         reject("material_evidence", "material_evidence", "Complete evidence object required");
     const auto& e = *c.material_evidence;
@@ -73,9 +73,14 @@ void evidence(const AdaptContextV1& c, bool copper) {
             reject("material_evidence",
                    name + ".source",
                    "Evidence source must be a sibling logical filename");
-        seal({c.material_map.file.parent_path() / path, r.sha256},
-             "material_evidence",
-             name + ".sha256");
+        if (r.sha256.size() != 64 || !std::all_of(r.sha256.begin(), r.sha256.end(), [](char ch) {
+                return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
+            }))
+            reject("material_evidence", name + ".sha256", "Invalid SHA-256 representation");
+        if (verify_files)
+            seal({c.material_map.file.parent_path() / path, r.sha256},
+                 "material_evidence",
+                 name + ".sha256");
         std::set<std::string> dependencies;
         for (const auto& dep : r.depends_on)
             if (!prior.contains(dep) || !dependencies.insert(dep).second)
@@ -92,6 +97,82 @@ void evidence(const AdaptContextV1& c, bool copper) {
         reject("material_evidence", "applicability", "Explicit applicability required");
     if (!e.risks)
         reject("material_evidence", "risks", "Risk field required, including when empty");
+}
+void validate_projection(const ProjectionV1& p) {
+    auto invalid = [](const std::string& field) {
+        reject("projection", field, "Invalid restored projection invariant");
+    };
+    if (p.layers.size() < 2 || p.layers.size() > 10 || p.z_m.size() != p.layers.size() + 1 ||
+        p.sources.size() != p.layers.size() || p.expected_layers.size() != p.layers.size())
+        invalid("layers");
+    if (!std::isfinite(p.dbu_m) || p.dbu_m <= 0 || p.dies.empty())
+        invalid("dbu_m/dies");
+    for (const auto* axis : {&p.x_m, &p.y_m, &p.z_m}) {
+        if (axis->size() < 2 || axis->size() > 4096)
+            invalid("axes");
+        for (std::size_t i = 0; i < axis->size(); ++i)
+            if (!std::isfinite((*axis)[i]) || (i && (*axis)[i] <= (*axis)[i - 1]))
+                invalid("axes");
+    }
+    if (p.z_m.front() != 0)
+        invalid("z_m");
+    std::set<std::string> materials, layers;
+    for (const auto& m : p.materials) {
+        if (m.id.empty() || !materials.insert(m.id).second ||
+            (m.kind != "scalar" && m.kind != "diag3"))
+            invalid("materials");
+        for (const auto k : m.conductivity)
+            if (!std::isfinite(k) || k <= 0)
+                invalid("conductivity");
+        if (m.kind == "scalar" &&
+            (m.conductivity[0] != m.conductivity[1] || m.conductivity[1] != m.conductivity[2]))
+            invalid("conductivity");
+    }
+    std::set<int> numbers;
+    double z = 0;
+    for (std::size_t i = 0; i < p.layers.size(); ++i) {
+        const auto& l = p.layers[i];
+        const auto t = std::bit_cast<std::uint64_t>(l.thickness_m);
+        if (l.source.empty() || !layers.insert(l.source).second ||
+            !materials.contains(l.material) || (!l.metal.empty() && !materials.contains(l.metal)) ||
+            (t != std::bit_cast<std::uint64_t>(40.0 * 1e-6) &&
+             t != std::bit_cast<std::uint64_t>(80.0 * 1e-6)))
+            invalid("layer");
+        z += l.thickness_m;
+        if (std::bit_cast<std::uint64_t>(z) != std::bit_cast<std::uint64_t>(p.z_m[i + 1]))
+            invalid("z_m/thickness_m");
+        const auto& source = p.sources[i];
+        if (source.name != l.source || source.location.empty() ||
+            !numbers.insert(source.number).second)
+            invalid("sources");
+    }
+    if (std::set<std::string>(p.expected_layers.begin(), p.expected_layers.end()) != layers)
+        invalid("expected_layers");
+    std::set<std::string> dies;
+    for (const auto& d : p.dies) {
+        if (d.id.empty() || !dies.insert(d.id).second || !layers.contains(d.layer) ||
+            !materials.contains(d.material) || !std::isfinite(d.power_W) || d.power_W < 0 ||
+            d.rect_um[0] >= d.rect_um[2] || d.rect_um[1] >= d.rect_um[3])
+            invalid("dies");
+    }
+    AdaptContextV1 c;
+    c.material_evidence = p.material_evidence;
+    evidence(c, !p.coverage.empty(), false);
+    if (p.partitions.empty())
+        invalid("partitions");
+    for (std::size_t i = 0; i < p.partitions.size(); ++i) {
+        const auto& a = p.partitions[i];
+        const auto& b = a.bounds;
+        if (a.block_id != static_cast<std::int64_t>(i) || !materials.contains(a.material) ||
+            b[0] < 0 || b[0] >= b[1] || b[1] >= static_cast<std::int64_t>(p.x_m.size()) ||
+            b[2] < 0 || b[2] >= b[3] || b[3] >= static_cast<std::int64_t>(p.y_m.size()) ||
+            b[4] < 0 || b[5] != b[4] + 1 || b[5] > static_cast<std::int64_t>(p.layers.size()))
+            invalid("partitions");
+        if (a.layer != p.layers[static_cast<std::size_t>(b[4])].source ||
+            (a.source_id == -1 ? (!a.die_id || !dies.contains(*a.die_id)) : a.die_id.has_value()) ||
+            a.source_id < -1)
+            invalid("partition provenance");
+    }
 }
 void requirements(ProjectionV1& p) {
     p.requirements.push_back({"cc_struct_tpfa/1",
@@ -2226,9 +2307,12 @@ AdaptResultV1 deserialize_v1(const std::string& bytes) {
         if (a.pos != payload.size() || p.eligible || p.numerical_status != "UNVERIFIED" ||
             p.layers.size() < 2 || p.layers.size() > 10 || p.z_m.size() != p.layers.size() + 1)
             throw std::runtime_error("Invalid projection envelope");
+        detail::validate_projection(p);
         if (serialize_v1(p) != bytes)
             throw std::runtime_error("Noncanonical projection");
         return {std::move(p), {}};
+    } catch (const detail::Rejection& r) {
+        return {std::nullopt, {r.diagnostic}};
     } catch (const std::exception& e) {
         return {std::nullopt, {{"INPUT_INVALID", "serialization", "bytes", e.what()}}};
     }

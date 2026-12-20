@@ -181,6 +181,7 @@ AdaptResultV1 adapt_v1(const EcadModel& input, const AdaptContextV1& c) {
         p.numerical_status = "UNVERIFIED";
         for (const auto& violation : c.known_violations)
             reject(input.id, "known_violations", violation);
+        detail::validate_projection(p);
         return {std::move(p), {}};
     } catch (const detail::Rejection& r) {
         return {std::nullopt, {r.diagnostic}};

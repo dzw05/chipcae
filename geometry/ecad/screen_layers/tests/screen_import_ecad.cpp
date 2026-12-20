@@ -25,6 +25,15 @@ void bits(double a, double b) {
 void auxiliary(double a, double b) {
     require(std::abs(a - b) <= 1e-10 + 5.5e-6 * std::abs(b), "auxiliary tolerance exceeded");
 }
+void copper_volume(double volume_m3, std::int64_t area_um2) {
+    // Integer synthetic area times the independent 80 um thickness, expressed in um^3.
+    // Eight binary64 rounding epsilons cover the SI multiplications and unit conversion.
+    const double reference_um3 = static_cast<double>(area_um2 * 80);
+    const double actual_um3 = volume_m3 * 1e18;
+    const double rounding_um3 = 8 * std::numeric_limits<double>::epsilon() * reference_um3;
+    require(std::isfinite(actual_um3) && std::abs(actual_um3 - reference_um3) <= rounding_um3,
+            "synthetic copper volume rounding bound exceeded (um^3)");
+}
 ec::Polygon rect(std::int64_t x0, std::int64_t y0, std::int64_t x1, std::int64_t y1) {
     return {{{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}}};
 }
@@ -79,6 +88,7 @@ Input fixture(const std::filesystem::path& dir, int count = 3) {
     f.context.material_evidence = e;
     f.context.x_um = {0, 80, 160, 240, 320};
     f.context.y_um = {0, 80, 160, 240};
+    f.context.dies = {{"fixture-die", "L1", "cu", {0, 0, 80, 80}, 0, {}}};
     return f;
 }
 sl::ProjectionV1 accepted(const Input& f) {
@@ -146,7 +156,7 @@ void coverage(const Input& f, bool opening) {
     const auto& c = p.coverage.front();
     const std::int64_t area = 320 * 240 - (opening ? 80 * 80 : 0);
     require(c.layer == "L2" && c.copper_area_dbu2 == area, "integer copper union area mismatch");
-    auxiliary(c.copper_volume_m3, static_cast<double>(area) * 1e-12 * 80e-6);
+    copper_volume(c.copper_volume_m3, area);
     require(!c.copper_rectangles_dbu.empty(), "missing evidenced rectangular copper projection");
     std::int64_t sum = 0;
     for (std::size_t i = 0; i < c.copper_rectangles_dbu.size(); ++i) {
@@ -192,6 +202,71 @@ int main(int argc, char** argv) {
         }
         ++scale;
     };
+    run("R1.no_dies", [&] {
+        auto f = m2(dir);
+        f.context.dies.clear();
+        rejected(f, "synthetic", "dies");
+    });
+    for (const std::string mutation :
+         {"records", "flat_z", "negative_thickness", "flat_axis", "missing_risks", "missing_die"})
+        run("R2.archive." + mutation, [&] {
+            auto p = accepted(m2(dir));
+            if (mutation == "records")
+                p.material_evidence.records.clear();
+            if (mutation == "flat_z")
+                p.z_m[1] = p.z_m[0];
+            if (mutation == "negative_thickness")
+                p.layers[0].thickness_m = -40e-6;
+            if (mutation == "flat_axis")
+                p.x_m[1] = p.x_m[0];
+            if (mutation == "missing_risks")
+                p.material_evidence.risks.reset();
+            if (mutation == "missing_die")
+                p.dies.clear();
+            const auto r = sl::deserialize_v1(sl::serialize_v1(p));
+            require(!r.projection && !r.diagnostics.empty(),
+                    "checksum-correct illegal archive accepted");
+        });
+    for (const std::string mutation : {"zero", "missed_window", "wrong_unit"})
+        run("R3.volume." + mutation, [&] {
+            constexpr std::int64_t area = 320 * 240 - 80 * 80;
+            double value = 0;
+            if (mutation == "missed_window")
+                value = 320.0 * 240 * 80 * 1e-18;
+            if (mutation == "wrong_unit")
+                value = static_cast<double>(area * 80) * 1e-12;
+            bool detected = false;
+            try {
+                copper_volume(value, area);
+            } catch (const std::exception&) {
+                detected = true;
+            }
+            require(detected, "invalid synthetic copper volume escaped oracle");
+        });
+    run("R4.nested_union", [&] {
+        auto f = fixture(dir);
+        f.model.layers[1].polygons.push_back(rect(10, 10, 70, 70));
+        coverage(f, false);
+    });
+    run("R4.real_boundary", [&] {
+        auto f = fixture(dir);
+        f.model.layers[1].polygons = {rect(10, 10, 70, 70)};
+        rejected(f, "source.txt:2", "polygons", "UNSUPPORTED");
+    });
+    run("R5.mask_window", [&] {
+        auto f = fixture(dir);
+        f.model.layers[0].function = "SOLDERMASK";
+        f.context.sources[0].openings = {rect(80, 80, 160, 160)};
+        rejected(f, "source.txt:1", "openings", "UNSUPPORTED");
+    });
+    run("R6.same_material_origins", [&] {
+        auto f = fixture(dir);
+        f.model.layers[1].polygons = {rect(0, 0, 320, 80)};
+        f.context.material_map = {
+            dir / "same-material-map.json",
+            "55d31dd119d4e9dbc60af6f09e939267925b168c17bb8323055cbdccb6aad048"};
+        rejected(f, "source.txt:2", "material", "UNSUPPORTED");
+    });
     run("A1.layers", [&] {
         const auto f = fixture(dir);
         const auto p = accepted(f);
@@ -579,6 +654,7 @@ int main(int argc, char** argv) {
             f.context.expected_layers[i] = f.model.layers[i].name;
             f.context.physical_order[i] = f.model.layers[i].name;
         }
+        f.context.dies[0].layer = "层A";
         const auto p = accepted(f);
         require(p.layers.size() == 2 && p.layers[0].source == "层A" && p.layers[1].source == "层a",
                 "UTF-8/case identities merged");
@@ -594,6 +670,7 @@ int main(int argc, char** argv) {
         f.model.layers[2].copper = true;
         f.model.layers[2].material = "CU";
         f.model.layers[2].polygons = {rect(0, 0, 320, 240)};
+        f.context.dies[0].layer = "L2";
         ec::Via v;
         v.id = "V1";
         v.start_layer = "L1";

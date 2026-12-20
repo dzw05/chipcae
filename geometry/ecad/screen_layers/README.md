@@ -64,9 +64,9 @@ and run `ctest --test-dir build/c1218-import-ecad --output-on-failure
 A parent can supply `chipcae::geometry_ecad`; otherwise
 `CHIPCAE_SCREEN_REPOSITORY` defaults to the inferred root. Only existing core,
 geometry and ECAD directories are configured using their dependency discovery.
-A compatible installed chipcae package can supply the ECAD target when that root
-is unavailable. OpenSSL Crypto is required for established SHA-256. Missing
-required dependencies fail configuration. Existing geometry uses
+A parent may provide the ECAD target from an installed package explicitly; the leaf
+does not discover installed packages automatically. SHA-256 reuses the repository
+streaming implementation. Missing required source dependencies fail configuration. Existing geometry uses
 PROJECT_SOURCE_DIR for schema includes; the dependency function binds it to the
 selected repository without changing the parent scope. The parent owns top-level
 test discovery. Exactly one aggregate is registered, `screen_import_ecad`, with

@@ -34,7 +34,7 @@ add_library(chipcae_screen_layers src/adapter.cpp src/projection.cpp src/evidenc
 add_library(chipcae::screen_layers ALIAS chipcae_screen_layers)
 target_compile_features(chipcae_screen_layers PUBLIC cxx_std_20)
 target_include_directories(chipcae_screen_layers PUBLIC include)
-target_link_libraries(chipcae_screen_layers PUBLIC chipcae::geometry_ecad PRIVATE)
+target_link_libraries(chipcae_screen_layers PUBLIC chipcae::geometry_ecad)
 include("${_inferred_root}/cmake/ChipcaeWarnings.cmake")
 chipcae_set_warnings(chipcae_screen_layers)
 if(CHIPCAE_BUILD_TESTS)

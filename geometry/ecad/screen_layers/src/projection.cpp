@@ -72,10 +72,26 @@ std::vector<Rect> difference(const std::vector<Rect>& solids, const std::vector<
             if (std::any_of(
                     solids.begin(), solids.end(), [&](const auto& s) { return inside(r, s); }) &&
                 !std::any_of(
-                    holes.begin(), holes.end(), [&](const auto& s) { return inside(r, s); }))
-                out.push_back(r);
+                    holes.begin(), holes.end(), [&](const auto& s) { return inside(r, s); })) {
+                // Coalesce each scan row before stitching identical spans vertically.
+                if (!out.empty() && out.back()[1] == r[1] && out.back()[3] == r[3] &&
+                    out.back()[2] == r[0])
+                    out.back()[2] = r[2];
+                else
+                    out.push_back(r);
+            }
         }
-    return out;
+    std::vector<Rect> merged;
+    for (const auto& r : out) {
+        auto prior = std::find_if(merged.begin(), merged.end(), [&](const auto& a) {
+            return a[0] == r[0] && a[2] == r[2] && a[3] == r[1];
+        });
+        if (prior == merged.end())
+            merged.push_back(r);
+        else
+            (*prior)[3] = r[3];
+    }
+    return merged;
 }
 } // namespace
 void project(const EcadModel& model, const AdaptContextV1& c, ProjectionV1& p) {
@@ -101,9 +117,20 @@ void project(const EcadModel& model, const AdaptContextV1& c, ProjectionV1& p) {
         reject(model.id, "dbu_m", "SI axis plan and source footprint disagree");
     for (std::size_t k = 0; k < model.layers.size(); ++k) {
         const auto& l = model.layers[k];
-        if (!l.copper)
-            continue;
         const auto& src = p.sources[k];
+        if (!l.copper) {
+            if (src.openings && !src.openings->empty())
+                reject(src.location,
+                       "openings",
+                       "v1 cannot express non-copper window filling",
+                       "UNSUPPORTED");
+            continue;
+        }
+        if (l.metal == l.material)
+            reject(src.location,
+                   "material",
+                   "v1 cannot distinguish same-material copper and background provenance",
+                   "UNSUPPORTED");
         std::vector<Rect> solids, holes;
         if (l.polygons.empty())
             reject(src.location, "polygons", "Missing source copper geometry");
@@ -174,6 +201,8 @@ void project(const EcadModel& model, const AdaptContextV1& c, ProjectionV1& p) {
         check_region(b.rect_um, b.layer, b.material, src);
         regions.push_back({b.rect_um, b.layer, b.material, *id, std::nullopt});
     }
+    if (p.dies.empty())
+        reject(model.id, "dies", "At least one die required");
     for (const auto& d : p.dies) {
         if (d.id.empty() || !die_ids.insert(d.id).second)
             reject(d.id, "die_id", "Duplicate or empty die identity");
