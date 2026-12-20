@@ -1,11 +1,15 @@
 #pragma once
 #include "canonical.hpp"
+#include "chipcae/jobmgr/local_paths.hpp"
 #include "ledger.hpp"
 #include "process.hpp"
 
 #include <chrono>
+#include <fcntl.h>
 #include <fstream>
+#include <sys/file.h>
 #include <thread>
+#include <unistd.h>
 
 namespace chipcae::screen::test {
 inline std::string bytes(const std::filesystem::path& path) {
@@ -66,6 +70,62 @@ public:
         }
         throw std::runtime_error("executor exit not observed");
     }
+    void tamper_artifacts(const Json& attempt) {
+        const auto eroot = evidence_root(attempt);
+        if (!std::filesystem::exists(eroot / "objects/receipt.json"))
+            return;
+        auto receipt = parse_strict(bytes(eroot / "objects/receipt.json"));
+        auto model = parse_strict(bytes(eroot / "artifacts/model.json"));
+        bool changed = false;
+        if (controls.contains("tamper") && controls.at("tamper").contains("field")) {
+            auto* value = &model["selection"];
+            const auto field = text(controls.at("tamper"), "field");
+            std::size_t begin = 0;
+            for (;;) {
+                const auto end = field.find('.', begin);
+                const auto key = field.substr(begin, end == std::string::npos ? end : end - begin);
+                if (end == std::string::npos) {
+                    (*value)[key] = controls.at("tamper").at("value");
+                    break;
+                }
+                value = &(*value)[key];
+                begin = end + 1;
+            }
+            changed = true;
+        }
+        if (fault() == "publication-swapped-mesh") {
+            model["selection"]["settings"]["pc"] = "foreign-PC";
+            changed = true;
+        }
+        if (fault() == "publication-wrong-signature") {
+            model["checker_lock_sha256"] = std::string(64, '0');
+            changed = true;
+        }
+        if (changed) {
+            const auto raw = canonical(model);
+            {
+                std::ofstream out(eroot / "artifacts/model.json");
+                out << raw;
+            }
+            receipt["model"] = model;
+            receipt["files"][0]["bytes"] = raw.size();
+            receipt["files"][0]["sha256"] = jobmgr::sha256_hex(raw);
+        }
+        if (fault() == "publication-missing-die") {
+            receipt["dies"].erase(receipt["dies"].array_range().begin());
+            changed = true;
+        }
+        if (changed) {
+            receipt.erase("result_hash");
+            receipt["result_hash"] = digest("result", receipt);
+            std::ofstream out(eroot / "objects/receipt.json");
+            out << canonical(receipt);
+        }
+        if (fault() == "publication-replaced-attachment") {
+            std::ofstream out(eroot / "artifacts/model.json");
+            out << "replaced";
+        }
+    }
     Adapters adapters() {
         Adapters a;
         a.original_task = [this](const Json& c) {
@@ -101,6 +161,11 @@ public:
             snapshot["context"] = context;
             snapshot["selection"]["settings"]["pc"] = pc;
             return snapshot;
+        };
+        a.preview_lookup = [this](const Json& c) -> Json {
+            const auto snapshot = vectors.at("preview_snapshot");
+            return digest("preview", snapshot) == text(c, "preview_sha256") ? snapshot
+                                                                            : Json(Json::object());
         };
         a.limits = [this](const Json&) {
             Json limits = Json::object();
@@ -146,6 +211,41 @@ public:
             }
             return proof;
         };
+        a.verify_result = [this](const Json& attempt, const Json&) {
+            Json verified = Json::object();
+            const auto eroot = evidence_root(attempt);
+            const auto receipt_bytes = bytes(eroot / "objects/receipt.json");
+            const auto receipt = parse_strict(receipt_bytes);
+            const auto model_bytes = bytes(eroot / "artifacts/model.json");
+            const auto model = parse_strict(model_bytes);
+            verified["verified"] =
+                !std::filesystem::exists(eroot / "objects/failure.json") &&
+                model.at("selection") == attempt.at("snapshot").at("selection") &&
+                model.at("planned_cells") == attempt.at("snapshot").at("planned_cells") &&
+                model.at("checker_lock_sha256") == attempt.at("checker_lock_sha256");
+            verified["normal_exit"] =
+                exits.contains(text(attempt, "run_id")) &&
+                exits.at(text(attempt, "run_id")).at("normal_exit").as<bool>() &&
+                exits.at(text(attempt, "run_id")).at("code").as<int>() == 0;
+            // This executor is a single child with no fork/exec API. This fixture
+            // proof must never be used as production process-tree containment.
+            verified["tree_clean"] = verified.at("normal_exit");
+            verified["lock_released"] = false;
+            const int fd = open((eroot / "resource.lock").c_str(), O_RDWR | O_CLOEXEC);
+            if (fd >= 0) {
+                verified["lock_released"] = flock(fd, LOCK_EX | LOCK_NB) == 0;
+                close(fd);
+            }
+            verified["receipt_bytes"] = receipt_bytes;
+            verified["files"] = Json::array();
+            for (const auto& f : receipt.at("files").array_range()) {
+                auto source = f;
+                source["source"] = (eroot / text(f, "path")).string();
+                verified["files"].push_back(source);
+            }
+            verified["cost"] = exits.at(text(attempt, "run_id"));
+            return verified;
+        };
         a.observations = [this](const Json&) {
             std::uint64_t count = 0;
             if (std::filesystem::exists(root / "executor"))
@@ -171,7 +271,20 @@ public:
                 hit = boundary == "reservation" && operation == "process-death";
             else if (fault() == "intent-only")
                 hit = boundary == "intent" && operation == "process-death";
-            else if (fault() == "consumption-commit")
+            else if (fault() == "publication-pre-commit")
+                hit = boundary == "result-index" && operation == "exclusive-install";
+            else if (fault() == "publication-lost-response")
+                hit = boundary == "result-index" && operation == "process-death";
+            else if (fault() == "publication-corrupt-readback" && boundary == "result-index" &&
+                     operation == "process-death") {
+                for (const auto& entry : std::filesystem::directory_iterator(root / "objects")) {
+                    if (entry.path().filename().string().ends_with("-receipt.json")) {
+                        std::ofstream out(entry.path());
+                        out << "corrupt";
+                    }
+                }
+                fired = true;
+            } else if (fault() == "consumption-commit")
                 hit = boundary == "consumption" && operation == "exclusive-install";
             if (hit) {
                 fired = true;

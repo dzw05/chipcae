@@ -8,6 +8,7 @@ namespace chipcae::screen {
 struct Adapters {
     std::function<Json(const Json&)> capability;
     std::function<Json(const Json&)> plan;
+    std::function<Json(const Json&)> preview_lookup;
     std::function<Json(const Json&, const Json&)> verify_start;
     std::function<Json(const Json&, const Json&)> verify_result;
     std::function<long(const Json&)> launch;

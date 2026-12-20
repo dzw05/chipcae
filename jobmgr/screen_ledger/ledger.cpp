@@ -230,8 +230,11 @@ Json Ledger::command(const Json& c) {
                             "request already bound to another complete command");
         if ((op == "submit" || op == "cancel") && old.at("reply").contains("attempt_id")) {
             const auto id = text(old.at("reply"), "attempt_id");
-            if (state_.contains("attempt") && text(state_["attempt"], "attempt_id") == id)
+            if (state_.contains("attempt") && text(state_["attempt"], "attempt_id") == id) {
+                if (state_["attempt"].contains("result_id"))
+                    read_result(state_["attempt"]);
                 return attempt_reply(c, state_["attempt"]);
+            }
             if (state_["attempts"].contains(id))
                 return attempt_reply(c, state_["attempts"][id]);
         }
@@ -352,7 +355,20 @@ Json Ledger::accept(const Json& c) {
         budget_error("heat_solves");
     if (!adapters_.plan)
         throw Rejection("UNSUPPORTED", "task", task, "/method", "planner absent");
-    const auto snapshot = adapters_.plan(c);
+    const auto reference = text(c, "preview_sha256");
+    const auto snapshot = state_["previews"].contains(reference) ? state_["previews"].at(reference)
+                          : adapters_.preview_lookup             ? adapters_.preview_lookup(c)
+                                                                 : Json::object();
+    auto context = c;
+    for (const auto* k : {"op", "request_id", "case", "preview_sha256"})
+        context.erase(k);
+    if (snapshot.empty() || !snapshot.contains("context") || context != snapshot.at("context") ||
+        digest("preview", snapshot) != reference)
+        throw Rejection("INTEGRITY_FAILED",
+                        "file",
+                        "preview",
+                        "/preview_sha256",
+                        "sealed preview absent or context differs");
     const auto planned = integer(snapshot, "planned_cells");
     const auto limit = integer(cap.at("limits"), "mesh_cells");
     if (planned == 0 || planned > cells || planned > cumulative || planned > limit)
@@ -436,6 +452,9 @@ Json Ledger::accept(const Json& c) {
     record["command"] = canonical(c);
     record["reply"] = reply;
     next["requests"][request_key(c)] = record;
+    // A per-attempt directory certificate also exercises parent-directory durability
+    // before any execution permission can exist.
+    store_.install("objects/" + text(a, "run_id") + "/directory.json", "{}", "mkdir-parent-sync");
     commit(next, "reservation");
     if (adapters_.close_dispatch && adapters_.close_dispatch(a)) {
         next = state_;
@@ -535,6 +554,10 @@ Json Ledger::poll(const Json& e) {
 }
 Json Ledger::publish(const Json& e) {
     const auto a = state_.at("attempt");
+    if (a.contains("result_id")) {
+        read_result(a);
+        return attempt_reply(a, a);
+    }
     auto fail = [&](std::string code, std::string reason) -> void {
         throw Rejection(code, "attempt", text(a, "attempt_id"), "/binding", reason);
     };
@@ -633,9 +656,6 @@ Json Ledger::publish(const Json& e) {
     auto request = a;
     request["result_id"] = id;
     read_result(request);
-    next = state_;
-    next["result_readbacks"] = next["result_readbacks"].as<std::uint64_t>() + 1;
-    commit(next, "readback");
     return attempt_reply(a, state_["attempt"]);
 }
 Json Ledger::read_result(const Json& c) {
@@ -658,6 +678,12 @@ Json Ledger::read_result(const Json& c) {
                     store_,
                     {text(f, "path"), text(f, "sha256"), f.at("bytes").as<std::uintmax_t>()}))
                 throw std::runtime_error("dependency readback differs");
+        if (!index.contains("readback_complete") || !index.at("readback_complete").as<bool>()) {
+            auto next = state_;
+            next["results"][id]["readback_complete"] = true;
+            next["result_readbacks"] = next["result_readbacks"].as<std::uint64_t>() + 1;
+            commit(next, "readback");
+        }
         auto r = envelope(c, "completed");
         r["result_id"] = id;
         r["receipt"] = parse_strict(raw);
