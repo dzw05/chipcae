@@ -14,7 +14,7 @@ def dependency_inputs(c):
     geometry = [c['axes_m'], c['layers'], [(d['id'], d['box']) for d in c['dies']],
                 [(s['id'], s['box']) for s in c['spots']]]
     return dict(M=geometry, L=[geometry, c['dies'], c['spots']],
-                K=[c['axes_m'], c['layers'], c['materials'], c['copper'], c['connections'], c['boundary']['top_h_W_m2K']],
+                K=[c['axes_m'], c['layers'], c['materials'], c['copper'], c['connections'], c['boundary']],
                 b=[c['axes_m'], c['boundary']], recovery=c)
 
 

@@ -135,19 +135,8 @@ def dispatch(op, p, output):
     if op == 'replay_batch':
         return batch(p, output)
     if op == 'replay_scenarios':
-        manifest = generate(dict(seed=p['seed'], suite='interactive'), output)
-        scenarios = {}
-        for name in p['scenarios']:
-            items = manifest['scenarios'][name]
-            if isinstance(items, dict):
-                items = [items]
-            versions = [reference(run(v['physical_input']), v['physical_input']) for v in items]
-            scenarios[name] = dict(versions=versions)
-        c = manifest['versions'][-1]['physical_input']
-        first = execute(dict(case=c, request_id='reopen', backend='synthetic/1'), output)
-        second = execute(dict(case=c, request_id='reopen', backend='synthetic/1'), output)
-        scenarios['reopen'].update(identity=second['identity'], original_identity=first['identity'], additional_native_calls=second['additional_native_calls'])
-        return dict(scenarios=scenarios)
+        from experiments import scenarios
+        return scenarios(p, output)
     if op == 'replay_commuting':
         results = []
         for path in p['paths']:
@@ -189,11 +178,11 @@ def dispatch(op, p, output):
                     phases=['fixed_pc', 'optimized_pc', 'cross_discretization'], hmm={'comparison_kind': 'cross_discretization', 'status': 'UNVERIFIED'},
                     benchmark_csr={'production_evidence': False}, cell_sizes=p['cells'], factor_order=['fixed_copper_vary_mesh', 'fixed_mesh_vary_copper', 'combined'])
     if op == 'mesh_experiments':
+        from experiments import mesh_run
         result = {}
         for name in ('global_structured', 'layerwise_structured', 'layerwise_local_refinement'):
-            if name == 'global_structured' and name in p['supported']:
-                run(fixture('synthetic.json'))
-                result[name] = dict(status='PASS', executed_cases=1, native_calls=1)
+            if name in p['supported']:
+                result[name] = mesh_run(fixture('synthetic.json'), name)
             else:
                 result[name] = dict(status='UNVERIFIED', executed_cases=0, native_calls=0, missing=['mesh_capability'])
         return result
@@ -206,26 +195,54 @@ def dispatch(op, p, output):
             selected = [(cell, t) for cell, t in zip(r['cells'], r['temperature_K']) if all(b[a] <= cell['center'][a] <= b[a+3] for a in range(3))]
             field = [t for cell, t in selected]
             dies[die['id']] = dict(full_field_K=field, peak_K=max(field), power_W=die['power_W'], read_method='cell_center_full_die', support_volume_m3=sum(math.prod(cell['width']) for cell, t in selected))
-        spot = c['spots'][0]['box']
-        exterior = [i for i, cell in enumerate(r['cells']) if not all(spot[a] <= cell['center'][a] < spot[a+3] for a in range(3))]
-        return dict(dies=dies, inspected=p['inspect'], spot_exterior_support=exterior, old_probe={'same_material_side': True})
+        def contains(box, point):
+            return all(box[a] <= point[a] < box[a+3] for a in range(3))
+        exterior = [i for i, cell in enumerate(r['cells']) if not any(contains(s['box'], cell['center']) for s in c['spots'])]
+        old_case = p.get('old_case', c)
+        default_probe = ([(old_case['spots'][0]['box'][a]+old_case['spots'][0]['box'][a+3])/2 for a in range(3)]
+                         if old_case['spots'] else r['cells'][0]['center'])
+        point = p.get('old_probe_m', default_probe)
+        probe = next((i for i, cell in enumerate(r['cells']) if contains(cell['box'], point)), None)
+        peak = max(range(len(r['temperature_K'])), key=r['temperature_K'].__getitem__)
+        def side(case, point):
+            layer = next((l for l in case['layers'] if l['z'][0] <= point[2] < l['z'][1]), None)
+            if layer is None:
+                return None
+            tensor = next(m['k_diag_W_mK'] for m in case['materials'] if m['id'] == layer['material'])
+            tensor = next((v['k_diag_W_mK'] for v in case['copper'] if v['layer'] == layer['id']), tensor)
+            return [layer['id'], layer['material'], tensor]
+        probe_result = dict(cell=probe, temperature_K=r['temperature_K'][probe] if probe is not None else None,
+                            point_m=point, same_material_side=probe is not None and side(old_case, point) == side(c, point))
+        inspections = dict(full_die=all(d['full_field_K'] for d in dies.values()),
+                           old_probe=probe is not None, new_hotspot=bool(r['temperature_K']) and r['temperature_K'][peak] == max(r['temperature_K']),
+                           unpowered_neighbour=any(d['power_W'] == 0 and d['full_field_K'] for d in dies.values()),
+                           spot_exterior=bool(exterior))
+        return dict(dies=dies, inspected=[k for k, ok in inspections.items() if ok], checks=inspections,
+                    spot_exterior_support=exterior, old_probe=probe_result,
+                    new_hotspot=dict(cell=peak, point_m=r['cells'][peak]['center'], temperature_K=r['temperature_K'][peak]),
+                    cost=r['cost'])
     if op == 'thermal_experiment':
-        start = time.perf_counter()
-        c = fixture('synthetic.json')
-        r = reference(run(c), c)
-        if p['kind'] == 'layered_1d':
-            t = thermal(dict(kind='layered_1d', parameters=fixture('thermal_facts.json')['layered_1d']))
-            error = max(abs(a-b) for a, b in zip(t['face_K'], fixture('thermal_facts.json')['layered_1d']['expected_face_K']))
-        else:
-            error = r['max_difference_from_rebuild_K']
-        return dict(executed_cases=1, errors={'max_temperature_K': error}, independent_reference=True,
-                    cost=cost(start, p), engineering_status='UNVERIFIED', cell_savings_prove_speedup=False,
-                    experiment_scope='synthetic_global_grid', missing=['local_refinement_capability'] if p['kind'] == 'local_refinement' else [])
+        from experiments import thermal_experiment
+        return thermal_experiment(p)
     raise ValueError('unknown_operation')
 
 
 def request(operation, payload, output):
+    start = time.perf_counter()
     try:
-        return dispatch(operation, payload, Path(output))
+        result = dispatch(operation, payload, Path(output))
     except (ValueError, KeyError, TypeError, IndexError, OSError, OverflowError, ZeroDivisionError) as error:
-        return rejected(error)
+        result = rejected(error)
+    failed = any(result.get(k) in ('FAIL', 'REJECTED', 'CONFLICT', 'UNSUPPORTED') for k in ('status', 'harness_status', 'numerical_status'))
+    measured = cost(start, {}, failed=failed)
+    try:
+        measured['input_bytes'] = len(encoded(payload))
+    except (ValueError, TypeError):
+        measured['input_bytes'] = 0
+    if failed and 'cost' not in result:
+        result['cost'] = measured
+    elif failed:
+        result['cost']['failure_s'] = max(result['cost']['failure_s'], measured['wall_s'])
+    from audit import persist
+    persist(operation, payload, result, output, measured)
+    return result

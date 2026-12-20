@@ -8,10 +8,11 @@ from pathlib import Path
 import subprocess
 import sys
 import time
-from common import encoded, identity, publish, strict_load, fixture
+from common import encoded, identity, publish, strict_load, fixture, cost
 from generate import generate, edit_case, dependencies, dependency_inputs, OBJECTS
 from numerical import run, assemble, solve
-from validate import case_check
+from validate import case_check, gate
+from independent import reconstruct
 
 
 class SyntheticBackend:
@@ -20,6 +21,7 @@ class SyntheticBackend:
         self.objects = {}
         self.calls = 0
         self.evidence = {}
+        self.representation = None
 
     def capabilities(self):
         return dict(method='synthetic/1', representations=['scalar', 'diag3'],
@@ -29,12 +31,24 @@ class SyntheticBackend:
     def prepare(self, case, selection=None):
         prepare_start = time.perf_counter()
         case_check(case)
-        force = (selection or {}).get('mode') in ('cold', 'rebuild')
+        representation = (selection or {}).get('representation', 'diag3')
+        force = ((selection or {}).get('mode') in ('cold', 'rebuild')
+                 or self.representation != representation)
         changes = dependencies(self.previous, case, force)
         deps = dependency_inputs(case)
-        matrix, rhs, cells, edges, boundaries, source = assemble(case)
-        values = dict(M=cells, L=source, K=(matrix, edges),
-                      b=(boundaries, [v-s for v, s in zip(rhs, source)]), recovery=copy.deepcopy(case))
+        matrix, _, cells, edges, boundaries, source = assemble(case, representation)
+        boundary_faces, bottom_seen = [], set()
+        for u, g, _ in boundaries:
+            bottom = cells[u]['box'][2] == case['axes_m']['z'][0] and u not in bottom_seen
+            boundary_faces.append((u, g, 'bottom_K' if bottom else 'ambient_K'))
+            if bottom:
+                bottom_seen.add(u)
+        geometry = [{k: v for k, v in cell.items() if k != 'conductivity'} for cell in cells]
+        values = dict(M=geometry, L=source,
+                      K=(matrix, edges, boundary_faces,
+                         [cell['conductivity'] for cell in cells]),
+                      b=copy.deepcopy(case['boundary']), recovery=copy.deepcopy(case))
+        self.representation = representation
         provenance = []
         for key in OBJECTS:
             if key in changes['rebuilt']:
@@ -46,11 +60,16 @@ class SyntheticBackend:
                     representation=(selection or {}).get('representation', 'diag3'))
 
     def execute(self, context, request):
-        matrix, edges = self.objects['K']['value']
-        boundaries, boundary_rhs = self.objects['b']['value']
+        matrix, edges, boundary_faces, conductivity = self.objects['K']['value']
+        boundary = self.objects['b']['value']
+        boundaries = [(u, g, boundary[datum]) for u, g, datum in boundary_faces]
+        boundary_rhs = [0.]*len(matrix)
+        for u, g, datum in boundaries:
+            boundary_rhs[u] += g*datum
+        cells = [dict(cell, conductivity=k) for cell, k in zip(self.objects['M']['value'], conductivity)]
         source = self.objects['L']['value']
         prepared = (matrix, [b+s for b, s in zip(boundary_rhs, source)],
-                    self.objects['M']['value'], edges, boundaries, source)
+                    cells, edges, boundaries, source)
         result = run(context['case'], context['representation'], prepared)
         result['cost']['wall_s'] += context['prepare_s']
         result['cost']['stages_s']['operator'] += context['prepare_s']
@@ -77,18 +96,35 @@ def execute(p, output):
         return dict(previous, additional_native_calls=0)
     backend = SyntheticBackend()
     result = backend.execute(backend.prepare(p['case'], p), p)
-    result.update(identity=key, status='PASS', additional_native_calls=1)
+    reference(result, p['case'])
+    result.update(identity=key, additional_native_calls=1)
     publish(output, name, encoded(result))
     return result
 
 
 def reference(result, case):
     start = time.perf_counter()
-    matrix, rhs, *_ = assemble(case)
-    expected = solve(matrix, rhs, rational=True)
-    result.update(max_difference_from_rebuild_K=max(abs(a-b) for a, b in zip(expected, result['temperature_K'])),
+    independent = reconstruct(case, result.get('representation', 'diag3'))
+    expected = independent['temperature_K']
+    def difference_from(a, b):
+        return max((abs(x-y) for x, y in zip(a, b)), default=0.) if len(a) == len(b) else 1e300
+    difference = difference_from(expected, result['temperature_K'])
+    operator_error = (max(difference_from(row, ref) for row, ref in zip(result['operator'], independent['operator']))
+                      if len(result['operator']) == len(independent['operator']) else 1e300)
+    rhs_error = difference_from(result['rhs_W'], independent['rhs_W'])
+    result.update(max_difference_from_rebuild_K=difference,
+                  operator_max_difference=operator_error, rhs_max_difference_W=rhs_error,
+                  rhs_independently_checked=rhs_error <= 1e-10,
+                  operator_independently_checked=operator_error <= 1e-10,
+                  recovered_field_independently_checked=gate('same_grid_error_K', difference),
                   reference_authorization='independent-synthetic-reference',
                   reference_cost_s=time.perf_counter()-start)
+    result['status'] = 'PASS' if (result['numerical_status'] == 'PASS' and
+        result['rhs_independently_checked'] and result['operator_independently_checked'] and
+        result['recovered_field_independently_checked']) else 'FAIL'
+    if result['status'] == 'FAIL':
+        result['cost']['failure_s'] = result['cost']['wall_s']
+
     return result
 
 
@@ -98,9 +134,10 @@ def online(p, output):
     versions, events = [], []
     for v in manifest['versions']:
         events.append(['deliver', v['id']])
-        r = backend.execute(backend.prepare(v['physical_input']), {})
-        r.update(id=v['id'], first_response_frozen=True)
+        r = backend.execute(backend.prepare(v['physical_input'], v), {})
+        r.update(id=v['id'], first_response_frozen=True, cumulative_native_calls=backend.calls)
         publish(output, 'frozen/' + v['id'] + '.json', encoded(r))
+        r['frozen_response_identity'] = identity(r)
         events.append(['freeze', v['id']])
         reference(r, v['physical_input'])
         events.append(['reference', v['id']])
@@ -124,7 +161,20 @@ def compare(p, output):
         r.update(mode=mode, controls=dict(pc='jacobi', rtol=3e-10, representation=p['representation']),
                  independently_reconstructed=mode == 'cold', forced_rebuild=mode == 'rebuild')
         reference(r, c)
-    return dict(runs=runs)
+    sequence = []
+    current = c
+    incremental = SyntheticBackend()
+    edits = ['initial'] + ['power']*7 + ['source_move']*5 + ['cooling']*3 + ['joint']*4 + ['copper']
+    for index, edit in enumerate(edits):
+        if index:
+            current = edit_case(current, edit, index)
+        selection = dict(representation=p['representation'])
+        inc = reference(incremental.execute(incremental.prepare(current, selection), {}), current)
+        full = reference(run(current, p['representation']), current)
+        delta = max(abs(a-b) for a, b in zip(inc['temperature_K'], full['temperature_K']))
+        sequence.append(dict(edit=edit, incremental=inc, rebuild=full, difference_K=delta,
+                             same_discretization=inc['discretization'] == full['discretization']))
+    return dict(runs=runs, versions=sequence)
 
 
 def batch(p, output):
@@ -136,7 +186,7 @@ def batch(p, output):
         c = item['physical_input']
         r = reference(run(c), c)
         r.update(operator_id=item['operator_identity'], dof_id=identity(c['axes_m']),
-                 rhs_independently_checked=True,
+                 rhs_independently_checked=r['rhs_independently_checked'],
                  recovered_field_independently_checked=r['max_difference_from_rebuild_K'] <= 1e-5)
         candidates.append(r)
         groups.setdefault((r['operator_id'], r['dof_id']), []).append(r)
@@ -166,20 +216,27 @@ def main():
     args = parser.parse_args()
     if args.backend != 'synthetic/1':
         parser.error('accepted production backend unavailable')
+    start = time.perf_counter()
     manifest = strict_load(args.manifest.read_text())
     backend = SyntheticBackend()
     results = []
-    for version in manifest.get('versions', manifest.get('candidates', [])):
+    items = manifest.get('versions', manifest.get('candidates', []))
+    for version in items:
         c = version['physical_input']
         case_check(c)
         if args.mode == 'cold':
-            child = subprocess.run([sys.executable, '-B', str(Path(__file__).resolve()), '--worker'], input=encoded(c), capture_output=True, check=True)
+            child = subprocess.run([sys.executable, '-B', str(Path(__file__).resolve()), '--worker', version.get('representation', 'diag3')], input=encoded(c), capture_output=True, check=True)
             r = strict_load(child.stdout)
         else:
-            r = backend.execute(backend.prepare(c, dict(mode=args.mode)), {})
+            r = backend.execute(backend.prepare(c, dict(mode=args.mode, representation=version.get('representation', 'diag3'))), {})
         publish(args.output, 'frozen/' + version['id'] + '.json', encoded(r))
         results.append(reference(r, c))
-    publish(args.output, 'replay.json', encoded(dict(results=results, backend=args.backend, mode=args.mode)))
+    status = 'PASS' if results and all(r['status'] == 'PASS' for r in results) else 'FAIL'
+    summary = dict(results=results, backend=args.backend, mode=args.mode, status=status, diagnostics=[] if items else ['empty_manifest'], cost=cost(start, manifest, failed=status == 'FAIL'))
+    publish(args.output, 'replay.json', encoded(summary))
+    from audit import persist
+    persist('replay_cli', manifest, summary, args.output, summary['cost'])
+    raise SystemExit(0 if status == 'PASS' else 1)
 
 
 if __name__ == '__main__':

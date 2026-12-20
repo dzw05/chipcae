@@ -54,11 +54,12 @@ def publish(output, name, data):
     return path
 
 
-def cost(start, payload, stages=None, exchange=0):
+def cost(start, payload, stages=None, exchange=0, failed=False):
+    elapsed = time.perf_counter()-start
     rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    return dict(wall_s=time.perf_counter()-start, input_bytes=len(encoded(payload)),
+    return dict(wall_s=elapsed, input_bytes=len(encoded(payload)),
                 exchange_bytes=exchange, lifetime_peak_rss_bytes=int(rss * (1 if sys.platform == 'darwin' else 1024)),
-                rss_scope='complete_process_lifetime', failure_s=0., recovery_s=0.,
+                rss_scope='complete_process_lifetime', failure_s=elapsed if failed else 0., recovery_s=0.,
                 stages_s={s: (stages or {}).get(s, 0.) for s in STAGES})
 
 

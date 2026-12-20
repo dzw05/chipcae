@@ -31,7 +31,9 @@ def solve(matrix, rhs, rational=False):
     return [float(v) for v in x]
 
 
-def assemble(c):
+def assemble(c, representation='diag3'):
+    if representation not in ('scalar', 'diag3'):
+        raise ValueError('representation')
     case_check(c)
     axes = [c['axes_m'][a] for a in 'xyz']
     nx, ny, nz = [len(a)-1 for a in axes]
@@ -50,6 +52,8 @@ def assemble(c):
                 layer = next(l for l in c['layers'] if l['z'][0] <= center[2] < l['z'][1])
                 cells.append(dict(box=box, center=center, width=[box[a+3]-box[a] for a in range(3)],
                                   conductivity=copper.get(layer['id'], materials[layer['material']])))
+                if representation == 'scalar':
+                    cells[-1]['conductivity'] = [sum(cells[-1]['conductivity'])/3]*3
     matrix = [[0.]*n for _ in range(n)]
     rhs = [0.]*n
     edges, boundaries = [], []
@@ -99,7 +103,7 @@ def assemble(c):
 
 def run(c, representation='diag3', prepared=None):
     start = time.perf_counter()
-    matrix, rhs, cells, edges, boundaries, source = prepared if prepared is not None else assemble(c)
+    matrix, rhs, cells, edges, boundaries, source = prepared if prepared is not None else assemble(c, representation)
     setup = time.perf_counter()
     x = solve(matrix, rhs)
     solved = time.perf_counter()
@@ -122,6 +126,7 @@ def run(c, representation='diag3', prepared=None):
                   global_abs_W=math.fsum(boundary_flux)-math.fsum(source), lateral_W=lateral)
     return dict(numerical_status='PASS' if check['status'] == physical['status'] == 'PASS' else 'FAIL',
                 checks=checks, temperature_K=x, cells=cells, discretization=identity([c['axes_m'], representation, matrix]),
+                operator=matrix, rhs_W=rhs, source_W=source, representation=representation,
                 native_calls=1, method='synthetic/1', method_version='1',
                 cost=cost(start, c, {'operator': setup-start, 'solve': solved-setup, 'recovery': time.perf_counter()-solved}))
 

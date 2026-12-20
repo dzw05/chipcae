@@ -18,7 +18,9 @@ python3 -B tools/vv/screen_benchmark/src/replay.py --manifest build/c1218-vv-ben
 Use a distinct output directory for each mode (`cold`, `rebuild`, `incremental`).
 All generated files belong in the build tree or an explicit output directory.
 The leaf also supports parent `add_subdirectory`; it registers exactly one CTest,
-`screen_vv_benchmark`, TIMEOUT 300, labels `screen;INT;numerical`. Nested build
+`screen_vv_benchmark`, TIMEOUT 300, labels `screen;INT;numerical`. The entry runs
+the unchanged frozen suites and the additive review regressions;
+`aggregate-summary.json` links their results and durable measurements. Nested build
 integration tests use plain cmake/ctest names. The aggregate never skips unavailable
 production checks: it records mandatory gaps and exercises synthetic branches.
 
@@ -34,6 +36,13 @@ are prewritten fixtures, never generated from solver output.
 
 `replay --manifest FILE --backend NAME --mode cold|rebuild|incremental --output DIR`
 freezes each response before an independently authorized rational reconstruction.
+The reference rebuilds face conductances and source box intersections from physical
+inputs and solves by exact LDL transpose factorization. It checks operator, RHS
+and field independently of the tested assembly and Gaussian elimination. Empty
+manifests and failed numerical/reference checks produce a failing CLI exit.
+`scalar` uses the mean diagonal conductivity as an isotropic coefficient; `diag3`
+retains all three coefficients. Both execute the complete edit sequence in the
+reconstruction comparison, with incremental/full comparisons at every version.
 Cold launches a fresh Python process per version. Forced rebuild and incremental
 use a persistent backend. Python's small dense solver is limited to 256 cells.
 Each screening request has one native solve. Reference costs and authorization
@@ -45,7 +54,8 @@ The current publication model assumes one writer per output directory.
 
 Private `types.hpp` / `backend.hpp` define contiguous in-process arrays and the
 capabilities/prepare/execute/collect_evidence lifecycle. The Python adapter retains
-actual dependency objects used in execution; evidence includes their process-local
+actual dependency objects used in execution. M contains geometry only, b contains
+boundary conditions, and K owns conductivity and boundary conductances; evidence includes their process-local
 identities and input dependency digests. Preparation currently computes candidate
 assemblies even for retained objects, so this implementation makes no reuse speedup
 claim. Cost accounting must include this overhead. IDs are case-sensitive;
@@ -97,11 +107,12 @@ tested here, with no million-cell solve or memory acceptance claim.
   backend fails CMake explicitly, even if a root path exists; no in-flight branch
   is imported. Structured production evidence needs its real implicit operator.
   HMM convergence needs native residual_dot2 plus independent absolute-W audits.
-* Later layerwise/local-refinement meshes are descriptions marked UNVERIFIED and
-  execute zero native calls. The local-refinement thermal experiment currently
-  supplies a global-grid synthetic control/error/cost and lists the missing
-  capability. It is not a local-refinement result. Interlayer/local-source
-  experiments use the small diag3 synthetic grid and rational same-grid reference.
+* The synthetic mesh study executes global structured, layerwise structured and
+  layerwise local refinement partitions when requested. Shared partial faces use
+  overlap areas. These small dense synthetic meshes do not establish production
+  mesh capability. Thermal studies use distinct physical inputs: a solved layered
+  resistance column with an analytic center-temperature check, anisotropic
+  interlayer gradients, a concentrated source, and a locally refined partition.
 * Batch grouping uses actual operator/DOF digests. Multi-RHS is serial per-RHS
   execution; field combination is checked by linear superposition. No fused
   factorization or optimized batch throughput is claimed. Peak values are never
@@ -114,3 +125,11 @@ tested here, with no million-cell solve or memory acceptance claim.
 The user-supplied plan's unavailable production linkage and later capabilities
 remain explicit limitations. No copied solver implementation, public enums,
 root CMake edits, real board data or production solves are included.
+
+Measured request and CLI records persist in `experiment-measurements.jsonl`, beside
+`experiment-summary.json`, outside acceptance temporary directories. The summary
+links the original TDD and CPU measurement files and accumulates wall time,
+failed-attempt time and attempt counts. Each record retains experimental output,
+reference costs and mandatory UNVERIFIED gaps with assigned owners. Failure time
+is measured, including rejected requests. History scenarios reuse frozen version
+responses for undo, redo and reopen; only a new branch adds a screening solve.

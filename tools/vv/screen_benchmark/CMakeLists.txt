@@ -28,7 +28,7 @@ if(CHIPCAE_BUILD_TESTS)
         target_compile_options(screen_vv_float_vectors PRIVATE -Wall -Wextra -Wpedantic -Werror)
     endif()
     add_test(NAME screen_vv_benchmark
-        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/aggregate.py"
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/src/acceptance.py"
             --output "${CMAKE_CURRENT_BINARY_DIR}/acceptance"
             --float-vectors "$<TARGET_FILE:screen_vv_float_vectors>"
             --numerical "$<TARGET_FILE:screen_vv_numerical>")

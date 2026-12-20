@@ -77,6 +77,8 @@ def case_check(case):
     if set(b) != {'bottom_K', 'ambient_K', 'top_h_W_m2K', 'lateral'} or b['lateral'] != 'adiabatic' or b['top_h_W_m2K'] < 0:
         raise ValueError('boundary')
     # Copper is a benchmark-only list of per-layer diagonal conductivity overrides.
+    if len({item['layer'] for item in case['copper']}) != len(case['copper']):
+        raise ValueError('duplicate_copper_layer')
     for item in case['copper']:
         if set(item) != {'layer', 'k_diag_W_mK'} or item['layer'] not in ids['layers'] or len(item['k_diag_W_mK']) != 3 or min(item['k_diag_W_mK']) <= 0:
             raise ValueError('copper')
@@ -129,6 +131,8 @@ def evidence(p):
     c, e = p['case'], p['evidence']
     finite(p)
     diagnostics = []
+    if e.get('schema') != 'screen-benchmark-evidence/1':
+        diagnostics.append('evidence_schema')
     for key, expected, diagnostic in (
         ('rhs_W', c['rhs_W'], 'rhs_mismatch'), ('operator', c['operator'], 'operator_mismatch'),
         ('indexing', c['indexing'], 'indexing_mismatch'), ('unit', c['unit'], 'unit_mismatch'),
