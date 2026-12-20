@@ -130,9 +130,9 @@ Json search_dies(const Json& input, const Json& cells) {
                 for (const auto& spot : die.at("spots")) {
                     const auto r = spot.at("rect_um").get<std::vector<double>>();
                     for (int j : {0, 2})
-                        xs.push_back(std::clamp(r[j] * 1e-6, bounds[0][0], bounds[0][1]));
+                        xs.push_back(std::clamp(r[j] / 1e6, bounds[0][0], bounds[0][1]));
                     for (int j : {1, 3})
-                        ys.push_back(std::clamp(r[j] * 1e-6, bounds[1][0], bounds[1][1]));
+                        ys.push_back(std::clamp(r[j] / 1e6, bounds[1][0], bounds[1][1]));
                 }
                 std::sort(xs.begin(), xs.end());
                 xs.erase(std::unique(xs.begin(), xs.end()), xs.end());
@@ -144,8 +144,8 @@ Json search_dies(const Json& input, const Json& cells) {
                         bool covered = false;
                         for (const auto& spot : die.at("spots")) {
                             const auto r = spot.at("rect_um").get<std::vector<double>>();
-                            covered |= px >= r[0] * 1e-6 && px < r[2] * 1e-6 && py >= r[1] * 1e-6 &&
-                                       py < r[3] * 1e-6;
+                            covered |= px >= r[0] / 1e6 && px < r[2] / 1e6 && py >= r[1] / 1e6 &&
+                                       py < r[3] / 1e6;
                         }
                         if (!covered) {
                             outside_volumes.push_back((xs[x] - xs[x - 1]) * (ys[y] - ys[y - 1]) *
