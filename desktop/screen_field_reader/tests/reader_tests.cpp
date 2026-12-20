@@ -21,7 +21,8 @@ std::uint64_t exchangeBytes = 0;
 void check(bool condition, const QString& why) {
     if (!condition) {
         ++failures;
-        std::cerr << "ASSERTION FAILED: " << why.toStdString() << '\n';
+        if (failures <= 100)
+            std::cerr << "ASSERTION FAILED: " << why.toStdString() << '\n';
     }
 }
 QJsonObject json(const QString& path) {
@@ -285,6 +286,8 @@ int main(int argc, char** argv) {
             return;
         const auto expected = million["expected"].toObject();
         const auto period = expected["value_bits_period"].toArray();
+        const auto textPeriod = expected["value_text_period"].toArray();
+        check(period.size() == 24 && textPeriod.size() == 24, "complete bit/text period required");
         const auto& field = *opened.field;
         check(field.cellCount() == 1000000, "exactly one million cells");
         SelectionModel selection;
@@ -308,9 +311,18 @@ int main(int argc, char** argv) {
                           raw == bits(period[static_cast<int>((begin + i) % 24)]),
                       "every streamed value matches analytic periodic f8 rule and CV join");
                 const auto formatted = widget.formatStored(cell.value, 2);
-                check(!formatted.isEmpty() && std::bit_cast<std::uint64_t>(cell.value) == raw,
+                check(formatted == textPeriod[static_cast<int>((begin + i) % 24)].toString() &&
+                          std::bit_cast<std::uint64_t>(cell.value) == raw,
                       "every raw cell remains bit-identical after formatting");
             }
+            const auto afterFormatting = field.readCells(begin, end - begin);
+            exchangeBytes += afterFormatting.size() * sizeof(Cell);
+            check(afterFormatting.size() == values.size(),
+                  "formatting preserves stored chunk length");
+            for (std::size_t i = 0; i < afterFormatting.size() && i < values.size(); ++i)
+                check(std::bit_cast<std::uint64_t>(afterFormatting[i].value) ==
+                          std::bit_cast<std::uint64_t>(values[i].value),
+                      "re-read underlying stored f8 unchanged after formatting");
             consumed += values.size();
         }
         check(consumed == 1000000 && chunks == 16,

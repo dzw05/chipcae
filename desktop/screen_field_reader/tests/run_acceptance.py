@@ -18,7 +18,7 @@ args = parser.parse_args()
 start = time.monotonic()
 rc = 1
 report = dict(eligible=False, numerical_acceptance='UNVERIFIED', skipped=0,
-              input_cells=1000000, exchange_bytes=0)
+              input_cells=1000000, input_bytes=0, exchange_bytes=0, reader_launched=False)
 args.output.mkdir(parents=True, exist_ok=True)
 try:
     # Only our generated subdirectory is replaced; all reports survive until overwritten below.
@@ -39,6 +39,7 @@ try:
     report['input_bytes'] = sum(p.stat().st_size for p in generated.rglob('*') if p.is_file())
     generator_rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024
     env = dict(os.environ, QT_QPA_PLATFORM='offscreen')
+    report['reader_launched'] = True
     with (args.output/'reader.log').open('w') as log:
         child = subprocess.run([args.reader, str(generated), str(args.fixtures)],
                                env=env, stdout=log, stderr=subprocess.STDOUT, check=False)
@@ -61,6 +62,9 @@ except Exception as error:
     report['error'] = repr(error)
     print('HARNESS ERROR:', repr(error), flush=True)
 finally:
+    report.setdefault('reader_peak_rss_bytes', resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss * 1024)
+    report.setdefault('generator_peak_rss_bytes', resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024)
+    report.setdefault('whole_process_peak_rss_bytes', report['reader_peak_rss_bytes'])
     report.update(exit_code=rc, wall_seconds=time.monotonic()-start)
     (args.output/'report.json').write_text(json.dumps(report, indent=2)+'\n')
     print('READER_METRICS ' + json.dumps(report), flush=True)
