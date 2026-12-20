@@ -43,6 +43,21 @@ void checked_close(std::ofstream& out) {
     if (!out)
         throw std::runtime_error("sort close failed");
 }
+// Bound storage before parsing, including hostile JSONL without a newline.
+bool read_record(std::istream& input, std::string& line, std::size_t limit) {
+    line.clear();
+    char c;
+    while (input.get(c)) {
+        if (c == '\n')
+            return true;
+        if (line.size() == limit)
+            throw CodecError({"INPUT_INVALID", "json", "/", "JSON byte limit exceeded"});
+        line.push_back(c);
+    }
+    if (!input.eof())
+        throw std::runtime_error("sort record read failed");
+    return !line.empty();
+}
 struct Head {
     Json record;
     std::size_t run;
@@ -75,7 +90,7 @@ Json stream_sort(const std::filesystem::path& source,
         runs.push_back(std::move(file));
         rows.clear();
     };
-    while (std::getline(input, line)) {
+    while (read_record(input, line, limits.json_bytes)) {
         rows.push_back(parse_json(line, limits));
         ++count;
         if (rows.size() == run_records)
@@ -96,7 +111,7 @@ Json stream_sort(const std::filesystem::path& source,
                 streams.emplace_back(runs[i]->path);
                 if (!streams.back())
                     throw std::runtime_error("merge run open failed");
-                if (std::getline(streams.back(), line))
+                if (read_record(streams.back(), line, limits.json_bytes))
                     heads.push({parse_json(line, limits), i - begin});
             }
             auto file = std::make_unique<Temporary>(destination);
@@ -106,7 +121,7 @@ Json stream_sort(const std::filesystem::path& source,
                 heads.pop();
                 out << top.record.dump() << '\n';
                 auto& stream = streams[top.run];
-                if (std::getline(stream, line))
+                if (read_record(stream, line, limits.json_bytes))
                     heads.push({parse_json(line, limits), top.run});
                 else if (!stream.eof())
                     throw std::runtime_error("merge run read failed");
