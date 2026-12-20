@@ -102,7 +102,7 @@ ValidationResult CompareView::setModel(const QJsonObject& m) {
             if (!c.isDouble() || !std::isfinite(c.toDouble()))
                 return reject("probe.coordinate", "finite coordinate required");
         for (auto side : {"left", "right"}) {
-            const auto cell = p[side].toObject()["cell"];
+            const auto cell = p[side].toObject().value("cell");
             const double index = cell.toDouble(-1);
             if (!cell.isDouble() || !std::isfinite(index) || index < 0 ||
                 std::floor(index) != index)
@@ -148,6 +148,7 @@ ValidationResult CompareView::setModel(const QJsonObject& m) {
     label("insufficientEvidence", "证据不足", missing["insufficientEvidence"].toBool());
     auto* table = new QTableWidget(content);
     table->setObjectName("dieTable");
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     table->setColumnCount(2);
     table->setHorizontalHeaderLabels({"die_id", "role"});
     table->setRowCount(static_cast<int>(dies.size()) + (m.contains("neighbor") ? 1 : 0));
@@ -217,7 +218,7 @@ ValidationResult CompareView::bindField(bool right, const QString& resultId, vtk
     return {true, {}, {}};
 }
 void CompareView::locate(const QJsonObject& p) {
-    if (p != impl->input["probe"].toObject() || p.isEmpty())
+    if (p != impl->input.value("probe").toObject() || p.isEmpty())
         return;
     for (int i = 0; i < 2; ++i) {
         auto c = p["coordinate"].toArray();

@@ -73,6 +73,8 @@ void moving() {
         visible(view, it.key(), it.value().toBool());
     auto* table = view.findChild<QTableWidget*>("dieTable");
     check(table && table->rowCount() >= 2, "per-die table retains primary and neighbor rows");
+    check(table && table->editTriggers() == QAbstractItemView::NoEditTriggers,
+          "die identities and provenance cannot be edited");
     if (table) {
         bool found = false;
         for (int row = 0; row < table->rowCount(); ++row)
@@ -176,6 +178,9 @@ void validation() {
     auto valid = load("moving-source");
     check(view.setModel(valid).accepted, "initial valid model");
     const auto before = view.snapshot();
+    view.locate({});
+    view.locate({{"object_id", "unbound"}});
+    check(l.record.isEmpty() && r.record.isEmpty(), "no probe means no location dispatch");
     check(view.setModel(valid).accepted, "identical binding idempotent");
     check(view.snapshot() == before, "idempotent binding preserves state");
     const auto die = valid["dies"].toArray()[0].toObject();
