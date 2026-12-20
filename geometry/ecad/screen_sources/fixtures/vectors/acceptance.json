@@ -4483,278 +4483,6 @@
     ]
   },
   {
-    "name": "power/all-zero",
-    "steps": [
-      {
-        "request": {
-          "op": "build_snapshot",
-          "case": {
-            "schema": "chipcae.screen-case/1",
-            "footprint_um": [
-              320,
-              240
-            ],
-            "materials": [
-              {
-                "material_id": "M1",
-                "k_W_mK": 12
-              },
-              {
-                "material_id": "M2",
-                "k_W_mK": 8
-              },
-              {
-                "material_id": "M3",
-                "k_W_mK": 45
-              }
-            ],
-            "layers": [
-              {
-                "layer_id": "L1",
-                "thickness_um": 40,
-                "material_id": "M1"
-              },
-              {
-                "layer_id": "L2",
-                "thickness_um": 40,
-                "material_id": "M2"
-              }
-            ],
-            "dies": [
-              {
-                "die_id": "D1",
-                "display_name": "synthetic",
-                "layer_id": "L2",
-                "material_id": "M3",
-                "rect_um": [
-                  0,
-                  0,
-                  160,
-                  160
-                ],
-                "power_W": 1,
-                "spots": [
-                  {
-                    "spot_id": "S1",
-                    "rect_um": [
-                      20,
-                      20,
-                      60,
-                      60
-                    ],
-                    "power_W": 0.25
-                  },
-                  {
-                    "spot_id": "S2",
-                    "rect_um": [
-                      40,
-                      40,
-                      80,
-                      80
-                    ],
-                    "power_W": 0.125
-                  }
-                ]
-              },
-              {
-                "die_id": "D2",
-                "display_name": "other",
-                "layer_id": "L2",
-                "material_id": "M3",
-                "rect_um": [
-                  160,
-                  0,
-                  320,
-                  160
-                ],
-                "power_W": 1,
-                "spots": []
-              }
-            ],
-            "boundary": {
-              "ambient_C": 35,
-              "bottom_C": 35,
-              "top_W_m2K": 5000,
-              "stress_free_C": 25,
-              "sides": "adiabatic",
-              "contact": "none"
-            },
-            "metrics": [
-              "die_peak",
-              "hotspot"
-            ]
-          },
-          "upstream_mW": [
-            1000,
-            250,
-            125
-          ],
-          "rule_fixture": {
-            "ok": true,
-            "case": {
-              "schema": "chipcae.screen-case/1",
-              "footprint_um": [
-                320,
-                240
-              ],
-              "materials": [
-                {
-                  "material_id": "M1",
-                  "k_W_mK": 12
-                },
-                {
-                  "material_id": "M2",
-                  "k_W_mK": 8
-                },
-                {
-                  "material_id": "M3",
-                  "k_W_mK": 45
-                }
-              ],
-              "layers": [
-                {
-                  "layer_id": "L1",
-                  "thickness_um": 40,
-                  "material_id": "M1"
-                },
-                {
-                  "layer_id": "L2",
-                  "thickness_um": 40,
-                  "material_id": "M2"
-                }
-              ],
-              "dies": [
-                {
-                  "die_id": "D1",
-                  "display_name": "synthetic",
-                  "layer_id": "L2",
-                  "material_id": "M3",
-                  "rect_um": [
-                    0,
-                    0,
-                    160,
-                    160
-                  ],
-                  "power_W": 1,
-                  "spots": [
-                    {
-                      "spot_id": "S1",
-                      "rect_um": [
-                        20,
-                        20,
-                        60,
-                        60
-                      ],
-                      "power_W": 0.25
-                    },
-                    {
-                      "spot_id": "S2",
-                      "rect_um": [
-                        40,
-                        40,
-                        80,
-                        80
-                      ],
-                      "power_W": 0.125
-                    }
-                  ]
-                },
-                {
-                  "die_id": "D2",
-                  "display_name": "other",
-                  "layer_id": "L2",
-                  "material_id": "M3",
-                  "rect_um": [
-                    160,
-                    0,
-                    320,
-                    160
-                  ],
-                  "power_W": 1,
-                  "spots": []
-                }
-              ],
-              "boundary": {
-                "ambient_C": 35,
-                "bottom_C": 35,
-                "top_W_m2K": 5000,
-                "stress_free_C": 25,
-                "sides": "adiabatic",
-                "contact": "none"
-              },
-              "metrics": [
-                "die_peak",
-                "hotspot"
-              ]
-            },
-            "rows": [
-              {
-                "die_id": "D1",
-                "power_W": 1,
-                "background_W": 0.625,
-                "spots": [
-                  {
-                    "spot_id": "S1",
-                    "power_W": 0.25
-                  },
-                  {
-                    "spot_id": "S2",
-                    "power_W": 0.125
-                  }
-                ]
-              },
-              {
-                "die_id": "D2",
-                "power_W": 1,
-                "background_W": 1,
-                "spots": []
-              }
-            ],
-            "total_W": 2
-          }
-        },
-        "expect": {
-          "ok": true
-        }
-      },
-      {
-        "request": {
-          "op": "edit_snapshot",
-          "edit": {
-            "op": "set_all",
-            "power_W": 0
-          },
-          "rule_fixture": {
-            "ok": false,
-            "errors": [
-              {
-                "code": "INVALID_INPUT"
-              }
-            ]
-          }
-        },
-        "expect": {
-          "ok": false,
-          "errors.0.code": "INVALID_INPUT",
-          "errors.0.field": "/",
-          "errors.0.reason": {
-            "nonempty": true
-          },
-          "errors.0.affected_object": {
-            "nonempty": true
-          },
-          "errors.0.next_action": {
-            "nonempty": true
-          },
-          "errors.0.scope": {
-            "nonempty": true
-          },
-          "state_unchanged": true
-        }
-      }
-    ]
-  },
-  {
     "name": "power/transfer-insufficient",
     "steps": [
       {
@@ -5827,6 +5555,448 @@
               200,
               0
             ]
+          },
+          "rule_fixture": {
+            "ok": false,
+            "errors": [
+              {
+                "code": "INVALID_INPUT"
+              }
+            ]
+          }
+        },
+        "expect": {
+          "ok": false,
+          "errors.0.code": "INVALID_INPUT",
+          "errors.0.field": "/",
+          "errors.0.reason": {
+            "nonempty": true
+          },
+          "errors.0.affected_object": {
+            "nonempty": true
+          },
+          "errors.0.next_action": {
+            "nonempty": true
+          },
+          "errors.0.scope": {
+            "nonempty": true
+          },
+          "state_unchanged": true
+        }
+      }
+    ]
+  },
+  {
+    "name": "power/all-zero",
+    "steps": [
+      {
+        "request": {
+          "op": "build_snapshot",
+          "case": {
+            "schema": "chipcae.screen-case/1",
+            "footprint_um": [
+              320,
+              240
+            ],
+            "materials": [
+              {
+                "material_id": "M1",
+                "k_W_mK": 12
+              },
+              {
+                "material_id": "M2",
+                "k_W_mK": 8
+              },
+              {
+                "material_id": "M3",
+                "k_W_mK": 45
+              }
+            ],
+            "layers": [
+              {
+                "layer_id": "L1",
+                "thickness_um": 40,
+                "material_id": "M1"
+              },
+              {
+                "layer_id": "L2",
+                "thickness_um": 40,
+                "material_id": "M2"
+              }
+            ],
+            "dies": [
+              {
+                "die_id": "D1",
+                "display_name": "synthetic",
+                "layer_id": "L2",
+                "material_id": "M3",
+                "rect_um": [
+                  0,
+                  0,
+                  160,
+                  160
+                ],
+                "power_W": 1,
+                "spots": [
+                  {
+                    "spot_id": "S1",
+                    "rect_um": [
+                      20,
+                      20,
+                      60,
+                      60
+                    ],
+                    "power_W": 0.25
+                  },
+                  {
+                    "spot_id": "S2",
+                    "rect_um": [
+                      40,
+                      40,
+                      80,
+                      80
+                    ],
+                    "power_W": 0.125
+                  }
+                ]
+              },
+              {
+                "die_id": "D2",
+                "display_name": "other",
+                "layer_id": "L2",
+                "material_id": "M3",
+                "rect_um": [
+                  160,
+                  0,
+                  320,
+                  160
+                ],
+                "power_W": 1,
+                "spots": []
+              }
+            ],
+            "boundary": {
+              "ambient_C": 35,
+              "bottom_C": 35,
+              "top_W_m2K": 5000,
+              "stress_free_C": 25,
+              "sides": "adiabatic",
+              "contact": "none"
+            },
+            "metrics": [
+              "die_peak",
+              "hotspot"
+            ]
+          },
+          "upstream_mW": [
+            1000,
+            250,
+            125
+          ],
+          "rule_fixture": {
+            "ok": true,
+            "case": {
+              "schema": "chipcae.screen-case/1",
+              "footprint_um": [
+                320,
+                240
+              ],
+              "materials": [
+                {
+                  "material_id": "M1",
+                  "k_W_mK": 12
+                },
+                {
+                  "material_id": "M2",
+                  "k_W_mK": 8
+                },
+                {
+                  "material_id": "M3",
+                  "k_W_mK": 45
+                }
+              ],
+              "layers": [
+                {
+                  "layer_id": "L1",
+                  "thickness_um": 40,
+                  "material_id": "M1"
+                },
+                {
+                  "layer_id": "L2",
+                  "thickness_um": 40,
+                  "material_id": "M2"
+                }
+              ],
+              "dies": [
+                {
+                  "die_id": "D1",
+                  "display_name": "synthetic",
+                  "layer_id": "L2",
+                  "material_id": "M3",
+                  "rect_um": [
+                    0,
+                    0,
+                    160,
+                    160
+                  ],
+                  "power_W": 1,
+                  "spots": [
+                    {
+                      "spot_id": "S1",
+                      "rect_um": [
+                        20,
+                        20,
+                        60,
+                        60
+                      ],
+                      "power_W": 0.25
+                    },
+                    {
+                      "spot_id": "S2",
+                      "rect_um": [
+                        40,
+                        40,
+                        80,
+                        80
+                      ],
+                      "power_W": 0.125
+                    }
+                  ]
+                },
+                {
+                  "die_id": "D2",
+                  "display_name": "other",
+                  "layer_id": "L2",
+                  "material_id": "M3",
+                  "rect_um": [
+                    160,
+                    0,
+                    320,
+                    160
+                  ],
+                  "power_W": 1,
+                  "spots": []
+                }
+              ],
+              "boundary": {
+                "ambient_C": 35,
+                "bottom_C": 35,
+                "top_W_m2K": 5000,
+                "stress_free_C": 25,
+                "sides": "adiabatic",
+                "contact": "none"
+              },
+              "metrics": [
+                "die_peak",
+                "hotspot"
+              ]
+            },
+            "rows": [
+              {
+                "die_id": "D1",
+                "power_W": 1,
+                "background_W": 0.625,
+                "spots": [
+                  {
+                    "spot_id": "S1",
+                    "power_W": 0.25
+                  },
+                  {
+                    "spot_id": "S2",
+                    "power_W": 0.125
+                  }
+                ]
+              },
+              {
+                "die_id": "D2",
+                "power_W": 1,
+                "background_W": 1,
+                "spots": []
+              }
+            ],
+            "total_W": 2
+          }
+        },
+        "expect": {
+          "ok": true
+        }
+      },
+      {
+        "request": {
+          "op": "edit_snapshot",
+          "edit": {
+            "op": "set",
+            "die_id": "D1",
+            "power_W": 0,
+            "distribution": "clear"
+          },
+          "rule_fixture": {
+            "ok": true,
+            "case": {
+              "schema": "chipcae.screen-case/1",
+              "footprint_um": [
+                320,
+                240
+              ],
+              "materials": [
+                {
+                  "material_id": "M1",
+                  "k_W_mK": 12
+                },
+                {
+                  "material_id": "M2",
+                  "k_W_mK": 8
+                },
+                {
+                  "material_id": "M3",
+                  "k_W_mK": 45
+                }
+              ],
+              "layers": [
+                {
+                  "layer_id": "L1",
+                  "thickness_um": 40,
+                  "material_id": "M1"
+                },
+                {
+                  "layer_id": "L2",
+                  "thickness_um": 40,
+                  "material_id": "M2"
+                }
+              ],
+              "dies": [
+                {
+                  "die_id": "D1",
+                  "display_name": "synthetic",
+                  "layer_id": "L2",
+                  "material_id": "M3",
+                  "rect_um": [
+                    0,
+                    0,
+                    160,
+                    160
+                  ],
+                  "power_W": 0,
+                  "spots": []
+                },
+                {
+                  "die_id": "D2",
+                  "display_name": "other",
+                  "layer_id": "L2",
+                  "material_id": "M3",
+                  "rect_um": [
+                    160,
+                    0,
+                    320,
+                    160
+                  ],
+                  "power_W": 1,
+                  "spots": []
+                }
+              ],
+              "boundary": {
+                "ambient_C": 35,
+                "bottom_C": 35,
+                "top_W_m2K": 5000,
+                "stress_free_C": 25,
+                "sides": "adiabatic",
+                "contact": "none"
+              },
+              "metrics": [
+                "die_peak",
+                "hotspot"
+              ]
+            }
+          }
+        },
+        "expect": {
+          "ok": true,
+          "case": {
+            "schema": "chipcae.screen-case/1",
+            "footprint_um": [
+              320,
+              240
+            ],
+            "materials": [
+              {
+                "material_id": "M1",
+                "k_W_mK": 12
+              },
+              {
+                "material_id": "M2",
+                "k_W_mK": 8
+              },
+              {
+                "material_id": "M3",
+                "k_W_mK": 45
+              }
+            ],
+            "layers": [
+              {
+                "layer_id": "L1",
+                "thickness_um": 40,
+                "material_id": "M1"
+              },
+              {
+                "layer_id": "L2",
+                "thickness_um": 40,
+                "material_id": "M2"
+              }
+            ],
+            "dies": [
+              {
+                "die_id": "D1",
+                "display_name": "synthetic",
+                "layer_id": "L2",
+                "material_id": "M3",
+                "rect_um": [
+                  0,
+                  0,
+                  160,
+                  160
+                ],
+                "power_W": 0,
+                "spots": []
+              },
+              {
+                "die_id": "D2",
+                "display_name": "other",
+                "layer_id": "L2",
+                "material_id": "M3",
+                "rect_um": [
+                  160,
+                  0,
+                  320,
+                  160
+                ],
+                "power_W": 1,
+                "spots": []
+              }
+            ],
+            "boundary": {
+              "ambient_C": 35,
+              "bottom_C": 35,
+              "top_W_m2K": 5000,
+              "stress_free_C": 25,
+              "sides": "adiabatic",
+              "contact": "none"
+            },
+            "metrics": [
+              "die_peak",
+              "hotspot"
+            ]
+          },
+          "history_unchanged": true
+        }
+      },
+      {
+        "request": {
+          "op": "edit_snapshot",
+          "edit": {
+            "op": "set",
+            "die_id": "D2",
+            "power_W": 0,
+            "distribution": "clear"
           },
           "rule_fixture": {
             "ok": false,

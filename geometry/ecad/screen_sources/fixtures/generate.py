@@ -95,12 +95,12 @@ for distribution in ['uniform', case['dies'][0]['spots']]:
         step('edit_snapshot', good(case=restored, history_unchanged=True),
              edit={'op': 'set', 'die_id': 'D1', 'power_W': 1, 'distribution': distribution}, rule_fixture={'ok': True, 'case': restored})])
 for name, edit, result in [
-    ('all-zero', {'op': 'set_all', 'power_W': 0}, bad('INVALID_INPUT')),
     ('transfer-insufficient', {'op': 'transfer', 'from_die_id': 'D1', 'to_die_id': 'D2', 'power_W': 2, 'receiver_distribution': 'scale'}, bad('INVALID_INPUT')),
     ('transfer-invalid-distribution', {'op': 'transfer', 'from_die_id': 'D1', 'to_die_id': 'D2', 'power_W': .5, 'receiver_distribution': []}, bad('INVALID_INPUT')),
     ('move-fractional', {'op': 'move', 'die_id': 'D1', 'spot_id': 'S1', 'delta_um': [.5, 0]}, bad('INVALID_INPUT')),
     ('move-outside', {'op': 'move', 'die_id': 'D1', 'spot_id': 'S1', 'delta_um': [200, 0]}, bad('INVALID_INPUT'))]:
     add('power/'+name, [build, step('edit_snapshot', result, edit=edit, rule_fixture={'ok': False, 'errors': [{'code': 'INVALID_INPUT'}]})])
+add('power/all-zero', [build, clear, step('edit_snapshot', bad('INVALID_INPUT'), edit={'op': 'set', 'die_id': 'D2', 'power_W': 0, 'distribution': 'clear'}, rule_fixture={'ok': False, 'errors': [{'code': 'INVALID_INPUT'}]})])
 moved = copy.deepcopy(case)
 moved['dies'][0]['spots'][0]['rect_um'] = [21, 22, 61, 62]
 add('power/move-integer', [build, step('edit_snapshot', good(case=moved, history_unchanged=True),
