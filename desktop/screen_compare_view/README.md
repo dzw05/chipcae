@@ -1,22 +1,57 @@
-TEST-FIRST scaffold for internal screen_compare_view/1, namespace
-chipcae::desktop::screen_compare_v1. No screen/1 extensions or product entry.
-CompareView.hpp contains only the compile scaffold; every operation is unimplemented.
+Internal screen_compare_view/1 preview
+======================================
 
-Fixtures are small synthetic display vectors, not thermal fields. Regenerate inputs
-with `python3 fixtures/generate_synthetic.py`; expected files are handwritten and are
-never generated from component output. Port records are observable localization
-calls; real Qt children and VTK mapper/LUT/scalar-bar objects are separately required.
-Widget object names in the acceptance driver define the internal UI test seam.
+The screen_compare_view library provides CompareView in namespace
+chipcae::desktop::screen_compare_v1. Link that target from add_subdirectory,
+or configure this leaf standalone. No screen/1 or product registration is added.
+Initialize QSurfaceFormat with QVTKOpenGLNativeWidget::defaultFormat before QApplication.
 
-Configure this leaf with a compatible desktop SDK using CHIPCAE_SDK_PREFIX and
-CMAKE_CXX_COMPILER/CMAKE_C_COMPILER. Build Release with CHIPCAE_BUILD_TESTS=ON,
-then run `ctest --test-dir <build> --output-on-failure --no-tests=error -R '^screen_desktop_compare$'`.
-Xvfb is required; dependencies and a missing display fail rather than skip.
-The same leaf supports add_subdirectory; the host must call enable_testing().
+setModel accepts the small synthetic JSON display model documented by fixtures.
+It validates before replacing widgets and state; rejected inputs preserve the previous
+snapshot. Identical input is idempotent. Changing content under the currently bound
+pair of result identities is a conflict; use a new component for a distinct binding.
+Labels retain provided display strings without temperature conversion or inference.
+The table includes provided die identities and a separately marked neighbor identity;
+the latter does not imply that geometry for that neighbor was supplied.
+Missing mesh, same-side point and evidence states remain independent.
+Qualification and improvement conclusions are hidden; eligible always remains false.
 
-compare-metrics.json and CTest logs stay in the build directory. Measurements are
-leaf evidence only, not the complete-process resource gate. Engineering evidence,
-real D-object adapter, original checker, real board, signed tolerances and product
-wiring remain UNVERIFIED; synthetic functional tests cannot certify them.
-No solver or submit path is provided. A later product binding must enforce the
-confirmed preview_sha256. This test-only change does not release that capability.
+bindField retains a VTK data-set reference without JSON exchange or copying. The
+caller must keep the data immutable for the entire binding lifetime, including its
+scalar arrays. Point scalars and the exact bound result identity are required.
+Rebinding a different object is rejected. Mapper, actor, renderer and scalar bar are
+real VTK objects; an explicit model scale controls both LUT and mapper ranges.
+Without an explicit scale no inferred thermal scale is displayed. locate accepts
+only the complete stored probe object, forwards its side records to both ports and
+sets both camera focal points to its engineering coordinate. selectBaseline changes
+only the supplied baseline key, retaining selection and left/right result provenance.
+No solve or submit entry exists. Future product wiring must bind confirmed preview_sha256.
+
+Reproduction (provide a compatible Qt6 / VTK 9.7.x desktop SDK):
+
+```
+cmake -S desktop/screen_compare_view -B build/c1218-desktop-compare -DCMAKE_BUILD_TYPE=Release -DCHIPCAE_BUILD_TESTS=ON -DCHIPCAE_SDK_PREFIX=<sdk>
+cmake --build build/c1218-desktop-compare -j2
+ctest --test-dir build/c1218-desktop-compare --output-on-failure --no-tests=error
+```
+
+Dependencies and Xvfb are required and missing dependencies fail configuration.
+The host must enable_testing when using add_subdirectory. Fixtures are synthetic;
+regenerate inputs with fixtures/generate_synthetic.py. Expected files are independent
+handwritten vectors and are never regenerated from component output. Test metrics
+and failure logs reside in the build directory; leaf RSS is not the complete-process
+resource gate. There is no separate performance workload in this leaf; acceptance
+wall time and RSS are observations, not a performance certification.
+
+Plan deviations and remaining evidence
+-------------------------------------
+The established RED driver's QJsonObject entry is retained rather than replacing it
+with a new CompareModel signature. Model validation, port declaration and VTK adapter
+are contained in CompareView.hpp / CompareView.cpp rather than separate planned files.
+No frozen digest format is claimed for this synthetic display schema. No D comparison
+object exists at the inspected integration point: a real D adapter, full contract
+digest validation, real board data, original checker, signed tolerances, large-field
+resource validation and complete product wiring remain UNVERIFIED. These require
+versioned upstream types and accepted SHA/signatures before connection. Conflicting
+or missing engineering evidence must retain original values, source and owner and
+be referred to Zhiwei; this component cannot certify or release formal comparison.
