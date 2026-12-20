@@ -45,9 +45,9 @@ def call(operation, payload):
 
 
 case('index.forward.all24', 'adapt_indices', {'shape': [2, 3, 4], 'values': list(range(24)),
-     'from': 'prototype-ikj/1', 'to': 'contract-jik/1'}, equal('values', fixture.FORWARD))
+     'from': 'prototype-ijk/1', 'to': 'contract-jik/1'}, equal('values', fixture.FORWARD))
 case('index.inverse.all24', 'adapt_indices', {'shape': [2, 3, 4], 'values': list(range(24)),
-     'from': 'contract-jik/1', 'to': 'prototype-ikj/1'}, equal('values', fixture.INVERSE))
+     'from': 'contract-jik/1', 'to': 'prototype-ijk/1'}, equal('values', fixture.INVERSE))
 
 
 def topology(result):
@@ -199,8 +199,10 @@ for component in ['axes', 'tensor', 'G', 'PC', 'tolerance', 'transfer', 'threads
     case('signature.invalidates.' + component, 'signature_mutation',
          {'baseline': fixture.grid(), 'change': component}, equal('operator_same', False))
 
-expected = frozenset(cases)
-assert len(expected) >= 100, 'empty or incomplete acceptance registration'
+inventory = (Path(__file__).with_name('expected_cases.txt')).read_text().splitlines()
+expected = frozenset(inventory)
+assert expected and len(expected) == len(inventory), 'empty or duplicate inventory'
+assert frozenset(cases) == expected, ('missing/extra registration', expected ^ frozenset(cases))
 start = time.monotonic()
 results = []
 for name, (operation, payload, verify) in cases.items():
