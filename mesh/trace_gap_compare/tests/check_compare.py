@@ -379,5 +379,5 @@ class ReportValidation(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    REVISION_TEST, DRIVER = map(Path, sys.argv[1:])
+    REVISION_TEST, DRIVER = map(Path, sys.argv[1:3])
     unittest.main(argv=sys.argv[:1], verbosity=2)
