@@ -36,6 +36,36 @@ double area(const std::vector<RectV1>& rectangles, RectV1 cell) {
     }
     return result;
 }
+// Conservatively prove one connected copper component inside the synthetic domain.
+// Edge contact joins rectangles; a point contact cannot carry finite conductance.
+bool connected(const std::vector<RectV1>& copper) {
+    std::vector<RectV1> clipped;
+    for (auto r : copper) {
+        r = {std::max(0.0, r.x0), std::max(0.0, r.y0), std::min(2.0, r.x1), std::min(2.0, r.y1)};
+        if (r.x0 < r.x1 && r.y0 < r.y1)
+            clipped.push_back(r);
+    }
+    if (clipped.empty())
+        return false;
+    std::vector<bool> seen(clipped.size(), false);
+    seen[0] = true;
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (std::size_t i = 0; i < clipped.size(); ++i)
+            if (seen[i])
+                for (std::size_t j = 0; j < clipped.size(); ++j) {
+                    const auto a = clipped[i], b = clipped[j];
+                    const double dx = std::min(a.x1, b.x1) - std::max(a.x0, b.x0);
+                    const double dy = std::min(a.y1, b.y1) - std::max(a.y0, b.y0);
+                    if (!seen[j] && dx >= 0 && dy >= 0 && (dx > 0 || dy > 0)) {
+                        seen[j] = true;
+                        changed = true;
+                    }
+                }
+    }
+    return std::all_of(seen.begin(), seen.end(), [](bool v) { return v; });
+}
 bool valid(RectV1 r) {
     return std::isfinite(r.x0) && std::isfinite(r.x1) && std::isfinite(r.y0) &&
            std::isfinite(r.y1) && r.x1 > r.x0 && r.y1 > r.y0;
@@ -80,6 +110,9 @@ ResultV1 assess_v1(const InputV1& in) {
     if (in.nx == 0 || in.ny == 0 ||
         static_cast<std::size_t>(in.nx) > std::numeric_limits<std::size_t>::max() / in.ny / nz)
         return reject("cell count overflow");
+    const auto count = static_cast<std::size_t>(in.nx) * in.ny * nz;
+    if (count > out.cell_volumes.max_size())
+        return reject("cell count exceeds vector capacity");
     for (auto r : in.projected)
         if (!valid(r))
             return reject("invalid projected rectangle");
@@ -92,18 +125,32 @@ ResultV1 assess_v1(const InputV1& in) {
             if (!valid(r))
                 return reject("invalid conductor rectangle");
     }
+    std::optional<std::pair<std::size_t, std::size_t>> interval;
+    std::vector<bool> proven_features;
+    for (const auto& f : in.features) {
+        const bool proof = f.lower_contact.value_or(false) && f.upper_contact.value_or(false) &&
+                           connected(f.copper);
+        proven_features.push_back(proof);
+        if (proof) {
+            const auto span = std::make_pair(f.first, f.last);
+            if (interval && *interval != span)
+                return reject("unsupported differing connection intervals");
+            interval = span;
+        }
+    }
     out.through_area.resize(nz);
     out.residual_area.resize(nz);
     out.added_area.resize(nz);
-    out.cell_volumes.resize(static_cast<std::size_t>(in.nx) * in.ny * nz);
+    out.cell_volumes.resize(count);
     const RectV1 domain{0, 0, 2, 2};
     for (std::size_t k = 0; k < nz; ++k) {
         std::vector<RectV1> all, proven;
-        for (const auto& f : in.features) {
+        for (std::size_t index = 0; index < in.features.size(); ++index) {
+            const auto& f = in.features[index];
             if (k < f.first || k >= f.last)
                 continue;
             all.insert(all.end(), f.copper.begin(), f.copper.end());
-            if (f.lower_contact.value_or(false) && f.upper_contact.value_or(false)) {
+            if (proven_features[index]) {
                 proven.insert(proven.end(), f.copper.begin(), f.copper.end());
                 if (k == f.first && area(f.copper, domain) > 0)
                     out.connections.push_back(f.id);
@@ -126,7 +173,7 @@ ResultV1 assess_v1(const InputV1& in) {
                     in.model.layers[k].thickness_m;
     }
     if (!out.connections.empty()) {
-        // Synthetic seam: all branches share the supplied equal length.
+        // Supported parallel branches share both endpoints and the supplied length.
         out.conductance = in.conductivity *
                           *std::max_element(out.through_area.begin(), out.through_area.end()) /
                           in.length;

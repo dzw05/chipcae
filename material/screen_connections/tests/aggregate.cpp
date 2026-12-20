@@ -81,11 +81,36 @@ void run(const std::string& name,
     auto layers = [&](const std::vector<double>& v, double expected, const char* label) {
         check(v.size() == 3, name + " " + label + " layer count");
         for (std::size_t k = 0; k < v.size() && k < 3; ++k) {
-            const bool active = k >= in.features.front().first && k < in.features.front().last;
+            const bool active =
+                std::any_of(in.features.begin(), in.features.end(), [&](const auto& f) {
+                    return k >= f.first && k < f.last;
+                });
             check(v[k] == (active ? expected : 0),
                   name + " " + label + " layer=" + std::to_string(k));
         }
     };
+    for (std::size_t k = 0; k < 3; ++k) {
+        std::vector<RectV1> all, proven;
+        for (const auto& f : in.features) {
+            if (k < f.first || k >= f.last)
+                continue;
+            all.insert(all.end(), f.copper.begin(), f.copper.end());
+            if (std::find(connections.begin(), connections.end(), f.id) != connections.end())
+                proven.insert(proven.end(), f.copper.begin(), f.copper.end());
+        }
+        const RectV1 domain{0, 0, 2, 2};
+        const double reference = area(proven, domain);
+        auto combined = proven;
+        combined.insert(combined.end(), in.projected.begin(), in.projected.end());
+        if (k < r.through_area.size() && k < r.residual_area.size() && k < r.added_area.size()) {
+            check(std::abs(r.through_area[k] - reference) <= 1e-10, name + " union through");
+            check(std::abs(r.residual_area[k] - (area(all, domain) - reference)) <= 1e-10,
+                  name + " union residual");
+            check(std::abs(r.added_area[k] -
+                           (area(combined, domain) - area(in.projected, domain))) <= 1e-10,
+                  name + " union added");
+        }
+    }
     layers(r.through_area, through, "through");
     layers(r.residual_area, residual, "residual");
     layers(r.added_area, added, "added");
@@ -100,13 +125,16 @@ void run(const std::string& name,
                 const auto index = (static_cast<std::size_t>(i) * in.ny + j) * 3 + k;
                 if (index >= r.cell_volumes.size())
                     continue;
-                const auto& f = in.features.front();
-                const double ref = k >= f.first && k < f.last ? area(f.copper,
-                                                                     {2.0 * i / in.nx,
-                                                                      2.0 * j / in.ny,
-                                                                      2.0 * (i + 1) / in.nx,
-                                                                      2.0 * (j + 1) / in.ny})
-                                                              : 0;
+                std::vector<RectV1> active;
+                for (const auto& f : in.features)
+                    if (k >= f.first && k < f.last)
+                        active.insert(active.end(), f.copper.begin(), f.copper.end());
+                const double ref = area(active,
+                                        {2.0 * i / in.nx,
+                                         2.0 * j / in.ny,
+                                         2.0 * (i + 1) / in.nx,
+                                         2.0 * (j + 1) / in.ny}) *
+                                   in.model.layers[k].thickness_m;
                 check(ref == 0 ? r.cell_volumes[index] == 0
                                : std::abs(r.cell_volumes[index] - ref) / ref <= 1e-12,
                       name + " volume cell=" + std::to_string(index));
@@ -124,9 +152,8 @@ int main() {
     run("continuous", base(), {"V1"}, 2, 0, 2, 4);
     auto in = base();
     in.features[0].copper = {{0, 0, 0.5, 2}, {1, 0, 1.5, 2}};
-    in.features[0].upper_contact = false;
     run("equal-volume-gap", in, {}, 0, 2, 0, std::nullopt);
-    in.features[0].copper = {{0.5, 0.5, 1.5, 1.5}, {0, 0, 0.5, 2}};
+    in.features[0].copper = {{0.75, 0.5, 1.75, 1.5}, {0, 0, 0.5, 2}};
     run("equal-volume-island", in, {}, 0, 2, 0, std::nullopt);
     for (unsigned first = 0; first < 2; ++first) {
         in = base();
@@ -249,7 +276,30 @@ int main() {
     run("annular-hole-projected", in, {"V1"}, 3, 0, 0, 6);
     in.projected = {{0, 0, 2, 0.5}};
     run("annular-hole-partial-overlap", in, {"V1"}, 3, 0, 2, 6);
-    check(executed.size() == 54, "coverage manifest: all 54 vectors executed");
+    in = base();
+    other = in.features[0];
+    other.id = "distinct";
+    other.copper = {{1, 0, 1.5, 2}};
+    in.features.push_back(other);
+    in.model.layers[0].thickness_m = 0.25;
+    in.model.layers[1].thickness_m = 2.5;
+    run("distinct-parallel-thickness", in, {"V1", "distinct"}, 3, 0, 3, 6);
+    in.features[1].first = 1;
+    in.features[1].last = 3;
+    reject("different-overlapping-intervals", in);
+    in.features[0].last = 1;
+    reject("separate-intervals", in);
+    in.features[0].upper_contact = false;
+    in.features[1].upper_contact = false;
+    in.features[1].copper = {{1, 0, 2, 2}};
+    run("residual-distinct-intervals", in, {}, 0, 2, 0, std::nullopt);
+    in = base();
+    in.model.layers.resize(2);
+    in.model.vias[0].end_layer = "L1";
+    in.features[0].last = 1;
+    in.nx = in.ny = std::numeric_limits<unsigned>::max();
+    reject("two-layer-vector-capacity", in);
+    check(executed.size() == 59, "coverage manifest: all 59 vectors executed");
     rusage usage{};
     getrusage(RUSAGE_SELF, &usage);
     std::cout << "vectors=" << executed.size() << " failures=" << failures << " wall_s="
