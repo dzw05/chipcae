@@ -134,14 +134,17 @@ public:
     }
 };
 
-std::unique_ptr<FILE, decltype(&std::fclose)> scratch_file(const std::filesystem::path& dir) {
+struct CloseFile {
+    void operator()(FILE* f) const { std::fclose(f); }
+};
+std::unique_ptr<FILE, CloseFile> scratch_file(const std::filesystem::path& dir) {
     auto path = (dir / "screen-XXXXXX").string();
     int fd = mkstemp(path.data());
     if (fd < 0)
         throw std::runtime_error("cannot create worker file");
     if (unlink(path.c_str()) == 0)
         if (auto f = fdopen(fd, "w+b"))
-            return {f, &std::fclose};
+            return {f, CloseFile{}};
     close(fd);
     throw std::runtime_error("cannot open private worker stream");
 }
