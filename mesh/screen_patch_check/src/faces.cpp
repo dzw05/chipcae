@@ -128,7 +128,7 @@ double recover(const InputV1& v, const Cell& c, int d, Index plane, double a) {
     double g = finite(v.k[d] * a / distance);
     return finite(g * (c.temperature - field(v, p)));
 }
-}
+} // namespace
 void faces(const InputV1& v, Check& transition, Check& conservation, Check& linear, bool exact) {
     explicit_area(v.document, transition);
     auto expected = expected_faces(v);
@@ -219,5 +219,4 @@ void faces(const InputV1& v, Check& transition, Check& conservation, Check& line
     if (transition.rows.empty())
         transition.row("adjacency", v.faces.size(), v.faces.size(), true, "");
 }
-}
-}
+} // namespace chipcae::mesh::screen_patch_check::v1

@@ -65,8 +65,6 @@ int main(int argc, char** argv) {
         auto value = pc::parse(text);
         if (argc == 3 && std::string_view(argv[1]) == "--batch")
             batch(value);
-        else if (argc == 3 && std::string_view(argv[1]) == "--file")
-            emit(value, id);
         else
             emit(value, id);
     } catch (const std::exception& e) {
