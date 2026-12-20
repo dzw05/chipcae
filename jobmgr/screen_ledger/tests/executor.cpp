@@ -1,5 +1,6 @@
 #include "canonical.hpp"
 #include "chipcae/jobmgr/local_paths.hpp"
+#include "mesh_fixture.hpp"
 #include "store.hpp"
 
 #include <chrono>
@@ -57,6 +58,11 @@ int main(int argc, char** argv) {
         if (fault != "confirmation-missing" && fault != "confirmation-unsynced" &&
             fault != "intent-only")
             store.install("objects/confirmation.json", canonical(sync), "confirmation");
+        if (a.at("case_definition").contains("material_blocks"))
+            store.install("artifacts/material-table.json",
+                          canonical(test::construct_blocks(a.at("case_definition"),
+                                                           a.at("snapshot").at("selection"))),
+                          "construction");
         store.install("objects/ready", "ready\n", "ready");
         for (unsigned i = 0; i < 90000 && !std::filesystem::exists(root / "release"); ++i) {
             if (std::filesystem::exists(root / "late-confirmation") &&
@@ -74,6 +80,8 @@ int main(int argc, char** argv) {
         receipt["schema"] = "screen/1";
         receipt["binding"] = a;
         receipt["binding"]["pid"] = static_cast<long>(getpid());
+        receipt["binding"]["start_sha256"] = chipcae::jobmgr::sha256_hex(canonical(start));
+        receipt["binding"]["synced_sha256"] = chipcae::jobmgr::sha256_hex(canonical(sync));
         receipt["model"] = model;
         for (const auto* k : {"loads", "checks", "evidence", "cost"})
             receipt[k] = Json::object();

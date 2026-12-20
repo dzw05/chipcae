@@ -5,7 +5,9 @@
 #include "ledger.hpp"
 #include "process.hpp"
 
+#include <array>
 #include <chrono>
+#include <cmath>
 #include <fcntl.h>
 #include <fstream>
 #include <sys/file.h>
@@ -43,6 +45,145 @@ public:
     Json owned = Json::object();
     Json exits = Json::object();
     bool fired = false;
+    Json prepared = Json::object();
+    Json current_case = Json::object();
+    std::uint64_t baseline_dispatches = 0, baseline_entries = 0;
+    std::optional<std::uint64_t> selected_cells;
+    std::uint64_t delivery_bytes = 0;
+
+    Json snapshot(const Json& c) const {
+        auto result = vectors.at("preview_snapshot");
+        auto context = c;
+        for (const auto* k : {"op", "request_id", "case", "preview_sha256"})
+            context.erase(k);
+        result["context"] = context;
+        result["selection"]["settings"]["pc"] = pc;
+        result["selection"]["method"] = c.at("method");
+        if (selected_cells) {
+            auto count = *selected_cells;
+            std::uint64_t nx = std::max<std::uint64_t>(
+                1, static_cast<std::uint64_t>(std::cbrt(static_cast<double>(count))));
+            while (count % nx != 0)
+                --nx;
+            const auto remaining = count / nx;
+            std::uint64_t ny = std::max<std::uint64_t>(
+                1, static_cast<std::uint64_t>(std::sqrt(static_cast<double>(remaining))));
+            while (remaining % ny != 0)
+                --ny;
+            const auto nz = remaining / ny;
+            const std::array<std::uint64_t, 3> sizes{nx, ny, nz};
+            const std::array<std::string, 3> names{"x", "y", "z"};
+            for (std::size_t axis = 0; axis < sizes.size(); ++axis) {
+                auto& values = result["selection"]["axes_m"][names[axis]];
+                values = Json::array();
+                for (std::uint64_t i = 0; i <= sizes[axis]; ++i)
+                    values.push_back(static_cast<double>(i) * 1e-6);
+            }
+            result["planned_cells"] = count;
+        }
+        return result;
+    }
+    std::string prepare(std::string_view raw, Ledger& ledger) {
+        Json c;
+        try {
+            c = parse_strict(raw);
+            validate_envelope(c);
+        } catch (const Rejection&) {
+            return std::string(raw);
+        }
+        const auto op = text(c, "op");
+        if (op != "submit" && op != "preview")
+            return std::string(raw);
+        const auto key = canonical(Json::array({c.at("project_id"), c.at("request_id")}));
+        if (prepared.contains(key))
+            return text(prepared[key], "raw") == raw ? text(prepared[key], "effective")
+                                                     : std::string(raw);
+        bool changed = false;
+        if (!material.is_null()) {
+            c["case"]["material_evidence"] = material;
+            changed = true;
+        }
+        if (controls.contains("material_block")) {
+            c["case"]["material_blocks"] = Json::array({controls.at("material_block")});
+            c["case"]["material_evidence"] =
+                parse_strict(R"({"layout":null,"recovery":{"source":"synthetic-block"}})");
+            changed = true;
+        }
+        if (controls.contains("boundary_fixture")) {
+            const auto& boundary = controls.at("boundary_fixture");
+            const auto dimension = text(boundary, "dimension");
+            const auto value = boundary.at("value").as<std::uint64_t>();
+            if (dimension == "structured_cells" || dimension == "hmm_cells") {
+                selected_cells = value;
+                c["budget"]["mesh_cells"] = value;
+                c["budget"]["total_heat_cells"] = value * 2;
+                if (dimension == "hmm_cells") {
+                    c["method"] = "fvm_hmm_face/1";
+                    c["checker_lock_sha256"] = std::string(64, 'b');
+                }
+                changed = true;
+            }
+            if (dimension == "input_bytes") {
+                auto original = bytes(std::filesystem::path(SCREEN_FIXTURE_DIR) / "case-v3.json");
+                if (value < original.size())
+                    throw std::runtime_error("input fixture cannot shrink original");
+                original.insert(0, static_cast<std::size_t>(value) - original.size(), ' ');
+                replace_fixture(root / "delivered-case.json", original);
+                delivery_bytes = original.size();
+            }
+        }
+        if (changed) {
+            const auto identity = input_identity(c.at("case"));
+            for (const auto* k : {"input_hash", "physics_hash"})
+                c[k] = identity.at(k);
+        }
+        const bool version = !c.at("design_parent_id").is_null();
+        if ((changed || version) && op == "submit") {
+            auto preview = c;
+            preview["op"] = "preview";
+            preview["request_id"] = "fixture-preview/" + text(c, "request_id");
+            preview.erase("preview_sha256");
+            const auto response = ledger.handle(preview.to_string());
+            if (!response.contains("preview_sha256"))
+                throw std::runtime_error("fixture preview failed: " + response.to_string());
+            c["preview_sha256"] = response.at("preview_sha256");
+        }
+        current_case = c.at("case");
+        Json record = Json::object();
+        record["raw"] = raw;
+        record["effective"] = c.to_string();
+        prepared[key] = record;
+        return c.to_string();
+    }
+    void seed_previous(Ledger& ledger) {
+        const auto saved = controls;
+        controls.erase("server_heat_solves");
+        auto c = vectors.at("submit_without_case");
+        c["case"] = parse_strict(bytes(std::filesystem::path(SCREEN_FIXTURE_DIR) / "case-v3.json"));
+        c["design_id"] = "previous-version";
+        c["request_id"] = "fixture-previous-submit";
+        auto preview = c;
+        preview["op"] = "preview";
+        preview["request_id"] = "fixture-previous-preview";
+        preview.erase("preview_sha256");
+        const auto planned = ledger.handle(preview.to_string());
+        c["preview_sha256"] = planned.at("preview_sha256");
+        const auto accepted = ledger.handle(c.to_string());
+        if (text(accepted, "status") != "accepted")
+            throw std::runtime_error("prior-result fixture submit failed");
+        ledger.poll(Json::object());
+        const auto attempt = ledger.observe().at("attempt");
+        finish(attempt);
+        Json event = Json::object();
+        event["receipt"] = true;
+        const auto result = ledger.poll(event);
+        if (!result.contains("result_id"))
+            throw std::runtime_error("prior-result fixture publication failed: " +
+                                     result.to_string());
+        controls = saved;
+        baseline_dispatches = ledger.observe().at("dispatches").as<std::uint64_t>();
+        baseline_entries = 1;
+    }
 
     std::string fault() const { return text(controls, "fault"); }
     std::filesystem::path evidence_root(const Json& a) const {
@@ -161,20 +302,12 @@ public:
             cap["limits"]["mesh_cells"] = method == "cc_struct_tpfa/1" ? 1000000 : 53000;
             return cap;
         };
-        a.plan = [this](const Json& c) {
-            auto snapshot = vectors.at("preview_snapshot");
-            auto context = c;
-            for (const auto* k : {"op", "request_id", "case", "preview_sha256"})
-                context.erase(k);
-            snapshot["context"] = context;
-            snapshot["selection"]["settings"]["pc"] = pc;
-            return snapshot;
-        };
-        a.source = [](const Json&) {
+        a.plan = [this](const Json& c) { return snapshot(c); };
+        a.source = [this](const Json&) {
             const auto raw = bytes(std::filesystem::path(SCREEN_FIXTURE_DIR) / "case-v3.json");
             Json original = Json::object();
             original["source_hash"] = jobmgr::sha256_hex(raw);
-            original["input_bytes"] = raw.size();
+            original["input_bytes"] = delivery_bytes ? delivery_bytes : raw.size();
             return original;
         };
         a.preview_lookup = [this](const Json& c) -> Json {
@@ -186,6 +319,21 @@ public:
             Json limits = Json::object();
             if (controls.contains("server_heat_solves"))
                 limits["heat_solves"] = controls.at("server_heat_solves");
+            if (controls.contains("boundary_fixture")) {
+                const auto& boundary = controls.at("boundary_fixture");
+                const auto dimension = text(boundary, "dimension");
+                const auto value = boundary.at("value");
+                if (dimension == "versions")
+                    limits["registered_versions"] = value;
+                else if (dimension == "cumulative_cells")
+                    limits["total_heat_cells"] = value;
+                else if (dimension == "server_heat_solves")
+                    limits["heat_solves"] = value;
+                else if (dimension == "resource_cells")
+                    limits["mesh_cells"] = value;
+                else if (dimension == "checked_product")
+                    limits["planned_shape"] = Json::array({value, value, value});
+            }
             return limits;
         };
         a.close_dispatch = [this](const Json&) { return fault() == "cancel-before-intent"; };
@@ -283,7 +431,7 @@ public:
             verified["cost"] = exits.at(text(attempt, "run_id"));
             return verified;
         };
-        a.observations = [this](const Json&) {
+        a.observations = [this](const Json& state) {
             std::uint64_t count = 0;
             if (std::filesystem::exists(root / "executor"))
                 for (const auto& entry : std::filesystem::directory_iterator(root / "executor"))
@@ -291,7 +439,10 @@ public:
                         std::filesystem::exists(entry.path() / "objects/entry.json"))
                         ++count;
             Json observed = Json::object();
-            observed["real_entries"] = count;
+            observed["real_entries"] = count - baseline_entries;
+            observed["dispatches"] =
+                state.at("dispatches").as<std::uint64_t>() - baseline_dispatches;
+            observed["test_prepared_commands"] = prepared;
             return observed;
         };
         return a;

@@ -22,10 +22,13 @@ int main() {
                     factory.controls = request;
                 factory.root = text(request, "root");
                 ledger = std::make_unique<Ledger>(factory.root, factory.adapters(), factory.hook());
+                if (!request.contains("recover_only") && request.contains("published_previous") &&
+                    request.at("published_previous").as<bool>())
+                    factory.seed_previous(*ledger);
             } else if (action == "close")
                 ledger.reset();
             else if (action == "handle")
-                reply = ledger->handle(text(request, "raw"));
+                reply = ledger->handle(factory.prepare(text(request, "raw"), *ledger));
             else if (action == "observe")
                 reply = ledger->observe();
             else if (action == "poll") {
@@ -91,6 +94,9 @@ int main() {
                         std::make_unique<Ledger>(factory.root, factory.adapters(), factory.hook());
                 }
                 reply = ledger->poll(event);
+                if (name == "constructed-material-table" && before.contains("attempt"))
+                    reply = parse_strict(test::bytes(factory.evidence_root(before.at("attempt")) /
+                                                     "artifacts/material-table.json"));
                 if (factory.fault() == "publication-lost-response" && factory.fired) {
                     ledger.reset();
                     ledger =
@@ -110,6 +116,13 @@ int main() {
                 factory.pc = text(request, "selection_pc");
             else if (action == "replace_trusted_lock_fixture")
                 factory.lock_corruption = text(request, "corruption");
+            else if (action == "install_material_evidence") {
+                factory.material = Json::object();
+                factory.material["layout"] = Json::null();
+                factory.material["recovery"] = Json::object();
+                factory.material["recovery"]["source"] = request.at("source");
+            } else if (action == "remove_material_evidence")
+                factory.material = Json::null();
             else if (action == "corrupted_command") {
                 auto command = request.at("command");
                 const auto corruption = text(request, "corruption");

@@ -406,6 +406,22 @@ Json Ledger::preview(const Json& c) {
     auto r = envelope(c, "previewed");
     r["preview_snapshot"] = snapshot;
     r["preview_sha256"] = digest("preview", snapshot);
+    r["input_hash"] = c.at("input_hash");
+    r["physics_hash"] = c.at("physics_hash");
+    auto command = c;
+    command.erase("case");
+    r["command_hash"] = digest("command", command);
+    Json definition = Json::object();
+    definition["physics_hash"] = c.at("physics_hash");
+    definition["selection_mesh_sig"] = digest("selection-mesh", snapshot.at("selection"));
+    definition["material_evidence"] = c.at("case").contains("material_evidence")
+                                          ? c.at("case").at("material_evidence")
+                                          : Json::null();
+    if (definition.at("material_evidence").is_object())
+        for (const auto& field : definition.at("material_evidence").object_range())
+            definition[field.key()] = field.value();
+    r["definition"] = definition;
+    r["model_hash"] = digest("model", definition);
     auto next = state_;
     next["previews"][r["preview_sha256"].as<std::string>()] = snapshot;
     commit(next, "sealed-copy");
@@ -459,6 +475,19 @@ Json Ledger::accept(const Json& c) {
     auto within = [&](const char* key, std::uint64_t usage) {
         return !limits.contains(key) || usage <= integer(limits, key);
     };
+    if (limits.contains("registered_versions") && integer(limits, "registered_versions") > 32)
+        budget_error("mesh_cells");
+    if (limits.contains("planned_shape")) {
+        std::uint64_t count = 1;
+        for (const auto& dimension : limits.at("planned_shape").array_range()) {
+            const auto size = dimension.as<std::uint64_t>();
+            if (size == 0 || size > 9007199254740991ULL / count)
+                budget_error("mesh_cells");
+            count *= size;
+        }
+        if (count > cells)
+            budget_error("mesh_cells");
+    }
     if (!within("heat_solves", 1))
         budget_error("heat_solves");
     if (!within("mesh_cells", planned) || !within("total_heat_cells", planned))
@@ -492,6 +521,7 @@ Json Ledger::accept(const Json& c) {
         throw Rejection("UNSUPPORTED", "task", task, "/method", "execution adapter unavailable");
     Json a = c;
     a["snapshot"] = snapshot;
+    a["case_definition"] = c.at("case");
     a["die_ids"] = Json::array();
     const auto accepted_case = canonical_case(c.at("case"));
     for (const auto& die : accepted_case.at("dies").array_range())
@@ -558,7 +588,7 @@ Json Ledger::accept(const Json& c) {
         return attempt_reply(c, state_["attempt"]);
     }
     const auto case_bytes = canonical(c.at("case"));
-    store_.install("objects/" + text(a, "run_id") + "-case.json", case_bytes, "sealed-copy");
+    store_.install("objects/" + text(a, "run_id") + "/case.json", case_bytes, "input-snapshot");
     Json intent_record = Json::object();
     for (const auto* k : {"schema",
                           "project_id",
@@ -576,10 +606,35 @@ Json Ledger::accept(const Json& c) {
     intent_record["time_utc"] = adapters_.utc_now ? adapters_.utc_now() : utc_now();
     const auto intent = canonical(intent_record);
     const auto intent_hash = jobmgr::sha256_hex(intent);
-    store_.install("objects/" + a["run_id"].as<std::string>() + "-intent.json", intent, "intent");
+    store_.install("objects/" + text(a, "run_id") + "/intent.json", intent, "intent");
     next = state_;
     next["attempt"]["intent_sha256"] = intent_hash;
     next["attempt"]["case_sha256"] = jobmgr::sha256_hex(case_bytes);
+    Json execute = envelope(c, "reserved");
+    execute.erase("status");
+    execute["op"] = "execute";
+    execute["binding"] = intent_record;
+    execute["binding"].erase("event");
+    execute["binding"].erase("time_utc");
+    execute["binding"]["source_hash"] = c.at("source_hash");
+    execute["binding"]["physics_hash"] = c.at("physics_hash");
+    for (const auto* k : {"case_sha256", "intent_sha256", "process_instance"})
+        execute[k] = next["attempt"].at(k);
+    for (const auto* k :
+         {"budget", "capability_version", "checker_lock_sha256", "preview_sha256", "probes"})
+        execute[k] = c.at(k);
+    execute["preview_snapshot"] = snapshot;
+    execute["requirements"] = Json::object();
+    execute["requirements"]["method"] = c.at("method");
+    execute["requirements"]["method_version"] = snapshot.at("selection").at("method_version");
+    execute["requirements"]["selection_constraints"] =
+        snapshot.at("selection").at("selection_constraints");
+    execute["requirements"]["metrics"] = c.at("case").at("metrics");
+    const auto execution_bytes = canonical(execute);
+    const auto execution_ref = "objects/" + text(a, "run_id") + "/request.json";
+    store_.install(execution_ref, execution_bytes, "execution-request");
+    next["attempt"]["request_sha256"] = jobmgr::sha256_hex(execution_bytes);
+    next["attempt"]["execution_request"] = execution_ref;
     commit(next, "intent");
     next = state_;
     next["attempt"]["handoff_authorized"] = true;
@@ -594,7 +649,7 @@ Json Ledger::accept(const Json& c) {
 void Ledger::settle(const Json& e) {
     const auto verified =
         adapters_.verify_start ? adapters_.verify_start(state_.at("attempt"), e) : Json::object();
-    if (!matching_start(state_.at("attempt"), verified) || text(state_, "call_state") == "CALLED")
+    if (!matching_start(state_.at("attempt"), verified))
         return;
     // Originals precede the consumption transaction, so recovery can settle this attempt only.
     const auto prefix = "objects/" + text(state_["attempt"], "run_id");
@@ -610,7 +665,11 @@ void Ledger::settle(const Json& e) {
                             "/binding",
                             "contradictory start originals");
     }
+    if (text(state_, "call_state") == "CALLED")
+        return;
     auto next = state_;
+    next["attempt"]["start_sha256"] = jobmgr::sha256_hex(text(verified, "start_bytes"));
+    next["attempt"]["synced_sha256"] = jobmgr::sha256_hex(text(verified, "confirmation_bytes"));
     next["spent_cells"] = next["reserved_cells"];
     next["reserved_cells"] = 0;
     next["reserved"] = 0;
@@ -715,7 +774,13 @@ Json Ledger::publish(const Json& e) {
                           "pid",
                           "input_hash",
                           "command_hash",
-                          "intent_sha256"})
+                          "intent_sha256",
+                          "source_hash",
+                          "physics_hash",
+                          "case_sha256",
+                          "request_sha256",
+                          "start_sha256",
+                          "synced_sha256"})
         if (!receipt.at("binding").contains(k) || receipt.at("binding").at(k) != a.at(k))
             fail("INTEGRITY_FAILED", std::string("receipt binding mismatch ") + k);
     Json ids = Json::array();
@@ -747,6 +812,20 @@ Json Ledger::publish(const Json& e) {
     index["receipt"] = prefix + "-receipt.json";
     index["receipt_sha256"] = jobmgr::sha256_hex(raw);
     index["dependencies"] = deps;
+    index["originals"] = Json::array();
+    for (const auto& [ref, expected] : std::vector<std::pair<std::string, std::string>>{
+             {prefix + "/case.json", text(a, "case_sha256")},
+             {prefix + "/intent.json", text(a, "intent_sha256")},
+             {prefix + "/request.json", text(a, "request_sha256")},
+             {prefix + "-start.json", text(a, "start_sha256")},
+             {prefix + "-confirmation.json", text(a, "synced_sha256")}}) {
+        if (jobmgr::sha256_hex(store_.read(ref)) != expected)
+            fail("INTEGRITY_FAILED", "original dependency differs");
+        Json original = Json::object();
+        original["path"] = ref;
+        original["sha256"] = expected;
+        index["originals"].push_back(original);
+    }
     index["cost"] = prefix + "-cost.json";
     index["cost_sha256"] = jobmgr::sha256_hex(canonical(verified.at("cost")));
     index["isolated"] = false;
@@ -759,6 +838,7 @@ Json Ledger::publish(const Json& e) {
     next["published"] = next["published"].as<std::uint64_t>() + 1;
     next["created_result_ids"] = next["created_result_ids"].as<std::uint64_t>() + 1;
     next["busy"] = false;
+    next["previous_active"] = true;
     commit(next, "result-index");
     auto request = a;
     request["result_id"] = id;
@@ -786,6 +866,9 @@ Json Ledger::read_result(const Json& c) {
         if (jobmgr::sha256_hex(raw) != text(index, "receipt_sha256") ||
             jobmgr::sha256_hex(store_.read(text(index, "cost"))) != text(index, "cost_sha256"))
             throw std::runtime_error("result readback digest differs");
+        for (const auto& original : index.at("originals").array_range())
+            if (jobmgr::sha256_hex(store_.read(text(original, "path"))) != text(original, "sha256"))
+                throw std::runtime_error("original dependency readback differs");
         for (const auto& f : index.at("dependencies").array_range())
             if (!verify_sealed(
                     store_,
