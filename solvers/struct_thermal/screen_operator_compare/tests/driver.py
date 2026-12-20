@@ -50,7 +50,7 @@ def check_driver(exe, root):
     report = json.loads(original)
     require(report["input_sha256"] == hashlib.sha256(payload).hexdigest(), "stale case bytes")
     require(report["status"] == "UNVERIFIED" and report["eligible"] is False, "unsigned status")
-    require(report["optimized"] == [] and report["operator_diagnostic_only"], "PC or gate drift")
+    require(report["optimized"] == [] and not report["operator_diagnostic_only"], "PC or gate drift")
     require(report["operator_criterion"] == 1e-12, "missing operator criterion")
     require([r["mode"] for r in report["matched"]] == ["sparse", "stencil", "matrix_free"],
             "missing CLI modes")
@@ -82,6 +82,17 @@ def check_driver(exe, root):
     require(subprocess.run(command).returncode != 0, "overwrote existing run")
     require(manifest.read_bytes() == original, "changed prior evidence")
     check_zero_power(exe, root, output)
+    failed_output = root / "ax-failure"
+    failed_command = [sys.argv[3], "--input", input_file, "--output", failed_output,
+                      "--cells", "5000", "--scenario", "cold"]
+    require(subprocess.run(failed_command).returncode != 0, "CLI accepted Ax hard-gate FAIL")
+    failed = json.loads((failed_output / "report.json").read_bytes())
+    require(failed["status"] == "FAIL", "missing CLI FAIL report")
+    delta = failed["matched"][1]["versus_sparse"]["ax"][0]
+    require(delta["relative_l2"] > 1e-12 and delta["status"] == "FAIL",
+            "fault did not exceed Ax threshold or lost FAIL evidence")
+    require(all(s["overall"] == "UNVERIFIED" for r in failed["matched"]
+                for s in r["solutions"]), "Ax fault changed independent residual gates")
     case["materials"][1]["tensor"]["values_W_mK"][2] = 7
     input_file.write_text(compact(case), encoding="utf-8")
     command[4] = root / "drift"

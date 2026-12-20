@@ -9,7 +9,8 @@ outside this benchmark.
 ## Dependencies and pin
 
 Use CMake 3.28+, C++20, a Kokkos 4.3+ installation with OpenMP as the default
-execution space, jsoncons, OpenSSL Crypto and Python 3.9+ for the tests.
+execution space, jsoncons and Python 3.9+ for the tests. SHA-256 reuses the
+same-repository jobmgr streaming implementation; OpenSSL is not required.
 Set `CMAKE_PREFIX_PATH` or the package roots as needed. Point `SCREEN_N1_ROOT`
 (cache or environment) at a separate repository or unpacked source archive of
 `92e746865b3e2c20deb7103811c7f833940211ad`. This timing revision adds
@@ -24,10 +25,12 @@ installations in `<pool>/*-gcc<major>/prefix` and the pinned archive in
 `<pool>/../stage-92e74686-*/src`. It checks source and header hashes at
 configure time and tracks them as configure dependencies. No download occurs.
 An existing `chipcae::struct_thermal` target in its native source directory
-takes precedence. An imported target from a parent or a
-`ChipcaeStructThermal` package must export target properties
+takes precedence. An imported target explicitly supplied by a parent must
+export target properties
 `CHIPCAE_N1_REVISION` (full timing commit) and `CHIPCAE_N1_PRIVATE_DIR`
-(pinned private headers) and link the private symbols.
+(pinned private headers) and link the private symbols. The leaf does not
+automatically discover a `ChipcaeStructThermal` package; otherwise it builds
+the three pinned N1 source files in place.
 
 ## Reproduce
 
@@ -38,7 +41,7 @@ leaf=solvers/struct_thermal/screen_operator_compare
 out=build/c1218-ls-operators
 cmake -S "$leaf" -B "$out" -DCHIPCAE_BUILD_TESTS=ON
 cmake --build "$out" -j2
-ctest --test-dir "$out" --output-on-failure --no-tests=error -R '^screen_ls_operators$'
+ctest --test-dir "$out" --output-on-failure --no-tests=error -j2 -R '^screen_ls_operators$'
 python3 -B "$leaf/fixtures/generate.py" "$out/cases.hpp" "$out/synthetic.json"
 "$out/screen_compare" --input "$out/synthetic.json" --cells 50000 --scenario multi_rhs --output "$out/example"
 ```
@@ -83,7 +86,10 @@ handwritten two-cell and permutation references live in vectors.hpp.
   entries per CV in xmin, xmax, ymin, ymax, zmin, zmax order.
 * Differences store the unrounded maximum absolute error and L2 norm of
   the difference divided by the baseline norm. Zero denominators have a
-  flag and null ratio. The operator ratio is diagnostic. Native exit, fresh
+  flag and null ratio; only an exactly zero absolute difference passes in that
+  case. For each matched operator pair the relative Ax norm must be <=1e-12;
+  a violation makes the report FAIL and the CLI exit nonzero. Passing Ax does
+  not certify the method. Native exit, fresh
   residual, compensated original rows, ordinary rows, geometry replay and
   signed balances remain distinct. A known violation fails. Missing method
   signatures keep results UNVERIFIED and dispatch disabled. No tuning or

@@ -19,5 +19,6 @@ bool valid(const RunPlanV1&);
 void replay(Row&, const RunPlanV1&);
 Delta difference(std::span<const double>, std::span<const double>, std::string unit);
 std::map<std::string, Evidence> evidence();
+std::string_view ax_status(const Delta&);
 bool same(std::span<const double>, std::span<const double>);
 } // namespace chipcae::screen_compare::v1

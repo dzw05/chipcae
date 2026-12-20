@@ -132,10 +132,15 @@ if(CHIPCAE_BUILD_TESTS)
         "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
     target_link_libraries(screen_ls_operator_tests PRIVATE screen_operator_compare)
     screen_target(screen_ls_operator_tests)
-    add_dependencies(screen_ls_operator_tests screen_compare)
+    add_executable(screen_compare_ax_failure src/main.cpp tests/fault_worker.cpp)
+    target_include_directories(screen_compare_ax_failure PRIVATE src)
+    target_link_libraries(screen_compare_ax_failure PRIVATE screen_operator_compare)
+    screen_target(screen_compare_ax_failure)
+    add_dependencies(screen_ls_operator_tests screen_compare screen_compare_ax_failure)
     add_test(NAME screen_ls_operators COMMAND Python3::Interpreter -B
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/driver.py"
-        "$<TARGET_FILE:screen_ls_operator_tests>" "$<TARGET_FILE:screen_compare>")
+        "$<TARGET_FILE:screen_ls_operator_tests>" "$<TARGET_FILE:screen_compare>"
+        "$<TARGET_FILE:screen_compare_ax_failure>")
     set_tests_properties(screen_ls_operators PROPERTIES
         TIMEOUT 600 LABELS "screen;owner:M3;numerical;tierA"
         ENVIRONMENT "OMP_NUM_THREADS=2;OMP_PROC_BIND=false;KOKKOS_NUM_THREADS=2"

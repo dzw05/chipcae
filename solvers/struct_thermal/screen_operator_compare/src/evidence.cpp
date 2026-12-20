@@ -11,8 +11,8 @@ Evidence missing(std::string source, std::string why) {
     return {"UNVERIFIED", std::move(source), std::move(why), "Zhiwei", {}, {}};
 }
 const auto operator_rule =
-    missing("c1218-ls-operators §2 / ls-thresholds-derivation.md",
-            "1e-12 applicability for cancellation-sensitive products is unsigned");
+    missing("c1218-ls-operators §2 / card-criteria-1220-1114.md",
+            "11:14 Ax hard gate enforced; independent method signatures remain missing");
 } // namespace
 
 std::map<std::string, Evidence> evidence() {
@@ -153,7 +153,16 @@ Delta difference(std::span<const double> a, std::span<const double> b, std::stri
     }
     return result;
 }
+std::string_view ax_status(const Delta& d) {
+    // Exact zero is required by the zero-denominator ruling, without epsilon.
+    const bool pass = d.zero_denominator
+                          ? d.max_abs == 0
+                          : d.relative_l2 && *d.relative_l2 >= 0 && *d.relative_l2 <= 1e-12;
+    return pass ? "PASS" : "FAIL";
+}
 OperatorCheck compare_ax(const Field& a, const Field& b) {
-    return {difference(a, b, "W"), 1e-12, operator_rule, true};
+    auto delta = difference(a, b, "W");
+    const auto status = ax_status(delta);
+    return {std::move(delta), 1e-12, operator_rule, false, std::string(status)};
 }
 } // namespace chipcae::screen_compare::v1

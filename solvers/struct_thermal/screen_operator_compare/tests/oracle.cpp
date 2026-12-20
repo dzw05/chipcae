@@ -1,3 +1,4 @@
+#include "../src/backend_v1.hpp"
 #include "check.hpp"
 #include "vectors.hpp"
 
@@ -255,24 +256,56 @@ void oracle_test(Suite& suite) {
             check_physics(plan, *it);
         });
     }
-    suite.test("operator difference above 1e-12 is diagnostic", [] {
+    suite.test("consistent Ax violation fails report review", [&] {
+        require(subject::review(plan, report) == "UNVERIFIED", "missing intact control");
+        auto changed = report;
+        auto& row = changed.matched.at(1);
+        for (auto& value : row.ax_W.at(0))
+            value *= 1.5;
+        // Refresh every derived Ax observation: failure must come from the
+        // threshold, not a stale evidence integrity check or a residual gate.
+        const auto before = row.measured.audit_s;
+        subject::replay(row, plan);
+        row.measured.wall_s += row.measured.audit_s - before;
+        row.versus_sparse.ax.at(0) =
+            subject::compare_ax(changed.matched.front().ax_W.at(0), row.ax_W.at(0)).difference;
+        require(subject::review(plan, changed) == "FAIL", "consistent Ax violation accepted");
+    });
+    suite.test("operator difference 0.5 fails hard gate", [] {
         // Exact nonphysical norm example: 2.5 / hypot(3,4) = 0.5.
         const auto got = subject::compare_ax({3, 4}, {3, 6.5});
-        require(got.diagnostic_only && same_bits(got.criterion, 1e-12) &&
-                    got.applicability.status == "UNVERIFIED" &&
-                    got.applicability.owner == "Zhiwei" && !got.applicability.reason.empty() &&
-                    !got.applicability.source.empty(),
-                "operator criterion cannot decide success");
+        require(!got.diagnostic_only && same_bits(got.criterion, 1e-12) && got.status == "FAIL",
+                "operator violation must fail");
+        require(got.applicability.status == "UNVERIFIED" && got.applicability.owner == "Zhiwei" &&
+                    !got.applicability.reason.empty() && !got.applicability.source.empty(),
+                "missing independent signoff evidence");
         require(got.difference.relative_l2 && same_bits(*got.difference.relative_l2, 0.5),
                 "wrong relative two-norm");
-        record("diagnostic", "W", {3, 4}, {3, 6.5}, &got.difference);
     });
-    suite.test("zero denominator retains absolute difference", [] {
-        const auto got = subject::compare_ax({0, 0}, {1, 0});
-        record("zero", "W", {0, 0}, {1, 0}, &got.difference);
-        require(got.diagnostic_only && got.applicability.status == "UNVERIFIED",
-                "zero denominator cannot determine success");
+    suite.test("operator equality at 1e-12 passes", [] {
+        // Norm(reference)=1 and norm(delta)=1e-12, with no subtraction rounding:
+        // the changed coordinate starts at zero. Expected ratio is analytic.
+        const auto got = subject::compare_ax({1, 0}, {1, 1e-12});
+        require(got.status == "PASS" && got.difference.relative_l2 &&
+                    same_bits(*got.difference.relative_l2, 1e-12),
+                "inclusive Ax boundary");
     });
+    suite.test("operator one ULP above 1e-12 fails", [] {
+        const auto upper = std::nextafter(1e-12, INFINITY);
+        const auto got = subject::compare_ax({1, 0}, {1, upper});
+        require(got.status == "FAIL" && got.difference.relative_l2 &&
+                    same_bits(*got.difference.relative_l2, upper),
+                "strict Ax violation");
+    });
+    for (bool equal : {true, false}) {
+        suite.test(equal ? "zero denominator identical passes" : "zero denominator differs fails",
+                   [=] {
+                       const auto got = subject::compare_ax({0, 0}, {equal ? 0. : 1., 0});
+                       require(got.difference.zero_denominator && !got.difference.relative_l2 &&
+                                   !got.diagnostic_only && got.status == (equal ? "PASS" : "FAIL"),
+                               "zero denominator requires exact absolute agreement");
+                   });
+    }
     suite.test("zero RHS branch preserves geometry", [&] {
         auto zero = plan;
         zero.grid.sources.clear();

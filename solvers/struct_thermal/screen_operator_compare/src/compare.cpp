@@ -157,6 +157,12 @@ std::string review(const RunPlanV1& plan, const ComparisonReportV1& report) try 
                  !(*s.native_relative >= 0 && *s.native_relative <= row.measured.tolerance)))
                 return "FAIL";
         }
+        // Compare every operator pair with the same bound matrix and probes.
+        // A passing Ax gate does not certify the method or any residual gate.
+        for (std::size_t j = 0; j < i; ++j)
+            for (std::size_t probe = 0; probe < row.ax_W.size(); ++probe)
+                if (compare_ax(report.matched[j].ax_W[probe], row.ax_W[probe]).status == "FAIL")
+                    return "FAIL";
         if (i) {
             const auto& got = row.versus_sparse;
             auto want = deltas(report.matched.front(), row);

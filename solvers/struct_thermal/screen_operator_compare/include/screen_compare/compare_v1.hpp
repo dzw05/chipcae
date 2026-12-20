@@ -61,6 +61,7 @@ struct OperatorCheck {
     double criterion = absent;
     Evidence applicability;
     bool diagnostic_only = false;
+    std::string status = "";
 };
 struct Comparisons {
     std::vector<Delta> ax, residual, temperature, flux;

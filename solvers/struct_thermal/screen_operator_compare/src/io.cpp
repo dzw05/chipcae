@@ -1,3 +1,4 @@
+#include "backend_v1.hpp"
 #include "driver.hpp"
 #include "sha256_stream.hpp"
 
@@ -52,10 +53,14 @@ Json delta(const Delta& d) {
     j["unit"] = d.unit;
     return j;
 }
-Json deltas(const std::vector<Delta>& v) {
+Json deltas(const std::vector<Delta>& v, bool ax = false) {
     Json j(jsoncons::json_array_arg);
-    for (const auto& d : v)
-        j.push_back(delta(d));
+    for (const auto& d : v) {
+        auto item = delta(d);
+        if (ax)
+            item["status"] = ax_status(d);
+        j.push_back(std::move(item));
+    }
     return j;
 }
 Json measurements(const Measurements& m) {
@@ -148,7 +153,7 @@ void save(const std::filesystem::path& directory,
     j["checker_anchor"] = "32c09f2b7d41744d7aa95f3cb7c1c9607604b196";
     j["unsigned_struct_list_sha256"] =
         "b3018a272d53166f90fbb9db0cbfbfb49ccef54219e8d8454852cc1cf5f5b74f";
-    j["operator_diagnostic_only"] = true;
+    j["operator_diagnostic_only"] = false;
     j["operator_criterion"] = 1e-12;
     j["wall_s"] = report.elapsed_s;
     j["parent_peak_rss_bytes"] = report.peak_rss_bytes;
@@ -197,7 +202,7 @@ void save(const std::filesystem::path& directory,
         entry["geometry_ax"] = deltas(row.replay_ax);
         auto& diff = row.versus_sparse;
         Json vs;
-        vs["ax"] = deltas(diff.ax);
+        vs["ax"] = deltas(diff.ax, true);
         vs["residual"] = deltas(diff.residual);
         vs["temperature"] = deltas(diff.temperature);
         vs["flux"] = deltas(diff.flux);
