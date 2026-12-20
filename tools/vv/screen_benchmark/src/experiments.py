@@ -3,7 +3,7 @@
 import copy
 import math
 import time
-from common import fixture, cost, identity
+from common import fixture, cost, identity, publish, encoded
 from numerical import run
 from independent import reconstruct_mesh
 from replay import reference, online
@@ -140,7 +140,12 @@ def scenarios(p, output):
                 backend = SyntheticBackend()
                 parent = next(x for x in manifest['versions'] if x['id'] == v['parent'])
                 backend.prepare(parent['physical_input'], parent)
-                original = reference(backend.execute(backend.prepare(v['physical_input'], v), {}), v['physical_input'])
+                original = backend.execute(backend.prepare(v['physical_input'], v), {})
+                original.update(id=v['id'], first_response_frozen=True,
+                                cumulative_native_calls=backend.calls)
+                publish(output, 'frozen/' + v['id'] + '.json', encoded(original))
+                original['frozen_response_identity'] = identity(original)
+                reference(original, v['physical_input'])
             r = copy.deepcopy(original)
             r['additional_native_calls'] = 0 if v['id'] in by_id else 1
             r['cumulative_native_calls'] = original.get('cumulative_native_calls', original['native_calls'])

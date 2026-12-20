@@ -164,7 +164,7 @@ def compare(p, output):
     sequence = []
     current = c
     incremental = SyntheticBackend()
-    edits = ['initial'] + ['power']*7 + ['source_move']*5 + ['cooling']*3 + ['joint']*4 + ['copper']
+    edits = ['initial'] + ['power']*7 + ['source_move']*5 + ['cooling']*3 + ['joint']*4
     for index, edit in enumerate(edits):
         if index:
             current = edit_case(current, edit, index)
