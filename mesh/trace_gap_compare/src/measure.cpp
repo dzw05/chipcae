@@ -57,9 +57,7 @@ std::array<double, 2> measure_sections(const Fixture& c,
     }
     return out;
 }
-} // namespace gap
 
-namespace gap {
 Index Grid::shape() const {
     Index n{};
     for (int d = 0; d < 3; ++d)

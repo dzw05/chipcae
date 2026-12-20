@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.22)
 project(trace_gap_compare LANGUAGES CXX)
+if(POLICY CMP0135)
+    cmake_policy(SET CMP0135 NEW)
+endif()
 
 option(CHIPCAE_BUILD_TESTS "Run the trace gap acceptance test" ON)
 option(CHIPCAE_WARNINGS_AS_ERRORS "Treat warnings as errors" ON)
@@ -13,6 +16,9 @@ set(GAP_SOLVER_ROOT "$ENV{GAP_SOLVER_ROOT}" CACHE PATH "Clean structured solver 
 set(mapping_sha c4106a7334a699731cd207173f4f6b98857a6e27)
 set(solver_sha 32c09f2b7d41744d7aa95f3cb7c1c9607604b196)
 
+if(NOT GAP_MAPPING_ROOT OR NOT GAP_SOLVER_ROOT)
+    message(FATAL_ERROR "Set GAP_MAPPING_ROOT and GAP_SOLVER_ROOT to clean pinned Git checkouts. See README.md.")
+endif()
 find_package(Kokkos 4.3 REQUIRED)
 foreach(device IN LISTS Kokkos_DEVICES)
     if(NOT device MATCHES "^(SERIAL|OPENMP|THREADS)$")

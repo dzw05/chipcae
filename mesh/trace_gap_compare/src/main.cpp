@@ -7,7 +7,6 @@
 #include <iostream>
 #include <jsoncons/json.hpp>
 #include <stdexcept>
-#include <sys/resource.h>
 
 namespace {
 using namespace gap;
@@ -54,23 +53,24 @@ json run(const Fixture& c, std::string_view method, std::string_view resolution)
     const auto field = extract_materials(c, method, resolution, d);
     const auto m = solve_case(c, field, c.normal, false);
     const double seconds = std::chrono::duration<double>(Clock::now() - start).count();
-    rusage usage{};
-    if (getrusage(RUSAGE_SELF, &usage) != 0)
-        throw std::runtime_error("cannot obtain peak RSS");
+    // ru_maxrss can include the Python launcher's peak before exec. Read the
+    // high-water marks for this worker's own address space after the solve.
     std::ifstream status("/proc/self/status");
     std::string key;
-    long peak_virtual = 0;
+    long peak_virtual = 0, peak_resident = 0;
     while (status >> key) {
-        if (key == "VmPeak:") {
+        if (key == "VmPeak:")
             status >> peak_virtual;
-            break;
-        }
+        if (key == "VmHWM:")
+            status >> peak_resident;
         std::getline(status, key);
     }
+    if (peak_resident <= 0 || peak_resident > peak_virtual)
+        throw std::runtime_error("invalid worker peaks from Linux /proc/self/status");
     json row;
     row["peak_virtual_kib"] = peak_virtual;
     row["wall_s"] = seconds;
-    row["peak_rss_kib"] = usage.ru_maxrss;
+    row["peak_rss_kib"] = peak_resident;
     row["extraction_cells"] = d.extraction_cells;
     row["temperature_cells"] = field.grid.size();
     row["section_low_K"] = m.sections[0];
