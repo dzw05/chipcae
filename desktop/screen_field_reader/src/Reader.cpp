@@ -253,7 +253,12 @@ herr_t links(hid_t group, const char* name, const H5L_info_t* info, void* contex
         return 1;
     }
     H5O_info_t object{};
-    if (H5Oget_info_by_name(group, name, &object, H5P_DEFAULT) < 0 || object.rc > 1) {
+#if H5_VERSION_GE(1, 12, 0)
+    const auto status = H5Oget_info_by_name(group, name, &object, H5O_INFO_BASIC, H5P_DEFAULT);
+#else
+    const auto status = H5Oget_info_by_name(group, name, &object, H5P_DEFAULT);
+#endif
+    if (status < 0 || object.rc > 1) {
         reason = "forbidden HDF alias";
         return 1;
     }
