@@ -69,63 +69,113 @@ mesh::Expected<Result> audit(const Problem& p, const Options& o, Result&& r, Tim
         const auto& m = p.materials[p.material[c]];
         return m.k[m.tensor == Tensor::scalar ? 0 : d];
     };
-    long double bottom = 0, top = 0;
-    const double ambient = p.ambient_K - p.bottom_K;
-    for (std::size_t c = 0; c < r.rise.size(); ++c) {
-        const std::size_t pos[] = {c / (ny * nz), c / nz % ny, c % nz};
-        double width[3];
-        for (int d = 0; d < 3; ++d)
-            width[d] = (*axes[d])[pos[d] + 1] - (*axes[d])[pos[d]];
-        a.cell_W[c] -= r.source_W[c];
+    // Recover the common face first. Independent outward fluxes expose
+    // jump errors that antisymmetric copies would hide.
+    auto interior = [&](std::size_t c, std::size_t d, std::size_t i, double area, double g) {
+        const auto t = c + step[d];
+        const auto& axis = *axes[d];
+        const double other = area / (.5 * (axis[i + 2] - axis[i + 1]) / conductivity(t, d));
         const double u = r.rise[c];
-        for (std::size_t d = 0; d < 3; ++d) {
-            auto i = pos[d];
-            const Field& axis = *axes[d];
-            const double area = width[(d + 1) % 3] * width[(d + 2) % 3];
-            const double g = area / (.5 * width[d] / conductivity(c, d));
-            if (i == 0) {
-                double q = d == 2 ? g * u : 0;
-                if (d == 2)
-                    bottom += q;
-                a.cell_W[c] += q;
-                if (o.face)
-                    o.face({c, d, int(2 * d + 1), d == 2 ? 0 : u, q, 0});
+        const long double v = u + (static_cast<long double>(r.rise[t]) - u) * other / (g + other);
+        return Triple{double(v), double(g * (u - v)), double(other * (r.rise[t] - v))};
+    };
+
+    const double ambient = p.ambient_K - p.bottom_K;
+    const std::size_t nx = p.x.size() - 1;
+    const std::size_t slabs =
+        o.face ? 1 : std::min<std::size_t>(nx, Kokkos::DefaultHostExecutionSpace().concurrency());
+    std::vector<Balance> partial(slabs);
+    Field lower(nx * ny), upper(nx * ny);
+    auto sweep = [&](std::size_t slab) {
+        Balance local;
+        const auto first = slab * nx / slabs;
+        const auto begin = first * step[0], end = ((slab + 1) * nx / slabs) * step[0];
+        // Each slab writes only its own cells. Recompute the incoming x
+        // contribution at the seam, before any y or z contributions.
+        if (first > 0) {
+            const double dx = p.x[first] - p.x[first - 1];
+            for (std::size_t c = begin - step[0]; c < begin; ++c) {
+                const auto j = c / nz % ny, k = c % nz;
+                const double area = (p.y[j + 1] - p.y[j]) * (p.z[k + 1] - p.z[k]);
+                const double g = area / (.5 * dx / conductivity(c, 0));
+                a.cell_W[c + step[0]] += interior(c, 0, first - 1, area, g)[2];
             }
-            if (i + 2 < axis.size()) {
-                const auto t = c + step[d];
-                const double other = area / (.5 * (axis[i + 2] - axis[i + 1]) / conductivity(t, d));
-                // Recover the common face first. Independent outward fluxes
-                // expose jump errors that antisymmetric copies would hide.
-                const long double v =
-                    u + (static_cast<long double>(r.rise[t]) - u) * other / (g + other);
-                double q = double(g * (u - v)), back = double(other * (r.rise[t] - v));
-                a.cell_W[c] += q;
-                a.cell_W[t] += back;
-                a.max_jump_W = std::max(a.max_jump_W, std::abs(q + back));
-                if (o.face)
-                    o.face({c, d, 0, double(v), q, back});
-            } else {
-                long double v = u;
-                if (d == 2)
-                    v += (static_cast<long double>(ambient) - u) * p.h * area / (g + p.h * area);
-                double q = double(g * (u - v));
-                a.cell_W[c] += q;
-                if (d == 2) {
-                    top += q;
-                    a.max_robin_error_W = std::max(
-                        a.max_robin_error_W, std::abs(q - double(p.h * area * (v - ambient))));
+        }
+        for (std::size_t c = begin; c < end; ++c) {
+            const std::size_t pos[] = {c / (ny * nz), c / nz % ny, c % nz};
+            double width[3];
+            for (int d = 0; d < 3; ++d)
+                width[d] = (*axes[d])[pos[d] + 1] - (*axes[d])[pos[d]];
+            a.cell_W[c] -= r.source_W[c];
+            const double u = r.rise[c];
+            for (std::size_t d = 0; d < 3; ++d) {
+                auto i = pos[d];
+                const Field& axis = *axes[d];
+                const double area = width[(d + 1) % 3] * width[(d + 2) % 3];
+                const double g = area / (.5 * width[d] / conductivity(c, d));
+                if (i == 0) {
+                    double q = d == 2 ? g * u : 0;
+                    if (d == 2)
+                        lower[c / nz] = q;
+                    a.cell_W[c] += q;
+                    if (o.face)
+                        o.face({c, d, int(2 * d + 1), d == 2 ? 0 : u, q, 0});
                 }
-                if (o.face)
-                    o.face({c, d, int(2 * d + 2), double(v), q, 0});
+                if (i + 2 < axis.size()) {
+                    const auto t = c + step[d];
+                    auto [v, q, back] = interior(c, d, i, area, g);
+                    a.cell_W[c] += q;
+                    if (t < end)
+                        a.cell_W[t] += back;
+                    local.max_jump_W = std::max(local.max_jump_W, std::abs(q + back));
+                    if (o.face)
+                        o.face({c, d, 0, v, q, back});
+                } else {
+                    long double v = u;
+                    if (d == 2)
+                        v +=
+                            (static_cast<long double>(ambient) - u) * p.h * area / (g + p.h * area);
+                    double q = double(g * (u - v));
+                    a.cell_W[c] += q;
+                    if (d == 2) {
+                        upper[c / nz] = q;
+                        local.max_robin_error_W =
+                            std::max(local.max_robin_error_W,
+                                     std::abs(q - double(p.h * area * (v - ambient))));
+                    }
+                    if (o.face)
+                        o.face({c, d, int(2 * d + 2), double(v), q, 0});
+                }
+            }
+            double defect = std::abs(a.cell_W[c]);
+            if (!std::isfinite(defect)) {
+                partial[slab].max_cell_W = defect;
+                return;
+            }
+            if (defect > local.max_cell_W) {
+                local.max_cell_W = defect;
+                local.worst_cell = c;
             }
         }
-        double defect = std::abs(a.cell_W[c]);
-        if (!std::isfinite(defect))
+        partial[slab] = std::move(local);
+    };
+    if (slabs == 1)
+        sweep(0); // Face callbacks stay on the caller thread in CV order.
+    else
+        Kokkos::parallel_for("audit x slabs", HostRange(0, slabs), sweep);
+
+    // Preserve the original long double addition order and first maximum.
+    const auto bottom = std::accumulate(lower.begin(), lower.end(), 0.L);
+    const auto top = std::accumulate(upper.begin(), upper.end(), 0.L);
+    for (const auto& local : partial) {
+        if (!std::isfinite(local.max_cell_W))
             return mesh::Error{"audit", "nonfinite flux"};
-        if (defect > a.max_cell_W) {
-            a.max_cell_W = defect;
-            a.worst_cell = c;
+        if (local.max_cell_W > a.max_cell_W) {
+            a.max_cell_W = local.max_cell_W;
+            a.worst_cell = local.worst_cell;
         }
+        a.max_jump_W = std::max(a.max_jump_W, local.max_jump_W);
+        a.max_robin_error_W = std::max(a.max_robin_error_W, local.max_robin_error_W);
     }
     stage.next("audit_gate");
     a.side_W[4] = double(bottom);
