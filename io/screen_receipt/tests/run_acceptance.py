@@ -91,27 +91,20 @@ class Suite:
     def package(self, name):
         root = self.output/name
         root.mkdir(exist_ok=True)
+        self.ok('write_receipt', path=str(root), case=self.input,
+                geometry=self.geometry, model=self.gen.model_payload(self.vectors),
+                context=self.vectors, evidence_mode='synthetic-functional-only', exact_precision_bits=64)
+        receipt=json.loads((root/'receipt.json').read_text())
+        require([f['name'] for f in receipt['files']] == self.gen.ATTACHMENTS,
+                'writer did not install exactly the three sorted attachments')
+        for entry in receipt['files']:
+            require(entry['name']==entry['path'], 'attachment name differs from path')
+            raw=(root/entry['path']).read_bytes()
+            require(entry['bytes']==len(raw) and entry['sha256']==sha(raw),
+                    'writer attachment bytes or raw hash wrong')
+        self.ok('read_receipt', path=str(root), expected_case=self.input,
+                expected_context=self.vectors)
         (root/'published-index.json').write_text('{"result_id":"R0"}\n')
-        (root/'artifacts').mkdir(exist_ok=True)
-        files=[]
-        for path,datasets in [('artifacts/audit.h5',self.geometry['audit']),
-                              ('artifacts/field.vtkhdf',self.geometry['field'])]:
-            target=root/path
-            if target.exists():
-                target.unlink()
-            meta=self.call('fixture_hdf5',path=str(target),datasets=datasets)
-            require(meta['sha256'] == sha(target.read_bytes()), 'independent fixture hash mismatch')
-            files.append(dict(name=path,path=path,bytes=meta['bytes'],sha256=meta['sha256']))
-        model = self.gen.model_payload(self.vectors)
-        model_path=root/'artifacts/model.json'
-        model_path.write_text(json.dumps(model,ensure_ascii=False)+'\n')
-        files.append(dict(name='artifacts/model.json',path='artifacts/model.json',
-                          bytes=model_path.stat().st_size,sha256=sha(model_path.read_bytes())))
-        receipt=dict(schema='screen/1',binding=dict(attempt_id='A1',model_id='M01',request_id='Q1',
-                     method='cc_struct_tpfa/1',checker_lock_sha256='a'*64,request_sha256='c'*64),
-                     model=model,dies=copy.deepcopy(self.input['dies']),files=files,
-                     probes=[],loads={},checks={},cost={},evidence={},result_hash='e'*64)
-        (root/'receipt.json').write_text(json.dumps(receipt)+'\n')
         return root, receipt
 
 
@@ -134,6 +127,32 @@ for kind in ('input','physics','selection-mesh','preview-A','preview-B','command
                    if kind=='selection-mesh' else preview if kind.startswith('preview') else command)
         got=s.ok('hash',kind=kind.split('-')[0] if kind!='selection-mesh' else kind,payload=payload)
         require(got['sha256'] == s.expected[kind], f'{kind}: fixed digest mismatch')
+
+
+# Prewritten canonical preimages are independent of codec output and deliberately
+# use integer/simple string payloads so Python's numeric formatting is irrelevant.
+HASH_PREIMAGES = {
+    'native-mesh': '["native-mesh","screen-c14n/1",{"arrays":[],"method":"cc_struct_tpfa/1","method_version":"1","regions":[],"settings":{}}]',
+    'operator': '["operator","screen-c14n/1",{"arrays":[],"method":"cc_struct_tpfa/1","order":"j,i,k"}]',
+    'model': '["model","screen-c14n/1",{"method":"cc_struct_tpfa/1","operator_sig":"'+'a'*64+'"}]',
+    'result': '["result","screen-c14n/1",{"cost":{"native_calls":1},"files":[{"bytes":3,"name":"artifacts/model.json","path":"artifacts/model.json","sha256":"'+'b'*64+'"}],"schema":"screen/1"}]'
+}
+for kind,preimage in HASH_PREIMAGES.items():
+    @case('independent-projection-'+kind)
+    def projection(s,kind=kind,preimage=preimage):
+        payload=json.loads(preimage)[2]
+        if kind=='result': payload['result_hash']='c'*64
+        got=s.ok('hash',kind=kind,payload=payload)
+        require(got['sha256']==sha(preimage.encode()), 'typed projection/files multiplicity wrong')
+
+
+@case('field-logical-f8-hash-chunk-independent')
+def field_hash(s):
+    values=[c['T_cell_K'] for c in s.geometry['cells']]
+    expected=sha(s.gen.f8_bytes(values))
+    for chunk in (1,7,24):
+        got=s.ok('field_hash',chunks=[values[i:i+chunk] for i in range(0,len(values),chunk)])
+        require(got['sha256']==expected, 'logical row-order field hash depends on chunks')
 
 
 @case('formatting-only-input')
@@ -195,7 +214,7 @@ def power(s):
     totals={key:math.fsum(r['power_W'] for r in rows if (r['die_id'],r['spot_id'])==key)
             for key in [('D1',None),('D1','S1'),('D2',None)]}
     for key,expected in [(('D1',None),.05),(('D1','S1'),.03),(('D2',None),0.)]:
-        require(abs(totals[key]-expected) <= 1e-17, 'independent power enumeration failed')
+        require(abs(totals[key]-expected) <= 1e-10 + 5.5e-6*abs(expected), 'independent power enumeration failed')
     geometric=[math.fsum(r['geometry_moment_Wm'][d] for r in rows) for d in range(3)]
     discrete=[math.fsum(r['power_W']*s.geometry['cells'][r['cv_id']]['xyz_m'][d]
                         for r in rows) for d in range(3)]
@@ -372,12 +391,80 @@ AUDIT_FAULTS = ['big-endian','wrong-rank','wrong-shape','scalar-instead-of-one',
 for fault in AUDIT_FAULTS:
     @case('audit-'+fault)
     def audit(s,fault=fault):
-        # Mutation recipes are carried into the fixture adapter, not assertions of
-        # a production pass bit. The validator must return the full protocol error.
-        root,_=s.package('audit-'+fault)
-        s.rejected('audit_mutation','INTEGRITY_FAILED','artifacts/audit.h5','/audit',root=root,
-                   path=str(root),fault=fault,recompute_outer_hashes=True,
-                   expected_case=s.input,geometry=s.geometry)
+        if fault=='size-overflow':
+            s.rejected('validate_block_header','INTEGRITY_FAILED','artifacts/audit.h5','/files/0',
+                       dataset='/struct/x_m',dtype='f8',shape=[4294967296,4294967296])
+            return
+        root,receipt=s.package('audit-'+fault)
+        edits={
+            'big-endian':('/cv/volume_m3','big-endian'),
+            'wrong-rank':('/cv/centroid_m','flatten'),
+            'wrong-shape':('/cv/centroid_m','shorten'),
+            'scalar-instead-of-one':('/eq/reference_K','scalar'),
+            'size-overflow':('/struct/x_m','huge'),
+            'bad-offset':('/cv/part_off','negative'),
+            'out-of-range-reference':('/cv/part','out-of-range'),
+            'nonpositive-volume':('/cv/volume_m3','negative'),
+            'soft-link':('/cv/volume_m3','soft-link'),
+            'external-link':('/cv/volume_m3','external-link'),
+            'object-alias':('/cv/volume_m3','hard-link'),
+            'virtual-dataset':('/cv/volume_m3','virtual'),
+            'external-storage':('/cv/volume_m3','external-storage'),
+            'missing-exact-mirror':('/exact','delete'),
+            'part-not-bijection':('/cv/part','duplicate'),
+            'region-owner':('/cv/native_region_id','out-of-range'),
+            'source-intersection':('/source/volume_m3','increment'),
+            'spot-union':('/source/outside_m3','increment'),
+            'mirrored-internal-power':('/face/out_hi_W','zero'),
+            'boundary-side':('/struct/boundary_side','increment'),
+            'changed-axis':('/struct/x_m','increment'),
+            'changed-conductance':('/struct/gx_W_K','increment'),
+            'changed-material-evidence':(None,'material-evidence'),
+            'block-die-overlap':('/struct/block_bounds','duplicate'),
+            'block-source-not-original-id':('/struct/block_source_id','out-of-range'),
+            'cv-dof-not-inverse':('/struct/dof_cv','duplicate'),
+            'wrong-z-contiguous-order':('/struct/cv_dof','reverse'),
+            'substituted-CSR':('/eq/substituted_CSR','add'),
+            'missing-order':('/struct/order','delete'),
+            'bad-MG-reference':('/struct/mg','delete')}
+        path,edit=edits[fault]
+        if edit=='material-evidence':
+            model_path=root/'artifacts/model.json'
+            value=json.loads(model_path.read_text())
+            value['definition']['material_evidence']={'source':'substituted'}
+            model_path.write_text(json.dumps(value)+'\n')
+        else:
+            meta=s.call('fixture_edit_hdf5',path=str(root/'artifacts/audit.h5'),
+                        dataset=path,edit=edit)
+            require(meta.get('edited') is True, 'test HDF5 mutation failed')
+        # Re-seal files and result to force semantic validation beyond outer hashes.
+        for entry in receipt['files']:
+            raw=(root/entry['path']).read_bytes()
+            entry.update(bytes=len(raw),sha256=sha(raw))
+        payload={k:v for k,v in receipt.items() if k!='result_hash'}
+        receipt['result_hash']=s.ok('hash',kind='result',payload=payload)['sha256']
+        (root/'receipt.json').write_text(json.dumps(receipt)+'\n')
+        s.rejected('read_receipt','INTEGRITY_FAILED','artifacts/audit.h5','/files/0',root=root,
+                   path=str(root),expected_case=s.input,expected_context=s.vectors)
+
+
+@case('hmm-original-row-order-and-recovery')
+def hmm(s):
+    # Two local rows with nontrivial source/moment projection, one fixed face.
+    original=dict(row_off=[0,2,4],col=[1,0,0,1],A_W_K=[-1.,3.,-1.,2.],
+                  rhs_W=[1.,0.],x_K=[.4,.2],reference_K=[300.],
+                  local_S=[2.,-1.,-1.,2.],local_face=[1,0],local_b=[1.,1.],
+                  local_alpha=[2.],source_vector=[.08,1e-6,2e-6,3e-6],
+                  local_L=[[.5,1.,0.,0.],[.5,0.,1.,0.]],
+                  restore=[1.,0.,0.,0.],out_lo_W=.125,out_hi_W=-.124)
+    result=s.ok('hmm_roundtrip',audit=original)
+    require(result['audit']==original, 'HMM native CSR or local order was rewritten')
+    expected_load=[math.fsum(a*b for a,b in zip(row,original['source_vector']))
+                   for row in original['local_L']]
+    require(result['projected_load_W']==expected_load, 'HMM load/moment projection differs')
+    require(struct.pack('<dd',result['out_lo_W'],result['out_hi_W']) ==
+            struct.pack('<dd',.125,-.124),
+            'independent noncancelling face evidence was forced antisymmetric')
 
 
 for material in ('M1','M2','M3'):

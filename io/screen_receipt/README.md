@@ -31,10 +31,10 @@ The geometry datasets are fragments, not a certified solved audit package.
 
 Remaining implementation-pass work includes wiring the test adapter to real leaf
 entry points, generating complete solved method packages from authoritative source
-streams, and expanding the audit mutation adapter into concrete HDF5 edits. The
-current audit fault recipes describe required subcases; they do not claim those
-mutations have reached a production reader. Complete native/operator/model/result
-hash projection tests, HMM local replay, independently signed lock integration,
+streams, and validating the complete-package fixtures against the implementation. Audit
+mutations are concrete HDF5 edits; baseline writer/reader success is mandatory
+before any mutation can count as a passing negative case. Complete-package
+hash expectations, HMM local replay, independently signed lock integration,
 Apple-clang arm64 compilation, full boundaries 5–7 compatibility comparisons and
 product resource/speed evidence remain unverified. A red aggregate is not leaf
 acceptance. No existing target or protected file has been changed.
