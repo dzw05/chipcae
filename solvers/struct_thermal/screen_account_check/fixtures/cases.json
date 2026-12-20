@@ -1142,14 +1142,14 @@
       "boundary": {
         "bottom_T": 300,
         "top_h": 4,
-        "ambient_T": 301,
-        "cell_T": 303
+        "ambient_T": 303,
+        "cell_T": 301
       }
     },
     "expected": {
       "B": 2,
       "face_T": 302,
-      "outward": 4
+      "outward": -4
     },
     "reject": false,
     "item": "robin.series"

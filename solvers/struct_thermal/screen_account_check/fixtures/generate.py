@@ -28,18 +28,20 @@ def add(name, expected, fixture=None, reject=False, item=None):
                       expected=expected, reject=reject, item=item or name))
 
 # Scalar probes explicitly isolate a subsystem; full physical cases are separate.
-add('source.total', 8)
-add('source.load_moment', [10, 4, 4])
+powers = [F(2), F(6)]
+centers = [(F(1,2),F(1,2),F(1,2)), (F(3,2),F(1,2),F(1,2))]
+add('source.total', int(sum(powers)))
+add('source.load_moment', [int(sum(q*c[d] for q,c in zip(powers,centers))) for d in range(3)])
 add('source.background', [2, 6])
 add('constant.flux', [0, 0, 0], dict(base, field=dict(kind='constant', T=300, Q=0)))
 add('constant.cell_balance', [0, 0], dict(base, field=dict(kind='constant', T=300, Q=0)))
 add('constant.original_residual', [0, 0], dict(base, field=dict(kind='constant', T=300, Q=0)))
 add('affine.fourier', -4, dict(base, field=dict(kind='affine', axis='x', offset=300, gradient=2)))
 add('affine.side_power', [4, -4, 0, 0, 0, 0], dict(base, field=dict(kind='affine', axis='x', offset=300, gradient=2)))
-add('robin.series', dict(B=2, face_T=302, outward=4),
+add('robin.series', dict(B=int(1/(1/F(4)+1/F(4))), face_T=302, outward=-4),
     dict(base, axes=dict(x=[0,1], y=[0,1], z=[0,1]),
          field=dict(kind='affine', axis='z', offset=300, gradient=2),
-         boundary=dict(bottom_T=300, top_h=4, ambient_T=301, cell_T=303)))
+         boundary=dict(bottom_T=300, top_h=4, ambient_T=303, cell_T=301)))
 add('eccentric.moments', dict(geometry=[.25,.5,.5], load=[.5,.5,.5]),
     dict(base, spot=dict(bounds=[0,.5,0,1,0,1], power=1)))
 add('overlap.outside', .25, dict(base, spots=[[0,.5], [.25,.75]], domain=[0,1]))
