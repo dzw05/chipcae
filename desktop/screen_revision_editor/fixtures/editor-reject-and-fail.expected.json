@@ -83,5 +83,126 @@
     "submit_calls": 0,
     "confirmed": false,
     "eligible": false
+  },
+  "duplicate_key": {
+    "ok": false,
+    "case": null,
+    "rows": null,
+    "total_W": null,
+    "submit_calls": 0
+  },
+  "duplicate_die": {
+    "ok": false,
+    "case": null,
+    "rows": null,
+    "total_W": null,
+    "submit_calls": 0
+  },
+  "duplicate_spot": {
+    "ok": false,
+    "case": null,
+    "rows": null,
+    "total_W": null,
+    "submit_calls": 0
+  },
+  "no_dies": {
+    "ok": false,
+    "case": null,
+    "rows": null,
+    "total_W": null,
+    "submit_calls": 0
+  },
+  "missing_layer": {
+    "ok": false,
+    "case": null,
+    "rows": null,
+    "total_W": null,
+    "submit_calls": 0
+  },
+  "missing_material": {
+    "ok": false,
+    "case": null,
+    "rows": null,
+    "total_W": null,
+    "submit_calls": 0
+  },
+  "nan": {
+    "ok": false,
+    "case": null,
+    "rows": null,
+    "total_W": null,
+    "submit_calls": 0
+  },
+  "infinity": {
+    "ok": false,
+    "case": null,
+    "rows": null,
+    "total_W": null,
+    "submit_calls": 0
+  },
+  "negative_volume": {
+    "ok": false,
+    "case": null,
+    "rows": null,
+    "total_W": null,
+    "submit_calls": 0
+  },
+  "block_order": {
+    "ok": false,
+    "case": null,
+    "rows": null,
+    "total_W": null,
+    "submit_calls": 0
+  },
+  "duplicate_block": {
+    "ok": false,
+    "case": null,
+    "rows": null,
+    "total_W": null,
+    "submit_calls": 0
+  },
+  "invalidate_method": {
+    "confirmed": false,
+    "submit_calls": 0
+  },
+  "invalidate_budget": {
+    "confirmed": false,
+    "submit_calls": 0
+  },
+  "invalidate_checker_lock": {
+    "confirmed": false,
+    "submit_calls": 0
+  },
+  "invalidate_plan": {
+    "confirmed": false,
+    "submit_calls": 0
+  },
+  "invalidate_candidate": {
+    "confirmed": false,
+    "submit_calls": 0
+  },
+  "preaccept_BUSY": {
+    "current_version": "V1",
+    "active_field": "F1",
+    "old_field_current": true,
+    "published_index": [
+      "R1"
+    ]
+  },
+  "preaccept_REQUEST_CONFLICT": {
+    "current_version": "V1",
+    "active_field": "F1",
+    "old_field_current": true,
+    "published_index": [
+      "R1"
+    ]
+  },
+  "preaccept_duplicate": {
+    "current_version": "V1",
+    "active_field": "F1",
+    "old_field_current": true,
+    "published_index": [
+      "R1"
+    ]
   }
 }

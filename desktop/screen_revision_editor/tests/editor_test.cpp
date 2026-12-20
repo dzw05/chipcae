@@ -3,6 +3,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonParseError>
+#include <QPushButton>
 #include <bit>
 #include <chrono>
 #include <cstdint>
@@ -84,6 +85,21 @@ int main(int argc, char** argv) {
                     widget.dispatch(event.toObject());
                     QApplication::processEvents();
                 }
+                // UI actions must reach the editor through the actual button connection.
+                // The command property is an internal test seam, not screen/1 JSON.
+                RevisionEditorWidget controls(initial);
+                for (const QString control : {"preview", "confirm", "submit", "trial_limit"}) {
+                    auto* button = controls.findChild<QPushButton*>(control);
+                    check(button != nullptr, name + "/widget/" + control);
+                    if (button != nullptr) {
+                        button->setProperty("event_v1", QJsonObject{{"action", control}});
+                        button->click();
+                        QApplication::processEvents();
+                        check(!controls.observe()["last_user_action"].isUndefined() &&
+                                  controls.observe()["last_user_action"].toString() == control,
+                              name + "/widget connected/" + control);
+                    }
+                }
                 const auto actual = widget.observe();
                 const auto want = expected[name].toObject();
                 check(!want.isEmpty(), name + "/oracle exists");
@@ -124,7 +140,7 @@ int main(int argc, char** argv) {
     } catch (const std::exception& e) {
         check(false, QString::fromUtf8(e.what()));
     }
-    check(cases >= 19 && assertions > cases, "coverage/nonempty aggregate");
+    check(cases >= 38 && assertions > cases, "coverage/nonempty aggregate");
     struct rusage usage{};
     getrusage(RUSAGE_SELF, &usage);
     const auto elapsed =

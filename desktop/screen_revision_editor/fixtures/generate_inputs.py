@@ -34,5 +34,26 @@ for reason, payload in [("fractional_move", {"op": "move", "delta_um": [0.5, 0]}
     scenarios.append({"name": reason, "events": [event("edit", **({"die_id": "D1", "spot_id": "S1"} | payload))]})
 for name, events in [("unconfirmed_submit", [event("submit")]), ("missing_lock", [event("preview", checker_lock_sha256=None)]), ("late_preview", [event("preview", request_id="P2"), event("edit", op="move", die_id="D1", spot_id="S1", delta_um=[1, 0]), event("preview_reply", request_id="P2", generation=1, preview_sha256="2"*64)]), ("confirm_then_edit", [event("preview"), event("confirm"), event("edit", op="move", die_id="D1", spot_id="S1", delta_um=[1, 0]), event("submit")])]:
     scenarios.append({"name": name, "events": events})
+# Complete raw case requests exercise parsing before any edit is applied.
+import copy
+for name in ["duplicate_key", "duplicate_die", "duplicate_spot", "no_dies", "missing_layer", "missing_material", "nan", "infinity", "negative_volume", "block_order", "duplicate_block"]:
+    case = copy.deepcopy(CASE)
+    if name == "duplicate_die": case["dies"].append(copy.deepcopy(case["dies"][0]))
+    if name == "duplicate_spot": case["dies"][0]["spots"].append(copy.deepcopy(case["dies"][0]["spots"][0]))
+    if name == "no_dies": case["dies"] = []
+    if name == "missing_layer": case["dies"][0]["layer_id"] = "missing"
+    if name == "missing_material": case["dies"][0]["material_id"] = "missing"
+    if name == "nan": case["dies"][0]["power_W"] = float("nan")
+    if name == "infinity": case["dies"][0]["power_W"] = float("inf")
+    if name == "negative_volume": case["dies"][0]["rect_um"] = [160, 0, 0, 160]
+    if name in ("block_order", "duplicate_block"):
+        case["material_blocks"] = [{"block_id": i, "layer_id": "L1", "rect_um": [x, 0, x+80, 80], "material_id": "M1"} for i,x in [(10,0),(2 if name == "block_order" else 10,80)]]
+    raw = json.dumps(case)
+    if name == "duplicate_key": raw = raw.replace('"power_W": 0.08', '"power_W": 0.08, "power_W": 0.16', 1)
+    scenarios.append({"name": name, "events": [event("load_candidate_utf8", raw=raw), event("preview")]})
+for name in ["method", "budget", "checker_lock", "plan", "candidate"]:
+    scenarios.append({"name": "invalidate_" + name, "events": [event("preview"), event("confirm"), event("change_" + name, value="changed"), event("submit")]})
+for status in ["BUSY", "REQUEST_CONFLICT", "duplicate"]:
+    scenarios.append({"name": "preaccept_" + status, "events": [event("preview"), event("confirm"), event("submit", request_id="Q1"), event("submit_reply", request_id="Q1", status=status)]})
 write("editor-reject-and-fail", scenarios)
 write("editor-limit-reevaluate", [{"name": "limit_60", "events": [event("trial_limit", assessment_id="A60", limit_C=60)]}, {"name": "limit_61", "events": [event("trial_limit", assessment_id="A60", limit_C=60), event("trial_limit", assessment_id="A61", limit_C=61)]}])
