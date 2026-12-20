@@ -31,12 +31,15 @@ class FixtureTests(unittest.TestCase):
             self.assertEqual(files, generate(b))
             expected = {f"{f}_{r}.json": (f, r) for f in FIXTURES for r in REVISIONS}
             self.assertEqual(files, sorted(map(Path, expected)))
+            settings = {}
             for path in files:
                 with self.subTest(path=path):
                     self.assertEqual((a / path).read_bytes(), (b / path).read_bytes())
                     case = json.loads((a / path).read_bytes())
                     self.assertEqual((case["fixture"], case["revision"]), expected[path.name])
                     self.check_geometry(case)
+                    fixed = {k: v for k, v in case.items() if k not in ("layers", "revision")}
+                    self.assertEqual(fixed, settings.setdefault(case["fixture"], fixed))
 
     def check_geometry(self, case):
         name = case["fixture"]
@@ -51,12 +54,14 @@ class FixtureTests(unittest.TestCase):
                 self.assertTrue(0 <= x <= 840 and 0 <= y <= 360)
 
         if name in CONTACTS:
+            self.assertEqual([layer["thickness_dbu"] for layer in layers], [60, 60])
             self.assertEqual([len(layer["polygons_dbu"]) for layer in layers], [1, 1])
             lower, upper = rings
             if name == "shared_reversed":
                 lower, upper = lower[::-1], upper[::-1]
             self.assertEqual(lower, [[0, 0], [840, 0], [840, 360]])
             self.assertEqual(upper[-2:], [[840, 360], [0, 360]])
+            self.assertEqual(upper[:-2], [[0, 0], [56, 0], [840, 336]] if after else [[0, 0]])
             # Upper and lower cover the rectangle. Excess area is their overlap.
             self.assertEqual(area2(lower) + area2(upper) - 2 * 840 * 360,
                              2 * (19488 if after else 0))

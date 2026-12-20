@@ -44,6 +44,8 @@ def generate(directory):
                 "k_base_W_mK": 1,
                 "coarse_pitch_dbu": [120, 120, 40],
                 "extraction_pitch_dbu": [24, 24, 20],
+                # Insert the two gap faces as well on every reference level.
+                "reference_pitches_dbu": [[24, 24, 20], [12, 12, 10], [6, 6, 5]],
                 "tile_origin_x_dbu": 0,
                 "tile_width_dbu": 240,
                 "normal": "z" if vertical else "x",
