@@ -348,7 +348,7 @@ OpenResult Reader::open(const PublishedResultContext& ctx) const {
                 fail("missing attachment: " + name);
             if (source.size() < f["bytes"].toInteger())
                 fail("truncated attachment: " + name);
-            auto snapshot = std::make_unique<QTemporaryFile>();
+            auto snapshot = std::make_unique<QTemporaryFile>(ctx.directory + "/.reader-XXXXXX");
             if (!snapshot->open())
                 fail("cannot create attachment snapshot");
             QCryptographicHash digest(QCryptographicHash::Sha256);

@@ -1,4 +1,5 @@
 #include "screen_field_reader/v1/Reader.hpp"
+#include "screen_field_reader/v1/ResultSessionAdapter.hpp"
 
 #include <QApplication>
 #include <QFile>
@@ -12,6 +13,7 @@
 #include <iostream>
 #include <set>
 #include <stdexcept>
+#include <vtkDataObject.h>
 
 using namespace screen_field_reader::v1;
 namespace {
@@ -154,6 +156,9 @@ int main(int argc, char** argv) {
                   opened.error.reason);
         if (!opened.field)
             return;
+        const auto vtk = loadStoredVtk(good);
+        check(vtk.object != nullptr,
+              "legacy ResultSession open/loadStep returns owned VTK data: " + vtk.error.reason);
         const auto& field = *opened.field;
         const auto expected = nonSquare["expected"].toObject();
         check(field.binding() == binding(expected["binding"].toObject()),

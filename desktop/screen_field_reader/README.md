@@ -1,9 +1,35 @@
-# N3 reader acceptance (TEST-FIRST)
+# N3 stored-field reader
 
-This leaf contains automated tests and compilation stubs only. `Reader::open` returns
-`UNIMPLEMENTED`; selection, chunks and the QLabel display have no reader implementation.
-No legacy interface or production behavior is changed. Replace the stub bodies with the
-reader during the implementation pass; the expected vectors must remain independent.
+The internal `screen_field_reader::v1` library opens B-supplied publication contexts,
+returns immutable owned field arrays, and validates selection candidates transactionally.
+Call synchronous IO on a worker. `readCells(begin,count)` returns at most 1,048,576 cells;
+out-of-range, overflowing and replaced-file reads return empty. `diagnostic()` distinguishes
+integrity failure from an empty valid range. Cell order is `((j*nx+i)*nz+k)`; field rows
+are joined by explicit CV identity. Returned axes, cells and dies own their memory.
+
+`ReaderWidget::display` is a read-only preview and does not commit selection. Consumers
+call `SelectionModel::trySelect` after their own confirmation. Every `queryActive` call
+asks the injected B port to revalidate the complete selected binding and session. No submit
+operation is exposed by the reader or widget. Stale live evidence changes the display to
+不可用 while separately validated historical arrays remain available. Stored Celsius and
+rise summaries are displayed directly, in the C locale with fixed precision; formatting
+does not mutate raw doubles, and preserves negative zero.
+
+`loadStoredVtk(context)` validates the same context, snapshots the attachment, then uses
+unchanged `ResultSession::open/loadStep`. Its session is created and destroyed on the calling
+worker thread and returned VTK data owns its arrays. This opt-in geometry path is separate
+from the million-cell table path. The CMake leaf reuses `chipcae_desktop_results` if available,
+otherwise compiles the unchanged legacy sources from `CHIPCAE_REPOSITORY_ROOT`.
+
+Attachments are copied in bounded blocks to temporary files under the supplied output
+context directory, hashed against trusted B references, and parsed from those snapshots.
+The directory must be controlled by the caller and writable. Temporary files are removed
+by RAII. Source inode, link count, size and nanosecond modification/change times are checked
+before exposing arrays and on subsequent reads. This is a Linux/POSIX internal implementation;
+consumers must prevent hostile changes to directory ancestors. HDF soft/external links,
+object aliases, external storage and virtual datasets are refused. Arrays require little
+endian f8/i8 types, checked dimensions and finite values. Whole field geometry is only
+materialized when the VTK adapter is explicitly requested.
 
 The single CTest `screen_desktop_reader` executes 42 cases: non-square, 38 independently
 specified rejections, history/live revalidation, stored temperature formatting and million-cell
@@ -30,8 +56,7 @@ context and is never written into attachments.
 These are internal B-port test vectors, not publishable N0 receipts: publication evidence
 is injected, model preimages include only the portions consumed by the table/display seam,
 and numerical equation/lock evidence is not fabricated. Real N2/N4 same-version linkage,
-complete publication bundles, numerical capability and the existing ResultSession worker
-adapter remain integration requirements. This suite cannot certify them. In particular,
+complete publication bundles and numerical capability remain integration requirements. This suite cannot certify them. In particular,
 no executable capability, numerical acceptance or screen_sources success is implied.
 Both method checklists remain UNVERIFIED; eligible remains false. Contract references:
 I25@n0-thermal-method/3.2, final 2026-12-20 09:16 signoff; audit-data sections 1,2,5.2;
@@ -55,4 +80,18 @@ attachments, reader logs and report.json are confined to the leaf binary directo
 report retains wall time, total fixture bytes, reader whole-process peak RSS, generator
 RSS and actual returned-array exchange bytes even on assertion failure. The formal RSS
 gate is <=1,000,000,000 bytes; a missing reader metrics file also fails the aggregate.
-Synthetic red measurements cannot establish the performance of the unimplemented path.
+Functional measurements do not establish numerical or publication acceptance.
+
+Implementation deviations from the proposal: the existing tests keep the v1 declarations
+in Reader.hpp; SelectionModel and ReaderWidget remain in that header for source compatibility.
+Attachment validation and HDF access are private in Reader.cpp rather than separate source
+files. The table path reads HDF hyperslabs and retains compact immutable scalar/region arrays
+and explicit die CV membership; it does not retain VTK geometry or repeatedly reopen HDF per
+cell. This bounds allocation by a checked 10-million-cell implementation limit and the formal
+million-cell process RSS gate remains unchanged. The synthetic schema is an internal B-port
+projection, not a complete N0 bundle parser; production context translation requires the
+same-version N2/N4 interface ruling before integration. Full N0 HMM arrays are unsupported by
+this structured-table seam and must not be represented as accepted numerical capability.
+
+See EVIDENCE.md for the per-method missing evidence and conflicts requiring Zhiwei's ruling.
+Main-window wiring remains the screen_product_bind card; two-version comparison is excluded.

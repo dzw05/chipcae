@@ -59,6 +59,9 @@ bool ReaderWidget::storedAvailable() const {
 QString ReaderWidget::formatStored(double value, int precision) const {
     if (!std::isfinite(value) || precision < 0 || precision > 17)
         return QStringLiteral("不可用");
-    return QLocale::c().toString(value, 'f', precision);
+    auto text = QLocale::c().toString(value, 'f', precision);
+    if (std::signbit(value) && !text.startsWith('-'))
+        text.prepend('-');
+    return text;
 }
 } // namespace screen_field_reader::v1

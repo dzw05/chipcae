@@ -15,10 +15,31 @@ execute_process(COMMAND "${Python3_EXECUTABLE}" -c "import h5py, numpy"
 if(NOT fixture_dependencies EQUAL 0)
     message(FATAL_ERROR "Reader fixtures require Python h5py and numpy")
 endif()
-add_library(screen_field_reader STATIC src/Reader.cpp src/SelectionModel.cpp src/ReaderWidget.cpp)
+# Reuse the integrated results target, or compile the unchanged repository IO sources.
+set(CHIPCAE_REPOSITORY_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." CACHE PATH "Repository supplying legacy ResultSession")
+if(NOT TARGET chipcae_desktop_results)
+    foreach(required desktop/io/ResultSession.cpp io/src/event_log.cpp)
+        if(NOT EXISTS "${CHIPCAE_REPOSITORY_ROOT}/${required}")
+            message(FATAL_ERROR "Missing ResultSession dependency: ${required}")
+        endif()
+    endforeach()
+    add_library(screen_reader_results STATIC
+        "${CHIPCAE_REPOSITORY_ROOT}/desktop/io/ResultSession.cpp"
+        "${CHIPCAE_REPOSITORY_ROOT}/io/src/event_log.cpp")
+    target_compile_features(screen_reader_results PUBLIC cxx_std_20)
+    target_include_directories(screen_reader_results PUBLIC
+        "${CHIPCAE_REPOSITORY_ROOT}/desktop/io" "${CHIPCAE_REPOSITORY_ROOT}/io/include")
+    target_link_libraries(screen_reader_results PUBLIC Qt6::Core VTK::CommonDataModel
+        VTK::IOHDF PRIVATE VTK::hdf5)
+    set(reader_results_target screen_reader_results)
+else()
+    set(reader_results_target chipcae_desktop_results)
+endif()
+add_library(screen_field_reader STATIC src/Reader.cpp src/SelectionModel.cpp
+    src/ReaderWidget.cpp src/ResultSessionAdapter.cpp)
 target_compile_features(screen_field_reader PUBLIC cxx_std_20)
 target_include_directories(screen_field_reader PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_link_libraries(screen_field_reader PUBLIC Qt6::Widgets PRIVATE HDF5::HDF5)
+target_link_libraries(screen_field_reader PUBLIC Qt6::Widgets PRIVATE HDF5::HDF5 ${reader_results_target})
 target_compile_options(screen_field_reader PRIVATE
     $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall;-Wextra;-Wpedantic>
     $<$<AND:$<BOOL:${CHIPCAE_WARNINGS_AS_ERRORS}>,$<CXX_COMPILER_ID:GNU,Clang,AppleClang>>:-Werror>)
