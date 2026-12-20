@@ -1,0 +1,60 @@
+{
+  "schema": "screen-benchmark-evidence/1",
+  "method": "synthetic/1",
+  "method_version": "1",
+  "native_calls": 1,
+  "operator": [
+    [
+      2,
+      -1
+    ],
+    [
+      -1,
+      2
+    ]
+  ],
+  "rhs_W": [
+    1,
+    0
+  ],
+  "temperature_K": [
+    0.6666666666666666,
+    0.3333333333333333
+  ],
+  "indexing": [
+    0,
+    1
+  ],
+  "unit": "W",
+  "face_outward_W": [
+    [
+      1,
+      -1
+    ]
+  ],
+  "dies": [
+    "Die-a",
+    "die-a"
+  ],
+  "binding": {
+    "case_id": "synthetic-A",
+    "operator_id": "op-a",
+    "request_id": "req-a"
+  },
+  "actual_reuse": {
+    "retained": [
+      "M",
+      "K",
+      "b"
+    ],
+    "rebuilt": [
+      "L",
+      "recovery"
+    ]
+  },
+  "files": [],
+  "missing": [
+    "signed_method_checker",
+    "original_tolerances"
+  ]
+}
