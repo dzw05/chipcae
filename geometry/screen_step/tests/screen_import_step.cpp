@@ -159,7 +159,7 @@ int main() {
             [](auto& r) { r.objects[2].occurrence = r.objects[1].occurrence; });
     invalid("no dies", [](auto& r) { r.objects.resize(1); });
     invalid("missing material evidence", [](auto& r) { r.material_evidence = false; });
-    for (const std::string kind : {"rotation", "cylinder", "slanted", "chamfer"})
+    for (const std::string kind : {"rotation", "cylinder", "slanted", "chamfer", "hole"})
         run(kind + " unsupported no bbox", [&] {
             auto out = recognize_boxes(fixture(kind));
             require(out.code == "UNSUPPORTED", "expected UNSUPPORTED, got " + out.code);
@@ -225,6 +225,38 @@ int main() {
     invalid("boundary absent from axis plan", [](auto& r) { r.axes_um[0] = {0, 160, 240, 320}; });
     invalid("empty id", [](auto& r) { r.objects[0].id.clear(); });
     invalid("missing occurrence", [](auto& r) { r.objects[0].occurrence = "absent"; });
+    run("nested shared definition occurrences retain cumulative placement", [&] {
+        auto r = fixture("nested");
+        auto out = recognize_boxes(r);
+        require(out.code == "OK", "expected nested recognition, got " + out.code);
+        require(out.boxes.size() == 3, "shared definition occurrences collapsed");
+        for (std::size_t i = 0; i < 3; ++i)
+            require(out.boxes[i].bounds_um == base.objects[i].bounds_um,
+                    "cumulative placement lost");
+    });
+    run("analytic object volumes and complete domain volume", [&] {
+        auto out = recognize_boxes(base);
+        require(out.code == "OK", "expected recognized volumes, got " + out.code);
+        require(out.boxes.size() == 3, "missing volume");
+        const std::array<double, 3> expected{1024000, 2048000, 2048000};
+        for (std::size_t i = 0; i < 3; ++i) {
+            const auto& b = out.boxes[i].bounds_um;
+            const double volume = (b[1] - b[0]) * (b[3] - b[2]) * (b[5] - b[4]);
+            require(std::abs(volume - expected[i]) <= 1e-10 + 5.5e-6 * expected[i],
+                    "analytic volume mismatch");
+        }
+        auto result = resolve_materials(base);
+        require(result.code == "OK", "missing partition");
+        double total = 0;
+        for (const auto& block : result.blocks) {
+            const auto& b = block.bounds;
+            total += (base.axes_um[0][b[1]] - base.axes_um[0][b[0]]) *
+                     (base.axes_um[1][b[3]] - base.axes_um[1][b[2]]) *
+                     (base.axes_um[2][b[5]] - base.axes_um[2][b[4]]);
+        }
+        require(std::abs(total - 12288000) <= 1e-10 + 5.5e-6 * 12288000,
+                "domain volume not conserved");
+    });
     struct rusage usage{};
     getrusage(RUSAGE_SELF, &usage);
     std::cout << "executed=" << executed << " planned=" << planned << " failed=" << failed
@@ -232,5 +264,5 @@ int main() {
               << usage.ru_maxrss * 1024L << " wall_s="
               << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()
               << '\n';
-    return failed || executed != planned || executed != 51 ? 1 : 0;
+    return failed || executed != planned || executed != 54 ? 1 : 0;
 }
