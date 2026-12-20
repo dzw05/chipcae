@@ -44,3 +44,9 @@ scale, wall time, process high-water RSS and zero in-process exchange bytes.
 These small synthetic measurements do not establish whole-product resource
 compliance. Original material_blocks and final audit partitions have distinct
 fields; partitions are provenance records, not a solver mesh.
+
+Thickness fixtures use the reader's integer-micrometre multiplication by 1e-6
+binary64 representation. Adjacent-value negatives are relative to that precise
+encoding. Expected z values sum those already-metre values in physical order;
+roundtrip checks compare bits. Auxiliary area/volume comparisons alone use the
+brief's absolute-plus-relative tolerance, never thickness admission.

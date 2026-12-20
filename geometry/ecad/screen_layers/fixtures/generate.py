@@ -17,5 +17,7 @@ cases += [f"A4.adjacent.{n}.{s}" for n in (40, 80) for s in (-1, 1)]
 cases += [f"A5.oracle.{s}" for s in ("row_source", "merge", "wrong_die", "drop", "duplicate")]
 cases += [f"E.remove.{s}" for s in ("layout", "equivalent", "projection", "recovery", "applicability", "risks")]
 cases += [f"B.{field}.{s}" for field in ("thickness", "dbu") for s in ("nan", "inf", "negative")]
+cases += [f"E.record_missing.{s}" for s in ("version", "source", "sha256")]
+cases += ["E.empty_risks_allowed", "E.binary64", "B.map_duplicate"]
 assert len(cases) == len(set(cases))
 Path(__file__).with_name("coverage-manifest.txt").write_text("\n".join(sorted(cases)) + "\n")

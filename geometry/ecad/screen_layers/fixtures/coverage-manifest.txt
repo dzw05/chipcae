@@ -48,6 +48,7 @@ B.geometry_overflow
 B.geometry_unsupported
 B.geometry_zero
 B.map_diagnostic
+B.map_duplicate
 B.material_duplicate
 B.material_unresolved
 B.order_duplicate
@@ -66,14 +67,19 @@ B.via_provenance
 B.via_span
 B.volume_overflow
 B.zero_power_empty
+E.binary64
 E.checklists
 E.dependency
 E.digest
 E.duplicate
+E.empty_risks_allowed
 E.known_failure
 E.layout_null_allowed
 E.layout_null_copper
 E.null
+E.record_missing.sha256
+E.record_missing.source
+E.record_missing.version
 E.recovery_null
 E.remove.applicability
 E.remove.equivalent

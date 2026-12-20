@@ -45,7 +45,7 @@ Input fixture(const std::filesystem::path& dir, int count = 3) {
         l.material = i == 1 && count == 3 ? "CU" : "FR4";
         l.copper = i == 1 && count == 3;
         l.function = l.copper ? "CONDUCTOR" : "DIELECTRIC";
-        l.thickness_m = l.copper ? 80e-6 : 40e-6;
+        l.thickness_m = l.copper ? 80.0 * 1e-6 : 40.0 * 1e-6;
         if (l.copper)
             l.polygons = {rect(0, 0, 320, 240)};
         f.model.layers.push_back(l);
@@ -251,7 +251,8 @@ int main(int argc, char** argv) {
         "end_layer");
     run("A4.units", [&] {
         const auto p = accepted(fixture(dir));
-        const std::array<double, 4> z{0, 40e-6, 120e-6, 160e-6};
+        const std::array<double, 4> z{
+            0, 40.0 * 1e-6, 40.0 * 1e-6 + 80.0 * 1e-6, (40.0 * 1e-6 + 80.0 * 1e-6) + 40.0 * 1e-6};
         require(p.z_m.size() == z.size(), "z count");
         for (std::size_t i = 0; i < z.size(); ++i)
             bits(p.z_m[i], z[i]);
@@ -276,7 +277,7 @@ int main(int argc, char** argv) {
                 "A4.adjacent." + std::to_string(t) + "." + std::to_string(sign),
                 [=](auto& f) {
                     f.model.layers[1].thickness_m =
-                        std::nextafter(t == 40 ? 40e-6 : 80e-6,
+                        std::nextafter(static_cast<double>(t) * 1e-6,
                                        sign < 0 ? 0.0 : std::numeric_limits<double>::infinity());
                 },
                 "source.txt:2",
@@ -663,6 +664,55 @@ int main(int argc, char** argv) {
                                                  return d.reason.find(error) != std::string::npos;
                                              }),
                 "existing apply_material_map diagnostic not preserved");
+    });
+    for (const std::string field : {"version", "source", "sha256"})
+        negative(
+            "E.record_missing." + field,
+            [=](auto& f) {
+                auto& r = *f.context.material_evidence->records[3].second;
+                if (field == "version")
+                    r.version.clear();
+                if (field == "source")
+                    r.source.clear();
+                if (field == "sha256")
+                    r.sha256.clear();
+            },
+            "material_evidence",
+            "recovery." + field);
+    run("E.empty_risks_allowed", [&] {
+        auto f = fixture(dir);
+        f.context.material_evidence->risks->clear();
+        require(accepted(f).material_evidence == *f.context.material_evidence,
+                "present empty risk list confused with missing field");
+    });
+    run("E.binary64", [&] {
+        auto f = m2(dir);
+        f.context.dies[0].power_W = std::nextafter(0.08, 1.0);
+        f.context.dies[1].power_W = -0.0;
+        const auto p = accepted(f);
+        const auto bytes = sl::serialize_v1(p);
+        const auto r = sl::deserialize_v1(bytes);
+        require(r.projection.has_value() && r.projection->dies.size() == 2,
+                "binary64 die roundtrip missing");
+        for (std::size_t i = 0; i < 2; ++i)
+            bits(r.projection->dies[i].power_W, f.context.dies[i].power_W);
+    });
+    run("B.map_duplicate", [&] {
+        auto f = fixture(dir);
+        f.context.material_map = {
+            dir / "duplicate-map.json",
+            "e30d388f4f5ad19ae77910ce391eac540a4f0a71464c37681cb6c155b1ab9cec"};
+        auto copy = f.model;
+        std::string error;
+        require(!ec::apply_material_map(copy, f.context.material_map.file, &error),
+                "existing mapper accepted duplicate keys");
+        const auto r = sl::adapt_v1(f.model, f.context);
+        require(!r.projection && std::any_of(r.diagnostics.begin(),
+                                             r.diagnostics.end(),
+                                             [&](const auto& d) {
+                                                 return d.reason.find(error) != std::string::npos;
+                                             }),
+                "duplicate-key mapping diagnostic lost");
     });
     if (expected.empty() || executed != expected) {
         ++failed;
