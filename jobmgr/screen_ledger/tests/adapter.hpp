@@ -267,8 +267,20 @@ public:
         }
         for (unsigned i = 0; i < 1000; ++i) {
             collect();
-            if (exits.contains(text(a, "run_id")))
+            if (exits.contains(text(a, "run_id"))) {
+                const auto closed = process.close_resource([&] {
+                    const int fd =
+                        open((evidence_root(a) / "resource.lock").c_str(), O_RDWR | O_CLOEXEC);
+                    if (fd < 0)
+                        return false;
+                    const bool released = flock(fd, LOCK_EX | LOCK_NB) == 0;
+                    close(fd);
+                    return released; // This test binary has no descendant creation path.
+                });
+                if (!closed)
+                    throw std::runtime_error("synthetic executor resource did not close");
                 return;
+            }
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
         throw std::runtime_error("executor exit not observed");
@@ -400,6 +412,9 @@ public:
             command.program = SCREEN_TEST_EXECUTOR;
             command.arguments = {eroot.string(), request.string(), fault()};
             std::string error;
+            if (!process.acquire_resource(
+                    root / "resource-claim", text(attempt, "process_instance"), &error))
+                throw std::runtime_error(error);
             auto pid = process.start(text(attempt, "run_id"), command, &error);
             if (!pid)
                 throw std::runtime_error(error);

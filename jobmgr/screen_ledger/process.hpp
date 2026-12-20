@@ -1,17 +1,32 @@
 #pragma once
 #include "posix_spawner.hpp"
+#include "store.hpp"
+
+#include <chrono>
+#include <memory>
 namespace chipcae::screen {
 // Production ownership wrapper. No test executor selector exists in this adapter.
+// A resource claim survives its owner: reopening an active claim never grants a lease.
 class Process {
 public:
+    bool
+    acquire_resource(const std::filesystem::path& root, std::string instance, std::string* error);
     std::optional<long>
     start(const std::string& run, const jobmgr::detail::LaunchCommand& command, std::string* error);
     void terminate(const std::string& run);
     std::vector<jobmgr::detail::ProcessExit> reap();
-    // Direct-child reaping alone never establishes complete process-tree cleanup.
+    // The integration must independently attest containment and lock closure. Neither
+    // a PID disappearing nor PosixSpawner's direct-child exit supplies this proof.
+    bool close_resource(const std::function<bool()>& independent_tree_and_lock_proof);
+    bool resource_window_expired() const;
     bool tree_cleanup_verified() const { return false; }
 
 private:
     jobmgr::detail::PosixSpawner spawner_;
+    std::unique_ptr<Store> resource_;
+    Json claim_ = Json::object();
+    std::string run_;
+    std::chrono::steady_clock::time_point acquired_;
+    bool reaped_ = false, stopping_ = false;
 };
 } // namespace chipcae::screen
