@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <span>
 #include <string>
+#include <type_traits>
 #include <variant>
 #include <vector>
 
@@ -69,7 +70,11 @@ struct Temperature {
     friend double operator-(Temperature a, Temperature b) {
         return (a.base - b.base) + (a.increment - b.increment);
     }
-    friend double operator-(Temperature a, double b) { return (a.base - b) + a.increment; }
+    template <class T>
+        requires std::is_arithmetic_v<T>
+    friend double operator-(Temperature a, T b) {
+        return (a.base - static_cast<double>(b)) + a.increment;
+    }
 };
 struct FacePower {
     std::size_t subface{};
