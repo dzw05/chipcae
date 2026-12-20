@@ -142,7 +142,7 @@ def vectors():
     # columns preserves package watts and still fails per-CV accounting.
     g=fixture()
     for i,q in enumerate([2,6]):
-        g['sources'].append(dict(source_id='S'+str(i),die_id='A',kind='background',power=q,bounds=[i,i+1,0,1,0,1]))
+        g['sources'].append(dict(source_id='S'+str(i),die_id='A',kind='spot',power=q,bounds=[i,i+1,0,1,0,1]))
         gm=[float(F(q)*F(2*i+1,2)),q/2,q/2]
         g['source_parts'].append(dict(source=i,cv=i,volume=1,power=q,geometry_moment=gm,load_moment=gm))
         g['cells'][i].update(Q=q,T=301)
@@ -173,6 +173,16 @@ def vectors():
     add('native_zero_rhs_unverified',g)
     g=fixture(); g['native_residual']=dict(rhs_norm=1e-300,residual_norm=5e-324)
     add('native_underflow_unverified',g)
+    g=fixture(1,1,1)
+    g['sources']=[dict(source_id='zero',die_id='A',kind='background',power=0,bounds=[0,1,0,1,0,1])]
+    g['source_parts']=[dict(source=0,cv=0,volume=1,power=0,geometry_moment=[0,0,0],load_moment=[0,0,0])]
+    add('zero_source_geometry',g)
+    g=fixture(); g['cells'][0]['cell_id']=2**64-1
+    add('integer_range',g,diagnostic='validation.integer')
+    g=fixture(); g['cells'][0]['T']='NaN'
+    add('nonfinite_field',g,diagnostic='validation.finite')
+    g=fixture(); g['cells'][0]['volume']=0
+    add('zero_volume',g,diagnostic='validation.volume')
     return out
 
 
@@ -182,6 +192,7 @@ def run(exe):
     assert set(ids)==set(required) and len(ids)==len(set(ids)), 'array inventory missing/duplicate'
     from harness_integrity import validate_row
     failures=0
+    wall_started=time.monotonic(); peak_rss=0; exchange_bytes=0
     with tempfile.TemporaryDirectory(prefix='account-arrays-') as directory:
         for name,f,expected,diagnostic in cases:
             f.update(case_id='arrays.'+name, reference_result='REJECT' if diagnostic else expected)
@@ -190,6 +201,8 @@ def run(exe):
             try:
                 p=subprocess.run([exe,str(path)],capture_output=True,text=True,timeout=5)
                 report=json.loads(p.stdout)
+                exchange_bytes+=path.stat().st_size+len(p.stdout.encode())+len(p.stderr.encode())
+                peak_rss=max(peak_rss,report['cost']['self_peak_rss_bytes'])
                 row=next(r for r in report['implementation'] if r['case_id']==f['case_id'])
                 assert p.returncode==(1 if diagnostic else 0), (p.returncode,p.stdout)
                 assert exact(row['expected'],f['reference_result'])
@@ -231,5 +244,8 @@ def run(exe):
             except (AssertionError,ValueError,KeyError,StopIteration,subprocess.TimeoutExpired) as e:
                 failures+=1; print(f'FAIL arrays.{name}: {e}')
             print(f'COST arrays.{name} wall_s={time.monotonic()-started:.6f}')
-    print(json.dumps(dict(arrays_executed=len(cases),arrays_failures=failures,skips=0)))
+    print(json.dumps(dict(arrays_executed=len(cases),arrays_failures=failures,skips=0,
+                          wall_s=time.monotonic()-wall_started, self_peak_rss_bytes=peak_rss,
+                          exchange_bytes=exchange_bytes, solver_calls=0,
+                          production_cost='UNVERIFIED',tree_RSS_PSS='UNVERIFIED')))
     return failures

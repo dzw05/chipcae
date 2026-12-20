@@ -42,5 +42,9 @@
   "overlap",
   "native_failure",
   "native_zero_rhs_unverified",
-  "native_underflow_unverified"
+  "native_underflow_unverified",
+  "zero_source_geometry",
+  "integer_range",
+  "nonfinite_field",
+  "zero_volume"
 ]

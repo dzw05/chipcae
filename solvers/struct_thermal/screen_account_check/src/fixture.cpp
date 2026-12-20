@@ -17,7 +17,8 @@ std::size_t index(const Json& j) {
     if (j.is_int64())
         need(j.as<std::int64_t>() >= 0, "validation.integer");
     const auto v = j.as<std::uint64_t>();
-    need(v <= std::numeric_limits<std::size_t>::max(), "validation.integer");
+    need(v <= std::numeric_limits<std::size_t>::max() && v <= 9007199254740991ULL,
+         "validation.integer");
     return static_cast<std::size_t>(v);
 }
 double number(const Json& j) {
