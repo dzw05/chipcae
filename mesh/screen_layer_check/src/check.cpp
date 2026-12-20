@@ -296,11 +296,22 @@ ResultV1 execute(const J& request) {
         }
         a["global_balance_W"] = flows.back() - flows.front();
     } else if (op == "affine" || op == "sweep") {
+        for (const auto* key : {"gradient", "tensor_diag"}) {
+            if (!d.at(key).is_array() || d.at(key).size() != 3)
+                return bad(key);
+            for (const auto& value : d.at(key).array_range()) {
+                if (!value.is_number() || !std::isfinite(value.as<double>()) ||
+                    (std::string(key) == "tensor_diag" && value.as<double>() <= 0))
+                    return bad(key);
+            }
+        }
         a["q_W_m2"] = array();
         J out = array();
         double balance = 0;
         for (std::size_t i = 0; i < 3; ++i) {
             double q = -d.at("gradient")[i].as<double>() * d.at("tensor_diag")[i].as<double>();
+            if (!std::isfinite(q))
+                return bad("gradient");
             a["q_W_m2"].push_back(q);
             double area = 1;
             if (op == "affine")
@@ -312,6 +323,8 @@ ResultV1 execute(const J& request) {
                     if (b != i)
                         area *= width;
                 }
+            if (!std::isfinite(area) || !std::isfinite(q * area))
+                return bad("bounds");
             out.push_back(-q * area);
             out.push_back(q * area);
             balance += -q + q;
@@ -322,8 +335,25 @@ ResultV1 execute(const J& request) {
         } else {
             const auto count = shape(d);
             double r = 0;
-            for (const auto& k : d.at("k").array_range())
-                r += number(d, "thickness_m") / (k.as<double>() * number(d, "area_m2"));
+            const double thickness = number(d, "thickness_m"), area = number(d, "area_m2");
+            if (thickness <= 0)
+                return bad("thickness_m");
+            if (area <= 0)
+                return bad("area_m2");
+            if (!d.at("k").is_array() || d.at("k").empty())
+                return bad("k");
+            for (const auto& k : d.at("k").array_range()) {
+                if (!k.is_number() || !std::isfinite(k.as<double>()) || k.as<double>() <= 0)
+                    return bad("k");
+                double denominator = k.as<double>() * area;
+                double layer = thickness / denominator;
+                if (!std::isfinite(denominator) || denominator <= 0 || !std::isfinite(layer) ||
+                    layer <= 0)
+                    return bad("k");
+                r += layer;
+            }
+            if (!std::isfinite(r) || !std::isfinite(number(d, "delta_K") / r))
+                return bad("resistance");
             a["resistance_K_W"] = r;
             a["flow_W"] = number(d, "delta_K") / r;
             // Sample the manufactured affine field on the requested nodal grid.
@@ -351,6 +381,8 @@ ResultV1 execute(const J& request) {
                             xyz.push_back(x);
                             t += x * d.at("gradient")[axis].as<double>();
                         }
+                        if (!std::isfinite(t))
+                            return bad("gradient");
                         field[index(i, j, k)] = t;
                         if (t > peak) {
                             peak = t;

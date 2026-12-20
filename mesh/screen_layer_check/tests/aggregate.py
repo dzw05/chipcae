@@ -100,6 +100,13 @@ def main():
         regression('review.cost.'+name,'cost.matched',changes,
             dict(cost_status='UNVERIFIED',retain_baseline=True))
         if name=='negative_stage': rows[-1]['request']['data']['candidate']['stages']['solve']=-1
+    for key, values in [('area_m2', [0, -1]), ('thickness_m', [0, -1]),
+                        ('k', [[0], [-1], []]), ('tensor_diag', [[1, 0, 4], [1, -2, 4]])]:
+        for index, value in enumerate(values):
+            regression(f'review.domain.{key}.{index}', sweep, {key: value},
+                       dict(error_object=key), True)
+    regression('review.domain.overflow', sweep, dict(k=[1e308], area_m2=1e308),
+               dict(error_object='k'), True)
     results=[]; start=time.monotonic(); exchanged=0
     for index,row in enumerate(rows):
         path=out/f'{index:03d}.request.json'
