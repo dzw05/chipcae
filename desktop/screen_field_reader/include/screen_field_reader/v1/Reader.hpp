@@ -9,7 +9,7 @@
 #include <vector>
 
 namespace screen_field_reader::v1 {
-// Internal same-version seam. Every body below is a TEST-FIRST compilation stub.
+// Internal same-version seam; publication evidence is supplied by B.
 // No frozen wire keys or legacy interfaces are changed.
 struct FieldBinding {
     QString resultId, attemptId, generation, nativeVersion;
@@ -38,13 +38,21 @@ struct Die {
     std::vector<std::uint64_t> cvIds;
     double powerW = 0, volumeM3 = 0;
 };
+struct FieldData;
 class Field {
 public:
-    FieldBinding binding() const { return {}; }
-    std::vector<double> axis(std::size_t) const { return {}; }
-    std::vector<Cell> readCells(std::uint64_t, std::uint64_t) const { return {}; }
-    std::vector<Die> dies() const { return {}; }
-    std::uint64_t cellCount() const { return 0; }
+    FieldBinding binding() const;
+    std::vector<double> axis(std::size_t) const;
+    std::vector<Cell> readCells(std::uint64_t, std::uint64_t) const;
+    std::vector<Die> dies() const;
+    std::uint64_t cellCount() const;
+    Diagnostic diagnostic() const;
+    QJsonObject summary() const;
+
+private:
+    explicit Field(std::shared_ptr<const FieldData> data) : data_(std::move(data)) {}
+    std::shared_ptr<const FieldData> data_;
+    friend class Reader;
 };
 struct OpenResult {
     std::shared_ptr<const Field> field;
@@ -52,11 +60,7 @@ struct OpenResult {
 };
 class Reader {
 public:
-    OpenResult open(const PublishedResultContext&) const {
-        return {nullptr,
-                {QStringLiteral("UNIMPLEMENTED"),
-                 QStringLiteral("N3 stored-field reader is not implemented")}};
-    }
+    OpenResult open(const PublishedResultContext&) const;
 };
 struct SelectionSnapshot {
     FieldBinding binding;
@@ -66,8 +70,11 @@ struct SelectionSnapshot {
 };
 class SelectionModel {
 public:
-    SelectionSnapshot snapshot() const { return {}; }
-    bool trySelect(const std::shared_ptr<const Field>&, const QString&) { return false; }
+    SelectionSnapshot snapshot() const { return selection_; }
+    bool trySelect(const std::shared_ptr<const Field>&, const QString&);
+
+private:
+    SelectionSnapshot selection_;
 };
 class LiveQueryPort {
 public:
@@ -77,12 +84,19 @@ public:
 };
 class ReaderWidget : public QLabel {
 public:
-    explicit ReaderWidget(SelectionModel&, LiveQueryPort&) {}
-    void display(const OpenResult&, const QString&) {}
-    bool queryActive(const QString&) { return false; }
-    bool storedAvailable() const { return false; }
-    Diagnostic diagnostic() const { return {}; }
-    QString formatStored(double, int) const { return {}; }
+    explicit ReaderWidget(SelectionModel&, LiveQueryPort&);
+    void display(const OpenResult&, const QString&);
+    bool queryActive(const QString&);
+    bool storedAvailable() const;
+    Diagnostic diagnostic() const { return error_; }
+    QString formatStored(double, int) const;
     bool eligible() const { return false; }
+
+private:
+    LiveQueryPort& live_;
+    std::shared_ptr<const Field> field_;
+    FieldBinding binding_;
+    Diagnostic error_;
+    void unavailable(Diagnostic);
 };
 } // namespace screen_field_reader::v1

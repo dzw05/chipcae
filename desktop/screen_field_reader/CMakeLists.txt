@@ -15,11 +15,13 @@ execute_process(COMMAND "${Python3_EXECUTABLE}" -c "import h5py, numpy"
 if(NOT fixture_dependencies EQUAL 0)
     message(FATAL_ERROR "Reader fixtures require Python h5py and numpy")
 endif()
-# This interface contains compilation stubs only during the TEST-FIRST pass.
-add_library(screen_field_reader INTERFACE)
-target_compile_features(screen_field_reader INTERFACE cxx_std_20)
-target_include_directories(screen_field_reader INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_link_libraries(screen_field_reader INTERFACE Qt6::Widgets)
+add_library(screen_field_reader STATIC src/Reader.cpp src/SelectionModel.cpp src/ReaderWidget.cpp)
+target_compile_features(screen_field_reader PUBLIC cxx_std_20)
+target_include_directories(screen_field_reader PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(screen_field_reader PUBLIC Qt6::Widgets PRIVATE HDF5::HDF5)
+target_compile_options(screen_field_reader PRIVATE
+    $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall;-Wextra;-Wpedantic>
+    $<$<AND:$<BOOL:${CHIPCAE_WARNINGS_AS_ERRORS}>,$<CXX_COMPILER_ID:GNU,Clang,AppleClang>>:-Werror>)
 if(CHIPCAE_BUILD_TESTS)
     enable_testing()
     add_executable(screen_reader_acceptance tests/reader_tests.cpp)
