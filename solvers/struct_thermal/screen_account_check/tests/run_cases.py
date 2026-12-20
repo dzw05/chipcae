@@ -32,7 +32,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='account-acceptance-') as directory:
         for case in cases:
             name = case['case_id']
-            fixture = dict(case['fixture'], requested_item=case['item'], case_id=name)
+            fixture = dict(case['fixture'], requested_item=case['item'], case_id=name, reference_result=case['expected'])
             path = Path(directory) / (name+'.json')
             data = json.dumps(fixture, allow_nan=False)
             path.write_text(data)

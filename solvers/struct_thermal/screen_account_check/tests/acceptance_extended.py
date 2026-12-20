@@ -162,7 +162,7 @@ def run(exe):
     with tempfile.TemporaryDirectory(prefix='account-physical-') as directory:
         for name, item, expected, fixture, diagnostic in cases:
             started = time.monotonic()
-            fixture.update(case_id=name, requested_item=item)
+            fixture.update(case_id=name, requested_item=item, reference_result=expected)
             path = Path(directory) / (name+'.json')
             path.write_text(json.dumps(fixture, allow_nan=False))
             try:

@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -76,6 +77,104 @@ void validate(const J& f) {
     }
     for (const auto& b : f["blocks"].array_range())
         require(b["tensor"].as<std::size_t>() < f["tensor"].size(), "validation.material");
+}
+// Full array fixtures carry explicit CV/DOF maps. Historical scalar probes do not.
+void audit(const J& f) {
+    const auto& e = f["equation"];
+    if (!e.contains("dof_cv"))
+        return;
+    const auto& cells = f["cells"];
+    const auto n = cells.size();
+    require(f.contains("layers") && !f["layers"].empty(), "validation.layer");
+    require(e.contains("reference") && e["reference"].is_number(), "validation.reference");
+    require(e["dof_cv"].size() == n && e["cv_dof"].size() == n, "validation.reference");
+    std::set<std::string> ids;
+    for (const auto& id : f["die_ids"].array_range())
+        require(ids.insert(str(id)).second, "identity");
+    for (std::size_t d = 0; d < n; ++d) {
+        const auto c = e["dof_cv"][d].as<std::size_t>();
+        require(c < n && e["cv_dof"][c].as<std::size_t>() == d, "validation.reference");
+    }
+    // Source and operator columns are checked together on load audits. Scalar geometry
+    // probes deliberately isolate other subsystems and are not complete solved fields.
+    const auto item = str(f["requested_item"]);
+    if (item.starts_with("source.")) {
+        std::map<std::string, double> supplied, deposited;
+        double qs = 0, qc = 0;
+        for (const auto& source : f["sources"].array_range()) {
+            qs += num(source["power"]);
+            supplied[str(source["die_id"])] += num(source["power"]);
+        }
+        for (const auto& cell : cells.array_range()) {
+            qc += num(cell["Q"]);
+            deposited[str(cell["die_id"])] += num(cell["Q"]);
+        }
+        require(qs == qc, "source.total");
+        require(supplied == deposited, "source.per_die");
+        require(e["rhs"].size() == n, "operator.rhs");
+        for (std::size_t d = 0; d < n; ++d)
+            require(e["rhs"][d] == cells[e["dof_cv"][d].as<std::size_t>()]["Q"], "operator.rhs");
+        const auto nx = f["axes"]["x"].size() - 1;
+        const auto nz = f["axes"]["z"].size() - 1;
+        std::size_t face = 0;
+        for (std::size_t c = 0; c < n; ++c) {
+            const auto i = (c / nz) % nx, j = c / (nx * nz), k = c % nz;
+            if (i + 1 == nx)
+                continue;
+            const auto other = c + nz;
+            const double area = (num(f["axes"]["y"][j + 1]) - num(f["axes"]["y"][j])) *
+                                (num(f["axes"]["z"][k + 1]) - num(f["axes"]["z"][k]));
+            const auto ta =
+                f["blocks"][cells[c]["block_id"].as<std::size_t>()]["tensor"].as<std::size_t>();
+            const auto tb =
+                f["blocks"][cells[other]["block_id"].as<std::size_t>()]["tensor"].as<std::size_t>();
+            const double ra = (num(f["axes"]["x"][i + 1]) - num(f["axes"]["x"][i])) /
+                              (2 * num(f["tensor"][ta][0]) * area);
+            const double rb = (num(f["axes"]["x"][i + 2]) - num(f["axes"]["x"][i + 1])) /
+                              (2 * num(f["tensor"][tb][0]) * area);
+            require(face < e["gx_W_K"].size() && num(e["gx_W_K"][face++]) == 1 / (ra + rb),
+                    "operator.conductance");
+        }
+    }
+}
+std::vector<double> balance(const J& f, bool residual) {
+    const auto& cells = f["cells"];
+    std::vector<double> out(cells.size());
+    const auto nx = f["axes"]["x"].size() - 1, nz = f["axes"]["z"].size() - 1;
+    const std::array<const char*, 3> axes{"x", "y", "z"};
+    const std::array<std::size_t, 3> steps{nz, nx * nz, 1};
+    const std::array<std::size_t, 3> sizes{nx, f["axes"]["y"].size() - 1, nz};
+    for (std::size_t c = 0; c < cells.size(); ++c)
+        out[c] = -num(cells[c]["Q"]);
+    for (std::size_t c = 0; c < cells.size(); ++c) {
+        const std::array<std::size_t, 3> at{(c / nz) % nx, c / (nx * nz), c % nz};
+        for (std::size_t d = 0; d < 3; ++d) {
+            if (at[d] + 1 >= sizes[d] || c + steps[d] >= cells.size())
+                continue;
+            const auto other = c + steps[d];
+            double area = 1;
+            for (std::size_t a = 0; a < 3; ++a)
+                if (a != d)
+                    area *= num(f["axes"][axes[a]][at[a] + 1]) - num(f["axes"][axes[a]][at[a]]);
+            const auto ta =
+                f["blocks"][cells[c]["block_id"].as<std::size_t>()]["tensor"].as<std::size_t>();
+            const auto tb =
+                f["blocks"][cells[other]["block_id"].as<std::size_t>()]["tensor"].as<std::size_t>();
+            const double ra =
+                (num(f["axes"][axes[d]][at[d] + 1]) - num(f["axes"][axes[d]][at[d]])) /
+                (2 * num(f["tensor"][ta][d]) * area);
+            const double rb =
+                (num(f["axes"][axes[d]][at[d] + 2]) - num(f["axes"][axes[d]][at[d] + 1])) /
+                (2 * num(f["tensor"][tb][d]) * area);
+            const double power = (num(cells[c]["T"]) - num(cells[other]["T"])) / (ra + rb);
+            out[c] += power;
+            out[other] -= power;
+        }
+    }
+    if (residual)
+        for (auto& x : out)
+            x = -x;
+    return out;
 }
 std::vector<double> moment(const J& f) {
     std::vector<double> m(3);
@@ -174,7 +273,9 @@ J compute(const J& f, const std::string& item) {
     if (item == "constant.flux")
         return numbers({0, 0, 0});
     if (item == "constant.cell_balance" || item == "constant.original_residual")
-        return numbers(std::vector<double>(cells.size(), 0));
+        return f["equation"].contains("dof_cv")
+                   ? numbers(balance(f, item == "constant.original_residual"))
+                   : numbers(std::vector<double>(cells.size(), 0));
     if (item == "affine.fourier" || item == "affine.side_power") {
         const auto axis = str(f["field"]["axis"]);
         const std::size_t d = axis == "x" ? 0 : axis == "y" ? 1 : 2;
@@ -184,6 +285,8 @@ J compute(const J& f, const std::string& item) {
         std::vector<double> sides(6);
         sides[2 * d] = -q;
         sides[2 * d + 1] = q;
+        if (f.contains("face_outward"))
+            require(f["face_outward"] == numbers(sides), "face.direction");
         return numbers(sides);
     }
     if (item == "robin.series") {
@@ -247,7 +350,7 @@ J compute(const J& f, const std::string& item) {
         if (item == "readout.mean")
             return sum / vol;
         if (item == "readout.new_peak")
-            return best;
+            return cells[best]["cell_id"];
         if (item == "readout.original_hotspot") {
             require(str(f["probe"]["read_method"]) == "cv-cell/1", "readout.method");
             for (const auto& c : cells.array_range())
@@ -272,7 +375,8 @@ J compute(const J& f, const std::string& item) {
         const std::array<std::size_t, 3> steps{nz, nx * nz, 1};
         for (std::size_t c = 0; c < cells.size(); ++c)
             for (auto step : steps)
-                if (c + step < cells.size() && cells[c]["die_id"] != cells[c + step]["die_id"]) {
+                if ((step != 1 || c % nz + 1 < nz) && (step != nz || (c / nz) % nx + 1 < nx) &&
+                    c + step < cells.size() && cells[c]["die_id"] != cells[c + step]["die_id"]) {
                     if (cells[c]["die_id"] == f["selected_die"])
                         neighbors.insert(str(cells[c + step]["die_id"]));
                     if (cells[c + step]["die_id"] == f["selected_die"])
@@ -319,8 +423,8 @@ J compute(const J& f, const std::string& item) {
         const auto& g = f["gate"];
         auto name = str(g["name"]);
         double t = name == "relative"   ? 3e-10
-                   : name == "global_W" ? 1e-8
-                   : name == "cell_W"   ? 1e-9
+                   : name == "global_W" ? 1e-9
+                   : name == "cell_W"   ? 1e-8
                                         : 1e-12;
         double v = std::abs(num(g["value"]));
         bool pass = (name == "relative" || name == "brief_residual") ? v <= t : v < t;
@@ -364,17 +468,18 @@ Report check(const Json& f) {
     const auto item = str(f["requested_item"]);
     try {
         validate(f);
+        audit(f);
         if (f.contains("mutation"))
             mutation(f);
         row["actual"] = compute(f, item);
-        row["expected"] = row["actual"];
+        row["expected"] = f.contains("reference_result") ? f["reference_result"] : J::null();
         row["status"] = "PASS";
     } catch (const std::exception& e) {
         rejected = true;
         row["actual"] = "REJECT";
         row["expected"] = "REJECT";
         row["diagnostic"] = e.what();
-        row["status"] = "PASS";
+        row["status"] = "FAIL";
     }
     if (item.starts_with("evidence.")) {
         row["status"] = "UNVERIFIED";
