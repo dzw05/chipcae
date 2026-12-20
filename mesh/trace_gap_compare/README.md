@@ -2,8 +2,9 @@
 
 This standalone Linux C++20 experiment compares four material extractions on
 the same 63 temperature cells. It uses only the [synthetic fixtures](fixtures/README.md).
-The mapping and thermal implementations come from separate read-only Git
-checkouts. Neither is assumed to be in the main tree.
+The dependencies are the in-repository `mesh/background` mapping implementation
+and the `solvers/struct_thermal` implementation from `origin/main`. No external
+dependency checkouts are required.
 
 ## Reproduce
 
@@ -15,32 +16,22 @@ and jsoncons. The original run used GNU 14.2, Kokkos 4.7.1 Serial and jsoncons
 SHA-256. Use a single-configuration generator. Linux procfs supplies isolated
 worker peak memory.
 
-From the repository root, set the following variables to the **roots** of clean
-checkouts at the listed commits. These variables also work as CMake cache
-entries. The driver checks the dependency SHAs and status at configure, build
-and run time, including untracked files. It records the comparison checkout
-and both dependency revisions in each manifest.
+From the repository root, configure the standalone leaf project below. CMake
+sets `GAP_MAPPING_ROOT` and `GAP_SOLVER_ROOT` to the current repository root;
+these are not external checkout overrides. Use the in-repository mapping and
+the solver available on `origin/main`. If the required upstream interface is
+missing, report `BLOCKED-UPSTREAM` rather than changing either dependency.
 
-| Environment or cache variable | Commit |
-| --- | --- |
-| `GAP_MAPPING_ROOT` | `c4106a7334a699731cd207173f4f6b98857a6e27` |
-| `GAP_SOLVER_ROOT` | `32c09f2b7d41744d7aa95f3cb7c1c9607604b196` |
-
-For example, given local repositories `MAPPING_REPO` and `SOLVER_REPO` containing
-the pins, create separate detached copies in a new build directory.
+CMake records the source revision from `CHIPCAE_SOURCE_SHA` when supplied
+(as a full 40-character Git SHA for packaged sources), or automatically from
+Git HEAD and working-tree status otherwise. The manifest records this build
+source for the comparison and both in-repository dependencies.
 
 ```bash
 build=build/c1220-mesh-gap-drop-compare
-export GAP_MAPPING_ROOT="$PWD/$build/pinned-mapping"
-export GAP_SOLVER_ROOT="$PWD/$build/pinned-solver"
-git clone --no-checkout "$MAPPING_REPO" "$GAP_MAPPING_ROOT"
-git -C "$GAP_MAPPING_ROOT" checkout --detach c4106a7334a699731cd207173f4f6b98857a6e27
-git clone --no-checkout "$SOLVER_REPO" "$GAP_SOLVER_ROOT"
-git -C "$GAP_SOLVER_ROOT" checkout --detach 32c09f2b7d41744d7aa95f3cb7c1c9607604b196
-
-cmake -S mesh/trace_gap_compare -B build/c1220-mesh-gap-drop-compare -DCHIPCAE_BUILD_TESTS=ON
-cmake --build build/c1220-mesh-gap-drop-compare -j2
-ctest --test-dir build/c1220-mesh-gap-drop-compare --output-on-failure --no-tests=error -R '^trace_gap_drop_compare$'
+cmake -S mesh/trace_gap_compare -B "$build" -DCMAKE_BUILD_TYPE=Release -DCHIPCAE_BUILD_TESTS=ON
+cmake --build "$build" -j2
+ctest --test-dir "$build" --output-on-failure --no-tests=error -R '^trace_gap_drop_compare$'
 ```
 
 The standalone build defaults to Release with warnings as errors. The aggregate
@@ -77,7 +68,7 @@ python3 mesh/trace_gap_compare/fixtures/generate.py "$build/fixtures"
   `staircase_error_dbu3` sums the symmetric-difference volume between the
   staircase and the analytic polygons. It counts both excess and missing copper.
 
-All global and local solves call the pinned `cc_struct_tpfa/1` implementation
+All global and local solves call the in-repository `cc_struct_tpfa/1` implementation
 with its default stencil, cell and iteration limits. Axis permutation exchanges
 the drive axis and solver z, including tensor components, material indices and
 direction flags. Storage is z-fastest, `(i*ny+j)*nz+k`, in each coordinate system.
