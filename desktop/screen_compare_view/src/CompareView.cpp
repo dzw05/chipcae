@@ -101,9 +101,15 @@ ValidationResult CompareView::setModel(const QJsonObject& m) {
         for (auto c : p["coordinate"].toArray())
             if (!c.isDouble() || !std::isfinite(c.toDouble()))
                 return reject("probe.coordinate", "finite coordinate required");
-        for (auto side : {"left", "right"})
+        for (auto side : {"left", "right"}) {
+            const auto cell = p[side].toObject()["cell"];
+            const double index = cell.toDouble(-1);
+            if (!cell.isDouble() || !std::isfinite(index) || index < 0 ||
+                std::floor(index) != index)
+                return reject(QString("probe.") + side + ".cell", "nonnegative integer required");
             if (p[side].toObject()["result_id"] != m[side].toObject()["result_id"])
                 return reject(QString("probe.") + side, "wrong result association");
+        }
     }
     auto scale = m["scale"].toObject();
     if (m.contains("scale") &&
@@ -170,6 +176,7 @@ ValidationResult CompareView::setModel(const QJsonObject& m) {
         impl->actors[i] = vtkSmartPointer<vtkActor>::New();
         impl->actors[i]->SetMapper(impl->maps[i]);
         impl->renderers[i]->AddActor(impl->actors[i]);
+        impl->maps[i]->ScalarVisibilityOff();
         if (!scale.isEmpty()) {
             auto lut = vtkSmartPointer<vtkLookupTable>::New();
             double lo = scale["minimum"].toDouble(), hi = scale["maximum"].toDouble();
@@ -206,6 +213,7 @@ ValidationResult CompareView::bindField(bool right, const QString& resultId, vtk
         return {false, "field", "conflicting field binding"};
     impl->maps[i]->SetInputData(field);
     impl->renderers[i]->ResetCamera();
+    impl->renderers[i]->GetRenderWindow()->Render();
     return {true, {}, {}};
 }
 void CompareView::locate(const QJsonObject& p) {
@@ -215,6 +223,7 @@ void CompareView::locate(const QJsonObject& p) {
         auto c = p["coordinate"].toArray();
         impl->renderers[i]->GetActiveCamera()->SetFocalPoint(
             c[0].toDouble(), c[1].toDouble(), c[2].toDouble());
+        impl->renderers[i]->GetRenderWindow()->Render();
         impl->ports[i]->locate(
             {{"coordinate", p["coordinate"]}, {"location", p[i ? "right" : "left"]}});
     }

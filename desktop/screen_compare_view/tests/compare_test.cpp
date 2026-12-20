@@ -15,7 +15,11 @@
 #include <iostream>
 #include <stdexcept>
 #include <sys/resource.h>
+#include <vtkDataSetMapper.h>
+#include <vtkImageData.h>
 #include <vtkMapper.h>
+#include <vtkNew.h>
+#include <vtkPointData.h>
 #include <vtkScalarBarActor.h>
 #include <vtkScalarsToColors.h>
 using namespace chipcae::desktop::screen_compare_v1;
@@ -108,6 +112,26 @@ void shared() {
     view.show();
     QApplication::processEvents();
     check(view.findChildren<QVTKOpenGLNativeWidget*>().size() == 2, "two real QVTK panes");
+    for (bool right : {false, true}) {
+        vtkNew<vtkImageData> field;
+        field->SetDimensions(2, 2, 2);
+        check(!view.bindField(right,
+                              input[right ? "right" : "left"].toObject()["result_id"].toString(),
+                              field)
+                   .accepted,
+              "scalars required");
+        field->AllocateScalars(VTK_DOUBLE, 1);
+        const auto id = input[right ? "right" : "left"].toObject()["result_id"].toString();
+        check(!view.bindField(right, "wrong", field).accepted, "result association required");
+        check(view.bindField(right, id, field).accepted, "field binding accepted");
+        check(view.bindField(right, id, field).accepted, "field rebinding idempotent");
+        vtkNew<vtkImageData> conflict;
+        conflict->SetDimensions(2, 2, 2);
+        conflict->AllocateScalars(VTK_DOUBLE, 1);
+        check(!view.bindField(right, id, conflict).accepted, "conflicting field rejected");
+        check(vtkDataSetMapper::SafeDownCast(view.mapper(right))->GetInput() == field.GetPointer(),
+              "mapper retains field");
+    }
     view.locate(input["probe"].toObject());
     for (auto* port : {&l, &r}) {
         auto coordinates = port->record["coordinate"].toArray();
@@ -212,10 +236,44 @@ void validation() {
             bad["oldPoint"] = "different content under same result identity";
         auto result = view.setModel(bad);
         check(!result.accepted, "reject " + defect);
-        check(!result.path.isEmpty() && !result.reason.isEmpty(),
-              "diagnostic field path " + defect);
+        const QString path = defect == "empty-dies"          ? "dies"
+                             : defect == "duplicate-key"     ? "dies.die_id"
+                             : defect == "enum-case"         ? "left.purpose"
+                             : defect == "missing-layer"     ? "layers"
+                             : defect == "missing-material"  ? "materials"
+                             : defect == "missing-reference" ? "left.result_id"
+                             : defect == "wrong-side"        ? "probe"
+                             : defect == "block-order"       ? "dies.block_id"
+                             : defect == "overflow"          ? "dimensions"
+                             : defect == "identity-conflict" ? "identity"
+                                                             : "dies.volume";
+        check(result.path == path && !result.reason.isEmpty(), "diagnostic field path " + defect);
+        if (defect != "identity-conflict") {
+            CompareView unbound(l, r);
+            auto fresh = unbound.setModel(bad);
+            check(!fresh.accepted && fresh.path == path, "unbound rejection " + defect);
+        }
         check(view.snapshot() == before, "atomic rejection " + defect);
     }
+    for (auto side : {"left", "right"}) {
+        for (const auto& cell : {QJsonValue(), QJsonValue(-1), QJsonValue(0.5), QJsonValue("0")}) {
+            auto bad = load("shared-location");
+            auto probe = bad["probe"].toObject();
+            auto location = probe[side].toObject();
+            location["cell"] = cell;
+            probe[side] = location;
+            bad["probe"] = probe;
+            CompareView fresh(l, r);
+            auto result = fresh.setModel(bad);
+            check(!result.accepted && result.path == QString("probe.") + side + ".cell",
+                  "invalid cell rejected");
+        }
+    }
+    CompareView noScale(l, r);
+    check(noScale.setModel(valid).accepted, "no scale model");
+    check(!noScale.mapper(false)->GetScalarVisibility() &&
+              !noScale.mapper(true)->GetScalarVisibility(),
+          "no scale disables scalar coloring");
     auto different = valid;
     auto other = die;
     other["die_id"] = "diea";
