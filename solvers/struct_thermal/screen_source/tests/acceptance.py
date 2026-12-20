@@ -1,0 +1,153 @@
+"""Failing acceptance: each vector executes even when earlier assertions fail."""
+import copy
+import json
+import math
+import os
+from pathlib import Path
+import resource
+import struct
+import subprocess
+import sys
+import time
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "fixtures"))
+from synthetic import case
+
+start = time.monotonic()
+failures = []
+count = 0
+# No fabricated checker lock: provide the signed lock identity when available.
+lock = os.environ.get("SCREEN_CHECKER_LOCK_SHA256", "")
+
+def run(name, body):
+    global count
+    count += 1
+    try:
+        body()
+        print("SYNTHETIC PASS", name)
+    except Exception as exc:
+        failures.append(name)
+        print("FAIL", name, str(exc))
+
+def request(c=None, edit=None, raw=None):
+    data = {"schema": "screen-power/1", "checker_lock_sha256": lock,
+            "case": case() if c is None else c,
+            "edit": {"op": "validate"} if edit is None else edit}
+    p = subprocess.run([sys.argv[1]], input=json.dumps(data) if raw is None else raw,
+                       text=True, capture_output=True, timeout=10)
+    assert p.returncode == 0, p.stderr
+    out = json.loads(p.stdout)
+    assert set(out) == {"schema", "checker_lock_sha256", "ok", "case", "rows", "total_W", "errors"}
+    return out
+
+def accepted(c=None, edit=None):
+    out = request(c, edit)
+    assert out["ok"] is True, "valid request rejected: " + repr(out)
+    assert out["errors"] == [] and out["case"] is not None
+    assert out["checker_lock_sha256"] == lock
+    return out
+
+def rejected(c=None, edit=None, raw=None, object_id=None):
+    out = request(c, edit, raw)
+    assert out["ok"] is False
+    assert all(out[k] is None for k in ("case", "rows", "total_W"))
+    assert out["errors"], "business rejection must locate object and field; empty errors from stub"
+    if object_id:
+        assert object_id in json.dumps(out["errors"]), "wrong object diagnostic"
+    assert "/" in json.dumps(out["errors"]), "missing field pointer"
+
+def positive():
+    o = accepted()
+    assert [r["die_id"] for r in o["rows"]] == ["D1", "D2"]
+    assert abs(o["rows"][0]["background_W"] - .05) <= 1e-12 * .08
+    assert o["rows"][1]["power_W"] == 0
+    assert abs(o["total_W"] - .08) <= 1e-12 * .08
+run("N0 positive including zero watt die", positive)
+
+# Actual f8 subtraction controls classification, not decimal vector labels.
+for label, spot in [("zero", 1.), ("minus_half", 1. + .5e-12),
+                    ("minus_one", 1. + 1e-12), ("minus_two", 1. + 2e-12),
+                    ("positive_small", 1. - .5e-12),
+                    ("threshold_below", math.nextafter(1. + 1e-12, 0.)),
+                    ("threshold_above", math.nextafter(1. + 1e-12, math.inf))]:
+    def boundary(spot=spot):
+        c = case()
+        c["dies"][0]["power_W"] = 1.
+        c["dies"][0]["spots"][0]["power_W"] = spot
+        b = 1. - spot
+        print("signed residual", b.hex(), "threshold", (-1e-12).hex())
+        if b < -1e-12:
+            rejected(c, object_id="D1")
+        else:
+            o = accepted(c)
+            if b <= 0:
+                assert o["rows"][0]["background_W"] == 0
+            elif b > 1e-12:
+                assert o["rows"][0]["background_W"] == b
+            else:
+                print("CONFLICT positive small remainder: brief Acceptance vs 11:14 absolute interval")
+    run("remainder " + label, boundary)
+
+for name, edit in [
+    ("scale", {"op": "set", "die_id": "D1", "power_W": .16, "distribution": "scale"}),
+    ("clear", {"op": "set", "die_id": "D1", "power_W": 0, "distribution": "clear"}),
+    ("transfer", {"op": "transfer", "from_die_id": "D1", "to_die_id": "D2", "power_W": .02,
+                  "receiver_distribution": "uniform"}),
+    ("move", {"op": "move", "die_id": "D1", "spot_id": "S1", "delta_um": [40, 0]})]:
+    def editing(name=name, edit=edit):
+        c = case()
+        if name == "clear":
+            c["dies"][1]["power_W"] = .01
+        o = accepted(c, edit)
+        d = o["case"]["dies"][0]
+        if name == "scale":
+            assert d["spots"][0]["power_W"] == .06
+            assert abs(o["rows"][0]["background_W"] - .1) <= 1e-12 * .16
+        elif name == "clear":
+            assert d["spots"] == [] and d["power_W"] == 0
+        elif name == "transfer":
+            assert abs(o["total_W"] - .08) <= 1e-12 * .08
+        else:
+            assert d["spots"][0] == {"spot_id": "S1", "rect_um": [61, 33, 101, 73], "power_W": .03}
+    run(name + " atomic edit", editing)
+
+for name, mutate in [
+    ("no dies", lambda c: c.update(dies=[])),
+    ("missing layer", lambda c: c["dies"][0].update(layer_id="missing")),
+    ("missing material", lambda c: c["dies"][0].update(material_id="missing")),
+    ("boolean watts", lambda c: c["dies"][0].update(power_W=True)),
+    ("NaN", lambda c: c["dies"][0].update(power_W=math.nan)),
+    ("Inf", lambda c: c["dies"][0].update(power_W=math.inf)),
+    ("negative watts", lambda c: c["dies"][0].update(power_W=-1)),
+    ("unknown key", lambda c: c.update(unknown=1)),
+    ("zero volume", lambda c: c["dies"][0].update(rect_um=[0, 0, 0, 160])),
+    ("overflow coordinate", lambda c: c["dies"][0].update(rect_um=[0, 0, 10**100, 160])),
+    ("excess spot", lambda c: c["dies"][0]["spots"][0].update(power_W=.09))]:
+    def invalid(mutate=mutate):
+        c = case()
+        mutate(c)
+        rejected(c)
+    run(name, invalid)
+run("duplicate key", lambda: rejected(raw='{"schema":"screen-power/1","schema":"screen-power/1"}'))
+run("move outside parent atomic rejection", lambda: rejected(edit={"op": "move", "die_id": "D1", "spot_id": "S1", "delta_um": [999, 0]}, object_id="S1"))
+run("zero restart requires distribution", lambda: rejected(edit={"op": "set", "die_id": "D2", "power_W": .02, "distribution": "scale"}, object_id="D2"))
+
+def roundtrip():
+    c = case()
+    c["boundary"]["ambient_C"] = c["boundary"]["bottom_C"] = math.nextafter(35., 36.)
+    o = accepted(c)
+    assert struct.pack('d', o["case"]["boundary"]["ambient_C"]) == struct.pack('d', c["boundary"]["ambient_C"])
+run("nonphysical serialization f8 bits", roundtrip)
+p = subprocess.run([sys.argv[2]], text=True, capture_output=True, timeout=30)
+print(p.stdout, p.stderr)
+if p.returncode:
+    failures.append("integral assertions")
+print("UNVERIFIED geometric and load moment gates: checker-lock §5; method double signatures missing; owner Zhiwei")
+print("UNVERIFIED 1M whole-process RSS formal evidence; native assembly integration")
+print("CONFLICT positive small residual; owner Zhiwei; Acceptance vs 11:14 ruling")
+print("UNVERIFIED checker lock identity" if not lock else "checker lock supplied")
+print(json.dumps({"executed_rules": count, "failures": failures,
+                  "wall_s": time.monotonic()-start,
+                  "peak_children_RSS_KiB": resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss,
+                  "exchange_bytes": 0, "eligible": False}))
+# Formal gates remain unresolved; synthetic success cannot override them.
+sys.exit(1)
