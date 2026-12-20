@@ -44,7 +44,7 @@ void fragmented_sweep(Check& check) {
         const Id i = position % 100, j = position / 100;
         if ((i + j) % 2 == 0) {
             const double x = 8. * i, y = 8. * j;
-            input.blocks.push_back({10000 - position, "L1", {x, y, x + 8, y + 8}, "M2"});
+            input.blocks.emplace_back(10000 - position, "L1", Rect{x, y, x + 8, y + 8}, "M2");
         }
     }
     AxisSeed seed;
