@@ -3,6 +3,7 @@
 
 #ifdef CHIPCAE_SOLVE_BACKEND
 #include "fvm_pipeline.hpp"
+#include "kokkos_session.hpp"
 #endif
 
 #include <iostream>
@@ -41,8 +42,10 @@ struct MpiSession {
 int main(int argc, char** argv) {
     MpiSession mpi(argc, argv);
     auto fail = [&](int code, const std::string& message) {
-        if (mpi.rank == 0)
+        if (mpi.rank == 0) {
             std::cerr << "chipcae-solve: " << message << '\n';
+            std::cerr.flush();
+        }
         return code;
     };
     if (argc == 2 && std::string(argv[1]) == "--help") {
@@ -88,6 +91,19 @@ int main(int argc, char** argv) {
     try {
         auto inputs =
             chipcae::solve::load_inputs(args.at("--case"), args.at("--profile"), mpi.size);
+#if !defined(MFEM_USE_CUDA) || !defined(CHIPCAE_SOLVE_MFEM)
+        if (inputs.backend == "cuda")
+            return fail(chipcae::ErrorCode::NOT_IMPLEMENTED,
+                        "chipcae-solve built without CUDA-enabled MFEM");
+#endif
+#ifdef CHIPCAE_SOLVE_BACKEND
+        chipcae::solve::detail::PetscRuntime petsc([](PetscErrorCode code) {
+            if (code)
+                throw chipcae::solve::InputError(chipcae::ErrorCode::INTERNAL,
+                                                 "PETSc error " + std::to_string(code));
+        });
+        chipcae::solve::detail::KokkosSession kokkos;
+#endif
 #if defined(MFEM_USE_CUDA) && defined(CHIPCAE_SOLVE_MFEM)
 #if defined(CHIPCAE_CI_INJECT_CUDA_FAULT) && defined(MFEM_USE_CUDA)
 #error "injected CUDA-branch compile fault (CI self-test)"
@@ -95,17 +111,12 @@ int main(int argc, char** argv) {
         // MFEM device state is process-global; keep it alive through solve::run below.
         // Device selection alone does not guarantee CUDA support in downstream solver operators.
         std::unique_ptr<mfem::Device> device;
-#endif
         if (inputs.backend == "cuda") {
-#if !defined(MFEM_USE_CUDA) || !defined(CHIPCAE_SOLVE_MFEM)
-            return fail(chipcae::ErrorCode::NOT_IMPLEMENTED,
-                        "chipcae-solve built without CUDA-enabled MFEM");
-#else
             device = std::make_unique<mfem::Device>("cuda");
             if (mpi.rank == 0)
                 device->Print(std::cout);
-#endif
         }
+#endif
 #ifdef CHIPCAE_SOLVE_BACKEND
         inputs.cut_as_hex = args.contains("--cut-output");
         return inputs.family == "fvm" ? chipcae::solve::run_fvm(inputs, args.at("--out"))

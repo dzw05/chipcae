@@ -1,4 +1,7 @@
 chipcae_auto_tests(PREFIX fvm_ LABELS "integration;numerical;fvm" TIMEOUT 1200)
+# Reproduce the historical 50,000-cell floor for cases without an explicit budget.
+set_property(TEST fvm_fvm_case_e2e APPEND PROPERTY ENVIRONMENT
+    "CHIPCAE_AVAILABLE_MEMORY_BYTES=268435456")
 
 # Keep the public-input probe in the build tree: this card owns no tests/solve files.
 if(TARGET chipcae_solve_inputs)

@@ -1,0 +1,122 @@
+{
+  "layered_1d": {
+    "area_m2": 1,
+    "thickness_m": [
+      1,
+      2
+    ],
+    "conductivity_W_mK": [
+      2,
+      4
+    ],
+    "bottom_K": 300,
+    "power_W": 2,
+    "expected_face_K": [
+      300,
+      301,
+      302
+    ],
+    "expected_center_K": [
+      300.5,
+      301.5
+    ]
+  },
+  "same_grid": {
+    "matrix": [
+      [
+        2,
+        -1
+      ],
+      [
+        -1,
+        2
+      ]
+    ],
+    "rhs_W": [
+      1,
+      0
+    ],
+    "expected_K_rational": [
+      [
+        2,
+        3
+      ],
+      [
+        1,
+        3
+      ]
+    ]
+  },
+  "diag3": {
+    "k_diag": [
+      2,
+      3,
+      4
+    ],
+    "gradient_K_m": [
+      1,
+      2,
+      3
+    ],
+    "area_m2": [
+      1,
+      1,
+      1
+    ],
+    "expected_positive_face_W": [
+      -2,
+      -6,
+      -12
+    ]
+  },
+  "rational_integration": {
+    "box": [
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        1,
+        2
+      ],
+      [
+        1,
+        2
+      ],
+      [
+        1,
+        2
+      ]
+    ],
+    "power_W": [
+      3,
+      2
+    ],
+    "volume_m3": [
+      1,
+      8
+    ],
+    "moment_Wm": [
+      [
+        3,
+        8
+      ],
+      [
+        3,
+        8
+      ],
+      [
+        3,
+        8
+      ]
+    ]
+  }
+}

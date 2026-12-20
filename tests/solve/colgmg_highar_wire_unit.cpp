@@ -1,3 +1,4 @@
+#include "../../apps/chipcae-solve/src/kokkos_session.hpp"
 #include "colgmg_highar_wire.hpp"
 
 #include <algorithm>
@@ -901,6 +902,7 @@ int main(int argc, char** argv) {
     }
     Checks checks;
     checks.attempt([&] {
+        chipcae::solve::detail::KokkosSession kokkos;
         if (sub == "classify")
             classify(checks);
         else if (sub == "eligibility")

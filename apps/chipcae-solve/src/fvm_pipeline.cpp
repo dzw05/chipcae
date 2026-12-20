@@ -4,14 +4,15 @@
 #include "chipcae/io/event_log.hpp"
 #include "chipcae/io/io_stats_export.hpp"
 #include "chipcae/io/vtkhdf_results.hpp"
-#include "chipcae/material/copper_laminate.hpp"
 #include "chipcae/solve/mixture.hpp"
 #include "chipcae/solvers/fvm/elastic.hpp"
 #include "chipcae/solvers/fvm/thermal.hpp"
 #include "copper_guard.hpp"
 #include "fvm_thermal_pc.hpp"
+#include "kokkos_session.hpp"
 #include "product_pipeline.hpp"
 #include "sha256.hpp"
+#include "vertical_mixing.hpp"
 
 #include <algorithm>
 #include <array>
@@ -21,6 +22,7 @@
 #include <cstdio>
 #include <fstream>
 #include <iomanip>
+#include <iostream>
 #include <jsoncons/json.hpp>
 #include <limits>
 #include <locale>
@@ -58,19 +60,8 @@ void check(PetscErrorCode code) {
         throw InputError(ErrorCode::INTERNAL, "PETSc error " + std::to_string(code));
 }
 struct PetscSession {
-    bool owned = false;
-    PetscSession() {
-        PetscBool initialized = PETSC_FALSE;
-        check(PetscInitialized(&initialized));
-        if (!initialized) {
-            check(PetscInitializeNoArguments());
-            owned = true;
-        }
-    }
-    ~PetscSession() {
-        if (owned)
-            PetscFinalize();
-    }
+    detail::PetscRuntime petsc{check};
+    detail::KokkosSession kokkos;
 };
 [[noreturn]] void fail(const mesh::Error& error, bool mechanical = false) {
     // I14 1.0 retains two producer errors with this double prefix.
@@ -178,15 +169,21 @@ fv::ThermalProblem thermal_problem(const RunInputs& inputs,
                                         [&](const auto& l) { return l.name == record.layer; });
         if (layer == inputs.stack.layers.end())
             throw InputError(ErrorCode::INPUT_INVALID, "attribute layer is missing");
-        // load_inputs already evaluates E/nu/alpha with interpolate_property at
-        // T_ref. Thermal conductivity is scalar; mechanical mixture() is deferred.
-        problem.k[c] = {base.k, base.k, base.k};
-        detail::require_planar_metal_copper(*layer);
-        if (layer->copper)
-            material::copper_laminate_conductivity(base.k,
-                                                   inputs.materials.at(layer->copper->metal).k,
-                                                   fractions.at(c),
-                                                   problem.k[c].data());
+        if (!layer->copper) {
+            problem.k[c] = {base.k, base.k, base.k};
+            continue;
+        }
+        const auto& inclusion = detail::copper_inclusion(inputs, *layer);
+        // Uniform-temperature jobs may omit conductivity. Only planar metal
+        // has a mechanical-only FVM conductivity diagnostic. Product mechanics
+        // uses no k, and the FVM mechanical guard rejects the other combinations.
+        if (!inputs.thermal &&
+            (layer->copper->role != "metal" || layer->copper->orientation != "planar")) {
+            detail::validate_copper_entry(*layer);
+            continue;
+        }
+        detail::copper_entry_conductivity(
+            *layer, base.k, inclusion.k, fractions.at(c), problem.k[c].data());
     }
     std::map<int, double> fixed;
     for (const auto& load : inputs.loads) {
@@ -1074,6 +1071,7 @@ int run_fvm(const RunInputs& inputs, const std::filesystem::path& output) {
         return stopped != 0;
     };
     state(io::State::Value::starting);
+    bool collective_mechanical_failure = false;
     try {
         int ranks = 1;
         MPI_Comm_size(MPI_COMM_WORLD, &ranks);
@@ -1088,6 +1086,13 @@ int run_fvm(const RunInputs& inputs, const std::filesystem::path& output) {
                 const auto solver = entry["solver"].as<std::string>();
                 return solver == "fvm.solid" || solver == "fem_vem.solid";
             });
+        // Tensor-grid role errors lose the layer name, and the FVM grid treats bad
+        // fractions as internal errors. Diagnose these stack inputs before meshing.
+        for (const auto& layer : inputs.stack.layers) {
+            detail::validate_copper_role(layer);
+            if (layer.copper && layer.copper->fraction)
+                vertical_detail::validate_fraction(*layer.copper->fraction);
+        }
         std::optional<mesh::cut::CutLayerArrays> clipped;
         auto arrays = build_mesh(inputs, &clipped);
         auto built = fv::build_grid(arrays, clipped ? &*clipped : nullptr);
@@ -1249,8 +1254,39 @@ int run_fvm(const RunInputs& inputs, const std::filesystem::path& output) {
                 return 0;
             // I14 1.0 exposes no structured failure residual and prohibits parsing
             // its numerical error text. Failure ResidualBatch needs a producer API patch.
-            if (!solved)
-                fail(solved.error(), true);
+            // The library has already destroyed its PETSc objects on return. Its
+            // error may still be rank-local, so every returning rank votes here,
+            // including successful ranks; STOP's broadcast alone proves no failure symmetry.
+            const int failed_rank = solved ? ranks : rank;
+            int first_failed_rank = ranks;
+            if (MPI_Allreduce(
+                    &failed_rank, &first_failed_rank, 1, MPI_INT, MPI_MIN, MPI_COMM_WORLD) !=
+                MPI_SUCCESS)
+                throw InputError(ErrorCode::INTERNAL, "cannot coordinate FVM mechanical failure");
+            if (first_failed_rank < ranks) {
+                // Relay the first failed rank's opaque error so successful peers also
+                // take the failure exit, with the same diagnostic and error-code mapping.
+                mesh::Error error = rank == first_failed_rank ? solved.error() : mesh::Error{};
+                for (auto* text : {&error.path, &error.reason}) {
+                    int length =
+                        text->size() <= static_cast<std::size_t>(std::numeric_limits<int>::max())
+                            ? static_cast<int>(text->size())
+                            : -1;
+                    if (MPI_Bcast(&length, 1, MPI_INT, first_failed_rank, MPI_COMM_WORLD) !=
+                            MPI_SUCCESS ||
+                        length < 0)
+                        throw InputError(ErrorCode::INTERNAL,
+                                         "cannot coordinate FVM mechanical failure");
+                    text->resize(static_cast<std::size_t>(length));
+                    if (MPI_Bcast(
+                            text->data(), length, MPI_CHAR, first_failed_rank, MPI_COMM_WORLD) !=
+                        MPI_SUCCESS)
+                        throw InputError(ErrorCode::INTERNAL,
+                                         "cannot coordinate FVM mechanical failure");
+                }
+                collective_mechanical_failure = true;
+                fail(error, true);
+            }
             elastic = std::move(solved.value());
             validate_elastic_result(elastic_mesh, elastic);
             ++window;
@@ -1326,11 +1362,22 @@ int run_fvm(const RunInputs& inputs, const std::filesystem::path& output) {
         emit(io::LogLine{3, rank, error.what(), "", static_cast<std::uint32_t>(error.code)});
         state(io::State::Value::failed);
         emit(io::KernelExit{error.code, window, "error"});
+        events.reset();
+        if (collective_mechanical_failure) {
+            // Returning bypasses main's Abort fallback. Publish and flush the
+            // diagnostic before owned PETSc and then MPI finalize normally.
+            if (rank == 0) {
+                std::cerr << "chipcae-solve: " << error.what() << '\n';
+                std::cerr.flush();
+            }
+            return error.code;
+        }
         throw;
     } catch (const std::exception& error) {
         emit(io::LogLine{3, rank, error.what(), "", 1});
         state(io::State::Value::failed);
         emit(io::KernelExit{1, window, "error"});
+        events.reset();
         throw;
     }
 }

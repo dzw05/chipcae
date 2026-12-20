@@ -3,6 +3,8 @@
 // expression; none is produced by the implementation under test.
 #include "vem_prism.hpp"
 
+#include "../../../apps/chipcae-solve/src/kokkos_session.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -4272,11 +4274,15 @@ void test_invalid() {
 
 int main(int argc, char** argv) {
 #ifdef CHIPCAE_TEST_VEM_PETSC
-    PetscBool petsc_ready = PETSC_FALSE;
-    PetscInitialized(&petsc_ready);
-    if (!petsc_ready)
-        PetscInitialize(&argc, &argv, nullptr, nullptr);
+    chipcae::solve::detail::PetscRuntime petsc(
+        [](PetscErrorCode code) {
+            if (code)
+                throw std::runtime_error("PetscInitialize");
+        },
+        &argc,
+        &argv);
 #endif
+    chipcae::solve::detail::KokkosSession kokkos;
     int failures = 0;
     const auto run = [&](const std::string& name, const std::function<void()>& test) {
         try {

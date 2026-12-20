@@ -1,5 +1,6 @@
 #include "../../apps/chipcae-solve/src/cut_convection.hpp"
 
+#include "../../apps/chipcae-solve/src/kokkos_session.hpp"
 #include "chipcae/mesh/background/tensor_grid.hpp"
 #include "chipcae/mesh/cut/plane_cut.hpp"
 
@@ -9,6 +10,7 @@ int main(int argc, char** argv) {
     MPI_Init(&argc, &argv);
     int status = 0;
     try {
+        chipcae::solve::detail::KokkosSession kokkos;
         chipcae::mesh::StackModel s;
         s.outline.box = {0, 0, 1, 1};
         chipcae::mesh::Layer l;

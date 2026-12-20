@@ -1,0 +1,60 @@
+cmake_minimum_required(VERSION 3.28)
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    project(chipcae_screen_layers LANGUAGES C CXX)
+endif()
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+option(CHIPCAE_BUILD_TESTS "Build acceptance tests" ON)
+option(CHIPCAE_WARNINGS_AS_ERRORS "Treat warnings as errors" ON)
+get_filename_component(_inferred_root "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABSOLUTE)
+set(CHIPCAE_SCREEN_REPOSITORY "${_inferred_root}" CACHE PATH "Existing ECAD repository")
+if(NOT TARGET chipcae::geometry_ecad)
+    if(NOT EXISTS "${CHIPCAE_SCREEN_REPOSITORY}/geometry/ecad/CMakeLists.txt")
+        message(FATAL_ERROR "REQUIRED same-repository geometry/ecad sources missing")
+    else()
+        # Existing geometry/ecad use PROJECT_SOURCE_DIR/schema/include. Bind their
+        # directory scope to the actual repository, without changing the parent.
+        function(screen_existing_dependencies)
+            set(PROJECT_SOURCE_DIR "${CHIPCAE_SCREEN_REPOSITORY}")
+            set(CHIPCAE_ENABLE_ECAD ON)
+            include("${PROJECT_SOURCE_DIR}/cmake/ChipcaeWarnings.cmake")
+            include("${PROJECT_SOURCE_DIR}/cmake/ChipcaeDependencies.cmake")
+            add_subdirectory("${PROJECT_SOURCE_DIR}/core" "${CMAKE_CURRENT_BINARY_DIR}/ecad-core")
+            add_subdirectory("${PROJECT_SOURCE_DIR}/geometry" "${CMAKE_CURRENT_BINARY_DIR}/ecad-geometry")
+            add_subdirectory("${PROJECT_SOURCE_DIR}/geometry/ecad" "${CMAKE_CURRENT_BINARY_DIR}/ecad-library")
+        endfunction()
+        screen_existing_dependencies()
+    endif()
+endif()
+if(NOT TARGET chipcae::geometry_ecad)
+    message(FATAL_ERROR "Required target chipcae::geometry_ecad missing")
+endif()
+add_library(chipcae_screen_layers src/adapter.cpp src/projection.cpp src/evidence.cpp)
+add_library(chipcae::screen_layers ALIAS chipcae_screen_layers)
+target_compile_features(chipcae_screen_layers PUBLIC cxx_std_20)
+target_include_directories(chipcae_screen_layers PUBLIC include)
+target_link_libraries(chipcae_screen_layers PUBLIC chipcae::geometry_ecad)
+include("${_inferred_root}/cmake/ChipcaeWarnings.cmake")
+chipcae_set_warnings(chipcae_screen_layers)
+if(CHIPCAE_BUILD_TESTS)
+    enable_testing()
+    add_executable(screen_import_ecad_driver tests/screen_import_ecad.cpp)
+    target_link_libraries(screen_import_ecad_driver PRIVATE chipcae_screen_layers)
+    chipcae_set_warnings(screen_import_ecad_driver)
+    file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/screen-dependency.txt"
+        CONTENT "chipcae::geometry_ecad\n")
+    add_test(NAME screen_import_ecad COMMAND cmake
+        "-DDRIVER=$<TARGET_FILE:screen_import_ecad_driver>"
+        "-DFIXTURES=${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+        "-DLEAF=${CMAKE_CURRENT_SOURCE_DIR}"
+        "-DBUILD=${CMAKE_CURRENT_BINARY_DIR}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_configuration.cmake")
+    set_tests_properties(screen_import_ecad PROPERTIES TIMEOUT 120 LABELS "screen;geometry;tierA;numerical")
+endif()
+
+# Reuse the repository streaming SHA-256 implementation.
+get_filename_component(screen_hash_root "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABSOLUTE)
+target_sources(chipcae_screen_layers PRIVATE "${screen_hash_root}/jobmgr/src/sha256.cpp")
+target_include_directories(chipcae_screen_layers PRIVATE
+    "${screen_hash_root}/jobmgr/include" "${screen_hash_root}/jobmgr/src")

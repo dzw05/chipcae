@@ -852,6 +852,12 @@ merge_parts(StackModel base, const std::vector<PlacedPart>& parts, const MergeOp
                                                             DefectReason::PART_OUTSIDE_OUTLINE,
                                                             region.name + "/outside",
                                                             "region outside fixed outline"));
+                    if (l.copper)
+                        result.defects.push_back(
+                            diagnostic(Tier::C,
+                                       DefectReason::PART_OVERLAP,
+                                       region.name + "/copper_layer/" + base.layers[o].name,
+                                       "region on copper layer " + base.layers[o].name));
                     l.regions.push_back(std::move(region));
                 }
             }

@@ -2,6 +2,7 @@
 
 #include "chipcae/solvers/fvm/temperature_map.hpp"
 #include "colgmg_highar.hpp"
+#include "product_gamg_column_smoother.hpp"
 #include "product_k2_stress.hpp"
 #include "vem_prism.hpp"
 #include "vem_prism_k2.hpp"
@@ -263,13 +264,16 @@ Local geometry(const Cell& c) {
     }
     return l;
 }
-void assemble(Local& l, const Cell& c, std::span<const double> temperature, const Problem& p) {
+void assemble(Local& l,
+              const Cell& c,
+              std::span<const double> delta_temperature,
+              const Problem& p) {
     const auto C = elasticity(c.material);
     const std::size_t n = l.nodes.size(), dim = 3 * n;
     if (c.kind == Kind::Prism1) {
         double t = 0, v = 0;
-        for (std::size_t q = 0; q < temperature.size(); ++q) {
-            t += temperature[q] * l.quadrature[q].weight;
+        for (std::size_t q = 0; q < delta_temperature.size(); ++q) {
+            t += delta_temperature[q] * l.quadrature[q].weight;
             v += l.quadrature[q].weight;
         }
         auto e = vk::prism_element({c.footprint,
@@ -277,7 +281,7 @@ void assemble(Local& l, const Cell& c, std::span<const double> temperature, cons
                                     c.z1,
                                     {c.material.young, c.material.poisson, c.material.alpha},
                                     c.eta,
-                                    t / v - p.reference_temperature,
+                                    t / v,
                                     c.material.C,
                                     c.material.alpha3});
         if (!e)
@@ -345,7 +349,7 @@ void assemble(Local& l, const Cell& c, std::span<const double> temperature, cons
         K = l.k2->stiffness;
     const auto stress =
         c.material.C ? thermal_stress(C, c.material.alpha3) : std::array<double, 6>{};
-    for (std::size_t q = 0; q < temperature.size(); ++q) {
+    for (std::size_t q = 0; q < delta_temperature.size(); ++q) {
         const auto& qp = l.quadrature[q];
         std::vector<Point> gradients;
         std::vector<double> values;
@@ -369,12 +373,11 @@ void assemble(Local& l, const Cell& c, std::span<const double> temperature, cons
                 double value = 0;
                 for (std::size_t a = 0; a < 6; ++a)
                     value += B[i][a] * stress[a];
-                f[i] += qp.weight * value * (temperature[q] - p.reference_temperature);
+                f[i] += qp.weight * value * delta_temperature[q];
             } else {
                 const double beta =
                     c.material.young * c.material.alpha / (1 - 2 * c.material.poisson);
-                f[i] += qp.weight * beta * (temperature[q] - p.reference_temperature) *
-                        (B[i][0] + B[i][1] + B[i][2]);
+                f[i] += qp.weight * beta * delta_temperature[q] * (B[i][0] + B[i][1] + B[i][2]);
             }
         }
         if (!l.k2)
@@ -647,13 +650,28 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
                 points.push_back({c.source_cv, q.point, q.weight * p.heat_capacity[c.source_cv]});
             offsets.push_back(points.size());
         }
+        // Preserve the absolute-temperature map for reporting. Both linear maps use
+        // the same read-only quadrature points and return values in that order.
         auto mapped =
             fvm::map_temperature(grid, thermal.T_cell, thermal.T_face, p.heat_capacity, points);
         if (!mapped)
             return mapped.error();
+        // Subtract at the source so a uniform reference field maps to exact zero;
+        // mapping absolute temperatures first would retain reference-temperature roundoff.
+        auto delta_cells = thermal.T_cell;
+        auto delta_faces = thermal.T_face;
+        for (auto& t : delta_cells)
+            t -= p.reference_temperature;
+        for (auto& t : delta_faces)
+            t -= p.reference_temperature;
+        auto mapped_delta =
+            fvm::map_temperature(grid, delta_cells, delta_faces, p.heat_capacity, points);
+        if (!mapped_delta)
+            return mapped_delta.error();
         Result result;
         result.pc_requested = *p.preconditioner;
         result.temperature = std::move(mapped.value());
+        result.temperature_delta = std::move(mapped_delta.value());
         result.temperature_points = std::move(points);
         std::map<Key, std::size_t> entities;
         std::vector<std::optional<double>> prescribed;
@@ -661,7 +679,7 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
             auto& l = local[c];
             assemble(l,
                      p.cells[c],
-                     std::span<const double>(result.temperature)
+                     std::span<const double>(result.temperature_delta)
                          .subspan(offsets[c], offsets[c + 1] - offsets[c]),
                      p);
             if (!std::all_of(l.stiffness.values.begin(),
@@ -862,17 +880,39 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
                 else
                     free.push_back(static_cast<int>(i));
             }
-        // Check all essential slave values against the prescribed master lift.
+        // Fully prescribed master components determine essential slave values.
         mfem::Vector lift_vector(lift.data(), dim), full_lift(full);
         trace.value().Mult(lift_vector, full_lift);
-        for (const auto& c : trace_constraints)
+        for (const auto& c : trace_constraints) {
+            const auto missing = masters.size();
+            std::vector<std::size_t> master_indices;
+            for (const auto master : c.master_nodes) {
+                const auto node = static_cast<std::size_t>(master);
+                const auto it = std::lower_bound(masters.begin(), masters.end(), node);
+                master_indices.push_back(it != masters.end() && *it == node
+                                             ? static_cast<std::size_t>(it - masters.begin())
+                                             : missing);
+            }
             for (std::size_t d = 0; d < 3; ++d) {
                 auto v = prescribed[3 * static_cast<std::size_t>(c.slave_node) + d];
-                if (v && std::abs(full_lift[3 * c.slave_node + static_cast<int>(d)] - *v) >
-                             kGeometryTolerance * (1 + std::abs(*v)))
+                if (!v)
+                    continue;
+                const auto delta = std::abs(full_lift[3 * c.slave_node + static_cast<int>(d)] - *v);
+                const bool fully_mastered =
+                    std::all_of(master_indices.begin(), master_indices.end(), [&](std::size_t n) {
+                        return n != missing && fixed[3 * n + d];
+                    });
+                if (fully_mastered) {
+                    result.max_slave_essential_deviation =
+                        std::max(result.max_slave_essential_deviation, delta);
+                    ++result.slave_essential_checked;
+                    continue;
+                }
+                if (delta > kGeometryTolerance * (1 + std::abs(*v)))
                     return Error{"vem/constraints",
                                  "essential displacement conflicts with interface trace"};
             }
+        }
         result.free_dofs = free.size();
         mfem::Vector applied(dim);
         A->Mult(lift_vector, applied);
@@ -1035,6 +1075,7 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
             KSPConvergedReason reason{};
             PetscReal ksp_residual{}, true_residual{};
             std::optional<vk::ColgmgHighArRecord> colagg;
+            std::string column_diag;
             if (*p.preconditioner == "pmg_colagg") {
                 try {
                     ReturnPetscErrors errors;
@@ -1165,16 +1206,49 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
                     check(KSPGetConvergedReason(petsc.ksp, &setup_reason));
                     // PETSc can report PC failure through the KSP reason while
                     // returning success from KSPSetUp. Keep 0/nan in that case too.
-                    if (!setup_error && setup_reason >= 0) {
-                        if (*p.preconditioner == "gamg")
+                    const internal::column::Context* columns{};
+                    if (!setup_error && setup_reason >= 0 && *p.preconditioner == "gamg") {
+                        try {
                             gamg_hierarchy(pc, petsc.matrix, levels, complexity);
-                        else {
+                            auto partition = levels > 1
+                                                 ? internal::build_columns(
+                                                       petsc.matrix, p, result, masters, components)
+                                                 : internal::column::skip("single_level");
+                            if (partition.inapplicable)
+                                column_diag = std::string(" column_pc=") + partition.inapplicable;
+                            else {
+                                auto configured = internal::configure_finest_column_pc(
+                                    pc, std::move(partition), &columns);
+                                if (!configured)
+                                    fail(configured.error().reason);
+                                if (!configured.value())
+                                    fail("GAMG lost its finest smoother");
+                                column_diag = columns->summary(petsc.matrix);
+                            }
+                        } catch (const std::exception& e) {
+                            setup_error = PETSC_ERR_LIB;
+                            column_diag = std::string(" column_setup_error=") + e.what();
+                        }
+                        setup_s = elapsed(start);
+                        rss_setup = peak_rss_mib();
+                    }
+                    if (!setup_error && setup_reason >= 0) {
+                        if (*p.preconditioner != "gamg") {
                             levels = -1;
                             complexity = -1;
                         }
                         start = Clock::now();
                         solve_error = KSPSolve(petsc.ksp, petsc.rhs, petsc.solution);
                         solve_s = elapsed(start);
+                        if (columns && columns->failure) {
+                            if (!solve_error)
+                                solve_error = PETSC_ERR_LIB;
+                            try {
+                                std::rethrow_exception(columns->failure);
+                            } catch (const std::exception& e) {
+                                column_diag += std::string(" column_apply_error=") + e.what();
+                            }
+                        }
                     }
                     rss_solve = peak_rss_mib();
                 }
@@ -1212,6 +1286,7 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
                                                        rss_setup,
                                                        rss_solve,
                                                        result.rhs_norm);
+            solver_diag += column_diag;
             if (colagg) {
                 std::ostringstream extra;
                 extra.imbue(std::locale::classic());
@@ -1271,6 +1346,10 @@ mesh::Expected<std::vector<K2ProjectedGradient>> k2_projected_gradients(const Pr
     try {
         if (r.cell_nodes.size() != p.cells.size())
             return Error{"vem/k2/accessor", "result does not match the problem cells"};
+        // Recovery needs the process-local mapped rise retained by solve(); absolute
+        // temperatures alone cannot reconstruct the same thermal load.
+        if (r.temperature_delta.size() != r.temperature.size())
+            return Error{"vem/k2/accessor", "temperature rise size mismatch"};
         std::vector<K2ProjectedGradient> out;
         std::size_t offset = 0;
         for (std::size_t c = 0; c < p.cells.size(); ++c) {
@@ -1305,11 +1384,9 @@ mesh::Expected<std::vector<K2ProjectedGradient>> k2_projected_gradients(const Pr
                         double value = 0;
                         for (std::size_t a = 0; a < 6; ++a)
                             value += B[a] * stress[a];
-                        f[i] += qp.weight * value *
-                                (r.temperature[offset + q] - p.reference_temperature);
+                        f[i] += qp.weight * value * r.temperature_delta[offset + q];
                     } else {
-                        f[i] += qp.weight * beta *
-                                (r.temperature[offset + q] - p.reference_temperature) *
+                        f[i] += qp.weight * beta * r.temperature_delta[offset + q] *
                                 (B[0] + B[1] + B[2]);
                     }
                 }

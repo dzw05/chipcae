@@ -1,3 +1,4 @@
+#include "../../../../apps/chipcae-solve/src/kokkos_session.hpp"
 #include "elastic_stencil.hpp"
 #include "elastic_test_mesh.hpp"
 
@@ -1137,10 +1138,8 @@ void coarse_acceptance(Suite& s) {
                 });
 }
 } // namespace
-int main(int argc, char** argv) {
-    std::cout << std::unitbuf;
-    if (PetscInitialize(&argc, &argv, nullptr, nullptr) != PETSC_SUCCESS)
-        return 2;
+static int run_tests() {
+    chipcae::solve::detail::KokkosSession kokkos;
     KSPInitializePackage();
     PetscLogDefaultBegin();
     Suite s(MPI_COMM_WORLD);
@@ -1249,7 +1248,14 @@ int main(int argc, char** argv) {
         });
         coarse_acceptance(s);
     }
-    const int result = s.finish();
+    return s.finish();
+}
+
+int main(int argc, char** argv) {
+    std::cout << std::unitbuf;
+    if (PetscInitialize(&argc, &argv, nullptr, nullptr) != PETSC_SUCCESS)
+        return 2;
+    const int result = run_tests();
     PetscFinalize();
     return result;
 }

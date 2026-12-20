@@ -1,3 +1,4 @@
+#include "../../../../apps/chipcae-solve/src/kokkos_session.hpp"
 #include "colgmg_highar.hpp"
 
 #include <algorithm>
@@ -2524,6 +2525,7 @@ int main(int argc, char** argv) {
         const auto c = parse(argc, argv);
         check(PetscInitializeNoArguments());
         initialized = true;
+        chipcae::solve::detail::KokkosSession kokkos;
         check(PetscPushErrorHandler(PetscReturnErrorHandler, nullptr));
         code = c.selftest.empty() ? run(c) : selftest(c);
     } catch (const Failure& error) {

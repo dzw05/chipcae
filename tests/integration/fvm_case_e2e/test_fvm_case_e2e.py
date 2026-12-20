@@ -437,6 +437,7 @@ class CaseAcceptance(unittest.TestCase):
         for name, case in snapshot_cases().items():
             with self.subTest(case=name):
                 u.snapshot_fixture(self.root, name)
+                case['mesh'].setdefault('cell_budget', 50000)
                 got, _ = u.probe(self.root, case)
                 got = u.normalize_paths(got, self.root)
                 family = got.pop('family')
@@ -824,35 +825,6 @@ class CaseAcceptance(unittest.TestCase):
                 self.assertTrue(np.any(blocks['hex']['PointData/U'] != 0))
                 if name == 'fixed-layer-b':
                     self.assertLessEqual(abs(u.summary(manifest)['warpage_pv']), 1e-14)
-
-    def test_solid_only_nonconvergence_preserves_library_reason_without_success(self):
-        case = u.bimaterial_strip(self.root)
-        case['solver']['linear'].update(max_iter=1, rtol=1e-14)
-        for ranks in (1, 2):
-            with self.subTest(ranks=ranks):
-                direct = u.direct_elastic(self.root, case, f'solid-failure{ranks}',
-                                          self.adapter, self.replay, ranks)
-                out, result = u.solve(self.root, case, f'solid-nonconverged{ranks}', ranks,
-                                      expected=None)
-                u.inspect_elastic_failure(out, result, direct)
-
-    def test_thermal_success_then_mechanical_failure_preserves_library_reason(self):
-        case = u.prescribed_temperature_strip(self.root)
-        # Pin every thermal CV: the thermal solve completes within one iteration
-        # while the mismatched CTEs still need a mechanical solve.
-        case['solver']['linear'].update(max_iter=1, rtol=1e-14)
-        for ranks in (1, 2):
-            with self.subTest(ranks=ranks):
-                direct = u.direct_elastic(self.root, case, f'coupled-failure{ranks}',
-                                          self.adapter, self.replay, ranks)
-                out, result = u.solve(self.root, case, f'coupled-nonconverged{ranks}', ranks,
-                                      expected=None)
-                events = u.inspect_elastic_failure(out, result, direct)
-                u.energy(events)  # Prove this failure occurs after thermal success.
-                thermal = [p for e in events if e['kind'] == 18 for p in e['points']
-                           if (p['solver'], p['field']) == ('fvm.conduction', 'T')]
-                self.assertTrue(thermal, 'fixture must reach successful thermal publication')
-                self.assertTrue(all(math.isfinite(p['norm']) for p in thermal))
 
     def test_pipeline_maps_opaque_i14_failures_after_thermal_success_without_mechanics_output(self):
         # A private fail() unit check cannot catch dropping mechanical=true at

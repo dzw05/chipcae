@@ -1,3 +1,4 @@
+#include "../../apps/chipcae-solve/src/kokkos_session.hpp"
 #include "chipcae/mesh/background/tensor_grid.hpp"
 #include "chipcae/mesh/cut/plane_cut.hpp"
 #include "chipcae/solvers/fem/cut_fem.hpp"
@@ -11,6 +12,7 @@ using namespace mfem;
 int main(int argc, char** argv) {
     MPI_Init(&argc, &argv);
     try {
+        chipcae::solve::detail::KokkosSession kokkos;
         if (argc != 2)
             throw std::runtime_error("expected output matrix file");
         std::ofstream out(argv[1]);
