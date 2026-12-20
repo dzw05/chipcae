@@ -11,17 +11,17 @@ cmake -S geometry/ecad/screen_sources -B build/c1218-import-sources -DCMAKE_BUIL
 cmake --build build/c1218-import-sources -j2
 ctest --test-dir build/c1218-import-sources --output-on-failure --no-tests=error -R '^screen_import_sources$'
 ctest --test-dir build/c1218-import-sources --output-on-failure --no-tests=error -V
-/home/box/.local/bin/clang-format -i followed by --dry-run --Werror on touched C++ headers/sources (23.1.5); exit 0.
+clang-format -i followed by --dry-run --Werror on touched C++ headers/sources (23.1.5); exit 0.
 
 Latest Release build exit 0; -Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror enabled.
 Latest full leaf CTest: exit 0; 1/1 aggregate PASS, 70 scenarios, 119 operations, 494 assertions; failures 0, skips 0, timeouts 0. Aggregate wall 0.36 s; Python scenario driver wall 0.306173314 s, driver peak RSS 15692 KiB, exchange 177688 bytes. RSS is driver-only, not whole process tree; these metrics do not establish 1M-cell resource acceptance. Shim selected box fallback (outside-chipcae/local-input), not BF1 evidence. No independent benchmark claim.
 Preserved iteration failure: ctest on 648f8f99 exited 8, 1/1 aggregate failed, one of 494 assertions failed (rule-response nonfinite field /dies/0/power_W vs required adapter boundary /). Failure run wall 0.35 s, scenario driver 0.304101483 s, RSS 15700 KiB, exchange 177683 bytes. Fixed only adapter error location; assertions unchanged. Initial bf27d513/9b980c47 acceptance run exit 0.
 
 Formal command (one attempt, no retry):
-/workspace/tasks/bf1-card-verify.sh c1218-import-sources /workspace/chipcae-c1218-import-sources -R '^screen_import_sources$'
+<task-tools>/bf1-card-verify.sh c1218-import-sources <worktree> -R '^screen_import_sources$'
 Actual captured HEAD d0d8a5fd62f490994084faba32e92106fa2e0e02.
 Formal result: configure exit 1, remote_rc 1; tests executed 0, failed tests 0, skips 0, timeouts 0. This is FAIL/BLOCKED, never PASS.
-Evidence: /workspace/handoff/bf1-cards/c1218-import-sources-d0d8a5fd/20261220T033423Z-3OMqWpTn25/{summary.json,configure.log,driver.log,SHA256SUMS}; returned manifest validated. Configure 1 second, evidence retrieval reported 30 seconds (queue excluded).
+Evidence: <evidence-root>/c1218-import-sources-d0d8a5fd/20261220T033423Z-3OMqWpTn25/{summary.json,configure.log,driver.log,SHA256SUMS}; returned manifest validated. Configure 1 second, evidence retrieval reported 30 seconds (queue excluded).
 
 Deviations / remaining limits:
 - Existing Python aggregate retained instead of proposed C++ aggregate; C++ bridge retains historical filename missing_adapter.cpp.
