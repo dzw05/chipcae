@@ -378,6 +378,8 @@ Json request_binding(const Json& input, const Json& ctx) {
 Package replay(const Json& input, const Json& selection, const Tables& data, bool functional) {
     if (selection.at("method") == "cc_struct_tpfa/1")
         return structured(input, selection, data, functional);
+    if (selection.at("method") == "fvm_hmm_face/1")
+        return hmm(input, selection, data);
     reject("method", "/binding/method", "unknown method", "UNSUPPORTED");
 }
 Tables samples(const Json& input, const Json& geometry) {
