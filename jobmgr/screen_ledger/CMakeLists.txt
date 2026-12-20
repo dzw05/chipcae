@@ -16,13 +16,13 @@ endif()
 if(NOT UNIX)
     message(FATAL_ERROR "screen ledger requires Linux or macOS POSIX durability")
 endif()
-find_package(Threads REQUIRED)
 add_library(screen_ledger ledger.cpp protocol.cpp canonical.cpp store.cpp evidence.cpp
     process.cpp publication.cpp history.cpp)
 target_compile_features(screen_ledger PUBLIC cxx_std_20)
 target_include_directories(screen_ledger PUBLIC "${CMAKE_CURRENT_LIST_DIR}"
     "${SCREEN_REPO_ROOT}/jobmgr/include" "${SCREEN_REPO_ROOT}/jobmgr/src")
-target_link_libraries(screen_ledger PUBLIC jsoncons::jsoncons Threads::Threads)
+target_link_libraries(screen_ledger PUBLIC jsoncons::jsoncons
+    $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-pthread>)
 if(APPLE)
     find_library(SCREEN_PROC_LIBRARY proc REQUIRED)
     target_link_libraries(screen_ledger PRIVATE "${SCREEN_PROC_LIBRARY}")
