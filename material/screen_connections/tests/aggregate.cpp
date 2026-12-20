@@ -1,0 +1,240 @@
+#include <algorithm>
+#include <chipcae/material/screen_connections/v1.hpp>
+#include <chrono>
+#include <cmath>
+#include <iostream>
+#include <limits>
+#include <set>
+#include <string>
+#include <sys/resource.h>
+using namespace chipcae::material::screen_connections;
+namespace {
+int failures = 0;
+std::set<std::string> executed;
+void check(bool value, const std::string& name) {
+    if (!value) {
+        ++failures;
+        std::cerr << "FAIL " << name << '\n';
+    }
+}
+// Independent exact rectangular partition integration. No production geometry calls.
+double area(const std::vector<RectV1>& rects, RectV1 cell) {
+    std::vector<double> xs{cell.x0, cell.x1}, ys{cell.y0, cell.y1};
+    for (const auto& r : rects) {
+        xs.push_back(std::clamp(r.x0, cell.x0, cell.x1));
+        xs.push_back(std::clamp(r.x1, cell.x0, cell.x1));
+        ys.push_back(std::clamp(r.y0, cell.y0, cell.y1));
+        ys.push_back(std::clamp(r.y1, cell.y0, cell.y1));
+    }
+    std::sort(xs.begin(), xs.end());
+    std::sort(ys.begin(), ys.end());
+    double sum = 0;
+    for (std::size_t i = 1; i < xs.size(); ++i)
+        for (std::size_t j = 1; j < ys.size(); ++j) {
+            const double x = (xs[i - 1] + xs[i]) / 2, y = (ys[j - 1] + ys[j]) / 2;
+            if (std::any_of(rects.begin(), rects.end(), [&](auto r) {
+                    return x > r.x0 && x < r.x1 && y > r.y0 && y < r.y1;
+                }))
+                sum += (xs[i] - xs[i - 1]) * (ys[j] - ys[j - 1]);
+        }
+    return sum;
+}
+InputV1 base() {
+    InputV1 in;
+    in.model.dbu_m = 1;
+    for (unsigned i = 0; i < 4; ++i) {
+        chipcae::geometry::ecad::EcadLayer layer;
+        layer.name = "L" + std::to_string(i);
+        layer.material = "Cu";
+        layer.thickness_m = 1;
+        in.model.layers.push_back(layer);
+    }
+    chipcae::geometry::ecad::Via via;
+    via.id = "V1";
+    via.padstack = "P1";
+    via.start_layer = "L0";
+    via.end_layer = "L2";
+    via.dielectric_layers = {1};
+    via.parse_index = 7;
+    via.plating_source = "synthetic";
+    via.plating_reference = "fixture:7";
+    in.model.vias.push_back(via);
+    in.features.push_back({"V1", 0, 2, {{0, 0, 1, 2}}, true, true});
+    return in;
+}
+void run(const std::string& name,
+         InputV1 in,
+         std::vector<std::string> connections,
+         double through,
+         double residual,
+         double added,
+         std::optional<double> g) {
+    check(executed.insert(name).second, name + " unique execution");
+    const auto r = assess_v1(in);
+    check(r.accepted, name + " accepted");
+    check(r.connections == connections, name + " topology");
+    check(r.duplicate_contributions == 0, name + " no duplicate contributions");
+    check(!r.eligible, name + " ineligible without formal signoff");
+    check(r.equivalence == "UNVERIFIED" && !r.owner.empty() && !r.criterion.empty(),
+          name + " missing evidence provenance");
+    check(r.source == "V1/P1/7/synthetic/fixture:7", name + " retained source");
+    auto layers = [&](const std::vector<double>& v, double expected, const char* label) {
+        check(v.size() == 3, name + " " + label + " layer count");
+        for (std::size_t k = 0; k < v.size() && k < 3; ++k) {
+            const bool active = k >= in.features.front().first && k < in.features.front().last;
+            check(v[k] == (active ? expected : 0),
+                  name + " " + label + " layer=" + std::to_string(k));
+        }
+    };
+    layers(r.through_area, through, "through");
+    layers(r.residual_area, residual, "residual");
+    layers(r.added_area, added, "added");
+    check(r.conductance.has_value() == g.has_value(), name + " conductance presence");
+    if (g && r.conductance)
+        check(std::abs(*g - *r.conductance) <= 1e-10 + 5.5e-6 * std::abs(*g), name + " analytic G");
+    const auto n = static_cast<std::size_t>(in.nx) * in.ny * 3;
+    check(r.cell_volumes.size() == n, name + " volume count");
+    for (unsigned i = 0; i < in.nx; ++i)
+        for (unsigned j = 0; j < in.ny; ++j)
+            for (unsigned k = 0; k < 3; ++k) {
+                const auto index = (static_cast<std::size_t>(i) * in.ny + j) * 3 + k;
+                if (index >= r.cell_volumes.size())
+                    continue;
+                const auto& f = in.features.front();
+                const double ref = k >= f.first && k < f.last ? area(f.copper,
+                                                                     {2.0 * i / in.nx,
+                                                                      2.0 * j / in.ny,
+                                                                      2.0 * (i + 1) / in.nx,
+                                                                      2.0 * (j + 1) / in.ny})
+                                                              : 0;
+                check(ref == 0 ? r.cell_volumes[index] == 0
+                               : std::abs(r.cell_volumes[index] - ref) / ref <= 1e-12,
+                      name + " volume cell=" + std::to_string(index));
+            }
+}
+void reject(const std::string& name, InputV1 in) {
+    check(executed.insert(name).second, name + " unique execution");
+    auto r = assess_v1(in);
+    check(!r.accepted && !r.error.empty(), name + " explicit rejection");
+    check(!r.conductance, name + " no fabricated G");
+}
+} // namespace
+int main() {
+    const auto start = std::chrono::steady_clock::now();
+    run("continuous", base(), {"V1"}, 2, 0, 2, 4);
+    auto in = base();
+    in.features[0].copper = {{0, 0, 0.5, 2}, {1, 0, 1.5, 2}};
+    in.features[0].upper_contact = false;
+    run("equal-volume-gap", in, {}, 0, 2, 0, std::nullopt);
+    in.features[0].copper = {{0.5, 0.5, 1.5, 1.5}, {0, 0, 0.5, 2}};
+    run("equal-volume-island", in, {}, 0, 2, 0, std::nullopt);
+    for (unsigned first = 0; first < 2; ++first) {
+        in = base();
+        in.features[0].first = first;
+        in.features[0].last = first + 1;
+        in.length = 1;
+        in.model.vias[0].start_layer = "L" + std::to_string(first);
+        in.model.vias[0].end_layer = "L" + std::to_string(first + 1);
+        run("equal-length-layer-" + std::to_string(first), in, {"V1"}, 2, 0, 2, 8);
+        in.features[0].upper_contact = false;
+        run("contact-only-absent-" + std::to_string(first), in, {}, 0, 2, 0, std::nullopt);
+        in.features[0].upper_contact = std::nullopt;
+        run("contact-only-unknown-" + std::to_string(first), in, {}, 0, 2, 0, std::nullopt);
+    }
+    in = base();
+    in.projected = in.features[0].copper;
+    run("already-projected-ring", in, {"V1"}, 2, 0, 0, 4);
+    in = base();
+    auto other = in.features[0];
+    other.id = "V2";
+    in.features.push_back(other);
+    run("different-id-same-geometry", in, {"V1", "V2"}, 2, 0, 2, 4);
+    in = base();
+    in.projected = {{0, 0, 0.5, 2}};
+    run("partial-overlap-retains-remainder", in, {"V1"}, 2, 0, 1, 4);
+    for (unsigned level = 0; level < 5; ++level)
+        for (unsigned kind = 0; kind < 3; ++kind) {
+            in = base();
+            in.nx = 1U << level;
+            in.ny = 2U << level;
+            if (kind == 0)
+                in.features[0].copper.clear();
+            if (kind == 2)
+                in.features[0].copper = {{0, 0, 2, 2}};
+            const double a = kind == 0 ? 0 : kind == 1 ? 2 : 4;
+            run("refinement-" + std::to_string(level) + "-" + std::to_string(kind),
+                in,
+                kind == 0 ? std::vector<std::string>{} : std::vector<std::string>{"V1"},
+                a,
+                0,
+                a,
+                kind == 0 ? std::nullopt : std::optional<double>(2 * a));
+        }
+    in = base();
+    in.block_ids = {1, 2};
+    run("cross-block", in, {"V1"}, 2, 0, 2, 4);
+    in.features[0].copper = {{0, 1, 1, 2}, {0, 0, 1, 1}};
+    run("geometry-reordered", in, {"V1"}, 2, 0, 2, 4);
+    in = base();
+    in.features.push_back(in.features[0]);
+    reject("duplicate-id", in);
+    in = base();
+    std::swap(in.model.vias[0].start_layer, in.model.vias[0].end_layer);
+    reject("reverse-layers", in);
+    in = base();
+    in.block_ids = {2, 1};
+    reject("unordered-blocks", in);
+    in = base();
+    in.block_ids = {1, 1};
+    reject("duplicate-blocks", in);
+    in = base();
+    in.model.layers.clear();
+    reject("missing-layers", in);
+    in = base();
+    in.model.layers[0].material.clear();
+    reject("missing-material", in);
+    in = base();
+    in.model.vias[0].end_layer = "missing";
+    reject("missing-layer-reference", in);
+    in = base();
+    in.volume = -1;
+    reject("negative-volume", in);
+    for (double v : {std::numeric_limits<double>::quiet_NaN(),
+                     std::numeric_limits<double>::infinity(),
+                     -std::numeric_limits<double>::infinity(),
+                     0.0,
+                     -1.0}) {
+        in = base();
+        in.model.dbu_m = v;
+        reject("invalid-unit-" + std::to_string(executed.size()), in);
+    }
+    in = base();
+    in.nx = std::numeric_limits<unsigned>::max();
+    in.ny = in.nx;
+    reject("count-overflow", in);
+    in = base();
+    in.projection_version = "projection/unknown";
+    reject("wrong-projection-version", in);
+    for (unsigned missing = 0; missing < 4; ++missing) {
+        in = base();
+        in.lock = missing != 0;
+        in.signed_checker = missing != 1;
+        in.reference = missing != 2;
+        in.known_violation = missing == 3;
+        const auto r = assess_v1(in);
+        const auto name = "assessment-" + std::to_string(missing);
+        executed.insert(name);
+        check(!r.eligible && r.mapping == (missing == 3 ? "FAIL" : "UNVERIFIED") &&
+                  r.discretization == "UNVERIFIED" && r.equivalence == "UNVERIFIED" &&
+                  !r.criterion.empty() && !r.owner.empty(),
+              name);
+    }
+    check(executed.size() == 54, "coverage manifest: all 54 vectors executed");
+    rusage usage{};
+    getrusage(RUSAGE_SELF, &usage);
+    std::cout << "vectors=" << executed.size() << " failures=" << failures << " wall_s="
+              << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()
+              << " peak_rss_kib=" << usage.ru_maxrss
+              << " exchange_bytes=0 synthetic_only eligible=false\n";
+    return failures == 0 ? 0 : 1;
+}
