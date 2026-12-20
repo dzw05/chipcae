@@ -1,0 +1,200 @@
+#!@Python3_EXECUTABLE@
+"""Run isolated measurements and publish sorted tables for the fixed synthetic experiment."""
+
+import argparse
+import csv
+import hashlib
+import json
+import math
+import os
+import platform
+import subprocess
+import sys
+from pathlib import Path
+
+SOURCE = Path(r"@CMAKE_CURRENT_SOURCE_DIR@")
+WORKER = Path(__file__).resolve().with_name("gap_worker")
+METHODS = ("v1_diag3", "fraction", "network", "local_field")
+LEVELS = ("initial", "mid", "fine")
+RUNS = [(m, "coarse") for m in METHODS] + [("local_field", "wide")]
+RUNS += [("reference", level) for level in LEVELS]
+METRICS = ("drop_K", "specimen_K_W", "total_K_W")
+KEY = ("fixture", "revision", "method", "resolution")
+PERFORMANCE = ("wall_s", "peak_rss_kib", "extraction_cells")
+os.environ.update(OMP_NUM_THREADS="1", OMP_PROC_BIND="false")
+sys.dont_write_bytecode = True
+
+
+def checkout(root, expected=None):
+    def git(*args):
+        return subprocess.check_output(["git", "-C", root, *args], text=True).strip()
+
+    sha = git("rev-parse", "HEAD")
+    dirty = bool(git("status", "--porcelain", "--untracked-files=all"))
+    if expected and (sha != expected or dirty):
+        raise SystemExit(f"Need clean {expected} in {root}, found {sha}, dirty={dirty}")
+    return dict(sha=sha, dirty=dirty)
+
+
+def provenance():
+    return dict(mapping=checkout(r"@GAP_MAPPING_ROOT@", "@mapping_sha@"),
+                solver=checkout(r"@GAP_SOLVER_ROOT@", "@solver_sha@"),
+                comparison=checkout(SOURCE),
+                compiler="@CMAKE_CXX_COMPILER_ID@ @CMAKE_CXX_COMPILER_VERSION@ C++20 @CMAKE_BUILD_TYPE@",
+                dependencies=dict(Kokkos="@Kokkos_VERSION@", devices="@Kokkos_DEVICES@",
+                                  Clipper2="2.0.1", jsoncons="@jsoncons_VERSION@",
+                                  python=platform.python_version()),
+                method_parameters=dict(threads=1, solver="cc_struct_tpfa/1 stencil",
+                                       iteration_limit=120, true_residual_limit=3e-10,
+                                       mapping="diag3", mixture="f*kCu+(1-f)*kBase",
+                                       network="series inside each fine line, parallel across lines",
+                                       local_field="one coarse cell, same loading in each direction",
+                                       wide="add one coarse cell at each terminal where available",
+                                       reference="centre phase, fit slit, lower owns shared edge",
+                                       branch="cold end strip, net outward and absolute wall flow",
+                                       tie_absolute=1e-10, engineering_tolerance=None))
+
+
+def collect(inputs, manifest):
+    sys.path.insert(0, str(SOURCE / "fixtures"))
+    from generate import generate_fixtures
+
+    expected = dict(generate_fixtures())
+    if {p.name for p in inputs.glob("*.json")} != expected.keys():
+        raise ValueError("fixture set does not match the experiment")
+    rows, performance = {}, {}
+    manifest["inputs"] = {}
+    for filename, case in sorted(expected.items()):
+        path = inputs / filename
+        raw = path.read_bytes()
+        if raw != (json.dumps(case, sort_keys=True, indent=2) + "\n").encode():
+            raise ValueError(f"regenerate the prescribed synthetic input {filename}")
+        digest = hashlib.sha256(raw).hexdigest()
+        manifest["inputs"][filename] = dict(sha256=digest, parameters=case)
+        metadata = {k: v for k, v in case.items() if k not in ("fixture", "revision", "layers")}
+        f, r = case["fixture"], case["revision"]
+        for method, resolution in RUNS:
+            key = f, r, method, resolution
+            if key in rows:
+                raise ValueError(f"duplicate {key}")
+            row = json.loads(subprocess.check_output([WORKER, path, method, resolution]))
+            if any(v is None or (isinstance(v, float) and not math.isfinite(v))
+                   for v in row.values()):
+                raise ValueError(f"nonfinite measurement {key}")
+            if method == "v1_diag3" and row["raw_sha256"] != digest:
+                raise ValueError(f"mapping signature mismatch {key}")
+            performance[key] = {k: row.pop(k) for k in PERFORMANCE}
+            rows[key] = metadata | row
+        fine = rows[f, r, "reference", "fine"]["drop_K"]
+        for method, resolution in RUNS:
+            row = rows[f, r, method, resolution]
+            row["retention"] = row["drop_K"] / fine
+    return rows, performance
+
+
+def compare(rows):
+    convergence, ranks = {}, {}
+    requests = []
+    for f in sorted({k[0] for k in rows}):
+        for metric in METRICS:
+            levels = []
+            for r in ("before", "after"):
+                values = [rows[f, r, "reference", level][metric] for level in LEVELS]
+                a, b, c = values
+                convergence[f, r, metric] = dict(initial=a, mid=b, fine=c, mid_minus_initial=b-a,
+                                                  fine_minus_mid=c-b)
+                levels.extend(values)
+            for m in METHODS:
+                before, after = (rows[f, r, m, "coarse"][metric] for r in ("before", "after"))
+                requests.append(" ".join(map(str, levels + [before, after])))
+                ranks[f, m, metric] = dict(before=before, after=after, delta=after-before,
+                                           reference_before=levels[2], reference_after=levels[5],
+                                           reference_delta=levels[5]-levels[2],
+                                           drift_budget=abs(levels[2]-levels[1])+abs(levels[5]-levels[4]))
+    replies = subprocess.check_output([WORKER, "--rank"], text=True,
+                                      input="\n".join(requests)+"\n").splitlines()
+    if len(replies) != len(ranks):
+        raise ValueError("missing ranking")
+    for row, reply in zip(ranks.values(), replies):
+        ref, method, reversal, conclusion = reply.split()
+        row.update(reference_order=ref, method_order=method, reversal=reversal, conclusion=conclusion)
+    return convergence, ranks
+
+
+def table(path, keys, records):
+    fields = list(next(iter(records.values())))
+    with path.open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.DictWriter(stream, [*keys, *fields])
+        writer.writeheader()
+        for key, row in sorted(records.items()):
+            if list(row) != fields:
+                raise ValueError(f"inconsistent fields for {key}")
+            writer.writerow(dict(zip(keys, key)) | row)
+
+
+def result(rows, ranks, convergence):
+    lines = ["# 跨缝温降对照（实测）", "",
+             "**UNVERIFIED**。无工程容差。排序按改后减改前，末次细化差的绝对值之和"
+             "覆盖改版差时，参考排序不可辨。实测只描述本组合成几何及载荷。", "",
+             "## 实测参考温降与收敛差（K）", "",
+             "|工况|版本|初网|中网|细网|中−初|细−中|阶梯误差 DBU³|",
+             "|---|---|---:|---:|---:|---:|---:|---:|"]
+    for (f, r, metric), values in sorted(convergence.items()):
+        if metric == "drop_K":
+            error = rows[f, r, "reference", "fine"]["staircase_error_dbu3"]
+            lines.append(f"|{f}|{r}|" + "".join(f"{v:.8g}|" for v in values.values()) + f"{error:.8g}|")
+    lines += ["", "## 实测粗网温降保留率与排序", "",
+              "保留率为粗网截面温差除以同版细网截面温差。末列依次为温降、试件热阻、"
+              "含膜热阻的排序翻转。unresolved 表示参考变化不可辨或方法给出平局。", "",
+              "|工况|方法|改前|改后|参考变化 K|方法变化 K|路径诊断 前 / 后|翻转|",
+              "|---|---|---:|---:|---:|---:|---|---|"]
+    for (f, m, metric), rank in sorted(ranks.items()):
+        if metric != "drop_K":
+            continue
+        a, b = (rows[f, r, m, "coarse"] for r in ("before", "after"))
+        flip = " / ".join(ranks[f, m, k]["reversal"] for k in METRICS)
+        lines.append(f"|{f}|{m}|{a['retention']:.6%}|{b['retention']:.6%}|"
+                     f"{rank['reference_delta']:.8g}|{rank['delta']:.8g}|"
+                     f"{a['path_status']} / {b['path_status']}|{flip}|")
+    lines += ["", "## 实测局部窗口敏感性", "",
+              "沿每个求解方向两端各扩一粗格，边界处截断。温度未知量始终为 63 个。", "",
+              "|工况|版本|原窗口温降 K|扩窗温降 K|变化 K|扩窗保留率|",
+              "|---|---|---:|---:|---:|---:|"]
+    for (f, r, _, level), row in sorted(rows.items()):
+        if level == "wide":
+            a, b = rows[f, r, "local_field", "coarse"]["drop_K"], row["drop_K"]
+            lines.append(f"|{f}|{r}|{a:.8g}|{b:.8g}|{b-a:.8g}|{row['retention']:.6%}|")
+    lines += ["", "实测支路热流、横流和逐例收支见 comparison.csv，耗时和峰值内存见 performance.csv。"
+              "全部指标的两次细化差及改版差分别见 reference_convergence.csv 和 rankings.csv。", ""]
+    return "\n".join(lines)
+
+
+def main():
+    manifest = provenance()
+    if sys.argv[1:] == ["--check-sources"]:
+        return
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--fixtures", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    rows, performance = collect(args.fixtures, manifest)
+    convergence, ranks = compare(rows)
+    if provenance() != manifest_without_inputs(manifest):
+        raise RuntimeError("source provenance changed during experiment")
+    output = args.output
+    output.mkdir(parents=True, exist_ok=True)
+    table(output / "comparison.csv", KEY, rows)
+    table(output / "performance.csv", KEY, performance)
+    table(output / "reference_convergence.csv", ("fixture", "revision", "metric"), convergence)
+    table(output / "rankings.csv", ("fixture", "method", "metric"), ranks)
+    (output / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True)+"\n",
+                                         encoding="utf-8")
+    (output / "result.md").write_text(result(rows, ranks, convergence), encoding="utf-8")
+
+
+def manifest_without_inputs(manifest):
+    return {k: v for k, v in manifest.items() if k != "inputs"}
+
+
+if __name__ == "__main__":
+    main()

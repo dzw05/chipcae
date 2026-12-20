@@ -26,8 +26,7 @@ def specimens(after):
     yield "shared_reversed", [[lower[::-1]], [upper[::-1]]]
 
 
-def generate(directory):
-    directory.mkdir(parents=True, exist_ok=True)
+def generate_fixtures():
     for revision in ("before", "after"):
         for name, layers in specimens(revision == "after"):
             vertical = len(layers) == 2
@@ -57,8 +56,13 @@ def generate(directory):
                 "sides": "insulated",
                 "sources": [],
             }
-            path = directory / f"{name}_{revision}.json"
-            path.write_bytes((json.dumps(case, sort_keys=True, indent=2) + "\n").encode())
+            yield f"{name}_{revision}.json", case
+
+
+def generate(directory):
+    directory.mkdir(parents=True, exist_ok=True)
+    for filename, case in generate_fixtures():
+        (directory / filename).write_bytes((json.dumps(case, sort_keys=True, indent=2) + "\n").encode())
 
 
 if __name__ == "__main__":
