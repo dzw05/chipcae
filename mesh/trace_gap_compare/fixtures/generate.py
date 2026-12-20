@@ -26,6 +26,20 @@ def specimens(after):
     yield "shared_reversed", [[lower[::-1]], [upper[::-1]]]
 
 
+def analytic_copper_dbu3(case):
+    """Closed forms for the rectangular bands and the equal-thickness layer pair."""
+    layers = case["layers"]
+    if len(layers) == 1:
+        return sum((right - left) * (top - bottom) * layers[0]["thickness_dbu"]
+                   for (left, bottom), _, (right, top), _ in layers[0]["polygons_dbu"])
+    length, width, _ = case["extent_dbu"]
+    upper = layers[1]["polygons_dbu"][0]
+    shift = width - min(y for x, y in upper if x == length)
+    # Shifted strip minus the triangle clipped off along y=0.
+    overlap = length * shift - 7 * shift**2 / 6
+    return (length * width + overlap) * layers[0]["thickness_dbu"]
+
+
 def generate_fixtures():
     for revision in ("before", "after"):
         for name, layers in specimens(revision == "after"):

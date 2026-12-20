@@ -59,7 +59,7 @@ def provenance():
 
 def collect(inputs):
     sys.path.insert(0, str(SOURCE / "fixtures"))
-    from generate import generate_fixtures
+    from generate import analytic_copper_dbu3, generate_fixtures
 
     expected = dict(generate_fixtures())
     if {p.name for p in inputs.glob("*.json")} != expected.keys():
@@ -74,6 +74,7 @@ def collect(inputs):
         digest = hashlib.sha256(raw).hexdigest()
         descriptions[filename] = dict(sha256=digest, parameters=case)
         metadata = {k: v for k, v in case.items() if k not in ("fixture", "revision", "layers")}
+        metadata["analytic_copper_dbu3"] = analytic_copper_dbu3(case)
         f, r = case["fixture"], case["revision"]
         for method, resolution in RUNS:
             key = f, r, method, resolution
@@ -130,12 +131,12 @@ def compare(rows):
 def table(path, keys, records):
     fields = list(next(iter(records.values())))
     with path.open("w", encoding="utf-8", newline="") as stream:
-        writer = csv.DictWriter(stream, [*keys, *fields])
+        writer = csv.DictWriter(stream, [*keys, *fields, "evidence"])
         writer.writeheader()
         for key, row in sorted(records.items()):
             if list(row) != fields:
                 raise ValueError(f"inconsistent fields for {key}")
-            writer.writerow(dict(zip(keys, key)) | row)
+            writer.writerow(dict(zip(keys, key)) | row | {"evidence": "实测"})
 
 
 def findings(rows, ranks, wide, convergence):
@@ -153,9 +154,15 @@ def findings(rows, ranks, wide, convergence):
     sensitivity = wide["shared", "local_field", "drop_K"]
     resistance = convergence["shared", "before", "specimen_K_W"]
     flow = rows["shared", "after", "reference", "fine"]
+    max_global = max(abs(row["global_W"]) for row in rows.values())
+    max_cell = max(row["max_cell_W"] for row in rows.values())
+    residual = max(row["true_relative_residual"] for row in rows.values())
     return [
         "## 实测解读", "",
-        "各组从改前到改后，粗解均用 63 个温度未知量。以下箭头连接同一方法的两版保留率。"
+        "各组从改前到改后，粗解均用 63 个温度未知量。冷端 300 K，热端环境 301 K，"
+        "换热系数 10¹⁴ W/(m²·K)，侧面绝热，无内热源。参考步长依次为 (24,24,20)、"
+        "(12,12,10)、(6,6,5) DBU，另插入真实缝面。1 DBU 为 1 µm。"
+        "以下箭头连接同一方法的两版保留率。"
         "超过 100% 表示高估。", "",
         f"- 格内缝的分数平均为 {kept('inside', 'fraction')}，串并联为 {kept('inside', 'network')}，"
         f"局部场为 {kept('inside', 'local_field')}。铜带侧边与粗格对齐，单格局部解的侧面绝热，"
@@ -166,18 +173,21 @@ def findings(rows, ranks, wide, convergence):
         f"- 真窄缝为 4 和 8 DBU，均小于 24 DBU 提取步长。分数平均为 {kept('narrow', 'fraction')}，"
         f"串并联为 {kept('narrow', 'network')}，局部场为 {kept('narrow', 'local_field')}，"
         f"v1 为 {kept('narrow', 'v1_diag3')}。混合格记录了铜量变化，但未留下纯介质隔断。",
-        f"- 共享斜边从零接触改为正交叠，参考温降变化 {shared['reference_delta']:+.7g} K，"
+        f"- 共享斜边从零接触改为两层重叠，参考温降变化 {shared['reference_delta']:+.7g} K，"
         f"两版末次细化差绝对值之和 {shared['drift_budget']:.7g} K。分数平均变化 "
         f"{shared['delta']:+.7g} K。局部场扩窗后变化 {sensitivity['delta']:+.7g} K，"
-        f"扩窗排序翻转为 {sensitivity['reversal']}。反向绕序为同一几何的复核。",
+        f"扩窗后{'发生' if sensitivity['reversal'] == 'yes' else '未确认'}排序翻转。"
+        "反向绕序为同一几何的复核。",
         f"- 主对照的温降排序翻转工况及方法为 {reversals(ranks, ['drop_K'])}。"
-        f"两类热阻排序翻转工况及方法为 {reversals(ranks, METRICS[1:])}。"
+        f"两类热阻的排序翻转记录为“{reversals(ranks, METRICS[1:])}”。"
         "完整带温降在算术平局范围内。",
         f"- 零接触参考试件热阻从 {resistance['initial']:.5g} 经 {resistance['mid']:.5g} "
         f"变为 {resistance['fine']:.5g} K/W，末次仍变化 {resistance['fine_minus_mid']:+.5g} K/W。"
         "温降改版方向可辨不代表绝对热阻已充分收敛。",
-        f"- 正交叠细网参考在支路两侧的净流出为 {flow['transverse_W']:.6g} W，"
+        f"- 两层有重叠时，细网参考在支路两侧的净流出为 {flow['transverse_W']:.6g} W，"
         f"逐面流量绝对值之和为 {flow['abs_transverse_W']:.6g} W。净值掩盖了相互抵消的横流。", "",
+        f"共 {len(rows)} 个全局解。最大绝对收支差 {max_global:.4g} W，最大单格收支差 "
+        f"{max_cell:.4g} W，最大真实相对残差 {residual:.4g}。", "",
         "路径诊断比较沿加载方向的直通铜通道与几何预期。false_join 表示混合格中的非零铜占比"
         "形成表观通路，false_break 表示遗漏真实通路。介质本身也传热，不能单凭非零热流判定铜接触。", "",
     ]
