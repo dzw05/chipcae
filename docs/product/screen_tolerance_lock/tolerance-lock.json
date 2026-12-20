@@ -1,0 +1,639 @@
+{
+  "schema": "screen-tolerance-lock/1",
+  "record_revision": "1",
+  "created_at": "2026-12-20T00:30:59Z",
+  "status": "UNVERIFIED",
+  "reason": "Document preparation only; no engineering thresholds, approved method checker, signatures or observation chronology supplied.",
+  "contract": {
+    "revision": "v3.1",
+    "state": "internal review, not frozen",
+    "baseline_commit": "b816c3afccc27b9d5f6a6377c361361d16cbc122",
+    "sources": [
+      {
+        "id": "APPROVE-v3-review3",
+        "revision": "review3",
+        "sha256": "3e82582836cd6924781cad804532267c55f85ecd9a8c21ee6f2b34b392e29770"
+      },
+      {
+        "id": "audit-data",
+        "revision": "v3 handoff snapshot",
+        "sha256": "b5a5dd5ead1da83d1007eea7dae8fa5f462ca9b05997a6719e76dcd2006ea480"
+      },
+      {
+        "id": "checker-lock",
+        "revision": "v3 handoff snapshot",
+        "sha256": "4e6bb684092c589198a5da8b57058eae2907b883fef112560fb5184a7e215f84"
+      },
+      {
+        "id": "contract-draft",
+        "revision": "v3.1",
+        "sha256": "cf05cb5066680c91d98d39d21ffdc9850f4166a5a339e9bf31d416faf38f9d04"
+      },
+      {
+        "id": "fault-matrix",
+        "revision": "v3 handoff snapshot",
+        "sha256": "af443db21813eb3eb229406f692fc7a3f54c26ee0ab3103de9e7e404c2a74631"
+      },
+      {
+        "id": "protocol",
+        "revision": "v3.1",
+        "sha256": "cf44aa5b1f0676673ecf12782366f5c60a896069f6a075167c7cfbe847b85a77"
+      },
+      {
+        "id": "solvers/fvm/src/residual_dd.hpp",
+        "revision": "b816c3afccc27b9d5f6a6377c361361d16cbc122",
+        "sha256": "6d0121d5a485bac26e54c07ae3d76de099c9ba5108a11a2652cfd1e3bf660162"
+      },
+      {
+        "id": "solvers/fvm/src/thermal.cpp",
+        "revision": "b816c3afccc27b9d5f6a6377c361361d16cbc122",
+        "sha256": "ed3e507c6121d3e5303338c4e3e3647377aa4542d078d3a0454ff571ca8cb52f"
+      }
+    ]
+  },
+  "scope": {
+    "method": "cc_struct_tpfa/1",
+    "capability_version": null,
+    "checker_lock_sha256": null,
+    "checker_requirements_source_sha256": "4e6bb684092c589198a5da8b57058eae2907b883fef112560fb5184a7e215f84",
+    "status": "UNVERIFIED",
+    "reason": "Method is proposed only; actual released capability version and dual-signed per-method screen-checks/1 raw-byte digest are absent. Requirements-source digest is not that manifest digest.",
+    "public_schema_changes": false,
+    "eligible": false,
+    "hmm": "fvm_hmm_face/1 reference only; requires its own signed lock, never inherits this one.",
+    "excluded": [
+      "tensor upgrades",
+      "local refinement implementation",
+      "GPU execution",
+      "real-board authorization",
+      "engineering certification"
+    ]
+  },
+  "freeze": {
+    "baseline_input_sha256": null,
+    "scan_plan_sha256": null,
+    "applicable_domain_ref": null,
+    "reference_refinement_plan_sha256": null,
+    "observation_boundary_at": null,
+    "observation_evidence_ref": null,
+    "status": "UNVERIFIED"
+  },
+  "metrics": [
+    {
+      "id": "hotspot-location",
+      "quantity": "per-die hotspot displacement",
+      "unit": "um",
+      "signed_formula": "d = x_candidate - x_reference; E = ||d||_2",
+      "norm_reduction": "Euclidean distance for unique maxima; for tied sets use max(sup_a inf_b ||a-b||_2, sup_b inf_a ||b-a||_2).",
+      "comparison_operator": "<=",
+      "absolute_relative_rule": "Proposed absolute error only; relative mode requires a new approved revision with its own denominator and zero rule. Signed values are retained before reduction.",
+      "threshold": {
+        "value": null,
+        "status": "UNVERIFIED",
+        "reason": "Product and validation must choose the engineering limit before challenge observation; no result-derived value."
+      },
+      "zero_denominator_rule": {
+        "value": null,
+        "status": "UNVERIFIED",
+        "reason": "Product and validation must approve metric-specific zero handling; no epsilon or auxiliary comparison default."
+      },
+      "reference_definition": {
+        "proposal": "Independent validation-owned reference using the same physical quantity, coordinates, material side, support and read method; refinement stability must be evidenced.",
+        "evidence_ref": null,
+        "status": "UNVERIFIED"
+      },
+      "baseline": {
+        "value": null,
+        "status": "UNVERIFIED",
+        "reason": "Freeze baseline input, representation, grid, method, settings and hashes before observation."
+      },
+      "scan_range": {
+        "value": null,
+        "status": "UNVERIFIED",
+        "reason": "Freeze numerical scan levels, orientation, power and geometry ranges before observation; required families in acceptance.md."
+      },
+      "applicability": {
+        "proposal": "Synthetic thermal screening only, within the separately signed method/capability and material domain; no engineering certification.",
+        "domain": null,
+        "status": "UNVERIFIED"
+      },
+      "definition": {
+        "frame": "Proposed design Cartesian frame in um; freeze origin, axes and any material-to-design transform.",
+        "search_region": "Entire positive-volume support of each die including unpowered and outside-source regions; excluded regions require prior justification.",
+        "ties": "Retain all tied/competing candidates and support IDs; no arbitrary single-point tie break for distance.",
+        "read_method": "cv-cell/1 only for this proposed structured scope; continuous-field maxima require a separate aligned reference definition."
+      },
+      "status": "UNVERIFIED",
+      "reason": "Proposed definition; numerical limits, domain, independent reference and dual preapproval absent."
+    },
+    {
+      "id": "local-temperature-drop",
+      "quantity": "paired same-side temperature difference error",
+      "unit": "K",
+      "signed_formula": "D = T(A,side_A,read_method)-T(B,side_B,read_method); e = D_candidate-D_reference",
+      "norm_reduction": "abs(e) for each frozen pair; maximum over pairs, never averaging.",
+      "comparison_operator": "<=",
+      "absolute_relative_rule": "Proposed absolute error only; relative mode requires a new approved revision with its own denominator and zero rule. Signed values are retained before reduction.",
+      "threshold": {
+        "value": null,
+        "status": "UNVERIFIED",
+        "reason": "Product and validation must choose the engineering limit before challenge observation; no result-derived value."
+      },
+      "zero_denominator_rule": {
+        "value": null,
+        "status": "UNVERIFIED",
+        "reason": "Product and validation must approve metric-specific zero handling; no epsilon or auxiliary comparison default."
+      },
+      "reference_definition": {
+        "proposal": "Independent validation-owned reference using the same physical quantity, coordinates, material side, support and read method; refinement stability must be evidenced.",
+        "evidence_ref": null,
+        "status": "UNVERIFIED"
+      },
+      "baseline": {
+        "value": null,
+        "status": "UNVERIFIED",
+        "reason": "Freeze baseline input, representation, grid, method, settings and hashes before observation."
+      },
+      "scan_range": {
+        "value": null,
+        "status": "UNVERIFIED",
+        "reason": "Freeze numerical scan levels, orientation, power and geometry ranges before observation; required families in acceptance.md."
+      },
+      "applicability": {
+        "proposal": "Synthetic thermal screening only, within the separately signed method/capability and material domain; no engineering certification.",
+        "domain": null,
+        "status": "UNVERIFIED"
+      },
+      "definition": {
+        "locations": null,
+        "material_sides": null,
+        "temperature_convention": "Read absolute_K; subtraction yields K; never mix absolute temperature and rise.",
+        "read_method": "cv-cell/1 with same-side support and ambiguity evidence; no opposite-side substitution.",
+        "pair_rule": "Freeze ordered A/B coordinates and each material side; missing support is UNVERIFIED."
+      },
+      "status": "UNVERIFIED",
+      "reason": "Proposed definition; numerical limits, domain, independent reference and dual preapproval absent."
+    },
+    {
+      "id": "minimum-discernible-change",
+      "quantity": "metric-specific change resolution",
+      "unit": "per target metric unit",
+      "signed_formula": "delta_m = m(new)-m(baseline); e_m = delta_m_candidate-delta_m_reference",
+      "norm_reduction": "Per target metric, preserve signed delta and reduce error using that metric norm.",
+      "comparison_operator": "<=",
+      "absolute_relative_rule": "Proposed absolute error only; relative mode requires a new approved revision with its own denominator and zero rule. Signed values are retained before reduction.",
+      "threshold": {
+        "value": null,
+        "status": "UNVERIFIED",
+        "reason": "Product and validation must choose the engineering limit before challenge observation; no result-derived value."
+      },
+      "zero_denominator_rule": {
+        "value": null,
+        "status": "UNVERIFIED",
+        "reason": "Product and validation must approve metric-specific zero handling; no epsilon or auxiliary comparison default."
+      },
+      "reference_definition": {
+        "proposal": "Independent validation-owned reference using the same physical quantity, coordinates, material side, support and read method; refinement stability must be evidenced.",
+        "evidence_ref": null,
+        "status": "UNVERIFIED"
+      },
+      "baseline": {
+        "value": null,
+        "status": "UNVERIFIED",
+        "reason": "Freeze baseline input, representation, grid, method, settings and hashes before observation."
+      },
+      "scan_range": {
+        "value": null,
+        "status": "UNVERIFIED",
+        "reason": "Freeze numerical scan levels, orientation, power and geometry ranges before observation; required families in acceptance.md."
+      },
+      "applicability": {
+        "proposal": "Synthetic thermal screening only, within the separately signed method/capability and material domain; no engineering certification.",
+        "domain": null,
+        "status": "UNVERIFIED"
+      },
+      "definition": {
+        "targets": [
+          "hotspot-location",
+          "local-temperature-drop",
+          "peak-temperature",
+          "principal-thermal-resistance",
+          "reference-stability",
+          "transverse-heat-flow"
+        ],
+        "discernibility_values": null,
+        "decision_rule": "Before observation assign D_m and a reference uncertainty bound u_m for every target; ranking requires abs(delta_m_reference)-u_m > D_m and the parent error gate. Equality or smaller gives 证据不足; missing D_m/u_m is UNVERIFIED. Direction reversal is FAIL.",
+        "reason": "No universal discernibility number or common dimensional threshold is implied."
+      },
+      "status": "UNVERIFIED",
+      "reason": "Proposed definition; numerical limits, domain, independent reference and dual preapproval absent."
+    },
+    {
+      "id": "peak-temperature",
+      "quantity": "per-die peak temperature error",
+      "unit": "K",
+      "signed_formula": "e = max_support(T_candidate_K)-max_support(T_reference_K)",
+      "norm_reduction": "abs(e) per die, then maximum across dies; retain each die result.",
+      "comparison_operator": "<=",
+      "absolute_relative_rule": "Proposed absolute error only; relative mode requires a new approved revision with its own denominator and zero rule. Signed values are retained before reduction.",
+      "threshold": {
+        "value": null,
+        "status": "UNVERIFIED",
+        "reason": "Product and validation must choose the engineering limit before challenge observation; no result-derived value."
+      },
+      "zero_denominator_rule": {
+        "value": null,
+        "status": "UNVERIFIED",
+        "reason": "Product and validation must approve metric-specific zero handling; no epsilon or auxiliary comparison default."
+      },
+      "reference_definition": {
+        "proposal": "Independent validation-owned reference using the same physical quantity, coordinates, material side, support and read method; refinement stability must be evidenced.",
+        "evidence_ref": null,
+        "status": "UNVERIFIED"
+      },
+      "baseline": {
+        "value": null,
+        "status": "UNVERIFIED",
+        "reason": "Freeze baseline input, representation, grid, method, settings and hashes before observation."
+      },
+      "scan_range": {
+        "value": null,
+        "status": "UNVERIFIED",
+        "reason": "Freeze numerical scan levels, orientation, power and geometry ranges before observation; required families in acceptance.md."
+      },
+      "applicability": {
+        "proposal": "Synthetic thermal screening only, within the separately signed method/capability and material domain; no engineering certification.",
+        "domain": null,
+        "status": "UNVERIFIED"
+      },
+      "definition": {
+        "scope": "All positive-volume CV support of every die, including zero-power dies, outside spots and competing peaks.",
+        "read_method": "cv-cell/1; record material_side, CV ID, ordered support parts and chosen support centroid; never claim continuous-field maximum.",
+        "temperature_convention": "absolute_K internally; C = K - 273.15 for display only; errors in K.",
+        "ties": "Retain tied maxima and competing candidates with coordinates, temperatures and support; deterministic display choice cannot erase ties.",
+        "resolution": "Adjacent refinement peak change >0.1 K or movement across one cell flags resolution risk independently of engineering tolerance."
+      },
+      "status": "UNVERIFIED",
+      "reason": "Proposed definition; numerical limits, domain, independent reference and dual preapproval absent."
+    },
+    {
+      "id": "principal-thermal-resistance",
+      "quantity": "principal-direction resistance error",
+      "unit": "K/W",
+      "signed_formula": "R_g = (mean_S_hot(T_K)-mean_S_cold(T_K))/P_g; e = R_g_candidate-R_g_reference",
+      "norm_reduction": "Area-weighted section temperatures; abs(e) for each gradient, maximum across frozen cases.",
+      "comparison_operator": "<=",
+      "absolute_relative_rule": "Proposed absolute error only; relative mode requires a new approved revision with its own denominator and zero rule. Signed values are retained before reduction.",
+      "threshold": {
+        "value": null,
+        "status": "UNVERIFIED",
+        "reason": "Product and validation must choose the engineering limit before challenge observation; no result-derived value."
+      },
+      "zero_denominator_rule": {
+        "value": null,
+        "status": "UNVERIFIED",
+        "reason": "Product and validation must approve metric-specific zero handling; no epsilon or auxiliary comparison default."
+      },
+      "reference_definition": {
+        "proposal": "Independent validation-owned reference using the same physical quantity, coordinates, material side, support and read method; refinement stability must be evidenced.",
+        "evidence_ref": null,
+        "status": "UNVERIFIED"
+      },
+      "baseline": {
+        "value": null,
+        "status": "UNVERIFIED",
+        "reason": "Freeze baseline input, representation, grid, method, settings and hashes before observation."
+      },
+      "scan_range": {
+        "value": null,
+        "status": "UNVERIFIED",
+        "reason": "Freeze numerical scan levels, orientation, power and geometry ranges before observation; required families in acceptance.md."
+      },
+      "applicability": {
+        "proposal": "Synthetic thermal screening only, within the separately signed method/capability and material domain; no engineering certification.",
+        "domain": null,
+        "status": "UNVERIFIED"
+      },
+      "definition": {
+        "gradient_direction": "Freeze unit vector g, hot/cold sections, applied X or Y gradient and sign convention before observation.",
+        "temperature_sampling": "Proposed area-weighted same-side CV section samples with intersection weights and support recorded; no peak/mean substitution.",
+        "power_denominator": "Signed net through-power P_g from frozen oriented hot section; record source and boundary accounting separately.",
+        "zero_power": "Geometry and zero-power case retained; R_g is undefined at P_g=0. The engineering comparison branch remains UNVERIFIED until explicitly signed; no invented divisor."
+      },
+      "status": "UNVERIFIED",
+      "reason": "Proposed definition; numerical limits, domain, independent reference and dual preapproval absent."
+    },
+    {
+      "id": "reference-stability",
+      "quantity": "reference refinement change",
+      "unit": "per target metric unit",
+      "signed_formula": "s_m,k = m(reference_k)-m(reference_(k-1))",
+      "norm_reduction": "Maximum of parent-metric norms of adjacent changes over at least three consecutive refinement levels, separately per metric.",
+      "comparison_operator": "<=",
+      "absolute_relative_rule": "Proposed absolute error only; relative mode requires a new approved revision with its own denominator and zero rule. Signed values are retained before reduction.",
+      "threshold": {
+        "value": null,
+        "status": "UNVERIFIED",
+        "reason": "Product and validation must choose the engineering limit before challenge observation; no result-derived value."
+      },
+      "zero_denominator_rule": {
+        "value": null,
+        "status": "UNVERIFIED",
+        "reason": "Product and validation must approve metric-specific zero handling; no epsilon or auxiliary comparison default."
+      },
+      "reference_definition": {
+        "proposal": "Independent validation-owned reference using the same physical quantity, coordinates, material side, support and read method; refinement stability must be evidenced.",
+        "evidence_ref": null,
+        "status": "UNVERIFIED"
+      },
+      "baseline": {
+        "value": null,
+        "status": "UNVERIFIED",
+        "reason": "Freeze baseline input, representation, grid, method, settings and hashes before observation."
+      },
+      "scan_range": {
+        "value": null,
+        "status": "UNVERIFIED",
+        "reason": "Freeze numerical scan levels, orientation, power and geometry ranges before observation; required families in acceptance.md."
+      },
+      "applicability": {
+        "proposal": "Synthetic thermal screening only, within the separately signed method/capability and material domain; no engineering certification.",
+        "domain": null,
+        "status": "UNVERIFIED"
+      },
+      "definition": {
+        "refinement_sequence": null,
+        "sequence_rule": "Freeze ordered grid/representation sequence, at least three levels, refinement ratios and identical physical inputs; do not reorder by observed error.",
+        "stability_limits": null,
+        "independent_evidence": "Validation supplies independent implementation/analytic basis, input and executable hashes, precision, grid/support records, raw outputs, uncertainty rationale and refinement logs. Product self-comparison alone is insufficient.",
+        "decision_rule": "If evidence shows instability, report 证据不足 and prohibit ranking. Missing limits or independent evidence is UNVERIFIED."
+      },
+      "status": "UNVERIFIED",
+      "reason": "Proposed definition; numerical limits, domain, independent reference and dual preapproval absent."
+    },
+    {
+      "id": "transverse-heat-flow",
+      "quantity": "oriented cross-section transverse power error",
+      "unit": "W",
+      "signed_formula": "Q_S = integral_S (-K grad(T)) dot n dA; e = Q_S_candidate-Q_S_reference",
+      "norm_reduction": "Signed oriented surface integration first, then abs(e) per section; retain face terms and maximum across sections.",
+      "comparison_operator": "<=",
+      "absolute_relative_rule": "Proposed absolute error only; relative mode requires a new approved revision with its own denominator and zero rule. Signed values are retained before reduction.",
+      "threshold": {
+        "value": null,
+        "status": "UNVERIFIED",
+        "reason": "Product and validation must choose the engineering limit before challenge observation; no result-derived value."
+      },
+      "zero_denominator_rule": {
+        "value": null,
+        "status": "UNVERIFIED",
+        "reason": "Product and validation must approve metric-specific zero handling; no epsilon or auxiliary comparison default."
+      },
+      "reference_definition": {
+        "proposal": "Independent validation-owned reference using the same physical quantity, coordinates, material side, support and read method; refinement stability must be evidenced.",
+        "evidence_ref": null,
+        "status": "UNVERIFIED"
+      },
+      "baseline": {
+        "value": null,
+        "status": "UNVERIFIED",
+        "reason": "Freeze baseline input, representation, grid, method, settings and hashes before observation."
+      },
+      "scan_range": {
+        "value": null,
+        "status": "UNVERIFIED",
+        "reason": "Freeze numerical scan levels, orientation, power and geometry ranges before observation; required families in acceptance.md."
+      },
+      "applicability": {
+        "proposal": "Synthetic thermal screening only, within the separately signed method/capability and material domain; no engineering certification.",
+        "domain": null,
+        "status": "UNVERIFIED"
+      },
+      "definition": {
+        "section_geometry": null,
+        "normal": null,
+        "orientation": "Freeze section vertices/bounds, unit normal n and positive orientation; n transverse to applied gradient; reversing n reverses Q_S.",
+        "comparison_reference": "Same oriented physical section in independent resolved reference; intersect support conservatively, do not compare unsigned flux magnitudes.",
+        "diag3_warning": "方向性未表达、需局部精算或升级 for oblique copper; engineering pass/ranking prohibited in affected regions."
+      },
+      "status": "UNVERIFIED",
+      "reason": "Proposed definition; numerical limits, domain, independent reference and dual preapproval absent."
+    }
+  ],
+  "mandatory_gates": [
+    {
+      "id": "adiabatic_abs",
+      "signed_formula": "abs(sum(side outward power))",
+      "unit": "W",
+      "operator": "<",
+      "threshold": "1e-9",
+      "scope": "xmin, xmax, ymin, ymax independently",
+      "source": "checker-lock §2",
+      "status": "UNVERIFIED",
+      "reason": "Source gate preserved; no original-checker execution evidence or approved method manifest supplied."
+    },
+    {
+      "id": "global_abs",
+      "signed_formula": "abs(sum(external outward power)-package input)",
+      "unit": "W",
+      "operator": "<",
+      "threshold": "1e-9",
+      "scope": "whole package",
+      "source": "checker-lock §2",
+      "status": "UNVERIFIED",
+      "reason": "Source gate preserved; no original-checker execution evidence or approved method manifest supplied."
+    },
+    {
+      "id": "max_cell_abs",
+      "signed_formula": "max_c abs(sum(outward face power_c)-actual source_c)",
+      "unit": "W",
+      "operator": "<",
+      "threshold": "1e-8",
+      "scope": "every cell",
+      "source": "checker-lock §2",
+      "status": "UNVERIFIED",
+      "reason": "Source gate preserved; no original-checker execution evidence or approved method manifest supplied."
+    },
+    {
+      "id": "original_relative",
+      "signed_formula": "||compensated(b-Ax)||_2 / ||b||_2",
+      "unit": "1",
+      "operator": "<=",
+      "threshold": "3e-10",
+      "scope": "original equations, nonzero RHS",
+      "source": "checker-lock §2",
+      "status": "UNVERIFIED",
+      "reason": "Source gate preserved; no original-checker execution evidence or approved method manifest supplied."
+    }
+  ],
+  "native_convergence": {
+    "source": "checker-lock §2 and baseline FVM sources",
+    "criterion": "Keep native convergence, exit and iteration requirements and every stricter original check independently; for nonzero RHS compensated rnorm <= effective configured_rtol*bnorm. Read effective PETSc tolerances after options processing; ordinary MatMult residual is diagnostic only.",
+    "zero_rhs": "Evidence must establish original zero RHS, zero solution, zero residual and native branch; never fabricate denominator.",
+    "other_original_checks": [
+      "relative cell imbalance",
+      "face jump",
+      "package relative balance",
+      "remainder",
+      "power",
+      "moment",
+      "load_moment",
+      "heat_balance",
+      "face",
+      "recovery",
+      "field"
+    ],
+    "status": "UNVERIFIED",
+    "reason": "Complete original paths, predicates and signed boundary vectors remain missing."
+  },
+  "layer_gates": [
+    {
+      "id": "discretization-MMS",
+      "criterion": "Temperature L2 observed order >=1.8 over at least three consecutive refinements, including nonuniform axes, variable coefficients and diagonal anisotropy.",
+      "source": "checker-lock §4",
+      "status": "UNVERIFIED",
+      "evidence_ref": null
+    },
+    {
+      "id": "discretization-anisotropy",
+      "criterion": "kx/kz scan 1,10,1e2,1e3; conductivity jump scan 1,1e2,1e3,1e4; bounded iterations and true residual <=3e-10.",
+      "source": "checker-lock §4",
+      "status": "UNVERIFIED",
+      "evidence_ref": null
+    },
+    {
+      "id": "discretization-diag3-affine",
+      "criterion": "Every nonzero-reference face relative flux error <=1e-9; zero-reference branch requires original zero rule; no added affine temperature gate.",
+      "source": "checker-lock §4",
+      "status": "UNVERIFIED",
+      "evidence_ref": null
+    },
+    {
+      "id": "discretization-reference",
+      "criterion": "Layered analytic max temperature error <=1e-6 K; same-grid independent high-precision max error <=1e-5 K; generic affine nonzero flux relative error <=1e-6 and near-zero <=1e-10 W; preserve stricter diag3/original gates and original zero rules.",
+      "source": "checker-lock §4",
+      "status": "UNVERIFIED",
+      "evidence_ref": null
+    },
+    {
+      "id": "discretization-thin-layer",
+      "criterion": "GMG z-line relaxation, optional semicoarsening; iteration growth <=1.5 times frozen baseline over frozen anisotropy/aspect-ratio scans; iteration cap must be preapproved.",
+      "source": "checker-lock §4",
+      "status": "UNVERIFIED",
+      "evidence_ref": null
+    },
+    {
+      "id": "equivalence-direction",
+      "criterion": "A gap is not a bridge; design direction must not reverse. diag3 oblique warning mandatory; future full in-plane tensor upgrade would require +/-45 transverse sign reversal but is outside this card.",
+      "source": "checker-lock §4",
+      "status": "UNVERIFIED",
+      "evidence_ref": null
+    },
+    {
+      "id": "equivalence-engineering",
+      "criterion": "Five physical metric limits plus reference stability and discernibility require product/validation preapproval; unstable or indiscernible comparisons cannot rank.",
+      "source": "checker-lock §4",
+      "status": "UNVERIFIED",
+      "evidence_ref": null
+    },
+    {
+      "id": "equivalence-reference",
+      "criterion": "Horizontal/vertical/+45/-45, gaps/islands, via layer/contact references must independently demonstrate refinement stability.",
+      "source": "checker-lock §4",
+      "status": "UNVERIFIED",
+      "evidence_ref": null
+    },
+    {
+      "id": "mapping-connectivity",
+      "criterion": "Gaps/islands cannot be treated as continuous bridges; undetected connectivity is 未确认, never PASS.",
+      "source": "checker-lock §4",
+      "status": "UNVERIFIED",
+      "evidence_ref": null
+    },
+    {
+      "id": "mapping-tensor",
+      "criterion": "Each cell SPD, every eigenvalue within harmonic/arithmetic Wiener bounds.",
+      "source": "checker-lock §4",
+      "status": "UNVERIFIED",
+      "evidence_ref": null
+    },
+    {
+      "id": "mapping-vias",
+      "criterion": "Only actual start-to-end layers gain kz; no false through-connection, omission or duplicate conductance.",
+      "source": "checker-lock §4",
+      "status": "UNVERIFIED",
+      "evidence_ref": null
+    },
+    {
+      "id": "mapping-volume",
+      "criterion": "Per cell and layer relative copper-volume error <=1e-12; exact zero copper and separately evidenced zero rule.",
+      "source": "checker-lock §4",
+      "status": "UNVERIFIED",
+      "evidence_ref": null
+    },
+    {
+      "id": "peak-resolution",
+      "criterion": "Per-die read_method; adjacent-refinement peak temperature change >0.1 K or peak location across a cell flags resolution risk; no automatic extra solve.",
+      "source": "checker-lock §4",
+      "status": "UNVERIFIED",
+      "evidence_ref": null
+    }
+  ],
+  "resources": {
+    "formal_cells": "1000000",
+    "formal_peak_rss_B": "1000000000",
+    "operator": "<=",
+    "target_peak_rss_B": "400000000",
+    "capacity_ambition_cells": "2500000",
+    "capacity_ambition_changes_submission_limit": false,
+    "hmm_formal_cell_limit": "53000",
+    "measurement_scope": "Preprocessing and mapping, mesh, coarse levels/PC, solve, recovery, all outputs, hashing, sync, readback and process exit including children.",
+    "evidence": "Independent GNU time lifetime high-water mark (KiB*1024 to B), synchronized process-tree RSS/PSS samples and independent exit evidence; self-reported solver peak alone insufficient.",
+    "required_cost_fields": [
+      "wall_time_s",
+      "input_size_bytes",
+      "input_cells",
+      "peak_rss_B",
+      "exchanged_bytes",
+      "failed_attempt_costs"
+    ],
+    "performance_configuration": null,
+    "speed_threshold_s": null,
+    "performance_approval_ref": null,
+    "status": "UNVERIFIED"
+  },
+  "evidence_status": {
+    "reference": {
+      "value": null,
+      "status": "UNVERIFIED",
+      "reason": "Independent reference and stability evidence assigned to validation."
+    },
+    "GPU": {
+      "value": null,
+      "status": "UNVERIFIED",
+      "reason": "Device allocation and real CUDA evidence assigned to hardware owner; CPU fallback is not GPU proof."
+    },
+    "real_board": {
+      "value": null,
+      "status": "UNVERIFIED",
+      "reason": "Authorized input and immutable controlled reference assigned to data owner; private data stays outside repository."
+    },
+    "approvals": {
+      "value": null,
+      "status": "UNVERIFIED",
+      "reason": "Independent product/validation signatures and chronology absent; see signoff.md."
+    },
+    "source_chain": {
+      "value": null,
+      "status": "UNVERIFIED",
+      "reason": "Source digests are provenance anchors, not proof of original checker coverage or approvals."
+    }
+  },
+  "decision_precedence": [
+    "Reject structural/binding invalidity; no acceptance.",
+    "Known violated mandatory or applicable engineering predicate: FAIL, even if other evidence is missing.",
+    "Missing mandatory provenance, threshold, reference or approval: UNVERIFIED, never PASS.",
+    "Unstable reference or below discernibility: 证据不足; no ranking.",
+    "PASS only with complete applicable evidence and all independent gates satisfied; screening eligible remains false."
+  ]
+}
