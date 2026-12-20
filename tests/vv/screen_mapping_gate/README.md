@@ -36,7 +36,8 @@ reversal is invalid. The conductor occupies the annulus between its radii over
 that span. Copper is the union of planar copper and via metal, so metal already
 inside a full pad is not added twice. A connection requires geometric contact at
 both declared endpoints. A connection contribution is the annular cross-section
-in m² and is counted once per physical via. Reference area is pi*(R²-r²), not a
+in m² and is counted once per physical via. Connection check values report the
+dimensionless claimed/reference area ratio. Reference area is pi*(R²-r²), not a
 polygon approximation. Clipped circles require analytic intersection evidence;
 this first acceptance suite permits explicit UNVERIFIED for that unsupported
 case. Checked rational overflow must reject input before integration.

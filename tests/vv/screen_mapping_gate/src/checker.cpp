@@ -344,7 +344,7 @@ Report check_mapping(const LayoutV1& l, const MappingObservationV1& o) {
             emit("connection",
                  c.id,
                  status,
-                 c.contribution,
+                 c.contribution / expected,
                  "1",
                  status == Status::pass   ? ""
                  : status == Status::fail ? "Duplicate contribution, false/reversed span, missing "

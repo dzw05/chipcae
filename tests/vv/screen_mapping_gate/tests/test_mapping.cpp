@@ -40,6 +40,9 @@ void check_vector(const Vector& v) {
         const auto& c = *found[0];
         if (c.status != e.status)
             failures += " [" + key + ": wrong status]";
+        if (c.check_id == "connection" && c.status == Status::pass &&
+            (!std::isfinite(c.value) || std::abs(c.value - 1) > 1e-12))
+            failures += " [" + key + ": connection value must be a dimensionless area ratio]";
         if (c.unit != e.unit)
             failures += " [" + key + ": wrong unit]";
         if (e.reason_required && c.reason.empty())
