@@ -11,6 +11,8 @@ struct Adapters {
     std::function<Json(const Json&)> preview_lookup;
     // Read-only upstream original binding and actual delivered input byte count.
     std::function<Json(const Json&)> source;
+    // Bind the sole screen-power/1 validate implementation; absence disables input admission.
+    std::function<Json(const Json&)> validate;
     std::function<Json(const Json&, const Json&)> verify_start;
     std::function<Json(const Json&, const Json&)> verify_result;
     std::function<Json(const Json&, const Json&)> verify_exit;

@@ -234,14 +234,67 @@ Json Ledger::capability(const Json& c) const {
                         text(c, "request_id"),
                         "/method",
                         "no independently verified dual-signed method capability");
+    const auto method = text(c, "method");
+    if (method != "cc_struct_tpfa/1" && method != "fvm_hmm_face/1")
+        throw Rejection(
+            "UNSUPPORTED", "envelope", text(c, "request_id"), "/method", "unsupported method");
     auto cap = adapters_.capability(c);
-    if (cap.empty() || text(cap, "method") != text(c, "method") || !cap.contains("limits") ||
-        text(cap, "checker_lock_sha256").empty())
+    bool complete = !cap.empty() && text(cap, "method") == method &&
+                    text(cap, "method_version") == "1" &&
+                    !text(cap, "capability_version").empty() &&
+                    (!c.contains("capability_version") ||
+                     cap.at("capability_version") == c.at("capability_version"));
+    for (const auto* key : {"solver_version",
+                            "methods",
+                            "physics",
+                            "units",
+                            "limits",
+                            "metrics",
+                            "fields",
+                            "reuse",
+                            "checker_lock_sha256",
+                            "checks"})
+        complete = complete && cap.contains(key);
+    if (!complete || !cap.at("methods").is_array() || !cap.at("limits").is_object() ||
+        text(cap, "checker_lock_sha256").size() != 64)
         throw Rejection("UNSUPPORTED",
                         "envelope",
                         text(c, "request_id"),
                         "/method",
-                        "trusted method lookup unavailable");
+                        "complete trusted method capability unavailable");
+    std::string last;
+    bool selected = false;
+    for (const auto& row : cap.at("methods").array_range()) {
+        const auto name = text(row, "method");
+        if (name.empty() || (!last.empty() && name <= last) || text(row, "method_version") != "1")
+            throw Rejection("UNSUPPORTED",
+                            "envelope",
+                            text(c, "request_id"),
+                            "/method",
+                            "ambiguous trusted methods index");
+        last = name;
+        auto query = c;
+        query["method"] = name;
+        const auto original = adapters_.capability(query);
+        if (text(original, "method") != name ||
+            text(original, "capability_version") != text(cap, "capability_version") ||
+            text(original, "checker_lock_sha256") != text(row, "checker_lock_sha256"))
+            throw Rejection("INTEGRITY_FAILED",
+                            "file",
+                            "checker-lock",
+                            "/checker_lock_sha256",
+                            "method row differs from its independent original");
+        if (name == method) {
+            selected = row.contains("limits") && row.at("limits") == cap.at("limits") &&
+                       text(row, "checker_lock_sha256") == text(cap, "checker_lock_sha256");
+        }
+    }
+    if (!selected)
+        throw Rejection("INTEGRITY_FAILED",
+                        "file",
+                        "checker-lock",
+                        "/checker_lock_sha256",
+                        "selected capability does not match method row");
     if (c.contains("checker_lock_sha256") &&
         c.at("checker_lock_sha256") != cap.at("checker_lock_sha256"))
         throw Rejection("INTEGRITY_FAILED",
@@ -371,6 +424,41 @@ Json Ledger::command(const Json& c) {
     return reply;
 }
 void Ledger::validate_input(const Json& c) const {
+    if (!adapters_.validate)
+        throw Rejection("UNSUPPORTED",
+                        "case",
+                        "",
+                        "/case",
+                        "screen-power/1 validation integration unavailable");
+    const auto checked = adapters_.validate(c);
+    if (text(checked, "schema") != "screen-power/1" ||
+        text(checked, "checker_lock_sha256") != text(c, "checker_lock_sha256"))
+        throw Rejection("INTEGRITY_FAILED",
+                        "file",
+                        "power-validation",
+                        "/checker_lock_sha256",
+                        "input validator binding differs");
+    if (!checked.contains("ok") || !checked.at("ok").is_bool() || !checked.at("ok").as<bool>()) {
+        if (checked.contains("errors") && checked.at("errors").is_array() &&
+            !checked.at("errors").empty()) {
+            const auto& error = checked.at("errors")[0];
+            validate_error_code(text(error, "code"));
+            throw Rejection(text(error, "code"),
+                            text(error.at("affected_object"), "type"),
+                            text(error.at("affected_object"), "id"),
+                            text(error, "field"),
+                            text(error, "reason"));
+        }
+        throw Rejection("VERIFICATION_FAILED",
+                        "case",
+                        "",
+                        "/case",
+                        "input validator did not provide mandatory findings");
+    }
+    if (!checked.contains("case") ||
+        canonical_case(checked.at("case")) != canonical_case(c.at("case")))
+        throw Rejection(
+            "INTEGRITY_FAILED", "case", "", "/case", "validate operation changed submitted case");
     const auto actual = input_identity(c.at("case"));
     for (const auto* k : {"input_hash", "physics_hash"})
         if (actual.at(k) != c.at(k))

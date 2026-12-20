@@ -361,9 +361,34 @@ public:
                 cap["checker_lock_sha256"] = controls.at("method_locks").at(method);
             cap["limits"] = Json::object();
             cap["limits"]["mesh_cells"] = method == "cc_struct_tpfa/1" ? 1000000 : 53000;
+            cap["solver_version"] = "synthetic-executor/1";
+            cap["physics"] = Json::array({Json("steady_thermal")});
+            cap["units"] = parse_strict(R"({"length":"m","temperature":"K","power":"W"})");
+            for (const auto* key : {"metrics", "fields", "reuse"})
+                cap[key] = Json::array();
+            cap["checks"] = Json::object();
+            cap["checks"]["items"] = Json::array();
+            cap["methods"] = Json::array();
+            Json row = Json::object();
+            for (const auto* key : {"method", "method_version", "limits", "checker_lock_sha256"})
+                row[key] = cap.at(key);
+            row["tensor_kinds"] = Json::array({Json("scalar"), Json("diag3")});
+            row["resolution_modes"] = Json::array({Json("global_structured")});
+            cap["methods"].push_back(row);
             return cap;
         };
         a.plan = [this](const Json& c) { return snapshot(c); };
+        a.validate = [](const Json& c) {
+            // Certified synthetic factory inputs only. This callback is absent
+            // from the production default and makes no engineering findings.
+            Json checked = Json::object();
+            checked["schema"] = "screen-power/1";
+            checked["checker_lock_sha256"] = c.at("checker_lock_sha256");
+            checked["ok"] = true;
+            checked["case"] = c.at("case");
+            checked["errors"] = Json::array();
+            return checked;
+        };
         a.source = [this](const Json&) {
             const auto raw = bytes(std::filesystem::path(SCREEN_FIXTURE_DIR) / "case-v3.json");
             Json original = Json::object();
