@@ -282,9 +282,11 @@ def check_reports(inputs, output):
             require(row.get("evidence") == "实测", f"{key}: missing measurement label")
 
     manifest = json.loads((output / "manifest.json").read_bytes())
-    for name, sha in (("mapping", "c4106a7334a699731cd207173f4f6b98857a6e27"),
-                      ("solver", "32c09f2b7d41744d7aa95f3cb7c1c9607604b196")):
-        require(manifest[name]["sha"] == sha and manifest[name]["dirty"] is False, name)
+    expected_sha = sys.argv[3]
+    require(len(expected_sha) == 40 and all(c in "0123456789abcdefABCDEF" for c in expected_sha),
+            "unknown build source commit")
+    for name in ("mapping", "solver"):
+        require(manifest[name]["sha"] == expected_sha and manifest[name]["dirty"] is False, name)
     for name in ("compiler", "dependencies", "method_parameters"):
         require(manifest.get(name), f"missing {name} in run manifest")
     result = (output / "result.md").read_text(encoding="utf-8")

@@ -25,21 +25,9 @@ os.environ.update(OMP_NUM_THREADS="1", OMP_PROC_BIND="false")
 sys.dont_write_bytecode = True
 
 
-def checkout(root, expected=None):
-    def git(*args):
-        return subprocess.check_output(["git", "-C", root, *args], text=True).strip()
-
-    sha = git("rev-parse", "HEAD")
-    dirty = bool(git("status", "--porcelain", "--untracked-files=all"))
-    if expected and (sha != expected or dirty):
-        raise SystemExit(f"Need clean {expected} in {root}, found {sha}, dirty={dirty}")
-    return dict(sha=sha, dirty=dirty)
-
-
 def provenance():
-    return dict(mapping=checkout(r"@GAP_MAPPING_ROOT@", "@mapping_sha@"),
-                solver=checkout(r"@GAP_SOLVER_ROOT@", "@solver_sha@"),
-                comparison=checkout(SOURCE),
+    source = dict(sha="@source_sha@", dirty=json.loads('@source_dirty@'))
+    return dict(mapping=source.copy(), solver=source.copy(), comparison=source.copy(),
                 compiler="@CMAKE_CXX_COMPILER_ID@ @CMAKE_CXX_COMPILER_VERSION@ C++20 @CMAKE_BUILD_TYPE@",
                 dependencies=dict(Kokkos="@Kokkos_VERSION@", devices="@Kokkos_DEVICES@",
                                   Clipper2="2.0.1", jsoncons="@jsoncons_VERSION@",

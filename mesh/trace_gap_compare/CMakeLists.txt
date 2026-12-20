@@ -14,9 +14,25 @@ find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
 get_filename_component(gap_repo "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 set(GAP_MAPPING_ROOT "${gap_repo}")
 set(GAP_SOLVER_ROOT "${gap_repo}")
-execute_process(COMMAND git -C "${gap_repo}" rev-parse HEAD
-    OUTPUT_VARIABLE mapping_sha OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
-set(solver_sha "${mapping_sha}")
+set(CHIPCAE_SOURCE_SHA "" CACHE STRING "Explicit source commit for packaged source builds")
+set(source_sha "${CHIPCAE_SOURCE_SHA}")
+set(source_dirty "false")
+if(NOT source_sha)
+    execute_process(COMMAND git -C "${gap_repo}" rev-parse HEAD
+        OUTPUT_VARIABLE source_sha OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE sha_rc)
+    execute_process(COMMAND git -C "${gap_repo}" status --porcelain --untracked-files=all
+        OUTPUT_VARIABLE source_status OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE status_rc)
+    if(NOT sha_rc EQUAL 0 OR NOT status_rc EQUAL 0)
+        set(source_sha "unknown")
+        set(source_dirty "null")
+    elseif(source_status)
+        set(source_dirty "true")
+    endif()
+endif()
+if(NOT source_sha MATCHES "^[0-9a-fA-F]+$" OR NOT source_sha MATCHES "^........................................$")
+    set(source_sha "unknown")
+    set(source_dirty "null")
+endif()
 
 find_package(Kokkos 4.3 REQUIRED)
 foreach(device IN LISTS Kokkos_DEVICES)
@@ -90,7 +106,7 @@ if(CHIPCAE_BUILD_TESTS)
     chipcae_set_warnings(test_gap_revisions)
     add_test(NAME trace_gap_drop_compare
         COMMAND Python3::Interpreter -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_compare.py"
-                "$<TARGET_FILE:test_gap_revisions>" "${driver}")
+                "$<TARGET_FILE:test_gap_revisions>" "${driver}" "${source_sha}")
     set_tests_properties(trace_gap_drop_compare PROPERTIES
         LABELS "mesh;numerical" TIMEOUT 600
         ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
