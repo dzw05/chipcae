@@ -1,10 +1,8 @@
-# Mapping checker acceptance tests (RED stage)
+# Independent mapping checker
 
-This leaf contains synthetic acceptance vectors and deliberately empty link stubs.
-No independent integrator or mapping checker is implemented yet. The aggregate must
-fail assertions until those features exist. It never links production mapping,
-Clipper, Morton ordering, or a tessellated-circle oracle. Internal proposed API
-symbols are confined to this directory and do not change public interfaces.
+This leaf implements an independent synthetic mapping checker and mutation suite.
+It links no production mapping, Clipper, Morton ordering or polygonized-circle
+oracle. Internal symbols remain confined to this leaf.
 
 Standalone reproduction (from the repository root):
 
@@ -64,3 +62,58 @@ The 1M-cell case requires one million cell verdicts and applies a decimal
 Serialization vectors are nonphysical auxiliary f8 values, including signed zero
 and a NaN payload, and demand bitwise preservation. Display precision cannot
 change decisions. No thermal solve or real-board fixture is run here.
+
+Implementation details (GREEN implementation)
+
+The checker uses a separate, bounded exact rational sweep rather than a production
+mapping library. Numerators and denominators are reduced signed 64-bit integers;
+every arithmetic operation and cross product is checked for overflow. Coordinates
+are restricted to [-1,000,000, 1,000,000] DBU. Range or arithmetic overflow rejects
+input; it never falls back to floating point. Supported synthetic polygon edges
+are horizontal, vertical, and ±45 degrees. Simple polygon rings use even/odd
+interior semantics; holes subtract from their own polygon before polygon union.
+Slabs split at vertices, edge intersections and cell clipping intersections. The
+occupied interval length at the slab midpoint integrates the affine length exactly.
+Area is converted to binary64 at the physical comparison boundary, with actual
+integer layer overlap and the explicit DBU scale. The SI volume unit is m³;
+fractions are dimensionless and conductivity is W/(m·K).
+
+Planar integration is cached only for a single XY column, then reused across Z.
+Every cell still receives separate volume, fraction and tensor decisions. Layer
+references are separately accumulated. Claimed fractions must be finite, in [0,1],
+sum to exactly one and equal geometry-derived fractions; there is no invented
+fraction tolerance. Wiener bounds are independently computed from geometry.
+For `scalar`, conductivity[0] is the scalar; the other two storage entries are
+inactive. For `diag3`, all three entries are eigenvalues. All enum spellings and
+identifiers are case sensitive. Physical layer and connection order is retained.
+Unique IDs share one namespace across input objects; references resolve exactly.
+
+Bridge checking constructs a contact graph of the union's occupied slab intervals,
+joining neighboring intervals only across positive shared cross-section. Holes
+can split that graph. The selected bridge axis spans the mesh domain on its
+specified layer. Via spans include their ordered endpoint layers. Endpoint contact
+is established for complete annular-pad coverage and disproved for disjoint pads;
+partial annular-pad contact remains UNVERIFIED. Partial planar/annular unions,
+clipped annuli and intersecting annuli are unsupported, rather than approximated.
+Different physical IDs are never deduplicated by coordinate coincidence.
+
+`SMGR/1` is a length-delimited binary report format: eight-byte little-endian
+unsigned lengths/counts, raw string bytes, status ordinal and raw binary64 bits.
+It preserves report order, signed zero and NaN payloads; the reader rejects unknown
+versions/statuses, truncation, invalid lengths and trailing bytes. Decisions are
+stored explicitly and never reconstructed from display-rounded numbers.
+
+The original TEST-FIRST history and its 87-case manifest remain intact. Additional
+implementation checks may extend the manifest but cannot remove cases. Fixtures
+are split into generation helpers, positive vectors and mutations. Internal types
+live in `types.hpp`, with checking and codec declarations in `checker.hpp`.
+This leaf does not accept a product adapter. A future adapter requires a reviewed
+merged upstream SHA, a versioned interface and a mandatory dependency check.
+
+Deviations: no external exact-arithmetic dependency is required; checked bounded
+rational arithmetic is implemented locally. The existing fixture declaration
+header is retained rather than introducing separate declaration headers for each
+vector file. Resource instrumentation remains in the aggregate driver (where it
+measures the whole process, including both retained million-cell reports), while
+`report.cpp` implements the deterministic exchange codec. No root registration,
+product adapter or engineering-acceptance claim is added.

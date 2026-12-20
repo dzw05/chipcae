@@ -309,11 +309,13 @@ std::optional<bool> spanning(const LayoutV1& l, const Bridge& b) {
         auto middle = s.at(mid), left = s.at((lo + mid) / Q(2)), right = s.at((mid + hi) / Q(2));
         if (left.size() != middle.size() || right.size() != middle.size())
             return {};
-        std::vector<bool> next(middle.size(), i == 1);
+        std::vector<bool> next(middle.size(), false);
         Intervals boundary;
         for (std::size_t j = 0; j < middle.size(); ++j) {
             Interval start{left[j].first * Q(2) - middle[j].first,
                            left[j].second * Q(2) - middle[j].second};
+            if (i == 1 && start.first < start.second)
+                next[j] = true;
             for (std::size_t k = 0; k < previous.size(); ++k)
                 if (reached[k] && std::max(start.first, previous[k].first) <
                                       std::min(start.second, previous[k].second))
@@ -324,6 +326,9 @@ std::optional<bool> spanning(const LayoutV1& l, const Bridge& b) {
         previous = std::move(boundary);
         reached = std::move(next);
     }
-    return std::any_of(reached.begin(), reached.end(), [](bool v) { return v; });
+    for (std::size_t i = 0; i < reached.size(); ++i)
+        if (reached[i] && previous[i].first < previous[i].second)
+            return true;
+    return false;
 }
 } // namespace screen_mapping_gate::detail

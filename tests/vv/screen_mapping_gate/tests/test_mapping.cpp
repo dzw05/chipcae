@@ -60,7 +60,7 @@ struct Runner {
     std::set<std::string> required;
     std::vector<std::string> executed;
     std::ofstream metrics;
-    std::size_t failed{};
+    std::size_t failed{}, exchange_bytes{};
     explicit Runner(const char* path) : metrics(path) {
         require(metrics.good(), "cannot open metrics output");
         metrics << "case\tstage_wall_s\tinput_cells\tpeak_rss_bytes\texchange_bytes\tstatus\n";
@@ -68,6 +68,7 @@ struct Runner {
     void run(const std::string& name, std::size_t cells, const std::function<void()>& fn) {
         require(required.contains(name), "unexpected case " + name);
         executed.push_back(name);
+        exchange_bytes = 0;
         const auto start = std::chrono::steady_clock::now();
         bool ok = true;
         try {
@@ -88,8 +89,8 @@ struct Runner {
         }
         const auto seconds =
             std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-        metrics << name << '\t' << seconds << '\t' << cells << '\t' << rss << "\t0\t"
-                << (ok ? "PASS" : "FAIL") << '\n';
+        metrics << name << '\t' << seconds << '\t' << cells << '\t' << rss << '\t' << exchange_bytes
+                << '\t' << (ok ? "PASS" : "FAIL") << '\n';
         metrics.flush();
         require(metrics.good(), "metrics write failed");
     }
@@ -125,7 +126,7 @@ Vector nonsquare(const std::string& name) {
     v.expected.push_back({"layer_volume", "L0", Status::pass, "m^3"});
     return v;
 }
-void serialization() {
+std::size_t serialization() {
     const std::vector<std::uint64_t> bits = {0,
                                              0x8000000000000000ULL,
                                              1,
@@ -151,6 +152,7 @@ void serialization() {
                 "f8 bit pattern lost at " + std::to_string(i));
         require(copy.checks[i].object_id == input.checks[i].object_id, "identifier changed");
     }
+    return bytes.size();
 }
 } // namespace
 
@@ -305,11 +307,13 @@ int main(int argc, char** argv) {
                 }
                 check_vector(v);
             });
-        runner.run("serialization_f8", 0, serialization);
+        runner.run("serialization_f8", 0, [&] { runner.exchange_bytes = serialization(); });
         runner.run("display_rounding_decision", 0, [&] {
             const auto high = std::nextafter(threshold, std::numeric_limits<double>::infinity());
             Report input{{{"volume_relative", "cell/0", Status::fail, high, "1", "above gate"}}};
-            const auto copy = deserialize_report(serialize_report(input));
+            const auto bytes = serialize_report(input);
+            runner.exchange_bytes = bytes.size();
+            const auto copy = deserialize_report(bytes);
             require(copy.checks.size() == 1, "decision lost in serialization");
             require(copy.checks[0].status == Status::fail &&
                         check_relative_error(copy.checks[0].value) == Status::fail,

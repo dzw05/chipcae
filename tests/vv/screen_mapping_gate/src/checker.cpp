@@ -81,10 +81,6 @@ Report check_mapping(const LayoutV1& l, const MappingObservationV1& o) {
                 return r;
             }
     }
-    if (o.cells.size() != count || o.layer_copper_volumes.size() != l.layers.size()) {
-        bad("observation", "missing cell or layer observations");
-        return r;
-    }
     std::set<std::string> ids;
     std::map<std::string, std::size_t> layers;
     const auto unique = [&](const std::string& id) {
@@ -168,6 +164,10 @@ Report check_mapping(const LayoutV1& l, const MappingObservationV1& o) {
             bad(b.id, "invalid bridge layer or axis");
             return r;
         }
+    }
+    if (o.cells.size() != count || o.layer_copper_volumes.size() != l.layers.size()) {
+        bad("observation", "missing cell or layer observations");
+        return r;
     }
     for (std::size_t a = 0; a < count; ++a)
         if (!std::isfinite(o.cells[a].copper_volume) || o.cells[a].copper_volume < 0) {
