@@ -132,6 +132,12 @@ for name, mutate in [
         mutate(c)
         rejected(c)
     run(name, invalid)
+def nested_duplicate():
+    payload = json.dumps({"schema": "screen-power/1", "checker_lock_sha256": lock,
+                          "case": case(), "edit": {"op": "validate"}})
+    payload = payload.replace('"power_W": 0.08', '"power_W": 0.08, "power_W": 0.08', 1)
+    rejected(raw=payload)
+run("nested duplicate in otherwise valid snapshot", nested_duplicate)
 run("duplicate key", lambda: rejected(raw='{"schema":"screen-power/1","schema":"screen-power/1"}'))
 run("move outside parent atomic rejection", lambda: rejected(edit={"op": "move", "die_id": "D1", "spot_id": "S1", "delta_um": [999, 0]}, object_id="S1"))
 run("zero restart requires distribution", lambda: rejected(edit={"op": "set", "die_id": "D2", "power_W": .02, "distribution": "scale"}, object_id="D2"))
@@ -171,6 +177,14 @@ for edit in [
     {"op": "transfer", "from_die_id": "D1", "to_die_id": "D2", "power_W": .09,
      "receiver_distribution": "uniform"}]:
     run("invalid atomic edit " + edit["op"], lambda edit=edit: rejected(edit=edit))
+adapter_case = case()
+adapter_case["dies"][0]["spots"].append({"spot_id": "S0", "rect_um": [41, 33, 81, 73], "power_W": .02})
+adapter_payload = json.dumps({"schema": "screen-power/1", "checker_lock_sha256": lock,
+                              "case": adapter_case, "edit": {"op": "validate"}})
+p = subprocess.run([sys.argv[3]], input=adapter_payload, text=True, capture_output=True, timeout=30)
+print(p.stdout, p.stderr)
+if p.returncode:
+    failures.append("adapter assertions")
 p = subprocess.run([sys.argv[2]], text=True, capture_output=True, timeout=30)
 print(p.stdout, p.stderr)
 if p.returncode:

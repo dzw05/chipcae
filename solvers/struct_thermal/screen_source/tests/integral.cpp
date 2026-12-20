@@ -1,13 +1,27 @@
+#include "chipcae/screen_source/case_adapter.hpp"
 #include "chipcae/screen_source/source_v1.hpp"
 
 #include <Kokkos_Core.hpp>
+#include <chrono>
 #include <cmath>
 #include <iostream>
 #include <limits>
 #include <numeric>
 using namespace chipcae::screen_source::v1;
-int main() {
+int main(int argc, char**) {
     Kokkos::ScopeGuard runtime;
+    if (argc > 1) {
+        std::vector<double> axis(101);
+        for (std::size_t i = 0; i < axis.size(); ++i)
+            axis[i] = double(i);
+        auto start = std::chrono::steady_clock::now();
+        auto result = integrate(axis, axis, axis, {{"uniform", {0, 100, 0, 100, 0, 100}, 1}});
+        long double sum = std::accumulate(result.source_W.begin(), result.source_W.end(), 0.L);
+        std::cout << "cells=" << result.source_W.size() << " integrated_W=" << sum << " wall_s="
+                  << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()
+                  << '\n';
+        return !result.error.empty() || std::abs(sum - 1) > 1e-12;
+    }
     int failures = 0;
     auto check = [&](bool pass, const char* name) {
         std::cout << (pass ? "PASS " : "FAIL ") << name << '\n';
