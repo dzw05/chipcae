@@ -337,6 +337,19 @@ J compute(const J& f, const std::string& item) {
     throw std::runtime_error("validation.unknown_item");
 }
 } // namespace
+void canonical_numbers(Json& value) {
+    if (value.is_double()) {
+        const double x = value.as<double>();
+        if (std::isfinite(x) && std::trunc(x) == x && std::abs(x) < 9007199254740992.0)
+            value = static_cast<std::int64_t>(x);
+    } else if (value.is_array()) {
+        for (auto& x : value.array_range())
+            canonical_numbers(x);
+    } else if (value.is_object()) {
+        for (auto& x : value.object_range())
+            canonical_numbers(x.value());
+    }
+}
 Report check(const Json& f) {
     J out;
     out["implementation"] = J::array();
@@ -371,6 +384,7 @@ Report check(const Json& f) {
         out["engineering"].push_back(row);
     } else
         out["implementation"].push_back(row);
+    canonical_numbers(out);
     return {out, rejected};
 }
 } // namespace screen_account_check
