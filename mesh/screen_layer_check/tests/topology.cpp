@@ -19,7 +19,7 @@ int main() {
                     rise[c] = 2 * (static_cast<double>(i) + .5) +
                               4 * (static_cast<double>(j) + .5) + 8 * (static_cast<double>(k) + .5);
                 }
-        std::vector<BlockV1> blocks{{0, 0, 0, {0, 0, 0}, {2, 3, 4}}};
+        std::vector<BlockV1> blocks{{-1, 0, 0, {0, 0, 0}, {2, 3, 4}}};
         std::vector<std::array<double, 3>> tensor{{1, 2, 4}};
         std::vector<double> gx(24), gy(24), gz(24);
         for (std::size_t j = 0; j < 3; ++j)
@@ -46,6 +46,17 @@ int main() {
                 }
         StructuredViewV1 v{
             {x, y, z}, ids, ids, {}, blocks, tensor, {gx, gy, gz}, bs, rise, source, 300};
+        blocks[0].input_source_id = 0;
+        require(validate(v).rejected);
+        std::vector<std::size_t> input_ids{0};
+        v.input_block_ids = input_ids;
+        require(!validate(v).rejected);
+        blocks[0].input_source_id = -1;
+        v.input_block_ids = {};
+        const auto original_tensor = tensor[0];
+        tensor[0][0] = 1e308;
+        require(check_interfaces(v).rejected);
+        tensor[0] = original_tensor;
         auto r = check_interfaces(v);
         require(!r.rejected);
         require(r.actual.at("faces").size() == 98);

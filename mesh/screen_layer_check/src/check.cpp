@@ -212,9 +212,13 @@ ResultV1 check_interfaces(const J& d) try {
                         (d.at("z")[l + 1].as<double>() - d.at("z")[l].as<double>()),
                    g2 = 2 * ar * number(d, "k_right") /
                         (d.at("z")[r + 1].as<double>() - d.at("z")[r].as<double>());
+            if (!std::isfinite(g1) || !std::isfinite(g2) || g1 <= 0 || g2 <= 0)
+                return bad("conductance");
             double t1 = number(d, "left_K"), t2 = number(d, "right_K"),
                    tf = (g1 * t1 + g2 * t2) / (g1 + g2);
             double w1 = g1 * (t1 - tf), w2 = g2 * (t2 - tf);
+            if (!std::isfinite(tf) || !std::isfinite(w1) || !std::isfinite(w2))
+                return bad("interface_flux");
             a["area_m2"].push_back(ar);
             a["coverage"].push_back(1);
             a["left_W"].push_back(w1);
@@ -222,6 +226,8 @@ ResultV1 check_interfaces(const J& d) try {
             total += ar;
             balance += w1 + w2;
         }
+    if (!std::isfinite(total) || !std::isfinite(balance))
+        return bad("balance");
     a["total_area_m2"] = total;
     a["global_balance_W"] = balance;
     return {a, false, {}};
@@ -250,6 +256,13 @@ ResultV1 execute(const J& request) {
         a["status"] = (s == "<" ? v < t : v <= t) ? "PASS" : "FAIL";
     } else if (op == "series") {
         auto v = validate(d);
+        if (v.rejected)
+            return v;
+        // Shape validation cannot substitute for the series layer contract.
+        auto layers = d;
+        layers.erase("shape");
+        layers.erase("cv_dof");
+        v = validate(layers);
         if (v.rejected)
             return v;
         double resistance = 0;

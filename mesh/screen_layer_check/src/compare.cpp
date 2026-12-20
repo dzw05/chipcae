@@ -29,6 +29,17 @@ ResultV1 compare(const ObjectV1& request) try {
         a["peak_xyz"] = J::array();
         std::set<std::string> keys;
         for (std::size_t i = 0; i < n; ++i) {
+            if (!pts[i].is_array() || pts[i].size() != 3)
+                throw std::runtime_error("points");
+            for (const auto& coordinate : pts[i].array_range())
+                if (!coordinate.is_number() || !std::isfinite(coordinate.as<double>()))
+                    throw std::runtime_error("points");
+            if (!d.at("material_side")[i].is_string() ||
+                d.at("material_side")[i].as<std::string>().empty())
+                throw std::runtime_error("material_side");
+            if (!d.at("read_method")[i].is_string() ||
+                d.at("read_method")[i].as<std::string>() != "analytic/1")
+                throw std::runtime_error("read_method");
             auto key = pts[i].to_string() + d.at("material_side")[i].to_string() +
                        d.at("read_method")[i].to_string();
             if (!keys.insert(key).second)
@@ -36,6 +47,8 @@ ResultV1 compare(const ObjectV1& request) try {
             double b = d.at("baseline_K")[i].as<double>(), c = d.at("candidate_K")[i].as<double>();
             if (!std::isfinite(b) || !std::isfinite(c))
                 throw std::runtime_error("temperature");
+            if (!std::isfinite(c - b))
+                throw std::runtime_error("temperature delta");
             a["delta_K"].push_back(c - b);
             if (c > peak) {
                 peak = c;

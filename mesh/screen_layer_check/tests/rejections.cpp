@@ -20,6 +20,35 @@ int main() {
         })");
         if (check_interfaces(interfaces).rejected)
             throw std::runtime_error("valid interfaces rejected");
+        {
+            auto data = interfaces;
+            data["k_left"] = 1e308;
+            rejected(check_interfaces(data));
+        }
+        rejected(execute(ObjectV1::parse(R"({"schema":"layer-check-test/1",
+            "operation":"series","data":{"shape":[1,1,1],"cv_dof":[0],
+            "k":[],"temperatures":[300]}})")));
+        const auto sample = ObjectV1::parse(R"({"operation":"compare","data":{
+            "points":[[0,0,0]],"baseline_K":[300],"candidate_K":[300],
+            "material_side":["a"],"read_method":["analytic/1"],
+            "baseline_cell_id":[0],"candidate_cell_id":[1]}})");
+        for (const auto* value : {"[]", "[0,0]", "[0,0,0,0]", "[0,{},0]"}) {
+            auto request = sample;
+            request["data"]["points"][0] = ObjectV1::parse(value);
+            rejected(compare(request));
+        }
+        for (const auto* key : {"material_side", "read_method"}) {
+            auto request = sample;
+            request["data"][key][0] = ObjectV1();
+            rejected(compare(request));
+            request["data"][key][0] = "";
+            rejected(compare(request));
+        }
+        {
+            auto request = sample;
+            request["data"]["read_method"][0] = "Analytic/1";
+            rejected(compare(request));
+        }
         for (const auto* key : {"left_layer", "right_layer"}) {
             for (double value : {-1., 1.5, 1e100}) {
                 auto data = interfaces;

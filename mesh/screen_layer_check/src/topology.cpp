@@ -57,9 +57,9 @@ ResultV1 validate(const StructuredViewV1& v) {
             return invalid("block_tensor");
         if (b.input_source_id < -1)
             return invalid("block_source_id");
-        if (b.input_source_id > 0 && !std::binary_search(v.input_block_ids.begin(),
-                                                         v.input_block_ids.end(),
-                                                         b.input_source_id))
+        if (b.input_source_id != -1 && !std::binary_search(v.input_block_ids.begin(),
+                                                           v.input_block_ids.end(),
+                                                           b.input_source_id))
             return invalid("block_source_id");
         for (std::size_t a = 0; a < 3; ++a)
             if (b.begin[a] >= b.end[a] || b.end[a] > n[a])
@@ -170,6 +170,9 @@ ResultV1 check_interfaces(const StructuredViewV1& v) {
                         double g1 = half(lo), g2 = half(hi), g = 1 / (1 / g1 + 1 / g2),
                                x1 = v.rise_K[lc], x2 = v.rise_K[hc],
                                xf = (g1 * x1 + g2 * x2) / (g1 + g2);
+                        if (!finite(g1) || !finite(g2) || g1 <= 0 || g2 <= 0 || !finite(g) ||
+                            g <= 0)
+                            return invalid("conductance");
                         double w1 = g1 * (x1 - xf), w2 = g2 * (x2 - xf);
                         balance[lc] += w1;
                         balance[hc] += w2;
@@ -199,6 +202,8 @@ ResultV1 check_interfaces(const StructuredViewV1& v) {
                             xf = (gc * v.rise_K[c] + ha * (b.temperature_K - v.reference_K)) /
                                  (gc + ha);
                         }
+                        if (!finite(gc) || gc <= 0 || !finite(g) || !finite(xf))
+                            return invalid("conductance");
                         double w = gc * (v.rise_K[c] - xf);
                         balance[c] += w;
                         f["cell"] = c;
@@ -209,6 +214,9 @@ ResultV1 check_interfaces(const StructuredViewV1& v) {
                         f["diagonal_difference"] = g - b.diagonal_W_K;
                         f["rhs_difference"] = g * (b.temperature_K - v.reference_K) - b.rhs_W;
                     }
+                    for (const auto& member : f.object_range())
+                        if (member.value().is_number() && !finite(member.value().as<double>()))
+                            return invalid("interface_flux");
                     // No floating engineering tolerance is inferred from these raw differences.
                     f["status"] = "UNVERIFIED";
                     f["missing_reason"] = "locked numerical gates absent; Zhiwei";
@@ -221,9 +229,13 @@ ResultV1 check_interfaces(const StructuredViewV1& v) {
     double global = 0;
     for (std::size_t c = 0; c < count; ++c) {
         balance[c] -= v.source_W[c];
+        if (!finite(balance[c]))
+            return invalid("balance");
         a["cell_balance_W"].push_back(balance[c]);
         global += balance[c];
     }
+    if (!finite(global))
+        return invalid("balance");
     a["global_balance_W"] = global;
     a["numerical_status"] = "UNVERIFIED";
     return {a, false, {}};

@@ -107,18 +107,26 @@ def main():
         request=dict(row['request'],case_id=row['case_id'])
         path.write_text(json.dumps(request,allow_nan=False)+'\n')
         tick=time.monotonic()
-        proc=subprocess.run([str(driver),str(path)],capture_output=True,text=True,timeout=5)
-        exchanged+=path.stat().st_size+len(proc.stdout.encode())+len(proc.stderr.encode())
-        (out/f'{index:03d}.stdout').write_text(proc.stdout)
-        (out/f'{index:03d}.stderr').write_text(proc.stderr)
+        stdout=''; stderr=''; code=None; report=None
         try:
-            report=json.loads(proc.stdout)
-            verify(row,proc.returncode,report)
+            proc=subprocess.run([str(driver),str(path)],capture_output=True,text=True,timeout=5)
+            stdout,stderr,code=proc.stdout,proc.stderr,proc.returncode
+            report=json.loads(stdout)
+            verify(row,code,report)
             failure=None
-        except (AssertionError,ValueError) as exc: failure=str(exc)
-        result=dict(case_id=row['case_id'],expected=row['expected'],actual=report['implementation'][0]['actual'] if failure is None else proc.stdout,
+        except subprocess.TimeoutExpired as exc:
+            stdout=exc.stdout or ''
+            stderr=exc.stderr or ''
+            if isinstance(stdout,bytes): stdout=stdout.decode(errors='replace')
+            if isinstance(stderr,bytes): stderr=stderr.decode(errors='replace')
+            failure=f'driver timeout after {exc.timeout}s'
+        except (AssertionError,ValueError,OSError) as exc: failure=str(exc)
+        exchanged+=path.stat().st_size+len(stdout.encode())+len(stderr.encode())
+        (out/f'{index:03d}.stdout').write_text(stdout)
+        (out/f'{index:03d}.stderr').write_text(stderr)
+        result=dict(case_id=row['case_id'],expected=row['expected'],actual=report['implementation'][0]['actual'] if failure is None else stdout,
                     status='FAIL' if failure else 'PASS',missing_reason=failure,
-                    exit_code=proc.returncode,wall_s=time.monotonic()-tick)
+                    exit_code=code,wall_s=time.monotonic()-tick)
         results.append(result)
         print(f"{result['status']} {row['case_id']}: {failure or 'assertions satisfied'}",flush=True)
     require(len(results)==len(rows),'manifest not fully executed')
