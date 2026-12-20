@@ -1,4 +1,4 @@
-"""Failing acceptance: each vector executes even when earlier assertions fail."""
+"""Functional acceptance and separate unsigned formal gates."""
 import copy
 import json
 import math
@@ -89,7 +89,8 @@ for label, spot in [("zero", 1.), ("minus_half", 1. + .5e-12),
             elif b > 1e-12:
                 assert o["rows"][0]["background_W"] == b
             else:
-                print("CONFLICT positive small remainder: brief Acceptance vs 11:14 absolute interval")
+                assert o["rows"][0]["background_W"] == 0
+                print("UNVERIFIED historical positive-small wording; final brief interval applied")
     run("remainder " + label, boundary)
 
 for name, edit in [
@@ -182,6 +183,7 @@ adapter_case["dies"][0]["spots"].append({"spot_id": "S0", "rect_um": [41, 33, 81
 adapter_payload = json.dumps({"schema": "screen-power/1", "checker_lock_sha256": lock,
                               "case": adapter_case, "edit": {"op": "validate"}})
 p = subprocess.run([sys.argv[3]], input=adapter_payload, text=True, capture_output=True, timeout=30)
+exchange_bytes += len(adapter_payload.encode()) + len(p.stdout.encode())
 print(p.stdout, p.stderr)
 if p.returncode:
     failures.append("adapter assertions")

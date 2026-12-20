@@ -7,6 +7,7 @@
 #include <iostream>
 #include <limits>
 #include <numeric>
+#include <sys/resource.h>
 using namespace chipcae::screen_source::v1;
 int main(int argc, char**) {
     Kokkos::ScopeGuard runtime;
@@ -20,6 +21,11 @@ int main(int argc, char**) {
         std::cout << "cells=" << result.source_W.size() << " integrated_W=" << sum << " wall_s="
                   << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()
                   << '\n';
+        rusage usage{};
+        if (getrusage(RUSAGE_SELF, &usage) != 0)
+            return 1;
+        std::cout << "peak_process_RSS_KiB=" << usage.ru_maxrss << " swaps=" << usage.ru_nswap
+                  << " exchange_bytes=0 eligible=false\n";
         return !result.error.empty() || std::abs(sum - 1) > 1e-12;
     }
     int failures = 0;
