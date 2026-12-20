@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <bit>
 #include <limits>
+#include <numeric>
 #include <stdexcept>
 #include <utility>
 
@@ -93,6 +94,59 @@ struct LayerData {
     }
 };
 
+// Give coincident intervals identical DBU endpoints before any floating-point
+// clipping. Axis-aligned edges already interpolate a constant coordinate.
+using Line = std::array<__int128_t, 3>;
+Line line_key(Clipper2Lib::Point64 a, Clipper2Lib::Point64 b) {
+    if (a.x > b.x)
+        std::swap(a, b);
+    // Differences need 65 signed bits. The determinant of two int64 points
+    // fits in signed 128 bits and is divisible by the same gcd as dx and dy.
+    using Int = __int128_t;
+    const Int dx = Int(b.x) - a.x, dy = Int(b.y) - a.y;
+    const Int divisor = std::gcd(std::uint64_t(dx), std::uint64_t(dy < 0 ? -dy : dy));
+    return {dx / divisor, dy / divisor, (Int(a.x) * b.y - Int(b.x) * a.y) / divisor};
+}
+
+void split_shared_edges(std::vector<LayerData>& layers) {
+    std::map<Line, std::map<std::int64_t, Clipper2Lib::Point64>> endpoints;
+    for (const auto& layer : layers)
+        for (const auto& ring : layer.rings) {
+            auto a = ring.path.back();
+            for (auto b : ring.path) {
+                if (a.x != b.x && a.y != b.y) {
+                    auto& points = endpoints[line_key(a, b)];
+                    points.emplace(a.x, a);
+                    points.emplace(b.x, b);
+                }
+                a = b;
+            }
+        }
+    if (endpoints.empty())
+        return;
+    for (auto& layer : layers)
+        for (auto& ring : layer.rings) {
+            Path path;
+            path.reserve(ring.path.size());
+            auto a = ring.path.back();
+            for (auto b : ring.path) {
+                if (a.x != b.x && a.y != b.y) {
+                    const auto& points = endpoints.at(line_key(a, b));
+                    // Only insert points strictly inside this edge, in winding order.
+                    const auto start = path.size();
+                    auto it = points.upper_bound(std::min(a.x, b.x));
+                    for (; it != points.end() && it->first < std::max(a.x, b.x); ++it)
+                        path.push_back(it->second);
+                    if (a.x > b.x)
+                        std::reverse(path.begin() + start, path.end());
+                }
+                path.push_back(b);
+                a = b;
+            }
+            ring.path = std::move(path);
+        }
+}
+
 std::vector<LayerData> prepare(const StackModel& stack,
                                const Polyset& poly,
                                const std::vector<Column>& columns,
@@ -171,6 +225,7 @@ std::vector<LayerData> prepare(const StackModel& stack,
             data.add(c.section, poly.dbu_m, false);
         }
     }
+    split_shared_edges(layers);
     return layers;
 }
 
@@ -212,9 +267,18 @@ struct Crossing {
     Wide height;
     const Segment* edge;
 };
+// Compensate each sum compared by the unconfirmed diagnostic so adding
+// subdivision cuts does not require widening the unit-fraction budget.
+void accumulate(Wide& sum, Wide& error, Wide term) {
+    const Wide corrected = term - error;
+    const Wide next = sum + corrected;
+    error = (next - sum) - corrected;
+    sum = next;
+}
+
 struct State {
     int active = 0;
-    Wide length = 0;
+    Wide length = 0, length_error = 0;
     bool gap = false;
     Wide first = 0, last = 0, internal = 0;
     void occupy(Wide lo, Wide hi) {
@@ -223,7 +287,7 @@ struct State {
         else if (lo > last && (!(internal > 0) || lo - last < internal))
             internal = lo - last;
         last = hi;
-        length += hi - lo;
+        accumulate(length, length_error, hi - lo);
     }
 };
 
@@ -257,6 +321,7 @@ Wide sweep(const std::vector<Segment>& edges,
     std::sort(cuts.begin(), cuts.end());
     std::vector<int> winding(groups);
     std::vector<State> states(slices.size());
+    std::vector<Wide> straight_error(slices.size()), fraction_error(slices.size());
     std::vector<Crossing> events;
     Wide common = 0;
     for (size_t i = 1; i < cuts.size(); ++i) {
@@ -298,9 +363,9 @@ Wide sweep(const std::vector<Segment>& edges,
         advance(1);
         for (size_t j = 0; j < slices.size(); ++j) {
             if (!states[j].gap)
-                slices[j].straight[1 - axis] += width;
+                accumulate(slices[j].straight[1 - axis], straight_error[j], width);
             if (axis == 0)
-                slices[j].fraction += width * states[j].length;
+                accumulate(slices[j].fraction, fraction_error[j], width * states[j].length);
             const auto& state = states[j];
             auto& slice = slices[j];
             if (!analyze || slice.data->opening || !(state.length > 0))
@@ -383,7 +448,7 @@ Coverage clip(Point low,
     return result;
 }
 
-// Target at least four subintervals across a break. Only estimate levels,
+// Four subintervals across a break are advisory only. Estimate levels,
 // never allocate a patch from an unbounded geometry-to-gap ratio.
 void mark(Refinement& result, size_t d, Wide span, Wide gap) {
     if (!(gap > 0))

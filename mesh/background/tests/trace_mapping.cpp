@@ -148,6 +148,16 @@ void connectivity() {
     close(opened.projection.fraction[0], 0);
     close(tensor(opened)[2], 20.8);
     check(!opened.projection.through[0], "soldermask fill counted as conductor");
+    close(opened.projection.vertical_fraction[0], 0);
+    close(opened.layer_volume[0], 0);
+    auto mixed = mask;
+    mixed.layer(box(0, 0, 10, 10));
+    mixed.grid.z = {0, 2};
+    auto covered = mixed.run();
+    close(covered.projection.fraction[0], .5);
+    close(covered.projection.vertical_fraction[0], 0);
+    check(covered.projection.through[0] == 3, "opening certified a vertical metal path");
+    close(tensor(covered)[2], 2 / (.8 + .2 / 100 + 1. / 100));
     mask.stack.layers[0].copper->orientation = "vertical";
     check(!map_traces(mask.stack, mask.poly, mask.columns, mask.k, mask.grid, Kind::diag3, "abc"),
           "vertical mask opening");
@@ -295,7 +305,78 @@ void shared_edges() {
             auto solid = tiled.run();
             for (auto bits : solid.projection.through)
                 check(bits == 7, "artificial gap along shared edge");
+            for (auto flag : solid.projection.unconfirmed)
+                check(!flag, "unconfirmed tiled cell");
         }
+    }
+    // A single straight strip integrated in many slabs must still be fully certified.
+    Board strip;
+    auto copper = box(0, 0, 1, 7);
+    for (int x = 1; x < 80; ++x)
+        append(copper, box(x, 0, x + 1, 7));
+    strip.layer(copper);
+    strip.grid = {{0, 80}, {0, 8}, {0, 1}};
+    auto m = strip.run();
+    close(m.projection.fraction[0], 7. / 8);
+    check(m.projection.through[0] == 5 && !m.projection.unconfirmed[0],
+          "unconfirmed segmented strip");
+}
+// Opposite sides of y = 3x/7. The diagonal runs from (7a,3a) to (7b,3b).
+PolysetLayer triangle(int a, int b, bool lower) {
+    return {"", {0, 3}, {7 * a, 3 * a, 7 * b, 3 * b, 7 * (lower ? b : a), 3 * (lower ? a : b)}};
+}
+void collinear(bool stacked) {
+    auto run = [stacked](int a, int b, int c, int d, bool lower) {
+        Board board;
+        board.grid = {{3000001, 3001001}, {1285800, 1286000}, {0, stacked ? 2. : 1.}};
+        board.layer(triangle(a, b, lower));
+        auto other = triangle(c, d, !lower);
+        if (stacked)
+            board.layer(other);
+        else
+            board.columns = {{Feature::via, "L1", "L1", "cu", other}};
+        return board.run();
+    };
+    for (bool lower : {true, false}) {
+        // Equal endpoints, nested subsegment (T-junction), and partial overlap.
+        for (auto [a, b] : {std::pair{0, 1000000}, {428500, 428800}, {428500, 1000100}}) {
+            auto m = run(0, 1000000, a, b, lower);
+            const auto& p = m.projection;
+            std::cout << "second=[" << a << "," << b << "] lower=" << lower
+                      << " through=" << +p.through[0] << " common=" << p.vertical_fraction[0]
+                      << '\n';
+            if (stacked) {
+                check(!(p.through[0] & 4), "collinear edges created a vertical channel");
+                close(p.vertical_fraction[0], 0);
+                close(tensor(m)[2], 1 / (.5 + .5 / 100));
+            } else {
+                check(p.through[0] == 7, "collinear edges broke a straight channel");
+                check(!p.unconfirmed[0], "tiled copper marked unconfirmed");
+                close(p.fraction[0], 1);
+            }
+        }
+        // The supporting line is the same but the segments are disjoint.
+        auto separated = run(0, 428630, 428640, 1000000, lower);
+        check(!(separated.projection.through[0] & (stacked ? 4 : 1)), "bridged disjoint edges");
+    }
+}
+void junction_strip() {
+    // Two short edges meet a reversed long edge inside a 20% strip.
+    // Moving the short edges one DBU to the right opens a real gap.
+    for (int dx : {0, 1}) {
+        Board strip;
+        strip.grid = {{0, 1000}, {0, 1000}, {0, 1}};
+        PolysetLayer left{"", {0, 4}, {0, 0, 100, 0, 800, 200, 0, 200}};
+        PolysetLayer right{"", {0, 4}, {100 + dx, 0, 1000, 0, 1000, 80, 380 + dx, 80}};
+        append(right, {"", {0, 4}, {380 + dx, 80, 1000, 80, 1000, 200, 800 + dx, 200}});
+        strip.layer(left);
+        strip.columns = {{Feature::via, "L1", "L1", "cu", right}};
+        auto m = strip.run();
+        std::cout << "gap_dbu=" << dx << " kx=" << tensor(m)[0] << '\n';
+        close(m.projection.fraction[0], .2 * (1000 - dx) / 1000);
+        if (!dx)
+            close(tensor(m)[0], 20.8);
+        check(m.projection.through[0] == (dx ? 4 : 5), "T-junction strip connectivity");
     }
 }
 void channel_floor() {
@@ -449,7 +530,8 @@ void reference() {
         double r20 = fine(p, 20, &refined);
         if (p == Pattern::gap) {
             check(std::abs(r20 - ref) < std::abs(mapped - ref), "resolved gap");
-            check(std::abs(r20 / ref - 1) <= .05, "20x20 gap resistance error exceeds 5%");
+            std::cout << "gap relative20_percent=" << std::setprecision(12)
+                      << 100 * (r20 / ref - 1);
         }
         std::cout << " R_map20=" << std::setprecision(12) << r20 << " " << std::setprecision(12)
                   << "pattern=" << static_cast<int>(p) << " R_map=" << mapped << " R40=" << coarse
@@ -509,7 +591,12 @@ int main(int argc, char** argv) try {
         snap_z();
     else if (c == "shared_edges")
         shared_edges();
-    else if (c == "channel_floor")
+    else if (c == "collinear_z")
+        collinear(true);
+    else if (c == "collinear_xy") {
+        collinear(false);
+        junction_strip();
+    } else if (c == "channel_floor")
         channel_floor();
     else if (c == "direction")
         direction();

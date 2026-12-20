@@ -40,7 +40,7 @@ if(CHIPCAE_ENABLE_ECAD AND CHIPCAE_BUILD_TESTS)
   target_link_libraries(test_trace_mapping PRIVATE chipcae_mesh_background)
   chipcae_set_warnings(test_trace_mapping)
   foreach(case IN ITEMS fractions connectivity direction reference million
-                        snap_xy snap_z shared_edges channel_floor)
+                        snap_xy snap_z shared_edges collinear_z collinear_xy channel_floor)
     add_test(NAME trace_mapping_${case} COMMAND test_trace_mapping ${case})
     set_tests_properties(trace_mapping_${case} PROPERTIES LABELS "trace_mapping_v1" TIMEOUT 120)
   endforeach()

@@ -8,7 +8,7 @@ struct Refinement {
     std::uint8_t axes = 0;  // suspected break along x=1, y=2
     std::uint8_t level = 0; // bisect both axes this many times; 255 = local solve
     [[nodiscard]] std::string_view warning() const noexcept {
-        return axes ? "需局部细化或局部精算" : "";
+        return axes ? "建议局部细化（缝宽内至少四格）或局部精算" : "";
     }
 };
 
