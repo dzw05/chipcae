@@ -111,3 +111,23 @@ independent cell and layer integrals and records per-process costs in
 `trace-real-costs.jsonl`. The million-cell case measures launch through exit,
 including raw artwork, mapping and writing. Report synthetic errors separately
 from formal numerical and authorized-board acceptance.
+
+## Integration verification record (2026-12-20)
+
+The resumed branch contains reviewed mapper mainline merge
+`c0a8d9224274f29f4c39b844f0bf5038bd33acda` (PR #548).
+The merged header SHA-256 is
+`817731cd08807b097f5da6c1af35024100985de017dbd404ff403764e5174de4`;
+the mapper source SHA-256 is
+`9dd04e49f1904b81cbefddc5fe9af8483774c31d1b947280b3db59b2ca1cb84d`.
+The earlier missing-header blocker is superseded.
+
+At integration HEAD `0665442a62ce1de091d7585e94c68980a0e3c84f`, Release
+standalone and external `add_subdirectory` configurations succeeded with an
+explicit jsoncons prefix. The shim-dispatched BF1 build failed during remote
+configuration: the worker set `FETCHCONTENT_FULLY_DISCONNECTED=ON` without
+providing the miniz target required by `geometry/ecad/CMakeLists.txt`.
+No compilation, linking, CTest or performance measurement ran on that worker;
+linked-library provenance and all projection assertions remain unverified.
+The dependency must be supplied by the build environment before further
+verification. This configuration result does not establish functional success.
