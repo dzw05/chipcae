@@ -1,0 +1,126 @@
+#include "backend_v1.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <stdexcept>
+
+namespace chipcae::screen_compare::v1 {
+namespace {
+Evidence missing(std::string source, std::string why) {
+    return {"UNVERIFIED", std::move(source), std::move(why), "Zhiwei", {}, {}};
+}
+const auto operator_rule =
+    missing("c1218-ls-operators §2 / ls-thresholds-derivation.md",
+            "1e-12 applicability for cancellation-sensitive products is unsigned");
+} // namespace
+
+std::map<std::string, Evidence> evidence() {
+    std::map<std::string, Evidence> items{
+        {"operator_relative", operator_rule},
+        {"device_relative",
+         missing("I25 checker-lock §4", "CPU comparison only, no signed device criterion")},
+        {"original_relative",
+         missing("screen-checks-struct.json[124], checker-lock §2",
+                 "native rule lacks independent method signatures")},
+        {"checker_lock",
+         missing("I25 v3.2 signoff 09:16, checker-lock §3", "no dual-signed method list")},
+        {"real_board", missing("I25 vv-acceptance.md", "synthetic input only")},
+        {"chain_rss", missing("I25 cards.md:231", "1M complete-chain measurement missing")},
+        {"max_cell_abs", missing("screen-checks-struct.json[101]", "unsigned native audit")},
+        {"native_convergence",
+         missing("screen-checks-struct.json[122,123]", "unsigned PCG checker")},
+        {"field", missing("checker-lock §2", "temperature and recovered flux criteria unsigned")},
+        {"source", missing("checker-lock §5.1", "power and moment tolerances unsigned")}};
+    for (auto mode : modes)
+        items[std::string("optimized/") + mode] = missing(
+            "N1 Options / multigrid.cpp:308-347", "no independently selectable optimized PC");
+    auto conflict =
+        [&](std::string key, std::string index, std::string code, std::string contract) {
+            items[key] = {"CONFLICT",
+                          "screen-checks-struct.json[" + index +
+                              "] vs I25 checker-lock §§2,4 / audit-data §5.2",
+                          "09:14 ruling requires independent resolution",
+                          "Zhiwei",
+                          std::move(code),
+                          std::move(contract)};
+        };
+    int index = 0;
+    for (auto side : {"xmax", "xmin", "ymax", "ymin"})
+        conflict(
+            std::string("adiabatic_abs/") + side, std::to_string(index++), "<=1e-12 W", "<1e-9 W");
+    conflict("global_abs",
+             "66",
+             "abs(external-injected)<1e-9 W and abs(injected-input)<1e-9 W",
+             "abs(external-input)<1e-9 W");
+    index = 23;
+    for (auto axis : {"x", "y", "z"})
+        conflict(std::string("conductance/") + axis,
+                 std::to_string(index++),
+                 "abs(error)<=1e-12 W/K, Robin in gz",
+                 "exact absent neighbor zero, separate boundary");
+    conflict("affine/general", "5", "diag3 only <=1e-9", "general nonzero <=1e-6");
+    conflict("affine/near_zero", "6", "exact zero reference <1e-9 W", "near zero <=1e-10 W");
+    conflict("iterations/anisotropy",
+             "69",
+             "growth <=1.5 vs scan minimum",
+             "growth <=1.5 vs fixed baseline");
+    conflict("iterations/aspect",
+             "71",
+             "growth <=1.5 vs scan minimum",
+             "growth <=1.5 vs fixed baseline");
+    return items;
+}
+
+Decision assess(const GateInput& g) {
+    Decision out;
+    out.overall = "UNVERIFIED";
+    auto gate = [&](bool ok) {
+        if (!ok)
+            out.overall = "FAIL";
+        return ok ? "PASS" : "FAIL";
+    };
+    out.native = gate(g.native_converged);
+    out.residual = gate(g.original_relative >= 0 && g.original_relative <= 3e-10);
+    out.cell = gate(std::abs(g.cell_W) < 1e-8);
+    out.global = gate(std::abs(g.global_W) < 1e-9);
+    for (std::size_t i = 0; i < 4; ++i)
+        out.sides[i] = g.sides_W[i] ? gate(std::abs(*g.sides_W[i]) < 1e-9) : "UNVERIFIED";
+    return out;
+}
+
+Dispatch dispatch(std::string_view, std::string_view) {
+    // There is no signed capability in this leaf. No string pair (even
+    // equal hashes of the draft) can authenticate method signatures.
+    return {"UNSUPPORTED", "", "UNVERIFIED", false, 0};
+}
+
+bool same(std::span<const double> a, std::span<const double> b) {
+    return a.size() == b.size() &&
+           (a.empty() || std::memcmp(a.data(), b.data(), a.size_bytes()) == 0);
+}
+
+Delta difference(std::span<const double> a, std::span<const double> b, std::string unit) {
+    if (a.size() != b.size() || a.empty())
+        throw std::invalid_argument("difference shape");
+    double maximum = 0, distance = 0, base = 0;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        const auto error = std::abs(b[i] - a[i]);
+        maximum = std::max(maximum, error);
+        distance = std::hypot(distance, error);
+        base = std::hypot(base, a[i]);
+    }
+    if (!std::isfinite(distance) || !std::isfinite(base))
+        throw std::domain_error("difference overflow");
+    Delta result{maximum, {}, !(base > 0), std::move(unit)};
+    if (base > 0) {
+        result.relative_l2 = distance / base;
+        if (!std::isfinite(*result.relative_l2))
+            throw std::domain_error("ratio overflow");
+    }
+    return result;
+}
+OperatorCheck compare_ax(const Field& a, const Field& b) {
+    return {difference(a, b, "W"), 1e-12, operator_rule, true};
+}
+} // namespace chipcae::screen_compare::v1

@@ -1,0 +1,216 @@
+#include "screen_compare/compare_v1.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <jsoncons/json.hpp>
+#include <jsoncons/json_cursor.hpp>
+#include <set>
+#include <stdexcept>
+
+namespace chipcae::screen_compare::v1 {
+namespace {
+using Json = jsoncons::json;
+using Names = std::set<std::string>;
+using Rect = std::array<int, 4>;
+void check(bool ok) {
+    if (!ok)
+        throw std::invalid_argument("invalid synthetic screen case");
+}
+Json parse(std::string_view raw) {
+    check(raw.size() <= 1024 * 1024);
+    jsoncons::json_options options;
+    options.allow_comments(false).max_nesting_depth(32);
+    // A DOM alone would coalesce duplicate keys, including escaped ones.
+    std::vector<Names> stack;
+    using Event = jsoncons::staj_event_type;
+    for (jsoncons::json_string_cursor cur(raw, options, jsoncons::strict_json_parsing{});
+         !cur.done();
+         cur.next()) {
+        const auto& e = cur.current();
+        if (e.event_type() == Event::begin_object)
+            stack.emplace_back();
+        if (e.event_type() == Event::key)
+            check(stack.back().insert(e.get<std::string>()).second);
+        if (e.event_type() == Event::end_object)
+            stack.pop_back();
+    }
+    return Json::parse(raw, options);
+}
+
+void keys(const Json& j, Names expected) {
+    check(j.is_object() && j.size() == expected.size());
+    for (const auto& key : expected)
+        check(j.contains(key));
+}
+auto entries(const Json& j, std::size_t low = 0, std::size_t high = SIZE_MAX) {
+    check(j.is_array() && j.size() >= low && j.size() <= high);
+    return j.array_range();
+}
+std::string text(const Json& j) {
+    check(j.is_string() && !j.as_string_view().empty());
+    return j.as<std::string>();
+}
+double number(const Json& j) {
+    check(j.is_number() && !j.is_string());
+    double v = j.as<double>();
+    check(std::isfinite(v));
+    return v;
+}
+int coordinate(const Json& j) {
+    check(j.is_uint64() && j.as<std::uint64_t>() <= 1600);
+    return j.as<int>();
+}
+Rect rect(const Json& obj, const Rect& bounds, int step = 1) {
+    const auto& values = obj.at("rect_um");
+    Rect r{};
+    int i = 0;
+    for (const auto& v : entries(values, 4, 4)) {
+        auto x = coordinate(v);
+        check(x % step == 0);
+        r[i++] = x;
+    }
+    for (i = 0; i < 2; ++i)
+        check(bounds[i] <= r[i] && r[i] < r[i + 2] && r[i + 2] <= bounds[i + 2]);
+    return r;
+}
+std::string digest(const Json& j) {
+    auto h = text(j);
+    check(h.size() == 64 && h.find_first_not_of("0123456789abcdef") == std::string::npos);
+    return h;
+}
+void material_evidence(const Json& e) {
+    keys(e, {"layout", "equivalent", "projection", "recovery", "applicability", "risks"});
+    text(e.at("applicability"));
+    for (const auto& risk : entries(e.at("risks"), e.at("layout").is_null() ? 1 : 0))
+        text(risk);
+    Names previous;
+    for (std::string name : {"layout", "equivalent", "projection", "recovery"}) {
+        const auto& item = e.at(name);
+        if (name == "layout" && item.is_null())
+            continue;
+        keys(item, {"version", "source", "sha256", "depends_on"});
+        text(item.at("version"));
+        text(item.at("source"));
+        Names deps;
+        for (const auto& d : entries(item.at("depends_on"))) {
+            auto h = digest(d);
+            check(previous.contains(h) && deps.insert(h).second);
+        }
+        previous.insert(digest(item.at("sha256")));
+    }
+}
+
+std::string validate(const Json& j) {
+    Names root{"schema", "footprint_um", "materials", "layers", "dies", "boundary", "metrics"};
+    if (j.contains("material_blocks"))
+        root.insert("material_blocks");
+    if (j.contains("material_evidence"))
+        root.insert("material_evidence");
+    keys(j, root);
+    check(text(j.at("schema")) == "chipcae.screen-case/1");
+    Rect bounds{};
+    int d = 2;
+    for (const auto& length : entries(j.at("footprint_um"), 2, 2)) {
+        auto x = coordinate(length);
+        check(x >= 160 && x % 80 == 0);
+        bounds[d++] = x;
+    }
+    const auto& b = j.at("boundary");
+    keys(b, {"bottom_C", "ambient_C", "stress_free_C", "top_W_m2K", "sides", "contact"});
+    auto ambient = number(b.at("ambient_C"));
+    check(text(b.at("sides")) == "adiabatic" && text(b.at("contact")) == "none" &&
+          number(b.at("stress_free_C")) > -273.15 && number(b.at("top_W_m2K")) > 0 &&
+          ambient > -273.15 && std::is_eq(ambient <=> number(b.at("bottom_C"))));
+    Names metrics, materials, layers, dies, spots;
+    for (const auto& m : entries(j.at("metrics"), 1)) {
+        auto name = text(m);
+        check(Names{"die_peak", "hotspot", "ranking"}.contains(name) &&
+              metrics.insert(name).second);
+    }
+    bool need_evidence = false;
+    for (const auto& m : entries(j.at("materials"), 1)) {
+        check(materials.insert(text(m.at("material_id"))).second);
+        if (m.contains("tensor")) {
+            need_evidence = true;
+            keys(m, {"material_id", "tensor"});
+            const auto& t = m.at("tensor");
+            keys(t, {"kind", "values_W_mK"});
+            auto kind = text(t.at("kind"));
+            if (kind == "inplane2_kz")
+                return "UNSUPPORTED";
+            check(kind == "scalar" || kind == "diag3");
+            auto count = kind == "scalar" ? 1 : 3;
+            for (const auto& k : entries(t.at("values_W_mK"), count, count))
+                check(number(k) > 0);
+        } else {
+            keys(m, {"material_id", "k_W_mK"});
+            check(number(m.at("k_W_mK")) > 0);
+        }
+    }
+    for (const auto& layer : entries(j.at("layers"), 2, 10)) {
+        keys(layer, {"layer_id", "material_id", "thickness_um"});
+        check(layers.insert(text(layer.at("layer_id"))).second &&
+              materials.contains(text(layer.at("material_id"))));
+        auto h = coordinate(layer.at("thickness_um"));
+        check(h == 40 || h == 80);
+    }
+    std::map<std::string, std::vector<Rect>> occupied;
+    auto region = [&](const Json& obj, int step) {
+        auto layer = text(obj.at("layer_id"));
+        check(layers.contains(layer) && materials.contains(text(obj.at("material_id"))));
+        auto r = rect(obj, bounds, step);
+        auto& boxes = occupied[layer];
+        for (const auto& other : boxes)
+            check(r[2] <= other[0] || r[0] >= other[2] || r[3] <= other[1] || r[1] >= other[3]);
+        boxes.push_back(r);
+        return r;
+    };
+    double sum = 0;
+    for (const auto& die : entries(j.at("dies"), 1, 16)) {
+        keys(die,
+             {"die_id", "display_name", "layer_id", "material_id", "rect_um", "power_W", "spots"});
+        check(dies.insert(text(die.at("die_id"))).second && die.at("display_name").is_string());
+        auto r = region(die, 80);
+        double power = number(die.at("power_W"));
+        check(power >= 0);
+        sum += power;
+        double load = 0;
+        for (const auto& spot : entries(die.at("spots"))) {
+            keys(spot, {"spot_id", "rect_um", "power_W"});
+            check(spots.insert(text(spot.at("spot_id"))).second && spots.size() <= 24);
+            rect(spot, r);
+            double p = number(spot.at("power_W"));
+            check(p >= 0);
+            load += p;
+        }
+        check(load <= power);
+    }
+    check(sum > 0 && std::isfinite(sum));
+    if (j.contains("material_blocks")) {
+        std::uint64_t last = 0;
+        for (const auto& block : entries(j.at("material_blocks"))) {
+            need_evidence = true;
+            keys(block, {"block_id", "layer_id", "material_id", "rect_um"});
+            auto& id = block.at("block_id");
+            check(id.is_uint64() && id.as<std::uint64_t>() > last &&
+                  id.as<std::uint64_t>() <= 9007199254740991ULL);
+            last = id.as<std::uint64_t>();
+            region(block, 1);
+        }
+    }
+    if (j.contains("material_evidence"))
+        material_evidence(j.at("material_evidence"));
+    else
+        check(!need_evidence);
+    return "OK";
+}
+} // namespace
+
+std::string validate_case(std::string_view raw) {
+    try {
+        return validate(parse(raw));
+    } catch (const std::exception&) {
+        return "INPUT_INVALID";
+    }
+}
+} // namespace chipcae::screen_compare::v1
