@@ -4,6 +4,20 @@ from support import Acceptance, fixture
 
 
 class Replay(Acceptance):
+    def test_branch_undo_redo_and_reopen_replay_against_reconstruction(self):
+        result = self.call("replay_scenarios", {"seed": 1218, "backend": "synthetic/1",
+                           "scenarios": ["branch_from_middle", "undo_redo", "reopen"]})
+        self.assertEqual(set(result["scenarios"]), {"branch_from_middle", "undo_redo", "reopen"})
+        for scenario in result["scenarios"].values():
+            self.assertGreater(len(scenario["versions"]), 0)
+            for version in scenario["versions"]:
+                self.assertLessEqual(version["native_calls"], 1)
+                self.physical_pass(version)
+                self.assertLessEqual(version["max_difference_from_rebuild_K"], 1e-5)
+        reopen = result["scenarios"]["reopen"]
+        self.assertEqual(reopen["identity"], reopen["original_identity"])
+        self.assertEqual(reopen["additional_native_calls"], 0)
+
     def test_online_freeze_before_reconstruction_and_next_delivery(self):
         result = self.call("replay_online", {"seed": 1218, "versions": 20, "backend": "synthetic/1"})
         versions, events = result["versions"], result["events"]

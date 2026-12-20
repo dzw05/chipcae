@@ -10,6 +10,19 @@ from support import Acceptance, fixture
 
 
 class Generation(Acceptance):
+    def test_zero_power_empty_spots_and_empty_refinement_preserve_geometry(self):
+        case = fixture("synthetic.json")
+        for die in case["dies"]:
+            die["power_W"] = 0
+        case["spots"] = []
+        case["refinements"] = []
+        result = self.call("normalize", case)
+        self.assertEqual(result["dies"], case["dies"])
+        self.assertEqual(result["layers"], case["layers"])
+        self.assertEqual(result["axes_m"], case["axes_m"])
+        self.assertEqual(result["spots"], [])
+        self.assertEqual(result["refinements"], [])
+
     def test_seed_reproduces_input_bytes_and_twenty_versions(self):
         payload = {"seed": 1218, "suite": "interactive"}
         first = self.call("generate", payload)
@@ -134,6 +147,8 @@ def invalid_test(kind):
             case = {}
         elif kind.startswith("missing_"):
             del case[kind.removeprefix("missing_")]
+        elif kind.startswith("empty_"):
+            case[kind.removeprefix("empty_")] = []
         elif kind == "duplicate_id":
             case["dies"].append(copy.deepcopy(case["dies"][0]))
         elif kind == "bad_reference":
@@ -160,7 +175,7 @@ def invalid_test(kind):
 
 
 for _kind in ("empty", "missing_dies", "missing_layers", "missing_materials", "missing_boundary",
-              "duplicate_id", "bad_reference", "negative_volume", "nan", "inf", "overflow",
+              "empty_dies", "empty_layers", "empty_materials", "duplicate_id", "bad_reference", "negative_volume", "nan", "inf", "overflow",
               "fractional_dimension", "unknown_schema", "unknown_key", "enum_case", "duplicate_key"):
     setattr(Generation, f"test_reject_{_kind}_before_allocation", invalid_test(_kind))
 

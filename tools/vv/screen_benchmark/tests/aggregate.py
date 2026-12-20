@@ -32,6 +32,42 @@ def main():
     modules = ("test_mutations", "test_generation", "test_replay", "test_checks")
     suites = [unittest.defaultTestLoader.loadTestsFromName(module) for module in modules]
     counts = {name: suite.countTestCases() for name, suite in zip(modules, suites)}
+    # Preserve required acceptance branches even if another suite remains nonempty.
+    required = {
+        "test_mutations": {"test_detect_" + name for name in
+                           ("stale_rhs", "stale_K", "swapped_indexing", "wrong_units",
+                            "mirrored_flux", "missing_die", "tampered_evidence")}
+                          | {"test_duplicate_evidence_keys_rejected_before_parsing_can_hide_them"},
+        "test_generation": {"test_seed_reproduces_input_bytes_and_twenty_versions",
+                            "test_non_square_all_cells_and_inverse_permutations"}
+                           | {f"test_batch_{n}_{g}" for n in (32, 64)
+                              for g in ("same_operator", "changed_operator", "mixed")},
+        "test_replay": {"test_incremental_same_discretization_scalar",
+                        "test_incremental_same_discretization_diag3",
+                        "test_online_freeze_before_reconstruction_and_next_delivery",
+                        "test_commuting_edit_paths_match_full_reconstruction",
+                        "test_batch_identity_grouping_checks_each_rhs_and_recovered_field"},
+        "test_checks": {"test_layered_1d_independent_thermal_resistance",
+                        "test_diag3_affine_checks_each_face_flux",
+                        "test_mms_three_consecutive_refinements_and_observed_order",
+                        "test_report_costs_estimator_qualification_and_gaps"}
+                       | {f"test_error_and_total_cost_{kind}" for kind in
+                          ("interlayer_oblique_gradient", "layered_1d", "local_source", "local_refinement")},
+    }
+
+    def names(suite):
+        found = set()
+        for test in suite:
+            if isinstance(test, unittest.TestSuite):
+                found.update(names(test))
+            else:
+                found.add(test.id().rsplit(".", 1)[-1])
+        return found
+
+    for name, suite in zip(modules, suites):
+        missing = required[name] - names(suite)
+        if missing:
+            raise AssertionError(f"Required acceptance branches missing: {name}: {sorted(missing)}")
     if not all(counts.values()):
         raise AssertionError(f"Empty required suite: {counts}")
     result = unittest.TextTestRunner(verbosity=2).run(unittest.TestSuite(suites))
