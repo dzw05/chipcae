@@ -138,6 +138,9 @@ def vectors():
         d = 'A' if c == 7 else 'B' if c == 8 else 'C'
         f['cells'].append(dict(cell_id=c, block_id=0, die_id=d, volume=1,
                                center=[i+.5, j+.5, k+.5], Q=0, T=300))
+    # Complete the physical mapping after expanding from two to 24 CVs.
+    f['equation'].update(dof_cv=list(range(24)), cv_dof=list(range(24)),
+                         rhs=[0]*24, x=[0]*24)
     f['selected_die'] = 'A'
     add('topology.no_row_wrap', 'neighbors.ids', ['C'], f)
     f['index_queries'] = [[i, j, k] for j, i, k in itertools.product(range(3), range(2), range(4))]
