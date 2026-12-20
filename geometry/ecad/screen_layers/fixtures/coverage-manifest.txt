@@ -88,3 +88,11 @@ E.remove.projection
 E.remove.recovery
 E.remove.risks
 E.roundtrip
+X.archive.checksum
+X.archive.trailing
+X.archive.truncated
+X.archive.version
+X.axis_boundary
+X.axis_order
+X.die_overlap
+X.via_permutation

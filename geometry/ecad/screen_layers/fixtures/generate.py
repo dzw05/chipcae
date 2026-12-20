@@ -19,5 +19,7 @@ cases += [f"E.remove.{s}" for s in ("layout", "equivalent", "projection", "recov
 cases += [f"B.{field}.{s}" for field in ("thickness", "dbu") for s in ("nan", "inf", "negative")]
 cases += [f"E.record_missing.{s}" for s in ("version", "source", "sha256")]
 cases += ["E.empty_risks_allowed", "E.binary64", "B.map_duplicate"]
+cases += ["X.via_permutation", "X.die_overlap", "X.axis_order", "X.axis_boundary"]
+cases += [f"X.archive.{s}" for s in ("truncated", "checksum", "trailing", "version")]
 assert len(cases) == len(set(cases))
 Path(__file__).with_name("coverage-manifest.txt").write_text("\n".join(sorted(cases)) + "\n")

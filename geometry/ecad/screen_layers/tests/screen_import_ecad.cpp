@@ -719,6 +719,34 @@ int main(int argc, char** argv) {
                                              }),
                 "duplicate-key mapping diagnostic lost");
     });
+    run("X.via_permutation", [&] {
+        auto f = viafixture();
+        const auto before = sl::serialize_v1(accepted(f));
+        std::reverse(f.model.layers.begin(), f.model.layers.end());
+        require(sl::serialize_v1(accepted(f)) == before,
+                "via storage order changed canonical projection");
+    });
+    for (const std::string corruption : {"truncated", "checksum", "trailing", "version"})
+        run("X.archive." + corruption, [&] {
+            auto bytes = sl::serialize_v1(accepted(m2(dir)));
+            if (corruption == "truncated")
+                bytes.resize(bytes.size() / 2);
+            if (corruption == "checksum")
+                bytes.back() ^= 1;
+            if (corruption == "trailing")
+                bytes += "extra";
+            if (corruption == "version")
+                bytes[0] = 'X';
+            const auto r = sl::deserialize_v1(bytes);
+            require(!r.projection && !r.diagnostics.empty(), "damaged archive accepted");
+        });
+    run("X.die_overlap", [&] {
+        auto f = m2(dir);
+        f.context.dies[1].rect_um = f.context.dies[0].rect_um;
+        rejected(f, "D2", "rect_um");
+    });
+    negative("X.axis_order", [](auto& f) { f.context.x_um[1] = 0; }, "synthetic", "x_um");
+    negative("X.axis_boundary", [](auto& f) { f.context.y_um.back() = 320; }, "synthetic", "dbu_m");
     if (expected.empty() || executed != expected) {
         ++failed;
         for (const auto& id : expected)
