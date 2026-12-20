@@ -5,6 +5,7 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <sstream>
 #include <stdexcept>
 #include <string_view>
 
@@ -193,6 +194,113 @@ void invalid_fields(Suite& s) {
     });
 }
 
+void additional_cases(Suite& s, const std::filesystem::path& output) {
+    s.reject("wrong-kind", [](Field& f) { f.temperature_kind = "absolute_C"; });
+    s.reject("negative-absolute", [](Field& f) { f.temperature.front() = -1; });
+    s.reject("nonfinite-centroid",
+             [](Field& f) { f.centroid_m[0][0] = std::numeric_limits<double>::quiet_NaN(); });
+    s.reject("wrong-volume", [](Field& f) { f.volume_m3[0] *= 2; });
+    s.reject("wrong-centroid", [](Field& f) { f.centroid_m[0][0] *= 1.5; });
+    s.reject("off-axis", [](Field& f) { f.parts.front().hi_m[0] *= 0.5; });
+    s.reject("duplicate-side", [](Field& f) {
+        f = ownership();
+        f.bindings[2].side = f.bindings[1].side;
+    });
+    s.reject("duplicate-spot",
+             [](Field& f) { f.sources[0].active.push_back(f.sources[0].active.front()); });
+    s.reject("spot-outside", [](Field& f) { f.sources[0].active.front().rect_um[2] = 5; });
+    s.reject("spot-inf", [](Field& f) {
+        f.sources[0].active.front().rect_um[2] = std::numeric_limits<double>::infinity();
+    });
+    s.reject("negative-injection", [](Field& f) { f.source_W[1] = -1; });
+    s.reject("invalid-utf8", [](Field& f) { f.bindings.front().material = "\xED\xA0\x80"; });
+    s.reject("invalid-subcell", [](Field& f) { f.parts.front().subcell = 1; });
+    s.reject("missing-input", [](Field& f) { f.sources.clear(); });
+    s.reject("bad-csr-row", [](Field& f) {
+        f = multipart();
+        f.part = {2, 0, 1};
+    });
+    s.reject("wrong-layout-tag", [](Field& f) { f.method = "cc_struct_tpfa/2"; });
+    s.run("overflow-reference", [] {
+        auto p = nonsquare();
+        p.reference_K = std::numeric_limits<double>::max();
+        p.arrays.temperature[0] = *p.reference_K;
+        auto n = normalize(p);
+        require(!n.field, "accepted overflowing reference");
+        error_is(n.error, "INPUT_INVALID");
+    });
+    s.run("double-normalization", [] {
+        auto p = nonsquare();
+        p.arrays.temperature_kind = "absolute_K";
+        auto n = normalize(p);
+        require(!n.field, "added reference to absolute K");
+        error_is(n.error, "INPUT_INVALID");
+    });
+    s.run("bad-prototype", [] {
+        auto p = nonsquare();
+        p.layout = "jik";
+        auto n = normalize(p);
+        require(!n.field, "accepted unrecognized layout");
+        error_is(n.error, "INPUT_INVALID");
+    });
+    s.run("tied-diagnostic", [] {
+        auto f = ties();
+        auto d = diagnose_supplied_snapshots(f, f);
+        require(d && !d->position_risk.has_value() && d->additional_solves == 0,
+                "assumed unique peak for tied maximum");
+    });
+    s.run("changed-side", [] {
+        auto a = weighted(), b = a;
+        b.bindings.front().side = "other";
+        auto d = diagnose_supplied_snapshots(a, b);
+        require(d && d->missing && !d->old_point_delta_K, "read another material side");
+        error_is(*d->missing, "POINT_MISSING");
+        near(d->peak_delta_K, 0, "lost peak delta");
+    });
+    s.run("bad-sink", [] {
+        auto f = weighted();
+        std::ostream bad(nullptr);
+        error_is(api::summarize_dies(f.view(), {}, bad).value(), "PERSISTENCE_FAILED");
+    });
+    s.run("bad-scratch", [&] {
+        auto f = ties();
+        std::ostringstream out;
+        error_is(api::summarize_dies(f.view(), {}, out, {1, output / "absent"}).value(),
+                 "PERSISTENCE_FAILED");
+    });
+    s.run("bad-request", [] {
+        auto f = weighted();
+        Request request{{"r", "D1", "design", {0, 0, 0}, "Si-A", "CV-cell/1"}, "prior"};
+        std::ostringstream out;
+        error_is(api::query_points(f.view(), std::span(&request, 1), out).value(), "INPUT_INVALID");
+        require(out.str().empty(), "emitted malformed request");
+    });
+    s.run("duplicate-saved", [] {
+        Saved saved{{"r", "D1", "design", {0, 0, 0}, "Si-A"}, 0, {1}, 30, -5};
+        std::array records{saved, saved};
+        std::ostringstream out;
+        error_is(lookup_saved_points(records, {}, out).value(), "INPUT_INVALID");
+    });
+    s.run("mapped", [&] {
+        auto f = face();
+        Request request{{"old", "D1", "material", {4, 5, 6}, "old-side"}, "mapped"};
+        CorrespondenceV1 map{request.key, "placement/1", "Si-A", {1, 0.5, 0.5}};
+        std::ofstream out(output / "mapped.json");
+        checked(api::query_points(f.view(), std::span(&request, 1), out, std::span(&map, 1)));
+    });
+    auto f = grid({0, 2, 5}, {0, 2, 4});
+    f.temperature = {310, 321, 330, 320};
+    f.sources[0].active = {{"b", {1, 1, 4, 4}, 0.5}, {"a", {0, 2, 3, 4}, 0.5}};
+    s.report("rectangles", f, 1);
+    std::reverse(f.sources[0].active.begin(), f.sources[0].active.end());
+    std::reverse(f.bindings[0].parts.begin(), f.bindings[0].parts.end());
+    s.report("rectangles-reversed", f, 3);
+    auto escaped = weighted();
+    escaped.sources.front().die = "D\\\"\n";
+    escaped.bindings.front().die = escaped.sources.front().die;
+    s.report("escaped", escaped);
+}
+
 void readouts(Suite& s) {
     s.report("weighted", weighted());
     s.report("ownership", ownership());
@@ -277,6 +385,7 @@ int main(int argc, char** argv) {
     risk("cooling", -std::nextafter(0.1, 1.0), true);
     invalid_fields(s);
     readouts(s);
+    additional_cases(s, argv[1]);
     s.report("million", million(), 8192);
     return s.status();
 }

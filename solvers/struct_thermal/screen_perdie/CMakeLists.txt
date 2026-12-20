@@ -8,6 +8,9 @@ if(NOT TARGET Kokkos::kokkos)
     # Also support a sibling deps install and compiler-specific prefixes
     # alongside a toolchain already supplied through CMAKE_PREFIX_PATH.
     set(perdie_prefixes "${CMAKE_CURRENT_SOURCE_DIR}/../../../../deps/kokkos")
+    if(jsoncons_ROOT)
+        list(APPEND perdie_prefixes "${jsoncons_ROOT}/../kokkos")
+    endif()
     if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
         string(REGEX MATCH "^[0-9]+" gcc_major "${CMAKE_CXX_COMPILER_VERSION}")
         file(TO_CMAKE_PATH "$ENV{CMAKE_PREFIX_PATH}" env_prefixes)

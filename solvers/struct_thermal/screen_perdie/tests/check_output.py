@@ -1,4 +1,5 @@
 """Independent checks on serialized audit-data §6 records. Run by CTest."""
+import hashlib
 import json
 import math
 import re
@@ -86,6 +87,43 @@ def volume(row, um3):
         near(row["volume_m3"] / 1e-18, um3, "volume (um^3)")
 
 
+def audit(data, values):
+    evidence = data["evidence"]
+    fields(evidence, "field_sha256 metrics")
+    raw = b"".join(struct.pack("<d", t) for t in values)
+    require(evidence["field_sha256"] == hashlib.sha256(raw).hexdigest(),
+            "digest must cover absolute K in part order")
+    keys = []
+    for metric in evidence["metrics"]:
+        fields(metric, "die_id metric source position_ambiguous coverage risks missing next_action")
+        keys.append((metric["die_id"], metric["metric"]))
+        require("UNVERIFIED" in metric["risks"], "unverified evidence promoted")
+    require(keys and keys == sorted(set(keys)), "unordered or duplicate metric keys")
+
+
+def rectangles(data):
+    row, = dies(data)
+    audit(data, [310, 330, 321, 320])
+    outside = row["outside_spot"]
+    volume(outside, 9)
+    point(outside["peak"], 1, [2], (3, 0.5, 0.5), 47.85)
+    require([p["cv_id"] for p in row["candidates"]] == [2, 1, 3, 0], "lost covered peak")
+
+
+def mapped(data):
+    value = probe(data, ["mapped"], [4, 5, 6], frame="material", side="old-side")
+    point(value, 1, [0, 1], (1, 0.5, 0.5), 44.85)
+    audit(data, [318, 307])
+    require(any(m["die_id"] == "D1" and m["position_ambiguous"] is True
+                for m in data["evidence"]["metrics"]), "no mapped ambiguity evidence")
+
+
+def escaped(data):
+    name = 'D\\"\n'
+    row, = dies(data, (name,))
+    require(row["candidates"][0]["die_id"] == name, "escaped candidate id was changed")
+
+
 def weighted(data):
     row, = dies(data)
     volume(row, 4)
@@ -125,6 +163,7 @@ def ownership(data):
 
 def ties(data):
     row, = dies(data)
+    require(any(m["position_ambiguous"] for m in data["evidence"]["metrics"]), "lost tied peak evidence")
     a, b, almost, cold = row["candidates"]
     point(a, 2, [1], (0.5, 1.5, 0.5), 46.85)
     point(b, 1, [2], (1.5, 0.5, 0.5), 46.85)
@@ -138,6 +177,8 @@ def ties(data):
 def multipart(data):
     row, = dies(data)
     volume(row, 3)
+    audit(data, [320, 300, 320])
+    require(any("first part" in r for r in row["risks"]), "no multipart fallback explanation")
     near(row["mean_C"], 40.18333333333333, "multipart CV counted twice")
     coordinates(row["peak_xyz_um"], (0.5, 0.5, 0.5))
     hot, cold = row["candidates"]
@@ -244,6 +285,11 @@ DIRECT = set("""
     bad-cv wrong-inverse bad-offset truncated-field truncated-source nonmonotone-axis
     nan-temperature infinite-power zero-volume negative-volume dimension-overflow
     sum-overflow unpermuted
+    wrong-kind negative-absolute nonfinite-centroid wrong-volume wrong-centroid
+    off-axis duplicate-side duplicate-spot spot-outside spot-inf
+    negative-injection invalid-subcell missing-input bad-csr-row wrong-layout-tag
+    overflow-reference double-normalization bad-prototype tied-diagnostic changed-side
+    bad-sink bad-scratch bad-request duplicate-saved
 """.split())
 REPORTS = {
     "weighted": weighted, "ownership": ownership, "reordered": ownership,
@@ -251,7 +297,8 @@ REPORTS = {
     "no-spots": lambda data: outside(data, 100, 5),
     "union": lambda data: outside(data, 20, 9),
     "covered": lambda data: outside(data, 0, None),
-    "probes": probes, "history": history,
+    "probes": probes, "history": history, "mapped": mapped, "escaped": escaped,
+    "rectangles": rectangles, "rectangles-reversed": rectangles,
 }
 REQUIRED = DIRECT | REPORTS.keys() | {"million"}
 
@@ -315,7 +362,8 @@ def check_run(exe, directory):
         million(directory / "million.json")
     except (AssertionError, ValueError, TypeError, KeyError, OSError) as exc:
         errors.append(f"million: {exc}")
-    for first, second in (("ties", "ties-wide"), ("ownership", "reordered")):
+    for first, second in (("ties", "ties-wide"), ("ownership", "reordered"),
+                          ("rectangles", "rectangles-reversed")):
         if (directory / (first + ".json")).read_bytes() != (directory / (second + ".json")).read_bytes():
             errors.append(f"{first} and {second}: different ordered output")
     for error in errors:
