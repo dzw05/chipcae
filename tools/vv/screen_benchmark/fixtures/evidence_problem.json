@@ -1,0 +1,50 @@
+{
+  "schema": "screen-benchmark-network/1",
+  "id": "synthetic-A",
+  "description": "Two unit conductances to fixed datum, one shared unit conductance, unit source on first node.",
+  "operator": [
+    [
+      2,
+      -1
+    ],
+    [
+      -1,
+      2
+    ]
+  ],
+  "rhs_W": [
+    1,
+    0
+  ],
+  "indexing": [
+    0,
+    1
+  ],
+  "dies": [
+    "Die-a",
+    "die-a"
+  ],
+  "cell_to_die": [
+    "Die-a",
+    "die-a"
+  ],
+  "expected_binding": {
+    "case_id": "synthetic-A",
+    "operator_id": "op-a",
+    "request_id": "req-a"
+  },
+  "expected_reuse": {
+    "retained": [
+      "M",
+      "K",
+      "b"
+    ],
+    "rebuilt": [
+      "L",
+      "recovery"
+    ]
+  },
+  "method": "synthetic/1",
+  "method_version": "1",
+  "unit": "W"
+}
