@@ -4,6 +4,7 @@
 #include <stdexcept>
 
 namespace screen_account_check {
+void canonical_numbers(Json& value);
 namespace {
 Json row(const std::string& id,
          const Json& expected,
@@ -84,6 +85,7 @@ Report make_report(const Json& input, const Accounting& result) {
             : 0;
     cost["solver_calls"] = 0;
     cost["failed"] = failed;
+    canonical_numbers(out);
     return {out, failed};
 }
 Report check_arrays(const Json& input) {

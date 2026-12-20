@@ -358,10 +358,11 @@ void account(const Fixture& f, Accounting& a) {
                 power += c.power;
             }
         Json candidates = Json::array();
+        std::vector<std::size_t> peak_ids;
         std::set<std::string> neighbors;
         for (std::size_t c = 0; c < n; ++c) {
             if (cells[c].die == die && cells[c].temperature == peak)
-                candidates.push_back(cells[c].id);
+                peak_ids.push_back(cells[c].id);
             const auto at = coordinates(f, c);
             for (std::size_t d = 0; d < 3; ++d)
                 if (at[d] + 1 < f.sizes[d]) {
@@ -372,7 +373,16 @@ void account(const Fixture& f, Accounting& a) {
                         neighbors.insert(cells[c].die);
                 }
         }
+        std::sort(peak_ids.begin(), peak_ids.end());
+        for (const auto id : peak_ids)
+            candidates.push_back(id);
         Json r;
+        r["new_peak"] = candidates[0];
+        double outside_peak = -INFINITY;
+        for (std::size_t c = 0; c < n; ++c)
+            if (cells[c].die == die && outside[c] > 0)
+                outside_peak = std::max(outside_peak, cells[c].temperature);
+        r["outside_spot_peak"] = std::isfinite(outside_peak) ? Json(outside_peak) : Json::null();
         r["die_id"] = die;
         r["volume"] = volume;
         r["power"] = power;
