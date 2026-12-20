@@ -26,6 +26,10 @@ if(CHIPCAE_BUILD_TESTS)
     target_include_directories(screen_receipt_fixture_driver PRIVATE "${SCREEN_REPO_ROOT}/io/include" "${SCREEN_REPO_ROOT}/core/include")
     target_compile_options(screen_receipt_fixture_driver PRIVATE
         $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall;-Wextra;-Wpedantic;-Werror>)
+    add_custom_target(screen_receipt_hmm_regression
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/hmm_package.py"
+        "$<TARGET_FILE:screen_receipt_fixture_driver>" "${CMAKE_CURRENT_SOURCE_DIR}/fixtures" "${CMAKE_CURRENT_BINARY_DIR}"
+        DEPENDS screen_receipt_fixture_driver VERBATIM)
     add_test(NAME screen_coupling_receipt COMMAND "${Python3_EXECUTABLE}" -B
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_acceptance.py"
         --driver "$<TARGET_FILE:screen_receipt_fixture_driver>"
