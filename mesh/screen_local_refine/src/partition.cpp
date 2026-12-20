@@ -187,6 +187,7 @@ PatchMeshV1 build_patch(const PatchInputV1& in) {
     } catch (const std::exception& e) {
         PatchMeshV1 m;
         m.error = e.what();
+        m.code = chipcae::ErrorCode::INPUT_INVALID;
         return m;
     }
 }

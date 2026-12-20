@@ -4,6 +4,19 @@
 #include <cmath>
 #include <set>
 namespace chipcae::mesh::screen_local_refine {
+namespace {
+struct Runtime {
+    bool owner = !Kokkos::is_initialized();
+    Runtime() {
+        if (owner)
+            Kokkos::initialize();
+    }
+    ~Runtime() {
+        if (owner && Kokkos::is_initialized())
+            Kokkos::finalize();
+    }
+};
+} // namespace
 ProjectionV1 project_sources(const PatchMeshV1& mesh, const std::vector<Source>& sources) {
     ProjectionV1 out;
     if (!mesh.ok)
@@ -42,9 +55,8 @@ ProjectionV1 project_sources(const PatchMeshV1& mesh, const std::vector<Source>&
                 centers.push_back(center);
             }
         }
-    bool own = !Kokkos::is_initialized();
-    if (own)
-        Kokkos::initialize();
+    static Runtime runtime;
+    (void)runtime;
     {
         Kokkos::View<double* [11]> data("projection", out.entries.size());
         auto h = Kokkos::create_mirror_view(data);
@@ -78,8 +90,6 @@ ProjectionV1 project_sources(const PatchMeshV1& mesh, const std::vector<Source>&
             }
         }
     }
-    if (own)
-        Kokkos::finalize();
     out.ok = true;
     return out;
 }

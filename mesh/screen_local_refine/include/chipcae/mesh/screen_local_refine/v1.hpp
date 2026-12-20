@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <chipcae/core/error_code.hpp>
 #include <cstddef>
 #include <limits>
 #include <string>
@@ -41,6 +42,7 @@ struct Cell {
 struct PatchMeshV1 {
     bool ok{}, skipped{}, eligible{};
     std::string error, reason;
+    chipcae::ErrorCode code{};
     std::vector<Block> blocks;
     std::vector<Cell> cells;
 };
