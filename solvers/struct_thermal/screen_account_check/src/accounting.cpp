@@ -357,7 +357,11 @@ void account(const Fixture& f, Accounting& a) {
                 sum += c.volume * c.temperature;
                 peak = std::max(peak, c.temperature);
                 power += c.power;
+                need(std::isfinite(volume) && std::isfinite(sum) && std::isfinite(power),
+                     "validation.finite");
             }
+        const double mean = sum / volume;
+        need(std::isfinite(mean) && std::isfinite(peak), "validation.finite");
         Json candidates = Json::array();
         std::vector<std::size_t> peak_ids;
         std::set<std::string> neighbors;
@@ -387,7 +391,7 @@ void account(const Fixture& f, Accounting& a) {
         r["die_id"] = die;
         r["volume"] = volume;
         r["power"] = power;
-        r["mean"] = sum / volume;
+        r["mean"] = mean;
         r["peak"] = peak;
         r["candidates"] = candidates;
         r["neighbors"] = Json::array();

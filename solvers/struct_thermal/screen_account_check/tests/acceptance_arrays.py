@@ -195,6 +195,17 @@ def run(exe):
     assert set(ids)==set(required) and len(ids)==len(set(ids)), 'array inventory missing/duplicate'
     bad=fixture(); bad['blocks'][0]['source_id']=99
     cases.append(('regression.block_source_reference',bad,0,'validation.reference'))
+    for name, temperature, width, diagnostic in [
+        ('sum', 2.0**1023, 1, 'validation.finite'),
+        ('product', 2.0**1023, 2, 'validation.finite'),
+        ('finite', 2.0**1022, 1, None),
+    ]:
+        bad=fixture()
+        bad['axes']['x']=[0,width,2*width]
+        bad['equation'].update(reference=temperature, x=[0]*2, gx_W_K=[2/width,0])
+        for i,c in enumerate(bad['cells']):
+            c.update(T=temperature,volume=width,center=[(i+.5)*width,.5,.5])
+        cases.append(('regression.mean_'+name,bad,0,diagnostic))
     from harness_integrity import validate_row
     failures=0
     wall_started=time.monotonic(); peak_rss=0; exchange_bytes=0
@@ -229,6 +240,8 @@ def run(exe):
                     assert exact(q['cell_balance'],[0]*len(f['cells']))
                     assert exact(q['original_residual'],[0]*len(f['cells']))
                     assert len(q['faces'])==len(f['equation']['boundaries'])
+                    if name=='regression.mean_finite':
+                        assert exact(q['dies'][0]['mean'],2.0**1022)
                     if name=='linear': assert exact(q['side_power'],[4,-4,0,0,0,0])
                     if name=='constant':
                         assert all(face['outward']==0 and face['face_T']==300 for face in q['faces'])
