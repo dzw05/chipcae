@@ -136,7 +136,7 @@ ResultV1 check_interfaces(const J& d) try {
         const double value = number(d, key);
         if (value < 0 || std::trunc(value) != value ||
             value >= static_cast<double>(std::numeric_limits<std::size_t>::max()))
-            return bad(key);
+            return bad("right_layer");
     }
     const auto l = d.at("left_layer").as<std::size_t>(), r = d.at("right_layer").as<std::size_t>();
     if (l >= d.at("z").size() - 1 || r >= d.at("z").size() - 1 || r != l + 1)
