@@ -43,7 +43,7 @@ if(CHIPCAE_BUILD_TESTS)
     chipcae_set_warnings(screen_import_ecad_driver)
     file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/screen-dependency.txt"
         CONTENT "chipcae::geometry_ecad\n")
-    add_test(NAME screen_import_ecad COMMAND ${CMAKE_COMMAND}
+    add_test(NAME screen_import_ecad COMMAND cmake
         "-DDRIVER=$<TARGET_FILE:screen_import_ecad_driver>"
         "-DFIXTURES=${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
         "-DLEAF=${CMAKE_CURRENT_SOURCE_DIR}"
