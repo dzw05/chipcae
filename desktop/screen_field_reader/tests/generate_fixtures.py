@@ -62,7 +62,8 @@ def generate(spec, root):
             f['struct/dof_cv'][begin:end] = c
     with h5py.File(artifacts / 'field.vtkhdf', 'w') as f:
         g = f.create_group('VTKHDF')
-        g.attrs['Type'] = 'UnstructuredGrid'
+        # VTKHDF Type is a fixed-width ASCII attribute (also required by legacy IO).
+        g.attrs['Type'] = np.bytes_('UnstructuredGrid')
         g.attrs['Version'] = np.array([2, 8], dtype='<i4')
         for k, v in binding.items():
             g.attrs[k] = v

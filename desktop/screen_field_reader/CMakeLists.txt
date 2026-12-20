@@ -39,7 +39,7 @@ add_library(screen_field_reader STATIC src/Reader.cpp src/SelectionModel.cpp
     src/ReaderWidget.cpp src/ResultSessionAdapter.cpp)
 target_compile_features(screen_field_reader PUBLIC cxx_std_20)
 target_include_directories(screen_field_reader PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_link_libraries(screen_field_reader PUBLIC Qt6::Widgets PRIVATE HDF5::HDF5 ${reader_results_target})
+target_link_libraries(screen_field_reader PUBLIC Qt6::Widgets VTK::CommonCore PRIVATE HDF5::HDF5 ${reader_results_target})
 target_compile_options(screen_field_reader PRIVATE
     $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall;-Wextra;-Wpedantic>
     $<$<AND:$<BOOL:${CHIPCAE_WARNINGS_AS_ERRORS}>,$<CXX_COMPILER_ID:GNU,Clang,AppleClang>>:-Werror>)

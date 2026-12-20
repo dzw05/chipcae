@@ -297,6 +297,22 @@ herr_t links(hid_t group, const char* name, const H5L_info_t* info, void* contex
         reason = "forbidden HDF alias";
         return 1;
     }
+    if (object.type == H5O_TYPE_DATASET) {
+        const auto ds = H5Dopen2(group, name, H5P_DEFAULT);
+        const auto props = ds < 0 ? -1 : H5Dget_create_plist(ds);
+        if (props < 0)
+            reason = "invalid HDF dataset";
+        else if (H5Pget_external_count(props) > 0)
+            reason = "external dataset: /" + QString::fromUtf8(name);
+        else if (H5Pget_layout(props) == H5D_VIRTUAL)
+            reason = "virtual dataset: /" + QString::fromUtf8(name);
+        if (props >= 0)
+            H5Pclose(props);
+        if (ds >= 0)
+            H5Dclose(ds);
+        if (!reason.isEmpty())
+            return 1;
+    }
     return 0;
 }
 void checkLinks(hid_t file) {
@@ -638,6 +654,20 @@ OpenResult Reader::open(const PublishedResultContext& ctx) const {
         data->regions.resize(count);
         std::vector<double> volumes(count);
         std::vector<bool> seen(count, false);
+        // Establish the complete unique key set before joining any dependent values.
+        for (std::uint64_t begin = 0; begin < count; begin += 65536) {
+            auto chunk =
+                ids.read<std::int64_t>(begin, std::min<std::uint64_t>(65536, count - begin));
+            for (auto id : chunk) {
+                if (id < 0 || static_cast<std::uint64_t>(id) >= count)
+                    fail("missing cv_id reference");
+                auto c = static_cast<std::size_t>(id);
+                if (seen[c])
+                    fail("duplicate cv_id reference");
+                seen[c] = true;
+            }
+        }
+
         for (std::uint64_t begin = 0; begin < count; begin += 65536) {
             auto n = std::min<std::uint64_t>(65536, count - begin);
             auto t = temp.read<double>(begin, n), v = volume.read<double>(begin, n);
@@ -668,12 +698,7 @@ OpenResult Reader::open(const PublishedResultContext& ctx) const {
             auto cv = ids.read<std::int64_t>(begin, n), r = fr.read<std::int64_t>(begin, n);
             auto t = ft.read<double>(begin, n), v = fv.read<double>(begin, n);
             for (std::size_t i = 0; i < n; ++i) {
-                if (cv[i] < 0 || static_cast<std::uint64_t>(cv[i]) >= count)
-                    fail("missing cv_id reference");
                 auto c = static_cast<std::size_t>(cv[i]);
-                if (seen[c])
-                    fail("duplicate cv_id reference");
-                seen[c] = true;
                 if (!owners.contains(r[i]))
                     fail("missing native_region_id reference");
                 if (r[i] != data->regions[c] ||
@@ -694,6 +719,66 @@ OpenResult Reader::open(const PublishedResultContext& ctx) const {
             nc.read<std::int64_t>(0, 1)[0] != static_cast<std::int64_t>(count) ||
             ni.read<std::int64_t>(0, 1)[0] != static_cast<std::int64_t>(count * 8))
             fail("VTK geometry count mismatch");
+        H pointData(H5Dopen2(field.id, "/VTKHDF/Points", H5P_DEFAULT), H5Dclose);
+        H pointType(H5Dget_type(pointData.id), H5Tclose),
+            pointSpace(H5Dget_space(pointData.id), H5Sclose);
+        hsize_t pointShape[2]{};
+        if (H5Tequal(pointType.id, H5T_IEEE_F64LE) <= 0 ||
+            H5Sget_simple_extent_ndims(pointSpace.id) != 2)
+            fail("invalid VTK points");
+        H5Sget_simple_extent_dims(pointSpace.id, pointShape, nullptr);
+        if (pointShape[0] != points || pointShape[1] != 3)
+            fail("invalid VTK point shape");
+        for (hsize_t begin = 0; begin < points; begin += 65536) {
+            hsize_t size = std::min<hsize_t>(65536, points - begin), start[2]{begin, 0},
+                    shape[2]{size, 3};
+            H memory(H5Screate_simple(2, shape, nullptr), H5Sclose);
+            std::vector<double> values(static_cast<std::size_t>(size * 3));
+            if (H5Sselect_hyperslab(pointSpace.id, H5S_SELECT_SET, start, nullptr, shape, nullptr) <
+                    0 ||
+                H5Dread(pointData.id,
+                        H5T_NATIVE_DOUBLE,
+                        memory.id,
+                        pointSpace.id,
+                        H5P_DEFAULT,
+                        values.data()) < 0)
+                fail("invalid VTK points");
+            for (hsize_t i = 0; i < size; ++i) {
+                auto p = begin + i;
+                std::array<std::uint64_t, 3> coordinate{
+                    (p / lengths[2]) % lengths[0], p / (lengths[0] * lengths[2]), p % lengths[2]};
+                for (std::size_t d = 0; d < 3; ++d)
+                    if (std::bit_cast<std::uint64_t>(values[i * 3 + d]) !=
+                        std::bit_cast<std::uint64_t>(data->axes[d][coordinate[d]]))
+                        fail("VTK points differ from actual axes");
+            }
+        }
+        H types(H5Dopen2(field.id, "/VTKHDF/Types", H5P_DEFAULT), H5Dclose);
+        H typeType(H5Dget_type(types.id), H5Tclose), typeSpace(H5Dget_space(types.id), H5Sclose);
+        hsize_t typeCount = 0;
+        if (H5Tequal(typeType.id, H5T_STD_U8LE) <= 0 ||
+            H5Sget_simple_extent_ndims(typeSpace.id) != 1)
+            fail("invalid VTK cell types");
+        H5Sget_simple_extent_dims(typeSpace.id, &typeCount, nullptr);
+        if (typeCount != count)
+            fail("invalid VTK cell type shape");
+        for (hsize_t begin = 0; begin < count; begin += 65536) {
+            hsize_t size = std::min<hsize_t>(65536, count - begin);
+            H memory(H5Screate_simple(1, &size, nullptr), H5Sclose);
+            std::vector<unsigned char> values(static_cast<std::size_t>(size));
+            if (H5Sselect_hyperslab(typeSpace.id, H5S_SELECT_SET, &begin, nullptr, &size, nullptr) <
+                    0 ||
+                H5Dread(types.id,
+                        H5T_NATIVE_UCHAR,
+                        memory.id,
+                        typeSpace.id,
+                        H5P_DEFAULT,
+                        values.data()) < 0)
+                fail("invalid VTK cell types");
+            for (auto value : values)
+                if (value != 12)
+                    fail("unsupported VTK cell type", "UNSUPPORTED");
+        }
         Dataset offsets(field.id, "/VTKHDF/Offsets", false),
             connectivity(field.id, "/VTKHDF/Connectivity", false);
         offsets.expect(count + 1);

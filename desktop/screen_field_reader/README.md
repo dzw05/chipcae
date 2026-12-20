@@ -95,3 +95,9 @@ this structured-table seam and must not be represented as accepted numerical cap
 
 See EVIDENCE.md for the per-method missing evidence and conflicts requiring Zhiwei's ruling.
 Main-window wiring remains the screen_product_bind card; two-version comparison is excluded.
+
+The VTK fixture generator now emits the format's fixed-width ASCII Type attribute.
+The test-first generator used a variable-length Python string, which the unchanged legacy
+ResultSession correctly rejects. This encoding correction does not change any independent
+axis, cell, identity, diagnostic, temperature or chunk expectation; the aggregate additionally
+asserts successful legacy VTK consumption in the existing non-square case.
