@@ -98,13 +98,15 @@ def axis(n, split, end):
 
 def generate():
     yield "#pragma once"
+    yield "#include <array>"
+    yield "#include <vector>"
     yield "namespace acceptance::fixtures {"
     yield "struct Case { const char *name, *json, *expected; };"
     yield "inline constexpr Case cases[] = {"
     for name, case, status in validation_vectors():
         yield f'{{"{name}", R"json({case})json", "{status}"}},'
     yield "};"
-    yield "inline const std::array<Field, 3> grids[] = {"
+    yield "inline const std::array<std::vector<double>, 3> grids[] = {"
     for nx, ny in [(20, 25), (50, 100), (100, 100)]:
         yield "{{" + ",".join([axis(nx, 160, 320), axis(ny, 160, 240), axis(10, 40, 80)]) + "}},"
     yield "};"
