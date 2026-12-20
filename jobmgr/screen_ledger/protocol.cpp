@@ -17,6 +17,7 @@ Json parse_strict(std::string_view bytes) {
         const std::string owned(bytes);
         jsoncons::json_string_cursor cursor{owned};
         std::vector<std::set<std::string>> keys;
+        std::string duplicate, addressing, current_key;
         for (; !cursor.done(); cursor.next()) {
             const auto& e = cursor.current();
             switch (e.event_type()) {
@@ -28,14 +29,23 @@ Json parse_strict(std::string_view bytes) {
                 break;
             case jsoncons::staj_event_type::key: {
                 const auto k = e.get<std::string>();
-                if (!keys.back().insert(k).second)
-                    throw Rejection("INPUT_INVALID", "envelope", "", "/" + k, "duplicate JSON key");
+                if (!keys.back().insert(k).second && duplicate.empty())
+                    duplicate = "/" + k;
+                current_key = k;
                 break;
             }
+            case jsoncons::staj_event_type::string_value:
+                if (keys.size() == 1 && current_key == "request_id")
+                    addressing = e.get<std::string>();
+                current_key.clear();
+                break;
             default:
                 break;
             }
         }
+        if (!duplicate.empty())
+            throw Rejection(
+                "INPUT_INVALID", "envelope", addressing, duplicate, "duplicate JSON key");
         return Json::parse(bytes);
     } catch (const Rejection&) {
         throw;

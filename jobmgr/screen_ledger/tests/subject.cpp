@@ -26,7 +26,13 @@ int main() {
                 reply = ledger->poll(request);
             else if (action == "numeric_gate")
                 reply = numeric_gate(text(request, "gate"), request.at("values"));
-            else if (action == "canonical")
+            else if (action == "ordering") {
+                const auto& f = request.at("fixture");
+                reply = ordering(f.at("nx").as<std::uint64_t>(),
+                                 f.at("ny").as<std::uint64_t>(),
+                                 f.at("nz").as<std::uint64_t>(),
+                                 request.at("case"));
+            } else if (action == "canonical")
                 reply = hashes(
                     text(request, "case_bytes"), request.at("snapshot"), request.at("command"));
             else if (action == "history_reopen")
@@ -35,8 +41,7 @@ int main() {
                 reply = history.list();
             else if (action == "history_summary")
                 reply = history.summary(text(request, "native_id"));
-            else if (action == "new_receipt_missing")
-                reply["status"] = "rejected";
+
             else
                 throw std::runtime_error("private adapter control not implemented: " + action);
         } catch (const std::exception& e) {

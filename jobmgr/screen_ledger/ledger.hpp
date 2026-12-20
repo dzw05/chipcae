@@ -7,7 +7,8 @@ namespace chipcae::screen {
 struct Adapters {
     std::function<Json(const Json&)> capability;
     std::function<Json(const Json&)> plan;
-    std::function<Json(const Json&, const Json&)> verify;
+    // Authenticate original start and confirmation files and their durable installation.
+    std::function<Json(const Json&, const Json&)> verify_start;
     std::function<long(const Json&)> launch;
     std::function<void(const Json&)> terminate;
 };

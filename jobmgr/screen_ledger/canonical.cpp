@@ -169,6 +169,29 @@ Json hashes(std::string_view raw, Json snapshot, Json command) {
     r["command_hash"] = digest("command", command);
     return r;
 }
+Json ordering(std::uint64_t nx, std::uint64_t ny, std::uint64_t nz, const Json& value) {
+    if (nx == 0 || ny == 0 || nz == 0 || nx > 1000000 / ny || nx * ny > 1000000 / nz)
+        throw Rejection("INPUT_INVALID", "mesh", "", "", "invalid or overflowing mesh dimensions");
+    Json r = Json::object();
+    r["v3_indices"] = Json::array();
+    r["prototype_indices"] = Json::array();
+    for (std::uint64_t j = 0; j < ny; ++j)
+        for (std::uint64_t i = 0; i < nx; ++i)
+            for (std::uint64_t k = 0; k < nz; ++k) {
+                r["v3_indices"].push_back((j * nx + i) * nz + k);
+                r["prototype_indices"].push_back((i * ny + j) * nz + k);
+            }
+    const auto c = canonical_case(value);
+    r["die_ids"] = Json::array();
+    for (const auto& d : c.at("dies").array_range()) {
+        const auto id = text(d, "die_id");
+        r["die_ids"].push_back(id);
+        r[id + "_power_W"] = d.at("power_W");
+        r[id + "_spots"] = d.at("spots");
+    }
+    r["probes"] = Json::array();
+    return r;
+}
 Json numeric_gate(std::string_view gate, const Json& values) {
     Json r = Json::object();
     r["eligible"] = false;

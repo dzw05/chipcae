@@ -418,7 +418,10 @@ Json Ledger::poll(const Json& e) {
         return Json::object();
     try {
         auto next = state_;
-        if (matching_start(state_.at("attempt"), e) &&
+        const auto verified = adapters_.verify_start
+                                  ? adapters_.verify_start(state_.at("attempt"), e)
+                                  : Json::object();
+        if (matching_start(state_.at("attempt"), verified) &&
             state_.at("call_state").as<std::string>() != "CALLED") {
             const auto cells = state_.at("reserved_cells");
             next["reserved"] = 0;

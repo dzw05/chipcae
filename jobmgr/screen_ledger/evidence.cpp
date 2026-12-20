@@ -22,13 +22,15 @@ bool matching_start(const Json& a, const Json& e) {
                               "command_hash",
                               "process_instance",
                               "intent_sha256"}) {
-            if (!a.contains(k) || !start.contains(k) || !sync.contains(k) ||
-                a.at(k) != start.at(k) || a.at(k) != sync.at(k))
+            if (!a.contains(k) || !start.contains(k) || a.at(k) != start.at(k))
                 return false;
         }
-        if (!start.contains("attempt_no") || !sync.contains("attempt_no") ||
-            start.at("attempt_no") != a.at("attempt_no") ||
-            sync.at("attempt_no") != a.at("attempt_no"))
+        if (!start.contains("attempt_no") || start.at("attempt_no") != a.at("attempt_no"))
+            return false;
+        for (const auto* k : {"attempt_id", "generation", "process_instance"})
+            if (!sync.contains(k) || sync.at(k) != a.at(k))
+                return false;
+        if (text(start, "schema") != "screen/1" || text(sync, "schema") != "screen/1")
             return false;
         if (!a.contains("pid") || start.at("pid") != a.at("pid") || sync.at("pid") != a.at("pid") ||
             e.at("pid") != a.at("pid"))

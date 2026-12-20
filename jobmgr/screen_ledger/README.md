@@ -1,50 +1,66 @@
-# Ledger test-first acceptance
+# Screen ledger implementation status
 
-This directory contains tests, deterministic synthetic data, and a compile stub only.
-It does not implement a ledger or authorize execution. I25@3.2 final signoff governs;
-engineering acceptance, independent numerical verification, product linkage, real samples,
-CUDA, performance and macOS compilation remain unverified.
+This is an incomplete internal leaf implementation of I25@3.2. It is **not ready for
+product integration** and does not satisfy the coupling-ledger brief. The frozen
+final signoff governs; numerical engineering acceptance remains UNVERIFIED.
 
-`tests/subject.cpp` is the deliberately empty test adapter. It accepts newline-delimited
-JSON and returns an explicit unimplemented observation for every action. No expected
-answer or state machine is implemented in it. Replace this stub with a thin binding to
-the production leaf in the implementation pass; do not implement the ledger in the adapter.
-The initial failures prove the production binding is absent, not correctness of any
-future implementation. Later implementation must demonstrate every assertion against
-real persistence, subprocesses and evidence verification.
+`Ledger::handle` parses commands and returns screen/1 envelopes. `Adapters` supplies
+trusted capability lookup, deterministic planning, read-only start-evidence verification,
+and execution ownership. Without these integrations submit cannot dispatch. The test
+adapter currently supplies none of them. Fixture capability names never authorize
+execution. `Process` directly uses PosixSpawner start/terminate/reap and always refuses
+to attest complete tree cleanup: direct-child reaping does not prove containment.
 
-Adapter actions are private test controls, not additions to screen/1. `handle.raw` must
-reach the strict production parser unchanged (including duplicate keys). `open` injects
-read-only verifier, clock, registered aliases and deterministic fixture/fault hooks.
-`poll` advances to the named independently observed barrier. `observe` reads committed
-state and external executor counters; it must never manufacture C start evidence from
-those counters. `close`/recovery must discard the live ledger and reload the durable
-store. `concurrent_handles` starts two callers behind one barrier. Numerical and
-canonical actions call production functions. History actions invoke the production
-legacy adapter as reopen, list, summary; no in-memory substitute is acceptable.
-Material evidence controls install complete synthetic originals; their schema must be
-bound to the frozen appendix during implementation. The test executor and these
-controls must never be compiled into the production adapter.
+Implemented foundations include serialized mutation, a persistent exclusive writer
+lock, immutable non-overwriting transaction installation, file and directory sync,
+request comparison before BUSY, persistent first write-request decisions, reservation
+before intent and handoff, once-only reservation conversion from verified start
+originals, cancellation barrier before termination, typed canonical digests, published
+numeric gate boundaries, non-square index conversion, and native legacy manifest
+listing/summary with missing-field provenance. These are implementation statements,
+not claims that the execution acceptance scenarios have passed.
 
-Fault injection names identify stop points, not simulated verdicts. Persistence hooks
-must cause actual short writes, failed sync/close/install, or child process death.
-Process tests require independent exit status, descendant identity/cleanup and lock
-release observations. The fixture capabilities C1/a/b and GMG-z-A/B are hash vectors
-only. Acceptance execution uses separately injected verifier doubles and cannot enable
-those capabilities in production.
+Persistence layout is `writer.lock`, `transactions/<sequence>.json`, and `objects/`.
+Each transaction contains a complete state snapshot, its digest and previous transaction
+byte digest. The exclusive transaction record is the visibility boundary. Recovery
+validates the chain and reloads decisions; it never invokes launch. Temporary objects
+are ignored. Installation or commit failures block further writes in the live instance.
+The caller must provide an exclusively controlled root directory.
 
-Run standalone with CMake 3.28+, C++20 and Python 3, or add this directory to a small
-parent CMake project after `enable_testing()`. Configure with `CHIPCAE_BUILD_TESTS=ON`,
-build with `cmake --build <external-build> -j2`, then run
-`ctest --test-dir <external-build> -R '^screen_coupling_ledger$' --output-on-failure`.
-Warnings are errors on the C++ test adapter. Missing compiler/Python fails configuration.
-No external production libraries are linked by this compile-stub pass.
+Remaining work is substantial: complete closed nested schema/type validation and full
+stable multi-error diagnostics; aliases and per-task/per-design cumulative limits;
+all required execution request/intent records; independent process instance/resource
+lock/tree containment; authenticated original evidence retention; pre-intent exclusive
+NOT_CALLED closure; immutable streaming attachment installation; receipt/failure and
+plan/construction validation; atomic result binding/index/cost publication and indexed
+readback isolation; and all private subprocess/fault controls. `seal_file` currently
+rejects attachments larger than 1 MiB rather than buffering arbitrary files. No result
+publication path is enabled. Queryability and eligibility remain false.
 
-The checked-in case-ID inventory is independent of discovery at runtime. The aggregate
-requires exact expected/discovered/executed IDs, records every failure, and returns 1
-on failure (never 77). CTest registers exactly one test with labels screen;M6;tierA.
-Timeout is case count times a full 900-second resource-lock window plus 30 seconds
-per case and 60 seconds final overhead; configuration prints the derivation. Each case
-starts in an empty external temporary directory. JSON traces, exchange bytes, elapsed
-time and child native peak RSS are written in the build directory. These are harness
-measurements, not whole-chain performance evidence. Failure traces are retained.
+The legacy adapter reads only the declared native manifest schema and preserves bytes
+and native IDs; it never handles new receipts. Compatibility with the complete old
+product history chain has not been demonstrated. The private acceptance adapter reports
+unsupported controls explicitly. Some acceptance scenarios can pass while submit is
+rejected because their assertions only inspect unchanged counters; such passes are not
+execution/fault-injection coverage. The checked-in acceptance assertions and inventory
+are unchanged.
+
+Standalone verification uses an external build directory:
+
+```sh
+cmake -S jobmgr/screen_ledger -B "$out" -DCHIPCAE_BUILD_TESTS=ON -DSCREEN_REPO_ROOT="$PWD" -DCMAKE_BUILD_TYPE=Release
+cmake --build "$out" -j2
+ctest --test-dir "$out" -j2 -V --output-on-failure --no-tests=error -R '^screen_coupling_ledger$' --output-junit "$out/result.xml"
+```
+
+Parent builds may use add_subdirectory after enable_testing. Dependencies reuse existing
+targets or same-tree sources, never copies. jsoncons is found as a supported CMake
+package or from the same-tree dependency. Private spawner/streaming headers require
+SCREEN_REPO_ROOT even when installed public libraries exist. Missing dependencies fail
+configuration. All compiled sources use C++20 and warnings as errors. Exactly one CTest
+is registered with labels screen;M6;tierA, timeout 209*(900+30)+60=194430 seconds.
+
+macOS Apple clang arm64, real SCREEN_SAMPLE, product linkage, independent numerical
+verification/dual signatures, CUDA, old-chain compatibility and whole-chain performance
+remain unverified. Harness elapsed time/exchange bytes/native child RSS measure only
+the harness. No engineering or performance acceptance is claimed.
