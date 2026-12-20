@@ -4,29 +4,42 @@
 #include <Kokkos_Core.hpp>
 #include <chrono>
 #include <cmath>
+#include <iomanip>
 #include <iostream>
 #include <limits>
 #include <numeric>
 #include <sys/resource.h>
 using namespace chipcae::screen_source::v1;
+namespace {
+bool uniform_million_cells() {
+    std::vector<double> axis(101);
+    for (std::size_t i = 0; i < axis.size(); ++i)
+        axis[i] = double(i);
+    auto start = std::chrono::steady_clock::now();
+    auto result = integrate(axis, axis, axis, {{"uniform", {0, 100, 0, 100, 0, 100}, 1}});
+    long double sum = std::accumulate(result.source_W.begin(), result.source_W.end(), 0.L);
+    const double ledger = result.integrated_W.size() == 1
+                              ? result.integrated_W.front()
+                              : std::numeric_limits<double>::quiet_NaN();
+    std::cout << std::setprecision(17) << "cells=" << result.source_W.size()
+              << " cell_sum_W=" << sum << " integrated_W=" << ledger << " wall_s="
+              << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()
+              << '\n';
+    return result.error.empty() && result.source_W.size() == 1000000 &&
+           std::abs(sum - 1) <= 1e-12 && std::abs(ledger - 1) <= 1e-12;
+}
+} // namespace
+
 int main(int argc, char**) {
     Kokkos::ScopeGuard runtime;
     if (argc > 1) {
-        std::vector<double> axis(101);
-        for (std::size_t i = 0; i < axis.size(); ++i)
-            axis[i] = double(i);
-        auto start = std::chrono::steady_clock::now();
-        auto result = integrate(axis, axis, axis, {{"uniform", {0, 100, 0, 100, 0, 100}, 1}});
-        long double sum = std::accumulate(result.source_W.begin(), result.source_W.end(), 0.L);
-        std::cout << "cells=" << result.source_W.size() << " integrated_W=" << sum << " wall_s="
-                  << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()
-                  << '\n';
+        const bool pass = uniform_million_cells();
         rusage usage{};
         if (getrusage(RUSAGE_SELF, &usage) != 0)
             return 1;
         std::cout << "peak_process_RSS_KiB=" << usage.ru_maxrss << " swaps=" << usage.ru_nswap
                   << " exchange_bytes=0 eligible=false\n";
-        return !result.error.empty() || std::abs(sum - 1) > 1e-12;
+        return pass ? 0 : 1;
     }
     int failures = 0;
     auto check = [&](bool pass, const char* name) {
@@ -107,5 +120,26 @@ int main(int argc, char**) {
     for (auto bounds : std::vector<std::array<double, 6>>{{0, 0, 0, 1, 0, 1}, {-1, 1, 0, 1, 0, 1}})
         check(!integrate({0, 1}, {0, 1}, {0, 1}, {{"bad", bounds, 1}}).error.empty(),
               "reject zero volume or out-of-domain support");
+    check(uniform_million_cells(), "million-cell injected power and per-source ledger");
+    const std::vector<double> unit{0, 1};
+    const std::array<double, 6> box{0, 1, 0, 1, 0, 1};
+    check(!integrate(unit, unit, unit, {{"dup", box, 1}, {"dup", box, 1}}).error.empty(),
+          "reject genuinely duplicate source IDs");
+    check(
+        !integrate({0, 1e-12}, unit, unit, {{"tiny", {0, 1e-12, 0, 1, 0, 1}, 1e300}}).error.empty(),
+        "reject density overflow with finite power and positive cell volume");
+    check(!integrate(unit, unit, unit, {{"a", box, 1e308}, {"b", box, 1e308}}).error.empty(),
+          "reject accumulated cell power overflow");
+    check(
+        !integrate({-4, 4}, unit, unit, {{"off-center", {2, 3, 0, 1, 0, 1}, 1e308}}).error.empty(),
+        "reject geometric moment overflow with finite grid load");
+    check(!integrate({0, 6}, unit, unit, {{"edge", box, 1e308}}).error.empty(),
+          "reject grid load overflow with finite geometric moment");
+    check(!integrate({2, 3, 4},
+                     unit,
+                     unit,
+                     {{"left", {2, 3, 0, 1, 0, 1}, 4e307}, {"right", {3, 4, 0, 1, 0, 1}, 4e307}})
+               .error.empty(),
+          "reject accumulated moment overflow across finite cells");
     return failures ? 1 : 0;
 }

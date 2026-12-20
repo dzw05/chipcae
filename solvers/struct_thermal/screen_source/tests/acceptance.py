@@ -187,6 +187,19 @@ exchange_bytes += len(adapter_payload.encode()) + len(p.stdout.encode())
 print(p.stdout, p.stderr)
 if p.returncode:
     failures.append("adapter assertions")
+# A spot and a different die's background would share D/spot/X/background
+# if the adapter joined opaque IDs with unescaped delimiters.
+opaque = copy.deepcopy(adapter_case)
+opaque["dies"][0]["die_id"] = "D"
+opaque["dies"][0]["spots"][0]["spot_id"] = "X/background"
+opaque["dies"][1]["die_id"] = "D/spot/X"
+opaque_payload = json.dumps({"schema": "screen-power/1", "checker_lock_sha256": lock,
+                             "case": opaque, "edit": {"op": "validate"}})
+p = subprocess.run([sys.argv[3]], input=opaque_payload, text=True, capture_output=True, timeout=30)
+exchange_bytes += len(opaque_payload.encode()) + len(p.stdout.encode())
+print(p.stdout, p.stderr)
+if p.returncode:
+    failures.append("opaque die and spot IDs")
 p = subprocess.run([sys.argv[2]], text=True, capture_output=True, timeout=30)
 print(p.stdout, p.stderr)
 if p.returncode:
