@@ -52,6 +52,10 @@ def verify(row, code, report):
 def main():
     driver,fixtures,out=Path(sys.argv[1]),Path(sys.argv[2]),Path(sys.argv[3])
     out.mkdir(parents=True,exist_ok=True)
+    topology=subprocess.run([sys.argv[4]],capture_output=True,text=True,timeout=30)
+    (out/'topology.stdout').write_text(topology.stdout)
+    (out/'topology.stderr').write_text(topology.stderr)
+    require(topology.returncode==0, 'structured library recovery failed: '+topology.stderr)
     spec=importlib.util.spec_from_file_location('oracle',fixtures/'generate.py')
     oracle=importlib.util.module_from_spec(spec); spec.loader.exec_module(oracle)
     frozen=(fixtures/'acceptance.json').read_bytes()

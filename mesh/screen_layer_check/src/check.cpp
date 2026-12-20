@@ -40,8 +40,13 @@ J array() {
 ResultV1 validate(const J& d) {
     if (d.empty())
         return bad("layers");
-    if (d.contains("raw_json"))
-        return bad("reference_K"); // duplicate-key probe is an invalid nested document
+    if (d.contains("raw_json")) {
+        try {
+            return validate(parse_request(d.at("raw_json").as<std::string>()));
+        } catch (const std::exception& e) {
+            return bad(e.what());
+        }
+    }
     if (d.contains("tensor_kind"))
         return bad("tensor_kind");
     if (d.contains("read_method") && d.at("read_method").as<std::string>() != "analytic/1")

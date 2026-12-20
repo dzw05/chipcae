@@ -13,7 +13,7 @@ int main(int argc, char** argv) {
         if (!in)
             throw std::runtime_error("request file unreadable");
         std::string bytes((std::istreambuf_iterator<char>(in)), {});
-        auto request = ObjectV1::parse(bytes);
+        auto request = parse_request(bytes);
         id = request.at("case_id").as<std::string>();
         result = execute(request);
     } catch (const std::exception& e) {
