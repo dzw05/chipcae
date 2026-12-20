@@ -476,6 +476,12 @@ OpenResult Reader::open(const PublishedResultContext& ctx) const {
             fail("native signature preimage mismatch");
         if (signature("model", model["definition"]) != binding["model_hash"].toString())
             fail("model signature preimage mismatch");
+        const auto definition = model["definition"].toObject();
+        if (definition["selection_mesh_sig"] != b.selectionMeshSig ||
+            definition["native_mesh_sig"] != b.nativeMeshSig)
+            fail("definition mesh binding mismatch");
+        if (model["selection"] != ctx.previewSnapshot["selection"])
+            fail("selection differs from confirmed preview");
         keys(mb,
              {"attempt_id",
               "generation",
@@ -790,12 +796,32 @@ OpenResult Reader::open(const PublishedResultContext& ctx) const {
                 if (chunk[i] != static_cast<std::int64_t>((begin + i) * 8))
                     fail("invalid VTK offset");
         }
-        for (std::uint64_t begin = 0; begin < count * 8; begin += 65536) {
-            auto chunk = connectivity.read<std::int64_t>(
-                begin, std::min<std::uint64_t>(65536, count * 8 - begin));
-            for (auto reference : chunk)
-                if (reference < 0 || static_cast<std::uint64_t>(reference) >= points)
-                    fail("invalid VTK point reference");
+        for (std::uint64_t begin = 0; begin < count; begin += 8192) {
+            const auto n = std::min<std::uint64_t>(8192, count - begin);
+            const auto cv = ids.read<std::int64_t>(begin, n);
+            const auto chunk = connectivity.read<std::int64_t>(begin * 8, n * 8);
+            const auto nx = lengths[0] - 1, nz = lengths[2] - 1;
+            const auto dx = lengths[2], dy = lengths[0] * lengths[2];
+            for (std::size_t row = 0; row < n; ++row) {
+                const auto c = static_cast<std::uint64_t>(cv[row]);
+                const auto i = (c / nz) % nx, j = c / (nx * nz), k = c % nz;
+                const auto base = (j * lengths[0] + i) * lengths[2] + k;
+                const std::array<std::uint64_t, 8> expected{base,
+                                                            base + dx,
+                                                            base + dx + dy,
+                                                            base + dy,
+                                                            base + 1,
+                                                            base + dx + 1,
+                                                            base + dx + dy + 1,
+                                                            base + dy + 1};
+                for (std::size_t vertex = 0; vertex < expected.size(); ++vertex) {
+                    const auto reference = chunk[row * 8 + vertex];
+                    if (reference < 0 || static_cast<std::uint64_t>(reference) >= points)
+                        fail("invalid VTK point reference");
+                    if (static_cast<std::uint64_t>(reference) != expected[vertex])
+                        fail("VTK connectivity differs from cv_id geometry");
+                }
+            }
         }
         for (const auto& die : data->dies)
             if (die.cvIds.empty())

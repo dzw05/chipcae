@@ -53,6 +53,9 @@ if(CHIPCAE_BUILD_TESTS)
         $<$<AND:$<BOOL:${CHIPCAE_WARNINGS_AS_ERRORS}>,$<CXX_COMPILER_ID:GNU,Clang,AppleClang>>:-Werror>
         $<$<CXX_COMPILER_ID:MSVC>:/W4>
         $<$<AND:$<BOOL:${CHIPCAE_WARNINGS_AS_ERRORS}>,$<CXX_COMPILER_ID:MSVC>>:/WX>)
+    add_test(NAME screen_reader_harness_error COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_harness_error.py")
+    set_tests_properties(screen_reader_harness_error PROPERTIES TIMEOUT 30 LABELS "screen;M7;tierA")
     add_test(NAME screen_desktop_reader COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_acceptance.py"
         --fixtures "${CMAKE_CURRENT_SOURCE_DIR}/fixtures"

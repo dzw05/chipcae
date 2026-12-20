@@ -205,6 +205,38 @@ int main(int argc, char** argv) {
         check(!selection.trySelect(opened.field, "DIE-A") && selection.snapshot() == before,
               "unknown case-variant die rejected atomically");
     });
+    run("review-bindings-and-connectivity", [&] {
+        for (const auto* name : {"definition_selection_binding",
+                                 "definition_native_binding",
+                                 "preview_selection",
+                                 "swapped_cells",
+                                 "repeated_vertex",
+                                 "vertex_order"}) {
+            const auto opened = reader.open(context(root + "/" + name));
+            check(!opened.field && opened.error.code == "INTEGRITY_FAILED",
+                  QString(name) + ": inconsistent binding or geometry rejected");
+        }
+    });
+    run("review-widget-selection", [&] {
+        SelectionModel selection;
+        const auto opened = reader.open(good);
+        seed(selection, opened, nonSquare["binding"].toObject());
+        LivePort live;
+        ReaderWidget widget(selection, live);
+        widget.display(opened, "Die-A");
+        check(selection.trySelect(opened.field, "die-a"), "change committed selection");
+        check(!widget.queryActive("session-current") && live.validations == 0,
+              "mismatched preview cannot authorize previous die");
+        widget.display(opened, "die-a");
+        check(widget.text() == QStringLiteral("不可用") && !widget.storedAvailable(),
+              "summary for another die is unavailable");
+        check(!widget.queryActive("session-current"), "unavailable summary cannot authorize query");
+        widget.display(opened, "Die-A");
+        check(selection.trySelect(opened.field, "Die-A"), "restore matching selection");
+        check(widget.queryActive("session-current") &&
+                  live.seen.back() == selection.snapshot().binding,
+              "matching current selection binding is revalidated");
+    });
     const auto cases = negative["cases"].toArray();
     check(cases.size() == 38, "all 38 prewritten negative cases must be present");
     for (const auto& item : cases) {
@@ -344,7 +376,7 @@ int main(int argc, char** argv) {
               "all one million cells and all 16 chunks executed");
         dies(field, expected["die_ids"].toArray());
     });
-    check(executed == 42, "aggregate must execute all 42 required cases; no skips");
+    check(executed == 44, "aggregate must execute all 44 required cases; no skips");
     std::cout << "executed=" << executed << " failed_assertions=" << failures << " skipped=0\n";
     QFile metrics(root + "/exchange.json");
     check(metrics.open(QIODevice::WriteOnly), "exchange metric output writable");

@@ -121,7 +121,36 @@ def mutate(root, name):
     model = json.loads(model_path.read_text())
     audit = root/'artifacts/audit.h5'
     field = root/'artifacts/field.vtkhdf'
-    if name == 'missing_required': del model['binding']['native_version']
+    if name in ('definition_selection_binding', 'definition_native_binding', 'preview_selection'):
+        if name == 'preview_selection':
+            model['selection']['settings']['iteration_limit'] = 101
+            model['binding']['selection_mesh_sig'] = signature('selection', model['selection'])
+            model['definition']['selection_mesh_sig'] = model['binding']['selection_mesh_sig']
+            trusted_path = root/'trusted.json'
+            trusted = json.loads(trusted_path.read_text())
+            trusted['binding']['selection_mesh_sig'] = model['binding']['selection_mesh_sig']
+            write_json(trusted_path, trusted)
+        else:
+            key = 'selection_mesh_sig' if name == 'definition_selection_binding' else 'native_mesh_sig'
+            model['definition'][key] = '0'*64
+        model['binding']['model_hash'] = signature('model', model['definition'])
+        publication['binding'] = model['binding'].copy()
+        for path, group in ((audit, '/'), (field, '/VTKHDF')):
+            with h5py.File(path, 'r+') as f:
+                for key, value in model['binding'].items():
+                    f[group].attrs[key] = value
+    elif name in ('swapped_cells', 'repeated_vertex', 'vertex_order'):
+        with h5py.File(field, 'r+') as f:
+            conn = f['VTKHDF/Connectivity']
+            first = conn[:8]
+            if name == 'swapped_cells':
+                conn[:8] = conn[8:16]
+                conn[8:16] = first
+            elif name == 'repeated_vertex':
+                conn[1] = conn[0]
+            else:
+                conn[0], conn[1] = int(first[1]), int(first[0])
+    elif name == 'missing_required': del model['binding']['native_version']
     elif name == 'duplicate_die': publication['dies'].append(copy.deepcopy(publication['dies'][0]))
     elif name == 'unknown_key': model['surprise'] = True
     elif name == 'wrong_type': model['binding']['native_version'] = 12

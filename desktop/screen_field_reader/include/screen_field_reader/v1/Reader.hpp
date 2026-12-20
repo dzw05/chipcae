@@ -93,6 +93,7 @@ public:
     bool eligible() const { return false; }
 
 private:
+    SelectionModel& selection_;
     LiveQueryPort& live_;
     std::shared_ptr<const Field> field_;
     FieldBinding binding_;

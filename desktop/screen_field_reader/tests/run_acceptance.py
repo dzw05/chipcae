@@ -32,7 +32,9 @@ try:
         raise RuntimeError('required test cases or chunk expectations absent')
     generate(spec, generated/'non-square')
     generate(million, generated/'million')
-    for case in negatives['cases']:
+    review_cases = ['definition_selection_binding', 'definition_native_binding', 'preview_selection',
+                    'swapped_cells', 'repeated_vertex', 'vertex_order']
+    for case in negatives['cases'] + [dict(name=n) for n in review_cases]:
         target = generated/case['name']
         shutil.copytree(generated/'non-square', target)
         mutate(target, case['name'])
@@ -59,6 +61,7 @@ try:
         print('ASSERTION FAILED: missing reader exchange/coverage metrics', flush=True)
         rc = 1
 except Exception as error:
+    rc = 1
     report['error'] = repr(error)
     print('HARNESS ERROR:', repr(error), flush=True)
 finally:
