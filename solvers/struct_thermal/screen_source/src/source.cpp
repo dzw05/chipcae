@@ -11,6 +11,10 @@ Result integrate(const std::vector<double>& x,
                  const std::vector<double>& z,
                  const std::vector<Source>& sources) {
     Result r;
+    if (!Kokkos::is_initialized()) {
+        r.error = "/runtime: Kokkos initialization required";
+        return r;
+    }
     const std::array<const std::vector<double>*, 3> axes{&x, &y, &z};
     std::size_t count = 1;
     for (const auto* a : axes) {
@@ -66,6 +70,12 @@ Result integrate(const std::vector<double>& x,
             end[a] = static_cast<std::size_t>(
                 std::lower_bound(v.begin(), v.end(), s.bounds_m[2 * a + 1]) - v.begin());
         }
+        struct Intersection {
+            std::size_t cell;
+            double fraction;
+            std::array<double, 3> center, gridcenter;
+        };
+        std::vector<Intersection> intersections;
         for (std::size_t j = begin[1]; j < end[1]; ++j)
             for (std::size_t i = begin[0]; i < end[0]; ++i)
                 for (std::size_t k = begin[2]; k < end[2]; ++k) {
@@ -81,16 +91,48 @@ Result integrate(const std::vector<double>& x,
                         center[a] = lo + (hi - lo) / 2;
                         gridcenter[a] = v[n] + (v[n + 1] - v[n]) / 2;
                     }
-                    double p = s.power_W * (iv / volume);
-                    auto c = (j * nx + i) * nz + k;
-                    r.source_W[c] += p;
-                    integrated += p;
-                    for (std::size_t a = 0; a < 3; ++a) {
-                        r.geometric_moment[a] += p * center[a];
-                        r.load_moment[a] += p * gridcenter[a];
-                        r.load_moments[c][a] += p * gridcenter[a];
-                    }
+                    if (iv > 0)
+                        intersections.push_back(
+                            {(j * nx + i) * nz + k, iv / volume, center, gridcenter});
                 }
+        // One device item per actual intersection; deterministic host reduction in source/cell
+        // order.
+        const auto n = intersections.size();
+        Kokkos::View<double*> fraction("intersection_fraction", n);
+        Kokkos::View<double* [7]> injected("intersection_power_and_moments", n);
+        Kokkos::View<double* [6]> centers("intersection_centers", n);
+        auto hf = Kokkos::create_mirror_view(fraction);
+        auto hc = Kokkos::create_mirror_view(centers);
+        for (std::size_t t = 0; t < n; ++t) {
+            hf(t) = intersections[t].fraction;
+            for (std::size_t a = 0; a < 3; ++a) {
+                hc(t, a) = intersections[t].center[a];
+                hc(t, a + 3) = intersections[t].gridcenter[a];
+            }
+        }
+        Kokkos::deep_copy(fraction, hf);
+        Kokkos::deep_copy(centers, hc);
+        const double watts = s.power_W;
+        Kokkos::parallel_for(
+            "source_intersections",
+            Kokkos::RangePolicy<Kokkos::IndexType<std::size_t>>(0, n),
+            KOKKOS_LAMBDA(std::size_t t) {
+                double power = watts * fraction(t);
+                injected(t, 0) = power;
+                for (std::size_t a = 0; a < 6; ++a)
+                    injected(t, a + 1) = power * centers(t, a);
+            });
+        auto hi = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), injected);
+        for (std::size_t t = 0; t < n; ++t) {
+            auto c = intersections[t].cell;
+            r.source_W[c] += hi(t, 0);
+            integrated += hi(t, 0);
+            for (std::size_t a = 0; a < 3; ++a) {
+                r.geometric_moment[a] += hi(t, a + 1);
+                r.load_moment[a] += hi(t, a + 4);
+                r.load_moments[c][a] += hi(t, a + 4);
+            }
+        }
         r.integrated_W.push_back(integrated);
         r.support_m3.push_back(volume);
     }
