@@ -8,7 +8,7 @@ using jsoncons::json;
 struct Value {
     json value;
     template <class T>
-    Value(const T& v) : value(jsoncons::json_type_traits<json, T>::to_json(v)) {}
+    Value(const T& v) : value(v) {}
     template <std::size_t N>
     Value(const char (&v)[N]) : value(std::string(v)) {}
 };
@@ -126,6 +126,88 @@ json dispatch(const json& request) {
         if (e)
             return object({{"error", e.reason}});
         return object({{"path", path}});
+    }
+    if (op == "validate") {
+        for (const auto* key : {"reference_K", "method", "order", "mg", "binding", "tensor_kind"})
+            if (!in.contains(key))
+                return object({{"accepted", false}, {"reason", "missing field"}});
+        if (in.at("method").as<std::string>() != "cc_struct_tpfa/1" ||
+            in.at("temperature_kind").as<std::string>() != "absolute_K" ||
+            in.at("equation_unit").as<std::string>() != "W" || in.contains("row_off"))
+            return object({{"accepted", false}, {"reason", "method, units or forbidden CSR"}});
+        if (!in.at("mg").at("arrays").empty())
+            return object({{"accepted", false}, {"reason", "referenced mg arrays not supplied"}});
+        audit::GridInputV1 g;
+        g.axes = {in.at("x_m").as<std::vector<double>>(),
+                  in.at("y_m").as<std::vector<double>>(),
+                  in.at("z_m").as<std::vector<double>>()};
+        g.rhs = in.at("rhs_W").as<std::vector<double>>();
+        g.x = in.at("x_K").as<std::vector<double>>();
+        g.source = in.at("source_W").as<std::vector<double>>();
+        g.volume = in.at("volume_m3").as<std::vector<double>>();
+        g.block_id = in.at("block_id").as<std::vector<std::size_t>>();
+        g.tensor = in.at("block_tensor").as<std::vector<std::size_t>>();
+        for (const auto& r : in.at("block_region").array_range()) {
+            if (r.as<long long>() < 0)
+                return object({{"accepted", false}, {"reason", "negative region"}});
+            g.region.push_back(r.as<std::size_t>());
+        }
+        g.bounds = in.at("block_bounds").as<std::vector<std::array<std::size_t, 6>>>();
+        g.tensor_kind = in.at("tensor_kind").as<std::vector<std::size_t>>();
+        g.conductivity = in.at("tensor_diag_W_mK").as<std::vector<std::array<double, 3>>>();
+        if (in.contains("cv_dof"))
+            g.cv_dof = in.at("cv_dof").as<std::vector<std::size_t>>();
+        if (in.contains("boundary_cv"))
+            g.boundary_cv = in.at("boundary_cv").as<std::vector<std::size_t>>();
+        if (in.contains("boundary_side"))
+            g.boundary_side = in.at("boundary_side").as<std::vector<std::size_t>>();
+        auto e = audit::validate(g);
+        return object({{"accepted", !e}, {"reason", e.reason}});
+    }
+    if (op == "check_halfcell") {
+        auto axis = in.at("axis").as<std::size_t>();
+        auto a = in.at("k1").as<std::array<double, 3>>(),
+             b = in.at("k2").as<std::array<double, 3>>();
+        if (axis > 2)
+            return object({{"error", "axis"}});
+        auto production = in.at("production_G").as<double>();
+        auto r = audit::check_halfcell(in.at("area_m2").as<double>(),
+                                       in.at("d1_m").as<double>(),
+                                       in.at("d2_m").as<double>(),
+                                       a[axis],
+                                       b[axis],
+                                       production);
+        return object({{"g1", r.g1},
+                       {"g2", r.g2},
+                       {"G", r.G},
+                       {"production_G", production},
+                       {"difference", r.difference},
+                       {"status", "UNVERIFIED"},
+                       {"reason", "no independently signed halfcell tolerance"},
+                       {"owner", "Zhiwei"}});
+    }
+    if (op == "balance" || op == "argmax_balance") {
+        std::array<double, 6> sides{};
+        std::vector<double> source, cells, jumps;
+        double rated = 0;
+        if (op == "balance") {
+            sides = in.at("side_W").as<std::array<double, 6>>();
+            source = in.at("source_W").as<std::vector<double>>();
+            rated = in.at("rated_input_W").as<double>();
+        }
+        if (in.contains("balance_W"))
+            cells = in.at("balance_W").as<std::vector<double>>();
+        if (in.contains("cell_balance_W"))
+            cells = in.at("cell_balance_W").as<std::vector<double>>();
+        if (in.contains("internal_jump_W"))
+            jumps = in.at("internal_jump_W").as<std::vector<double>>();
+        auto r = audit::balance(sides, source, rated, cells, jumps);
+        return object({{"side_pass", r.side_pass},
+                       {"global_W", r.global},
+                       {"external_minus_injected_W", r.external_minus_injected},
+                       {"cv_id", r.argmax},
+                       {"cell_sum_W", r.cell_sum},
+                       {"internal_jump_sum_W", r.internal_jump_sum}});
     }
     return object(
         {{"error", "NOT_IMPLEMENTED"}, {"reason", "remaining audit components not implemented"}});
