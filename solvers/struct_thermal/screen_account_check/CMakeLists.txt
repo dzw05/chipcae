@@ -1,7 +1,12 @@
 cmake_minimum_required(VERSION 3.20)
 project(ScreenAccountCheck LANGUAGES CXX)
 option(CHIPCAE_BUILD_TESTS "Build offline acceptance tests" ON)
-add_executable(screen_account_check_cli src/main.cpp)
+set(SCREEN_ACCOUNT_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../.." CACHE PATH "Repository providing jsoncons headers")
+find_path(SCREEN_ACCOUNT_JSON_INCLUDE jsoncons/json.hpp
+  HINTS "${SCREEN_ACCOUNT_REPO_ROOT}/desktop/third_party/jsoncons/include" REQUIRED)
+add_executable(screen_account_check_cli src/main.cpp src/check.cpp)
+target_include_directories(screen_account_check_cli PRIVATE include)
+target_include_directories(screen_account_check_cli SYSTEM PRIVATE "${SCREEN_ACCOUNT_JSON_INCLUDE}")
 target_compile_features(screen_account_check_cli PRIVATE cxx_std_20)
 if(MSVC)
   target_compile_options(screen_account_check_cli PRIVATE /W4 /WX)

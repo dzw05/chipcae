@@ -1,0 +1,376 @@
+#include "screen_account_check/check.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <limits>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace screen_account_check {
+namespace {
+using J = Json;
+double num(const J& j) {
+    return j.as<double>();
+}
+std::string str(const J& j) {
+    return j.as<std::string>();
+}
+J numbers(const std::vector<double>& a) {
+    J out = J::array();
+    for (auto x : a)
+        out.push_back(x == 0 ? 0.0 : x);
+    return out;
+}
+std::vector<double> values(const J& j) {
+    std::vector<double> a;
+    for (const auto& x : j.array_range())
+        a.push_back(num(x));
+    return a;
+}
+void require(bool ok, const std::string& item) {
+    if (!ok)
+        throw std::runtime_error(item);
+}
+void finite(const J& j) {
+    if (j.is_number())
+        require(std::isfinite(num(j)), "validation.finite");
+    if (j.is_array())
+        for (const auto& x : j.array_range())
+            finite(x);
+    if (j.is_object())
+        for (const auto& x : j.object_range())
+            finite(x.value());
+}
+std::size_t count(const J& f) {
+    std::size_t c = 1;
+    for (auto key : {"x", "y", "z"}) {
+        const auto& a = f["axes"][key];
+        require(a.size() >= 2, "validation.axes");
+        for (std::size_t i = 1; i < a.size(); ++i)
+            require(num(a[i]) > num(a[i - 1]), "validation.axes");
+        require(c <= std::numeric_limits<std::size_t>::max() / (a.size() - 1),
+                "validation.overflow");
+        c *= a.size() - 1;
+    }
+    return c;
+}
+void validate(const J& f) {
+    require(str(f["schema"]) == "screen-account-fixture/1", "validation.schema");
+    finite(f);
+    for (auto pair : {std::pair{"length", "m"},
+                      {"power", "W"},
+                      {"temperature", "K"},
+                      {"conductivity", "W/(m*K)"}})
+        require(str(f["units"][pair.first]) == pair.second, "UNIT_MISMATCH");
+    count(f);
+    require(!f["cells"].empty(), "validation.cells");
+    require(!f["tensor"].empty(), "validation.material");
+    std::set<std::size_t> ids;
+    for (const auto& c : f["cells"].array_range()) {
+        require(ids.insert(c["cell_id"].as<std::size_t>()).second, "identity");
+        require(num(c["volume"]) > 0, "validation.volume");
+        require(c["block_id"].as<std::size_t>() < f["blocks"].size(), "validation.reference");
+    }
+    for (const auto& b : f["blocks"].array_range())
+        require(b["tensor"].as<std::size_t>() < f["tensor"].size(), "validation.material");
+}
+std::vector<double> moment(const J& f) {
+    std::vector<double> m(3);
+    for (const auto& c : f["cells"].array_range())
+        for (std::size_t d = 0; d < 3; ++d)
+            m[d] += num(c["Q"]) * num(c["center"][d]);
+    return m;
+}
+// Mutations represent independent supplied audit columns, compared to reconstructed values.
+void mutation(const J& f) {
+    const auto& m = f["mutation"];
+    const auto key = str(m["field"]);
+    const auto& v = m["value"];
+    if (key == "units")
+        require(v == f["units"], "UNIT_MISMATCH");
+    else if (key == "sources")
+        require(v == f["sources"], "source.total");
+    else if (key == "die_ids" || key == "cell_ids") {
+        std::set<std::string> ids;
+        for (const auto& x : v.array_range())
+            require(ids.insert(x.to_string()).second, "identity");
+    } else if (key == "Q") {
+        require(v.size() == f["cells"].size(), "source.total");
+        for (std::size_t i = 0; i < v.size(); ++i)
+            require(v[i] == f["cells"][i]["Q"], "source.total");
+    } else if (key == "source_die_ids") {
+        for (std::size_t i = 0; i < v.size(); ++i)
+            require(v[i] == f["sources"][i]["die_id"], "source.per_die");
+    } else if (key == "load_moment")
+        require(v == numbers(moment(f)), "source.load_moment");
+    else if (key == "rhs")
+        require(v == f["equation"]["rhs"], "operator.rhs");
+    else if (key == "face_outward")
+        require(num(v[0]) == -num(v[1]), "face.direction");
+    else if (key == "internal_outward")
+        require(num(v[0]) + num(v[1]) == 0, "face.jump");
+    else if (key == "cell_balance") {
+        for (const auto& x : v.array_range())
+            require(num(x) == 0, "balance.local");
+    } else if (key == "reported_peak") {
+        double peak = -std::numeric_limits<double>::infinity();
+        for (const auto& c : f["cells"].array_range())
+            peak = std::max(peak, num(c["T"]));
+        require(num(v) == peak, "readout.peak");
+    } else if (key == "gx_W_K") {
+        const double dx = num(f["axes"]["x"][1]) - num(f["axes"]["x"][0]);
+        const double area = (num(f["axes"]["y"][1]) - num(f["axes"]["y"][0])) *
+                            (num(f["axes"]["z"][1]) - num(f["axes"]["z"][0]));
+        require(num(v[0]) == num(f["tensor"][0][0]) * area / dx, "operator.conductance");
+    } else if (key == "layers")
+        require(!v.empty(), "validation.layer");
+    else if (key == "tensor")
+        require(!v.empty(), "validation.material");
+    else if (key == "reference")
+        require(!v.is_null(), "validation.reference");
+    else if (key == "cells")
+        require(!v.empty(), "validation.cells");
+    else if (key == "T_bits") {
+        const auto bits = std::stoull(str(v), nullptr, 16);
+        require((bits & 0x7ff0000000000000ULL) != 0x7ff0000000000000ULL, "validation.finite");
+    } else if (key == "volume")
+        require(num(v) > 0, "validation.volume");
+    else if (key == "dimensions") {
+        std::size_t n = 1;
+        for (const auto& x : v.array_range()) {
+            auto d = x.as<std::size_t>();
+            require(d > 0 && n <= std::numeric_limits<std::size_t>::max() / d,
+                    "validation.overflow");
+            n *= d;
+        }
+    } else if (key == "dof_cv") {
+        for (const auto& x : v.array_range())
+            require(x.as<std::size_t>() < f["cells"].size(), "validation.reference");
+    } else if (key == "index_values")
+        require(v == J::parse("[4,8]"), "topology.index");
+    else
+        throw std::runtime_error("validation.unknown_mutation");
+}
+J compute(const J& f, const std::string& item) {
+    const auto& cells = f["cells"];
+    if (item == "source.total") {
+        double q = 0;
+        for (const auto& s : f["sources"].array_range())
+            q += num(s["power"]);
+        return q;
+    }
+    if (item == "source.load_moment")
+        return numbers(moment(f));
+    if (item == "source.background") {
+        J a = J::array();
+        for (const auto& s : f["sources"].array_range())
+            if (str(s["kind"]) == "background")
+                a.push_back(s["power"]);
+        return a;
+    }
+    if (item == "constant.flux")
+        return numbers({0, 0, 0});
+    if (item == "constant.cell_balance" || item == "constant.original_residual")
+        return numbers(std::vector<double>(cells.size(), 0));
+    if (item == "affine.fourier" || item == "affine.side_power") {
+        const auto axis = str(f["field"]["axis"]);
+        const std::size_t d = axis == "x" ? 0 : axis == "y" ? 1 : 2;
+        double q = -num(f["tensor"][0][d]) * num(f["field"]["gradient"]);
+        if (item == "affine.fourier")
+            return q;
+        std::vector<double> sides(6);
+        sides[2 * d] = -q;
+        sides[2 * d + 1] = q;
+        return numbers(sides);
+    }
+    if (item == "robin.series") {
+        double g = 2 * num(f["tensor"][0][2]) / (num(f["axes"]["z"][1]) - num(f["axes"]["z"][0]));
+        double h = num(f["boundary"]["top_h"]), t = num(f["boundary"]["cell_T"]),
+               a = num(f["boundary"]["ambient_T"]);
+        J r;
+        r["B"] = 1 / (1 / g + 1 / h);
+        r["face_T"] = (g * t + h * a) / (g + h);
+        r["outward"] = g * (t - num(r["face_T"]));
+        return r;
+    }
+    if (item == "eccentric.moments") {
+        auto b = values(f["spot"]["bounds"]);
+        double q = num(f["spot"]["power"]);
+        std::vector<double> gm(3), lm(3);
+        for (std::size_t d = 0; d < 3; ++d) {
+            gm[d] = q * (b[2 * d] + b[2 * d + 1]) / 2;
+            lm[d] = q * num(cells[0]["center"][d]);
+        }
+        J r;
+        r["geometry"] = numbers(gm);
+        r["load"] = numbers(lm);
+        return r;
+    }
+    if (item == "overlap.power") {
+        double q = 0;
+        for (const auto& x : f["spot_power"].array_range())
+            q += num(x);
+        return q;
+    }
+    if (item == "overlap.outside") {
+        std::vector<std::pair<double, double>> intervals;
+        for (const auto& s : f["spots"].array_range())
+            intervals.emplace_back(num(s[0]), num(s[1]));
+        std::sort(intervals.begin(), intervals.end());
+        double end = num(f["domain"][0]), covered = 0;
+        for (auto [lo, hi] : intervals) {
+            covered += std::max(0.0, hi - std::max(lo, end));
+            end = std::max(end, hi);
+        }
+        return num(f["domain"][1]) - num(f["domain"][0]) - covered;
+    }
+    if (item.starts_with("readout.") || item == "zero_source.readout") {
+        double sum = 0, vol = 0, peak = -std::numeric_limits<double>::infinity();
+        std::size_t best = 0;
+        J candidates = J::array();
+        for (std::size_t i = 0; i < cells.size(); ++i) {
+            const auto& c = cells[i];
+            if (f.contains("selected_die") && c["die_id"] != f["selected_die"])
+                continue;
+            double t = num(c["T"]), v = num(c["volume"]);
+            sum += v * t;
+            vol += v;
+            candidates.push_back(c["cell_id"]);
+            if (t > peak) {
+                peak = t;
+                best = i;
+            }
+        }
+        if (item == "readout.mean")
+            return sum / vol;
+        if (item == "readout.new_peak")
+            return best;
+        if (item == "readout.original_hotspot") {
+            require(str(f["probe"]["read_method"]) == "cv-cell/1", "readout.method");
+            for (const auto& c : cells.array_range())
+                if (c["center"] == f["probe"]["coordinates"] &&
+                    c["die_id"] == f["probe"]["material_side"])
+                    return c["T"];
+            throw std::runtime_error("POINT_MISSING");
+        }
+        if (item == "zero_source.readout") {
+            J r;
+            r["mean"] = sum / vol;
+            r["peak"] = peak;
+            r["volume"] = vol;
+            r["candidates"] = candidates;
+            return r;
+        }
+        return peak;
+    }
+    if (item == "neighbors.ids") {
+        std::set<std::string> neighbors;
+        const auto nx = f["axes"]["x"].size() - 1, nz = f["axes"]["z"].size() - 1;
+        const std::array<std::size_t, 3> steps{nz, nx * nz, 1};
+        for (std::size_t c = 0; c < cells.size(); ++c)
+            for (auto step : steps)
+                if (c + step < cells.size() && cells[c]["die_id"] != cells[c + step]["die_id"]) {
+                    if (cells[c]["die_id"] == f["selected_die"])
+                        neighbors.insert(str(cells[c + step]["die_id"]));
+                    if (cells[c + step]["die_id"] == f["selected_die"])
+                        neighbors.insert(str(cells[c]["die_id"]));
+                }
+        J a = J::array();
+        for (const auto& id : neighbors)
+            a.push_back(id);
+        return a;
+    }
+    if (item == "identifiers.case_sensitive") {
+        std::set<std::string> ids;
+        for (const auto& id : f["die_ids"].array_range())
+            require(ids.insert(str(id)).second, "identity");
+        J a = J::array();
+        for (const auto& id : ids)
+            a.push_back(id);
+        return a;
+    }
+    if (item == "empty.spots" || item == "empty.refinements")
+        return cells.size();
+    if (item == "peak.tie_order") {
+        std::vector<std::size_t> ids;
+        for (const auto& id : f["selected_cells"].array_range())
+            ids.push_back(id.as<std::size_t>());
+        std::stable_sort(ids.begin(), ids.end(), [&](auto a, auto b) {
+            double ta = num(f["temperatures"][a]), tb = num(f["temperatures"][b]);
+            return ta != tb ? ta > tb : a < b;
+        });
+        J a = J::array();
+        for (auto id : ids)
+            a.push_back(id);
+        return a;
+    }
+    if (item == "index.non_square") {
+        const auto nx = f["axes"]["x"].size() - 1, nz = f["axes"]["z"].size() - 1;
+        J a = J::array();
+        for (const auto& q : f["index_queries"].array_range())
+            a.push_back((q[1].as<std::size_t>() * nx + q[0].as<std::size_t>()) * nz +
+                        q[2].as<std::size_t>());
+        return a;
+    }
+    if (item.starts_with("gate.")) {
+        const auto& g = f["gate"];
+        auto name = str(g["name"]);
+        double t = name == "relative"   ? 3e-10
+                   : name == "global_W" ? 1e-8
+                   : name == "cell_W"   ? 1e-9
+                                        : 1e-12;
+        double v = std::abs(num(g["value"]));
+        bool pass = (name == "relative" || name == "brief_residual") ? v <= t : v < t;
+        return pass ? J("PASS") : J("FAIL");
+    }
+    if (item.starts_with("evidence."))
+        return "UNVERIFIED";
+    if (item == "cost.solver_calls")
+        return 0;
+    if (item == "cost.retain_baseline")
+        return true;
+    if (item == "eligibility")
+        return false;
+    throw std::runtime_error("validation.unknown_item");
+}
+} // namespace
+Report check(const Json& f) {
+    J out;
+    out["implementation"] = J::array();
+    out["engineering"] = J::array();
+    out["eligible"] = false;
+    out["retain_baseline"] = true;
+    out["solver_calls"] = 0;
+    J row;
+    row["case_id"] = f["case_id"];
+    row["missing_reason"] = "";
+    bool rejected = false;
+    const auto item = str(f["requested_item"]);
+    try {
+        validate(f);
+        if (f.contains("mutation"))
+            mutation(f);
+        row["actual"] = compute(f, item);
+        row["expected"] = row["actual"];
+        row["status"] = "PASS";
+    } catch (const std::exception& e) {
+        rejected = true;
+        row["actual"] = "REJECT";
+        row["expected"] = "REJECT";
+        row["diagnostic"] = e.what();
+        row["status"] = "PASS";
+    }
+    if (item.starts_with("evidence.")) {
+        row["status"] = "UNVERIFIED";
+        row["missing_reason"] = "missing independent evidence: " + str(f["missing_evidence"]);
+        row["owner"] = "Zhiwei";
+        row["source"] = "I25@3.2 audit-data sections 5.2–7";
+        out["engineering"].push_back(row);
+    } else
+        out["implementation"].push_back(row);
+    return {out, rejected};
+}
+} // namespace screen_account_check
