@@ -1,6 +1,7 @@
 #pragma once
 #include "canonical.hpp"
 #include "chipcae/jobmgr/local_paths.hpp"
+#include "evidence.hpp"
 #include "ledger.hpp"
 #include "process.hpp"
 
@@ -17,6 +18,18 @@ inline std::string bytes(const std::filesystem::path& path) {
     if (!in)
         throw std::runtime_error("fixture read failed: " + path.string());
     return std::string(std::istreambuf_iterator<char>(in), {});
+}
+inline void replace_fixture(const std::filesystem::path& path, std::string_view raw) {
+    if (std::filesystem::exists(path))
+        std::filesystem::permissions(
+            path, std::filesystem::perms::owner_write, std::filesystem::perm_options::add);
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    if (!out)
+        throw std::runtime_error("cannot corrupt controlled fixture");
+    out.write(raw.data(), static_cast<std::streamsize>(raw.size()));
+    out.close();
+    if (!out)
+        throw std::runtime_error("fixture corruption write failed");
 }
 class Factory {
 public:
@@ -103,10 +116,7 @@ public:
         }
         if (changed) {
             const auto raw = canonical(model);
-            {
-                std::ofstream out(eroot / "artifacts/model.json");
-                out << raw;
-            }
+            replace_fixture(eroot / "artifacts/model.json", raw);
             receipt["model"] = model;
             receipt["files"][0]["bytes"] = raw.size();
             receipt["files"][0]["sha256"] = jobmgr::sha256_hex(raw);
@@ -118,12 +128,10 @@ public:
         if (changed) {
             receipt.erase("result_hash");
             receipt["result_hash"] = digest("result", receipt);
-            std::ofstream out(eroot / "objects/receipt.json");
-            out << canonical(receipt);
+            replace_fixture(eroot / "objects/receipt.json", canonical(receipt));
         }
         if (fault() == "publication-replaced-attachment") {
-            std::ofstream out(eroot / "artifacts/model.json");
-            out << "replaced";
+            replace_fixture(eroot / "artifacts/model.json", "replaced");
         }
     }
     Adapters adapters() {
@@ -197,6 +205,14 @@ public:
         };
         a.terminate = [this](const Json& attempt) { process.terminate(text(attempt, "run_id")); };
         a.verify_start = [this](const Json& attempt, const Json&) -> Json {
+            if (controls.contains("tamper") && controls.at("tamper").contains("layer")) {
+                Json chain = Json::object();
+                const auto layer = text(controls.at("tamper"), "layer");
+                chain[layer] = Json::object();
+                chain[layer]["checker_lock_sha256"] =
+                    controls.at("tamper").at("checker_lock_sha256");
+                validate_lock_bindings(chain, text(controls, "external_lock_sha256"));
+            }
             Json proof = Json::object();
             const auto path = evidence_root(attempt) / "objects";
             try {
@@ -279,8 +295,7 @@ public:
                      operation == "process-death") {
                 for (const auto& entry : std::filesystem::directory_iterator(root / "objects")) {
                     if (entry.path().filename().string().ends_with("-receipt.json")) {
-                        std::ofstream out(entry.path());
-                        out << "corrupt";
+                        replace_fixture(entry.path(), "corrupt");
                     }
                 }
                 fired = true;

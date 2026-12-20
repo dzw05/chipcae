@@ -110,7 +110,50 @@ int main() {
                 factory.pc = text(request, "selection_pc");
             else if (action == "replace_trusted_lock_fixture")
                 factory.lock_corruption = text(request, "corruption");
-            else if (action == "numeric_gate")
+            else if (action == "corrupted_command") {
+                auto command = request.at("command");
+                const auto corruption = text(request, "corruption");
+                auto& input = command["case"];
+                if (corruption == "empty-dies")
+                    input["dies"] = Json::array();
+                else if (corruption == "all-zero") {
+                    for (auto& d : input["dies"].array_range()) {
+                        d["power_W"] = 0;
+                        for (auto& spot : d["spots"].array_range())
+                            spot["power_W"] = 0;
+                    }
+                } else if (corruption == "negative-volume")
+                    input["dies"][0]["rect_um"][2] = 0;
+                else if (corruption == "duplicate-id")
+                    input["dies"].push_back(input["dies"][0]);
+                else if (corruption == "duplicate-logical-file") {
+                    input["files"] = Json::array({Json("duplicate"), Json("duplicate")});
+                } else if (corruption == "unknown-method")
+                    command["method"] = "unknown/1";
+                else if (corruption == "unknown-tensor") {
+                    input["materials"][0]["k_W_mK"] = Json::object();
+                    input["materials"][0]["k_W_mK"]["kind"] = "unknown";
+                } else if (corruption == "missing-temperature-reference")
+                    input["boundary"].erase("ambient_C");
+                else if (corruption == "missing-preview")
+                    command.erase("preview_sha256");
+                else if (corruption == "missing-method")
+                    command.erase("method");
+                if (corruption == "unknown-error-code") {
+                    try {
+                        validate_error_code("foreign-error");
+                    } catch (const Rejection& error) {
+                        reply = reject(command, error);
+                    }
+                } else {
+                    auto raw = command.to_string();
+                    if (corruption == "NaN" || corruption == "Inf") {
+                        const auto found = raw.find("0.08");
+                        raw.replace(found, 4, corruption);
+                    }
+                    reply = ledger->handle(raw);
+                }
+            } else if (action == "numeric_gate")
                 reply = numeric_gate(text(request, "gate"), request.at("values"));
             else if (action == "ordering") {
                 const auto& f = request.at("fixture");

@@ -3,6 +3,30 @@
 #include "canonical.hpp"
 #include "chipcae/jobmgr/local_paths.hpp"
 namespace chipcae::screen {
+void validate_lock_bindings(const Json& object, std::string_view expected) {
+    if (expected.size() != 64 ||
+        expected.find_first_not_of("0123456789abcdef") != std::string_view::npos)
+        throw Rejection("UNSUPPORTED",
+                        "file",
+                        "checker-lock",
+                        "/checker_lock_sha256",
+                        "trusted lock original unavailable");
+    if (object.is_object()) {
+        for (const auto& field : object.object_range()) {
+            if (field.key() == "checker_lock_sha256" &&
+                (!field.value().is_string() || field.value().as<std::string>() != expected))
+                throw Rejection("INTEGRITY_FAILED",
+                                "file",
+                                "checker-lock",
+                                "/checker_lock_sha256",
+                                "lock binding differs from method original");
+            validate_lock_bindings(field.value(), expected);
+        }
+    } else if (object.is_array()) {
+        for (const auto& value : object.array_range())
+            validate_lock_bindings(value, expected);
+    }
+}
 bool matching_start(const Json& a, const Json& e) {
     if (!e.contains("start_bytes") || !e.contains("confirmation_bytes") || !e.contains("pid"))
         return false;

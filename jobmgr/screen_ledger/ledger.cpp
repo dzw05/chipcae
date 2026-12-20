@@ -37,11 +37,27 @@ std::string design_key(const Json& c) {
         key.push_back(c.at(k));
     return canonical(key);
 }
-void validate_case(const Json& cmd) {
+void validate_case(const Json& cmd) try {
     const auto& c = cmd.at("case");
     if (!c.is_object() || text(c, "schema") != "chipcae.screen-case/1")
         throw Rejection(
             "UNSUPPORTED", "case", "", "/case/schema", "supported chipcae.screen-case/1");
+    const std::set<std::string> keys{"schema",
+                                     "footprint_um",
+                                     "materials",
+                                     "layers",
+                                     "dies",
+                                     "boundary",
+                                     "metrics",
+                                     "material_blocks",
+                                     "material_evidence"};
+    for (const auto& field : c.object_range())
+        if (!keys.contains(std::string(field.key())))
+            throw Rejection("INPUT_INVALID",
+                            "case",
+                            "",
+                            "/case/" + std::string(field.key()),
+                            "unknown case key");
     canonical_case(c);
     for (const auto* k : {"footprint_um", "materials", "layers", "dies", "boundary", "metrics"})
         if (!c.contains(k))
@@ -49,6 +65,15 @@ void validate_case(const Json& cmd) {
                 "INPUT_INVALID", "case", "", "/case/" + std::string(k), "required case key");
     if (!c.at("dies").is_array() || c.at("dies").empty())
         throw Rejection("INPUT_INVALID", "case", "", "/case/dies", "nonempty die list required");
+    if (!c.at("boundary").is_object())
+        throw Rejection("INPUT_INVALID", "case", "", "/case/boundary", "boundary object required");
+    for (const auto* k : {"ambient_C", "bottom_C", "stress_free_C"})
+        if (!c.at("boundary").contains(k) || !c.at("boundary").at(k).is_number())
+            throw Rejection("REFERENCE_MISSING",
+                            "model",
+                            "",
+                            "/case/boundary/" + std::string(k),
+                            "explicit temperature reference required");
     double power = 0;
     for (const auto& d : c.at("dies").array_range()) {
         const auto& rect = d.at("rect_um");
@@ -95,6 +120,10 @@ void validate_case(const Json& cmd) {
                             "/case/material_evidence",
                             "tensor requires complete evidence");
     }
+} catch (const Rejection&) {
+    throw;
+} catch (const std::exception& e) {
+    throw Rejection("INPUT_INVALID", "case", "", "/case", e.what());
 }
 } // namespace
 Ledger::Ledger(std::filesystem::path root, Adapters adapters, FaultHook fault)

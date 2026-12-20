@@ -115,6 +115,29 @@ Json reject(const Json& c, const Rejection& e) {
     r["errors"].push_back(item);
     return r;
 }
+void validate_error_code(std::string_view code) {
+    const std::set<std::string> codes{"UNSUPPORTED",
+                                      "INPUT_INVALID",
+                                      "BUDGET_EXCEEDED",
+                                      "REQUEST_CONFLICT",
+                                      "BUSY",
+                                      "STALE_FIELD",
+                                      "POINT_MISSING",
+                                      "IDENTITY_AMBIGUOUS",
+                                      "REFERENCE_MISSING",
+                                      "RESULT_UNAVAILABLE",
+                                      "INTEGRITY_FAILED",
+                                      "PERSISTENCE_FAILED",
+                                      "EXECUTION_FAILED",
+                                      "CANCELLED",
+                                      "VERIFICATION_FAILED"};
+    if (!codes.contains(std::string(code)))
+        throw Rejection("UNSUPPORTED",
+                        "envelope",
+                        "",
+                        "/code",
+                        "unknown screen/1 error code: " + std::string(code));
+}
 void validate_envelope(const Json& c) {
     const auto id = text(c, "request_id");
     auto fail = [&](std::string code, std::string field, std::string reason) {
