@@ -173,6 +173,23 @@ def run(exe):
     bad['equation']['gx_W_K'] = [4]
     cases.append(('regression.residual_recorded_conductance', 'constant.original_residual',
                   'REJECT', bad, 'operator.conductance'))
+    for name, supplied, expected, diagnostic in [
+        ('coherent', [3, 10], [3, 10], None),
+        ('old_constants', [4, 8], 'REJECT', 'topology.index'),
+    ]:
+        bad = physical()
+        bad['axes'] = dict(x=[0, 1, 2, 3], y=[0, 1, 2], z=[0, 1, 2])
+        bad['cells'] = [dict(cell_id=(j*3+i)*2+k, block_id=0, die_id='A', volume=1,
+                             center=[i+.5, j+.5, k+.5], Q=0, T=300)
+                        for j, i, k in itertools.product(range(2), range(3), range(2))]
+        bad['blocks'] = [dict(block_id=0, source_id=-1, region=0, tensor=0)]
+        bad['die_ids'] = ['A']
+        bad['equation'].update(dof_cv=list(range(12)), cv_dof=list(range(12)),
+                               x=[0]*12, rhs=[0]*12, gx_W_K=[2]*8,
+                               gy_W_K=[2]*6, gz_W_K=[2]*6)
+        bad['index_queries'] = [[1, 0, 1], [2, 1, 0]]
+        bad['mutation'] = dict(field='index_values', value=supplied)
+        cases.append(('regression.topology.'+name, 'index.non_square', expected, bad, diagnostic))
     with tempfile.TemporaryDirectory(prefix='account-physical-') as directory:
         for name, item, expected, fixture, diagnostic in cases:
             started = time.monotonic()

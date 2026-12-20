@@ -215,6 +215,25 @@ std::vector<double> moment(const J& f) {
             m[d] += num(c["Q"]) * num(c["center"][d]);
     return m;
 }
+J topology_indices(const J& f) {
+    count(f); // Validate dimensions and their product before flattening queries.
+    require(f.contains("index_queries") && f["index_queries"].is_array(), "topology.index");
+    const std::array<std::size_t, 3> sizes{
+        f["axes"]["x"].size() - 1, f["axes"]["y"].size() - 1, f["axes"]["z"].size() - 1};
+    J out = J::array();
+    for (const auto& q : f["index_queries"].array_range()) {
+        require(q.is_array() && q.size() == 3, "topology.index");
+        std::array<std::size_t, 3> at{};
+        for (std::size_t d = 0; d < 3; ++d) {
+            require(q[d].is_uint64() || (q[d].is_int64() && q[d].as<std::int64_t>() >= 0),
+                    "topology.index");
+            require(q[d].as<std::uint64_t>() < sizes[d], "topology.index");
+            at[d] = q[d].as<std::size_t>();
+        }
+        out.push_back((at[1] * sizes[0] + at[0]) * sizes[2] + at[2]);
+    }
+    return out;
+}
 // Mutations represent independent supplied audit columns, compared to reconstructed values.
 void mutation(const J& f) {
     const auto& m = f["mutation"];
@@ -281,7 +300,7 @@ void mutation(const J& f) {
         for (const auto& x : v.array_range())
             require(x.as<std::size_t>() < f["cells"].size(), "validation.reference");
     } else if (key == "index_values")
-        require(v == J::parse("[4,8]"), "topology.index");
+        require(v == topology_indices(f), "topology.index");
     else
         throw std::runtime_error("validation.unknown_mutation");
 }
@@ -476,14 +495,8 @@ J compute(const J& f, const std::string& item) {
             a.push_back(id);
         return a;
     }
-    if (item == "index.non_square") {
-        const auto nx = f["axes"]["x"].size() - 1, nz = f["axes"]["z"].size() - 1;
-        J a = J::array();
-        for (const auto& q : f["index_queries"].array_range())
-            a.push_back((q[1].as<std::size_t>() * nx + q[0].as<std::size_t>()) * nz +
-                        q[2].as<std::size_t>());
-        return a;
-    }
+    if (item == "index.non_square")
+        return topology_indices(f);
     if (item.starts_with("gate.")) {
         const auto& g = f["gate"];
         auto name = str(g["name"]);
