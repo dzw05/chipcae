@@ -3,6 +3,7 @@
 #include "canonical.hpp"
 #include "chipcae/jobmgr/local_paths.hpp"
 #include "evidence.hpp"
+#include "publication.hpp"
 
 #include <limits>
 #include <set>
@@ -133,6 +134,9 @@ Ledger::Ledger(std::filesystem::path root, Adapters adapters, FaultHook fault)
     state_["requests"] = Json::object();
     state_["designs"] = Json::object();
     state_["previews"] = Json::object();
+    state_["attempts"] = Json::object();
+    state_["results"] = Json::object();
+    state_["accounts"] = Json::object();
     state_["executable_capabilities"] = Json::array();
 }
 void Ledger::commit(Json next, std::string_view boundary) {
@@ -149,7 +153,17 @@ void Ledger::commit(Json next, std::string_view boundary) {
 }
 Json Ledger::observe() const {
     std::lock_guard guard(mutex_);
-    return state_;
+    auto r = state_;
+    if (adapters_.observations) {
+        const auto observed = adapters_.observations(state_);
+        for (const auto& p : observed.object_range())
+            r[p.key()] = p.value();
+    }
+    return r;
+}
+void Ledger::archive(Json& next) const {
+    if (next.contains("attempt"))
+        next["attempts"][text(next["attempt"], "attempt_id")] = next["attempt"];
 }
 Json Ledger::handle(std::string_view raw) {
     std::lock_guard guard(mutex_);
@@ -194,13 +208,12 @@ Json Ledger::capability(const Json& c) const {
                         "selected lock differs from trusted original");
     return cap;
 }
-Json Ledger::attempt_reply(const Json& c) const {
-    const auto& a = state_.at("attempt");
+Json Ledger::attempt_reply(const Json& c, const Json& a) const {
     auto r = envelope(c, text(a, "status"));
     for (const auto* k : {"attempt_id", "attempt_no", "generation", "run_id"})
         r[k] = a.at(k);
-    if (!state_.at("result_id").is_null())
-        r["result_id"] = state_.at("result_id");
+    if (a.contains("result_id"))
+        r["result_id"] = a.at("result_id");
     return r;
 }
 Json Ledger::command(const Json& c) {
@@ -215,10 +228,13 @@ Json Ledger::command(const Json& c) {
                             text(c, "request_id"),
                             "/request_id",
                             "request already bound to another complete command");
-        if (op == "submit" && text(old.at("reply"), "status") == "accepted" &&
-            state_.contains("attempt") &&
-            text(state_["attempt"], "request_id") == text(c, "request_id"))
-            return attempt_reply(c);
+        if ((op == "submit" || op == "cancel") && old.at("reply").contains("attempt_id")) {
+            const auto id = text(old.at("reply"), "attempt_id");
+            if (state_.contains("attempt") && text(state_["attempt"], "attempt_id") == id)
+                return attempt_reply(c, state_["attempt"]);
+            if (state_["attempts"].contains(id))
+                return attempt_reply(c, state_["attempts"][id]);
+        }
         return old.at("reply");
     }
     if (op == "status") {
@@ -230,26 +246,15 @@ Json Ledger::command(const Json& c) {
                             text(c, "attempt_id"),
                             "/attempt_id",
                             "unknown attempt binding");
-        return attempt_reply(c);
+        return attempt_reply(c, state_["attempt"]);
     }
     if (op == "reopen") {
         auto r = envelope(c, "completed");
         r["eligible"] = false;
         return r;
     }
-    if (op == "read") {
-        if (c.contains("field") && text(c.at("field"), "generation") != text(state_, "generation"))
-            throw Rejection("STALE_FIELD",
-                            "result",
-                            text(c, "result_id"),
-                            "/field/generation",
-                            "generation no longer active");
-        throw Rejection("RESULT_UNAVAILABLE",
-                        "result",
-                        text(c, "result_id"),
-                        "/result_id",
-                        "no verified published result");
-    }
+    if (op == "read")
+        return read_result(c);
     if (op == "capabilities") {
         auto r = envelope(c, "completed");
         r["capability"] = capability(c);
@@ -275,7 +280,7 @@ Json Ledger::command(const Json& c) {
                                 "/attempt_id",
                                 "unknown target");
             if (text(state_["attempt"], "status") == "completed")
-                reply = attempt_reply(c);
+                reply = attempt_reply(c, state_["attempt"]);
             else {
                 if (!state_.at("publication_barrier").as<bool>()) {
                     auto next = state_;
@@ -286,7 +291,7 @@ Json Ledger::command(const Json& c) {
                     if (adapters_.terminate)
                         adapters_.terminate(state_.at("attempt"));
                 }
-                reply = attempt_reply(c);
+                reply = attempt_reply(c, state_["attempt"]);
             }
         } else
             throw Rejection("RESULT_UNAVAILABLE",
@@ -332,7 +337,7 @@ Json Ledger::accept(const Json& c) {
     commit(next, "request-decision");
     validate_case(c);
     const auto cap = capability(c);
-    const auto task = text(c, "task_id");
+    const auto task = adapters_.original_task ? adapters_.original_task(c) : text(c, "task_id");
     auto budget_error = [&](const char* field) {
         throw Rejection("BUDGET_EXCEEDED",
                         "task",
@@ -352,7 +357,28 @@ Json Ledger::accept(const Json& c) {
     const auto limit = integer(cap.at("limits"), "mesh_cells");
     if (planned == 0 || planned > cells || planned > cumulative || planned > limit)
         budget_error("mesh_cells");
-    const auto dk = design_key(c);
+    auto original = c;
+    original["task_id"] = task;
+    const auto dk = design_key(original);
+    const auto limits = adapters_.limits ? adapters_.limits(c) : Json::object();
+    auto within = [&](const char* key, std::uint64_t usage) {
+        return !limits.contains(key) || usage <= integer(limits, key);
+    };
+    if (!within("heat_solves", 1))
+        budget_error("heat_solves");
+    if (!within("mesh_cells", planned) || !within("total_heat_cells", planned))
+        budget_error("mesh_cells");
+    const auto account_key = canonical(Json::array({c.at("project_id"), Json(task)}));
+    auto account =
+        state_["accounts"].contains(account_key) ? state_["accounts"][account_key] : Json::object();
+    const auto used = account.contains("cells") ? integer(account, "cells") : 0;
+    const auto versions = account.contains("versions") ? integer(account, "versions") : 0;
+    const auto ceiling = account.contains("ceiling")
+                             ? std::min(cumulative, integer(account, "ceiling"))
+                             : cumulative;
+    if (versions >= 32 || !within("versions", versions + 1) || used > ceiling ||
+        planned > ceiling - used)
+        budget_error("mesh_cells");
     if (state_["designs"].contains(dk))
         budget_error("heat_solves");
     const auto preview_hash = digest("preview", snapshot);
@@ -365,6 +391,11 @@ Json Ledger::accept(const Json& c) {
     if (!adapters_.launch)
         throw Rejection("UNSUPPORTED", "task", task, "/method", "execution adapter unavailable");
     Json a = c;
+    a["snapshot"] = snapshot;
+    a["die_ids"] = Json::array();
+    const auto accepted_case = canonical_case(c.at("case"));
+    for (const auto& die : accepted_case.at("dies").array_range())
+        a["die_ids"].push_back(die.at("die_id"));
     a.erase("case");
     const auto n = state_.at("attempt_no").as<std::uint64_t>() + 1;
     a["attempt_no"] = n;
@@ -377,6 +408,13 @@ Json Ledger::accept(const Json& c) {
     cmd.erase("case");
     a["command_hash"] = digest("command", cmd);
     next = state_;
+    archive(next);
+    account["cells"] = used + planned;
+    account["versions"] = versions + 1;
+    account["ceiling"] = ceiling;
+    next["accounts"][account_key] = account;
+    a["account_key"] = account_key;
+    a["design_key"] = dk;
     next["attempt"] = a;
     next["attempt_no"] = n;
     next["generation"] = a["generation"];
@@ -399,44 +437,84 @@ Json Ledger::accept(const Json& c) {
     record["reply"] = reply;
     next["requests"][request_key(c)] = record;
     commit(next, "reservation");
+    if (adapters_.close_dispatch && adapters_.close_dispatch(a)) {
+        next = state_;
+        next["reserved"] = 0;
+        next["spent"] = 0;
+        next["reserved_cells"] = 0;
+        next["spent_cells"] = 0;
+        next["call_state"] = "NOT_CALLED";
+        next["attempt"]["status"] = "cancelled";
+        next["attempt"]["dispatch_closed"] = true;
+        next["busy"] = false;
+        next["publication_barrier"] = true;
+        next["accounts"][account_key]["cells"] = used;
+        next["designs"].erase(dk);
+        commit(next, "dispatch-closure");
+        return attempt_reply(c, state_["attempt"]);
+    }
     const auto intent = canonical(a);
     const auto intent_hash = jobmgr::sha256_hex(intent);
     store_.install("objects/" + a["run_id"].as<std::string>() + "-intent.json", intent, "intent");
     next = state_;
     next["attempt"]["intent_sha256"] = intent_hash;
     commit(next, "intent");
+    next = state_;
+    next["attempt"]["handoff_authorized"] = true;
+    next["dispatches"] = next["dispatches"].as<std::uint64_t>() + 1;
+    commit(next, "handoff");
     const auto pid = adapters_.launch(state_.at("attempt"));
     next = state_;
     next["attempt"]["pid"] = pid;
-    next["dispatches"] = next["dispatches"].as<std::uint64_t>() + 1;
-    commit(next, "handoff");
+    commit(next, "process-identity");
     return reply;
+}
+void Ledger::settle(const Json& e) {
+    const auto verified =
+        adapters_.verify_start ? adapters_.verify_start(state_.at("attempt"), e) : Json::object();
+    if (!matching_start(state_.at("attempt"), verified) || text(state_, "call_state") == "CALLED")
+        return;
+    // Originals precede the consumption transaction, so recovery can settle this attempt only.
+    const auto prefix = "objects/" + text(state_["attempt"], "run_id");
+    for (const auto* name : {"start", "confirmation"}) {
+        const auto relative = prefix + "-" + name + ".json";
+        const auto bytes = text(verified, std::string(name) + "_bytes");
+        if (!std::filesystem::exists(store_.root() / relative))
+            store_.install(relative, bytes, name);
+        else if (store_.read(relative) != bytes)
+            throw Rejection("INTEGRITY_FAILED",
+                            "attempt",
+                            text(state_["attempt"], "attempt_id"),
+                            "/binding",
+                            "contradictory start originals");
+    }
+    auto next = state_;
+    next["spent_cells"] = next["reserved_cells"];
+    next["reserved_cells"] = 0;
+    next["reserved"] = 0;
+    next["spent"] = 1;
+    next["call_state"] = "CALLED";
+    next["spent_total"] = next["spent_total"].as<std::uint64_t>() + 1;
+    next["debit_transactions"] = next["debit_transactions"].as<std::uint64_t>() + 1;
+    commit(next, "consumption");
 }
 Json Ledger::poll(const Json& e) {
     std::lock_guard guard(mutex_);
     if (!state_.contains("attempt"))
         return Json::object();
     try {
-        auto next = state_;
-        const auto verified = adapters_.verify_start
-                                  ? adapters_.verify_start(state_.at("attempt"), e)
-                                  : Json::object();
-        if (matching_start(state_.at("attempt"), verified) &&
-            state_.at("call_state").as<std::string>() != "CALLED") {
-            const auto cells = state_.at("reserved_cells");
-            next["reserved"] = 0;
-            next["spent"] = 1;
-            next["reserved_cells"] = 0;
-            next["spent_cells"] = cells;
-            next["call_state"] = "CALLED";
-            next["spent_total"] = next["spent_total"].as<std::uint64_t>() + 1;
-            next["debit_transactions"] = next["debit_transactions"].as<std::uint64_t>() + 1;
-            commit(next, "consumption");
+        settle(e);
+        if (e.contains("generation_invalidated")) {
+            auto next = state_;
+            next["generation"] = e.at("generation_invalidated");
+            next["publication_barrier"] = true;
+            commit(next, "generation");
         }
+        if (e.contains("receipt"))
+            return publish(e);
         if (e.contains("exited") && e.at("exited").as<bool>()) {
-            next = state_;
+            auto next = state_;
             next["attempt"]["status"] = "failed";
-            // Unknown calls keep the resource path blocked; recovery cannot redispatch.
             if (text(state_, "call_state") == "CALLED" && e.contains("tree_clean") &&
                 e.at("tree_clean").as<bool>() && e.contains("lock_released") &&
                 e.at("lock_released").as<bool>())
@@ -444,6 +522,8 @@ Json Ledger::poll(const Json& e) {
             commit(next, "exit");
         }
         return state_;
+    } catch (const Rejection& ex) {
+        return reject(state_.at("attempt"), ex);
     } catch (const std::exception& ex) {
         return reject(state_.at("attempt"),
                       Rejection("PERSISTENCE_FAILED",
@@ -451,6 +531,147 @@ Json Ledger::poll(const Json& e) {
                                 text(state_["attempt"], "attempt_id"),
                                 "/binding/attempt_id",
                                 ex.what()));
+    }
+}
+Json Ledger::publish(const Json& e) {
+    const auto a = state_.at("attempt");
+    auto fail = [&](std::string code, std::string reason) -> void {
+        throw Rejection(code, "attempt", text(a, "attempt_id"), "/binding", reason);
+    };
+    if (state_.at("publication_barrier").as<bool>() ||
+        text(a, "generation") != text(state_, "generation"))
+        fail("CANCELLED", "publication barrier already committed");
+    if (text(state_, "call_state") != "CALLED")
+        fail("VERIFICATION_FAILED", "charge not settled");
+    if (!adapters_.verify_result)
+        fail("VERIFICATION_FAILED", "independent result verifier unavailable");
+    const auto verified = adapters_.verify_result(a, e);
+    if (!verified.contains("verified") || !verified.at("verified").as<bool>())
+        fail("INTEGRITY_FAILED", "result evidence or construction differs from original plan");
+    for (const auto* k : {"normal_exit", "tree_clean", "lock_released"})
+        if (!verified.contains(k) || !verified.at(k).as<bool>())
+            fail("EXECUTION_FAILED", std::string("missing independent ") + k);
+    if (!verified.contains("receipt_bytes") || !verified.contains("files") ||
+        !verified.contains("cost"))
+        fail("VERIFICATION_FAILED", "missing immutable dependencies or process costs");
+    const auto raw = text(verified, "receipt_bytes");
+    const auto receipt = parse_strict(raw);
+    for (const auto* k : {"schema",
+                          "binding",
+                          "model",
+                          "loads",
+                          "checks",
+                          "dies",
+                          "probes",
+                          "evidence",
+                          "cost",
+                          "files",
+                          "result_hash"})
+        if (!receipt.contains(k))
+            fail("VERIFICATION_FAILED", std::string("missing receipt key ") + k);
+    auto body = receipt;
+    body.erase("result_hash");
+    if (text(receipt, "schema") != "screen/1" ||
+        digest("result", body) != text(receipt, "result_hash"))
+        fail("INTEGRITY_FAILED", "receipt digest mismatch");
+    for (const auto* k : {"project_id",
+                          "task_id",
+                          "design_id",
+                          "request_id",
+                          "attempt_id",
+                          "attempt_no",
+                          "generation",
+                          "run_id",
+                          "process_instance",
+                          "pid",
+                          "input_hash",
+                          "command_hash",
+                          "intent_sha256"})
+        if (!receipt.at("binding").contains(k) || receipt.at("binding").at(k) != a.at(k))
+            fail("INTEGRITY_FAILED", std::string("receipt binding mismatch ") + k);
+    Json ids = Json::array();
+    for (const auto& d : receipt.at("dies").array_range())
+        ids.push_back(d.at("die_id"));
+    if (ids != a.at("die_ids"))
+        fail("INTEGRITY_FAILED", "die coverage differs from accepted case");
+    const auto prefix = "objects/" + text(a, "run_id");
+    Json deps = Json::array();
+    std::set<std::string> names;
+    for (const auto& f : verified.at("files").array_range()) {
+        const auto name = text(f, "name");
+        if (name.empty() || !names.insert(name).second)
+            fail("INTEGRITY_FAILED", "duplicate logical file");
+        jobmgr::check_snapshot_ref(name);
+        const auto sealed =
+            seal_file(store_, text(f, "source"), prefix + "-" + name, text(f, "sha256"));
+        Json dep = Json::object();
+        dep["path"] = sealed.name;
+        dep["sha256"] = sealed.sha256;
+        dep["bytes"] = sealed.bytes;
+        deps.push_back(dep);
+    }
+    store_.install(prefix + "-receipt.json", raw, "sealed-copy");
+    store_.install(prefix + "-cost.json", canonical(verified.at("cost")), "sealed-copy");
+    Json index = Json::object();
+    index["attempt_id"] = a.at("attempt_id");
+    index["receipt"] = prefix + "-receipt.json";
+    index["receipt_sha256"] = jobmgr::sha256_hex(raw);
+    index["dependencies"] = deps;
+    index["cost"] = prefix + "-cost.json";
+    index["cost_sha256"] = jobmgr::sha256_hex(canonical(verified.at("cost")));
+    index["isolated"] = false;
+    const auto id = "R" + std::to_string(a.at("attempt_no").as<std::uint64_t>());
+    auto next = state_;
+    next["results"][id] = index;
+    next["attempt"]["result_id"] = id;
+    next["attempt"]["status"] = "completed";
+    next["result_id"] = id;
+    next["published"] = next["published"].as<std::uint64_t>() + 1;
+    next["created_result_ids"] = next["created_result_ids"].as<std::uint64_t>() + 1;
+    next["busy"] = false;
+    commit(next, "result-index");
+    auto request = a;
+    request["result_id"] = id;
+    read_result(request);
+    next = state_;
+    next["result_readbacks"] = next["result_readbacks"].as<std::uint64_t>() + 1;
+    commit(next, "readback");
+    return attempt_reply(a, state_["attempt"]);
+}
+Json Ledger::read_result(const Json& c) {
+    const auto id = text(c, "result_id");
+    if (c.contains("field") && text(c.at("field"), "generation") != text(state_, "generation"))
+        throw Rejection(
+            "STALE_FIELD", "result", id, "/field/generation", "generation no longer active");
+    try {
+        const auto durable = store_.reopen();
+        if (!durable.at("results").contains(id) ||
+            durable.at("results").at(id).at("isolated").as<bool>())
+            throw std::runtime_error("result absent or isolated");
+        const auto& index = durable.at("results").at(id);
+        const auto raw = store_.read(text(index, "receipt"));
+        if (jobmgr::sha256_hex(raw) != text(index, "receipt_sha256") ||
+            jobmgr::sha256_hex(store_.read(text(index, "cost"))) != text(index, "cost_sha256"))
+            throw std::runtime_error("result readback digest differs");
+        for (const auto& f : index.at("dependencies").array_range())
+            if (!verify_sealed(
+                    store_,
+                    {text(f, "path"), text(f, "sha256"), f.at("bytes").as<std::uintmax_t>()}))
+                throw std::runtime_error("dependency readback differs");
+        auto r = envelope(c, "completed");
+        r["result_id"] = id;
+        r["receipt"] = parse_strict(raw);
+        r["eligible"] = false;
+        return r;
+    } catch (const std::exception& ex) {
+        if (state_["results"].contains(id) && !state_["results"][id]["isolated"].as<bool>()) {
+            auto next = state_;
+            next["results"][id]["isolated"] = true;
+            next["published"] = next["published"].as<std::uint64_t>() - 1;
+            next["queryable"] = false;
+            commit(next, "isolation");
+        }
+        throw Rejection("RESULT_UNAVAILABLE", "result", id, "/result_id", ex.what());
     }
 }
 } // namespace chipcae::screen

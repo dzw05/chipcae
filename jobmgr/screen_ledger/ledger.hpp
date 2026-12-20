@@ -3,21 +3,26 @@
 
 #include <mutex>
 namespace chipcae::screen {
-// Integration supplies trusted, read-only originals. Empty lookup disables execution.
+// All adapters are trusted internal integrations, never selected by a wire key.
+// Missing authority or independent evidence is always a closed execution gate.
 struct Adapters {
     std::function<Json(const Json&)> capability;
     std::function<Json(const Json&)> plan;
-    // Authenticate original start and confirmation files and their durable installation.
     std::function<Json(const Json&, const Json&)> verify_start;
+    std::function<Json(const Json&, const Json&)> verify_result;
     std::function<long(const Json&)> launch;
     std::function<void(const Json&)> terminate;
+    std::function<Json(const Json&)> limits;
+    std::function<std::string(const Json&)> original_task;
+    // Exclusive closure is consulted before intent or execution rights exist.
+    std::function<bool(const Json&)> close_dispatch;
+    std::function<Json(const Json&)> observations;
 };
 class Ledger {
 public:
     Ledger(std::filesystem::path root, Adapters adapters = {}, FaultHook fault = {});
     Json handle(std::string_view raw);
     Json observe() const;
-    // Polling receives original evidence, never executor counters or claimed call counts.
     Json poll(const Json& evidence);
 
 private:
@@ -28,9 +33,13 @@ private:
     bool blocked_ = false;
     void commit(Json next, std::string_view boundary);
     Json command(const Json& c);
-    Json attempt_reply(const Json& c) const;
+    Json attempt_reply(const Json& c, const Json& attempt) const;
     Json accept(const Json& c);
     Json capability(const Json& c) const;
     Json preview(const Json& c);
+    Json read_result(const Json& c);
+    Json publish(const Json& evidence);
+    void settle(const Json& evidence);
+    void archive(Json& next) const;
 };
 } // namespace chipcae::screen
