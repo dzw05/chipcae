@@ -65,6 +65,7 @@ Replay replay(const Problem& grid, const Field& x, double scale) {
     field(x, n);
     const auto& axes = grid.axes_m;
     const auto nx = axes[0].size() - 1, ny = axes[1].size() - 1, nz = axes[2].size() - 1;
+    require(nx * ny * nz == n, "reference geometry and conductivity shapes differ");
     const std::array stride{nz, nx * nz, std::size_t{1}};
     Replay result{Field(n), Field(6 * n), Field(n), Field(n)};
     for (std::size_t c = 0; c < n; ++c) {
@@ -229,6 +230,15 @@ Plan two_cells() {
 
 void oracle_test(Suite& suite) {
     auto plan = two_cells();
+    suite.test("two-cell reference fixture", [&] {
+        // Check the independent test calculator against hand-derived, exactly
+        // representable inputs before it is used to record physical differences.
+        for (std::size_t i = 0; i < std::size(fixtures::products); ++i) {
+            const auto ref = replay(plan.grid, plan.probes[i], 1.);
+            require(std::ranges::equal(ref.ax, fixtures::products[i].ax_W, same_bits),
+                    "inconsistent two-cell reference fixture");
+        }
+    });
     const auto report = subject::compare(plan);
     for (const auto mode : modes) {
         suite.test(std::string("two-cell oracle ") + mode, [&] {
