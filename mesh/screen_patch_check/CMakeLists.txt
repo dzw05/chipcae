@@ -21,8 +21,11 @@ foreach(target IN ITEMS screen_patch_check_v1 patch_check_stub)
 endforeach()
 if(CHIPCAE_BUILD_TESTS)
   enable_testing()
-  find_package(Python3 REQUIRED COMPONENTS Interpreter)
-  add_test(NAME screen_patch_check COMMAND "${Python3_EXECUTABLE}"
+  if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    configure_file(tests/host.in host/CMakeLists.txt @ONLY)
+  endif()
+  find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
+  add_test(NAME screen_patch_check COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/aggregate.py"
     $<TARGET_FILE:patch_check_stub> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/manifest.json"
     "${CMAKE_CURRENT_BINARY_DIR}/evidence")

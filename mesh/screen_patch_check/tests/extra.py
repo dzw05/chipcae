@@ -12,6 +12,9 @@ GATES = {
     "global_abs": (1e-9, "PFF"),
     "xmin": (1e-9, "PFF"), "xmax": (1e-9, "PFF"),
     "ymin": (1e-9, "PFF"), "ymax": (1e-9, "PFF"),
+    "copper_nonzero": (1e-12, "PPF"), "anisotropy_residual": (3e-10, "PPF"),
+    "iteration_growth": (1.5, "PPF"), "layer_temperature": (1e-6, "PPF"),
+    "same_grid_temperature": (1e-5, "PPF"),
     "diag3": (1e-9, "PPF"), "affine": (1e-6, "PPF"),
     "near_zero": (1e-10, "PPF"), "hmm_floor_nonzero": (1e-12, "PPF"),
 }
@@ -134,8 +137,13 @@ def boundaries(small):
         points = [math.nextafter(limit, 0), limit, math.nextafter(limit, math.inf)]
         for i, (x, decision) in enumerate(zip(
                 points+[-v for v in points]+[0, "NaN", "Infinity", "-Infinity"],
-                decisions*2+"PFFF")):
+                decisions+("FFF" if key == "iteration_growth" else decisions)+"PFFF")):
             yield case(f"{key}-{i}", {key: x}, decision == "F", key)
+    for i, x in enumerate([math.nextafter(1.8, 0), 1.8, math.nextafter(1.8, math.inf),
+                           -1.8, 0, "NaN", "Infinity", "-Infinity"]):
+        yield case(f"mms-{i}", dict(mms_order=x), i not in (1, 2), "mms_order")
+    for i, x in enumerate([0, 5e-324, -5e-324, "NaN"]):
+        yield case(f"copper-zero-{i}", dict(copper_zero=x), i != 0, "copper_zero")
     yield case("cancel", dict(xmin=1e-9, xmax=-1e-9), True, "xmin")
     yield case("zero-rule", dict(diag3_zero_reference=0), False, "diag3_zero_reference")
     for i, r in enumerate((math.nextafter(1e-12, 0), 1e-12, math.nextafter(1e-12, math.inf),

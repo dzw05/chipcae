@@ -88,6 +88,8 @@ struct Gate {
     bool strict;
     const char* unit;
     int line;
+    bool minimum = false;
+    bool nonnegative = false;
 };
 constexpr Gate gates[] = {{"original_relative", 3e-10, false, "1", 22},
                           {"max_cell_abs", 1e-8, true, "W", 23},
@@ -96,6 +98,13 @@ constexpr Gate gates[] = {{"original_relative", 3e-10, false, "1", 22},
                           {"xmax", 1e-9, true, "W", 25},
                           {"ymin", 1e-9, true, "W", 25},
                           {"ymax", 1e-9, true, "W", 25},
+                          {"copper_nonzero", 1e-12, false, "1", 60},
+                          {"copper_zero", 0, false, "m3", 60},
+                          {"mms_order", 1.8, false, "1", 65, true},
+                          {"anisotropy_residual", 3e-10, false, "1", 66},
+                          {"iteration_growth", 1.5, false, "1", 67, false, true},
+                          {"layer_temperature", 1e-6, false, "K", 68},
+                          {"same_grid_temperature", 1e-5, false, "K", 68},
                           {"diag3", 1e-9, false, "1", 64},
                           {"affine", 1e-6, false, "1", 68},
                           {"near_zero", 1e-10, false, "W", 68},
@@ -157,14 +166,20 @@ void numerical(const Json& x, const std::string& id, const ReportV1& physical, R
         bool valid = value.is_number();
         double signed_value = valid ? number(value) : 0;
         double a = std::abs(signed_value);
-        bool pass = valid && (gate.strict ? a < gate.bound : a <= gate.bound);
+        bool pass = valid && (!gate.nonnegative || signed_value >= 0) &&
+                    (gate.minimum  ? signed_value >= gate.bound
+                     : gate.strict ? a < gate.bound
+                                   : a <= gate.bound);
         check.row(gate.name,
                   gate.bound,
                   value,
                   pass,
                   valid ? "threshold exceeded" : "nonfinite",
                   gate.unit,
-                  Json::array({gate.strict ? "<" : "<=", gate.line}));
+                  Json::array({gate.minimum  ? ">="
+                               : gate.strict ? "<"
+                                             : "<=",
+                               gate.line}));
     }
     if (metrics.contains("diag3_zero_reference"))
         check.row("diag3_zero_reference",

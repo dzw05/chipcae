@@ -1,4 +1,5 @@
 """Run the entire manifest and retain every object row, including failed cases."""
+import itertools
 import gzip
 import math
 import json
@@ -24,6 +25,8 @@ cases = json.loads(pathlib.Path(manifest_file).read_text())
 assert cases and len({c["case_id"] for c in cases}) == len(cases)
 assert len(cases) == 3471, "committed sweep incomplete"
 assert cases == list(manifest())
+assert set(parameters()) == set(itertools.product((2, 4, 8), (2, 4, 8), (2, 4, 8), (2, 4),
+                                                  ("empty", "interior", "boundary", "cross_block")))
 physical = list(vectors())
 single = list(singles()) + physical + list(boundaries(physical[0]["input"]))
 assert len(physical) == 20
@@ -37,12 +40,16 @@ sources = inventory()
 (out/"sources.json").write_text(json.dumps(sources, ensure_ascii=False, indent=2))
 assert sources["lock_sha256"] is None or sources["matched"]
 assert len(sources["methods"]) == 2
+assert all(f["valid"] is not False for f in sources["fixtures"].values())
 for method in sources["methods"]:
     assert method["dispatch"] == "UNSUPPORTED" and method["issues"]
     if method["sha256"] is not None:
         assert method["sha256"] == method["expected_sha256"]
         assert len(method["rows"]) in (89, 165)
+        keys = [(r["check_id"], r["scope"], r["component"]) for r in method["rows"]]
+        assert keys == sorted(set(keys))
         for row in method["rows"]:
+            assert row["method"] == method["method"]
             assert row["engineering"] == "UNVERIFIED" and row["owner"] == "Zhiwei"
             if row["status"] == "CONFLICT":
                 assert row["contract"] and row["lines"]
@@ -110,6 +117,8 @@ def verify(case, report, base):
             assert len([r for r in bad if r[0].startswith("balance/")]) == 2
         if cid.endswith(("missing_child", "duplicate_child", "-missing", "-duplicate")):
             assert any(r[6] in ("gap", "overlap") and len(r[-1]) == 4 for r in bad)
+        if cid == "extra-lost_child":
+            assert any(r[0].startswith("parent/") and r[6] == "gap" for r in bad)
         if cid.endswith("wrong_adjacency"):
             assert any("adjacency" in r[6] for r in bad)
         if cid.endswith("duplicate_block"):
@@ -166,7 +175,7 @@ def execute(group, args, data, base, size):
             if case["expected"] in ("FAIL", "INPUT_INVALID"):
                 stats["failure_s"] += report.get("check_s", 0)
             verify(case, report, base)
-        except (ValueError, AssertionError, KeyError, TypeError, IndexError) as e:
+        except (ValueError, AssertionError, KeyError, TypeError, IndexError):
             import traceback
             error = traceback.format_exc(limit=2) + run.stderr.decode(errors="replace")[:256]
             if sum(not r["passed"] for r in results) < 3:
@@ -209,6 +218,9 @@ stats["pss_B"] = None
 stats["pss_missing_reason"] = "unavailable on macOS" if sys.platform == "darwin" else "external sampling required"
 summary = dict(implementation="FAIL" if failed else "PASS", engineering="UNVERIFIED",
                eligible=False, retain_baseline=True, executed=len(results), failed=failed,
+               owner="Zhiwei", missing_reason=sources["missing_reason"], dispatch="UNSUPPORTED",
+               positive_cases=216*4, injected_cases=216*12,
+               boundary_cases=sum("gate" in c for c in cases),
                measurements=stats, source_rows=sum(len(m["rows"]) for m in sources["methods"]))
 (out / "summary.json").write_text(json.dumps(summary, indent=2))
 print(json.dumps(summary))

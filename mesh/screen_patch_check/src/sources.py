@@ -108,7 +108,31 @@ def inventory():
             ("global_abs", 24, "boundary - input", "W", "abs", "<", "1e-9", "absolute"),
             ("adiabatic_abs", 25, "side outflow - 0", "W", "per-side abs", "<", "1e-9", "absolute"),
             ("native", 26, "residual vs RHS * rtol", "W", "L2", "<=", "configured", "native branch"),
+            ("copper_nonzero", 60, "cell or layer vs layout", "1", "relative", "<=", "1e-12", "exact zero"),
+            ("copper_zero", 60, "volume vs zero", "m3", "abs", "<=", "0", "exact zero"),
+            ("mms_order", 65, "three-level temperature order", "1", "L2", ">=", "1.8", "no division"),
+            ("anisotropy_residual", 66, "true residual", "1", "relative", "<=", "3e-10", "native branch"),
+            ("iteration_growth", 67, "iterations vs fixed baseline", "1", "ratio", "<=", "1.5", "UNVERIFIED"),
+            ("layer_temperature", 68, "temperature vs layered", "K", "max abs", "<=", "1e-6", "absolute"),
+            ("same_grid_temperature", 68, "temperature vs high precision", "K", "max abs", "<=", "1e-5", "absolute"),
             ("diag3", 64, "face vs affine", "1", "per-face relative", "<=", "1e-9", "UNVERIFIED"),
             ("affine", 68, "face vs affine", "1", "per-face relative", "<=", "1e-6", "UNVERIFIED"),
             ("near_zero", 68, "face vs affine", "W", "abs", "<=", "1e-10", "absolute"))]
+    result["fixtures"] = {}
+    fixtures = root / "codex-1219/critical-path-code/fixtures"
+    for name in ("case-v3.json", "non-square-index.json"):
+        path = fixtures / name
+        if path.is_file():
+            raw = path.read_bytes()
+            source = json.loads(raw, object_pairs_hook=unique)
+            if name == "case-v3.json":
+                valid = (source["schema"] == "chipcae.screen-case/1" and
+                         any(d["power_W"] == 0 and not d["spots"] for d in source["dies"]))
+            else:
+                valid = ((source["nx"], source["ny"], source["nz"]) == (2, 3, 4) and
+                         {(c["i"], c["j"], c["k"], c["v3下标"]) for c in source["索引对照"]} ==
+                         {(i,j,k,(j*2+i)*4+k) for j in range(3) for i in range(2) for k in range(4)})
+            result["fixtures"][name] = dict(sha256=digest(raw), valid=valid)
+        else:
+            result["fixtures"][name] = dict(sha256=None, valid=None, missing_reason="not mounted")
     return result
