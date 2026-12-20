@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #if defined(__linux__) || defined(__APPLE__)
 #include <sys/resource.h>
 #endif
@@ -80,8 +81,13 @@ int main(int argc, char** argv) {
     cost["self_peak_rss_bytes"] = "UNAVAILABLE on this platform";
 #endif
     std::string output;
+    jsoncons::json_options options;
+    // Use the library's supported max_digits10 writer rather than its default
+    // zero-normalizing fast path. This is serialization precision, not a tolerance.
+    options.precision(std::numeric_limits<double>::max_digits10);
     for (int i = 0; i < 8; ++i) {
-        output = report.value.to_string();
+        output.clear();
+        report.value.dump(output, options);
         const auto bytes = output.size() + 1;
         if (cost.contains("output_bytes") && cost["output_bytes"].as<std::size_t>() == bytes)
             break;
