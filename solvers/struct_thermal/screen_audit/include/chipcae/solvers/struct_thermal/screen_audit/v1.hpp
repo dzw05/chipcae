@@ -78,4 +78,16 @@ struct GridInputV1 {
 };
 // Structural validation alone does not certify production provenance or eligibility.
 Error validate(const GridInputV1&);
+struct SourceMoments {
+    std::array<double, 3> geometry, load;
+};
+SourceMoments source_moments(double watts,
+                             std::array<double, 3> overlap_centroid,
+                             std::array<double, 3> cv_centroid);
+struct ExactValue {
+    std::string hex, f8_hex;
+    std::size_t width;
+};
+Error exact_roundtrip(const std::string&, std::size_t width, ExactValue&);
+Error probe_hdf5(const std::string&);
 } // namespace chipcae::solvers::struct_thermal::screen_audit::v1

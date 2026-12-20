@@ -2,8 +2,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <hdf5.h>
+#include <iomanip>
 #include <limits>
+#include <sstream>
 namespace chipcae::solvers::struct_thermal::screen_audit::v1 {
 Error checked_shape(std::array<std::size_t, 3> n, std::size_t& count) {
     count = 1;
@@ -287,5 +291,51 @@ Error validate(const GridInputV1& g) {
         if (g.rhs[c] != g.source[c])
             return {"validate", "rhs/source mismatch (no boundary terms supplied)"};
     return {};
+}
+
+SourceMoments
+source_moments(double watts, std::array<double, 3> overlap, std::array<double, 3> cv) {
+    SourceMoments r{};
+    for (std::size_t a = 0; a < 3; ++a) {
+        r.geometry[a] = watts * overlap[a];
+        r.load[a] = watts * cv[a];
+    }
+    return r;
+}
+Error exact_roundtrip(const std::string& input, std::size_t width, ExactValue& out) {
+    if (width != 96 || input.size() >= width || input.find('p') == std::string::npos)
+        return {"exact", "invalid hexadecimal mirror"};
+    char* end = nullptr;
+    auto value = std::strtold(input.c_str(), &end);
+    if (end != input.c_str() + input.size() || !std::isfinite(value))
+        return {"exact", "invalid value"};
+    std::array<char, 96> mirror{};
+    std::memcpy(mirror.data(), input.data(), input.size());
+    char* decoded_end = nullptr;
+    auto decoded = std::strtold(mirror.data(), &decoded_end);
+    if (decoded != value || decoded_end != mirror.data() + input.size())
+        return {"exact", "lossy mirror"};
+    std::ostringstream rounded;
+    rounded << std::hexfloat << static_cast<double>(decoded);
+    // Normalize trailing fractional zeros for the binary64 test reader.
+    auto text = rounded.str();
+    auto exponent = text.find('p');
+    auto dot = text.find('.');
+    if (dot == std::string::npos) {
+        text.insert(exponent, ".");
+        dot = exponent;
+        ++exponent;
+    }
+    text.insert(exponent, 13 - (exponent - dot - 1), '0');
+    out = {std::string(mirror.data()), text, width};
+    return {};
+}
+Error probe_hdf5(const std::string& path) {
+    H5Eset_auto2(H5E_DEFAULT, nullptr, nullptr);
+    auto file = H5Fopen(path.c_str(), H5F_ACC_RDONLY, H5P_DEFAULT);
+    if (file < 0)
+        return {"read", "HDF5 open failed"};
+    auto status = H5Fclose(file);
+    return status < 0 ? Error{"read", "HDF5 close failed"} : Error{};
 }
 } // namespace chipcae::solvers::struct_thermal::screen_audit::v1

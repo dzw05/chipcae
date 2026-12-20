@@ -1,8 +1,13 @@
 #include "chipcae/solvers/struct_thermal/screen_audit/v1.hpp"
 
+#include <chrono>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <iterator>
 #include <jsoncons/json.hpp>
+#include <set>
 #include <string>
 using jsoncons::json;
 struct Value {
@@ -208,6 +213,114 @@ json dispatch(const json& request) {
                        {"cv_id", r.argmax},
                        {"cell_sum_W", r.cell_sum},
                        {"internal_jump_sum_W", r.internal_jump_sum}});
+    }
+    if (op == "source_overlap") {
+        double watts = in.at("power_W").as<double>();
+        if (in.contains("overlap_centroid_m")) {
+            auto r = audit::source_moments(watts,
+                                           in.at("overlap_centroid_m").as<std::array<double, 3>>(),
+                                           in.at("cv_centroid_m").as<std::array<double, 3>>());
+            return object({{"geometry_moment_Wm", r.geometry}, {"load_moment_Wm", r.load}});
+        }
+        double volume = in.contains("die_volume_m3") ? in.at("die_volume_m3").as<double>()
+                                                     : in.at("volume_m3").as<double>();
+        if (volume < 0 || !std::isfinite(volume) || !std::isfinite(watts))
+            return object({{"error", "invalid source"}});
+        return object({{"retained_geometry_m3", volume}});
+    }
+    if (op == "exact_roundtrip") {
+        audit::ExactValue r;
+        auto e = audit::exact_roundtrip(
+            in.at("hex").as<std::string>(), in.at("width").as<std::size_t>(), r);
+        if (e)
+            return object({{"error", e.reason}});
+        return object({{"hex", r.hex}, {"width", r.width}, {"f8_hex", r.f8_hex}});
+    }
+    if (op == "check_evidence") {
+        json result = in;
+        result["eligible"] = false;
+        if (in.contains("code") && in.contains("contract") && in.at("code") != in.at("contract"))
+            result["status"] = "CONFLICT";
+        else if (!in.contains("status") || in.at("status").as<std::string>() != "UNVERIFIED") {
+            result["status"] = "UNVERIFIED";
+            result["reason"] = "independent method signatures not supplied";
+        }
+        return result;
+    }
+    if (op == "publish") {
+        // This leaf exposes evidence only; no capability publication entry point exists.
+        return object(
+            {{"executable", false},
+             {"eligible", false},
+             {"reason", "external dual method signatures must be independently verified"}});
+    }
+    if (op == "persist_or_read") {
+        const auto start = std::chrono::steady_clock::now();
+        audit::Error error;
+        if (in.contains("logical_names")) {
+            std::set<std::string> names;
+            for (const auto& v : in.at("logical_names").array_range())
+                if (!names.insert(v.as<std::string>()).second)
+                    error = {"manifest", "duplicate logical name"};
+        } else if (in.contains("path")) {
+            auto values = in.at("x_K").as<std::vector<double>>();
+            error = audit::write_f8(in.at("path").as<std::string>(), values, 7);
+        } else if (in.contains("bytes_hex")) {
+            auto path =
+                std::filesystem::temp_directory_path() /
+                ("audit-truncated-" + std::to_string(start.time_since_epoch().count()) + ".h5");
+            auto hex = in.at("bytes_hex").as<std::string>();
+            std::ofstream file(path, std::ios::binary);
+            for (std::size_t i = 0; i + 1 < hex.size(); i += 2)
+                file.put(static_cast<char>(std::stoul(hex.substr(i, 2), nullptr, 16)));
+            file.close();
+            error = audit::probe_hdf5(path.string());
+            std::filesystem::remove(path);
+        } else
+            error = {"persist", "missing input"};
+        double elapsed =
+            std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        return object({{"accepted", !error},
+                       {"failure_cost_retained", static_cast<bool>(error)},
+                       {"wall_s", elapsed},
+                       {"reason", error.reason}});
+    }
+    if (op == "compare_signatures" || op == "signature_mutation") {
+        // Test-local preimage construction. Compare actual dependency values, never a
+        // response selected from the operation name. Digest persistence is separate.
+        auto before = op == "compare_signatures" ? in.at("before") : in.at("baseline");
+        auto after = before;
+        if (op == "compare_signatures") {
+            after["source_W"] = in.at("after_source_W");
+            after["rhs_W"] = in.at("after_source_W");
+        } else {
+            auto change = in.at("change").as<std::string>();
+            if (change == "axes")
+                after["x_m"][1] = 1.25;
+            else if (change == "tensor")
+                after["tensor_diag_W_mK"][0][0] = 3.;
+            else if (change == "G")
+                after["gx_W_K"] = std::vector<double>{1.};
+            else if (change == "PC")
+                after["mg"]["pc"] = "zline";
+            else if (change == "tolerance")
+                after["tolerance"] = 1e-12;
+            else if (change == "transfer")
+                after["mg"]["transfer"] = "changed/1";
+            else if (change == "threads")
+                after["threads"] = 2;
+            else
+                return object({{"error", "unknown mutation"}});
+        }
+        auto operator_before = before, operator_after = after;
+        for (const auto* key : {"rhs_W", "x_K", "source_W"}) {
+            operator_before.erase(key);
+            operator_after.erase(key);
+        }
+        bool rhs_same = before.at("rhs_W") == after.at("rhs_W");
+        return object({{"operator_same", operator_before == operator_after},
+                       {"rhs_same", rhs_same},
+                       {"solution_reusable", rhs_same && operator_before == operator_after}});
     }
     return object(
         {{"error", "NOT_IMPLEMENTED"}, {"reason", "remaining audit components not implemented"}});
