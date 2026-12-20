@@ -38,5 +38,7 @@ if(CHIPCAE_BUILD_TESTS)
   target_link_libraries(screen_import_step PRIVATE screen_step_v1 TKPrim TKSTEP TKXDESTEP TKXCAF)
   chipcae_set_warnings(screen_import_step)
   add_test(NAME screen_import_step COMMAND screen_import_step)
-  set_tests_properties(screen_import_step PROPERTIES TIMEOUT 180 LABELS "screen;geometry;tierA;numerical")
+  set_tests_properties(screen_import_step PROPERTIES
+    ENVIRONMENT_MODIFICATION "LD_LIBRARY_PATH=path_list_prepend:$<TARGET_FILE_DIR:TKCAF>"
+    TIMEOUT 180 LABELS "screen;geometry;tierA;numerical")
 endif()
