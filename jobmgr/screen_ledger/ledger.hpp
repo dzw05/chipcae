@@ -44,6 +44,7 @@ private:
     void validate_input(const Json& c) const;
     Json preview(const Json& c);
     Json read_result(const Json& c);
+    Json evaluate(const Json& c);
     Json publish(const Json& evidence);
     void settle(const Json& evidence);
     void archive(Json& next) const;

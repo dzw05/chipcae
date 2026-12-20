@@ -178,6 +178,8 @@ Ledger::Ledger(std::filesystem::path root, Adapters adapters, FaultHook fault)
     state_["attempts"] = Json::object();
     state_["results"] = Json::object();
     state_["accounts"] = Json::object();
+    state_["assessments"] = Json::object();
+    state_["assessment_no"] = 0;
     state_["executable_capabilities"] = Json::array();
 }
 void Ledger::commit(Json next, std::string_view boundary) {
@@ -259,7 +261,7 @@ Json Ledger::attempt_reply(const Json& c, const Json& a) const {
 }
 Json Ledger::command(const Json& c) {
     const auto op = text(c, "op"), key = request_key(c), binding = canonical(c);
-    const bool write = op == "submit" || op == "preview" || op == "cancel";
+    const bool write = op == "submit" || op == "preview" || op == "cancel" || op == "evaluate";
     const auto& requests = state_.at("requests");
     if (requests.contains(key)) {
         const auto& old = requests.at(key);
@@ -282,6 +284,8 @@ Json Ledger::command(const Json& c) {
                 return attempt_reply(c, state_["attempts"][id]);
             }
         }
+        if (op == "evaluate")
+            read_result(c);
         return old.at("reply");
     }
     if (op == "status") {
@@ -306,8 +310,9 @@ Json Ledger::command(const Json& c) {
         return read_result(c);
     if (op == "capabilities") {
         auto r = envelope(c, "completed");
-        r["capability"] = capability(c);
-        r["checker_lock_sha256"] = r["capability"]["checker_lock_sha256"];
+        const auto cap = capability(c);
+        for (const auto& value : cap.object_range())
+            r[value.key()] = value.value();
         return r;
     }
     Json reply;
@@ -319,6 +324,8 @@ Json Ledger::command(const Json& c) {
             reply = preview(c);
         else if (op == "submit")
             reply = accept(c);
+        else if (op == "evaluate")
+            reply = evaluate(c);
         else if (op == "cancel") {
             if (!state_.contains("attempt") ||
                 text(c, "attempt_id") != text(state_["attempt"], "attempt_id") ||
@@ -844,6 +851,75 @@ Json Ledger::publish(const Json& e) {
     request["result_id"] = id;
     read_result(request);
     return attempt_reply(a, state_["attempt"]);
+}
+Json Ledger::evaluate(const Json& c) {
+    const auto result = read_result(c);
+    const auto& receipt = result.at("receipt");
+    const auto die_id = text(c, "die_id");
+    Json die = Json::object();
+    for (const auto& row : receipt.at("dies").array_range())
+        if (text(row, "die_id") == die_id)
+            die = row;
+    if (die.empty())
+        throw Rejection(
+            "POINT_MISSING", "die", die_id, "/die_id", "die not present in published receipt");
+    Json value = Json::object();
+    value["result_id"] = c.at("result_id");
+    value["die_id"] = die_id;
+    value["limit_C"] = c.at("limit_C");
+    value["baseline_result_id"] = c.at("baseline_result_id");
+    value["rule_version"] = c.at("rule_version");
+    value["margin_K"] = Json::null();
+    value["missing"] = Json::array();
+    value["eligible"] = false;
+    value["new_heat_solves"] = 0;
+    auto missing = [&](std::string field, std::string source, std::string reason) {
+        Json item = Json::object();
+        item["field"] = field;
+        item["source"] = source;
+        item["reason"] = reason;
+        value["missing"].push_back(item);
+    };
+    if (c.at("limit_C").is_null())
+        missing("limit_C", "command", "no temperature limit supplied");
+    if (!die.contains("peak_C") || !die.at("peak_C").is_number())
+        missing("peak_C", "receipt.json", "published receipt has no saved peak temperature");
+    else if (!c.at("limit_C").is_null()) {
+        const auto margin = c.at("limit_C").as<double>() - die.at("peak_C").as<double>();
+        if (!std::isfinite(margin))
+            throw Rejection("INPUT_INVALID", "die", die_id, "/limit_C", "nonfinite margin");
+        value["margin_K"] = margin;
+    }
+    if (c.at("baseline_result_id").is_null())
+        missing("baseline_result_id", "command", "no baseline supplied");
+    else {
+        auto baseline = c;
+        baseline["result_id"] = c.at("baseline_result_id");
+        read_result(baseline);
+    }
+    const auto n = state_.at("assessment_no").as<std::uint64_t>() + 1;
+    const auto id = "AS" + std::to_string(n);
+    auto reply = envelope(c, "completed");
+    for (const auto& field : value.object_range())
+        reply[field.key()] = field.value();
+    reply["assessment_id"] = id;
+    reply["assessment_hash"] = digest("assessment", value);
+    const auto path = "objects/assessment-" + jobmgr::make_run_id() + ".json";
+    store_.install(path, canonical(value), "assessment-copy");
+    auto next = state_;
+    next["assessment_no"] = n;
+    next["created_assessment_ids"] = next["created_assessment_ids"].as<std::uint64_t>() + 1;
+    Json index = Json::object();
+    index["path"] = path;
+    index["assessment_hash"] = reply["assessment_hash"];
+    index["result_id"] = c.at("result_id");
+    next["assessments"][id] = index;
+    Json decision = Json::object();
+    decision["command"] = canonical(c);
+    decision["reply"] = reply;
+    next["requests"][request_key(c)] = decision;
+    commit(next, "assessment-index");
+    return reply;
 }
 Json Ledger::read_result(const Json& c) {
     const auto id = text(c, "result_id");
