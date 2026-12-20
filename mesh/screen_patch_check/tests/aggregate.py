@@ -3,21 +3,27 @@ import json
 import pathlib
 import subprocess
 import sys
+from physical_vectors import vectors
 
 exe, manifest, output = sys.argv[1:]
 cases = json.loads(pathlib.Path(manifest).read_text())
 assert cases and len({c["case_id"] for c in cases}) == len(cases)
+assert len(cases) == 3471, "committed sweep incomplete"
+cases += list(vectors())
 out = pathlib.Path(output)
 out.mkdir(parents=True, exist_ok=True)
 results = []
 for case in cases:
-    run = subprocess.run([exe], input=json.dumps(case["input"]), text=True,
+    run = subprocess.run([exe], input=case.get("raw_input", json.dumps(case["input"])), text=True,
                          capture_output=True, timeout=10, check=False)
     try:
         report = json.loads(run.stdout)
         matches = [i for i in report["items"]
                    if i["check_id"] == case["check_id"]]
-        passed = run.returncode == 0 and bool(matches) and all(
+        required = {"case_id", "object_id", "expected", "actual", "status",
+                    "reason", "missing_reason", "difference", "unit"}
+        complete = all(required <= i.keys() for i in matches)
+        passed = run.returncode == 0 and bool(matches) and complete and all(
             i["status"] == case["expected"] for i in matches)
     except (ValueError, KeyError, TypeError):
         passed = False
