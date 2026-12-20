@@ -45,7 +45,6 @@ def generate(spec, root):
             f.attrs[k] = v
         for d, axis in zip('xyz', axes):
             f.create_dataset(f'struct/{d}_m', data=axis, dtype='<f8')
-        f.create_dataset('struct/dimensions', data=[nx, ny, nz], dtype='<i8')
         for name, dtype in [('T_cell_K','<f8'), ('native_region_id','<i8'),
                             ('volume_m3','<f8')]:
             f.create_dataset('cv/'+name, shape=(count,), dtype=dtype, chunks=True)
@@ -70,6 +69,21 @@ def generate(spec, root):
         for name, dtype in [('cv_id','<i8'), ('elem_gid','<i8'), ('subcell','<i8'),
                             ('native_region_id','<i8'), ('volume_m3','<f8'), ('T_cell_K','<f8')]:
             g.create_dataset('CellData/'+name, shape=(count,), dtype=dtype, chunks=True)
+        points = (nx+1)*(ny+1)*(nz+1)
+        g.create_dataset('NumberOfPoints', data=[points], dtype='<i8')
+        g.create_dataset('NumberOfCells', data=[count], dtype='<i8')
+        g.create_dataset('NumberOfConnectivityIds', data=[8*count], dtype='<i8')
+        g.create_dataset('Points', shape=(points, 3), dtype='<f8', chunks=True)
+        g.create_dataset('Connectivity', shape=(8*count,), dtype='<i8', chunks=True)
+        g.create_dataset('Offsets', data=np.arange(count+1, dtype='<i8')*8)
+        g.create_dataset('Types', shape=(count,), dtype='u1', fillvalue=12)
+        for begin in range(0, points, 65536):
+            end = min(begin+65536, points)
+            p = np.arange(begin, end, dtype=np.int64)
+            i, j, k = (p//(nz+1)) % (nx+1), p//((nx+1)*(nz+1)), p % (nz+1)
+            g['Points'][begin:end] = np.column_stack([np.asarray(axes[0])[i],
+                                                     np.asarray(axes[1])[j],
+                                                     np.asarray(axes[2])[k]])
         # Reversed field rows deliberately require a cv_id join, not incidental order.
         for begin in range(0, count, 65536):
             end = min(begin+65536, count)
@@ -81,6 +95,12 @@ def generate(spec, root):
             g['CellData/T_cell_K'][begin:end] = 300 + (cv % 24)/4
             i, j, k = (cv//nz) % nx, cv//(nx*nz), cv % nz
             g['CellData/volume_m3'][begin:end] = (np.diff(axes[0])[i]*np.diff(axes[1])[j]*np.diff(axes[2])[k])
+            base = (j*(nx+1)+i)*(nz+1)+k
+            dx, dy = nz+1, (nx+1)*(nz+1)
+            g['Connectivity'][8*begin:8*end] = np.column_stack(
+                [base, base+dx, base+dx+dy, base+dy,
+                 base+1, base+dx+1, base+dx+dy+1, base+dy+1]).reshape(-1)
+
     files = [dict(name='artifacts/'+n, path='artifacts/'+n,
                   bytes=(artifacts/n).stat().st_size, sha256=digest(artifacts/n))
              for n in ('audit.h5', 'field.vtkhdf', 'model.json')]
@@ -142,7 +162,12 @@ def mutate(root, name):
         with h5py.File(audit, 'r+') as f:
             if name == 'different_axis': f['struct/x_m'][1] = 9e-5
             elif name == 'nonmonotone_axis': f['struct/x_m'][1] = 0
-            elif name == 'overflow': f['struct/dimensions'][:] = [2**62, 4, 4]
+            elif name == 'overflow':
+                # Sparse extents exercise checked shape products without allocating huge axes.
+                for axis in ('x', 'y'):
+                    del f['struct/'+axis+'_m']
+                    f.create_dataset('struct/'+axis+'_m', shape=(2**32+1,),
+                                     chunks=(1024,), dtype='<f8', fillvalue=0)
             elif name == 'negative_volume': f['cv/volume_m3'][0] = -1
             else: f['cv/T_cell_K'][0] = math.nan if name == 'nan' else math.inf
     write_json(model_path, model)
