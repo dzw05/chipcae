@@ -514,7 +514,9 @@ Report check(const Json& f) {
         return check_arrays(f);
     J out;
     out["implementation"] = J::array();
-    out["engineering"] = J::array();
+    Accounting evidence;
+    evidence.quantities = J::object();
+    out["engineering"] = make_report(f, evidence).value["engineering"];
     out["eligible"] = false;
     out["retain_baseline"] = true;
     out["solver_calls"] = 0;

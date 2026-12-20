@@ -35,7 +35,6 @@ double area(const Fixture& f, const std::array<std::size_t, 3>& at, std::size_t 
     for (std::size_t d = 0; d < 3; ++d)
         if (d != normal)
             a *= f.axes[d][at[d] + 1] - f.axes[d][at[d]];
-    return a;
 }
 double half(const Fixture& f, std::size_t c, std::size_t d) {
     const auto at = coordinates(f, c);
@@ -49,8 +48,7 @@ void equal(Accounting& a, const std::string& key, const Json& expected, const Js
         throw std::runtime_error(key);
 }
 } // namespace
-Accounting account(const Fixture& f) {
-    Accounting a;
+void account(const Fixture& f, Accounting& a) {
     a.quantities = Json::object();
     const auto cells = f.cell_view();
     const auto n = cells.size();
@@ -161,6 +159,52 @@ Accounting account(const Fixture& f) {
     a.quantities["sources"] = source_rows;
     a.quantities["geometry_moment"] = array(package_geometry);
     a.quantities["load_moment"] = array(package_load);
+    std::vector<double> outside(n);
+    for (std::size_t c = 0; c < n; ++c) {
+        const auto at = coordinates(f, c);
+        std::array<std::vector<double>, 3> cuts;
+        for (std::size_t d = 0; d < 3; ++d) {
+            cuts[d] = {f.axes[d][at[d]], f.axes[d][at[d] + 1]};
+            for (const auto& source : sources.array_range()) {
+                if (source["die_id"] != Json(cells[c].die) || source["kind"] != Json("spot"))
+                    continue;
+                for (std::size_t end = 0; end < 2; ++end) {
+                    const double x = number(source["bounds"][2 * d + end]);
+                    if (x > cuts[d][0] && x < cuts[d][1])
+                        cuts[d].push_back(x);
+                }
+            }
+            std::sort(cuts[d].begin(), cuts[d].end());
+            cuts[d].erase(std::unique(cuts[d].begin(), cuts[d].end()), cuts[d].end());
+        }
+        for (std::size_t i = 1; i < cuts[0].size(); ++i)
+            for (std::size_t j = 1; j < cuts[1].size(); ++j)
+                for (std::size_t k = 1; k < cuts[2].size(); ++k) {
+                    const std::array<std::size_t, 3> p{i, j, k};
+                    bool covered = false;
+                    for (const auto& source : sources.array_range()) {
+                        if (source["die_id"] != Json(cells[c].die) ||
+                            source["kind"] != Json("spot"))
+                            continue;
+                        bool inside = true;
+                        for (std::size_t d = 0; d < 3; ++d) {
+                            const double mid = (cuts[d][p[d] - 1] + cuts[d][p[d]]) / 2;
+                            inside = inside && mid >= number(source["bounds"][2 * d]) &&
+                                     mid < number(source["bounds"][2 * d + 1]);
+                        }
+                        covered = covered || inside;
+                    }
+                    if (!covered) {
+                        double v = 1;
+                        for (std::size_t d = 0; d < 3; ++d)
+                            v *= cuts[d][p[d]] - cuts[d][p[d] - 1];
+                        outside[c] += v;
+                    }
+                }
+    }
+    a.quantities["outside_volume"] = array(outside);
+    if (input.contains("native_exit"))
+        need(input["native_exit"] == Json(0), "validation.native_exit");
     const std::array<std::size_t, 3> steps{f.sizes[2], f.sizes[0] * f.sizes[2], 1};
     for (std::size_t c = 0; c < n; ++c) {
         const auto at = coordinates(f, c);
@@ -363,6 +407,5 @@ Accounting account(const Fixture& f) {
         equal(a, "balance.local", 0.0, v);
     for (auto v : residual)
         equal(a, "operator.residual", 0.0, v);
-    return a;
 }
 } // namespace screen_account_check

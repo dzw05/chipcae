@@ -43,12 +43,16 @@ def assert_nonempty_mutation(f):
 
 
 def main():
+    from harness_integrity import inventory, validate_row, self_checks
+    self_checks()
     exe, manifest = sys.argv[1:]
     cases = json.loads(Path(manifest).read_text())
     ids = [c['case_id'] for c in cases]
     required = json.loads(Path(__file__).with_name('required_cases.json').read_text())
     if set(ids) != set(required) or len(set(ids)) != len(ids):
         raise AssertionError('empty or duplicate acceptance inventory')
+    inventory(required, ids)
+    executed = []
     failures = []
     started = time.monotonic()
     exchanged = 0
@@ -64,6 +68,7 @@ def main():
             before = time.monotonic()
             try:
                 result = subprocess.run([exe, str(path)], text=True, capture_output=True, timeout=5)
+                executed.append(name)
                 exchanged += len(data.encode()) + len(result.stdout.encode()) + len(result.stderr.encode())
                 report = json.loads(result.stdout)
                 assert result.returncode == (1 if case['reject'] else 0), f'exit={result.returncode}; expected rejection={case["reject"]}'
@@ -85,13 +90,15 @@ def main():
                     assert row in report['implementation'] and row['status'] == ('FAIL' if case['reject'] else 'PASS')
                 if case['reject']:
                     assert row.get('diagnostic') == case['item'], 'wrong rejection item'
+                validate_row(report,name,case['expected'],case['item'] if case['reject'] else None,name.startswith('evidence.'))
                 print(f'PASS {name}')
             except (AssertionError, KeyError, ValueError, subprocess.TimeoutExpired) as error:
                 failures.append(name)
                 print(f'FAIL {name}: {error}', flush=True)
             finally:
                 print(f'COST {name} wall_s={time.monotonic()-before:.6f}')
-    print(json.dumps(dict(executed=len(ids), failures=len(failures), skips=0,
+    inventory(required, executed)
+    print(json.dumps(dict(executed=len(executed), failures=len(failures), skips=0,
                           wall_s=time.monotonic()-started, exchange_bytes=exchanged,
                           process_tree_RSS_PSS='UNVERIFIED', production_cost='UNVERIFIED',
                           retain_baseline=True, eligible=False)))

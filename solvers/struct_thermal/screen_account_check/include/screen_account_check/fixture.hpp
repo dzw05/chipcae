@@ -42,7 +42,7 @@ struct Accounting {
     std::vector<Finding> findings;
 };
 Fixture parse_fixture(const Json& input);
-Accounting account(const Fixture& fixture);
+void account(const Fixture& fixture, Accounting& result);
 Report make_report(const Json& input, const Accounting& result);
 Report check_arrays(const Json& input);
 } // namespace screen_account_check

@@ -30,5 +30,17 @@
   "geometry_as_load",
   "wrong_source_die",
   "same_watts_wrong_cv",
-  "duplicate_part"
+  "duplicate_part",
+  "robin",
+  "sign_flip",
+  "linear_x",
+  "linear_y",
+  "linear_z",
+  "split_source",
+  "same_total_wrong_cv",
+  "mirrored_internal",
+  "overlap",
+  "native_failure",
+  "native_zero_rhs_unverified",
+  "native_underflow_unverified"
 ]

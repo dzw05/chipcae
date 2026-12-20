@@ -58,7 +58,6 @@ def vectors():
         if b['side'] in [1,2]: b.update(diag=4,rhs=0 if b['side']==1 else 16)
     g['equation']['rhs']=[0,16]
     add('linear',g)
-    h=copy.deepcopy(g); h['equation']['boundaries'][-5]['diag']=8
     # Select by side, independent of position in the enumeration.
     h=copy.deepcopy(g)
     next(b for b in h['equation']['boundaries'] if b['side']==2)['diag']=8
@@ -114,6 +113,66 @@ def vectors():
         ('duplicate_part','identity',lambda f:f['source_parts'].append(copy.deepcopy(f['source_parts'][0]))),
     ]:
         h=copy.deepcopy(g); edit(h); add(name,h,diagnostic=code)
+    # Robin series: two opposite exterior powers +4/-4 give zero source.
+    g=fixture(1,1,1)
+    g['cells'][0]['T']=301; g['equation']['x']=[1]
+    g['boundary_conditions'][4]=dict(kind='dirichlet',temperature=300)
+    g['boundary_conditions'][5]=dict(kind='robin',h=4,ambient=303)
+    for b in g['equation']['boundaries']:
+        if b['side']==5: b.update(diag=4,rhs=0)
+        if b['side']==6: b.update(diag=2,rhs=6)
+    g['equation']['rhs']=[6]
+    add('robin',g)
+    h=copy.deepcopy(g); h['face_outward']=[0,0,0,0,4,4]
+    add('sign_flip',h,diagnostic='face.direction')
+    # Independent all-axis linear fields. In each direction q=-4, exterior
+    # power is q times the tangential area, which differs for this non-square grid.
+    for d,axis in enumerate(['x','y','z']):
+        g=fixture(2,3,4)
+        for c in g['cells']: c['T']=300+2*c['center'][d]
+        g['equation']['x']=[c['T']-300 for c in g['cells']]
+        g['boundary_conditions'][2*d]=dict(kind='dirichlet',temperature=300)
+        g['boundary_conditions'][2*d+1]=dict(kind='dirichlet',temperature=300+2*g['axes'][axis][-1])
+        for b in g['equation']['boundaries']:
+            if b['side'] in [2*d+1,2*d+2]:
+                b.update(diag=4,rhs=0 if b['side']==2*d+1 else 8*g['axes'][axis][-1])
+        g['equation']['rhs']=[sum(b['rhs'] for b in g['equation']['boundaries'] if b['cv']==c) for c in range(24)]
+        add('linear_'+axis,g)
+    # Two independent sources occupying one die: swapping the actual deposited
+    # columns preserves package watts and still fails per-CV accounting.
+    g=fixture()
+    for i,q in enumerate([2,6]):
+        g['sources'].append(dict(source_id='S'+str(i),die_id='A',kind='background',power=q,bounds=[i,i+1,0,1,0,1]))
+        gm=[float(F(q)*F(2*i+1,2)),q/2,q/2]
+        g['source_parts'].append(dict(source=i,cv=i,volume=1,power=q,geometry_moment=gm,load_moment=gm))
+        g['cells'][i].update(Q=q,T=301)
+    g['equation'].update(x=[1,1],rhs=[4,4])
+    g['boundary_conditions'][0]=dict(kind='dirichlet',temperature=300.5)
+    g['boundary_conditions'][1]=dict(kind='dirichlet',temperature=299.5)
+    for b in g['equation']['boundaries']:
+        if b['side']==1: b.update(diag=4,rhs=2)
+        if b['side']==2: b.update(diag=4,rhs=-2)
+    add('split_source',g)
+    h=copy.deepcopy(g); h['cells'][0]['Q'],h['cells'][1]['Q']=6,2
+    add('same_total_wrong_cv',h,diagnostic='source.per_cv')
+    h=copy.deepcopy(g); h['internal_outward']=[4,4]
+    add('mirrored_internal',h,diagnostic='face.jump')
+    # Overlap union volume is 3/4; both independent 1 W loads count.
+    g=fixture(1,1,1)
+    for i,(lo,hi) in enumerate([(0,.5),(.25,.75)]):
+        g['sources'].append(dict(source_id='S'+str(i),die_id='A',kind='spot',power=1,bounds=[lo,hi,0,1,0,1]))
+        g['source_parts'].append(dict(source=i,cv=0,volume=.5,power=1,geometry_moment=[(lo+hi)/2,.5,.5],load_moment=[.5,.5,.5]))
+    g['cells'][0].update(Q=2,T=301)
+    g['equation'].update(x=[1],rhs=[4])
+    g['boundary_conditions'][1]=dict(kind='dirichlet',temperature=300.5)
+    next(b for b in g['equation']['boundaries'] if b['side']==2).update(diag=4,rhs=2)
+    add('overlap',g)
+    g=fixture(); g['native_exit']=9
+    add('native_failure',g,diagnostic='validation.native_exit')
+    g=fixture(); g['native_residual']=dict(rhs_norm=0,residual_norm=0)
+    add('native_zero_rhs_unverified',g)
+    g=fixture(); g['native_residual']=dict(rhs_norm=1e-300,residual_norm=5e-324)
+    add('native_underflow_unverified',g)
     return out
 
 
@@ -121,6 +180,7 @@ def run(exe):
     cases=vectors(); ids=[x[0] for x in cases]
     required=json.loads(Path(__file__).with_name('required_arrays.json').read_text())
     assert set(ids)==set(required) and len(ids)==len(set(ids)), 'array inventory missing/duplicate'
+    from harness_integrity import validate_row
     failures=0
     with tempfile.TemporaryDirectory(prefix='account-arrays-') as directory:
         for name,f,expected,diagnostic in cases:
@@ -138,8 +198,35 @@ def run(exe):
                 if diagnostic: assert row['diagnostic']==diagnostic,row
                 assert report['eligible'] is False and report['retain_baseline'] is True
                 assert report['solver_calls']==0
+                validate_row(report,f['case_id'],f['reference_result'],diagnostic)
                 assert report['engineering'] and all(r['status']=='UNVERIFIED' for r in report['engineering'])
+                if name.startswith('native_') and not diagnostic:
+                    evidence=next(r for r in report['engineering'] if r['case_id']=='engineering.native_residual_zero_rhs_underflow')
+                    assert evidence['observed']==f['native_residual'] and evidence['status']=='UNVERIFIED'
                 assert report['cost']['cells']==len(f['cells'])
+                assert report['cost']['self_peak_rss_bytes']>0
+                assert report['cost']['exchange_bytes']==report['cost']['input_bytes']+len(p.stdout.encode())
+                if not diagnostic:
+                    q=report['quantities']
+                    assert exact(q['cell_balance'],[0]*len(f['cells']))
+                    assert exact(q['original_residual'],[0]*len(f['cells']))
+                    assert len(q['faces'])==len(f['equation']['boundaries'])
+                    if name=='linear': assert exact(q['side_power'],[4,-4,0,0,0,0])
+                    if name=='constant':
+                        assert all(face['outward']==0 and face['face_T']==300 for face in q['faces'])
+                        assert all(face['out_lo']==0 and face['out_hi']==0 for face in q['internal_faces'])
+                        assert q['dies'][0]['candidates']==[10,12]
+                    if name=='robin':
+                        face=next(face for face in q['faces'] if face['side']==6)
+                        assert face['face_T']==302 and face['outward']==-4
+                    if name=='eccentric':
+                        assert exact(q['geometry_moment'],[.25,.5,.5])
+                        assert exact(q['load_moment'],[.5,.5,.5])
+                    if name=='split_source':
+                        assert q['source_total']==8
+                        assert exact(q['load_moment'],[10,4,4])
+                    if name=='overlap':
+                        assert q['source_total']==2 and exact(q['outside_volume'],[.25])
                 print('PASS arrays.'+name)
             except (AssertionError,ValueError,KeyError,StopIteration,subprocess.TimeoutExpired) as e:
                 failures+=1; print(f'FAIL arrays.{name}: {e}')

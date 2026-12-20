@@ -162,6 +162,8 @@ def run(exe):
     cases = vectors()
     names = [c[0] for c in cases]
     assert len(names) == len(set(names)) and len(names) == 64, 'extended inventory missing/duplicate'
+    from harness_integrity import inventory, validate_row
+    inventory(json.loads(Path(__file__).with_name('required_extended.json').read_text()), names)
     with tempfile.TemporaryDirectory(prefix='account-physical-') as directory:
         for name, item, expected, fixture, diagnostic in cases:
             started = time.monotonic()
@@ -190,6 +192,7 @@ def run(exe):
                 assert report['solver_calls'] == 0
                 assert report['eligible'] is False and report['retain_baseline'] is True
                 assert not errors, '; '.join(errors)
+                validate_row(report,name,expected,diagnostic)
                 print('PASS extended.'+name)
             except (AssertionError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
                 failed += 1

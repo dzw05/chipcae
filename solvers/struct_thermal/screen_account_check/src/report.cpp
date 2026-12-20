@@ -67,6 +67,9 @@ Report make_report(const Json& input, const Accounting& result) {
                             "UNVERIFIED",
                             "UNVERIFIED",
                             std::string("missing ") + item);
+        if (std::string(item) == "native_residual_zero_rhs_underflow" &&
+            input.contains("native_residual"))
+            evidence["observed"] = input["native_residual"];
         evidence["owner"] = "Zhiwei";
         evidence["source"] = "I25@3.2 audit-data 5.2; checker-lock; screen-checks-struct.json and "
                              "screen-checks-hmm.json";
@@ -86,7 +89,7 @@ Report make_report(const Json& input, const Accounting& result) {
 Report check_arrays(const Json& input) {
     Accounting result;
     try {
-        result = account(parse_fixture(input));
+        account(parse_fixture(input), result);
     } catch (const std::exception& e) {
         const std::string code = e.what();
         const bool stable = code.starts_with("validation.") || code.starts_with("operator.") ||
