@@ -172,7 +172,7 @@ ValidationResult CompareView::setModel(const QJsonObject& m) {
             impl->maps[i]->ScalarVisibilityOn();
             impl->bars[i]->SetLookupTable(lut);
             impl->bars[i]->SetTitle(scale["unit"].toString().toUtf8().constData());
-            impl->renderers[i]->AddActor2D(impl->bars[i]);
+            impl->renderers[i]->AddViewProp(impl->bars[i]);
         }
     }
     delete impl->content;
