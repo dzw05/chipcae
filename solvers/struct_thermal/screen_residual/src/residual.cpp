@@ -169,6 +169,8 @@ ResultV1 evaluate_residual(const InputV1& in) {
 ResultV1 evaluate_balance(const InputV1& in) {
     try {
         Grid grid(in);
+        require(std::isfinite(in.bottom_temperature) && std::isfinite(in.ambient_temperature) &&
+                std::isfinite(in.top_film_resistance) && in.top_film_resistance >= 0);
         ResultV1 r;
         r.cell_balance.resize(grid.size);
         r.face_outward.resize(grid.size * 6);
@@ -196,19 +198,16 @@ ResultV1 evaluate_balance(const InputV1& in) {
                     double face = (own * in.x[c] + remote * in.x[other]) / (own + remote);
                     q = own * (in.x[c] - face); // Each side recovers its own outward flux.
                 } else {
-                    for (auto b : in.boundaries)
-                        if (b.cell == c && b.side == side) {
-                            // Synthetic boundary record is the eliminated conductance,
-                            // independently bounded by the cell half resistance. Top film
-                            // resistance is recovered.
-                            require(b.conductance <= own);
-                            double resistance = 1 / b.conductance - 1 / own;
-                            double face = resistance == 0
-                                              ? b.temperature
-                                              : (in.x[c] * resistance + b.temperature / own) /
-                                                    (resistance + 1 / own);
-                            q = own * (in.x[c] - face);
-                        }
+                    if (side == 4)
+                        q = own * (in.x[c] - in.bottom_temperature);
+                    if (side == 5) {
+                        const double film = in.top_film_resistance / area;
+                        const double face = film == 0
+                                                ? in.ambient_temperature
+                                                : (in.x[c] * film + in.ambient_temperature / own) /
+                                                      (film + 1 / own);
+                        q = own * (in.x[c] - face);
+                    }
                     sides[side].add(q);
                     global.add(q);
                 }

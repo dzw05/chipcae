@@ -19,6 +19,8 @@ struct InputV1 {
     std::array<std::vector<double>, 3> conductivity{{{1}, {1}, {1}}};
     std::vector<Boundary> boundaries{{0, 4, 2, 0}, {0, 5, 2, 0}};
     std::vector<double> source{4}, rhs{4}, x{1};
+    // Independent synthetic boundary primitives; film resistance is area-normalized (m2 K/W).
+    double bottom_temperature = 0, ambient_temperature = 0, top_film_resistance = 0;
     bool native_success = true, native_zero = false;
     std::size_t iterations = 1, limit = 10;
     double rtol = 3e-10, pc_residual = 0;

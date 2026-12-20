@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 project(screen_residual LANGUAGES CXX)
 option(CHIPCAE_BUILD_TESTS "Build acceptance tests" ON)
-add_library(screen_residual src/stub.cpp)
+add_library(screen_residual src/residual.cpp)
 target_include_directories(screen_residual PUBLIC include)
 target_compile_features(screen_residual PUBLIC cxx_std_20)
 target_compile_options(screen_residual PRIVATE -Wall -Wextra -Wpedantic -Werror -fno-fast-math -ffp-contract=off)
