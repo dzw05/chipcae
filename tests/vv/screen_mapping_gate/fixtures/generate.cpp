@@ -48,7 +48,9 @@ std::vector<Vector> positive_vectors() {
     out.push_back(v);
     v = half("explicit_hole");
     v.layout.copper = {rectangle("ring", "L0", 0, 0, 4, 4)};
-    v.layout.copper[0].holes = {{{1, 0}, {3, 0}, {3, 4}, {1, 4}}};
+    v.layout.copper[0].holes = {{{1, 1}, {3, 1}, {3, 3}, {1, 3}}};
+    v.observation.cells = {{12, {0.25, 0.75}, {2.5, 2.5, 2.5}}};
+    v.observation.layer_copper_volumes = {12};
     out.push_back(v);
     v = half("boundary_clipping");
     v.layout.copper = {rectangle("crossing", "L0", -2, 0, 6, 2)};
