@@ -122,3 +122,4 @@ R2.restore.unknown_source
 R2.restore.max_z
 R2.restore.min_z
 R2.restore.end_z
+R2.restore.no_copper

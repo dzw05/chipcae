@@ -277,6 +277,15 @@ int main(int argc, char** argv) {
             const auto r = sl::deserialize_v1(sl::serialize_v1(p));
             require(!r.projection && !r.diagnostics.empty(), "illegal restore accepted");
         });
+    run("R2.restore.no_copper", [&] {
+        auto f = fixture(dir, 2);
+        f.context.material_evidence->records[0].second.reset();
+        f.context.material_evidence->records[1].second->depends_on.clear();
+        f.context.material_evidence->risks->push_back("missing-layout: no copper layout");
+        const auto p = accepted(f);
+        const auto r = sl::deserialize_v1(sl::serialize_v1(p));
+        require(r.projection && r.diagnostics.empty(), "legal copper-free archive rejected");
+    });
     for (const std::string mutation : {"zero", "missed_window", "wrong_unit"})
         run("R3.volume." + mutation, [&] {
             constexpr std::int64_t area = 320 * 240 - 80 * 80;
