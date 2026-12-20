@@ -30,6 +30,14 @@ class Acceptance(unittest.TestCase):
     def test_all_branches(self):
         self.assertGreaterEqual(len(CASES), 70, 'missing acceptance scenarios')
         self.assertEqual(len(CASES), len({case['name'] for case in CASES}))
+        for raw, expected in [
+            ('', 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'),
+            ('abc', 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad')]:
+            process = subprocess.run([BRIDGE], input=json.dumps({'history': [
+                {'op': 'digest_raw', 'raw': raw}]})+'\n', text=True,
+                capture_output=True, timeout=5, check=False)
+            self.assertEqual(process.returncode, 0, process.stderr)
+            self.assertEqual(json.loads(process.stdout)['sha256'], expected)
         for case in CASES:
             COUNTS['scenarios'] += 1
             self.assertTrue(case['steps'], 'empty branch: '+case['name'])

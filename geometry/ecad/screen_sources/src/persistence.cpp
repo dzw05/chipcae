@@ -1,22 +1,13 @@
 #include <array>
+#include <chipcae/jobmgr/local_paths.hpp>
 #include <chipcae/screen_sources/v1.hpp>
 #include <fcntl.h>
 #include <fstream>
-#include <openssl/evp.h>
 #include <set>
 #include <unistd.h>
 namespace chipcae::screen_sources::v1 {
 std::string digest(std::string_view bytes) {
-    std::array<unsigned char, EVP_MAX_MD_SIZE> hash{};
-    unsigned int n = 0;
-    if (EVP_Digest(bytes.data(), bytes.size(), hash.data(), &n, EVP_sha256(), nullptr) != 1)
-        throw std::runtime_error("digest unavailable");
-    std::string out;
-    for (unsigned int i = 0; i < n; ++i) {
-        out += "0123456789abcdef"[hash[i] >> 4];
-        out += "0123456789abcdef"[hash[i] & 15];
-    }
-    return out;
+    return chipcae::jobmgr::sha256_hex(bytes);
 }
 Object persist(Object& map, const Object& r, const std::filesystem::path& directory) {
     if (r.contains("fixture_fault"))
