@@ -38,6 +38,11 @@ void evidence(const AdaptContextV1& c, bool copper) {
     if (!c.material_evidence)
         reject("material_evidence", "material_evidence", "Complete evidence object required");
     const auto& e = *c.material_evidence;
+    // Inventory first: a missing prerequisite must not be masked by a downstream dependency.
+    for (const std::string name : {"layout", "equivalent", "projection", "recovery"})
+        if (std::none_of(
+                e.records.begin(), e.records.end(), [&](const auto& r) { return r.first == name; }))
+            reject("material_evidence", name, "Missing required evidence field");
     std::set<std::string> names, prior;
     for (const auto& [name, record] : e.records) {
         if (name != "layout" && name != "equivalent" && name != "projection" && name != "recovery")
@@ -2182,6 +2187,7 @@ RECORD(RequirementV1, a(v.method); a(v.item); a(v.status); a(v.source); a(v.miss
 RECORD(ProjectionV1, a(v.material_map); a(v.sources); a(v.materials); a(v.expected_layers);
        a(v.x_m);
        a(v.y_m);
+       a(v.refinement);
        a(v.dbu_m);
        a(v.layers);
        a(v.z_m);

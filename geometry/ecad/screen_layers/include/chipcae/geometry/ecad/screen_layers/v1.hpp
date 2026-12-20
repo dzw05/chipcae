@@ -89,6 +89,7 @@ struct ProjectionV1 {
     std::vector<MaterialV1> materials;
     std::vector<std::string> expected_layers;
     std::vector<double> x_m, y_m;
+    std::vector<std::int64_t> refinement;
     double dbu_m = 0;
     std::vector<LayerV1> layers;
     std::vector<double> z_m;

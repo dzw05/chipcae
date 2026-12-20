@@ -151,6 +151,7 @@ AdaptResultV1 adapt_v1(const EcadModel& input, const AdaptContextV1& c) {
         detail::evidence(c, copper);
         ProjectionV1 p;
         p.dbu_m = input.dbu_m;
+        p.refinement = c.refinement;
         p.material_map = c.material_map;
         p.expected_layers = c.expected_layers;
         std::sort(p.expected_layers.begin(), p.expected_layers.end());
