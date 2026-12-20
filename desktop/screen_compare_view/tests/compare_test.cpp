@@ -6,6 +6,7 @@
 #include <QJsonDocument>
 #include <QLabel>
 #include <QSurfaceFormat>
+#include <QTableWidget>
 #include <QVTKOpenGLNativeWidget.h>
 #include <bit>
 #include <chrono>
@@ -66,6 +67,16 @@ void moving() {
     const auto flags = expected["visible"].toObject();
     for (auto it = flags.begin(); it != flags.end(); ++it)
         visible(view, it.key(), it.value().toBool());
+    auto* table = view.findChild<QTableWidget*>("dieTable");
+    check(table && table->rowCount() >= 2, "per-die table retains primary and neighbor rows");
+    if (table) {
+        bool found = false;
+        for (int row = 0; row < table->rowCount(); ++row)
+            for (int col = 0; col < table->columnCount(); ++col)
+                if (table->item(row, col) && table->item(row, col)->text() == "DieB")
+                    found = true;
+        check(found, "neighbor identity appears in per-die table");
+    }
     check(view.snapshot()["eligible"] == false, "synthetic screening remains ineligible");
 }
 void missing() {
@@ -96,6 +107,7 @@ void shared() {
     check(view.setModel(input).accepted, "shared-location accepted");
     view.show();
     QApplication::processEvents();
+    check(view.findChildren<QVTKOpenGLNativeWidget*>().size() == 2, "two real QVTK panes");
     view.locate(input["probe"].toObject());
     for (auto* port : {&l, &r}) {
         auto coordinates = port->record["coordinate"].toArray();
