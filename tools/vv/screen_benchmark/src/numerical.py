@@ -97,9 +97,9 @@ def assemble(c):
     return matrix, rhs, cells, edges, boundaries, source
 
 
-def run(c, representation='diag3'):
+def run(c, representation='diag3', prepared=None):
     start = time.perf_counter()
-    matrix, rhs, cells, edges, boundaries, source = assemble(c)
+    matrix, rhs, cells, edges, boundaries, source = prepared if prepared is not None else assemble(c)
     setup = time.perf_counter()
     x = solve(matrix, rhs)
     solved = time.perf_counter()

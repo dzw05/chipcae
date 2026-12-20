@@ -15,7 +15,9 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--float-vectors", type=Path, required=True)
+    parser.add_argument("--numerical", type=Path, required=True)
     args = parser.parse_args()
+    os.environ["SCREEN_VV_NUMERICAL"] = str(args.numerical.resolve())
     args.output.mkdir(parents=True, exist_ok=True)
     os.environ["SCREEN_VV_OUTPUT"] = str(args.output.resolve())
     # Run C++20 binary64 oracle, independently checking exact boundary representation.
@@ -29,7 +31,7 @@ def main():
         bits = struct.unpack(">Q", struct.pack(">d", value))[0]
         if int(vector["bits"], 16) != bits or struct.pack(">d", vector["value"]) != struct.pack(">d", value):
             raise AssertionError("C++/Python binary64 boundary disagreement")
-    modules = ("test_mutations", "test_generation", "test_replay", "test_checks")
+    modules = ("test_mutations", "test_generation", "test_replay", "test_checks", "test_runtime")
     suites = [unittest.defaultTestLoader.loadTestsFromName(module) for module in modules]
     counts = {name: suite.countTestCases() for name, suite in zip(modules, suites)}
     # Preserve required acceptance branches even if another suite remains nonempty.
@@ -65,7 +67,7 @@ def main():
         return found
 
     for name, suite in zip(modules, suites):
-        missing = required[name] - names(suite)
+        missing = required.get(name, set()) - names(suite)
         if missing:
             raise AssertionError(f"Required acceptance branches missing: {name}: {sorted(missing)}")
     if not all(counts.values()):

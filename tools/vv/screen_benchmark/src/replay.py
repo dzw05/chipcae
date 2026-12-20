@@ -31,10 +31,13 @@ class SyntheticBackend:
         force = (selection or {}).get('mode') in ('cold', 'rebuild')
         changes = dependencies(self.previous, case, force)
         deps = dependency_inputs(case)
+        matrix, rhs, cells, edges, boundaries, source = assemble(case)
+        values = dict(M=cells, L=source, K=(matrix, edges),
+                      b=(boundaries, [v-s for v, s in zip(rhs, source)]), recovery=copy.deepcopy(case))
         provenance = []
         for key in OBJECTS:
             if key in changes['rebuilt']:
-                self.objects[key] = {'dependency': identity(deps[key])}
+                self.objects[key] = {'dependency': identity(deps[key]), 'value': values[key]}
             provenance.append(dict(object=key, dependency_identity=self.objects[key]['dependency'],
                                    observed_object_identity=str(id(self.objects[key])), source='observed_in_process'))
         self.previous = copy.deepcopy(case)
@@ -42,7 +45,12 @@ class SyntheticBackend:
                     representation=(selection or {}).get('representation', 'diag3'))
 
     def execute(self, context, request):
-        result = run(context['case'], context['representation'])
+        matrix, edges = self.objects['K']['value']
+        boundaries, boundary_rhs = self.objects['b']['value']
+        source = self.objects['L']['value']
+        prepared = (matrix, [b+s for b, s in zip(boundary_rhs, source)],
+                    self.objects['M']['value'], edges, boundaries, source)
+        result = run(context['case'], context['representation'], prepared)
         self.calls += 1
         result.update(actual_reuse=context['actual_reuse'], reuse_provenance=context['reuse_provenance'])
         self.evidence = result
