@@ -221,6 +221,21 @@ def main():
     backend = SyntheticBackend()
     results = []
     items = manifest.get('versions', manifest.get('candidates', []))
+    # Validate the complete manifest before spawning workers or preparing any backend.
+    diagnostics = []
+    for version in items:
+        for key, supported in (('mesh', 'global_structured'), ('operator', 'shared_face'), ('pc', 'jacobi')):
+            if version.get(key, supported) != supported:
+                diagnostics.append('unsupported_' + key)
+        budget = version.get('budget', {}).get('native_solves', 1)
+        if not isinstance(budget, int) or isinstance(budget, bool) or budget < 1:
+            diagnostics.append('native_solve_budget_exceeded')
+    if diagnostics:
+        summary = dict(results=[], backend=args.backend, mode=args.mode, status='UNSUPPORTED',
+                       native_calls=0, diagnostics=diagnostics,
+                       cost=cost(start, manifest, failed=True))
+        publish(args.output, 'replay.json', encoded(summary))
+        raise SystemExit(1)
     for version in items:
         c = version['physical_input']
         case_check(c)

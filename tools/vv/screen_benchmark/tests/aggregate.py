@@ -31,11 +31,13 @@ def main():
         bits = struct.unpack(">Q", struct.pack(">d", value))[0]
         if int(vector["bits"], 16) != bits or struct.pack(">d", vector["value"]) != struct.pack(">d", value):
             raise AssertionError("C++/Python binary64 boundary disagreement")
-    modules = ("test_mutations", "test_generation", "test_replay", "test_checks", "test_runtime")
+    modules = ("test_mutations", "test_generation", "test_replay", "test_checks", "test_runtime", "test_rework", "test_controls")
     suites = [unittest.defaultTestLoader.loadTestsFromName(module) for module in modules]
     counts = {name: suite.countTestCases() for name, suite in zip(modules, suites)}
     # Preserve required acceptance branches even if another suite remains nonempty.
     required = {
+        "test_rework": {"test_branch_first_response_is_durable", "test_comparison_covers_interactive_versions"},
+        "test_controls": {"test_invalid_controls_never_solve"},
         "test_mutations": {"test_detect_" + name for name in
                            ("stale_rhs", "stale_K", "swapped_indexing", "wrong_units",
                             "mirrored_flux", "missing_die", "tampered_evidence")}

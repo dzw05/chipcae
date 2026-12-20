@@ -22,3 +22,17 @@ def test_comparison_covers_interactive_versions(tmp_path):
     result = compare(dict(case=fixture('synthetic.json'), representation='diag3'), tmp_path)
     assert [r['edit'] for r in result['versions']] == (
         ['initial'] + ['power'] * 7 + ['source_move'] * 5 + ['cooling'] * 3 + ['joint'] * 4)
+
+
+# unittest adapters keep these same pytest functions in the formal CTest path.
+import tempfile
+import unittest
+
+class Rework(unittest.TestCase):
+    def test_branch_first_response_is_durable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            test_branch_first_response_is_durable(Path(tmp))
+
+    def test_comparison_covers_interactive_versions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            test_comparison_covers_interactive_versions(Path(tmp))
