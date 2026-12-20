@@ -14,7 +14,8 @@ std::string text(const Json& j, std::string_view key, std::string fallback) {
 }
 Json parse_strict(std::string_view bytes) {
     try {
-        jsoncons::json_string_cursor cursor{std::string(bytes)};
+        const std::string owned(bytes);
+        jsoncons::json_string_cursor cursor{owned};
         std::vector<std::set<std::string>> keys;
         for (; !cursor.done(); cursor.next()) {
             const auto& e = cursor.current();
