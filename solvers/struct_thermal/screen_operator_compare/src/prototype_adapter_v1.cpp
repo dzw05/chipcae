@@ -3,11 +3,8 @@
 #include "limits.hpp"
 #include "source.hpp"
 
-#include <bit>
 #include <fstream>
-#include <numeric>
 #include <stdexcept>
-#include <sys/resource.h>
 #include <sys/utsname.h>
 #include <unistd.h>
 

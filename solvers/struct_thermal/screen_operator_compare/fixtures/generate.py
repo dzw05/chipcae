@@ -115,3 +115,6 @@ def generate():
 
 if __name__ == "__main__":
     Path(sys.argv[1]).write_text("\n".join(generate()) + "\n", encoding="utf-8")
+    if len(sys.argv) == 3:
+        with Path(sys.argv[2]).open("x", encoding="utf-8") as dest:
+            dest.write(compact(projected_case()) + "\n")

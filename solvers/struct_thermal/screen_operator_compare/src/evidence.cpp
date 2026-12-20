@@ -32,6 +32,39 @@ std::map<std::string, Evidence> evidence() {
          missing("screen-checks-struct.json[122,123]", "unsigned PCG checker")},
         {"field", missing("checker-lock §2", "temperature and recovered flux criteria unsigned")},
         {"source", missing("checker-lock §5.1", "power and moment tolerances unsigned")}};
+    // Zero-based checks[] positions in the unsigned structured list.
+    const auto pending = [&](std::string key, int index, std::string reason) {
+        items[key] =
+            missing("screen-checks-struct.json[" + std::to_string(index) + "]", std::move(reason));
+    };
+    int position = 9;
+    for (auto key : {"lock", "method", "operator", "preview", "sources"})
+        pending(std::string("binding/") + key,
+                position++,
+                "synthetic replay only, product binding unsigned");
+    pending("capacity/cells", 14, "no signed capability and reservation limit");
+    for (auto key :
+         {"cost", "coverage", "increment", "interface", "joint", "local_global", "mapping", "mesh"})
+        pending(
+            std::string("comparison/") + key, ++position, "no signed engineering comparison rule");
+    pending("face/hi", 41, "independent high-side error criterion missing");
+    pending("performance/speed", 128, "no signed demo speed target");
+    pending("power/background", 129, "no independent background power rule");
+    pending("power/die", 130, "no independent die power rule");
+    pending("power/spot", 133, "no independent spot power rule");
+    pending("remainder/background", 138, "negative remainder and rounding policy unsigned");
+    pending("temperature/absolute_K", 148, "outlet conversion checker missing");
+    for (auto [kind, first] : {std::pair{"load_moment", 82}, std::pair{"moment", 104}}) {
+        for (auto region : {"background", "die", "package", "projection", "spot"}) {
+            for (auto axis : {"x", "y", "z"}) {
+                if (std::string_view(region) != "projection")
+                    pending(std::string(kind) + "/" + region + "/" + axis,
+                            first,
+                            "moment comparison lacks a signed rule");
+                ++first;
+            }
+        }
+    }
     for (auto mode : modes)
         items[std::string("optimized/") + mode] = missing(
             "N1 Options / multigrid.cpp:308-347", "no independently selectable optimized PC");

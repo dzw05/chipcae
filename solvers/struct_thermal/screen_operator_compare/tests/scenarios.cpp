@@ -98,7 +98,13 @@ void timings(const Plan& plan, const Row& row, std::set<std::size_t>& cold_proce
             "missing memory or transfer cost");
     std::cout << row.cells << ' ' << row.mode << ' ' << row.scenario << ' ' << m.hardware << ' '
               << m.compiler << ' ' << m.backend << ' ' << m.precision << " threads=" << m.threads
-              << " pc=" << m.pc << " pc_builds=" << m.pc_builds << " setup_s=" << m.setup_s
+              << " pc=" << m.pc << " pc_builds=" << m.pc_builds << " hierarchy=" << m.hierarchy
+              << " transfer=" << m.transfer << " max_iterations=" << m.max_iterations
+              << " tolerance=" << m.tolerance << " revision=" << m.solver_revision
+              << " pid=" << m.process << " preparations=" << m.preparations
+              << " applies=" << m.applies << " solves=" << m.solves
+              << " sparse_builds=" << m.sparse_builds << " sparse_build_s=" << m.sparse_build_s
+              << " operator_bytes=" << m.operator_bytes << " setup_s=" << m.setup_s
               << " pc_s=" << m.pc_s << " apply_s=" << m.apply_s << " solve_s=" << m.solve_s
               << " audit_s=" << m.audit_s << " wall_s=" << m.wall_s
               << " peak_rss_bytes=" << m.peak_rss_bytes << " exchange_bytes=" << *m.exchange_bytes
@@ -190,6 +196,10 @@ void scenarios_test(Suite& suite) {
             const auto plan = workload(fixtures::grids[i], scenario);
             const auto name = std::to_string(sizes[i]) + " " + scenario;
             const auto report = subject::compare(plan);
+            std::cout << "group cells=" << sizes[i] << " scenario=" << scenario
+                      << " status=" << report.status << " total_s=" << report.elapsed_s
+                      << " parent_peak_rss_bytes=" << report.peak_rss_bytes
+                      << " failure=" << report.failure << '\n';
             for (const auto mode : modes) {
                 suite.test(name + " " + mode, [&] {
                     require(plan.grid.k_W_mK.size() == sizes[i], "incorrect fixture shape");
@@ -210,6 +220,8 @@ void scenarios_test(Suite& suite) {
                     same_settings(baseline.measured, row.measured);
                     check_comparisons(baseline, row);
                 }
+                require(report.elapsed_s > 0 && report.peak_rss_bytes > 0,
+                        "missing total measurement");
                 evidence(report);
                 require(subject::review(plan, report) == "UNVERIFIED",
                         "unexpected synthetic verdict");
