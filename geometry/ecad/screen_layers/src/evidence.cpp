@@ -1,4 +1,5 @@
 #include "internal.hpp"
+#include "sha256_stream.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -6,7 +7,6 @@
 #include <fstream>
 #include <iomanip>
 #include <memory>
-#include <openssl/evp.h>
 #include <set>
 #include <sstream>
 #include <type_traits>
@@ -14,15 +14,9 @@
 namespace chipcae::geometry::ecad::screen_layers {
 namespace {
 std::string digest(const std::string& bytes) {
-    unsigned char out[EVP_MAX_MD_SIZE];
-    unsigned int length = 0;
-    if (EVP_Digest(bytes.data(), bytes.size(), out, &length, EVP_sha256(), nullptr) != 1)
-        throw std::runtime_error("SHA-256 unavailable");
-    std::ostringstream s;
-    s << std::hex << std::setfill('0');
-    for (unsigned int i = 0; i < length; ++i)
-        s << std::setw(2) << static_cast<unsigned int>(out[i]);
-    return s.str();
+    chipcae::jobmgr::detail::Sha256 hash;
+    hash.update(bytes);
+    return hash.hex_final();
 }
 } // namespace
 namespace detail {
@@ -30,24 +24,15 @@ void seal(const InputRefV1& ref, const std::string& source, const std::string& f
     std::ifstream in(ref.file, std::ios::binary);
     if (!in)
         reject(source, field, "Cannot open sealed input");
-    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> hash(EVP_MD_CTX_new(), EVP_MD_CTX_free);
-    if (!hash || EVP_DigestInit_ex(hash.get(), EVP_sha256(), nullptr) != 1)
-        reject(source, field, "SHA-256 unavailable");
+    chipcae::jobmgr::detail::Sha256 hash;
     std::array<char, 65536> buffer{};
     while (in) {
         in.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
-        if (EVP_DigestUpdate(hash.get(), buffer.data(), static_cast<std::size_t>(in.gcount())) != 1)
-            reject(source, field, "SHA-256 update failed");
+        hash.update(buffer.data(), static_cast<std::size_t>(in.gcount()));
     }
-    unsigned char out[EVP_MAX_MD_SIZE];
-    unsigned int length = 0;
-    if (in.bad() || EVP_DigestFinal_ex(hash.get(), out, &length) != 1)
+    if (in.bad())
         reject(source, field, "Sealed input read/hash failed");
-    std::ostringstream hex;
-    hex << std::hex << std::setfill('0');
-    for (unsigned int i = 0; i < length; ++i)
-        hex << std::setw(2) << static_cast<unsigned int>(out[i]);
-    if (ref.sha256.size() != 64 || hex.str() != ref.sha256)
+    if (ref.sha256.size() != 64 || hash.hex_final() != ref.sha256)
         reject(source, field, "Raw-byte SHA-256 mismatch");
 }
 void evidence(const AdaptContextV1& c, bool copper) {
