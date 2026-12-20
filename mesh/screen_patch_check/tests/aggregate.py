@@ -1,5 +1,6 @@
 """Run the entire manifest and retain every object row, including failed cases."""
 import gzip
+import math
 import json
 import pathlib
 import resource
@@ -81,7 +82,21 @@ def verify(case, report, base):
         assert all(fields["face/"+str(f["face_id"])][2] == f["flux"] for f in base["faces"])
         assert all(fields["temperature/"+str(c["cell_id"])][2] == c["temperature"]
                    for c in base["cells"])
+        if cid.startswith("physical-") and len(base["faces"]) == 6:
+            assert [fields[f"face/{i}"][2] for i in range(6)] == [8, -8, 32, -32, 128, -128]
         if "fixture" in case:
+            if "-r2-boundary-" in cid:
+                assert fields["center/0"][2] == 307 and fields["center/0"][-1] == [0.5]*3
+            tiles = [r for r in items["coverage"]["objects"] if r[0].startswith("tile/")]
+            endpoints = [set() for _ in range(3)]
+            for cell in base["cells"]:
+                for i, v in enumerate(cell["box"]):
+                    endpoints[i % 3].add(v)
+            assert len(tiles) == math.prod(len(e)-1 for e in endpoints)
+            assert all(r[2] == [1, 1] and len(r[-1][-1]) == 1 for r in tiles)
+            assert len({r[0] for r in tiles}) == len(tiles)
+            assert len([r for r in items["face_conservation"]["objects"]
+                        if r[0].endswith("/jump")]) == sum(f["right"] is not None for f in base["faces"])
             assert {p["baseline_id"] for p in report["comparisons"]} == {"whole_layer", "full_domain"}
             for pair in report["comparisons"]:
                 assert pair["max_abs_K"] == 0 and len(pair["probes"]) == len(base["cells"])
@@ -109,9 +124,16 @@ def verify(case, report, base):
                                      "UNVERIFIED" if cid == "gate-zero-rule" else "PASS")
             if cid == "gate-cancel":
                 assert gates["xmax"][5] == "FAIL"
-        if cid in ("extra-subnormal", "extra-signed_zero"):
+        if cid.startswith("roundtrip-") or cid in ("extra-subnormal", "extra-signed_zero"):
             assert struct.pack("d", gates["xmin"][2]) == struct.pack("d", base["metrics"]["xmin"])
+        if cid == "extra-actual_flux":
+            assert any(row[0].startswith("diag3/") and row[5] == "FAIL" for row in gates.values())
         if cid.startswith("evidence-"):
+            if cid == "evidence-missing_lock":
+                assert "missing lock" in item["missing_reason"]
+            if cid == "evidence-digest_mismatch":
+                assert "digest mismatch" in item["missing_reason"]
+            assert len(report["comparisons"]) == 2
             for p in report["comparisons"]:
                 assert p["real_temperature"] is None and p["benefit"] == "UNVERIFIED"
                 assert p["retain_baseline"] and not p["eligible"] and len(p["costs"]) == 12

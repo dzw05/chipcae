@@ -123,6 +123,9 @@ InputV1 decode(const Json& x) {
     }
     const auto& ref = x.at("reference");
     require(ref.is_object() && bits(number(ref.at("cell_balance")), 0), "invalid source reference");
+    require(!ref.contains("center_temperature") ||
+                (!ref.contains("temperatures") && !ref.contains("fluxes")),
+            "ambiguous reference");
     if (ref.contains("center_temperature")) {
         require(!x.contains("shape") && v.shape == std::array<Index, 3>{1, 1, 1},
                 "single-cell reference only");

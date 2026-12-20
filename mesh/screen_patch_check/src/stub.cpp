@@ -4,6 +4,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <limits>
 
 namespace pc = chipcae::mesh::screen_patch_check::v1;
 using pc::Json;
@@ -13,7 +14,10 @@ void emit(const Json& value, const std::string& id) {
     auto report = pc::run(value, id);
     report["check_s"] =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-    std::cout << report << '\n';
+    // Explicit max_digits10 also preserves negative zero in jsoncons.
+    report.dump(std::cout,
+                jsoncons::json_options().precision(std::numeric_limits<double>::max_digits10));
+    std::cout << '\n';
 }
 void batch(Json& batch) {
     auto& base = batch.at("base");

@@ -79,7 +79,7 @@ def reconcile(raw, method, commit, expected, count, signatures=()):
                    contract=check.get("contract"), missing_reason=issues+reasons,
                    engineering="UNVERIFIED")
         rows.append(row)
-    return dict(method=method, sha256=actual, expected_sha256=expected,
+    return dict(method=method, code_commit=commit, sha256=actual, expected_sha256=expected,
                 capability_version=version, issues=reasons, rows=rows, dispatch="UNSUPPORTED")
 
 
@@ -98,4 +98,17 @@ def inventory():
             method = dict(method=spec[0], expected_sha256=spec[2], sha256=None,
                           issues=["missing inventory"], dispatch="UNSUPPORTED", rows=[])
         result["methods"].append(method)
+    result["gates"] = [
+        dict(check_id=name, lines=f"checker-lock.md:{line}", file_sha256=LOCK,
+             symbol=name, operands=operands, unit=unit, reduction=norm,
+             operator=op, threshold=threshold, zero_rule=zero, owner="Zhiwei")
+        for name, line, operands, unit, norm, op, threshold, zero in (
+            ("original_relative", 22, "residual / RHS", "1", "L2", "<=", "3e-10", "native branch"),
+            ("max_cell_abs", 23, "outward - cell source", "W", "max abs", "<", "1e-8", "absolute"),
+            ("global_abs", 24, "boundary - input", "W", "abs", "<", "1e-9", "absolute"),
+            ("adiabatic_abs", 25, "side outflow - 0", "W", "per-side abs", "<", "1e-9", "absolute"),
+            ("native", 26, "residual vs RHS * rtol", "W", "L2", "<=", "configured", "native branch"),
+            ("diag3", 64, "face vs affine", "1", "per-face relative", "<=", "1e-9", "UNVERIFIED"),
+            ("affine", 68, "face vs affine", "1", "per-face relative", "<=", "1e-6", "UNVERIFIED"),
+            ("near_zero", 68, "face vs affine", "W", "abs", "<=", "1e-10", "absolute"))]
     return result

@@ -100,11 +100,47 @@ constexpr Gate gates[] = {{"original_relative", 3e-10, false, "1", 22},
                           {"affine", 1e-6, false, "1", 68},
                           {"near_zero", 1e-10, false, "W", 68},
                           {"hmm_floor_nonzero", 1e-12, false, "1", 0}};
-void numerical(const Json& x, const std::string& id, ReportV1& result) {
+void numerical(const Json& x, const std::string& id, const ReportV1& physical, ReportV1& result) {
     const Json empty;
     const auto& metrics = x.contains("metrics") ? x.at("metrics") : empty;
     require(metrics.is_object(), "invalid metrics");
     Check check("gates");
+    // A supplied summary cannot hide an individual affine face violation.
+    for (const auto& item : physical.items.array_range()) {
+        if (key(item.at("check_id")) != "linear_field" || key(item.at("status")) == "PASS")
+            continue;
+        for (const auto& row : item.at("objects").array_range()) {
+            auto face = key(row[0]);
+            if (!face.starts_with("face/") || face.ends_with("/analytic"))
+                continue;
+            if (std::abs(number(row[1])) <= 0) {
+                check.row("diag3/" + face,
+                          nullptr,
+                          row[2],
+                          false,
+                          "zero rule missing",
+                          "W",
+                          nullptr,
+                          false);
+            } else {
+                const auto& relative = row[9];
+                check.row("diag3/" + face,
+                          1e-9,
+                          relative,
+                          !relative.is_null() && number(relative) <= 1e-9,
+                          "affine flux exceeded",
+                          "1",
+                          Json::array({row[1], row[2]}));
+                check.row("affine/" + face,
+                          1e-6,
+                          relative,
+                          !relative.is_null() && number(relative) <= 1e-6,
+                          "general flux exceeded",
+                          "1",
+                          Json::array({row[1], row[2]}));
+            }
+        }
+    }
     for (auto gate : gates) {
         if (!metrics.contains(gate.name) || metrics.at(gate.name).is_null()) {
             check.row(gate.name,
@@ -215,7 +251,7 @@ void costs(const Json& x, Json& pair) {
 } // namespace
 Json evidence(const Json& x, const std::string& id, ReportV1& result) {
     ReportV1 engineering;
-    numerical(x, id, engineering);
+    numerical(x, id, result, engineering);
     Json item;
     item["check_id"] = "engineering";
     item["case_id"] = id;
@@ -232,6 +268,12 @@ Json evidence(const Json& x, const std::string& id, ReportV1& result) {
                                           "real temperature",
                                           "local limits",
                                           "cost policy"});
+    constexpr auto lock = "a1f6495a5c1ad82958959a2f1c665573ea34f5655435116532a2e0baefe73769";
+    if (!x.contains("evidence") || !x.at("evidence").contains("checker_lock_sha256")) {
+        item.at("missing_reason").push_back("missing lock");
+    } else if (key(x.at("evidence").at("checker_lock_sha256")) != lock) {
+        item.at("missing_reason").push_back("digest mismatch");
+    }
     item["owner"] = "Zhiwei";
     item["gates"] = std::move(engineering.items);
     item["dispatch"] = "UNSUPPORTED";
@@ -254,9 +296,19 @@ ReportV1 check_candidate(const InputV1& v, const std::string& id) {
     if (!validate_input(v).valid)
         return result;
     int exponent = 0;
+    // Restrict exact arithmetic to the bounded dyadic construction. Other
+    // input retains signed diagnostics, without inventing a tolerance.
     bool exact = bits(v.a, 300) && bits(std::frexp(v.scale, &exponent), 0.5);
     for (int i = 0; i < 3; ++i)
         exact = exact && bits(v.k[i], 1 << i) && bits(v.b[i], 2 << i);
+    exact = exact && exponent >= -16 && exponent <= 16;
+    for (auto endpoint : v.domain)
+        exact = exact && std::abs(endpoint) <= 65536;
+    for (const auto& cell : v.cells)
+        for (int d = 0; d < 3; ++d) {
+            auto length = cell.region.box[d + 3] - cell.region.box[d];
+            exact = exact && std::has_single_bit(static_cast<std::uint64_t>(length));
+        }
     temperatures(v, linear, result, exact);
     faces(v, transition, balance, linear, exact);
     transition.finish(result, id);

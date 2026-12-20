@@ -56,6 +56,16 @@ void coverage(const InputV1& v, Check& check) {
         const auto& c = v.cells[i];
         add(c.region.box, "cell/" + std::to_string(c.id));
         if (v.patches.empty()) {
+            const auto& ref = v.document.at("reference");
+            if (ref.contains("temperatures") && i < ref.at("temperatures").size()) {
+                auto original = number(ref.at("temperatures")[i]);
+                check.row("preserved/" + std::to_string(i),
+                          original,
+                          c.temperature,
+                          bits(original, c.temperature),
+                          "empty patch changed cell value",
+                          "K");
+            }
             check.row("order/" + std::to_string(i),
                       i,
                       Json::array({c.id, c.original}),

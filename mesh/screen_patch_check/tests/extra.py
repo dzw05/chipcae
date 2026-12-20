@@ -2,7 +2,9 @@
 import copy
 import json
 import math
+import sys
 from generate import INVALID, MISSING, mesh
+from sources import LOCK
 
 GATES = {
     "original_relative": (3e-10, "PPF"),
@@ -53,8 +55,44 @@ def singles():
             del costs["local_candidate"]["exit_s"]
         if name == "different_threads":
             costs["whole_layer"]["threads"] = 2
-        yield dict(case_id="evidence-"+name, input=dict(base, costs=costs),
+        evidence = dict(checker_lock_sha256=LOCK)
+        if name == "missing_lock":
+            evidence.clear()
+        if name == "digest_mismatch":
+            evidence["checker_lock_sha256"] = "0"*64
+        if name == "missing_signatures":
+            evidence["signatures"] = []
+        if name == "missing_real_temperature":
+            evidence["temperature"] = None
+        if name == "missing_limit":
+            evidence["limit"] = None
+        yield dict(case_id="evidence-"+name, input=dict(base, costs=costs, evidence=evidence),
                    check_id="engineering", expected="UNVERIFIED")
+    for name, value in (("minimum_normal", sys.float_info.min), ("maximum", sys.float_info.max),
+                        ("negative", -math.pi), ("next", math.nextafter(1, 2))):
+        yield dict(case_id="roundtrip-"+name, input=dict(base, metrics=dict(xmin=value)),
+                   check_id="engineering", expected="FAIL" if abs(value) >= 1e-9 else "UNVERIFIED")
+    for name in ("lost_child", "flipped_child", "reference_flux", "probe", "actual_flux"):
+        data = mesh(2, 2, 2, 2, "boundary")
+        i = next(i for i, f in enumerate(data["faces"])
+                 if f["right"] is not None and f["left"] < 8 <= f["right"])
+        check = "linear_field"
+        if name == "lost_child":
+            data["faces"].pop(i)
+            check = "transition_area"
+        elif name == "flipped_child":
+            f = data["faces"][i]
+            f["normal"][f["axis"]] = -1
+            check = "face_conservation"
+        elif name == "reference_flux":
+            data["reference"]["fluxes"][i] += 1
+        elif name == "probe":
+            data["reference"]["probes"][0][5] += 1
+        else:
+            data["a"] = 300.1
+            data["faces"][i]["flux"] += 1
+            check = "engineering"
+        yield dict(case_id="extra-"+name, input=data, check_id=check, expected="FAIL")
     for name in ("order", "layer", "material", "original", "duplicate_patch",
                  "overlapping_patch", "missing_ref", "bad_face_ref", "coordinate_overflow",
                  "negative_k", "bad_probe", "real_field", "subnormal", "signed_zero"):
