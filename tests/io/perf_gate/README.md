@@ -28,7 +28,7 @@ all closes. The raw dataset set is Points, Connectivity, T, U, layer_id,
 material_id, cell_kind, elem_gid and volume. Library metadata/layout overhead is
 intentionally part of the ratio; total HDF5 file sizes need not match.
 
-Events use 100,000 Progress records, i=1..N: seq=i, wall_ns=1000*i, window=i,
+Events use 100,000 Progress records, i=0..N-1: seq=i, wall_ns=1000*i, window=i,
 time=0.5*i, dt=0.5, fraction=i/N, message="w"+i. An untimed complete scan first
 checks N callbacks. Each round uses a fresh file, timing writer construction,
 event construction, N appends, close and destruction. The reference performs
