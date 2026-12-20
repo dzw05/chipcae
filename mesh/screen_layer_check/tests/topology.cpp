@@ -72,6 +72,27 @@ int main() {
                 require(f.at("rhs_difference").as<double>() == 0);
             }
         }
+        // Mixed boundaries with independent, exactly representable diagonal/RHS inputs.
+        for (std::size_t b = 0; b < bs.size(); ++b) {
+            if (b % 3 == 0)
+                bs[b] = {"convection",
+                         308,
+                         bs[b].diagonal_W_K,
+                         bs[b].diagonal_W_K / 2,
+                         bs[b].diagonal_W_K * 4};
+            else if (b % 3 == 1)
+                bs[b] = {"adiabatic", 300, 0, 0, 0};
+        }
+        r = check_interfaces(v);
+        require(!r.rejected);
+        std::size_t boundary_count = 0;
+        for (const auto& f : r.actual.at("faces").array_range())
+            if (f.contains("diagonal_difference")) {
+                ++boundary_count;
+                require(f.at("diagonal_difference").as<double>() == 0);
+                require(f.at("rhs_difference").as<double>() == 0);
+            }
+        require(boundary_count == bs.size());
         ids[1] = 0;
         require(validate(v).rejected);
         ids[1] = 1;

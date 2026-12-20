@@ -107,6 +107,11 @@ def main():
                        dict(error_object=key), True)
     regression('review.domain.overflow', sweep, dict(k=[1e308], area_m2=1e308),
                dict(error_object='k'), True)
+    regression('review.subfaces.identity','subfaces',
+        dict(left=[[0.25,1,0,1],[0,0.25,0,1]], cell_id=[13,10],
+             right=[[0,1,0.5,1],[0,1,0,0.5]], right_cell_id=[21,20]),
+        dict(area_m2=[0.75,0.25],coverage=[1,1],left_W=[-24,-8],
+             right_W=[24,8],total_area_m2=1,global_balance_W=0))
     results=[]; start=time.monotonic(); exchanged=0
     for index,row in enumerate(rows):
         path=out/f'{index:03d}.request.json'

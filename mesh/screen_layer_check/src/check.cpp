@@ -197,7 +197,8 @@ ResultV1 check_interfaces(const J& d) try {
     for (const auto* k : {"area_m2", "coverage", "left_W", "right_W"})
         a[k] = array();
     double total = 0, balance = 0;
-    for (const auto& x : d.at("left").array_range())
+    for (const auto& x : d.at("left").array_range()) {
+        double row_area = 0, row_left = 0, row_right = 0;
         for (const auto& y : d.at("right").array_range()) {
             const double dx = std::min(x[1].as<double>(), y[1].as<double>()) -
                               std::max(x[0].as<double>(), y[0].as<double>());
@@ -219,13 +220,17 @@ ResultV1 check_interfaces(const J& d) try {
             double w1 = g1 * (t1 - tf), w2 = g2 * (t2 - tf);
             if (!std::isfinite(tf) || !std::isfinite(w1) || !std::isfinite(w2))
                 return bad("interface_flux");
-            a["area_m2"].push_back(ar);
-            a["coverage"].push_back(1);
-            a["left_W"].push_back(w1);
-            a["right_W"].push_back(w2);
+            row_area += ar;
+            row_left += w1;
+            row_right += w2;
             total += ar;
             balance += w1 + w2;
         }
+        a["area_m2"].push_back(row_area);
+        a["coverage"].push_back(1);
+        a["left_W"].push_back(row_left);
+        a["right_W"].push_back(row_right);
+    }
     if (!std::isfinite(total) || !std::isfinite(balance))
         return bad("balance");
     a["total_area_m2"] = total;
