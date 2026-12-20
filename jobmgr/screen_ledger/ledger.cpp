@@ -337,8 +337,6 @@ Json Ledger::command(const Json& c) {
                 return attempt_reply(c, state_["attempts"][id]);
             }
         }
-        if (op == "evaluate")
-            read_result(c);
         return old.at("reply");
     }
     if (op == "status") {
