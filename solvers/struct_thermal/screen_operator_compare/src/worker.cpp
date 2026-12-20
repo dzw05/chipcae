@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <memory>
 #include <stdexcept>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -109,7 +110,8 @@ public:
         sequence(row.applied_to, field);
         sequence(row.ax_W, field);
         sequence(row.solutions, [&](Solve& s) {
-            fields(s.source_W,
+            fields(s.power_scale,
+                   s.source_W,
                    s.rhs_W,
                    s.rise_K,
                    s.flux_W,
@@ -149,6 +151,17 @@ std::unique_ptr<FILE, CloseFile> scratch_file(const std::filesystem::path& dir) 
     throw std::runtime_error("cannot open private worker stream");
 }
 } // namespace
+
+std::size_t peak_rss() {
+    struct rusage usage{};
+    if (getrusage(RUSAGE_SELF, &usage) != 0)
+        throw std::runtime_error("RSS unavailable");
+    std::size_t bytes = usage.ru_maxrss;
+#ifndef __APPLE__
+    bytes *= 1024;
+#endif
+    return bytes;
+}
 
 Row isolated(const RunPlanV1& plan, std::string_view mode, const std::filesystem::path& scratch) {
     auto start = Clock::now();

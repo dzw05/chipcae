@@ -110,6 +110,10 @@ target_link_libraries(screen_operator_compare PRIVATE ${provider} Kokkos::kokkos
     jsoncons::jsoncons OpenSSL::Crypto)
 screen_target(screen_operator_compare)
 
+add_executable(screen_compare src/main.cpp)
+target_link_libraries(screen_compare PRIVATE screen_operator_compare)
+screen_target(screen_compare)
+
 if(CHIPCAE_BUILD_TESTS)
     if(PROJECT_IS_TOP_LEVEL)
         enable_testing()
@@ -129,9 +133,10 @@ if(CHIPCAE_BUILD_TESTS)
         "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
     target_link_libraries(screen_ls_operator_tests PRIVATE screen_operator_compare)
     screen_target(screen_ls_operator_tests)
+    add_dependencies(screen_ls_operator_tests screen_compare)
     add_test(NAME screen_ls_operators COMMAND Python3::Interpreter -B
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/driver.py"
-        "$<TARGET_FILE:screen_ls_operator_tests>" "$<TARGET_FILE_DIR:screen_ls_operator_tests>/screen_compare")
+        "$<TARGET_FILE:screen_ls_operator_tests>" "$<TARGET_FILE:screen_compare>")
     set_tests_properties(screen_ls_operators PROPERTIES
         TIMEOUT 600 LABELS "screen;owner:M3;numerical;tierA"
         ENVIRONMENT "OMP_NUM_THREADS=2;OMP_PROC_BIND=false;KOKKOS_NUM_THREADS=2"

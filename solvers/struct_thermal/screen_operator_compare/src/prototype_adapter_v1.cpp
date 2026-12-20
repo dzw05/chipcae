@@ -199,6 +199,7 @@ public:
 
     Solve solve(double scale) {
         Solve s;
+        s.power_scale = scale;
         n1::Result native;
         native.reference_K = p.bottom_K;
         auto& a = *level;
@@ -360,13 +361,7 @@ Row execute(const RunPlanV1& plan, std::string_view mode) {
             break;
     }
     Kokkos::fence();
-    struct rusage usage{};
-    if (getrusage(RUSAGE_SELF, &usage) != 0)
-        throw std::runtime_error("worker RSS unavailable");
-    m.peak_rss_bytes = usage.ru_maxrss;
-#ifndef __APPLE__
-    m.peak_rss_bytes *= 1024;
-#endif
+    m.peak_rss_bytes = peak_rss();
     return row;
 }
 } // namespace chipcae::screen_compare::v1

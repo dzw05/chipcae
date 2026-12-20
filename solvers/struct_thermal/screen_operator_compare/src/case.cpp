@@ -1,4 +1,4 @@
-#include "screen_compare/compare_v1.hpp"
+#include "driver.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -9,7 +9,7 @@
 
 namespace chipcae::screen_compare::v1 {
 namespace {
-using Json = jsoncons::json;
+using Json = jsoncons::ojson;
 using Names = std::set<std::string>;
 using Rect = std::array<int, 4>;
 void check(bool ok) {
@@ -78,7 +78,8 @@ std::string digest(const Json& j) {
     check(h.size() == 64 && h.find_first_not_of("0123456789abcdef") == std::string::npos);
     return h;
 }
-void material_evidence(const Json& e) {
+void material_evidence(const Json& j) {
+    const auto& e = j.at("material_evidence");
     keys(e, {"layout", "equivalent", "projection", "recovery", "applicability", "risks"});
     text(e.at("applicability"));
     for (const auto& risk : entries(e.at("risks"), e.at("layout").is_null() ? 1 : 0))
@@ -89,8 +90,18 @@ void material_evidence(const Json& e) {
         if (name == "layout" && item.is_null())
             continue;
         keys(item, {"version", "source", "sha256", "depends_on"});
-        text(item.at("version"));
-        text(item.at("source"));
+        auto version = text(item.at("version"));
+        auto source = text(item.at("source"));
+        if (version == "synthetic/1") {
+            // generate.py binds these three compact JSON values in input key order.
+            check(source == name && name != "layout");
+            std::string compact;
+            if (name == "recovery")
+                compact = R"("cv-cell/1")";
+            else
+                j.at(name == "equivalent" ? "materials" : "material_blocks").dump(compact);
+            check(sha256(compact) == digest(item.at("sha256")));
+        }
         Names deps;
         for (const auto& d : entries(item.at("depends_on"))) {
             auto h = digest(d);
@@ -199,7 +210,7 @@ std::string validate(const Json& j) {
         }
     }
     if (j.contains("material_evidence"))
-        material_evidence(j.at("material_evidence"));
+        material_evidence(j);
     else
         check(!need_evidence);
     return "OK";
@@ -212,5 +223,139 @@ std::string validate_case(std::string_view raw) {
     } catch (const std::exception&) {
         return "INPUT_INVALID";
     }
+}
+
+namespace {
+// Keep every material interface. Split the longest remaining interval
+// with a fixed off-center cut. Spot edges remain partial-cell loads.
+Field axis(std::set<int> cuts, std::size_t cells) {
+    if (cuts.size() > cells + 1)
+        throw std::invalid_argument("too many mandatory interfaces for this benchmark size");
+    Field a;
+    for (int cut : cuts)
+        a.push_back(cut * 1e-6);
+    while (a.size() <= cells) {
+        std::size_t best = 1;
+        for (std::size_t i = 2; i < a.size(); ++i)
+            if (a[i] - a[i - 1] > a[best] - a[best - 1])
+                best = i;
+        auto x = std::lerp(a[best - 1], a[best], .5625);
+        a.insert(a.begin() + best, x);
+    }
+    return a;
+}
+
+std::map<std::string, const Json*> sorted(const Json& array, std::string_view key) {
+    std::map<std::string, const Json*> result;
+    for (const auto& item : array.array_range())
+        result.emplace(text(item.at(key)), &item);
+    return result;
+}
+
+void project_case(const Json& j, ComparisonInputV1& g, std::size_t nx, std::size_t ny) {
+    auto& bc = j.at("boundary");
+    g.bottom_K = g.ambient_K = g.reference_K = number(bc.at("ambient_C")) + 273.15;
+    g.h_W_m2K = number(bc.at("top_W_m2K"));
+    std::map<std::string, Triple> materials;
+    for (const auto& [id, m] : sorted(j.at("materials"), "material_id")) {
+        auto& k = materials[id];
+        if (m->contains("tensor")) {
+            const auto& v = m->at("tensor").at("values_W_mK");
+            for (int d = 0; d < 3; ++d)
+                k[d] = number(v.at(v.size() == 1 ? 0 : d));
+        } else
+            k.fill(number(m->at("k_W_mK")));
+    }
+    std::set<int> x{0, coordinate(j.at("footprint_um").at(0))};
+    std::set<int> y{0, coordinate(j.at("footprint_um").at(1))};
+    std::set<int> z{0};
+    struct Box {
+        Triple lo, hi, k;
+    };
+    std::vector<Box> boxes;
+    std::map<std::string, std::pair<int, int>> heights;
+    for (const auto& layer : j.at("layers").array_range()) {
+        int lo = *z.rbegin(), hi = lo + coordinate(layer.at("thickness_um"));
+        z.insert(hi);
+        heights[text(layer.at("layer_id"))] = {lo, hi};
+        boxes.push_back({{0, 0, lo * 1e-6},
+                         {*x.rbegin() * 1e-6, *y.rbegin() * 1e-6, hi * 1e-6},
+                         materials.at(text(layer.at("material_id")))});
+    }
+    auto region = [&](const Json& item) {
+        auto& r = item.at("rect_um");
+        int l = coordinate(r.at(0)), b = coordinate(r.at(1)), u = coordinate(r.at(2)),
+            t = coordinate(r.at(3));
+        x.insert({l, u});
+        y.insert({b, t});
+        auto [lo, hi] = heights.at(text(item.at("layer_id")));
+        Box box{{l * 1e-6, b * 1e-6, lo * 1e-6},
+                {u * 1e-6, t * 1e-6, hi * 1e-6},
+                materials.at(text(item.at("material_id")))};
+        boxes.push_back(box);
+        return box;
+    };
+    if (j.contains("material_blocks"))
+        for (auto& block : j.at("material_blocks").array_range())
+            region(block);
+    for (auto& [id, die] : sorted(j.at("dies"), "die_id")) {
+        auto box = region(*die);
+        auto background = g.sources.size();
+        g.sources.push_back({box.lo, box.hi, number(die->at("power_W"))});
+        double power = 0;
+        for (auto& [spot_id, spot] : sorted(die->at("spots"), "spot_id")) {
+            auto& r = spot->at("rect_um");
+            double watts = number(spot->at("power_W"));
+            power += watts;
+            g.sources.push_back(
+                {{coordinate(r.at(0)) * 1e-6, coordinate(r.at(1)) * 1e-6, box.lo[2]},
+                 {coordinate(r.at(2)) * 1e-6, coordinate(r.at(3)) * 1e-6, box.hi[2]},
+                 watts});
+        }
+        g.sources[background].watts -= power;
+    }
+    g.axes_m = {axis(x, nx), axis(y, ny), axis(z, 10)};
+    g.k_W_mK.resize(nx * ny * 10);
+    for (auto& box : boxes) {
+        auto index = [&](int d, double v) {
+            auto& a = g.axes_m[d];
+            return std::size_t(std::lower_bound(a.begin(), a.end(), v) - a.begin());
+        };
+        auto i1 = index(0, box.hi[0]), j1 = index(1, box.hi[1]), k1 = index(2, box.hi[2]);
+        for (auto j0 = index(1, box.lo[1]); j0 < j1; ++j0)
+            for (auto i = index(0, box.lo[0]); i < i1; ++i)
+                for (auto k = index(2, box.lo[2]); k < k1; ++k)
+                    g.k_W_mK[(j0 * nx + i) * 10 + k] = box.k;
+    }
+}
+} // namespace
+
+RunPlanV1 synthetic_plan(std::string_view raw, std::string_view cells, std::string_view scenario) {
+    auto j = parse(raw);
+    auto status = validate(j);
+    if (status != "OK")
+        throw std::invalid_argument(status);
+    check(std::ranges::find(scenarios, scenario) != scenarios.end());
+    check(cells == "5000" || cells == "50000" || cells == "100000");
+    RunPlanV1 plan{};
+    project_case(j,
+                 plan.grid,
+                 cells == "5000"    ? 20
+                 : cells == "50000" ? 50
+                                    : 100,
+                 cells == "5000" ? 25 : 100);
+    plan.scenario = scenario;
+    plan.power_scales = {1};
+    if (scenario != "cold")
+        plan.power_scales.push_back(scenario == "multi_rhs" ? .5 : 1.);
+    auto n = plan.grid.k_W_mK.size();
+    plan.probes = {Field(n), Field(n, 1.), Field(n), Field(n, 1.)};
+    plan.probes[0][n / 2 + 1] = 1;
+    for (std::size_t c = 0; c < n; ++c) {
+        plan.probes[2][c] = c % 2 ? -1. : 1.;
+        if (c % 3 == 1)
+            plan.probes[3][c] = std::nextafter(1., 2.);
+    }
+    return plan;
 }
 } // namespace chipcae::screen_compare::v1

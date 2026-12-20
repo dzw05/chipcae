@@ -44,6 +44,7 @@ struct GateInput {
 struct Decision {
     std::string residual, cell, global, native, overall;
     std::array<std::string, 4> sides;
+    bool operator==(const Decision&) const = default;
 };
 struct Evidence {
     std::string status, source, reason, owner;
@@ -76,7 +77,8 @@ struct Solve {
     bool native_audit = false;
     double ordinary_relative = absent, replay_relative = absent;
     GateInput audit;
-    Delta replay_flux, replay_residual;
+    Delta replay_flux, replay_residual, replay_source;
+    double power_scale = absent;
     double injected_W = 0, external_W = 0, max_jump_W = 0;
     std::string failure;
 };
@@ -112,6 +114,9 @@ struct Row {
 };
 struct ComparisonReportV1 {
     std::string status;
+    double elapsed_s = 0;
+    std::size_t peak_rss_bytes = 0;
+    std::string failure;
     std::vector<Row> matched, optimized;
     std::map<std::string, Evidence> evidence;
 };

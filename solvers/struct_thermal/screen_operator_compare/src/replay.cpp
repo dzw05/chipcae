@@ -108,7 +108,33 @@ void residual(
     s.ordinary_W[c] = b - ordinary;
     s.compensated_W[c] = r.value();
     independent[c] = check.value();
-    s.temperature_K[c] = x + s.temperature_K[c];
+    s.temperature_K[c] += x;
+}
+
+// Independently integrate by overlapping fractions in contract order.
+// Iterate only intersected indices even for many small disjoint patches.
+Field project(const ComparisonInputV1& g, double scale) {
+    const auto& axes = g.axes_m;
+    const auto nx = axes[0].size() - 1, nz = axes[2].size() - 1;
+    Field source(g.k_W_mK.size());
+    for (const auto& s : g.sources) {
+        std::array<std::size_t, 3> first, last;
+        for (int d = 0; d < 3; ++d) {
+            const auto& a = axes[d];
+            first[d] = std::upper_bound(a.begin(), a.end(), s.lo_m[d]) - a.begin() - 1;
+            last[d] = std::lower_bound(a.begin(), a.end(), s.hi_m[d]) - a.begin();
+        }
+        auto fraction = [&](int d, std::size_t i) {
+            return (std::min(s.hi_m[d], axes[d][i + 1]) - std::max(s.lo_m[d], axes[d][i])) /
+                   (s.hi_m[d] - s.lo_m[d]);
+        };
+        for (auto j = first[1]; j < last[1]; ++j)
+            for (auto i = first[0]; i < last[0]; ++i)
+                for (auto k = first[2]; k < last[2]; ++k)
+                    source[(j * nx + i) * nz + k] +=
+                        scale * s.watts * fraction(0, i) * fraction(1, j) * fraction(2, k);
+    }
+    return source;
 }
 
 void audit(Solve& s,
@@ -116,6 +142,8 @@ void audit(Solve& s,
            const Field& flux,
            const ComparisonInputV1& g,
            double scale) {
+    const auto projected = project(g, scale);
+    s.replay_source = difference(projected, s.source_W, "W");
     s.replay_flux = difference(flux, s.flux_W, "W");
     s.replay_residual = difference(independent, s.compensated_W, "W");
     auto& a = s.audit;
@@ -123,6 +151,8 @@ void audit(Solve& s,
     long double worst = 0;
     auto nx = g.axes_m[0].size() - 1, ny = g.axes_m[1].size() - 1, nz = g.axes_m[2].size() - 1;
     for (std::size_t c = 0; c < s.source_W.size(); ++c) {
+        if ((projected[c] > 0) != (s.source_W[c] > 0) || s.source_W[c] < 0)
+            throw std::runtime_error("source support mismatch");
         const auto i = c / nz % nx, j = c / nz / nx, k = c % nz;
         const std::array boundary{!i, i + 1 == nx, !j, j + 1 == ny, !k, k + 1 == nz};
         long double imbalance = -s.source_W[c];
@@ -169,6 +199,7 @@ void replay(Row& row, const RunPlanV1& plan) {
     auto start = Clock::now();
     const auto n = row.cells;
     Field observed, expected;
+    row.replay_ax.clear();
     std::vector<Field> ax(plan.probes.size(), Field(n));
     std::vector<Field> original(row.solutions.size(), Field(n)),
         flux(row.solutions.size(), Field(6 * n));

@@ -14,6 +14,7 @@ inline double elapsed(Clock::time_point start) {
 // applied to the prepared source. The fixed native PC has no tuning knobs.
 Row execute(const RunPlanV1&, std::string_view mode);
 Row isolated(const RunPlanV1&, std::string_view mode, const std::filesystem::path& scratch);
+std::size_t peak_rss();
 bool valid(const RunPlanV1&);
 void replay(Row&, const RunPlanV1&);
 Delta difference(std::span<const double>, std::span<const double>, std::string unit);

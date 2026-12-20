@@ -71,8 +71,9 @@ bool bound(const Row& row, const RunPlanV1& plan, const Row& base) {
             return false;
     for (std::size_t i = 0; i < row.solutions.size(); ++i) {
         auto& s = row.solutions[i];
-        if (!s.native_converged || !s.native_audit || !s.failure.empty() || !field(s.source_W, n) ||
-            !field(s.rise_K, n) || !field(s.flux_W, 6 * n) || !same(s.rhs_W, s.source_W) ||
+        if (!bits(s.power_scale, plan.power_scales[i]) || !s.native_converged || !s.native_audit ||
+            !s.failure.empty() || !field(s.source_W, n) || !field(s.rise_K, n) ||
+            !field(s.flux_W, 6 * n) || !same(s.rhs_W, s.source_W) ||
             !same(s.source_W, base.solutions.at(i).source_W) || s.iterations < 0 ||
             s.iterations > row.measured.max_iterations)
             return false;
@@ -98,11 +99,39 @@ bool equal_delta(const Delta& x, const Delta& y) {
            x.relative_l2.has_value() == y.relative_l2.has_value() &&
            (!x.relative_l2 || bits(*x.relative_l2, *y.relative_l2));
 }
+// This is a bitwise integrity check on derived observations at replay,
+// never a tolerance on differences between operators.
+bool intact(const Row& row, const RunPlanV1& plan) {
+    auto copy = row;
+    replay(copy, plan);
+    if (!equal_delta(row.replay_conductance, copy.replay_conductance) ||
+        !std::ranges::equal(row.replay_ax, copy.replay_ax, equal_delta))
+        return false;
+    for (std::size_t i = 0; i < row.solutions.size(); ++i) {
+        const auto& a = row.solutions[i];
+        const auto& b = copy.solutions[i];
+        if (!same(a.ordinary_W, b.ordinary_W) || !same(a.compensated_W, b.compensated_W) ||
+            !same(a.temperature_K, b.temperature_K) || a.gates != b.gates ||
+            !equal_delta(a.replay_source, b.replay_source) ||
+            !equal_delta(a.replay_flux, b.replay_flux) ||
+            !equal_delta(a.replay_residual, b.replay_residual) ||
+            !bits(a.ordinary_relative, b.ordinary_relative) ||
+            !bits(a.replay_relative, b.replay_relative) ||
+            !bits(a.audit.original_relative, b.audit.original_relative) ||
+            !bits(a.audit.cell_W, b.audit.cell_W) || !bits(a.audit.global_W, b.audit.global_W) ||
+            a.audit.native_converged != b.audit.native_converged)
+            return false;
+        for (std::size_t side = 0; side < 4; ++side)
+            if (!a.audit.sides_W[side] || !bits(*a.audit.sides_W[side], *b.audit.sides_W[side]))
+                return false;
+    }
+    return true;
+}
 } // namespace
 
-std::string review(const RunPlanV1& plan, const ComparisonReportV1& report) {
+std::string review(const RunPlanV1& plan, const ComparisonReportV1& report) try {
     if (!valid(plan) || report.status != "UNVERIFIED" || report.matched.size() != modes.size() ||
-        !report.optimized.empty())
+        !report.failure.empty() || !report.optimized.empty())
         return "FAIL";
     for (auto& [key, item] : evidence()) {
         auto it = report.evidence.find(key);
@@ -118,7 +147,7 @@ std::string review(const RunPlanV1& plan, const ComparisonReportV1& report) {
         if (row.mode != modes[i] || !measured(row) ||
             !processes.insert(row.measured.process).second ||
             !bound(row, plan, report.matched.front()) || row.replay_ax.size() != row.ax_W.size() ||
-            row.replay_conductance.unit != "W/K")
+            row.replay_conductance.unit != "W/K" || !intact(row, plan))
             return "FAIL";
         for (auto& s : row.solutions) {
             if (s.gates.overall != "UNVERIFIED" || assess(s.audit).overall == "FAIL" ||
@@ -140,9 +169,12 @@ std::string review(const RunPlanV1& plan, const ComparisonReportV1& report) {
         }
     }
     return "UNVERIFIED";
+} catch (const std::exception&) {
+    return "FAIL";
 }
 
 ComparisonReportV1 compare(const RunPlanV1& plan, const std::filesystem::path& scratch) {
+    const auto begin = Clock::now();
     ComparisonReportV1 result;
     result.evidence = evidence();
     if (!valid(plan)) {
@@ -156,7 +188,7 @@ ComparisonReportV1 compare(const RunPlanV1& plan, const std::filesystem::path& s
             auto start = Clock::now();
             auto& row = result.matched.emplace_back(isolated(plan, mode, scratch));
             if (!bound(row, plan, result.matched.front()))
-                return result;
+                throw std::runtime_error("native solve, audit or matched input failed");
             replay(row, plan);
             if (result.matched.size() > 1)
                 row.versus_sparse = deltas(result.matched.front(), row);
@@ -164,10 +196,14 @@ ComparisonReportV1 compare(const RunPlanV1& plan, const std::filesystem::path& s
         }
         result.status = "UNVERIFIED";
         result.status = review(plan, result);
+        if (result.status == "FAIL")
+            result.failure = "gate or evidence failure";
     } catch (const std::exception& ex) {
         result.status = "FAIL";
-        std::cerr << "Comparison failed: " << ex.what() << '\n';
+        result.failure = ex.what();
     }
+    result.elapsed_s = elapsed(begin);
+    result.peak_rss_bytes = peak_rss();
     return result;
 }
 } // namespace chipcae::screen_compare::v1
