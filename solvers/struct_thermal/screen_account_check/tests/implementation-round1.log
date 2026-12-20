@@ -2,8 +2,8 @@ Start testing: Dec 20 14:46 CST
 ----------------------------------------------------------
 1/1 Testing: screen_account_check
 1/1 Test: screen_account_check
-Command: "/usr/bin/python3" "/workspace/chipcae-c1220-account-check/solvers/struct_thermal/screen_account_check/tests/run_cases.py" "/workspace/chipcae-c1220-account-check/build/c1220-account-check/screen_account_check_cli" "/workspace/chipcae-c1220-account-check/solvers/struct_thermal/screen_account_check/fixtures/cases.json"
-Directory: /workspace/chipcae-c1220-account-check/build/c1220-account-check
+Command: "<python3>" "<worktree>/solvers/struct_thermal/screen_account_check/tests/run_cases.py" "<worktree>/build/c1220-account-check/screen_account_check_cli" "<worktree>/solvers/struct_thermal/screen_account_check/fixtures/cases.json"
+Directory: <worktree>/build/c1220-account-check
 "screen_account_check" start time: Dec 20 14:46 CST
 Output:
 ----------------------------------------------------------
