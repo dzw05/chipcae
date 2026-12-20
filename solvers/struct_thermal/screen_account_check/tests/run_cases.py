@@ -23,7 +23,8 @@ def main():
     exe, manifest = sys.argv[1:]
     cases = json.loads(Path(manifest).read_text())
     ids = [c['case_id'] for c in cases]
-    if not ids or len(set(ids)) != len(ids):
+    required = json.loads(Path(__file__).with_name('required_cases.json').read_text())
+    if set(ids) != set(required) or len(set(ids)) != len(ids):
         raise AssertionError('empty or duplicate acceptance inventory')
     failures = []
     started = time.monotonic()
@@ -69,7 +70,9 @@ def main():
                           wall_s=time.monotonic()-started, exchange_bytes=exchanged,
                           process_tree_RSS_PSS='UNVERIFIED', production_cost='UNVERIFIED',
                           retain_baseline=True, eligible=False)))
-    return 1 if failures else 0
+    from acceptance_extended import run
+    extended_failures = run(exe)
+    return 1 if failures or extended_failures else 0
 
 
 if __name__ == '__main__':
