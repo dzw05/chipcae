@@ -196,7 +196,10 @@ Error replay_and_recover(const StructuredProductionViewV1& v,
             e.g2 = e.area * v.tensors[tensor_at(v, q)].k[a] /
                    (.5 * (v.axes[a][q[a] + 1] - v.axes[a][q[a]]));
             auto value = recover_internal(e.g1, e.g2, v.x[f.lo], v.x[hi]);
-            e.temperature_K = value.xf + v.reference_K;
+            e.exact_temperature = value.exact_xf + v.reference_K;
+            e.exact_lo = value.exact_lo;
+            e.exact_hi = value.exact_hi;
+            e.temperature_K = static_cast<double>(e.exact_temperature);
             e.out_lo_W = value.out_lo_W;
             e.out_hi_W = value.out_hi_W;
             e.production_G = v.G[a][f.lo];
@@ -207,7 +210,9 @@ Error replay_and_recover(const StructuredProductionViewV1& v,
         } else {
             auto value = recover_boundary(
                 f.side, e.g1, v.h * e.area, v.x[f.lo], v.reference_K, v.bottom_K, v.ambient_K);
-            e.temperature_K = value.xf + v.reference_K;
+            e.exact_temperature = value.exact_xf + v.reference_K;
+            e.exact_lo = value.exact_out;
+            e.temperature_K = static_cast<double>(e.exact_temperature);
             e.out_lo_W = value.out_W;
             auto b = std::lower_bound(
                 v.boundary.begin(),

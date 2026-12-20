@@ -56,6 +56,7 @@ struct FaceEvidenceV1 {
     double area, g1, g2, production_G, independent_G, G_difference;
     double temperature_K, out_lo_W, out_hi_W, boundary_diag_difference, boundary_rhs_difference;
     std::array<double, 3> centroid, normal;
+    long double exact_temperature = 0, exact_lo = 0, exact_hi = 0;
 };
 struct StructuredResultV1 {
     std::vector<double> cell_balance, residual;
@@ -95,4 +96,21 @@ Error write_audit(const StructuredProductionViewV1&,
                   StructuredResultV1&,
                   std::vector<LogicalArrayV1>&);
 Error digest_bytes(std::span<const std::byte>, std::string&);
+struct SourceBoxV1 {
+    std::array<double, 3> lo, hi;
+    double density_W_m3;
+};
+struct SourceInjectionV1 {
+    std::size_t source, cv;
+    double actual_W;
+};
+struct SourceIntersectionV1 {
+    std::size_t source, cv;
+    double volume_m3, geometry_W, actual_W;
+    std::array<double, 3> centroid, geometry_moment, load_moment;
+};
+Error source_intersections(std::array<std::span<const double>, 3> axes,
+                           std::span<const SourceBoxV1>,
+                           std::span<const SourceInjectionV1>,
+                           const std::function<Error(const SourceIntersectionV1&)>&);
 } // namespace chipcae::solvers::struct_thermal::screen_audit::v1

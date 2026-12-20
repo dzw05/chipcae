@@ -3,6 +3,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <sstream>
 #include <type_traits>
 namespace chipcae::solvers::struct_thermal::screen_audit::v1 {
 namespace {
@@ -164,6 +165,15 @@ Error write_audit(const StructuredProductionViewV1& v,
         if (auto e = sink.begin("/face/out_hi_W", "f8", internal_shape))
             return e;
     }
+    for (const auto* name : {"/exact/face/T_face_K", "/exact/face/out_lo_W"})
+        if (auto e = sink.begin(name, "ascii96", face_shape))
+            return e;
+    if (internal)
+        if (auto e = sink.begin("/exact/face/out_hi_W", "ascii96", internal_shape))
+            return e;
+    if (auto e = sink.text("/diagnostic/exact_paths",
+                           "[\"/face/T_face_K\",\"/face/out_hi_W\",\"/face/out_lo_W\"]"))
+        return e;
     std::size_t face_id = 0, internal_id = 0;
     auto error = replay_and_recover(v, result, [&](const FaceEvidenceV1& f) {
         auto put =
@@ -210,6 +220,23 @@ Error write_audit(const StructuredProductionViewV1& v,
                 return e;
             ++internal_id;
         }
+        auto exact = [&](const char* path, std::size_t index, long double value) {
+            std::ostringstream stream;
+            stream << std::hexfloat << value;
+            auto text = stream.str();
+            if (text.size() >= 96)
+                return Error{"exact", "mirror width overflow"};
+            std::array<std::byte, 96> bytes{};
+            std::memcpy(bytes.data(), text.data(), text.size());
+            return sink.write(path, index, bytes);
+        };
+        if (auto e = exact("/exact/face/T_face_K", face_id, f.exact_temperature))
+            return e;
+        if (auto e = exact("/exact/face/out_lo_W", face_id, f.exact_lo))
+            return e;
+        if (f.face.hi >= 0)
+            if (auto e = exact("/exact/face/out_hi_W", internal_id - 1, f.exact_hi))
+                return e;
         ++face_id;
         return Error{};
     });

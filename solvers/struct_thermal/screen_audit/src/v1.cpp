@@ -72,8 +72,12 @@ Recovery recover_internal(double a, double b, double u, double v) {
     // Adapted from prototype 32c09f2b audit.cpp: common face, then independent sides.
     const long double f = static_cast<long double>(u) +
                           (static_cast<long double>(v) - u) * b / (static_cast<long double>(a) + b);
-    return {
-        static_cast<double>(f), static_cast<double>(a * (u - f)), static_cast<double>(b * (v - f))};
+    return {static_cast<double>(f),
+            static_cast<double>(a * (u - f)),
+            static_cast<double>(b * (v - f)),
+            f,
+            a * (u - f),
+            b * (v - f)};
 }
 Boundary recover_boundary(
     unsigned side, double g, double h, double x, double ref, double bottom, double ambient) {
@@ -90,7 +94,7 @@ Boundary recover_boundary(
         diag = 1 / (1 / g + 1 / h);
         rhs = diag * (ambient - ref);
     }
-    return {diag, rhs, static_cast<double>(f), static_cast<double>(g * (x - f))};
+    return {diag, rhs, static_cast<double>(f), static_cast<double>(g * (x - f)), f, g * (x - f)};
 }
 bool compare(Gate gate, double v) {
     if (!std::isfinite(v))

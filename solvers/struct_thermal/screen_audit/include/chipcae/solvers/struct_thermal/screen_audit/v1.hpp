@@ -17,9 +17,11 @@ struct Face {
 };
 struct Recovery {
     double xf, out_lo_W, out_hi_W;
+    long double exact_xf = 0, exact_lo = 0, exact_hi = 0;
 };
 struct Boundary {
     double diag, rhs, xf, out_W;
+    long double exact_xf = 0, exact_out = 0;
 };
 enum class Gate { residual, cell, global, side };
 Error checked_shape(std::array<std::size_t, 3>, std::size_t&);
