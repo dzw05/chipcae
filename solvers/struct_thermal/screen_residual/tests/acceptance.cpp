@@ -90,6 +90,24 @@ void residuals() {
     in.boundaries = {{0, 4, 0.75, 0}, {0, 5, 0.75, 0}};
     check(evaluate_residual(in).status == Status::rejected,
           "subnormal/product-error-cannot-certify");
+    in = fixtures::cube();
+    in.axes[0] = {0, 1, 2, 3, 4};
+    const double tiny = std::numeric_limits<double>::denorm_min();
+    in.rhs.assign(4, tiny * 0x1p32);
+    in.source = in.rhs;
+    in.x.assign(4, 1);
+    for (unsigned a = 0; a < 3; ++a) {
+        in.g[a].assign(4, 0);
+        in.conductivity[a].assign(4, 1);
+    }
+    in.g[0] = {1, 1, 1, 0};
+    in.boundaries.clear();
+    for (std::size_t c = 0; c < 4; ++c)
+        in.boundaries.push_back({c, 4, in.rhs[c] - tiny, 0});
+    in.rtol = 2e-10;
+    r = evaluate_residual(in);
+    check(r.status == Status::fail && r.relative && *r.relative > in.rtol,
+          "subnormal/scaled-relative-crosses-effective-threshold");
     // b - (2^54+1)*1: separately accumulated boundary products preserve -1.
     in = fixtures::cube();
     in.boundaries = {{0, 4, 0x1p54, 0}, {0, 5, 1, 0}};
@@ -163,6 +181,17 @@ void balance() {
     check(film.status == Status::fail && film.face_outward.size() == 6 &&
               std::abs(film.face_outward[5] - 1) < 1e-15,
           "balance/film-high-contrast-flux");
+    in = fixtures::cube();
+    in.conductivity[2][0] = 1e-310;
+    in.x = {1e308};
+    in.bottom_temperature = 1e308;
+    in.ambient_temperature = 0;
+    in.top_film_resistance = 0;
+    in.source = {0};
+    const auto tiny_flux = evaluate_balance(in);
+    check(tiny_flux.status == Status::fail && tiny_flux.face_outward.size() == 6 &&
+              std::abs(tiny_flux.face_outward[5] - 0.02) < 1e-12,
+          "balance/subnormal-conductivity-nonzero-top-flux");
     in = fixtures::cube();
     in.axes[0] = {0, 1, 2};
     in.x = {1, 0};
@@ -250,7 +279,7 @@ int main() {
                 ++n;
             }
     // 24 gate, 16 residual, 23 rejection, 13 balance, 19 binding, 24 index assertions.
-    check(assertions == 119, "driver/nonempty-coverage");
+    check(assertions == 121, "driver/nonempty-coverage");
     rusage usage{};
     getrusage(RUSAGE_SELF, &usage);
     evidence << "engineering\tUNVERIFIED\tchecker-lock sections 2,5: independent double-sign "

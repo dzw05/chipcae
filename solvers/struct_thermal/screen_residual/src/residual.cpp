@@ -100,12 +100,18 @@ ResultV1 rejected(const std::exception& e) {
     r.reason = e.what();
     return r;
 }
-double norm(const std::vector<double>& v) {
-    double n = 0;
+long double norm(const std::vector<double>& v) {
+    long double scale = 0;
     for (double x : v)
-        n = std::hypot(n, x);
-    require(std::isfinite(n));
-    return n;
+        scale = std::max(scale, std::abs(static_cast<long double>(x)));
+    if (scale == 0)
+        return 0;
+    long double squares = 0;
+    for (double x : v) {
+        const long double scaled = static_cast<long double>(x) / scale;
+        squares += scaled * scaled;
+    }
+    return scale * std::sqrt(squares);
 }
 } // namespace
 Status compare(Gate g, double v) {
@@ -159,7 +165,7 @@ ResultV1 evaluate_residual(const InputV1& in) {
             for (double x : r.residual)
                 ok = ok && x == 0;
         } else {
-            r.relative = norm(r.residual) / norm(in.rhs);
+            r.relative = static_cast<double>(norm(r.residual) / norm(in.rhs));
             require(std::isfinite(*r.relative));
             ok = ok && compare(Gate::relative, *r.relative) == Status::pass &&
                  *r.relative <= in.rtol;
@@ -210,7 +216,9 @@ ResultV1 evaluate_balance(const InputV1& in) {
                         q = own * (in.x[c] - in.bottom_temperature);
                     if (side == 5) {
                         const double film = in.top_film_resistance / area;
-                        q = (in.x[c] - in.ambient_temperature) / (film + 1 / own);
+                        const double denominator = 1 + film * own;
+                        require(std::isfinite(denominator));
+                        q = (own / denominator) * (in.x[c] - in.ambient_temperature);
                     }
                     sides[side].add(q);
                     global.add(q);
