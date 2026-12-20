@@ -15,6 +15,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <sys/resource.h>
+#include <vtkDataArray.h>
 #include <vtkDataSetMapper.h>
 #include <vtkImageData.h>
 #include <vtkMapper.h>
@@ -48,7 +49,8 @@ struct Port : CompareViewPort {
 };
 void label(CompareView& view, const QString& name, const QString& text) {
     auto* widget = view.findChild<QLabel*>(name);
-    check(widget && widget->text() == text, name + " exact text");
+    check(widget && widget->text() == text && widget->textFormat() == Qt::PlainText,
+          name + " exact text");
 }
 void visible(CompareView& view, const QString& name, bool want) {
     auto* widget = view.findChild<QWidget*>(name);
@@ -84,6 +86,14 @@ void moving() {
         check(found, "neighbor identity appears in per-die table");
     }
     check(view.snapshot()["eligible"] == false, "synthetic screening remains ineligible");
+}
+void markup() {
+    Port l, r;
+    CompareView view(l, r);
+    auto input = load("missing-evidence");
+    input["readings"] = "<b>42 &amp; 43</b>";
+    check(view.setModel(input).accepted, "markup accepted");
+    label(view, "readings", "<b>42 &amp; 43</b>");
 }
 void missing() {
     ++cases;
@@ -122,9 +132,18 @@ void shared() {
                               field)
                    .accepted,
               "scalars required");
-        field->AllocateScalars(VTK_DOUBLE, 1);
+        field->AllocateScalars(VTK_UNSIGNED_CHAR, 1);
+        field->GetPointData()->GetScalars()->FillComponent(0, 60);
         const auto id = input[right ? "right" : "left"].toObject()["result_id"].toString();
         check(!view.bindField(right, "wrong", field).accepted, "result association required");
+        for (vtkIdType count : {vtkIdType(7), vtkIdType(9)}) {
+            field->GetPointData()->GetScalars()->SetNumberOfTuples(count);
+            check(!view.bindField(right, id, field).accepted, "tuple mismatch rejected");
+            check(!vtkDataSetMapper::SafeDownCast(view.mapper(right))->GetInput(),
+                  "invalid first binding leaves mapper empty");
+        }
+        field->GetPointData()->GetScalars()->SetNumberOfTuples(8);
+        field->GetPointData()->GetScalars()->FillComponent(0, 60);
         check(view.bindField(right, id, field).accepted, "field binding accepted");
         check(view.bindField(right, id, field).accepted, "field rebinding idempotent");
         vtkNew<vtkImageData> conflict;
@@ -155,6 +174,8 @@ void shared() {
             auto* lut = mapper->GetLookupTable();
             check(lut && bar->GetLookupTable() == lut, "mapper and bar share lookup table");
             check(mapper->GetScalarVisibility() != 0, "scalar mapping enabled");
+            check(mapper->GetColorMode() == VTK_COLOR_MODE_MAP_SCALARS,
+                  "unsigned byte scalars use thermal lookup table");
             auto* range = mapper->GetScalarRange();
             check(bits(range[0], 20.0) && bits(range[1], 100.0), "fixed mapper range");
             if (lut)
@@ -274,6 +295,25 @@ void validation() {
                   "invalid cell rejected");
         }
     }
+    {
+        auto model = load("shared-location");
+        auto dies = model["dies"].toArray();
+        auto copper = dies[0].toObject();
+        copper["die_id"] = "Copper";
+        copper["block_id"] = 99;
+        copper["material"] = "Cu";
+        dies.append(copper);
+        model["dies"] = dies;
+        model["materials"] = QJsonArray{"Si", "Cu"};
+        CompareView fresh(l, r);
+        check(fresh.setModel(model).accepted, "both materials accepted");
+        auto probe = model["probe"].toObject();
+        probe["material_side"] = "Cu";
+        model["probe"] = probe;
+        CompareView wrong(l, r);
+        auto result = wrong.setModel(model);
+        check(!result.accepted && result.path == "probe", "object material mismatch rejected");
+    }
     CompareView noScale(l, r);
     check(noScale.setModel(valid).accepted, "no scale model");
     check(!noScale.mapper(false)->GetScalarVisibility() &&
@@ -299,6 +339,7 @@ int main(int argc, char** argv) {
     try {
         moving();
         missing();
+        markup();
         shared();
         validation();
     } catch (const std::exception& e) {

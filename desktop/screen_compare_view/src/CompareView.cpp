@@ -11,6 +11,7 @@
 #include <limits>
 #include <vtkActor.h>
 #include <vtkCamera.h>
+#include <vtkDataArray.h>
 #include <vtkDataSet.h>
 #include <vtkDataSetMapper.h>
 #include <vtkGenericOpenGLRenderWindow.h>
@@ -94,9 +95,14 @@ ValidationResult CompareView::setModel(const QJsonObject& m) {
     }
     if (m.contains("probe")) {
         auto p = m["probe"].toObject();
-        if (!ids.contains(p["object_id"].toString()) ||
-            !m["materials"].toArray().contains(p["material_side"]) || p["read_method"] != "cell" ||
-            p["coordinate"].toArray().size() != 3)
+        bool materialMatches = false;
+        for (auto value : dies) {
+            const auto die = value.toObject();
+            if (die["die_id"] == p["object_id"] && die["material"] == p["material_side"])
+                materialMatches = true;
+        }
+        if (!ids.contains(p["object_id"].toString()) || !materialMatches ||
+            p["read_method"] != "cell" || p["coordinate"].toArray().size() != 3)
             return reject("probe", "invalid object, material side or read method");
         for (auto c : p["coordinate"].toArray())
             if (!c.isDouble() || !std::isfinite(c.toDouble()))
@@ -128,6 +134,7 @@ ValidationResult CompareView::setModel(const QJsonObject& m) {
     auto* rows = new QVBoxLayout(content);
     auto label = [&](QString name, QString text, bool shown = true) {
         auto* l = new QLabel(text, content);
+        l->setTextFormat(Qt::PlainText);
         l->setObjectName(name);
         rows->addWidget(l);
         l->setVisible(shown);
@@ -183,6 +190,7 @@ ValidationResult CompareView::setModel(const QJsonObject& m) {
             double lo = scale["minimum"].toDouble(), hi = scale["maximum"].toDouble();
             lut->SetRange(lo, hi);
             lut->Build();
+            impl->maps[i]->SetColorModeToMapScalars();
             impl->maps[i]->SetLookupTable(lut);
             impl->maps[i]->SetScalarRange(lo, hi);
             impl->maps[i]->ScalarVisibilityOn();
@@ -209,6 +217,8 @@ ValidationResult CompareView::bindField(bool right, const QString& resultId, vtk
         impl->state[right ? "rightResult" : "leftResult"].toString() != resultId ||
         !field->GetPointData()->GetScalars())
         return {false, "field", "bound result and point scalars required"};
+    if (field->GetPointData()->GetScalars()->GetNumberOfTuples() != field->GetNumberOfPoints())
+        return {false, "field", "point scalar tuple count mismatch"};
     auto* previous = impl->maps[i]->GetInput();
     if (previous && previous != field)
         return {false, "field", "conflicting field binding"};
