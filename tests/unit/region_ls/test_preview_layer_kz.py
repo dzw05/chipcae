@@ -19,18 +19,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from preview_event_stream import read_events
 
 
-# Isolated Release baseline recaptured on resume: 76159edf264e806520b86a692f42aa0fd5d707d0.
-# All golden values are unchanged from d67cafd17ea238bb7e555e3d9c4ed772ed02a4a8.
+# plan_axes' nearest-integer rounding gives the default fixture 4x4 columns (was 5x5: the
+# last [0.015, 0.02] quotient 1.0000000000000002 is roundoff, not a second cell).
+# BASE_DIGEST comes from an independent model of the 4x4x6 grid and mesh_digest bytes;
+# the same model reproduces the former 5x5x6 baseline af8fe808... .
 # --max-ratio 10 is explicit because the fixture fails with the default of 2.
 BASE_KEYS = [
     'grid', 'max_ratio', 'n0', 'nx0', 'ny0', 'L', 'padded_cells', 'void_cells',
     'nz', 'node_count', 'cell_count', 'cut_cell_count', 'mesh_sha256',
     'cell_budget', 'min_elems_per_layer', 'copper_area_m2',
 ]
-BASE_DIGEST = 'af8fe808c3cfc10809a875ce185863b7d93e57be147232c3f3bc469bb5163fbf'
+BASE_DIGEST = '32f69539c4bc346b066329cd42ca67849a0c541513f4e12694465c1815b9bd93'
 BASE_NZ = 6
-BASE_CELLS = 150
-BASE_STDERR = b'solder material name: sac305_ball_eq; verify equivalent properties\nlevels=auto(L=0, rule=3)\nrun_config levels=1 n0=5x5 part=serpentine np=1 coarse=25\nwarning: direct solve: no feasible L>=1 with C_L>=16*np and representable equation count\nwarning: METIS disabled; using serpentine column partition fallback\n'
+BASE_CELLS = 96
+BASE_STDERR = b'solder material name: sac305_ball_eq; verify equivalent properties\nlevels=auto(L=0, rule=3)\nrun_config levels=1 n0=4x4 part=serpentine np=1 coarse=16\nwarning: direct solve: no feasible L>=1 with C_L>=16*np and representable equation count\nwarning: METIS disabled; using serpentine column partition fallback\n'
+BASE_STDERR += b'cell_budget: value=50000 source=derived available_bytes=268435456\n'
 PADDING_BUDGET = 383  # --levels 4 --min-elems-per-layer 2; cell_count=384.
 
 
@@ -130,6 +133,7 @@ class PreviewLayerKz(unittest.TestCase):
         return events[-1]['message']
 
     def test_legacy_baseline_bytes(self):
+        self.env['CHIPCAE_AVAILABLE_MEMORY_BYTES'] = '268435456'
         invocation = self.invoke()
         summary = self.success(invocation)
         self.assertEqual(summary['mesh_sha256'], BASE_DIGEST)
@@ -222,11 +226,19 @@ class PreviewLayerKz(unittest.TestCase):
         return path
 
     def test_board_default_budget_rejects(self):
-        message = self.rejected(self.invoke([
-            '--nx', '56', '--ny', '44', '--levels', '0',
-            '--min-elems-per-layer', '4', '--kz-min', '4'], source=self.synthetic()),
-            14, prefix='cell_budget: ')
+        self.env['CHIPCAE_AVAILABLE_MEMORY_BYTES'] = '17179869184'
+        flags = ['--nx', '56', '--ny', '44', '--levels', '0',
+                 '--min-elems-per-layer', '4', '--kz-min', '4']
+        source = self.synthetic()
+        message = self.rejected(self.invoke([*flags, '--cell-budget', '50000'], source=source),
+                                14, prefix='cell_budget: ')
         self.assertIn('kz_min=4', message)
+        derived = self.invoke(flags, source=source, name='derived')
+        summary = self.success(derived, floor=4, names=[l['name'] for l in board()['layers']])
+        self.assertEqual(summary['nz'], 60)
+        self.assertGreater(summary['cell_count'], 50000)
+        self.assertLessEqual(summary['cell_count'], summary['cell_budget'])
+        self.assertIn(b'source=derived available_bytes=17179869184\n', derived[0].stderr)
 
     def test_board_kz4_memory_cap(self):
         start = time.monotonic()

@@ -1,0 +1,20 @@
+Test project synthetic
+  Test #1: solve_region_piece_union
+  Test #2: solve_region_piece_union_fvm_baselines
+  Test #3: fvm_fvm_case_e2e
+  Test #4: solve_fvm_elastic
+  Test #5: solve_fvm_bimetal
+  Test #6: solve_fvm_elastic_np2
+  Test #7: solve_copper_trace_map_paths
+  Test #8: solve_fvm_trace_map
+  Test #9: solve_fvm_elastic_ksp_diagnostics-jacobi
+  Test #10: solve_fvm_elastic_ksp_option-state
+  Test #11: import_assembly_cf_chain
+  Test #12: import_assembly_error_mapping
+  Test #13: solve_copper_trace_map
+  Test #14: tracemap_along_x_parallel
+  Test #15: tracemap_fvm_slab_series_xfail
+  Test #16: f1130_uncut_cli_e2e
+  Test #17: odbcli_odbpp_cli_e2e
+  Test #18: vv_f1130_rehearsal_unit
+Total Tests: 18

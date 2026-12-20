@@ -1,6 +1,8 @@
 #include "chipcae/solve/case_loader.hpp"
 
+#include "chipcae/mesh/background/memory_budget.hpp"
 #include "data_path.hpp"
+#include "mesh_error_map.hpp"
 #include "sha256.hpp"
 
 #include <algorithm>
@@ -8,8 +10,12 @@
 #include <cmath>
 #include <exception>
 #include <fstream>
+#include <iostream>
 #include <jsoncons/json.hpp>
 #include <jsoncons_ext/jsonschema/jsonschema.hpp>
+#ifdef CHIPCAE_ENABLE_MPI
+#include <mpi.h>
+#endif
 #include <regex>
 #include <set>
 #include <sstream>
@@ -114,6 +120,65 @@ int integer(const Json& obj, const char* key, int minimum) {
     if (n < minimum)
         invalid(std::string("invalid value: ") + key);
     return n;
+}
+
+// A loader probe can run before MPI_Init. Only the live communicator participates,
+// and every rank takes the same success/error branch before receiving the payload.
+void apply_cell_budget(mesh::GridOptions& grid, bool is_explicit) {
+    int rank = 0;
+#ifdef CHIPCAE_ENABLE_MPI
+    int initialized = 0, finalized = 0, size = 1;
+    MPI_Initialized(&initialized);
+    if (initialized)
+        MPI_Finalized(&finalized);
+    if (initialized && !finalized) {
+        MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+        MPI_Comm_size(MPI_COMM_WORLD, &size);
+    }
+#endif
+    mesh::ResolvedCellBudget budget{grid.cell_budget, "explicit", std::nullopt};
+    mesh::Error error;
+    if (rank == 0 && !is_explicit) {
+        auto resolved = mesh::resolve_cell_budget(std::nullopt, false);
+        if (resolved)
+            budget = std::move(resolved.value());
+        else
+            error = resolved.error();
+    }
+#ifdef CHIPCAE_ENABLE_MPI
+    if (size > 1) {
+        const auto broadcast_string = [](std::string& text) {
+            int count = static_cast<int>(text.size());
+            MPI_Bcast(&count, 1, MPI_INT, 0, MPI_COMM_WORLD);
+            text.resize(static_cast<std::size_t>(count));
+            MPI_Bcast(text.data(), count, MPI_CHAR, 0, MPI_COMM_WORLD);
+        };
+        int failed = !error.path.empty();
+        MPI_Bcast(&failed, 1, MPI_INT, 0, MPI_COMM_WORLD);
+        if (failed) {
+            broadcast_string(error.path);
+            broadcast_string(error.reason);
+        } else {
+            MPI_Bcast(&budget.value, 1, MPI_INT64_T, 0, MPI_COMM_WORLD);
+            broadcast_string(budget.source);
+            int present = budget.available_bytes.has_value();
+            MPI_Bcast(&present, 1, MPI_INT, 0, MPI_COMM_WORLD);
+            if (present) {
+                auto bytes = budget.available_bytes.value_or(0);
+                MPI_Bcast(&bytes, 1, MPI_UINT64_T, 0, MPI_COMM_WORLD);
+                budget.available_bytes = bytes;
+            }
+        }
+    }
+#endif
+    if (!error.path.empty())
+        throw InputError(mesh_error_code(error).code(), error.path + ": " + error.reason);
+    grid.cell_budget = budget.value;
+    if (rank == 0)
+        std::cerr << "cell_budget: value=" << budget.value << " source=" << budget.source
+                  << " available_bytes="
+                  << (budget.available_bytes ? std::to_string(*budget.available_bytes) : "unknown")
+                  << '\n';
 }
 } // namespace
 InterpolatedProperty
@@ -316,13 +381,20 @@ RunInputs load_inputs(const std::filesystem::path& case_path,
                 invalid("mesh.cut must be an object");
             for (const auto& item : co.object_range())
                 if (item.key() != "quad_degree" && item.key() != "gamma_g" &&
-                    item.key() != "stabilization" && !item.key().starts_with("x-"))
+                    item.key() != "stabilization" && item.key() != "small_sub_vf" &&
+                    !item.key().starts_with("x-"))
                     invalid("unknown mesh.cut option");
             if (co.contains("quad_degree"))
                 out.cut_options.quad_degree = integer(co, "quad_degree", 2);
             if (out.cut_options.quad_degree != 2 && out.cut_options.quad_degree != 4 &&
                 out.cut_options.quad_degree != 6 && out.cut_options.quad_degree != 8)
                 invalid("cut quad_degree must be 2, 4, 6 or 8");
+            if (co.contains("small_sub_vf")) {
+                const auto value = finite(co, "small_sub_vf");
+                if (value < 0 || value >= 1)
+                    invalid("small_sub_vf must be in [0,1)");
+                out.cut_options.small_sub_vf = value;
+            }
             if (out.family == "fem" && co.contains("gamma_g")) {
                 out.ghost_penalty = finite(co, "gamma_g");
                 if (out.ghost_penalty < 0)
@@ -342,7 +414,8 @@ RunInputs load_inputs(const std::filesystem::path& case_path,
             if (out.grid.max_ratio <= 1)
                 invalid("max_ratio must exceed 1");
         }
-        if (m.contains("cell_budget"))
+        const bool explicit_budget = m.contains("cell_budget");
+        if (explicit_budget)
             out.grid.cell_budget = integer(m, "cell_budget", 1);
         if (m.contains("levels"))
             out.grid.levels = integer(m, "levels", 0);
@@ -455,10 +528,14 @@ RunInputs load_inputs(const std::filesystem::path& case_path,
             invalid("process is not supported in case/1.0");
         if (c.contains("solver") && c.at("solver").contains("linear")) {
             const auto& linear = c.at("solver").at("linear");
-            if (linear.contains("rtol"))
+            if (linear.contains("rtol")) {
                 out.linear.rtol = finite(linear, "rtol", true);
-            if (linear.contains("max_iter"))
+                out.linear.rtol_present = true;
+            }
+            if (linear.contains("max_iter")) {
                 out.linear.max_iter = integer(linear, "max_iter", 1);
+                out.linear.max_iter_present = true;
+            }
             if (linear.contains("preconditioner"))
                 out.linear.preconditioner = linear.at("preconditioner").as<std::string>();
             if (out.family == "fem_vem") {
@@ -580,6 +657,7 @@ RunInputs load_inputs(const std::filesystem::path& case_path,
             if (layer.copper)
                 mapped(layer.copper->metal);
         }
+        apply_cell_budget(out.grid, explicit_budget);
         return out;
     } catch (const InputError&) {
         throw;

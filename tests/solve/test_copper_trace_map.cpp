@@ -1,3 +1,4 @@
+#include "../../apps/chipcae-solve/src/kokkos_session.hpp"
 #include "chipcae/material/copper_laminate.hpp"
 #include "chipcae/solve/mixture.hpp"
 
@@ -51,6 +52,7 @@ Matrix inverse(Matrix a) {
 } // namespace
 
 int main() {
+    chipcae::solve::detail::KokkosSession kokkos;
     chipcae::solve::Material base, metal;
     base.id = "fr4_eq";
     base.E = 25e9;

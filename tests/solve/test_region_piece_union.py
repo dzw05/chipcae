@@ -374,8 +374,8 @@ class Acceptance:
 
     def run(self, name, ring, ranks=1, other=False, thickness=.0005, negative=False,
             target_box=None, material_layer=False, family='fem', outline_only=False,
-            cut_as_hex=False, preconditioner=None, *, require_cut=False, mechanical=False,
-            expect_uncut=False):
+            cut_as_hex=False, preconditioner=None, *, require_cut=False,
+            mechanical=False, expect_uncut=False, small_sub_vf=None):
         assert family in ('fem', 'fvm'), family
         try:
             timeout = region_union_run_timeout(name)
@@ -384,6 +384,8 @@ class Acceptance:
         folder = self.root / name
         folder.mkdir()
         case = copy.deepcopy(self.case)
+        if small_sub_vf is not None:
+            case['mesh']['cut'] = dict(stabilization='ghost_penalty', small_sub_vf=small_sub_vf)
         if family == 'fvm':
             case['physics'] = [dict(id='thermal', solver='fvm.conduction', mode='steady')]
             if mechanical:
@@ -463,6 +465,7 @@ class Acceptance:
             return None
         if family == 'fvm':
             assert 'map::at' not in result.stderr, (name, tail)
+            assert 'SOLVER_NOT_CONVERGED' not in result.stderr, (name, tail)
         assert result.returncode == 0, (name, result.returncode, tail)
         output = read_output(out, family, require_cut=require_cut or outline_only,
                              region_bodies=ring is not None,
@@ -534,7 +537,7 @@ def main():
 
         def baseline(name, ring, outline_only=False, family='fem'):
             key = name if family == 'fem' else 'fvm-' + name
-            mechanical = family == 'fvm' and name in ('no-region', 'outline-only')
+            mechanical = False
             aligned = family == 'fvm' and name == 'convex'
             actual = t.run(name + '-baseline-' + family, ring,
                            outline_only=outline_only, family=family, mechanical=mechanical,
@@ -668,6 +671,7 @@ def main():
                 ring = [[float(v) for v in p] for p in data['outline']]
                 thickness = float(data['mesh_box'][1][2]) - float(data['mesh_box'][0][2])
                 output = t.run('fixture-' + name, ring, thickness=thickness, family='fvm',
+                               small_sub_vf=float(data['options']['small_sub_vf']),
                                require_cut=name in ('l_shape', 'v_shape', 'r_shape'))
                 errors[name] = near(output[1][3], float(expected['volume']), 1e-12,
                                     name + ' CLI fixture volume')
@@ -743,7 +747,7 @@ class BaselinePolicyAcceptance(unittest.TestCase):
         for name in ('no-region', 'outline-only'):
             cases['fvm-' + name] = acceptance.run(
                 'saved-' + name, None, family='fvm', outline_only=name == 'outline-only',
-                mechanical=True, preconditioner=comparison_preconditioner('fvm'))[3]
+                mechanical=False, preconditioner=comparison_preconditioner('fvm'))[3]
         self.saved.write_text(json.dumps(dict(base=self.base, cases=cases)))
         self.calls.clear()
 
@@ -770,6 +774,103 @@ class BaselinePolicyAcceptance(unittest.TestCase):
                 *options]
         with patch.object(sys, 'argv', argv), patch.object(sys, 'platform', platform):
             main()
+
+    def assert_thermal_snapshot(self, snapshot):
+        self.assertIs(snapshot_mechanical(snapshot), False)
+        solvers = [entry['solver'] for entry in snapshot['inputs']['case']['physics']]
+        self.assertEqual(solvers, ['fvm.conduction'])
+        self.assertNotIn('fvm.solid', solvers)
+        check_exact_convex_rejects_changes(snapshot)
+
+    def test_saved_fvm_references_are_conduction_only(self):
+        saved = json.loads(self.saved.read_text())
+        self.assertEqual(set(saved['cases']), {'fvm-no-region', 'fvm-outline-only'})
+        for name, snapshot in saved['cases'].items():
+            with self.subTest(case=name):
+                self.assert_thermal_snapshot(snapshot)
+
+    def test_current_repeat_third_and_independent_main_are_conduction_only(self):
+        for platform in ('linux', 'darwin'):
+            with self.subTest(platform=platform):
+                snapshots = {}
+
+                def record(out, family, **kwargs):
+                    result = self.readback(out, family, **kwargs)
+                    snapshots[out.parent.name] = (kwargs['mechanical'], result[3])
+                    return result
+
+                with patch.object(sys.modules[__name__], 'read_output', side_effect=record):
+                    self.invoke(platform, ['--fvm-baselines-only', '--main-executable',
+                                           str(self.reference_exe)])
+                expected = {name + '-' + stage + '-fvm'
+                            for name in ('no-region', 'outline-only')
+                            for stage in ('baseline', 'repeat', 'third', 'main')}
+                self.assertEqual(set(snapshots), expected)
+                for name, (mechanical, snapshot) in snapshots.items():
+                    with self.subTest(run=name):
+                        self.assertIs(mechanical, False)
+                        self.assert_thermal_snapshot(snapshot)
+                output = json.loads(self.output.read_text())['cases']
+                for name in ('no-region', 'outline-only'):
+                    self.assert_thermal_snapshot(output['fvm-' + name])
+                    for stage in ('baseline', 'repeat', 'third', 'main'):
+                        exact_convex(snapshots[name + '-' + stage + '-fvm'][1],
+                                     output['fvm-' + name])
+
+    def test_fvm_baselines_keep_temperature_mesh_and_cell_bitwise_guards(self):
+        for stage in ('repeat', 'third', 'main'):
+            for field in ('T_max', 'mesh_sha256', 'cell_bits'):
+                with self.subTest(stage=stage, field=field):
+                    def changed(out, family, **kwargs):
+                        result = self.readback(out, family, **kwargs)
+                        if '-' + stage + '-' in out.parent.name:
+                            snapshot = result[3]
+                            if field == 'T_max':
+                                snapshot['summary_bits']['T_max'] = bits(
+                                    math.nextafter(300.0, math.inf)).hex()
+                            elif field == 'mesh_sha256':
+                                snapshot['mesh_sha256'] += '-changed'
+                            else:
+                                snapshot['cell_bits']['hex']['volume'][0] = bits(2.0).hex()
+                        return result
+
+                    diagnostic = {'T_max': 'summary differs bitwise',
+                                  'mesh_sha256': 'mesh digest changed',
+                                  'cell_bits': 'cell fields changed bitwise'}[field]
+                    with patch.object(sys.modules[__name__], 'read_output', side_effect=changed):
+                        with self.assertRaisesRegex(AssertionError, diagnostic):
+                            self.invoke('darwin', ['--fvm-baselines-only', '--main-executable',
+                                                   str(self.reference_exe)])
+
+    def test_fem_keeps_solid_physics_and_temperature_warpage_bitwise_guards(self):
+        acceptance = Acceptance(self.root, str(self.current), 'unused-mpiexec')
+        with patch.object(sys.modules[__name__], 'read_output', side_effect=self.readback) as reader:
+            snapshot = acceptance.run('fem-thermal-policy', None, family='fem', mechanical=False)[3]
+        self.assertIs(reader.call_args.kwargs['mechanical'], True)
+        self.assertIs(snapshot_mechanical(snapshot), True)
+        self.assertEqual([entry['solver'] for entry in snapshot['inputs']['case']['physics']],
+                         ['fem.conduction', 'fem.solid'])
+        for field in ('T_max', 'warpage_pv'):
+            with self.subTest(field=field):
+                changed = copy.deepcopy(snapshot)
+                changed['summary_bits'][field] = bits(
+                    math.nextafter(snapshot['summary'][field], math.inf)).hex()
+                with self.assertRaisesRegex(AssertionError, 'summary differs bitwise'):
+                    exact_convex(changed, snapshot)
+
+    def test_thermal_only_warpage_requires_absence_or_disabled_marker(self):
+        entries = {'T_max': dict(name='T_max', value=300.0)}
+        check_thermal_only_warpage(entries)
+        marked = dict(entries, warpage_pv=dict(name='warpage_pv', value=0.0,
+                                             method=DISABLED_WARPAGE_METHOD))
+        check_thermal_only_warpage(marked)
+        for value, method in ((0.0, None), (1e-9, None), (0.0, 'unmarked')):
+            with self.subTest(value=value, method=method):
+                unmarked = dict(entries, warpage_pv=dict(name='warpage_pv', value=value))
+                if method is not None:
+                    unmarked['warpage_pv']['method'] = method
+                with self.assertRaises(AssertionError):
+                    check_thermal_only_warpage(unmarked)
 
     def test_mac_requires_usable_main_before_output_or_solver(self):
         for mode in ((), ('--fvm-baselines-only',)):

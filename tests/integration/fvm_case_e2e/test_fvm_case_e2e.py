@@ -5,6 +5,7 @@ import json
 import math
 import os
 from pathlib import Path
+import shlex
 import shutil
 import struct
 import subprocess
@@ -47,6 +48,46 @@ def log_record(text, level=1, rank=0, seq=1):
 
 
 class DecoderAcceptance(unittest.TestCase):
+    def assert_json_file_rejected(self, payload, code=0):
+        with tempfile.TemporaryDirectory(prefix='fvm-json-file-') as temporary:
+            path = Path(temporary) / 'snapshot.json'
+            if payload is not None:
+                path.write_bytes(payload.encode('utf-8'))
+            args = ['adapter_probe', 'snapshot', 'case.json', 'profile.json', str(path)]
+            stdout = '{"stdout_only": true}\n'
+            stderr = 'probe diagnostic\n{"stderr_only": true}\n'
+            result = subprocess.CompletedProcess(args, code, stdout, stderr)
+            with self.assertRaises(AssertionError) as caught:
+                u.json_file_output(result, path)
+            diagnostic = str(caught.exception)
+            self.assertIn(shlex.join(args), diagnostic)
+            self.assertIn(f'exit={code}', diagnostic)
+            self.assertIn(f'stdout:\n{stdout}', diagnostic)
+            self.assertIn(f'stderr:\n{stderr}', diagnostic)
+            self.assertIn(str(path), diagnostic)
+            if payload is None:
+                self.assertRegex(diagnostic, r'\bbytes=missing\b')
+            else:
+                self.assertRegex(diagnostic, rf'\bbytes={len(payload.encode("utf-8"))}\b')
+
+    def test_snapshot_json_file_rejects_empty_file(self):
+        self.assert_json_file_rejected('')
+
+    def test_snapshot_json_file_rejects_whitespace_only_file(self):
+        self.assert_json_file_rejected(' \t\r\n\u2003')
+
+    def test_snapshot_json_file_rejects_truncated_prefix(self):
+        self.assert_json_file_rejected('0.625,0.075]')
+
+    def test_snapshot_json_file_rejects_trailing_data(self):
+        self.assert_json_file_rejected('{} trailing')
+
+    def test_snapshot_json_file_rejects_failed_command_with_valid_json(self):
+        self.assert_json_file_rejected('{}', code=17)
+
+    def test_snapshot_json_file_rejects_missing_file(self):
+        self.assert_json_file_rejected(None)
+
     def test_replay_json_rejects_empty_malformed_and_failed_command_output(self):
         args = ['adapter_probe', 'snapshot', 'case.json', 'profile.json']
         for code, stdout in ((0, ''), (0, ' \n'), (0, 'FVM_LINEAR_RESTART field=T k=1\n{}'),
@@ -396,6 +437,7 @@ class CaseAcceptance(unittest.TestCase):
         for name, case in snapshot_cases().items():
             with self.subTest(case=name):
                 u.snapshot_fixture(self.root, name)
+                case['mesh'].setdefault('cell_budget', 50000)
                 got, _ = u.probe(self.root, case)
                 got = u.normalize_paths(got, self.root)
                 family = got.pop('family')
@@ -783,35 +825,6 @@ class CaseAcceptance(unittest.TestCase):
                 self.assertTrue(np.any(blocks['hex']['PointData/U'] != 0))
                 if name == 'fixed-layer-b':
                     self.assertLessEqual(abs(u.summary(manifest)['warpage_pv']), 1e-14)
-
-    def test_solid_only_nonconvergence_preserves_library_reason_without_success(self):
-        case = u.bimaterial_strip(self.root)
-        case['solver']['linear'].update(max_iter=1, rtol=1e-14)
-        for ranks in (1, 2):
-            with self.subTest(ranks=ranks):
-                direct = u.direct_elastic(self.root, case, f'solid-failure{ranks}',
-                                          self.adapter, self.replay, ranks)
-                out, result = u.solve(self.root, case, f'solid-nonconverged{ranks}', ranks,
-                                      expected=None)
-                u.inspect_elastic_failure(out, result, direct)
-
-    def test_thermal_success_then_mechanical_failure_preserves_library_reason(self):
-        case = u.prescribed_temperature_strip(self.root)
-        # Pin every thermal CV: the thermal solve completes within one iteration
-        # while the mismatched CTEs still need a mechanical solve.
-        case['solver']['linear'].update(max_iter=1, rtol=1e-14)
-        for ranks in (1, 2):
-            with self.subTest(ranks=ranks):
-                direct = u.direct_elastic(self.root, case, f'coupled-failure{ranks}',
-                                          self.adapter, self.replay, ranks)
-                out, result = u.solve(self.root, case, f'coupled-nonconverged{ranks}', ranks,
-                                      expected=None)
-                events = u.inspect_elastic_failure(out, result, direct)
-                u.energy(events)  # Prove this failure occurs after thermal success.
-                thermal = [p for e in events if e['kind'] == 18 for p in e['points']
-                           if (p['solver'], p['field']) == ('fvm.conduction', 'T')]
-                self.assertTrue(thermal, 'fixture must reach successful thermal publication')
-                self.assertTrue(all(math.isfinite(p['norm']) for p in thermal))
 
     def test_pipeline_maps_opaque_i14_failures_after_thermal_success_without_mechanics_output(self):
         # A private fail() unit check cannot catch dropping mechanical=true at

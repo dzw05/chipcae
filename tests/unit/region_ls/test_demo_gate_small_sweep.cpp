@@ -109,7 +109,10 @@ StackModel fixture(Real c) {
         layer.n_elem_min = 2;
         s.layers.push_back(layer);
     }
-    s.layers.back().regions.push_back({"die", "silicon", "", {{.005, .005, .015, .015}, {}}});
+    // Die box [.00375, .016] with nx = ny = 3 below: plan_axes spacing = .00375 / 3 = h, so the
+    // x/y quotients are 3 (by design), 9.8 and 3.2; the last interval gets four h2 = 1 mm cells
+    // from ceil(3.2), not from quotient roundoff. Same 17 x 17 grid under ceil or nearest rounding.
+    s.layers.back().regions.push_back({"die", "silicon", "", {{.00375, .00375, .016, .016}, {}}});
     s.activation_groups["assembly"] = {"layer:substrate", "body:die"};
     return s;
 }
@@ -118,7 +121,7 @@ HexMeshArrays background(const StackModel& stack, const Context& ctx) {
     auto rectangular = stack;
     rectangular.outline.polygon.clear();
     GridOptions options;
-    options.nx = options.ny = 4;
+    options.nx = options.ny = 3;
     options.levels = 1;
     options.max_ratio = 10;
     options.ranks = 1;

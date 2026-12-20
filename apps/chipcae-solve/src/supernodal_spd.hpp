@@ -61,14 +61,13 @@ public:
         iperm_.assign(static_cast<std::size_t>(n_), 0);
         for (int i = 0; i < n_; ++i)
             iperm_[static_cast<std::size_t>(perm_[i])] = i;
-        assemble_upper(row_ptr, columns, values);
+        assemble_upper(row_ptr, columns);
         elimination_tree();
         release(upper_);
         column_pattern();
-        release(below_);
         find_supernodes();
         release(pattern_);
-        scatter_matrix();
+        scatter_matrix(values);
         release(lower_);
         if (reject_ != nullptr && reject_[0] != '\0')
             return false;
@@ -99,8 +98,9 @@ private:
 
     int n_ = 0;
     std::vector<int> perm_, iperm_, parent_;
-    std::vector<std::vector<std::pair<int, double>>> upper_, lower_;
-    std::vector<std::vector<int>> below_, pattern_;
+    std::vector<std::vector<int>> upper_, pattern_;
+    // Sorted (permuted row, original CSR offset), without a second value array.
+    std::vector<std::vector<std::pair<int, int>>> lower_;
     std::vector<Node> nodes_;
     std::vector<int> owner_;
     std::vector<int> row_slot_;
@@ -149,10 +149,9 @@ private:
         std::vector<T>().swap(values);
     }
 
-    void assemble_upper(const int* row_ptr, const int* columns, const double* values) {
+    void assemble_upper(const int* row_ptr, const int* columns) {
         upper_.assign(static_cast<std::size_t>(n_), {});
         lower_.assign(static_cast<std::size_t>(n_), {});
-        below_.assign(static_cast<std::size_t>(n_), {});
         std::vector<int> upper_count(static_cast<std::size_t>(n_), 0),
             lower_count(static_cast<std::size_t>(n_), 0);
         for (int row = 0; row < n_; ++row) {
@@ -177,37 +176,19 @@ private:
                 const int new_col = iperm_[static_cast<std::size_t>(columns[p])];
                 // Both triangles are stored. Keep one copy of each unordered pair.
                 if (new_row <= new_col)
-                    upper_[static_cast<std::size_t>(new_col)].push_back({new_row, values[p]});
+                    upper_[static_cast<std::size_t>(new_col)].push_back(new_row);
                 if (new_row >= new_col)
-                    lower_[static_cast<std::size_t>(new_col)].push_back({new_row, values[p]});
+                    lower_[static_cast<std::size_t>(new_col)].push_back({new_row, p});
             }
         }
         for (int column = 0; column < n_; ++column) {
             auto& entries = upper_[static_cast<std::size_t>(column)];
-            std::sort(
-                entries.begin(), entries.end(), [](auto a, auto b) { return a.first < b.first; });
-            std::size_t kept = 0;
-            for (std::size_t i = 0; i < entries.size();) {
-                const int row = entries[i].first;
-                double sum = 0.;
-                for (; i < entries.size() && entries[i].first == row; ++i)
-                    sum += entries[i].second;
-                entries[kept++] = {row, sum};
-            }
-            entries.resize(kept);
+            std::sort(entries.begin(), entries.end());
+            entries.erase(std::unique(entries.begin(), entries.end()), entries.end());
             auto& lower = lower_[static_cast<std::size_t>(column)];
+            // Insertion order and the row-only comparison match the former
+            // (row, value) sort, including its order among duplicate rows.
             std::sort(lower.begin(), lower.end(), [](auto a, auto b) { return a.first < b.first; });
-            std::size_t kept_lower = 0;
-            for (std::size_t i = 0; i < lower.size();) {
-                const int row = lower[i].first;
-                double sum = 0.;
-                for (; i < lower.size() && lower[i].first == row; ++i)
-                    sum += lower[i].second;
-                lower[kept_lower++] = {row, sum};
-                if (row > column)
-                    below_[static_cast<std::size_t>(column)].push_back(row);
-            }
-            lower.resize(kept_lower);
         }
     }
 
@@ -215,8 +196,7 @@ private:
         parent_.assign(static_cast<std::size_t>(n_), -1);
         std::vector<int> ancestor(static_cast<std::size_t>(n_), -1);
         for (int column = 0; column < n_; ++column) {
-            for (const auto& entry : upper_[static_cast<std::size_t>(column)]) {
-                int row = entry.first;
+            for (int row : upper_[static_cast<std::size_t>(column)]) {
                 if (row >= column)
                     continue;
                 while (row != -1 && row < column) {
@@ -244,7 +224,15 @@ private:
         struct Cursor {
             const int* it = nullptr;
             const int* end = nullptr;
-            bool operator>(const Cursor& other) const { return *it > *other.it; }
+            const std::pair<int, int>* ref = nullptr;
+            const std::pair<int, int>* ref_end = nullptr;
+            int row() const { return ref ? ref->first : *it; }
+            bool advance() {
+                if (ref)
+                    return ++ref != ref_end;
+                return ++it != end;
+            }
+            bool operator>(const Cursor& other) const { return row() > other.row(); }
         };
         for (int column = 0; column < n_; ++column) {
             std::priority_queue<Cursor, std::vector<Cursor>, std::greater<Cursor>> heap;
@@ -256,7 +244,15 @@ private:
                 need += static_cast<std::size_t>(rows.end() - first);
                 heap.push(Cursor{&*first, rows.data() + rows.size()});
             };
-            push_range(below_[static_cast<std::size_t>(column)]);
+            const auto& lower = lower_[static_cast<std::size_t>(column)];
+            const auto first = std::upper_bound(
+                lower.begin(), lower.end(), column, [](int row, const auto& entry) {
+                    return row < entry.first;
+                });
+            if (first != lower.end()) {
+                need += static_cast<std::size_t>(lower.end() - first);
+                heap.push(Cursor{nullptr, nullptr, &*first, lower.data() + lower.size()});
+            }
             for (int child : children[static_cast<std::size_t>(column)])
                 push_range(pattern_[static_cast<std::size_t>(child)]);
             auto& rows = pattern_[static_cast<std::size_t>(column)];
@@ -265,11 +261,10 @@ private:
             while (!heap.empty()) {
                 auto cursor = heap.top();
                 heap.pop();
-                const int row = *cursor.it;
+                const int row = cursor.row();
                 if (rows.back() != row)
                     rows.push_back(row);
-                ++cursor.it;
-                if (cursor.it != cursor.end)
+                if (cursor.advance())
                     heap.push(cursor);
             }
         }
@@ -328,7 +323,7 @@ private:
         }
     }
 
-    void scatter_matrix() {
+    void scatter_matrix(const double* values) {
         if (row_slot_.size() != static_cast<std::size_t>(n_))
             row_slot_.assign(static_cast<std::size_t>(n_), -1);
         for (auto& node : nodes_) {
@@ -336,13 +331,20 @@ private:
                 row_slot_[static_cast<std::size_t>(node.rows[static_cast<std::size_t>(i)])] = i;
             for (int local = 0; local < node.width; ++local) {
                 const int column = node.start + local;
-                for (const auto& entry : lower_[static_cast<std::size_t>(column)]) {
-                    const int slot = row_slot_[static_cast<std::size_t>(entry.first)];
+                const auto& entries = lower_[static_cast<std::size_t>(column)];
+                for (std::size_t i = 0; i < entries.size();) {
+                    const int row = entries[i].first;
+                    // Preserve the old duplicate reduction from 0.0, followed
+                    // by one scatter, in the same node/column/row order.
+                    double sum = 0.;
+                    for (; i < entries.size() && entries[i].first == row; ++i)
+                        sum += values[entries[i].second];
+                    const int slot = row_slot_[static_cast<std::size_t>(row)];
                     if (slot >= 0) {
                         const auto index = static_cast<std::size_t>(local) *
                                                static_cast<std::size_t>(node.height) +
                                            static_cast<std::size_t>(slot);
-                        node.value[index] += entry.second;
+                        node.value[index] += sum;
                     }
                 }
             }

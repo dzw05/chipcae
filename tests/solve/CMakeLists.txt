@@ -85,6 +85,26 @@ if(_solve_backend)
     add_test(NAME solve_pipeline COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/test_pipeline.py $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE})
     set_tests_properties(solve_pipeline PROPERTIES TIMEOUT 600)
+    add_test(NAME solve_np2_rerun_rank_exit COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_np2_rerun_rank_exit.py
+        $<TARGET_FILE:chipcae-solve> ${MPIEXEC_EXECUTABLE})
+    set_tests_properties(solve_np2_rerun_rank_exit PROPERTIES
+        TIMEOUT 300 PROCESSORS 2 LABELS "solve;mpi;io;numerical;tierA"
+        ENVIRONMENT "OMP_NUM_THREADS=2;OPENBLAS_NUM_THREADS=1;OMPI_ALLOW_RUN_AS_ROOT=1;OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1")
+endif()
+
+# The loader probe is defined later by tests/integration/fvm_case_e2e. Use
+# its target reference here so registration does not depend on directory order.
+if(_solve_backend AND MFEM_USE_PETSC AND CHIPCAE_ENABLE_ECAD
+        AND TARGET chipcae_solve_backend AND TARGET chipcae::fvm_elastic)
+    string(REPLACE ";" "|" _failure_mpi_pre "${MPIEXEC_PREFLAGS}")
+    string(REPLACE ";" "|" _failure_mpi_post "${MPIEXEC_POSTFLAGS}")
+    add_test(NAME solve_cli_mpi_failure_reason COMMAND ${Python3_EXECUTABLE}
+        -m unittest -v ${CMAKE_CURRENT_SOURCE_DIR}/test_cli_mpi_failure_reason.py)
+    set_tests_properties(solve_cli_mpi_failure_reason PROPERTIES
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+        PROCESSORS 2 TIMEOUT 1200 LABELS "solve;mpi;io;numerical;fvm;tierA"
+        ENVIRONMENT "CHIPCAE_SOURCE_DIR=${PROJECT_SOURCE_DIR};CHIPCAE_BINARY_DIR=${PROJECT_BINARY_DIR};CHIPCAE_SOLVE_EXE=$<TARGET_FILE:chipcae-solve>;CHIPCAE_FVM_LOADER_PROBE=$<TARGET_FILE:fvm_case_loader_probe>;CHIPCAE_MPIEXEC=${MPIEXEC_EXECUTABLE};CHIPCAE_MPIEXEC_NUMPROC_FLAG=${MPIEXEC_NUMPROC_FLAG};CHIPCAE_MPIEXEC_PREFLAGS=${_failure_mpi_pre};CHIPCAE_MPIEXEC_POSTFLAGS=${_failure_mpi_post};OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1;OMPI_ALLOW_RUN_AS_ROOT=1;OMPI_ALLOW_RUN_AS_ROOT_CONFIRM=1")
 endif()
 
 # Compare the public solver and preview canonical mesh contracts at np=1 and np=2.
@@ -433,6 +453,15 @@ if(_solve_backend)
     set_tests_properties(solve_supernodal_direct PROPERTIES
         TIMEOUT 180 LABELS "solve;numerical;module;owner:M3"
         ENVIRONMENT "OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1")
+    add_test(NAME solve_fem_direct_memory_guard COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_fem_direct_memory.py
+        $<TARGET_FILE:chipcae-solve>
+        --have-metis $<BOOL:${MFEM_USE_METIS}>
+        --evidence-dir ${CMAKE_CURRENT_BINARY_DIR}/fem-direct-memory-guard)
+    set_tests_properties(solve_fem_direct_memory_guard PROPERTIES
+        TIMEOUT 300 PROCESSORS 2 LABELS "solve;numerical;owner:M3"
+        ENVIRONMENT "OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1"
+        RESOURCE_LOCK chipcae_highmem)
 endif()
 if(_solve_backend AND CHIPCAE_ENABLE_ECAD AND TARGET chipcae-import AND TARGET chipcae-preview)
     add_test(NAME solve_lu_refine_floor COMMAND ${Python3_EXECUTABLE}

@@ -101,7 +101,7 @@ int main(int argc, char** argv) {
                             params.at("L").as<int>() ==
                                     (expected_levels < 0 ? (argc == 4 ? 0 : 1) : expected_levels) &&
                                 params.at("n0").as<std::string>() ==
-                                    (expected_n0.empty() ? (argc == 4 ? "9x9" : "5x5")
+                                    (expected_n0.empty() ? (argc == 4 ? "8x8" : "4x4")
                                                          : expected_n0),
                             "effective hierarchy");
                         for (const auto& field : params.object_range())
@@ -476,14 +476,21 @@ int main(int argc, char** argv) {
         fs::create_directory(dir / "blocked.vtkhdf");
         invoke(base + " -o " + shell((dir / "blocked").string()), 1, 10, -1, "", false);
         acceptance("tiny cell budget", [&] {
-            invoke(shell(tiny.string()) + " --nx 50001 --ny 1 --levels 1 --max-ratio 10 -o " +
-                       shell((dir / "budget").string()),
+            const auto request =
+                shell(tiny.string()) + " --nx 50001 --ny 1 --levels 1 --max-ratio 10";
+            invoke(request + " --cell-budget 50000 -o " + shell((dir / "budget").string()),
                    14,
                    10,
                    -1,
                    "",
                    false);
             stderr_contains("cell_budget");
+            stderr_contains("cell_budget: requested xy resolution exceeds budget");
+            const auto derived = invoke(
+                request + " -o " + shell((dir / "derived").string()), 0, 10, 0, "50001x1", false);
+            expect(derived.at("cell_count").as<int>() == 50001, "dense request admitted");
+            expect(derived.at("cell_budget").as<chipcae::Index>() >= 50001, "derived budget");
+            stderr_contains("source=derived available_bytes=8589934592");
         });
         if (argc == 4)
             acceptance("tiny hierarchy alias", [&] {

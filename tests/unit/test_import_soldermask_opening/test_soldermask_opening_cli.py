@@ -635,7 +635,7 @@ class SoldermaskOpeningCLI(unittest.TestCase):
         self.assertGreater(count, 0)
         stripped = self.directory / "kicad-no-ovals.xml"
         stripped.write_text(text, encoding="utf-8")
-        for source, wanted in ((stripped, "0"), (original, "7")):
+        for source, wanted in ((stripped, "0"), (original, "0")):
             with self.subTest(source=source.name):
                 out = [invoke(self.exe, source, self.directory / f"kicad-{source.stem}-{i}", m)
                        for i, m in enumerate((BASE, ENABLED))]

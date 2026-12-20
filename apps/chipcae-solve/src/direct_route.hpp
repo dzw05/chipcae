@@ -12,6 +12,7 @@
 #include <petscksp.h>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 
 namespace chipcae::solve {
 
@@ -24,6 +25,7 @@ struct DirectRoute {
     bool used_super = false;
     double factor_seconds = 0;
     std::string backend = "petsc-lu";
+    std::string ordering = "petsc_nd";
     std::string reason;
     std::int64_t factor_nnz = 0;
     std::int64_t peak_bytes = 0;
@@ -42,8 +44,8 @@ struct DirectRoute {
     // rows/columns/values are the scaled CSR. scaled_rhs and scaled_solution
     // are caller-owned arrays of length n; the PETSc vectors alias them.
     void run(int n,
-             const PetscInt* rows,
-             const PetscInt* columns,
+             const int* rows,
+             const int* columns,
              const PetscScalar* values,
              double* scaled_rhs,
              double* scaled_solution,
@@ -53,10 +55,17 @@ struct DirectRoute {
             if (code)
                 throw std::runtime_error("PETSc error " + std::to_string(code));
         };
-        check(MatCreateSeqAIJ(PETSC_COMM_SELF, n, n, 0, nullptr, &mat));
-        check(MatSeqAIJSetPreallocationCSR(mat, rows, columns, values));
-        check(VecCreateSeqWithArray(PETSC_COMM_SELF, 1, n, scaled_rhs, &rhs));
-        check(VecCreateSeqWithArray(PETSC_COMM_SELF, 1, n, scaled_solution, &solution));
+        // Adapt only for PETSc calls. Equal size alone does not permit aliasing.
+        auto indices = []<class Index>(const Index* source,
+                                       std::size_t count,
+                                       std::vector<PetscInt>& storage) -> const PetscInt* {
+            if constexpr (std::is_same_v<Index, PetscInt>)
+                return source;
+            else {
+                storage.assign(source, source + count);
+                return storage.data();
+            }
+        };
         const bool force_petsc = [] {
             const char* mode = std::getenv("CHIPCAE_DIRECT_BACKEND");
             if (!mode || std::string(mode) == "auto")
@@ -82,8 +91,26 @@ struct DirectRoute {
                 ordered = metis_permutation(n, rows, columns, permutation, block);
 #endif
                 if (!ordered) {
+                    std::vector<PetscInt> ordering_rows, ordering_columns;
+                    struct OrderingMatrix {
+                        Mat value = nullptr;
+                        ~OrderingMatrix() { MatDestroy(&value); }
+                    } ordering_mat;
+                    const auto* petsc_rows =
+                        indices(rows, static_cast<std::size_t>(n) + 1, ordering_rows);
+                    const auto* petsc_columns =
+                        indices(columns, static_cast<std::size_t>(rows[n]), ordering_columns);
+                    // ND only reads the graph. Borrow CSR for this temporary Mat;
+                    // destroy it before either the arrays or the factor are released.
+                    check(MatCreateSeqAIJWithArrays(PETSC_COMM_SELF,
+                                                    n,
+                                                    n,
+                                                    const_cast<PetscInt*>(petsc_rows),
+                                                    const_cast<PetscInt*>(petsc_columns),
+                                                    const_cast<PetscScalar*>(values),
+                                                    &ordering_mat.value));
                     IS row_perm = nullptr, col_perm = nullptr;
-                    check(MatGetOrdering(mat, MATORDERINGND, &row_perm, &col_perm));
+                    check(MatGetOrdering(ordering_mat.value, MATORDERINGND, &row_perm, &col_perm));
                     const PetscInt* order = nullptr;
                     check(ISGetIndices(row_perm, &order));
                     permutation.resize(static_cast<std::size_t>(n));
@@ -93,6 +120,7 @@ struct DirectRoute {
                     if (col_perm != row_perm)
                         check(ISDestroy(&col_perm));
                     check(ISDestroy(&row_perm));
+                    check(MatDestroy(&ordering_mat.value));
                 }
                 const auto factor_begin = std::chrono::steady_clock::now();
                 used_super = supernodal.factor(n, rows, columns, values, permutation.data());
@@ -104,9 +132,13 @@ struct DirectRoute {
                     reason = supernodal.reject_reason() && supernodal.reject_reason()[0]
                                  ? supernodal.reject_reason()
                                  : "not_positive_definite";
+                    // Keep the reason, then free the rejected factor and all its
+                    // symbolic/work arrays before allocating the LU matrix/factor.
+                    supernodal = SupernodalSpd{};
                 } else {
                     backend = "supernodal";
                     reason = ordered ? "metis_nd" : "petsc_nd";
+                    ordering = reason;
                 }
             }
         }
@@ -115,6 +147,17 @@ struct DirectRoute {
             factor_nnz = supernodal.factor_nnz();
             peak_bytes = supernodal.peak_bytes();
         } else {
+            std::vector<PetscInt> lu_rows, lu_columns;
+            const auto* petsc_rows = indices(rows, static_cast<std::size_t>(n) + 1, lu_rows);
+            const auto* petsc_columns =
+                indices(columns, static_cast<std::size_t>(rows[n]), lu_columns);
+            check(MatCreateSeqAIJ(PETSC_COMM_SELF, n, n, 0, nullptr, &mat));
+            check(MatSeqAIJSetPreallocationCSR(mat, petsc_rows, petsc_columns, values));
+            // The Mat owns a copy; the conversion arrays need not overlap LU.
+            std::vector<PetscInt>().swap(lu_rows);
+            std::vector<PetscInt>().swap(lu_columns);
+            check(VecCreateSeqWithArray(PETSC_COMM_SELF, 1, n, scaled_rhs, &rhs));
+            check(VecCreateSeqWithArray(PETSC_COMM_SELF, 1, n, scaled_solution, &solution));
             if (!ksp)
                 check(KSPCreate(PETSC_COMM_SELF, &ksp));
             check(KSPSetOperators(ksp, mat, mat));

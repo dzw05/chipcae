@@ -1,6 +1,7 @@
 #include "cached_hex_elasticity.hpp"
 #include "cached_hex_load.hpp"
 #include "chipcae/io/event_log.hpp"
+#include "chipcae/io/io_stats_export.hpp"
 #include "chipcae/io/vtkhdf_results.hpp"
 #include "chipcae/material/copper_laminate.hpp"
 #include "chipcae/solve/case_loader.hpp"
@@ -15,6 +16,7 @@
 #include "direct_route.hpp"
 #include "fvm_pipeline.hpp"
 #include "k1_stop.hpp"
+#include "kokkos_session.hpp"
 #include "outline_contains.hpp"
 #include "q2_export.hpp"
 #include "sha256.hpp"
@@ -35,6 +37,7 @@
 #include <petscksp.h>
 #include <set>
 #include <sstream>
+#include <sys/resource.h>
 #include <tuple>
 #include <unordered_map>
 #include <utility>
@@ -171,10 +174,12 @@ GhostAssembly attach_ghost(BilinearForm& form, int dofs, Args&&... args) {
     return result;
 }
 struct PetscSession {
-    PetscSession() { check(PetscInitializeNoArguments()); }
-    ~PetscSession() { PetscFinalize(); }
+    detail::PetscRuntime petsc{check};
+    detail::KokkosSession kokkos;
 };
 struct Direct {
+    // PETSc Vecs in route borrow these arrays, so destroy route first.
+    Vector scaled_rhs, scaled_solution;
     DirectRoute route;
     std::uint32_t iterations = 0;
     double assembly_seconds = 0, factor_seconds = 0, refine_seconds = 0;
@@ -183,6 +188,16 @@ struct Direct {
     bool k1_eligible = false;
     bool k1_ir = false;
     k1::StopStats k1_stats{};
+    static std::int64_t peak_rss_kib() {
+        rusage usage{};
+        if (getrusage(RUSAGE_SELF, &usage) != 0)
+            throw std::runtime_error("getrusage failed");
+#if defined(__APPLE__)
+        return static_cast<std::int64_t>(usage.ru_maxrss) / 1024;
+#else
+        return static_cast<std::int64_t>(usage.ru_maxrss);
+#endif
+    }
     static bool k1_stop_mode() {
         const char* mode = std::getenv("CHIPCAE_K1_STOP");
         if (!mode || std::string(mode) == "legacy")
@@ -192,22 +207,25 @@ struct Direct {
         throw std::runtime_error("CHIPCAE_K1_STOP must be unset, legacy or ir");
     }
     std::string timing_suffix() const {
+        const std::string diagnostics =
+            " direct_factor=" + std::string(route.used_super ? "supernodal_cholesky" : "petsc_lu") +
+            " ordering=" + route.ordering + " factor_nnz=" + std::to_string(route.factor_nnz) +
+            " peak_rss_kib=" + std::to_string(peak_rss_kib());
         if (!k1_ir)
-            return {};
+            return diagnostics;
         return " k1_stop=ir rel_d=" + scientific(k1_stats.rel_d) +
                " rel_e=" + scientific(k1_stats.rel_e) + " est_inf=" + scientific(k1_stats.est_inf) +
                " est_abs=" + scientific(k1_stats.est_abs) +
                " ir_corrections=" + std::to_string(k1_stats.corrections) +
                " gate=1.000e-12 atol=0 gate_precision=" + k1::kGatePrecision +
                " gate_order=csr_row residual_precision=" + k1::kResidualPrecision +
-               " k1_ir_seconds=" + scientific(refine_seconds);
+               " k1_ir_seconds=" + scientific(refine_seconds) + diagnostics;
     }
     static std::string scientific(double value) {
         char buffer[64];
         std::snprintf(buffer, sizeof(buffer), "%.3e", value);
         return buffer;
     }
-    Vector scaled_rhs, scaled_solution;
     std::string backend_event;
     double solve(const SparseMatrix& a,
                  const Vector& b,
@@ -218,9 +236,6 @@ struct Direct {
         k1_ir = ir_mode && k1_eligible && name == "U" && options.preconditioner == "direct";
         const int n = a.Height();
         const auto begin = std::chrono::steady_clock::now();
-        // Copy indices explicitly: MFEM int and PetscInt need not have the same width.
-        std::vector<PetscInt> rows(a.GetI(), a.GetI() + n + 1);
-        std::vector<PetscInt> columns(a.GetJ(), a.GetJ() + a.GetI()[n]);
         std::vector<PetscScalar> values(a.GetData(), a.GetData() + a.GetI()[n]);
         Vector diagonal(n);
         for (int i = 0; i < n; ++i) {
@@ -251,13 +266,14 @@ struct Direct {
         x.SetSize(n);
         x = 0.0;
         route.run(n,
-                  rows.data(),
-                  columns.data(),
+                  a.GetI(),
+                  a.GetJ(),
                   values.data(),
                   scaled_rhs.GetData(),
                   scaled_solution.GetData(),
                   name,
                   k1_ir);
+        std::vector<PetscScalar>().swap(values);
         factor_seconds = route.factor_seconds;
         backend_event = route.event;
         KSPConvergedReason reason = KSP_CONVERGED_RTOL;
@@ -1383,6 +1399,16 @@ int run(const RunInputs& inputs, const std::filesystem::path& output) {
         writer.add_summary("T_max", tmax, "K", 0);
         writer.add_summary("U_mag_max", umax, "m", 0, mechanical ? "" : thermal_only);
         writer.finalize();
+        const auto io_stats = io::write_io_stats_json(output, writer.io_stats());
+        if (rank == 0) {
+            for (const auto& warning : io_stats.warnings)
+                std::fprintf(stderr, "chipcae-solve: warning: %s\n", warning.c_str());
+            if (!io_stats.written)
+                std::fprintf(stderr,
+                             "chipcae-solve: warning: io_stats.json export failed: %s\n",
+                             io_stats.error.empty() ? "error details unavailable"
+                                                    : io_stats.error.c_str());
+        }
         emit(io::OutputAvailable{window,
                                  0,
                                  "out/step-0.vtkhdf",

@@ -163,9 +163,11 @@ class PreviewRegionPlanes(unittest.TestCase):
     def test_region_planes_demo_gate_unchanged(self):
         result, events, _ = self.invoke('demo-gate', demo_gate(), 4)
         summary = self.success(result, events)
+        # plan_axes' nearest-integer rounding: 16x16x6, uniform 1.25 mm columns;
+        # 4 corners * 3 chamfer columns * 6 layers cut, no cell removed.
         self.check_fields(summary, dict(
-            cell_count=1728, node_count=2261, cut_cell_count=66,
-            mesh_sha256='efc79a629779602538239635706a9f4293e897f8e46b3c2aeb43c22c6b6b9f4e'),
+            cell_count=1536, node_count=2023, cut_cell_count=72,
+            mesh_sha256='715bcf32a6a548bd483f7f2628add6b7022f67b8b374214f1da657a324d70005'),
             diagnostics(result))
 
     def test_region_planes_mpi(self):

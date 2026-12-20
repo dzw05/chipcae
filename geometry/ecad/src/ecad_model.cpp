@@ -2,6 +2,7 @@
 #include "chipcae/geometry/ecad/ipc2581.hpp"
 #include "chipcae/schema/stack.hpp"
 #include "soldermask_opening_internal.hpp"
+#include "via_rings.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -10,6 +11,7 @@
 #include <iomanip>
 #include <limits>
 #include <sstream>
+#include <stdexcept>
 
 namespace chipcae::geometry::ecad {
 namespace {
@@ -20,6 +22,152 @@ void put(std::ostream& out, U x) {
 }
 void put_i64(std::ostream& out, std::int64_t x) {
     put(out, std::bit_cast<std::uint64_t>(x));
+}
+struct LayerPlan {
+    mesh::Local count = 1;
+    double grading = 1;
+    mesh::GradingMode mode = mesh::GradingMode::Monotone;
+    double endpoint = 0;
+};
+
+bool ratio_ok(double left, double right) {
+    return std::max(left / right, right / left) <= 2;
+}
+
+// Match plan_z's half-sum and multiplication order, including its odd center.
+bool layer_weights(const LayerPlan& plan, std::vector<double>& weights, double& sum) {
+    weights.assign(static_cast<std::size_t>(plan.count), 1);
+    sum = static_cast<double>(plan.count);
+    if (plan.mode == mesh::GradingMode::Symmetric) {
+        const auto half = plan.count / 2;
+        double half_sum = 0, weight = 1;
+        for (mesh::Local k = 0; k < half; ++k) {
+            weights[static_cast<std::size_t>(k)] = weight;
+            weights[static_cast<std::size_t>(plan.count - 1 - k)] = weight;
+            half_sum += weight;
+            if (!std::isfinite(half_sum))
+                return false;
+            if (k + 1 < half || plan.count % 2 != 0) {
+                weight *= plan.grading;
+                if (!std::isfinite(weight))
+                    return false;
+            }
+        }
+        sum = 2 * half_sum;
+        if (plan.count % 2 != 0) {
+            weights[static_cast<std::size_t>(half)] = weight;
+            sum += weight;
+        }
+    }
+    return sum > 0 && std::isfinite(sum);
+}
+
+bool layer_plans(const EcadModel& model, std::vector<LayerPlan>& plans, std::size_t& scans) {
+    plans.assign(model.layers.size(), {});
+    scans = 0;
+    for (std::size_t i = 0; i < plans.size(); ++i) {
+        const double thickness = model.layers[i].thickness_m;
+        if (!(thickness > 0) || !std::isfinite(thickness))
+            return false;
+        plans[i].endpoint = thickness;
+    }
+    std::vector<double> weights;
+    const auto maximum = std::numeric_limits<mesh::Local>::max();
+    bool changed;
+    do {
+        if (scans == std::numeric_limits<std::size_t>::max())
+            return false;
+        ++scans;
+        changed = false;
+        for (std::size_t i = 1; i < plans.size(); ++i) {
+            const double left = plans[i - 1].endpoint, right = plans[i].endpoint;
+            if (ratio_ok(left, right))
+                continue;
+            const auto thick = left > right ? i - 1 : i;
+            double d = std::min(left, right);
+            // Earlier interfaces passed, so only the right layer can have a second violation.
+            if (thick == i && i + 1 < plans.size() && right / plans[i + 1].endpoint > 2)
+                d = std::min(d, plans[i + 1].endpoint);
+            const double limit = 2 * d;
+            if (!std::isfinite(limit))
+                return false;
+            const double thickness = model.layers[thick].thickness_m;
+            const auto admissible = [&](double endpoint) {
+                return endpoint <= limit && endpoint / d <= 2;
+            };
+
+            // Compare actual quotients, never ceil(T/limit), at the integer boundary.
+            mesh::Local low = 0, high = maximum;
+            const bool uniform_available = admissible(thickness / high);
+            if (uniform_available) {
+                while (high - low > 1) {
+                    const auto mid = low + (high - low) / 2;
+                    if (admissible(thickness / mid))
+                        high = mid;
+                    else
+                        low = mid;
+                }
+            }
+            LayerPlan selected{high, 1, mesh::GradingMode::Monotone, thickness / high};
+            bool found = uniform_available;
+            // Only a strictly smaller symmetric count can beat the uniform candidate.
+            for (mesh::Local n = 3; !uniform_available || n < high;) {
+                LayerPlan candidate{n, 1.8, mesh::GradingMode::Symmetric, 0};
+                double sum;
+                if (!layer_weights(candidate, weights, sum))
+                    return false;
+                candidate.endpoint = thickness / sum;
+                double previous = 0;
+                for (double weight : weights) {
+                    const double dz = thickness * weight / sum;
+                    if (!(dz > 0) || !std::isfinite(dz) ||
+                        (previous > 0 && !ratio_ok(previous, dz)))
+                        return false;
+                    previous = dz;
+                }
+                if (admissible(candidate.endpoint)) {
+                    selected = candidate;
+                    found = true;
+                    break;
+                }
+                if (n == maximum)
+                    return false;
+                ++n;
+            }
+            if (!found || !(selected.endpoint > 0) || !(selected.endpoint < plans[thick].endpoint))
+                return false;
+            plans[thick] = selected;
+            changed = true;
+            break; // Recheck from the left before processing any later interface.
+        }
+    } while (changed);
+
+    // Verify both nominal widths and the emitted, snapped axis before any output opens.
+    double z = 0, previous_dz = 0, previous_actual = 0;
+    for (std::size_t i = 0; i < plans.size(); ++i) {
+        const auto& plan = plans[i];
+        double sum;
+        if (!layer_weights(plan, weights, sum))
+            return false;
+        const double thickness = model.layers[i].thickness_m;
+        const double end = z + thickness;
+        if (!std::isfinite(end))
+            return false;
+        for (mesh::Local k = 0; k < plan.count; ++k) {
+            const double dz = thickness * weights[static_cast<std::size_t>(k)] / sum;
+            const double next = z + dz;
+            const double point = k + 1 == plan.count ? end : next;
+            const double actual = point - z;
+            if (!(dz > 0) || !std::isfinite(dz) || !std::isfinite(point) || !(point > z) ||
+                (previous_dz > 0 && !ratio_ok(previous_dz, dz)) ||
+                (previous_actual > 0 && !ratio_ok(previous_actual, actual)))
+                return false;
+            previous_dz = dz;
+            previous_actual = actual;
+            z = point;
+        }
+    }
+    return true;
 }
 bool to_stack_impl(const EcadModel& model,
                    const detail::SoldermaskOpeningContext* context,
@@ -46,12 +194,29 @@ bool to_stack_impl(const EcadModel& model,
     if (!(context ? detail::validate_mapped_targets_openings(model, *context, error)
                   : validate_mapped_targets(model, error)))
         return false;
+    std::vector<LayerPlan> plans;
+    std::size_t scans;
+    if (!layer_plans(model, plans, scans))
+        return fail("invalid layer thickness or required element count exceeds range");
+    std::vector<detail::ViaRingLayer> rings;
+    try {
+        rings = detail::build_via_rings(model);
+    } catch (const std::invalid_argument& e) {
+        return fail(e.what());
+    }
+    for (const auto& layer : rings)
+        if (layer.mixed_metal)
+            return fail("mixed via metals in dielectric layer");
+    const bool has_rings =
+        std::any_of(rings.begin(), rings.end(), [](const auto& layer) { return layer.count != 0; });
     chipcae::mesh::Polyset ps;
     ps.dbu_m = model.dbu_m;
     if (std::any_of(model.layers.begin(), model.layers.end(), [&](const auto& layer) {
             return detail::enabled_opening(context, layer.name);
         }))
         ps.dbu_m = context->dbu_m;
+    if (has_rings)
+        ps.dbu_m = 1e-7;
     if (!(ps.dbu_m > 0) || !std::isfinite(ps.dbu_m))
         return fail("polyset DBU must be finite and positive");
     // Enabled openings put the whole polyset on the fine grid. Reject a model DBU
@@ -83,9 +248,19 @@ bool to_stack_impl(const EcadModel& model,
         target.layers.push_back(std::move(pl));
         return true;
     };
-    for (const auto& layer : model.layers) {
+    for (std::size_t i = 0; i < model.layers.size(); ++i) {
+        const auto& layer = model.layers[i];
         if (!append(ps, layer.name, layer.polygons, scale))
             return fail("polyset coordinate conversion exceeds int64 range");
+        if (rings[i].count) {
+            auto& target = ps.layers.back();
+            for (const auto& polygon : rings[i].polygons) {
+                for (const auto& p : polygon.points)
+                    target.coordinates.insert(target.coordinates.end(), p.begin(), p.end());
+                target.ring_offsets.push_back(
+                    static_cast<std::int64_t>(target.coordinates.size() / 2));
+            }
+        }
         if (const auto* opening = detail::enabled_opening(context, layer.name))
             if (!append(ps, layer.name + "#opening", opening->openings, 1))
                 return fail("polyset opening coordinates exceed int64 range");
@@ -148,12 +323,21 @@ bool to_stack_impl(const EcadModel& model,
         if (i)
             out << ',';
         out << "{\"name\":\"" << l.name << "\",\"thickness\":" << l.thickness_m << ",\"kind\":\""
-            << (l.copper || opening ? "Patterned" : "Homogenized")
-            << "\",\"n_elem_min\":1,\"grading\":1,\"material\":\""
-            << (l.material.empty() ? "dielectric" : l.material) << '"';
-        if (l.copper || opening) {
-            out << ",\"copper\":{\"metal\":\"" << (opening ? opening->fill_material : l.metal)
+            << (l.copper || opening || rings[i].count ? "Patterned" : "Homogenized")
+            << "\",\"n_elem_min\":" << plans[i].count;
+        if (plans[i].mode == mesh::GradingMode::Symmetric)
+            out << ",\"grading\":1.8,\"grading_mode\":\"symmetric\"";
+        else
+            out << ",\"grading\":1";
+        out << ",\"material\":\"" << (l.material.empty() ? "dielectric" : l.material) << '"';
+        if (l.copper || opening || rings[i].count) {
+            out << ",\"copper\":{\"metal\":\""
+                << (opening          ? opening->fill_material
+                    : rings[i].count ? rings[i].metal
+                                     : l.metal)
                 << '"';
+            if (rings[i].count)
+                out << ",\"orientation\":\"vertical\"";
             if (opening)
                 out << ",\"role\":\"opening\"";
             out << ",\"polygons\":{\"file\":\"" << polyset_file.filename().string()
