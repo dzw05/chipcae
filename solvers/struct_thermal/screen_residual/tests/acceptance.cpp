@@ -83,6 +83,13 @@ void residuals() {
     in.source = in.rhs;
     r = evaluate_residual(in);
     check(!r.zero_branch && r.relative && exact(*r.relative, 1), "subnormal/nonzero-rhs-norm");
+    in = fixtures::cube();
+    in.x = {std::numeric_limits<double>::denorm_min()};
+    in.rhs = {2 * std::numeric_limits<double>::denorm_min()};
+    in.source = in.rhs;
+    in.boundaries = {{0, 4, 0.75, 0}, {0, 5, 0.75, 0}};
+    check(evaluate_residual(in).status == Status::rejected,
+          "subnormal/product-error-cannot-certify");
     // b - (2^54+1)*1: separately accumulated boundary products preserve -1.
     in = fixtures::cube();
     in.boundaries = {{0, 4, 0x1p54, 0}, {0, 5, 1, 0}};
@@ -147,6 +154,31 @@ void balance() {
     for (std::size_t side = 0; side < 4; ++side)
         check(exact(r.side_power[side], 0), "balance/adiabatic-" + std::to_string(side));
     auto in = fixtures::cube();
+    in.conductivity[2][0] = 0x1p53;
+    in.bottom_temperature = 1;
+    in.ambient_temperature = 0;
+    in.top_film_resistance = 1;
+    in.source = {0};
+    const auto film = evaluate_balance(in);
+    check(film.status == Status::fail && film.face_outward.size() == 6 &&
+              std::abs(film.face_outward[5] - 1) < 1e-15,
+          "balance/film-high-contrast-flux");
+    in = fixtures::cube();
+    in.axes[0] = {0, 1, 2};
+    in.x = {1, 0};
+    in.rhs = in.source = {0, 0};
+    for (unsigned a = 0; a < 3; ++a) {
+        in.g[a] = {a == 0 ? 1.0 : 0.0, 0};
+        in.conductivity[a] = {1, 1};
+    }
+    in.conductivity[0] = {0x1p53, 0.5};
+    in.boundaries.clear();
+    const auto pair = evaluate_balance(in);
+    check(pair.status == Status::fail && pair.face_outward.size() == 12 &&
+              std::abs(pair.face_outward[1] - 1) < 1e-15 &&
+              std::abs(pair.face_outward[6] + 1) < 1e-15,
+          "balance/internal-high-contrast-both-outward");
+    in = fixtures::cube();
     in.g[0][0] = 8;
     check(evaluate_balance(in).status == Status::rejected, "balance/no-production-G-self-proof");
     in = fixtures::cube();
@@ -217,8 +249,8 @@ int main() {
                 check(cell_id(i, j, k, 2, 4) == fixtures::ids[n], "index/" + std::to_string(n));
                 ++n;
             }
-    // 24 gate, 15 residual, 23 rejection, 11 balance, 19 binding, 24 index assertions.
-    check(assertions == 116, "driver/nonempty-coverage");
+    // 24 gate, 16 residual, 23 rejection, 13 balance, 19 binding, 24 index assertions.
+    check(assertions == 119, "driver/nonempty-coverage");
     rusage usage{};
     getrusage(RUSAGE_SELF, &usage);
     evidence << "engineering\tUNVERIFIED\tchecker-lock sections 2,5: independent double-sign "

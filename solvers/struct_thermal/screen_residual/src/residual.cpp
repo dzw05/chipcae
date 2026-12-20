@@ -11,6 +11,11 @@ struct Sum {
     double high = 0, low = 0;
     void add(double a, double b = 1) {
         double p = a * b, e = std::fma(a, b, -p), s = high + p;
+        // Below the normal range even FMA's product error can round to zero.
+        // Identity products are exact; otherwise refuse uncertifiable underflow.
+        if (a != 0 && b != 0 && std::abs(p) < std::numeric_limits<double>::min() &&
+            std::abs(a) != 1 && std::abs(b) != 1)
+            throw std::underflow_error("product underflow prevents reliable certification");
         double part = s - high;
         low += (high - (s - part)) + (p - part) + e;
         high = s;
@@ -195,18 +200,17 @@ ResultV1 evaluate_balance(const InputV1& in) {
                     auto np = grid.coord(other);
                     double remote =
                         area * in.conductivity[a][other] / (Grid::width(in, a, np[a]) / 2);
-                    double face = (own * in.x[c] + remote * in.x[other]) / (own + remote);
-                    q = own * (in.x[c] - face); // Each side recovers its own outward flux.
+                    require(std::isfinite(remote) && remote > 0);
+                    const double small = std::min(own, remote);
+                    const double large = std::max(own, remote);
+                    const double conductance = small / (1 + small / large);
+                    q = conductance * (in.x[c] - in.x[other]);
                 } else {
                     if (side == 4)
                         q = own * (in.x[c] - in.bottom_temperature);
                     if (side == 5) {
                         const double film = in.top_film_resistance / area;
-                        const double face = film == 0
-                                                ? in.ambient_temperature
-                                                : (in.x[c] * film + in.ambient_temperature / own) /
-                                                      (film + 1 / own);
-                        q = own * (in.x[c] - face);
+                        q = (in.x[c] - in.ambient_temperature) / (film + 1 / own);
                     }
                     sides[side].add(q);
                     global.add(q);
