@@ -30,3 +30,6 @@ Deviations / remaining limits:
 - Persistence write/sync/rename fault labels and corrupt-map fixture labels remain synthetic bridge injections, not OS failure demonstrations. Test success does not establish real filesystem fault coverage.
 - Full frozen case schema validation, arbitrary Unicode/number canonicalization conformance, persistent map adversarial validation and complete return-value shape checks require further hardening; existing 70 tests are not a proof of all brief requirements.
 - Stopped after formal out-of-scope prerequisite failure as instructed. No push. All repository changes confined to geometry/ecad/screen_sources/.
+
+Resume verification (2026-12-20): implementation and second-round revisions already present at 86ac4dff187faa41bfbe9b4e2dbedf7031adf0a6; clean worktree confirmed. Ordinary Release production configure with CHIPCAE_BUILD_TESTS=ON exited 1 at CMakeLists.txt:18 because both same-tree upstream power_rules files are absent. No tests executed, no skips or timeouts; no retry or fallback performed. Existing acceptance assertions unchanged.
+BLOCKED-UPSTREAM: solvers/fvm/screen/power_rules.hpp and power_rules.cpp missing; await c1218-solve-source integration before formal BF1 acceptance.
