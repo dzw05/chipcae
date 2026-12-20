@@ -1,0 +1,246 @@
+#include "CompareView.hpp"
+
+#include <QApplication>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QLabel>
+#include <QSurfaceFormat>
+#include <QVTKOpenGLNativeWidget.h>
+#include <bit>
+#include <chrono>
+#include <cstdint>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+#include <sys/resource.h>
+#include <vtkMapper.h>
+#include <vtkScalarBarActor.h>
+#include <vtkScalarsToColors.h>
+using namespace chipcae::desktop::screen_compare_v1;
+namespace {
+int checks = 0, failures = 0, cases = 0;
+void check(bool ok, const QString& message) {
+    ++checks;
+    if (!ok) {
+        ++failures;
+        std::cerr << "FAIL " << message.toStdString() << '\n';
+    }
+}
+QJsonObject load(const QString& stem) {
+    QFile file(QStringLiteral(FIXTURE_DIR) + "/compare-" + stem + ".json");
+    if (!file.open(QIODevice::ReadOnly))
+        throw std::runtime_error("fixture open failed");
+    QJsonParseError error;
+    auto doc = QJsonDocument::fromJson(file.readAll(), &error);
+    if (error.error != QJsonParseError::NoError || !doc.isObject())
+        throw std::runtime_error("invalid fixture");
+    return doc.object();
+}
+struct Port : CompareViewPort {
+    QJsonObject record;
+    void locate(const QJsonObject& value) override { record = value; }
+};
+void label(CompareView& view, const QString& name, const QString& text) {
+    auto* widget = view.findChild<QLabel*>(name);
+    check(widget && widget->text() == text, name + " exact text");
+}
+void visible(CompareView& view, const QString& name, bool want) {
+    auto* widget = view.findChild<QWidget*>(name);
+    check(widget && widget->isVisibleTo(&view) == want, name + " visibility");
+}
+bool bits(double a, double b) {
+    return std::bit_cast<std::uint64_t>(a) == std::bit_cast<std::uint64_t>(b);
+}
+void moving() {
+    ++cases;
+    Port l, r;
+    CompareView view(l, r);
+    auto input = load("moving-source"), expected = load("moving-source.expected");
+    check(view.setModel(input).accepted, "moving-source accepted");
+    view.show();
+    QApplication::processEvents();
+    const auto labels = expected["labels"].toObject();
+    for (auto it = labels.begin(); it != labels.end(); ++it)
+        label(view, it.key(), it.value().toString());
+    const auto flags = expected["visible"].toObject();
+    for (auto it = flags.begin(); it != flags.end(); ++it)
+        visible(view, it.key(), it.value().toBool());
+    check(view.snapshot()["eligible"] == false, "synthetic screening remains ineligible");
+}
+void missing() {
+    ++cases;
+    auto input = load("missing-evidence"), expected = load("missing-evidence.expected");
+    const QStringList names{"meshChanged", "missingSameSide", "insufficientEvidence"};
+    auto variants = input["cases"].toArray();
+    for (qsizetype i = 0; i < variants.size(); ++i) {
+        Port l, r;
+        CompareView view(l, r);
+        input["missing"] = variants[i];
+        check(view.setModel(input).accepted, "missing-evidence accepted");
+        view.show();
+        QApplication::processEvents();
+        auto vector = expected["vectors"].toArray()[i].toArray();
+        for (qsizetype j = 0; j < names.size(); ++j)
+            visible(view, names[j], vector[j].toBool());
+        label(view, "readings", expected["readings"].toString());
+        visible(view, "qualified", false);
+        visible(view, "temperatureLimitMissing", true);
+    }
+}
+void shared() {
+    ++cases;
+    Port l, r;
+    CompareView view(l, r);
+    auto input = load("shared-location"), expected = load("shared-location.expected");
+    check(view.setModel(input).accepted, "shared-location accepted");
+    view.show();
+    QApplication::processEvents();
+    view.locate(input["probe"].toObject());
+    for (auto* port : {&l, &r}) {
+        auto coordinates = port->record["coordinate"].toArray();
+        check(coordinates.size() == 3, "engineering coordinate delivered");
+        if (coordinates.size() == 3)
+            for (qsizetype i = 0; i < 3; ++i)
+                check(
+                    bits(coordinates[i].toDouble(), expected["coordinate"].toArray()[i].toDouble()),
+                    "coordinate binary64");
+        check(port->record["location"].toObject() ==
+                  expected[port == &l ? "left" : "right"].toObject(),
+              "side location record");
+    }
+    for (bool right : {false, true}) {
+        auto* mapper = view.mapper(right);
+        auto* bar = view.scalarBar(right);
+        check(mapper && bar, "real VTK mapper and scalar bar exist");
+        if (mapper && bar) {
+            auto* lut = mapper->GetLookupTable();
+            check(lut && bar->GetLookupTable() == lut, "mapper and bar share lookup table");
+            check(mapper->GetScalarVisibility() != 0, "scalar mapping enabled");
+            auto* range = mapper->GetScalarRange();
+            check(bits(range[0], 20.0) && bits(range[1], 100.0), "fixed mapper range");
+            if (lut)
+                check(bits(lut->GetRange()[0], 20.0) && bits(lut->GetRange()[1], 100.0),
+                      "fixed lookup range");
+            check(QString::fromUtf8(bar->GetTitle()) == QStringLiteral("°C"), "scalar bar unit");
+        }
+    }
+    check(view.snapshot()["scale"] == expected["scale"], "scale unit range provenance");
+    view.selectBaseline(input["switchTo"].toString());
+    const auto state = view.snapshot();
+    for (const auto& key : {"baseline", "selection", "leftResult", "rightResult"})
+        check(state[key] == expected[key], QString("baseline switch ") + key);
+    check(state["submit_calls"].isDouble() && state["submit_calls"].toInt() == 0,
+          "submit calls zero");
+    check(state["solve_calls"].isDouble() && state["solve_calls"].toInt() == 0, "solve calls zero");
+}
+void validation() {
+    Port l, r;
+    CompareView view(l, r);
+    auto valid = load("moving-source");
+    check(view.setModel(valid).accepted, "initial valid model");
+    const auto before = view.snapshot();
+    check(view.setModel(valid).accepted, "identical binding idempotent");
+    check(view.snapshot() == before, "idempotent binding preserves state");
+    const auto die = valid["dies"].toArray()[0].toObject();
+    const QStringList defects{"empty-dies",
+                              "duplicate-key",
+                              "enum-case",
+                              "missing-layer",
+                              "missing-material",
+                              "missing-reference",
+                              "wrong-side",
+                              "block-order",
+                              "negative-volume",
+                              "overflow",
+                              "nan",
+                              "inf",
+                              "identity-conflict"};
+    for (const auto& defect : defects) {
+        auto bad = valid;
+        auto changed = die;
+        if (defect == "empty-dies")
+            bad["dies"] = QJsonArray{};
+        if (defect == "duplicate-key")
+            bad["dies"] = QJsonArray{die, die};
+        if (defect == "enum-case") {
+            auto side = bad["left"].toObject();
+            side["purpose"] = "Baseline";
+            bad["left"] = side;
+        }
+        if (defect == "missing-layer")
+            bad["layers"] = QJsonArray{};
+        if (defect == "missing-material")
+            bad["materials"] = QJsonArray{};
+        if (defect == "missing-reference") {
+            auto side = bad["left"].toObject();
+            side.remove("result_id");
+            bad["left"] = side;
+        }
+        if (defect == "wrong-side")
+            bad["probe"] = QJsonObject{
+                {"material_side", "Cu"}, {"read_method", "cell"}, {"result_id", "unknown"}};
+        if (defect == "block-order") {
+            changed["block_id"] = 0;
+            changed["die_id"] = "DieB";
+            bad["dies"] = QJsonArray{die, changed};
+        }
+        if (defect == "negative-volume") {
+            changed["volume"] = -1.0;
+            bad["dies"] = QJsonArray{changed};
+        }
+        if (defect == "overflow")
+            bad["dimensions"] = QJsonArray{2147483647, 2147483647, 2147483647};
+        // JSON cannot represent nonfinite doubles: string encodings must also be rejected.
+        if (defect == "nan" || defect == "inf") {
+            changed["volume"] = defect == "nan" ? "NaN" : "Infinity";
+            bad["dies"] = QJsonArray{changed};
+        }
+        if (defect == "identity-conflict")
+            bad["oldPoint"] = "different content under same result identity";
+        auto result = view.setModel(bad);
+        check(!result.accepted, "reject " + defect);
+        check(!result.path.isEmpty() && !result.reason.isEmpty(),
+              "diagnostic field path " + defect);
+        check(view.snapshot() == before, "atomic rejection " + defect);
+    }
+    auto different = valid;
+    auto other = die;
+    other["die_id"] = "diea";
+    other["block_id"] = 2;
+    different["dies"] = QJsonArray{die, other};
+    Port pl, pr;
+    CompareView positive(pl, pr);
+    check(positive.setModel(different).accepted,
+          "case distinct identities zero power empty sources accepted");
+    check(positive.snapshot()["dies"].toArray().size() == 2,
+          "zero power empty sources retain both geometries");
+}
+} // namespace
+int main(int argc, char** argv) {
+    const auto start = std::chrono::steady_clock::now();
+    QSurfaceFormat::setDefaultFormat(QVTKOpenGLNativeWidget::defaultFormat());
+    QApplication app(argc, argv);
+    try {
+        moving();
+        missing();
+        shared();
+        validation();
+    } catch (const std::exception& e) {
+        check(false, QString("exception: ") + e.what());
+    }
+    check(cases == 3, "all three acceptance cases executed");
+    check(checks > 0, "nonempty assertions");
+    rusage usage{};
+    getrusage(RUSAGE_SELF, &usage);
+    const auto seconds =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    std::ofstream metrics("compare-metrics.json");
+    metrics << "{\"phase\":\"acceptance\",\"seconds\":" << seconds
+            << ",\"peak_rss_kib\":" << usage.ru_maxrss << ",\"swap_count\":" << usage.ru_nswap
+            << ",\"input_cases\":" << cases << ",\"assertions\":" << checks
+            << ",\"failures\":" << failures
+            << ",\"exchange_bytes\":0,\"engineering_status\":\"UNVERIFIED\"}\n";
+    std::cout << "cases=" << cases << " assertions=" << checks << " failures=" << failures << '\n';
+    return failures ? 1 : 0;
+}
