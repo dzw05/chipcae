@@ -229,6 +229,8 @@ def probes(data):
     row, = dies(data)
     near(row["peak_C"], 44.85, "readable peak with missing points")
     require(len(data["probes"]) == 3, "duplicate keys were not coalesced")
+    require([p["origins"] for p in data["probes"]] ==
+            [["a", "z"], ["wrong-side"], ["no-correspondence"]], "incorrect full probe order")
     xyz = [1, 0.5, 0.5]
     point(probe(data, ["a", "z"], xyz), 1, [0, 1], xyz, 44.85)
     probe(data, ["wrong-side"], xyz, side="Si-B", missing=True)
@@ -287,7 +289,7 @@ DIRECT = set("""
     sum-overflow unpermuted
     wrong-kind negative-absolute nonfinite-centroid wrong-volume wrong-centroid
     off-axis duplicate-side duplicate-spot spot-outside spot-inf
-    negative-injection invalid-subcell missing-input bad-csr-row wrong-layout-tag
+    negative-injection invalid-utf8 invalid-subcell missing-input bad-csr-row wrong-layout-tag
     overflow-reference double-normalization bad-prototype tied-diagnostic changed-side
     bad-sink bad-scratch bad-request duplicate-saved
 """.split())
@@ -297,7 +299,7 @@ REPORTS = {
     "no-spots": lambda data: outside(data, 100, 5),
     "union": lambda data: outside(data, 20, 9),
     "covered": lambda data: outside(data, 0, None),
-    "probes": probes, "history": history, "mapped": mapped, "escaped": escaped,
+    "probes": probes, "probes-wide": probes, "history": history, "mapped": mapped, "escaped": escaped,
     "rectangles": rectangles, "rectangles-reversed": rectangles,
 }
 REQUIRED = DIRECT | REPORTS.keys() | {"million"}
@@ -363,7 +365,7 @@ def check_run(exe, directory):
     except (AssertionError, ValueError, TypeError, KeyError, OSError) as exc:
         errors.append(f"million: {exc}")
     for first, second in (("ties", "ties-wide"), ("ownership", "reordered"),
-                          ("rectangles", "rectangles-reversed")):
+                          ("rectangles", "rectangles-reversed"), ("probes", "probes-wide")):
         if (directory / (first + ".json")).read_bytes() != (directory / (second + ".json")).read_bytes():
             errors.append(f"{first} and {second}: different ordered output")
     for error in errors:

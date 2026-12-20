@@ -325,6 +325,8 @@ void readouts(Suite& s) {
     key.frame = "material";
     requests.push_back({key, "no-correspondence"});
     s.report("probes", face(), 2, requests);
+    std::reverse(requests.begin(), requests.end());
+    s.report("probes-wide", face(), 16, requests);
     s.history();
 }
 
