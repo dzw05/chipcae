@@ -4,6 +4,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <set>
 #include <stdexcept>
 namespace chipcae::mesh::screen_layer_resolution::v1 {
@@ -59,7 +60,7 @@ audit(const Mesh& m, const Interfaces& f, const ThermalInput& t, const Solution&
         if ((!t.source_W.empty() && t.source_W.size() != m.cells) ||
             (!t.dirichlet_K.empty() && t.dirichlet_K.size() != 6 * m.cells) ||
             !std::isfinite(t.bottom_K) || !std::isfinite(t.ambient_K) || !std::isfinite(t.top_h) ||
-            t.top_h <= 0)
+            t.top_h <= 0 || (t.dirichlet_K.empty() && s.lateral_face_K.size() != m.cells))
             return invalid();
         for (double q : t.source_W)
             if (!std::isfinite(q))
@@ -146,7 +147,12 @@ audit(const Mesh& m, const Interfaces& f, const ThermalInput& t, const Solution&
                         if (!t.dirichlet_K.empty())
                             q = area * k[axis] / (d[axis] / 2) *
                                 (s.temperature_K[c] - t.dirichlet_K[6 * c + side]);
-                        else if (side == 4)
+                        else if (side < 4) {
+                            const auto face = s.lateral_face_K[c][side];
+                            if (!std::isfinite(face.base) || !std::isfinite(face.increment))
+                                return invalid();
+                            q = area * k[axis] / (d[axis] / 2) * (s.temperature_K[c] - face);
+                        } else if (side == 4)
                             q = area * k[2] / (d[2] / 2) * (s.temperature_K[c] - t.bottom_K);
                         else if (side == 5)
                             q = area * (s.temperature_K[c] - t.ambient_K) /
@@ -162,6 +168,14 @@ audit(const Mesh& m, const Interfaces& f, const ThermalInput& t, const Solution&
         std::set<std::size_t> seen;
         std::vector<double> parent_lower(m.cells), parent_upper(m.cells);
         std::vector<std::size_t> count_lower(m.cells), count_upper(m.cells);
+        // Numerical identity of W/K records: relative roundoff only, not a power gate
+        // or an additional physical acceptance tolerance.
+        auto same_conductance = [](double reported, double recomputed) {
+            return std::isfinite(reported) && std::isfinite(recomputed) && reported > 0 &&
+                   recomputed > 0 &&
+                   std::abs(reported - recomputed) / std::max(reported, recomputed) <=
+                       8 * std::numeric_limits<double>::epsilon();
+        };
         for (const auto& p : s.powers) {
             if (p.subface >= f.faces.size() || !seen.insert(p.subface).second)
                 return invalid();
@@ -170,12 +184,14 @@ audit(const Mesh& m, const Interfaces& f, const ThermalInput& t, const Solution&
                    gh = 2 * face.area * vertical[face.upper];
             double ql = gl * (s.temperature_K[face.lower] - p.face_K),
                    qh = gh * (s.temperature_K[face.upper] - p.face_K);
-            if (!std::isfinite(p.face_K) || !accepts(Gate::jump_W, p.g_lower - gl) ||
-                !accepts(Gate::jump_W, p.g_upper - gh) || !accepts(Gate::jump_W, p.lower_W - ql) ||
+            if (!std::isfinite(p.face_K) || !same_conductance(p.g_lower, gl) ||
+                !same_conductance(p.g_upper, gh) || !accepts(Gate::jump_W, p.lower_W - ql) ||
                 !accepts(Gate::jump_W, p.upper_W - qh))
                 return invalid();
             record("jump", std::to_string(p.subface), ql + qh, Gate::jump_W);
-            a.max_jump_W = std::max(a.max_jump_W, std::abs(ql + qh));
+            record("reported_jump", std::to_string(p.subface), p.lower_W + p.upper_W, Gate::jump_W);
+            a.max_jump_W =
+                std::max({a.max_jump_W, std::abs(ql + qh), std::abs(p.lower_W + p.upper_W)});
             a.cell_W[face.lower] += ql;
             a.cell_W[face.upper] += qh;
             parent_lower[face.lower] += ql + qh;

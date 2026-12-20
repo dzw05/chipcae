@@ -50,7 +50,8 @@ int main(int argc, char** argv) {
         std::cout << "cells=" << m.cells << " subfaces=" << f.faces.size()
                   << " solution_exchange_B="
                   << s.temperature_K.size() * sizeof(api::Temperature) +
-                         s.powers.size() * sizeof(api::FacePower)
+                         s.powers.size() * sizeof(api::FacePower) +
+                         s.lateral_face_K.size() * sizeof(std::array<api::Temperature, 4>)
                   << " layers_s=" << seconds(start, layers)
                   << " interfaces_s=" << seconds(layers, interfaces)
                   << " solve_s=" << seconds(interfaces, solve)

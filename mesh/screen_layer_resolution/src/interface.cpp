@@ -1,4 +1,5 @@
 #include "chipcae/mesh/screen_layer_resolution/v1.hpp"
+#include "mesh_validation.hpp"
 
 #include <algorithm>
 #include <tuple>
@@ -28,6 +29,8 @@ std::vector<Overlap> overlaps(const std::vector<double>& a, const std::vector<do
 }
 } // namespace
 Expected<Interfaces> build_interfaces(const Mesh& m) {
+    if (!detail::valid_mesh(m))
+        return Error{"mesh", "invalid mesh dimensions, offsets or edges"};
     Interfaces out;
     out.by_parent.resize(m.cells);
     for (std::size_t n = 0; n + 1 < m.layers.size(); ++n) {

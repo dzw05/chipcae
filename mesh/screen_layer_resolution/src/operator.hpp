@@ -1,5 +1,6 @@
 #pragma once
 #include "chipcae/mesh/screen_layer_resolution/v1.hpp"
+#include "mesh_validation.hpp"
 
 #include <cmath>
 #include <stdexcept>
@@ -22,6 +23,8 @@ struct Operator {
     std::vector<Boundary> boundaries;
 };
 inline Operator assemble(const Mesh& m, const Interfaces& f, const ThermalInput& t) {
+    if (!valid_mesh(m))
+        throw std::runtime_error("invalid mesh dimensions, offsets or edges");
     if ((!t.source_W.empty() && t.source_W.size() != m.cells) ||
         (!t.dirichlet_K.empty() && t.dirichlet_K.size() != 6 * m.cells) ||
         !std::isfinite(t.bottom_K) || !std::isfinite(t.ambient_K) || !std::isfinite(t.top_h) ||

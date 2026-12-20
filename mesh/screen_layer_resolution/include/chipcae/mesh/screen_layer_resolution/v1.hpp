@@ -84,6 +84,9 @@ struct FacePower {
 struct Solution {
     std::vector<Temperature> temperature_K;
     std::vector<FacePower> powers;
+    // Recovered lateral boundary face temperatures, xmin/xmax/ymin/ymax per cell.
+    // Required for independent adiabatic power integration (unused on interior faces).
+    std::vector<std::array<Temperature, 4>> lateral_face_K;
 };
 enum class Gate { jump_W, cell_W, global_W, adiabatic_W, layered_K };
 struct Evidence {

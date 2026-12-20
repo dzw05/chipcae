@@ -15,6 +15,9 @@ Fixture balanced() {
     f.mesh.cells = 5;
     // Hand-derived five-cell steady field: T = 300 + z, k_z=2.
     f.solution.temperature_K = {300.25, 300.75, 300.75, 300.75, 300.75};
+    f.solution.lateral_face_K.resize(5);
+    for (std::size_t c = 0; c < 5; ++c)
+        f.solution.lateral_face_K[c].fill(f.solution.temperature_K[c]);
     f.thermal.ambient_K = 302;
     f.thermal.top_h = 2;
     f.thermal.source_W = {0, 0, 0, 0, 0};

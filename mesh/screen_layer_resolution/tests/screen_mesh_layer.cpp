@@ -499,6 +499,65 @@ void audit_cases() {
         no_eligibility(a);
         powers(f.mesh, f.interfaces, f.solution);
     });
+    add("audit/reported_jump", [] {
+        auto f = reference::balanced();
+        f.solution.powers[0].lower_W += 6e-9;
+        f.solution.powers[0].upper_W += 6e-9;
+        const auto a = need(api::audit(f.mesh, f.interfaces, f.thermal, f.solution));
+        check(evidence(a, "reported_jump", "0").status == "FAIL" && !a.synthetic_ok,
+              "reported pair bypassed strict jump gate");
+        check(a.max_jump_W >= 1e-8, "reported jump absent from maximum");
+    });
+    add("audit/thin_layer_conductance_roundoff", [] {
+        api::Input p;
+        p.width = .3;
+        p.layers = {{"a", "m", 1e-9, .3, 1}, {"b", "m", 1, .3, 1}};
+        const auto m = need(api::build_layers(p));
+        const auto f = need(api::build_interfaces(m));
+        auto s = need(api::solve_candidate(m, f, {}));
+        check(need(api::audit(m, f, {}, s)).synthetic_ok, "valid thin-layer arithmetic rejected");
+        s.powers[0].g_lower *= 1.000001;
+        check(std::holds_alternative<api::Error>(api::audit(m, f, {}, s)),
+              "incorrect conductance accepted");
+    });
+    for (std::size_t side = 0; side < 4; ++side)
+        add("audit/adiabatic_gate/" + std::to_string(side), [side] {
+            auto f = reference::balanced();
+            f.solution.lateral_face_K[0][side] += 2e-9;
+            const auto a = need(api::audit(f.mesh, f.interfaces, f.thermal, f.solution));
+            const std::array<std::string, 4> names{"xmin", "xmax", "ymin", "ymax"};
+            check(evidence(a, "adiabatic", names[side]).status == "FAIL",
+                  "adiabatic side gate bypassed");
+        });
+    mutation("missing_lateral_record", [](auto& f) { f.solution.lateral_face_K.pop_back(); });
+    mutation("nan_lateral_record", [](auto& f) {
+        f.solution.lateral_face_K[0][0].increment = std::numeric_limits<double>::quiet_NaN();
+    });
+    const std::vector<std::function<void(api::Mesh&)>> malformed{
+        [](auto& m) { m.layers[0].nx = 0; },
+        [](auto& m) { m.layers[0].ny = std::numeric_limits<std::size_t>::max(); },
+        [](auto& m) { m.layers[0].offset = 1; },
+        [](auto& m) { m.layers[1].offset = 0; },
+        [](auto& m) { m.layers[0].x_edges.pop_back(); },
+        [](auto& m) { m.layers[0].y_edges.push_back(2); },
+        [](auto& m) { m.layers[0].x_edges[1] = 0; },
+        [](auto& m) { m.layers[0].y_edges[1] = std::numeric_limits<double>::infinity(); },
+        [](auto& m) { m.layers[0].z_hi = m.layers[0].z_lo; },
+        [](auto& m) { m.cells = 1; },
+        [](auto& m) { m.layers.clear(); }};
+    for (std::size_t n = 0; n < malformed.size(); ++n)
+        add("mesh/malformed/" + std::to_string(n), [mutate = malformed[n]] {
+            auto f = reference::balanced();
+            mutate(f.mesh);
+            check(std::holds_alternative<api::Error>(
+                      api::solve_candidate(f.mesh, f.interfaces, f.thermal)),
+                  "assembly accepted malformed mesh");
+            check(std::holds_alternative<api::Error>(
+                      api::audit(f.mesh, f.interfaces, f.thermal, f.solution)),
+                  "audit accepted malformed mesh");
+            check(std::holds_alternative<api::Error>(api::build_interfaces(f.mesh)),
+                  "interface builder accepted malformed mesh");
+        });
     mutation("missing_subface", [](auto& f) { f.interfaces.faces.pop_back(); });
     mutation("duplicate_subface",
              [](auto& f) { f.interfaces.faces.push_back(f.interfaces.faces[0]); });
@@ -523,27 +582,18 @@ void audit_cases() {
     mutation("wrong_source_global", [](auto& f) { f.thermal.source_W[0] = 1e-7; });
     add("audit/opposite_adiabatic_sides_do_not_cancel", [] {
         auto f = reference::balanced();
-        // Imposed side boundary temperatures introduce equal and opposite side fluxes.
-        // xmin is hotter by 1 K; xmax is colder by 1 K, at each cell's boundary.
-        f.thermal.dirichlet_K.resize(30);
-        for (std::size_t c = 0; c < 5; ++c) {
-            for (std::size_t d = 0; d < 6; ++d)
-                f.thermal.dirichlet_K[6 * c + d] = f.solution.temperature_K[c];
-            f.thermal.dirichlet_K[6 * c] = f.solution.temperature_K[c] + 1;
-            f.thermal.dirichlet_K[6 * c + 1] = f.solution.temperature_K[c] - 1;
-        }
+        // Opposite boundary face errors cancel in the cell and global sums,
+        // but must fail the actual adiabatic gates without enabling Dirichlet mode.
+        f.solution.lateral_face_K[0][0] += 2e-9;
+        f.solution.lateral_face_K[0][1] += -2e-9;
         const auto a = need(api::audit(f.mesh, f.interfaces, f.thermal, f.solution));
         check(!a.synthetic_ok, "opposite adiabatic side violations cancelled");
-        check(std::abs(a.side_W[0]) >= 1e-9 && std::abs(a.side_W[1]) >= 1e-9,
-              "individual side violation missing");
-        check(std::none_of(a.items.begin(),
-                           a.items.end(),
-                           [](const auto& e) { return e.check == "adiabatic"; }),
-              "Dirichlet boundaries must not receive adiabatic gates");
-        check(std::any_of(a.items.begin(),
-                          a.items.end(),
-                          [](const auto& e) { return e.check == "cell" && e.status == "FAIL"; }),
-              "inconsistent field must fail physical cell balance");
+        check(evidence(a, "adiabatic", "xmin").status == "FAIL" &&
+                  evidence(a, "adiabatic", "xmax").status == "FAIL",
+              "actual adiabatic gates did not reject side powers");
+        check(evidence(a, "global", "all").status == "SYNTHETIC_OK" &&
+                  evidence(a, "cell", "0").status == "SYNTHETIC_OK",
+              "opposite side powers must cancel outside the separate side gates");
     });
     add("evidence/empty_method_lock_blocks", [] {
         const auto result = api::authorize({});
@@ -649,8 +699,8 @@ int main(int argc, char** argv) {
     report << "registered=" << cases.size() << " executed=" << executed << " failed=" << failed
            << " skipped=0 wall_s=" << seconds << " platform=" << platform << " raw=" << raw
            << " raw_unit=" << unit << " rss_B=" << rss_B << " eligible=false\n";
-    if (cases.size() != 153 || executed != 153) {
-        std::cerr << "FAIL coverage: expected all 153 acceptance vectors to execute\n";
+    if (cases.size() != 172 || executed != 172) {
+        std::cerr << "FAIL coverage: expected all 172 acceptance vectors to execute\n";
         return 2;
     }
     return failed == 0 ? 0 : 1;
