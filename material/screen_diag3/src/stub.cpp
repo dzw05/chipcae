@@ -1,10 +1,13 @@
 #include <algorithm>
 #include <bit>
+#include <charconv>
 #include <chipcae/material/screen_diag3/v1.hpp>
 #include <cmath>
 #include <iomanip>
 #include <jsoncons/json_cursor.hpp>
 #include <map>
+#include <memory>
+#include <openssl/evp.h>
 #include <set>
 #include <sstream>
 
@@ -25,6 +28,120 @@ bool digest(const J& x) {
         return false;
     auto s = x.as<std::string>();
     return s.size() == 64 && s.find_first_not_of("0123456789abcdef") == std::string::npos;
+}
+// RFC 8785 number spelling: shortest round trip with ECMAScript decimal cutoffs.
+std::string canonical(const J& x) {
+    if (x.is_number()) {
+        double v = x.as<double>();
+        if (!std::isfinite(v))
+            throw std::invalid_argument("nonfinite canonical number");
+        if (v == 0)
+            return "0";
+        char buffer[64];
+        auto result = std::to_chars(buffer, buffer + 64, v);
+        if (result.ec != std::errc{})
+            throw std::invalid_argument("number encoding");
+        std::string n(buffer, result.ptr);
+        auto e = n.find_first_of("eE");
+        if (e == std::string::npos)
+            return n;
+        int exponent = std::stoi(n.substr(e + 1));
+        std::string mantissa = n.substr(0, e), sign;
+        if (mantissa[0] == '-') {
+            sign = "-";
+            mantissa.erase(0, 1);
+        }
+        auto dot = mantissa.find('.');
+        int decimal =
+            dot == std::string::npos ? static_cast<int>(mantissa.size()) : static_cast<int>(dot);
+        if (dot != std::string::npos)
+            mantissa.erase(dot, 1);
+        decimal += exponent;
+        if (v < 0)
+            v = -v;
+        if (v >= 1e-6 && v < 1e21) {
+            if (decimal <= 0)
+                return sign + "0." + std::string(static_cast<std::size_t>(-decimal), '0') +
+                       mantissa;
+            if (decimal >= static_cast<int>(mantissa.size()))
+                return sign + mantissa +
+                       std::string(static_cast<std::size_t>(decimal) - mantissa.size(), '0');
+            mantissa.insert(static_cast<std::size_t>(decimal), ".");
+            return sign + mantissa;
+        }
+        return n.substr(0, e) + "e" + (exponent >= 0 ? "+" : "-") +
+               std::to_string(std::abs(exponent));
+    }
+    if (x.is_array()) {
+        std::string out = "[";
+        bool first = true;
+        for (const auto& a : x.array_range()) {
+            if (!first)
+                out += ",";
+            first = false;
+            out += canonical(a);
+        }
+        return out + "]";
+    }
+    if (x.is_object()) {
+        // jsoncons json maintains sorted member names. Synthetic seam names are ASCII.
+        std::string out = "{";
+        bool first = true;
+        for (const auto& a : x.object_range()) {
+            if (!first)
+                out += ",";
+            first = false;
+            out += J(a.key()).to_string() + ":" + canonical(a.value());
+        }
+        return out + "}";
+    }
+    return x.to_string();
+}
+std::string hash(const std::string& type, const J& payload) {
+    J preimage = J::array();
+    preimage.push_back(type);
+    preimage.push_back("screen-c14n/1");
+    preimage.push_back(payload);
+    auto bytes = canonical(preimage);
+    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> ctx(EVP_MD_CTX_new(), EVP_MD_CTX_free);
+    unsigned char result[EVP_MAX_MD_SIZE];
+    unsigned int size = 0;
+    if (!ctx || EVP_DigestInit_ex(ctx.get(), EVP_sha256(), nullptr) != 1 ||
+        EVP_DigestUpdate(ctx.get(), bytes.data(), bytes.size()) != 1 ||
+        EVP_DigestFinal_ex(ctx.get(), result, &size) != 1)
+        throw std::runtime_error("SHA256 unavailable");
+    std::ostringstream out;
+    out << std::hex << std::setfill('0');
+    for (unsigned int i = 0; i < size; ++i)
+        out << std::setw(2) << static_cast<unsigned int>(result[i]);
+    return out.str();
+}
+J bindings(const J& input) {
+    J r = J::object(), payload = J::object();
+    payload["case"] = input;
+    payload["files"] = J::array();
+    r["input_hash"] = hash("input", payload);
+    J physics = input;
+    physics.erase("material_evidence");
+    physics.erase("metrics");
+    r["physics_hash"] = hash("physics", physics);
+    J context = J::object();
+    context["input_hash"] = r.at("input_hash");
+    context["physics_hash"] = r.at("physics_hash");
+    J preview = J::object();
+    preview["context"] = context;
+    preview["selection"] = J::object();
+    preview["planned_cells"] = 1;
+    r["preview_sha256"] = hash("preview", preview);
+    J command = context;
+    command["op"] = "submit";
+    command["preview_sha256"] = r.at("preview_sha256");
+    r["command_hash"] = hash("command", command);
+    J definition = J::object();
+    definition["case"] = input;
+    definition["physics_hash"] = r.at("physics_hash");
+    r["model_hash"] = hash("model", definition);
+    return r;
 }
 J validate(const J& q) {
     auto bad = status("INPUT_INVALID");
@@ -100,32 +217,34 @@ J wiener(const J& q) {
     auto bad = status("INPUT_INVALID");
     if (!p.is_array() || p.empty() || !t.is_array() || t.size() != 3)
         return bad;
-    double sum = 0, reciprocal = 0, upper = 0;
+    long double sum = 0, reciprocal = 0, upper = 0;
     for (const auto& x : p.array_range()) {
         const auto& f = x.at("f");
         const auto& k = x.at("k");
         if (!f.is_number() || !std::isfinite(f.as<double>()) || f.as<double>() < 0 || !positive(k))
             return bad;
         sum += f.as<double>();
-        reciprocal += f.as<double>() / k.as<double>();
-        upper += f.as<double>() * k.as<double>();
+        reciprocal += static_cast<long double>(f.as<double>()) / k.as<double>();
+        upper += static_cast<long double>(f.as<double>()) * k.as<double>();
         if (!std::isfinite(sum) || !std::isfinite(reciprocal) || !std::isfinite(upper))
             return bad;
     }
     if (sum != 1 || reciprocal <= 0)
         return bad;
-    double lower = 1 / reciprocal;
-    if (!std::isfinite(lower) || lower <= 0 || upper <= 0)
+    double lower = static_cast<double>(1 / reciprocal);
+    double upper64 = static_cast<double>(upper);
+    if (!std::isfinite(lower) || lower <= 0 || !std::isfinite(upper64) || upper64 <= 0 ||
+        reciprocal > std::numeric_limits<double>::max())
         return bad;
     bool pass = true;
     for (const auto& x : t.array_range()) {
         if (!positive(x))
             return bad;
-        pass = pass && x.as<double>() >= lower && x.as<double>() <= upper;
+        pass = pass && x.as<double>() >= lower && x.as<double>() <= upper64;
     }
     auto r = status(pass ? "PASS" : "FAIL");
     r["lower"] = lower;
-    r["upper"] = upper;
+    r["upper"] = upper64;
     r["tensor"] = t;
     return r;
 }
@@ -198,8 +317,32 @@ jsoncons::json evaluate(const J& q, std::span<const MaterialParams> materials) {
             r["dispatched"] = false;
             return r;
         }
+        if (op == "provenance_pair") {
+            const auto& before = q.at("before");
+            if (validate(before).at("status").as<std::string>() != "PASS")
+                return status("INPUT_INVALID");
+            J after = before;
+            after["material_evidence"]["equivalent"]["source"] = q.at("after_source");
+            if (validate(after).at("status").as<std::string>() != "PASS")
+                return status("INPUT_INVALID");
+            auto a = bindings(before), b = bindings(after), r = status("PASS");
+            r["before"] = a;
+            r["after"] = b;
+            r["changed"] = J::array();
+            r["unchanged"] = J::array();
+            for (const char* field :
+                 {"input_hash", "preview_sha256", "command_hash", "model_hash", "physics_hash"}) {
+                r[a.at(field) == b.at(field) ? "unchanged" : "changed"].push_back(field);
+            }
+            bool changed = before.at("material_evidence") != after.at("material_evidence");
+            r["projection_rechecked"] = changed;
+            r["recovery_rechecked"] = changed;
+            r["old_dependency_reusable"] = !changed;
+            return r;
+        }
         if (op == "parse") {
-            jsoncons::json_cursor cursor(q.at("raw").as<std::string>());
+            auto raw = q.at("raw").as<std::string>();
+            jsoncons::json_string_cursor cursor(raw);
             std::vector<std::set<std::string>> objects;
             for (; !cursor.done(); cursor.next()) {
                 auto type = cursor.current().event_type();
