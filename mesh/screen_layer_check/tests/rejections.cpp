@@ -38,6 +38,29 @@ int main() {
             data["parent"] = ObjectV1::parse("[1,0,1,0]");
             rejected(check_interfaces(data));
         }
+        for (const auto* side : {"parent", "left", "right"}) {
+            auto data = interfaces;
+            const auto tiny = ObjectV1::parse("[0,1e-200,0,1e-200]");
+            if (std::string(side) == "parent") {
+                data["parent"] = tiny;
+                data["left"][0] = tiny;
+                data["right"][0] = tiny;
+            } else {
+                data[side] =
+                    ObjectV1::parse("[[0,1e-200,0,1e-200],[1e-200,1,0,1e-200],[0,1,1e-200,1]]");
+                data[std::string(side) == "left" ? "cell_id" : "right_cell_id"] =
+                    ObjectV1::parse("[1,3,4]");
+            }
+            rejected(check_interfaces(data));
+        }
+        {
+            auto data = interfaces;
+            data["left"] = ObjectV1::parse("[[0,1e-200,0,1],[1e-200,1,0,1]]");
+            data["right"] = ObjectV1::parse("[[0,1,0,1e-200],[0,1,1e-200,1]]");
+            data["cell_id"] = ObjectV1::parse("[1,3]");
+            data["right_cell_id"] = ObjectV1::parse("[2,4]");
+            rejected(check_interfaces(data));
+        }
         for (const auto& member : interfaces.object_range()) {
             auto data = interfaces;
             data.erase(member.key());

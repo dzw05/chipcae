@@ -136,7 +136,7 @@ ResultV1 check_interfaces(const J& d) try {
         const double value = number(d, key);
         if (value < 0 || std::trunc(value) != value ||
             value >= static_cast<double>(std::numeric_limits<std::size_t>::max()))
-            return bad("right_layer");
+            return bad(key);
     }
     const auto l = d.at("left_layer").as<std::size_t>(), r = d.at("right_layer").as<std::size_t>();
     if (l >= d.at("z").size() - 1 || r >= d.at("z").size() - 1 || r != l + 1)
@@ -148,7 +148,10 @@ ResultV1 check_interfaces(const J& d) try {
         for (const auto& coordinate : v.array_range())
             if (!coordinate.is_number() || !std::isfinite(coordinate.as<double>()))
                 return false;
-        return v[0].as<double>() < v[1].as<double>() && v[2].as<double>() < v[3].as<double>();
+        const double area =
+            (v[1].as<double>() - v[0].as<double>()) * (v[3].as<double>() - v[2].as<double>());
+        return v[0].as<double>() < v[1].as<double>() && v[2].as<double>() < v[3].as<double>() &&
+               std::isfinite(area) && area > 0;
     };
     if (!valid_face(p))
         return bad("parent");
@@ -196,14 +199,15 @@ ResultV1 check_interfaces(const J& d) try {
     double total = 0, balance = 0;
     for (const auto& x : d.at("left").array_range())
         for (const auto& y : d.at("right").array_range()) {
-            double ar = std::max(0.,
-                                 std::min(x[1].as<double>(), y[1].as<double>()) -
-                                     std::max(x[0].as<double>(), y[0].as<double>())) *
-                        std::max(0.,
-                                 std::min(x[3].as<double>(), y[3].as<double>()) -
-                                     std::max(x[2].as<double>(), y[2].as<double>()));
-            if (ar == 0)
+            const double dx = std::min(x[1].as<double>(), y[1].as<double>()) -
+                              std::max(x[0].as<double>(), y[0].as<double>());
+            const double dy = std::min(x[3].as<double>(), y[3].as<double>()) -
+                              std::max(x[2].as<double>(), y[2].as<double>());
+            if (dx <= 0 || dy <= 0)
                 continue;
+            const double ar = dx * dy;
+            if (!std::isfinite(ar) || ar <= 0)
+                return bad("overlap");
             double g1 = 2 * ar * number(d, "k_left") /
                         (d.at("z")[l + 1].as<double>() - d.at("z")[l].as<double>()),
                    g2 = 2 * ar * number(d, "k_right") /
