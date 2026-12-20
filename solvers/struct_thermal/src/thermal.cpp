@@ -2,6 +2,7 @@
 #include "source.hpp"
 
 #include <cmath>
+#include <exception>
 #include <limits>
 #include <optional>
 #include <sstream>
@@ -62,6 +63,41 @@ std::optional<mesh::Error> validate(const Problem& p, const Options& o) {
     }
     return {};
 }
+
+void collect(const Level& a, V source, V rhs, V x, GlobalReduction& red, Result& r) {
+    const auto& grid = a.grid;
+    struct Output {
+        V data;
+        Field& field;
+        const char* name;
+        bool bottom = false;
+    };
+    const Output outputs[] = {{a.gx, r.op.gx, "collect_gx"},
+                              {a.gy, r.op.gy, "collect_gy"},
+                              {a.gz, r.op.gz, "collect_gz"},
+                              {a.gz, r.op.bottom, "collect_bottom", true},
+                              {source, r.source_W, "collect_source"},
+                              {rhs, r.rhs, "collect_rhs"},
+                              {x, r.rise, "collect_rise"}};
+
+    // vector::resize touches every page. Allocate independent fields together,
+    // but keep mirrors and collective calls on the dispatch thread in order.
+    Timer allocate(detailed(grid.timing), "collect_allocate");
+    std::exception_ptr errors[std::size(outputs)];
+    Kokkos::parallel_for("allocate outputs", HostRange(0, std::size(outputs)), [&](int i) {
+        try {
+            outputs[i].field.resize(grid.nx * grid.ny * (outputs[i].bottom ? 1 : grid.nz));
+        } catch (...) {
+            errors[i] = std::current_exception();
+        }
+    });
+    for (const auto& error : errors)
+        if (error)
+            std::rethrow_exception(error);
+    allocate.stop();
+    for (const auto& out : outputs)
+        grid.collect(out.data, out.field, red, out.name, out.bottom);
+}
 } // namespace
 
 void assemble(const Problem& p, Level& a, V source, V rhs, Operator op) {
@@ -73,10 +109,10 @@ void assemble(const Problem& p, Level& a, V source, V rhs, Operator op) {
     auto ids = op == Operator::matrix_free ? V("material ids", g.size) : a.tmp;
     auto host = Kokkos::create_mirror_view(ids);
     for (auto b : g.blocks)
-        for (int c = 0; c < b.columns(); ++c) {
+        Kokkos::parallel_for("pack material ids", HostRange(0, b.columns()), [&](int c) {
             int col = b.x(c) * g.ny + b.y(c);
             std::copy_n(p.material.data() + col * g.nz, g.nz, host.data() + b.base(c));
-        }
+        });
     stage.next("material_copy");
     Kokkos::deep_copy(ids, host);
     stage.next("material_halo");
@@ -244,7 +280,8 @@ mesh::Expected<Result> detail::solve_impl(const Problem& p, const Options& o, Ti
         Level a(std::move(finest));
         views.next("extra_fields");
         auto& grid = a.grid;
-        V source("source", grid.size), rhs("rhs", grid.size), x("temperature rise", grid.size);
+        V source = zero_field("source", grid.size), rhs = zero_field("rhs", grid.size),
+          x = zero_field("temperature rise", grid.size);
         views.stop();
         phase.next("assemble");
         assemble(p, a, source, rhs, o.op);
@@ -261,13 +298,7 @@ mesh::Expected<Result> detail::solve_impl(const Problem& p, const Options& o, Ti
             return mesh::Error{"pcg", message.str()};
         }
         phase.next("collect");
-        r.op = {grid.collect(a.gx, red, "collect_gx"),
-                grid.collect(a.gy, red, "collect_gy"),
-                grid.collect(a.gz, red, "collect_gz"),
-                grid.collect(a.gz, red, "collect_bottom", true)};
-        r.source_W = grid.collect(source, red, "collect_source");
-        r.rhs = grid.collect(rhs, red, "collect_rhs");
-        r.rise = grid.collect(x, red, "collect_rise");
+        collect(a, source, rhs, x, red, r);
         phase.next("release");
     }
     phase.next("audit");
