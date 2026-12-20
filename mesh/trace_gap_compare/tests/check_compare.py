@@ -3,6 +3,7 @@
 import csv
 import json
 import math
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -10,7 +11,7 @@ import unittest
 from itertools import product
 from pathlib import Path
 
-from test_fixtures import CONTACTS, FIXTURES, REVISIONS, FixtureTests, area2, generate
+from test_fixtures import CONTACTS, FIXTURES, GAPS, REVISIONS, FixtureTests, area2, generate
 
 METHODS = ("v1_diag3", "fraction", "network", "local_field")
 LEVELS = ("initial", "mid", "fine")
@@ -171,13 +172,52 @@ def check_rank(row, before, after, method_before, method_after, key):
         require(row[field] == value, f"{key}: {field} must be {value}")
 
 
+def check_geometry_and_flows(key, row, case):
+    f, revision, method, level = key
+    if f == "intact":
+        # Hot-to-cold flow through the middle strip at the cold end.
+        expected_share = 400 / (402 if revision == "before" else 801)
+        near(row["branch_W"] / row["bottom_W"], expected_share, (key, "strip flow"),
+             absolute=1e-7)
+        require(row["path_status"] == "connected", f"{key}: false break")
+    if f in GAPS:
+        left, right = case["layers"][0]["polygons_dbu"]
+        a, b = max(x for x, _ in left), min(x for x, _ in right)
+        near(row["gap_width_dbu"], b - a, (key, "gap width"))
+        if method in ("reference", "v1_diag3"):
+            require(row["gap_status"] == "gap_resolved", f"{key}: lost gap")
+        if f == "narrow" and method in ("fraction", "network", "local_field"):
+            require(row["extraction_gap_status"] == "gap_missed",
+                    f"{key}: no pure dielectric extraction cell in narrow slit")
+    if method == "reference":
+        dx, dy, dz = case["reference_pitches_dbu"][LEVELS.index(level)]
+        x_faces = set(range(0, 841, dx))
+        if f in GAPS:
+            x_faces.update([a, b])
+        require(row["temperature_cells"] == (len(x_faces)-1) * (360//dy) * (120//dz),
+                f"{key}: reference must fit both gap faces")
+        if f in CONTACTS:
+            require(row["staircase_error_dbu3"] > 0, f"{key}: missing diagonal area error")
+            near(row["overlap_dbu2"], 19488 if revision == "after" else 0, key)
+        else:
+            near(row["staircase_error_dbu3"], 0, key)
+    if method == "v1_diag3":
+        for field in ("signature", "layout_signature", "projection_signature",
+                      "material_signature", "raw_sha256"):
+            require(len(row[field]) == 64, f"{key}: missing mapping {field}")
+    if method == "local_field":
+        require(row["local_solves"] == 3 * 63, f"{key}: one solve per cell and axis")
+        require(0 <= row["local_max_residual"] <= SOLVER_RTOL, f"{key}: local residual")
+
+
 def check_reports(inputs, output):
     rows = table(output / "comparison.csv", KEY, KEYS,
                  "section_low_K section_high_K drop_K retention surface_K bottom_W top_W "
                  "specimen_K_W total_K_W branch_W transverse_W abs_transverse_W global_W "
                  "normalized_global max_cell_W face_mismatch_W true_relative_residual "
-                 "temperature_cells",
-                 "normal sides sections_dbu branch_y_dbu coarse_pitch_dbu extraction_pitch_dbu")
+                 "temperature_cells staircase_error_dbu3 overlap_dbu2 gap_width_dbu "
+                 "local_solves local_max_residual",
+                 "path_status gap_status extraction_gap_status normal sides sections_dbu branch_y_dbu coarse_pitch_dbu extraction_pitch_dbu")
     performance = table(output / "performance.csv", KEY, KEYS, "wall_s peak_rss_kib extraction_cells")
     convergence = table(output / "reference_convergence.csv", "fixture revision metric",
                         list(product(FIXTURES, REVISIONS, METRICS)), "mid_minus_initial fine_minus_mid")
@@ -193,6 +233,10 @@ def check_reports(inputs, output):
         for method, level in RUNS:
             key = f, r, method, level
             check_measurement(key, rows[key], case, rows[f, r, "reference", "fine"])
+            check_geometry_and_flows(key, rows[key], case)
+            if f == "shared_reversed":
+                for field in METRICS:
+                    near(rows[key][field], rows["shared", r, method, level][field], (key, field))
             perf = performance[key]
             require(perf["wall_s"] > 0 and perf["peak_rss_kib"] > 0, f"{key}: timing or RSS")
             count = perf["extraction_cells"]
@@ -243,6 +287,8 @@ class Acceptance(unittest.TestCase):
             result = subprocess.run([DRIVER, "--fixtures", inputs, "--output", output])
             self.assertEqual(result.returncode, 0, "comparison run failed")
             check_reports(inputs, output)
+            # Publish only the tables just checked, outside the disposable run directory.
+            shutil.copytree(output, Path.cwd() / "evidence", dirs_exist_ok=True)
 
 
 class ReportValidation(unittest.TestCase):
