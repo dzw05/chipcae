@@ -1,28 +1,33 @@
 #pragma once
 #include <QJsonObject>
 #include <QWidget>
+#include <memory>
 class vtkMapper;
 class vtkScalarBarActor;
 namespace chipcae::desktop::screen_compare_v1 {
 struct ValidationResult {
     bool accepted = false;
     QString path;
-    QString reason = "compare component not implemented";
+    QString reason;
 };
 class CompareViewPort {
 public:
     virtual ~CompareViewPort() = default;
     virtual void locate(const QJsonObject&) = 0;
 };
-// TEST-FIRST compile scaffold only. No display, validation, or rendering implementation.
 class CompareView : public QWidget {
 public:
-    CompareView(CompareViewPort&, CompareViewPort&) {}
-    ValidationResult setModel(const QJsonObject&) { return {}; }
-    void locate(const QJsonObject&) {}
-    void selectBaseline(const QString&) {}
-    QJsonObject snapshot() const { return {}; }
-    vtkMapper* mapper(bool) const { return nullptr; }
-    vtkScalarBarActor* scalarBar(bool) const { return nullptr; }
+    CompareView(CompareViewPort&, CompareViewPort&);
+    ~CompareView() override;
+    ValidationResult setModel(const QJsonObject&);
+    void locate(const QJsonObject&);
+    void selectBaseline(const QString&);
+    QJsonObject snapshot() const;
+    vtkMapper* mapper(bool) const;
+    vtkScalarBarActor* scalarBar(bool) const;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl;
 };
 } // namespace chipcae::desktop::screen_compare_v1
