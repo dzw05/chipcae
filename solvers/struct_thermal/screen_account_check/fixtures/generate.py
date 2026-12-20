@@ -96,8 +96,8 @@ for name, (key, value, item) in faults.items():
 
 # Original inequalities are probes, not engineering certification.
 import math
-for name, threshold, inclusive in [('relative',3e-10,True), ('global_W',1e-8,False),
-                                    ('cell_W',1e-9,False), ('brief_residual',1e-12,True)]:
+for name, threshold, inclusive in [('relative',3e-10,True), ('global_W',1e-9,False),
+                                    ('cell_W',1e-8,False), ('brief_residual',1e-12,True)]:
     for sign in [1,-1]:
         for pos, value in enumerate([math.nextafter(threshold,0),threshold,math.nextafter(threshold,math.inf)]):
             passed = abs(value) <= threshold if inclusive else abs(value) < threshold

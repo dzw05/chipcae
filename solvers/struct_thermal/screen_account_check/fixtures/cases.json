@@ -7048,8 +7048,8 @@
       },
       "gate": {
         "name": "global_W",
-        "value": 9.999999999999999e-09,
-        "threshold": 1e-08,
+        "value": 9.999999999999999e-10,
+        "threshold": 1e-09,
         "inclusive": false
       }
     },
@@ -7175,8 +7175,8 @@
       },
       "gate": {
         "name": "global_W",
-        "value": 1e-08,
-        "threshold": 1e-08,
+        "value": 1e-09,
+        "threshold": 1e-09,
         "inclusive": false
       }
     },
@@ -7302,8 +7302,8 @@
       },
       "gate": {
         "name": "global_W",
-        "value": 1.0000000000000002e-08,
-        "threshold": 1e-08,
+        "value": 1.0000000000000003e-09,
+        "threshold": 1e-09,
         "inclusive": false
       }
     },
@@ -7429,8 +7429,8 @@
       },
       "gate": {
         "name": "global_W",
-        "value": -9.999999999999999e-09,
-        "threshold": 1e-08,
+        "value": -9.999999999999999e-10,
+        "threshold": 1e-09,
         "inclusive": false
       }
     },
@@ -7556,8 +7556,8 @@
       },
       "gate": {
         "name": "global_W",
-        "value": -1e-08,
-        "threshold": 1e-08,
+        "value": -1e-09,
+        "threshold": 1e-09,
         "inclusive": false
       }
     },
@@ -7683,8 +7683,8 @@
       },
       "gate": {
         "name": "global_W",
-        "value": -1.0000000000000002e-08,
-        "threshold": 1e-08,
+        "value": -1.0000000000000003e-09,
+        "threshold": 1e-09,
         "inclusive": false
       }
     },
@@ -7810,8 +7810,8 @@
       },
       "gate": {
         "name": "cell_W",
-        "value": 9.999999999999999e-10,
-        "threshold": 1e-09,
+        "value": 9.999999999999999e-09,
+        "threshold": 1e-08,
         "inclusive": false
       }
     },
@@ -7937,8 +7937,8 @@
       },
       "gate": {
         "name": "cell_W",
-        "value": 1e-09,
-        "threshold": 1e-09,
+        "value": 1e-08,
+        "threshold": 1e-08,
         "inclusive": false
       }
     },
@@ -8064,8 +8064,8 @@
       },
       "gate": {
         "name": "cell_W",
-        "value": 1.0000000000000003e-09,
-        "threshold": 1e-09,
+        "value": 1.0000000000000002e-08,
+        "threshold": 1e-08,
         "inclusive": false
       }
     },
@@ -8191,8 +8191,8 @@
       },
       "gate": {
         "name": "cell_W",
-        "value": -9.999999999999999e-10,
-        "threshold": 1e-09,
+        "value": -9.999999999999999e-09,
+        "threshold": 1e-08,
         "inclusive": false
       }
     },
@@ -8318,8 +8318,8 @@
       },
       "gate": {
         "name": "cell_W",
-        "value": -1e-09,
-        "threshold": 1e-09,
+        "value": -1e-08,
+        "threshold": 1e-08,
         "inclusive": false
       }
     },
@@ -8445,8 +8445,8 @@
       },
       "gate": {
         "name": "cell_W",
-        "value": -1.0000000000000003e-09,
-        "threshold": 1e-09,
+        "value": -1.0000000000000002e-08,
+        "threshold": 1e-08,
         "inclusive": false
       }
     },
