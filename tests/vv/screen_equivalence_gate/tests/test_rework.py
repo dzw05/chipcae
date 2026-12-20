@@ -18,6 +18,18 @@ class Rework(unittest.TestCase):
                 self.assertEqual(result['status'], status)
                 self.assertEqual(result['directionality'], 'unexpressed')
 
+    def test_adiabatic_directionality(self):
+        for angle in (-45, 45):
+            for values, status in ((dict(xmin=0., xmax=0., ymin=0., ymax=0.), 'UNVERIFIED'),
+                                   (dict(xmin=1e-9, xmax=-1e-9, ymin=0., ymax=0.), 'FAIL'),
+                                   (dict(xmin=0., xmax=0., ymin=0.), 'UNVERIFIED')):
+                with self.subTest(angle=angle, values=values):
+                    result = compare_pair(dict(check='adiabatic_sides', values=values,
+                                               representation='diag3', angle_deg=angle))
+                    self.assertEqual(result['status'], status)
+                    self.assertEqual(result['directionality'], 'unexpressed')
+                    self.assertFalse(result['eligible'])
+
     def test_cli_preserves_conflict(self):
         vectors = json.loads((LEAF/'fixtures/acceptance.json').read_text())
         request = next(v['request'] for v in vectors if v['name']=='conflict_retains_both_sources')

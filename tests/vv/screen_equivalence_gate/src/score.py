@@ -19,13 +19,13 @@ def compare_pair(request):
         if request.get('unit')!=expected_unit or not math.isfinite(value):
             return dict(status='FAIL',eligible=False,reason='unit or finite value')
         status='PASS' if (value<=threshold if inclusive else value<threshold) else 'FAIL'
-        if status=='PASS' and result.get('directionality')=='unexpressed':
-            status='UNVERIFIED'
-        return dict(result,status=status,value=request['value'],threshold=threshold)
+        result.update(status=status,value=request['value'],threshold=threshold)
     if check=='adiabatic_sides':
         values=request['values']
         statuses=[compare_pair(dict(check='adiabatic_abs',value=v,unit='W'))['status'] for v in values.values()]
         result['status']='FAIL' if 'FAIL' in statuses else 'PASS' if set(values)=={'xmin','xmax','ymin','ymax'} else 'UNVERIFIED'
+    if result['status']=='PASS' and result.get('directionality')=='unexpressed':
+        result['status']='UNVERIFIED'
     return result
 
 
