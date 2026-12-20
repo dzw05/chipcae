@@ -1,0 +1,176 @@
+{
+  "provenance": "Synthetic N3 port vector; audit-data sections 1,2,5.2; not numerical acceptance",
+  "dimensions": [
+    100,
+    100,
+    100
+  ],
+  "axes_m": {
+    "origin": [
+      0,
+      0,
+      0
+    ],
+    "step_m": [
+      1e-05,
+      2e-05,
+      3e-05
+    ]
+  },
+  "value_rule": "300 + (cv_id % 24) / 4",
+  "binding": {
+    "result_id": "result-Synthetic-001",
+    "attempt_id": "attempt-001",
+    "generation": "generation-1",
+    "native_version": "native-test/1",
+    "selection_mesh_sig": "780b386c18c750db5d415c4c03fd5d4ce1a600d21452ac1a38c655d641a5fbde",
+    "native_mesh_sig": "8799bd024c996bd319652dafff78b49ac8433e4347774c6385dfbee83a85e426",
+    "method": "cc_struct_tpfa/1",
+    "capability_version": "UNVERIFIED",
+    "die_id": "Die-A",
+    "material_side": "silicon-A",
+    "read_method": "cv-cell/1"
+  },
+  "dies": [
+    {
+      "die_id": "Die-A",
+      "native_region_id": 7,
+      "material_side": "silicon-A",
+      "read_method": "cv-cell/1",
+      "power_W": 1
+    },
+    {
+      "die_id": "die-a",
+      "native_region_id": 9,
+      "material_side": "silicon-a",
+      "read_method": "cv-cell/1",
+      "power_W": 0
+    }
+  ],
+  "summary": {
+    "peak_C": 32.5,
+    "mean_C": 30.25,
+    "peak_rise_ambient_K": 7.5,
+    "ambient_C": 25,
+    "temperature_kind": "stored_C"
+  },
+  "expected": {
+    "count": 1000000,
+    "ranges": [
+      [
+        0,
+        65536
+      ],
+      [
+        65536,
+        131072
+      ],
+      [
+        131072,
+        196608
+      ],
+      [
+        196608,
+        262144
+      ],
+      [
+        262144,
+        327680
+      ],
+      [
+        327680,
+        393216
+      ],
+      [
+        393216,
+        458752
+      ],
+      [
+        458752,
+        524288
+      ],
+      [
+        524288,
+        589824
+      ],
+      [
+        589824,
+        655360
+      ],
+      [
+        655360,
+        720896
+      ],
+      [
+        720896,
+        786432
+      ],
+      [
+        786432,
+        851968
+      ],
+      [
+        851968,
+        917504
+      ],
+      [
+        917504,
+        983040
+      ],
+      [
+        983040,
+        1000000
+      ]
+    ],
+    "die_ids": [
+      "Die-A",
+      "die-a"
+    ],
+    "format_vectors": [
+      {
+        "bits": "4039000000000000",
+        "text": "25.00"
+      },
+      {
+        "bits": "4040400000000000",
+        "text": "32.50"
+      },
+      {
+        "bits": "8000000000000000",
+        "text": "-0.00"
+      },
+      {
+        "bits": "3fc0000000000000",
+        "text": "0.13"
+      }
+    ],
+    "value_bits_period": [
+      "4072c00000000000",
+      "4072c40000000000",
+      "4072c80000000000",
+      "4072cc0000000000",
+      "4072d00000000000",
+      "4072d40000000000",
+      "4072d80000000000",
+      "4072dc0000000000",
+      "4072e00000000000",
+      "4072e40000000000",
+      "4072e80000000000",
+      "4072ec0000000000",
+      "4072f00000000000",
+      "4072f40000000000",
+      "4072f80000000000",
+      "4072fc0000000000",
+      "4073000000000000",
+      "4073040000000000",
+      "4073080000000000",
+      "40730c0000000000",
+      "4073100000000000",
+      "4073140000000000",
+      "4073180000000000",
+      "40731c0000000000"
+    ]
+  },
+  "chunk_size": 65536,
+  "confirmed_preview_sha256": "f2930a47d6aa7592ebe06598200a6de84a8c288e95ccfc6e1bee5d6c4e3f7509"
+}

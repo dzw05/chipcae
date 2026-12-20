@@ -1,0 +1,314 @@
+{
+  "provenance": "Independently prewritten rejection expectations; protocol section 3 codes. Internal reason strings only.",
+  "before": {
+    "die_id": "Die-A",
+    "revision": 1,
+    "result_id": "result-Synthetic-001"
+  },
+  "cases": [
+    {
+      "name": "missing_required",
+      "code": "INPUT_INVALID",
+      "reason": "missing required field: binding.native_version",
+      "display": "不可用",
+      "active": false,
+      "submit_calls": 0
+    },
+    {
+      "name": "corrupt_attachment",
+      "code": "INTEGRITY_FAILED",
+      "reason": "attachment digest mismatch: artifacts/audit.h5",
+      "display": "不可用",
+      "active": false,
+      "submit_calls": 0
+    },
+    {
+      "name": "old_session",
+      "code": "STALE_FIELD",
+      "reason": "session_id does not match current session",
+      "display": "不可用",
+      "active": false,
+      "submit_calls": 0
+    },
+    {
+      "name": "stale_field",
+      "code": "STALE_FIELD",
+      "reason": "active field generation is stale",
+      "display": "不可用",
+      "active": false,
+      "submit_calls": 0
+    },
+    {
+      "name": "different_axis",
+      "code": "INTEGRITY_FAILED",
+      "reason": "actual axes differ from confirmed preview",
+      "display": "不可用",
+      "active": false,
+      "submit_calls": 0
+    },
+    {
+      "name": "duplicate_die",
+      "code": "INTEGRITY_FAILED",
+      "reason": "duplicate die_id: Die-A",
+      "display": "不可用",
+      "active": false,
+      "submit_calls": 0
+    },
+    {
+      "name": "duplicate_key",
+      "code": "INPUT_INVALID",
+      "reason": "duplicate JSON key: native",
+      "display": "不可用",
+      "active": false,
+      "submit_calls": 0
+    },
+    {
+      "name": "unknown_key",
+      "code": "INPUT_INVALID",
+      "reason": "unknown model key: surprise",
+      "display": "不可用",
+      "active": false,
+      "submit_calls": 0
+    },
+    {
+      "name": "wrong_type",
+      "code": "INPUT_INVALID",
+      "reason": "binding.native_version must be a string",
+      "display": "不可用",
+      "active": false,
+      "submit_calls": 0
+    },
+    {
+      "name": "unsupported_schema",
+      "code": "UNSUPPORTED",
+      "reason": "unsupported schema: screen-model/999",
+      "display": "不可用",
+      "active": false,
+      "submit_calls": 0
+    },
+    {
+      "name": "invalid_enum",
+      "code": "UNSUPPORTED",
+      "reason": "unsupported read_method: CV-CELL/1",
+      "display": "不可用",
+      "active": false,
+      "submit_calls": 0
+    },
+    {
+      "name": "wrong_side",
+      "code": "INTEGRITY_FAILED",
+      "reason": "material side mismatch: Die-A",
+      "display": "不可用",
+      "active": false,
+      "submit_calls": 0
+    },
+    {
+      "name": "invalid_dtype",
+      "code": "INTEGRITY_FAILED",
+      "reason": "invalid dtype: /cv/T_cell_K",
+      "display": "不可用",
+      "active": false,
+      "submit_calls": 0
+    },
+    {
+      "name": "invalid_endian",
+      "code": "INTEGRITY_FAILED",
+      "reason": "invalid endian: /cv/T_cell_K",
+      "display": "不可用",
+      "active": false,
+      "submit_calls": 0
+    },
+    {
+      "name": "invalid_shape",
+      "code": "INTEGRITY_FAILED",
+      "reason": "invalid shape: /cv/T_cell_K",
+      "display": "不可用",
+      "active": false,
+      "submit_calls": 0
+    },
+    {
+      "name": "truncated",
+      "code": "INTEGRITY_FAILED",
+      "reason": "truncated attachment: artifacts/audit.h5",
+      "display": "不可用",
+      "active": false,
+      "submit_calls": 0
+    },
+    {
+      "name": "unsafe_path",
+      "code": "INTEGRITY_FAILED",
+      "reason": "unsafe attachment path: ../audit.h5",
+      "display": "不可用",
+      "active": false,
+      "submit_calls": 0
+    },
+    {
+      "name": "symlink",
+      "code": "INTEGRITY_FAILED",
+      "reason": "forbidden symbolic link: artifacts/audit.h5",
+      "display": "不可用",
+      "active": false,
+      "submit_calls": 0
+    },
+    {
+      "name": "hardlink",
+      "code": "INTEGRITY_FAILED",
+      "reason": "forbidden hard link alias: artifacts/audit.h5",
+      "display": "不可用",
+      "active": false,
+      "submit_calls": 0
+    },
+    {
+      "name": "external_dataset",
+      "code": "INTEGRITY_FAILED",
+      "reason": "external dataset: /cv/T_cell_K",
+      "display": "不可用",
+      "active": false,
+      "submit_calls": 0
+    },
+    {
+      "name": "virtual_dataset",
+      "code": "INTEGRITY_FAILED",
+      "reason": "virtual dataset: /cv/T_cell_K",
+      "display": "不可用",
+      "active": false,
+      "submit_calls": 0
+    },
+    {
+      "name": "replacement",
+      "code": "INTEGRITY_FAILED",
+      "reason": "attachment replaced after open: artifacts/audit.h5",
+      "display": "不可用",
+      "active": false,
+      "submit_calls": 0
+    },
+    {
+      "name": "nan",
+      "code": "INTEGRITY_FAILED",
+      "reason": "nonfinite value: /cv/T_cell_K",
+      "display": "不可用",
+      "active": false,
+      "submit_calls": 0
+    },
+    {
+      "name": "inf",
+      "code": "INTEGRITY_FAILED",
+      "reason": "nonfinite value: /cv/T_cell_K",
+      "display": "不可用",
+      "active": false,
+      "submit_calls": 0
+    },
+    {
+      "name": "negative_volume",
+      "code": "INTEGRITY_FAILED",
+      "reason": "nonpositive volume: /cv/volume_m3",
+      "display": "不可用",
+      "active": false,
+      "submit_calls": 0
+    },
+    {
+      "name": "overflow",
+      "code": "INTEGRITY_FAILED",
+      "reason": "cell count product overflow",
+      "display": "不可用",
+      "active": false,
+      "submit_calls": 0
+    },
+    {
+      "name": "missing_cv",
+      "code": "INTEGRITY_FAILED",
+      "reason": "missing cv_id reference",
+      "display": "不可用",
+      "active": false,
+      "submit_calls": 0
+    },
+    {
+      "name": "duplicate_cv",
+      "code": "INTEGRITY_FAILED",
+      "reason": "duplicate cv_id reference",
+      "display": "不可用",
+      "active": false,
+      "submit_calls": 0
+    },
+    {
+      "name": "missing_region",
+      "code": "INTEGRITY_FAILED",
+      "reason": "missing native_region_id reference",
+      "display": "不可用",
+      "active": false,
+      "submit_calls": 0
+    },
+    {
+      "name": "ambiguous_region",
+      "code": "IDENTITY_AMBIGUOUS",
+      "reason": "ambiguous die ownership",
+      "display": "不可用",
+      "active": false,
+      "submit_calls": 0
+    },
+    {
+      "name": "nonmonotone_axis",
+      "code": "INTEGRITY_FAILED",
+      "reason": "axis must be strictly increasing: /struct/x_m",
+      "display": "不可用",
+      "active": false,
+      "submit_calls": 0
+    },
+    {
+      "name": "native_preimage",
+      "code": "INTEGRITY_FAILED",
+      "reason": "native signature preimage mismatch",
+      "display": "不可用",
+      "active": false,
+      "submit_calls": 0
+    },
+    {
+      "name": "selection_preimage",
+      "code": "INTEGRITY_FAILED",
+      "reason": "selection signature preimage mismatch",
+      "display": "不可用",
+      "active": false,
+      "submit_calls": 0
+    },
+    {
+      "name": "model_preimage",
+      "code": "INTEGRITY_FAILED",
+      "reason": "model signature preimage mismatch",
+      "display": "不可用",
+      "active": false,
+      "submit_calls": 0
+    },
+    {
+      "name": "trusted_result",
+      "code": "INTEGRITY_FAILED",
+      "reason": "result identity differs from publication",
+      "display": "不可用",
+      "active": false,
+      "submit_calls": 0
+    },
+    {
+      "name": "preview_digest",
+      "code": "INTEGRITY_FAILED",
+      "reason": "preview digest differs from user confirmation",
+      "display": "不可用",
+      "active": false,
+      "submit_calls": 0
+    },
+    {
+      "name": "missing_reference",
+      "code": "REFERENCE_MISSING",
+      "reason": "stored temperature reference is missing",
+      "display": "不可用",
+      "active": false,
+      "submit_calls": 0
+    },
+    {
+      "name": "absolute_K_summary",
+      "code": "INTEGRITY_FAILED",
+      "reason": "absolute_K leaked into stored Celsius summary",
+      "display": "不可用",
+      "active": false,
+      "submit_calls": 0
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+cmake_minimum_required(VERSION 3.20)
+project(ScreenFieldReaderAcceptance LANGUAGES C CXX)
+option(CHIPCAE_BUILD_TESTS "Build reader acceptance" ON)
+option(CHIPCAE_WARNINGS_AS_ERRORS "Treat warnings as errors" ON)
+set(CHIPCAE_SDK_PREFIX "$ENV{CHIPCAE_SDK_PREFIX}" CACHE PATH "Desktop dependency prefix")
+if(CHIPCAE_SDK_PREFIX)
+    list(PREPEND CMAKE_PREFIX_PATH "${CHIPCAE_SDK_PREFIX}")
+endif()
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Widgets)
+find_package(VTK REQUIRED COMPONENTS CommonCore CommonDataModel IOHDF)
+find_package(HDF5 REQUIRED COMPONENTS C)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+execute_process(COMMAND "${Python3_EXECUTABLE}" -c "import h5py, numpy"
+    RESULT_VARIABLE fixture_dependencies)
+if(NOT fixture_dependencies EQUAL 0)
+    message(FATAL_ERROR "Reader fixtures require Python h5py and numpy")
+endif()
+# This interface contains compilation stubs only during the TEST-FIRST pass.
+add_library(screen_field_reader INTERFACE)
+target_compile_features(screen_field_reader INTERFACE cxx_std_20)
+target_include_directories(screen_field_reader INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(screen_field_reader INTERFACE Qt6::Widgets)
+if(CHIPCAE_BUILD_TESTS)
+    enable_testing()
+    add_executable(screen_reader_acceptance tests/reader_tests.cpp)
+    target_link_libraries(screen_reader_acceptance PRIVATE screen_field_reader
+        HDF5::HDF5 VTK::CommonDataModel VTK::IOHDF)
+    target_compile_options(screen_reader_acceptance PRIVATE
+        $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall;-Wextra;-Wpedantic>
+        $<$<AND:$<BOOL:${CHIPCAE_WARNINGS_AS_ERRORS}>,$<CXX_COMPILER_ID:GNU,Clang,AppleClang>>:-Werror>
+        $<$<CXX_COMPILER_ID:MSVC>:/W4>
+        $<$<AND:$<BOOL:${CHIPCAE_WARNINGS_AS_ERRORS}>,$<CXX_COMPILER_ID:MSVC>>:/WX>)
+    add_test(NAME screen_desktop_reader COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_acceptance.py"
+        --fixtures "${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+        --output "${CMAKE_CURRENT_BINARY_DIR}/reader-output"
+        --reader "$<TARGET_FILE:screen_reader_acceptance>")
+    set_tests_properties(screen_desktop_reader PROPERTIES TIMEOUT 300
+        LABELS "screen;M7;tierA" ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
