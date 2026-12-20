@@ -1,5 +1,6 @@
 #include "protocol.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <jsoncons/json_cursor.hpp>
 #include <map>
@@ -87,32 +88,43 @@ Json envelope(const Json& c, std::string_view status) {
     return r;
 }
 Json reject(const Json& c, const Rejection& e) {
-    Json item = Json::object();
-    item["code"] = e.code;
-    item["affected_object"] = Json::object();
-    item["affected_object"]["type"] = e.kind;
-    item["affected_object"]["id"] = e.id.empty() ? Json::null() : Json(e.id);
-    item["field"] = e.field;
-    item["reason"] = e.what();
-    item["next_action"] = "inspect original evidence and correct the addressed field";
-    const std::map<std::string, std::string> scopes{{"BUDGET_EXCEEDED", "dispatch"},
-                                                    {"BUSY", "dispatch"},
-                                                    {"STALE_FIELD", "query"},
-                                                    {"POINT_MISSING", "point"},
-                                                    {"IDENTITY_AMBIGUOUS", "mapping"},
-                                                    {"REFERENCE_MISSING", "temperature"},
-                                                    {"RESULT_UNAVAILABLE", "read"},
-                                                    {"INTEGRITY_FAILED", "publication"},
-                                                    {"PERSISTENCE_FAILED", "publication"},
-                                                    {"EXECUTION_FAILED", "execution"},
-                                                    {"CANCELLED", "publication"},
-                                                    {"VERIFICATION_FAILED", "publication"}};
-    item["scope"] = scopes.contains(e.code) ? scopes.at(e.code) : "request";
+    try {
+        validate_error_code(e.code);
+    } catch (const Rejection& unknown) {
+        return reject(c, unknown);
+    }
+    auto item = [](const Rejection& error) {
+        Json value = Json::object();
+        value["code"] = error.code;
+        value["affected_object"] = Json::object();
+        value["affected_object"]["type"] = error.kind;
+        value["affected_object"]["id"] = error.id.empty() ? Json::null() : Json(error.id);
+        value["field"] = error.field;
+        value["reason"] = error.what();
+        value["next_action"] = "inspect original evidence and correct the addressed field";
+        const std::map<std::string, std::string> scopes{{"BUDGET_EXCEEDED", "dispatch"},
+                                                        {"BUSY", "dispatch"},
+                                                        {"STALE_FIELD", "query"},
+                                                        {"POINT_MISSING", "point"},
+                                                        {"IDENTITY_AMBIGUOUS", "mapping"},
+                                                        {"REFERENCE_MISSING", "temperature"},
+                                                        {"RESULT_UNAVAILABLE", "read"},
+                                                        {"INTEGRITY_FAILED", "publication"},
+                                                        {"PERSISTENCE_FAILED", "publication"},
+                                                        {"EXECUTION_FAILED", "execution"},
+                                                        {"CANCELLED", "publication"},
+                                                        {"VERIFICATION_FAILED", "publication"}};
+        value["scope"] = scopes.contains(error.code) ? scopes.at(error.code) : "request";
+        return value;
+    };
+    const auto primary = item(e);
     Json r = envelope(c, "rejected");
-    for (const auto& p : item.object_range())
+    for (const auto& p : primary.object_range())
         r[p.key()] = p.value();
     r["errors"] = Json::array();
-    r["errors"].push_back(item);
+    r["errors"].push_back(primary);
+    for (const auto& error : e.related)
+        r["errors"].push_back(item(error));
     return r;
 }
 void validate_error_code(std::string_view code) {
@@ -140,16 +152,36 @@ void validate_error_code(std::string_view code) {
 }
 void validate_envelope(const Json& c) {
     const auto id = text(c, "request_id");
+    std::vector<Rejection> errors;
     auto fail = [&](std::string code, std::string field, std::string reason) {
-        throw Rejection(code, "envelope", id, field, reason);
+        if (std::none_of(
+                errors.begin(), errors.end(), [&](const auto& e) { return e.field == field; }))
+            errors.emplace_back(code, "envelope", id, field, reason);
     };
-    if (!c.is_object())
+    auto finish = [&] {
+        if (errors.empty())
+            return;
+        std::sort(errors.begin(), errors.end(), [](const auto& a, const auto& b) {
+            return std::tie(a.field, a.code) < std::tie(b.field, b.code);
+        });
+        auto primary = errors.front();
+        primary.related.assign(errors.begin() + 1, errors.end());
+        throw primary;
+    };
+    if (!c.is_object()) {
         fail("INPUT_INVALID", "", "expected object");
+        finish();
+    }
     for (const auto* key : {"schema", "project_id", "request_id", "op"})
         if (text(c, key).empty())
             fail("INPUT_INVALID", std::string("/") + key, "required nonempty string");
-    if (text(c, "schema") != "screen/1")
-        fail("UNSUPPORTED", "/schema", "supported schema: screen/1");
+    finish();
+    if (text(c, "schema") != "screen/1") {
+        fail("UNSUPPORTED",
+             "/schema",
+             "received " + text(c, "schema") + "; supported schema: screen/1");
+        finish();
+    }
     const auto op = text(c, "op");
     std::set<std::string> allowed{"schema", "project_id", "request_id", "op"};
     auto add = [&](std::initializer_list<const char*> names) {
@@ -181,8 +213,10 @@ void validate_envelope(const Json& c) {
         add({"generation", "method"});
     else if (op == "evaluate")
         add({"result_id", "die_id", "limit_C", "baseline_result_id", "rule_version"});
-    else if (op != "reopen")
-        fail("UNSUPPORTED", "/op", "unsupported operation");
+    else if (op != "reopen") {
+        fail("UNSUPPORTED", "/op", "unsupported operation: " + op);
+        finish();
+    }
     for (const auto& p : c.object_range())
         if (!allowed.contains(std::string(p.key())))
             fail("INPUT_INVALID", "/" + std::string(p.key()), "unknown key");
@@ -208,24 +242,29 @@ void validate_envelope(const Json& c) {
         if (c.contains(k) && text(c, k).empty())
             fail("INPUT_INVALID", std::string("/") + k, "required nonempty string");
     if (op == "preview" || op == "submit") {
-        if (!c.at("design_parent_id").is_null() && text(c, "design_parent_id").empty())
+        if (c.contains("design_parent_id") && !c.at("design_parent_id").is_null() &&
+            text(c, "design_parent_id").empty())
             fail("INPUT_INVALID", "/design_parent_id", "parent must be null or a nonempty string");
-        if (!c.at("case").is_object())
+        if (c.contains("case") && !c.at("case").is_object())
             fail("INPUT_INVALID", "/case", "expected object");
-        if (!c.at("budget").is_object())
+        if (c.contains("budget") && !c.at("budget").is_object())
             fail("INPUT_INVALID", "/budget", "expected object");
-        if (!c.at("probes").is_array())
+        if (c.contains("probes") && !c.at("probes").is_array())
             fail("INPUT_INVALID", "/probes", "expected list");
-        const std::set<std::string> budget_keys{"heat_solves", "mesh_cells", "total_heat_cells"};
-        for (const auto& p : c.at("budget").object_range())
-            if (!budget_keys.contains(std::string(p.key())))
-                fail("INPUT_INVALID", "/budget/" + std::string(p.key()), "unknown budget key");
-        for (const auto& k : budget_keys) {
-            if (!c.at("budget").contains(k) || !c.at("budget").at(k).is_number())
-                fail("INPUT_INVALID", "/budget/" + k, "safe nonnegative integer required");
-            const auto v = c.at("budget").at(k).as<double>();
-            if (!std::isfinite(v) || v < 0 || v > 9007199254740991.0 || std::floor(v) != v)
-                fail("INPUT_INVALID", "/budget/" + k, "safe nonnegative integer required");
+        if (c.contains("budget") && c.at("budget").is_object()) {
+            const std::set<std::string> keys{"heat_solves", "mesh_cells", "total_heat_cells"};
+            for (const auto& p : c.at("budget").object_range())
+                if (!keys.contains(std::string(p.key())))
+                    fail("INPUT_INVALID", "/budget/" + std::string(p.key()), "unknown budget key");
+            for (const auto& k : keys) {
+                if (!c.at("budget").contains(k) || !c.at("budget").at(k).is_number()) {
+                    fail("INPUT_INVALID", "/budget/" + k, "safe nonnegative integer required");
+                    continue;
+                }
+                const auto v = c.at("budget").at(k).as<double>();
+                if (!std::isfinite(v) || v < 0 || v > 9007199254740991.0 || std::floor(v) != v)
+                    fail("INPUT_INVALID", "/budget/" + k, "safe nonnegative integer required");
+            }
         }
         for (const auto* k : {"source_hash",
                               "input_hash",
@@ -242,5 +281,14 @@ void validate_envelope(const Json& c) {
     }
     if (op == "read" && c.contains("field") && !c.at("field").is_object())
         fail("INPUT_INVALID", "/field", "expected active field binding object");
+    if (op == "evaluate") {
+        if (c.contains("limit_C") && !c.at("limit_C").is_null() &&
+            (!c.at("limit_C").is_number() || !std::isfinite(c.at("limit_C").as<double>())))
+            fail("INPUT_INVALID", "/limit_C", "finite limit or explicit null required");
+        if (c.contains("baseline_result_id") && !c.at("baseline_result_id").is_null() &&
+            text(c, "baseline_result_id").empty())
+            fail("INPUT_INVALID", "/baseline_result_id", "result ID or explicit null required");
+    }
+    finish();
 }
 } // namespace chipcae::screen

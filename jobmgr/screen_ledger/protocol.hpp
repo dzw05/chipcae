@@ -3,10 +3,12 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <vector>
 namespace chipcae::screen {
 using Json = jsoncons::json;
 struct Rejection : std::runtime_error {
     std::string code, kind, id, field;
+    std::vector<Rejection> related;
     Rejection(
         std::string code, std::string kind, std::string id, std::string field, std::string reason);
 };
