@@ -30,6 +30,8 @@ struct ResultV1 {
     bool accepted = false, eligible = false;
     std::string error, source, mapping, discretization, equivalence, owner, criterion;
     std::vector<std::string> connections;
+    // One source per connection, in the same order.
+    std::vector<std::string> connection_sources;
     std::vector<double> cell_volumes, through_area, residual_area, added_area;
     std::optional<double> conductance;
     std::size_t duplicate_contributions = 0;

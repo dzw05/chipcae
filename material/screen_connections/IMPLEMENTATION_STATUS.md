@@ -7,8 +7,8 @@ capability is enabled: every assessment remains eligible=false.
 The static library uses an x sweep and merged y intervals, independent of the
 acceptance driver's partition integration. It unions distinct features before
 volume accounting and subtracts projected geometry from the proven-area ledger.
-Existing 54-vector assertions are unchanged. The test-first stub remains as
-historical source but is no longer linked.
+The current aggregate executes 74 vectors (59 inherited and 15 review regressions).
+The test-first stub remains as historical source but is no longer linked.
 
 Limitations requiring further implementation or adjudication:
 
@@ -25,16 +25,16 @@ Limitations requiring further implementation or adjudication:
   the conflict as separate evidence. The upstream source is outside this card's
   write scope; it has not been modified.
 - No production Expected error API, versioned connection/projection records,
-  real per-layer contact graph, dielectric interval cross-check, cross-material
+  real per-layer contact graph, cross-material
   half-cell resistance, protocol serialization/digests, replay semantics,
   fixture generator or expanded coverage manifest has been implemented here.
 - The inherited vectors are not complete brief coverage. In particular their
-  gap/island cases also change pad evidence; they do not prove geometric
-  connectivity discrimination. A passing aggregate must not conceal that gap.
+  gap/island cases retain identical pad evidence and distinguish disconnected
+  geometry from the continuous strip. Broader real-contact coverage is still absent.
 - Trace Mapping merge/review/signatures, engineering tolerance and method
   checker double signatures remain unverified. No formal acceptance is claimed.
 
-Validation of implementation commit 5ae5e2b8:
+Historical validation of implementation commit 5ae5e2b8 (54 vectors at that revision):
 
 - Pinned clang-format 23.1.5 write and dry-run --Werror: exit 0.
 - Release configure and build, GNU warnings with Werror: exit 0.
@@ -46,3 +46,13 @@ Validation of implementation commit 5ae5e2b8:
 - Shim selected host=box fallback profile=unsupported-source. No BF1 formal
   receipt or formal performance result was produced. No result was rerun to
   replace a failure. No push.
+
+Current review revision:
+
+- Via dielectric indices must exactly match the ordered non-copper interior layers
+  between the named endpoints, following the existing ECAD reader convention.
+- Proven features require a unique matching via ID, matching endpoints and complete
+  source fields. Sources are retained per connection; unrelated via order has no effect.
+- Nonfinite cell volumes and conductance intermediates/results are rejected.
+- Release build and the related aggregate passed on box with 74 vectors; this
+  synthetic validation does not replace formal acceptance or CI ci-ok.

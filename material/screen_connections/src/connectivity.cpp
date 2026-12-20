@@ -88,7 +88,7 @@ ResultV1 assess_v1(const InputV1& in) {
     if (!std::is_sorted(in.block_ids.begin(), in.block_ids.end()) ||
         std::adjacent_find(in.block_ids.begin(), in.block_ids.end()) != in.block_ids.end())
         return reject("block order");
-    std::set<std::string> layers, identities;
+    std::set<std::string> layers, identities, via_ids;
     for (const auto& l : in.model.layers)
         if (l.name.empty() || !layers.insert(l.name).second || l.material.empty() ||
             !std::isfinite(l.thickness_m) || l.thickness_m <= 0)
@@ -102,9 +102,14 @@ ResultV1 assess_v1(const InputV1& in) {
         auto first = find(v.start_layer), last = find(v.end_layer);
         if (first == in.model.layers.end() || last == in.model.layers.end() || first >= last)
             return reject("invalid via interval");
-        if (out.source.empty())
-            out.source = v.id + "/" + v.padstack + "/" + std::to_string(v.parse_index) + "/" +
-                         v.plating_source + "/" + v.plating_reference;
+        std::vector<std::size_t> expected;
+        for (auto layer = first + 1; layer < last; ++layer)
+            if (!layer->copper)
+                expected.push_back(static_cast<std::size_t>(layer - in.model.layers.begin()));
+        if (v.dielectric_layers != expected)
+            return reject("invalid via dielectric interval");
+        if (v.id.empty() || !via_ids.insert(v.id).second)
+            return reject("invalid via identity");
     }
     const auto nz = in.model.layers.size() - 1;
     if (in.nx == 0 || in.ny == 0 ||
@@ -128,10 +133,27 @@ ResultV1 assess_v1(const InputV1& in) {
     std::optional<std::pair<std::size_t, std::size_t>> interval;
     std::vector<bool> proven_features;
     for (const auto& f : in.features) {
+        const auto via = std::find_if(in.model.vias.begin(),
+                                      in.model.vias.end(),
+                                      [&](const auto& v) { return v.id == f.id; });
+        const auto source = via == in.model.vias.end()
+                                ? std::string{}
+                                : via->id + "/" + via->padstack + "/" +
+                                      std::to_string(via->parse_index) + "/" + via->plating_source +
+                                      "/" + via->plating_reference;
+        if (out.source.empty() && !source.empty())
+            out.source = source;
         const bool proof = f.lower_contact.value_or(false) && f.upper_contact.value_or(false) &&
                            connected(f.copper);
         proven_features.push_back(proof);
         if (proof) {
+            if (via == in.model.vias.end() || via->padstack.empty() ||
+                via->plating_source.empty() || via->plating_reference.empty())
+                return reject("missing connection source");
+            if (via->start_layer != in.model.layers[f.first].name ||
+                via->end_layer != in.model.layers[f.last].name)
+                return reject("connection interval mismatch");
+
             const auto span = std::make_pair(f.first, f.last);
             if (interval && *interval != span)
                 return reject("unsupported differing connection intervals");
@@ -152,8 +174,15 @@ ResultV1 assess_v1(const InputV1& in) {
             all.insert(all.end(), f.copper.begin(), f.copper.end());
             if (proven_features[index]) {
                 proven.insert(proven.end(), f.copper.begin(), f.copper.end());
-                if (k == f.first && area(f.copper, domain) > 0)
+                if (k == f.first && area(f.copper, domain) > 0) {
                     out.connections.push_back(f.id);
+                    const auto via = std::find_if(in.model.vias.begin(),
+                                                  in.model.vias.end(),
+                                                  [&](const auto& v) { return v.id == f.id; });
+                    out.connection_sources.push_back(
+                        via->id + "/" + via->padstack + "/" + std::to_string(via->parse_index) +
+                        "/" + via->plating_source + "/" + via->plating_reference);
+                }
             }
         }
         const double total = area(all, domain), through = area(proven, domain);
@@ -163,20 +192,25 @@ ResultV1 assess_v1(const InputV1& in) {
         out.residual_area[k] = total - through;
         out.added_area[k] = area(combined, domain) - area(in.projected, domain);
         for (unsigned i = 0; i < in.nx; ++i)
-            for (unsigned j = 0; j < in.ny; ++j)
-                out.cell_volumes[(static_cast<std::size_t>(i) * in.ny + j) * nz + k] =
-                    area(all,
-                         {2.0 * i / in.nx,
-                          2.0 * j / in.ny,
-                          2.0 * (i + 1) / in.nx,
-                          2.0 * (j + 1) / in.ny}) *
-                    in.model.layers[k].thickness_m;
+            for (unsigned j = 0; j < in.ny; ++j) {
+                auto& volume = out.cell_volumes[(static_cast<std::size_t>(i) * in.ny + j) * nz + k];
+                volume = area(all,
+                              {2.0 * i / in.nx,
+                               2.0 * j / in.ny,
+                               2.0 * (i + 1) / in.nx,
+                               2.0 * (j + 1) / in.ny}) *
+                         in.model.layers[k].thickness_m;
+                if (!std::isfinite(volume))
+                    return reject("cell volume overflow");
+            }
     }
     if (!out.connections.empty()) {
         // Supported parallel branches share both endpoints and the supplied length.
-        out.conductance = in.conductivity *
-                          *std::max_element(out.through_area.begin(), out.through_area.end()) /
-                          in.length;
+        const double numerator =
+            in.conductivity * *std::max_element(out.through_area.begin(), out.through_area.end());
+        if (!std::isfinite(numerator) || !std::isfinite(numerator / in.length))
+            return reject("conductance overflow");
+        out.conductance = numerator / in.length;
     }
     out.accepted = true;
     out.mapping = in.known_violation ? "FAIL" : "UNVERIFIED";
