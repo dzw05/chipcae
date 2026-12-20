@@ -117,7 +117,7 @@ Object snapshot(Object& state, const Object& r, const Rules& rules) {
     auto candidate = reply.at("case");
     field = validate(candidate);
     if (!field.empty())
-        return failure("INVALID_INPUT", field, "invalid rule result");
+        return failure("INVALID_INPUT", "/", "invalid rule result at " + field);
     // All identity, ownership and geometry except a requested translation are immutable.
     if (candidate.at("dies").size() != input.at("dies").size())
         return failure("INVALID_INPUT", "/", "changed die binding");
