@@ -164,6 +164,15 @@ void mutations(Suite& suite, const Plan& plan, const Report& good) {
         const auto nx = axes[0].size() - 1;
         std::swap(x.at((nx + 2) * nz + 1), x.at((2 * ny + 1) * nz + 1));
     });
+    suite.test("changed requested power scale", [&] {
+        auto stale = plan;
+        stale.power_scales.at(0) = 0.5;
+        require(subject::review(stale, good) == "FAIL", "stale load accepted");
+    });
+    reject("changed ordinary residual", [](Row& r) { r.solutions.at(0).ordinary_W.at(0) += 1.; });
+    reject("changed rise", [](Row& r) { r.solutions.at(0).rise_K.at(0) += 1.; });
+    reject("changed side verdict", [](Row& r) { r.solutions.at(0).gates.sides.at(1) = "FAIL"; });
+    reject("changed conductance", [](Row& r) { r.conductance.positive[0].at(0) *= 2; });
     reject("changed PC", [](Row& r) { r.measured.pc += ".other"; });
     reject("missing measurement", [](Row& r) { r.measured.exchange_bytes.reset(); });
     reject("unexecuted apply", [](Row& r) { r.measured.applies = 0; });
