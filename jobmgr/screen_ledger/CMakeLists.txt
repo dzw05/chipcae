@@ -48,6 +48,10 @@ if(CHIPCAE_BUILD_TESTS)
     target_link_libraries(screen_ledger_test_executor PRIVATE screen_ledger)
     target_compile_options(screen_ledger_test_executor PRIVATE
         $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall;-Wextra;-Wpedantic;-Werror>)
+    add_executable(screen_ledger_primitives tests/primitives.cpp)
+    target_link_libraries(screen_ledger_primitives PRIVATE screen_ledger)
+    target_compile_options(screen_ledger_primitives PRIVATE
+        $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall;-Wextra;-Wpedantic;-Werror>)
     add_executable(screen_ledger_test_subject tests/subject.cpp)
     target_compile_definitions(screen_ledger_test_subject PRIVATE
         SCREEN_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"

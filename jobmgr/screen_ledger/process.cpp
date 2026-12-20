@@ -42,7 +42,9 @@ std::optional<Identity> identity(long pid) {
     return result;
 #elif defined(__APPLE__)
     struct proc_bsdinfo info{};
-    if (proc_pidinfo(static_cast<int>(pid), PROC_PIDTBSDINFO, 0, &info, sizeof info) != sizeof info)
+    if (proc_pidinfo(
+            static_cast<int>(pid), PROC_PIDTBSDINFO, 0, &info, static_cast<int>(sizeof info)) !=
+        static_cast<int>(sizeof info))
         return std::nullopt;
     return Identity{pid,
                     static_cast<long>(info.pbi_ppid),
