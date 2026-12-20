@@ -1,6 +1,7 @@
 #include "reference.hpp"
 #include "vectors.hpp"
 
+#include <Kokkos_Core.hpp>
 #include <algorithm>
 #include <bit>
 #include <chrono>
@@ -534,7 +535,8 @@ void audit_cases() {
 }
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    Kokkos::ScopeGuard runtime(argc, argv);
     const auto start = std::chrono::steady_clock::now();
     geometry_cases();
     rejection_cases();
