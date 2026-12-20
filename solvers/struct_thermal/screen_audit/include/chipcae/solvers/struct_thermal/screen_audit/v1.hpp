@@ -90,4 +90,5 @@ struct ExactValue {
 };
 Error exact_roundtrip(const std::string&, std::size_t width, ExactValue&);
 Error probe_hdf5(const std::string&);
+Error canonical_digest(const std::string& type, const std::string& metadata, std::string& digest);
 } // namespace chipcae::solvers::struct_thermal::screen_audit::v1

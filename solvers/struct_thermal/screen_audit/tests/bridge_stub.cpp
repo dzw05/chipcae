@@ -317,10 +317,18 @@ json dispatch(const json& request) {
             operator_before.erase(key);
             operator_after.erase(key);
         }
+        std::string old_digest, new_digest;
+        auto old_error =
+            audit::canonical_digest("operator", operator_before.to_string(), old_digest);
+        auto new_error =
+            audit::canonical_digest("operator", operator_after.to_string(), new_digest);
+        if (old_error || new_error)
+            return object({{"error", old_error ? old_error.reason : new_error.reason}});
         bool rhs_same = before.at("rhs_W") == after.at("rhs_W");
-        return object({{"operator_same", operator_before == operator_after},
+        bool operator_same = old_digest == new_digest;
+        return object({{"operator_same", operator_same},
                        {"rhs_same", rhs_same},
-                       {"solution_reusable", rhs_same && operator_before == operator_after}});
+                       {"solution_reusable", rhs_same && operator_same}});
     }
     return object(
         {{"error", "NOT_IMPLEMENTED"}, {"reason", "remaining audit components not implemented"}});
