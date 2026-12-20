@@ -46,7 +46,7 @@ def structured(case):
                 power += p
                 moment = [a+b for a,b in zip(moment,row['load_moment_Wm'])]
         # Deliberately tied temperatures: sorting must keep every CV, including D2.
-        cell = dict(cv_id=len(cells),xyz_m=center,volume_m3=volume,source_W=power,
+        cell = dict(cv_id=len(cells),xyz_m=center,bounds_m=bounds,volume_m3=volume,source_W=power,
                     moment_Wm=moment,die_id=die['die_id'] if die else None,
                     T_cell_K=308.15 + (1 if k else 0))
         cells.append(cell)

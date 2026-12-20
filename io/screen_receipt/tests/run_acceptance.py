@@ -277,6 +277,15 @@ for variant in ('no-spots','full-coverage','partial-intersection','tied-peaks','
                         'full coverage requires null plus reason')
             else:
                 require(die['outside_spot']['peak'] is not None, 'outside search omitted')
+                peak=die['outside_spot']['peak']
+                owner=next(c for c in cells if c['cv_id']==peak['cv_id'])
+                require(all(a*1e6 <= x <= b*1e6 for x,(a,b) in
+                            zip(peak['xyz_um'],owner['bounds_m'])), 'outside peak escaped support')
+                source_die=next(d for d in value['dies'] if d['die_id']==die['die_id'])
+                for spot in source_die['spots']:
+                    r=spot['rect_um']; x,y,_=peak['xyz_um']
+                    require(not (r[0] < x < r[2] and r[1] < y < r[3]),
+                            'outside peak lies in active spot')
 
 
 @case('probe-complete-key-origin-merge')
