@@ -1,0 +1,76 @@
+{
+  "initial": {
+    "retained": [],
+    "rebuilt": [
+      "M",
+      "L",
+      "K",
+      "b",
+      "recovery"
+    ]
+  },
+  "power": {
+    "retained": [
+      "M",
+      "K",
+      "b"
+    ],
+    "rebuilt": [
+      "L",
+      "recovery"
+    ]
+  },
+  "source_move": {
+    "retained": [
+      "K",
+      "b"
+    ],
+    "rebuilt": [
+      "M",
+      "L",
+      "recovery"
+    ]
+  },
+  "cooling": {
+    "retained": [
+      "M",
+      "L"
+    ],
+    "rebuilt": [
+      "K",
+      "b",
+      "recovery"
+    ]
+  },
+  "copper": {
+    "retained": [
+      "M",
+      "L",
+      "b"
+    ],
+    "rebuilt": [
+      "K",
+      "recovery"
+    ]
+  },
+  "axes": {
+    "retained": [],
+    "rebuilt": [
+      "M",
+      "L",
+      "K",
+      "b",
+      "recovery"
+    ]
+  },
+  "joint": {
+    "retained": [],
+    "rebuilt": [
+      "M",
+      "L",
+      "K",
+      "b",
+      "recovery"
+    ]
+  }
+}
