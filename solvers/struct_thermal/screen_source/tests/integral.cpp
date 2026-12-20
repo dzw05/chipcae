@@ -1,11 +1,13 @@
 #include "chipcae/screen_source/source_v1.hpp"
 
+#include <Kokkos_Core.hpp>
 #include <cmath>
 #include <iostream>
 #include <limits>
 #include <numeric>
 using namespace chipcae::screen_source::v1;
 int main() {
+    Kokkos::ScopeGuard runtime;
     int failures = 0;
     auto check = [&](bool pass, const char* name) {
         std::cout << (pass ? "PASS " : "FAIL ") << name << '\n';

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <jsoncons/json.hpp>
+#include <jsoncons/json_cursor.hpp>
 #include <set>
 #include <stdexcept>
 namespace chipcae::screen {
@@ -99,6 +100,34 @@ J validate(const J& c, double& total) {
                 "/case/layers",
                 "invalid layer reference or thickness");
     }
+    keys(c["boundary"],
+         {"ambient_C", "bottom_C", "top_W_m2K", "stress_free_C", "sides", "contact"},
+         "/case/boundary");
+    const auto& bc = c["boundary"];
+    for (auto name : {"ambient_C", "bottom_C", "stress_free_C"})
+        require(number(bc[name], "boundary", std::string("/case/boundary/") + name) >= -273.15,
+                "boundary",
+                "/case/boundary",
+                "invalid absolute temperature");
+    require(bc["bottom_C"] == bc["ambient_C"] &&
+                number(bc["top_W_m2K"], "boundary", "/case/boundary/top_W_m2K") > 0 &&
+                bc["sides"] == J("adiabatic") && bc["contact"] == J("none"),
+            "boundary",
+            "/case/boundary",
+            "unsupported boundary");
+    require(c["metrics"].is_array() && !c["metrics"].empty(),
+            "case",
+            "/case/metrics",
+            "metrics required");
+    std::set<std::string> metrics;
+    for (const auto& metric : c["metrics"].array_range()) {
+        auto name = ident(metric, "/case/metrics");
+        require((name == "die_peak" || name == "hotspot" || name == "ranking") &&
+                    metrics.insert(name).second,
+                "case",
+                "/case/metrics",
+                "unsupported or duplicate metric");
+    }
     const auto& ds = c["dies"];
     require(ds.is_array() && ds.size() > 0 && ds.size() <= 16,
             "case",
@@ -118,6 +147,22 @@ J validate(const J& c, double& total) {
                 id,
                 p,
                 "duplicate identity or missing reference");
+        require(d["display_name"].is_string(), id, p + "/display_name", "string required");
+        for (const auto& other : ds.array_range()) {
+            if (&other == &d)
+                break;
+            if (other["layer_id"] == d["layer_id"]) {
+                const auto& a = other["rect_um"];
+                const auto& b = d["rect_um"];
+                require(!(a[0].as<double>() < b[2].as<double>() &&
+                          b[0].as<double>() < a[2].as<double>() &&
+                          a[1].as<double>() < b[3].as<double>() &&
+                          b[1].as<double>() < a[3].as<double>()),
+                        id,
+                        p + "/rect_um",
+                        "overlapping dies");
+            }
+        }
         rect(d["rect_um"], domain, id, p + "/rect_um", true);
         double power = number(d["power_W"], id, p + "/power_W");
         require(power >= 0, id, p + "/power_W", "negative power");
@@ -207,6 +252,20 @@ std::string power_rules_v1(std::string_view request) {
     out["total_W"] = J::null();
     out["errors"] = J::array();
     try {
+        // Inspect the event stream before DOM parsing can collapse duplicate keys.
+        std::vector<std::set<std::string>> objects;
+        jsoncons::json_string_cursor cursor(request);
+        for (; !cursor.done(); cursor.next()) {
+            const auto& event = cursor.current();
+            if (event.event_type() == jsoncons::staj_event_type::begin_object)
+                objects.emplace_back();
+            else if (event.event_type() == jsoncons::staj_event_type::end_object)
+                objects.pop_back();
+            else if (event.event_type() == jsoncons::staj_event_type::key) {
+                auto key = event.get<std::string>();
+                require(objects.back().insert(key).second, "request", "/" + key, "duplicate key");
+            }
+        }
         J in = J::parse(request);
         keys(in, {"schema", "checker_lock_sha256", "case", "edit"}, "/");
         out["checker_lock_sha256"] = in["checker_lock_sha256"];

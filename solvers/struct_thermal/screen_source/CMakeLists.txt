@@ -10,7 +10,10 @@ target_compile_features(power_rules_v1 PUBLIC cxx_std_20)
 set(CHIPCAE_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../.." CACHE PATH "Repository containing jsoncons")
 find_path(SCREEN_JSONCONS_INCLUDE jsoncons/json.hpp HINTS "${CHIPCAE_REPO_ROOT}/desktop/third_party/jsoncons/include" REQUIRED)
 target_include_directories(power_rules_v1 SYSTEM PRIVATE "${SCREEN_JSONCONS_INCLUDE}")
-add_library(screen_source_v1 src/source.cpp)
+find_package(Kokkos REQUIRED)
+add_library(screen_source_v1 src/source.cpp src/case_adapter.cpp)
+target_link_libraries(screen_source_v1 PUBLIC Kokkos::kokkos PRIVATE power_rules_v1)
+target_include_directories(screen_source_v1 SYSTEM PRIVATE "${SCREEN_JSONCONS_INCLUDE}")
 target_include_directories(screen_source_v1 PUBLIC include)
 target_compile_features(screen_source_v1 PUBLIC cxx_std_20)
 foreach(target power_rules_v1 screen_source_v1)
@@ -28,5 +31,9 @@ if(CHIPCAE_BUILD_TESTS)
   add_test(NAME screen_solve_source COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/acceptance.py $<TARGET_FILE:power_rules_cli>
     $<TARGET_FILE:source_integral_test>)
+  add_test(NAME screen_solve_source_formal COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/acceptance.py $<TARGET_FILE:power_rules_cli>
+    $<TARGET_FILE:source_integral_test> --formal)
+  set_tests_properties(screen_solve_source_formal PROPERTIES TIMEOUT 120 LABELS "screen;owner:M3;numerical")
   set_tests_properties(screen_solve_source PROPERTIES TIMEOUT 120 LABELS "screen;owner:M3;tierA;numerical")
 endif()

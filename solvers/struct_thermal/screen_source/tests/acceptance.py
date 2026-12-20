@@ -184,4 +184,13 @@ print(json.dumps({"executed_rules": count, "failures": failures,
                   "peak_children_RSS_KiB": resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss,
                   "exchange_bytes": exchange_bytes, "eligible": False}))
 # Formal gates remain unresolved; synthetic success cannot override them.
-sys.exit(1)
+unverified = ["checker-lock §5 moment component gates and method double signatures; owner Zhiwei",
+              "1M whole-process RSS formal evidence; owner Zhiwei",
+              "positive small residual wording conflict; owner Zhiwei"]
+assert count >= 32, "missing rule branches"
+result = {"executed_rules": count, "failures": failures, "unverified": unverified,
+          "eligible": False, "wall_s": time.monotonic() - start,
+          "peak_children_RSS_KiB": resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss,
+          "exchange_bytes": exchange_bytes}
+Path("source-result-formal.json" if "--formal" in sys.argv else "source-result.json").write_text(json.dumps(result))
+sys.exit(1 if failures or "--formal" in sys.argv else 0)

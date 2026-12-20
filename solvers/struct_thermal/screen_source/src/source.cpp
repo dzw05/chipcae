@@ -1,5 +1,6 @@
 #include "chipcae/screen_source/source_v1.hpp"
 
+#include <Kokkos_Core.hpp>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -93,6 +94,7 @@ Result integrate(const std::vector<double>& x,
         r.integrated_W.push_back(integrated);
         r.support_m3.push_back(volume);
     }
+    std::vector<double> volumes(count);
     for (std::size_t j = 0; j + 1 < y.size(); ++j)
         for (std::size_t i = 0; i + 1 < x.size(); ++i)
             for (std::size_t k = 0; k < nz; ++k) {
@@ -103,8 +105,31 @@ Result integrate(const std::vector<double>& x,
                     bad.error = "/axes: invalid cell volume";
                     return bad;
                 }
-                r.q_vol[c] = r.source_W[c] / v;
+                volumes[c] = v;
             }
+    // Runtime belongs to the embedding caller; the standalone driver initializes it.
+    if (!Kokkos::is_initialized()) {
+        Result bad;
+        bad.error = "/runtime: Kokkos initialization required";
+        return bad;
+    }
+    Kokkos::View<double*> power("source_power", count), volume("cell_volume", count),
+        density("q_vol", count);
+    auto hp = Kokkos::create_mirror_view(power);
+    auto hv = Kokkos::create_mirror_view(volume);
+    for (std::size_t c = 0; c < count; ++c) {
+        hp(c) = r.source_W[c];
+        hv(c) = volumes[c];
+    }
+    Kokkos::deep_copy(power, hp);
+    Kokkos::deep_copy(volume, hv);
+    Kokkos::parallel_for(
+        "source_density",
+        Kokkos::RangePolicy<Kokkos::IndexType<std::size_t>>(0, count),
+        KOKKOS_LAMBDA(std::size_t c) { density(c) = power(c) / volume(c); });
+    auto hd = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), density);
+    for (std::size_t c = 0; c < count; ++c)
+        r.q_vol[c] = hd(c);
     return r;
 }
 } // namespace chipcae::screen_source::v1
