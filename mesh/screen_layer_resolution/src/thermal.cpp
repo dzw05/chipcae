@@ -66,7 +66,7 @@ Expected<Solution> solve_candidate(const Mesh& m, const Interfaces& f, const The
         Solution s;
         s.temperature_K.resize(n);
         for (std::size_t c = 0; c < n; ++c)
-            s.temperature_K[c] = t.bottom_K + static_cast<double>(x[c]);
+            s.temperature_K[c] = Temperature{t.bottom_K, static_cast<double>(x[c])};
         s.powers = detail::recover(f, op, s.temperature_K);
         return s;
     } catch (const std::exception& e) {

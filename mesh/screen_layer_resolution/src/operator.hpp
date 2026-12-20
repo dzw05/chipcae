@@ -89,14 +89,16 @@ inline Operator assemble(const Mesh& m, const Interfaces& f, const ThermalInput&
     return op;
 }
 inline std::vector<FacePower>
-recover(const Interfaces& f, const Operator& op, const std::vector<double>& temp) {
+recover(const Interfaces& f, const Operator& op, const std::vector<Temperature>& temp) {
     std::vector<FacePower> out;
     for (std::size_t n = 0; n < f.faces.size(); ++n) {
         const auto& s = f.faces[n];
         const auto& a = op.cells[s.lower];
         const auto& b = op.cells[s.upper];
         double gl = 2 * s.area * a.k[2] / a.dz, gh = 2 * s.area * b.k[2] / b.dz;
-        double face = temp[s.lower] + (temp[s.upper] - temp[s.lower]) * (gh / (gl + gh));
+        Temperature face{temp[s.lower].base,
+                         temp[s.lower].increment +
+                             (temp[s.upper] - temp[s.lower]) * (gh / (gl + gh))};
         out.push_back({n, face, gl, gh, gl * (temp[s.lower] - face), gh * (temp[s.upper] - face)});
     }
     return out;

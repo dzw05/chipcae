@@ -54,12 +54,30 @@ struct ThermalInput {
     std::vector<double> source_W;
     std::vector<double> dirichlet_K; // optional manufactured boundary values, six per cell
 };
+// Absolute temperature plus a separately retained small increment. Differences
+// are evaluated before rounding to an absolute kelvin value (thin-layer fluxes).
+struct Temperature {
+    double base{}, increment{};
+    Temperature() = default;
+    Temperature(double value) : base(value) {}
+    Temperature(double reference, double rise) : base(reference), increment(rise) {}
+    operator double() const { return base + increment; }
+    Temperature& operator+=(double value) {
+        increment += value;
+        return *this;
+    }
+    friend double operator-(Temperature a, Temperature b) {
+        return (a.base - b.base) + (a.increment - b.increment);
+    }
+    friend double operator-(Temperature a, double b) { return (a.base - b) + a.increment; }
+};
 struct FacePower {
     std::size_t subface{};
-    double face_K{}, g_lower{}, g_upper{}, lower_W{}, upper_W{};
+    Temperature face_K{};
+    double g_lower{}, g_upper{}, lower_W{}, upper_W{};
 };
 struct Solution {
-    std::vector<double> temperature_K;
+    std::vector<Temperature> temperature_K;
     std::vector<FacePower> powers;
 };
 enum class Gate { jump_W, cell_W, global_W, adiabatic_W, layered_K };
