@@ -193,6 +193,8 @@ def run(exe):
     cases=vectors(); ids=[x[0] for x in cases]
     required=json.loads(Path(__file__).with_name('required_arrays.json').read_text())
     assert set(ids)==set(required) and len(ids)==len(set(ids)), 'array inventory missing/duplicate'
+    bad=fixture(); bad['blocks'][0]['source_id']=99
+    cases.append(('regression.block_source_reference',bad,0,'validation.reference'))
     from harness_integrity import validate_row
     failures=0
     wall_started=time.monotonic(); peak_rss=0; exchange_bytes=0

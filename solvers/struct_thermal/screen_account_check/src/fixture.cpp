@@ -98,6 +98,7 @@ Fixture parse_fixture(const Json& f) {
     for (const auto& l : f["layers"].array_range())
         need(layers.insert(string(l)).second, "identity");
     need(f.at("blocks").is_array() && !f["blocks"].empty(), "validation.coverage");
+    need(f.at("sources").is_array(), "validation.shape");
     std::vector<std::size_t> cover(count, std::numeric_limits<std::size_t>::max());
     for (const auto& b : f["blocks"].array_range()) {
         Block block{};
@@ -109,7 +110,11 @@ Fixture parse_fixture(const Json& f) {
         need(dies.contains(block.die), "validation.reference");
         need(layers.contains(string(b.at("layer"))), "validation.layer");
         need(b.at("source_id").is_int64() || b["source_id"].is_uint64(), "validation.integer");
-        need(b["source_id"].as<std::int64_t>() >= -1, "validation.reference");
+        const auto& source = b["source_id"];
+        if (!(source.is_int64() && source.as<std::int64_t>() == -1)) {
+            need(!source.is_int64() || source.as<std::int64_t>() >= 0, "validation.reference");
+            need(source.as<std::uint64_t>() < f["sources"].size(), "validation.reference");
+        }
         (void)index(b.at("region"));
         shape(b.at("bounds"), 6);
         for (std::size_t d = 0; d < 3; ++d) {
