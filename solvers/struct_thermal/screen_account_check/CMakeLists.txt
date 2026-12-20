@@ -4,7 +4,7 @@ option(CHIPCAE_BUILD_TESTS "Build offline acceptance tests" ON)
 set(SCREEN_ACCOUNT_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../.." CACHE PATH "Repository providing jsoncons headers")
 find_path(SCREEN_ACCOUNT_JSON_INCLUDE jsoncons/json.hpp
   HINTS "${SCREEN_ACCOUNT_REPO_ROOT}/desktop/third_party/jsoncons/include" REQUIRED)
-add_library(screen_account_check STATIC src/check.cpp)
+add_library(screen_account_check STATIC src/check.cpp src/fixture.cpp src/accounting.cpp src/report.cpp)
 add_executable(screen_account_check_cli src/main.cpp)
 target_link_libraries(screen_account_check_cli PRIVATE screen_account_check)
 target_include_directories(screen_account_check PUBLIC include)

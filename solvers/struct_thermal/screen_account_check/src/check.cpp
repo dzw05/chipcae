@@ -1,5 +1,7 @@
 #include "screen_account_check/check.hpp"
 
+#include "screen_account_check/fixture.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -478,6 +480,8 @@ void canonical_numbers(Json& value) {
     }
 }
 Report check(const Json& f) {
+    if (f.contains("schema") && f["schema"] == Json("screen-account-fixture/2"))
+        return check_arrays(f);
     J out;
     out["implementation"] = J::array();
     out["engineering"] = J::array();
