@@ -2,6 +2,7 @@
 #include "chipcae/solvers/struct_thermal/communication.hpp"
 #include "chipcae/solvers/struct_thermal/thermal.hpp"
 #include "operator.hpp"
+#include "timing.hpp"
 
 #include <algorithm>
 #include <utility>
@@ -18,13 +19,22 @@ Kokkos::View<T*> upload(const std::vector<T>& host) {
 }
 
 struct LocalHalo final : HaloExchange {
+    Timing* timing;
+    int next_level = 0;
+    explicit LocalHalo(Timing* t) : timing(t) {}
     struct Copy {
         std::size_t from, to;
     };
     struct Routes final : Plan {
         Kokkos::View<Copy*> copies;
         int nz;
+        Timing::LevelInfo* info = nullptr;
         void update(V field) const override {
+            if (info) {
+                ++info->halo_calls;
+                info->halo_copy_calls += copies.extent(0) != 0;
+                info->copied_columns += copies.extent(0);
+            }
             if (copies.extent(0) == 0)
                 return;
             const auto list = copies;
@@ -70,6 +80,8 @@ struct LocalHalo final : HaloExchange {
         }
         auto plan = std::make_unique<Routes>();
         plan->nz = blocks.front().nz;
+        if (timing)
+            plan->info = &timing->levels[next_level++];
         plan->copies = upload(routes);
         return plan;
     }
@@ -77,16 +89,22 @@ struct LocalHalo final : HaloExchange {
 
 class OrderedSum final : public GlobalReduction {
     V work[2];
+    Timing* timing;
 
 public:
+    explicit OrderedSum(Timing* t) : timing(t) {}
     double sum(V data) override {
         int n = data.extent_int(0);
         int ping = 0;
+        int tree = 0;
         while (n > 1) {
             const int groups = (n + 63) / 64;
             auto& buffer = work[ping];
-            if (buffer.extent_int(0) < groups)
+            if (buffer.extent_int(0) < groups) {
+                Timer allocate(timing, "tree_allocate");
                 buffer = V("ordered sums", groups);
+            }
+            Timer reduce(timing, "tree");
             V out = buffer;
             Kokkos::parallel_for(
                 "fixed fan-in", groups, KOKKOS_LAMBDA(int i) {
@@ -98,7 +116,9 @@ public:
             data = out;
             n = groups;
             ping = 1 - ping;
+            reduce.stop(tree++);
         }
+        Timer read(timing, "scalar_read");
         double result = 0;
         Kokkos::deep_copy(result, Kokkos::subview(data, 0));
         return result;
@@ -111,7 +131,11 @@ struct Grid {
     std::size_t size = 0;
     std::vector<Block> blocks;
     std::unique_ptr<HaloExchange::Plan> halo;
-    Grid(int x, int y, int z, int bx, int by, HaloExchange& comm) : nx(x), ny(y), nz(z) {
+    Timing* timing;
+    int level;
+    Grid(int x, int y, int z, int bx, int by, HaloExchange& comm, Timing* t)
+        : nx(x), ny(y), nz(z), timing(t), level(0) {
+        Timer build(timing, "grid", level);
         auto cut = [](int i, int n, int count) { return int(std::int64_t(i) * n / count); };
         for (int i = 0; i < bx; ++i)
             for (int j = 0; j < by; ++j) {
@@ -125,10 +149,12 @@ struct Grid {
                             z,
                             0});
             }
-        halo = comm.bind(blocks, nx, ny);
+        bind(comm);
     }
     Grid(const Grid& fine, int sx, int sy, HaloExchange& comm)
-        : nx((fine.nx + sx - 1) / sx), ny((fine.ny + sy - 1) / sy), nz(fine.nz) {
+        : nx((fine.nx + sx - 1) / sx), ny((fine.ny + sy - 1) / sy), nz(fine.nz),
+          timing(fine.timing), level(fine.level + 1) {
+        Timer build(timing, "grid", level);
         for (auto b : fine.blocks)
             append({b.id,
                     (b.x0 + sx - 1) / sx,
@@ -137,7 +163,13 @@ struct Grid {
                     (b.y1 + sy - 1) / sy,
                     nz,
                     0});
+        bind(comm);
+    }
+    void bind(HaloExchange& comm) {
+        Timer routes(detailed(timing), "routes", level);
         halo = comm.bind(blocks, nx, ny);
+        if (timing)
+            timing->levels[level] = {nx, ny, nz, size};
     }
     void append(Block b) {
         b.offset = size;
@@ -145,9 +177,13 @@ struct Grid {
         blocks.push_back(b);
     }
 
-    Field collect(V a, GlobalReduction& comm, bool bottom = false) const {
+    Field collect(V a, GlobalReduction& comm, const char* name, bool bottom = false) const {
+        Timer total(timing, name);
+        Timer stage(detailed(timing), "collect_allocate");
         Field field(nx * ny * (bottom ? 1 : nz));
+        stage.next("collect_mirror");
         auto host = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), a);
+        stage.next("collect_copy");
         for (auto b : blocks)
             for (int c = 0; c < b.columns(); ++c) {
                 int col = b.x(c) * ny + b.y(c);
@@ -156,6 +192,7 @@ struct Grid {
                 else
                     std::copy_n(host.data() + b.base(c), nz, field.data() + col * nz);
             }
+        stage.next("collect_assemble");
         comm.assemble(field);
         return field;
     }
@@ -178,7 +215,7 @@ struct Level {
     void sweep(int color) const;
 };
 
-mesh::Expected<Result> audit(const Problem&, const Options&, Result&&);
+mesh::Expected<Result> audit(const Problem&, const Options&, Result&&, Timing*);
 bool pcg(const Problem&,
          const Options&,
          Level&,

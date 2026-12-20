@@ -187,3 +187,29 @@ auto input = st::mapped_problem(m);
 `tests/compare_operators.py` 可接收基准程序路径运行小算例，也可接收两份或更多
 基准二进制文件，用第一份作参考逐格、逐面比较。默认测试含百万格 100 W 核账，
 Linux 的异常输入峰值测试用 Bash 自设 3 GiB 虚拟内存上限并用 GNU time 计量。
+
+### 分阶段计时
+
+基准默认使用 `--timing coarse`，成功时在标准错误上追加一行 JSON。标准输出回执
+和二进制内容沿用原格式。`--timing fine` 增加逐层、逐步明细，`--timing off`
+关闭新增计时。原有方向乘积和回执时钟始终保留。以下在 OpenMP 下运行，显式设置
+绑定策略以免运行库的绑定提示混入 JSON。
+
+```sh
+OMP_PROC_BIND=false OMP_NUM_THREADS=4 ./struct_thermal_bench 200 200 1 /dev/null stencil --timing fine 2>timing.json
+```
+
+- `rows` 按阶段、网格层和归约树深度汇总调用次数与耗时（秒）。网格层从 0
+  开始，−1 表示全局阶段，尺寸取最细网格。细计时的 `samples` 按调用顺序给出
+  `[步号, 秒]`，0 表示迭代外，更新步从 1 开始，最后一次验收在更新步数加 1。
+  `checks` 统计真残差检查，`restarts` 统计未通过后继续求解的次数。
+- `solve` 含 `pcg`，后者含 `hierarchy`、普通步 `step` 和最终验收 `accept`。
+  最细层的网格和场在组装前的 `fine_setup` 中分配，其 `build` 只含因式分解。
+  粗层 `build` 含该层网格、场、串并联聚合和因式分解。
+- `v_cycle` 包含各层 `cycle_self`，后者扣除了递归子层。下行和上行的滤波
+  分列为 `filter_down`、`filter_up`。各级 `tree`、列和及标量回读都在对应的
+  归约时间内。父子项不能重复相加。`*_gap_s` 是父项扣除互斥子项后的差额。
+- `levels` 给出有效列数和每场含幽灵格的槽数。细计时还统计各网格整个生命周期的
+  halo 更新调用、非空复制调用和所复制的列数。单块时复制数为零。
+- 使用主机单调时钟，沿用原有方向乘积的同步边界。异步后端的派发耗时不能当作
+  设备完成时间。JSON 汇总和写出在回执之后，整进程开销需用外部墙钟测量。

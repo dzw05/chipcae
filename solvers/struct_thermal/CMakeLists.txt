@@ -72,6 +72,8 @@ if(CHIPCAE_BUILD_TESTS)
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/repro_modes.cmake")
     find_package(Python3 QUIET COMPONENTS Interpreter)
     if(Python3_Interpreter_FOUND)
+        struct_test(timing "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/timing.py"
+            $<TARGET_FILE:struct_thermal_bench>)
         struct_test(product "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/product.py"
                     $<TARGET_FILE:struct_thermal>)
         struct_test(cross_operators "${Python3_EXECUTABLE}"

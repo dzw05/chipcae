@@ -48,7 +48,8 @@ Load load(const Problem& p, const Options& o, std::size_t id) {
 }
 } // namespace
 
-mesh::Expected<Result> audit(const Problem& p, const Options& o, Result&& r) {
+mesh::Expected<Result> audit(const Problem& p, const Options& o, Result&& r, Timing* timing) {
+    Timer stage(detailed(timing), "intersections");
     auto& a = r.balance;
     long double input = 0;
     for (std::size_t s = 0; s < p.sources.size(); ++s) {
@@ -56,8 +57,11 @@ mesh::Expected<Result> audit(const Problem& p, const Options& o, Result&& r) {
         input += p.sources[s].watts;
     }
     a.input_W = double(input);
+    stage.next("injected_sum");
     a.injected_W = double(std::accumulate(r.source_W.begin(), r.source_W.end(), 0.L));
+    stage.next("cell_allocate");
     a.cell_W.resize(r.rise.size());
+    stage.next("faces_and_defects");
     const Field* axes[] = {&p.x, &p.y, &p.z};
     const std::size_t ny = p.y.size() - 1, nz = p.z.size() - 1;
     const std::size_t step[] = {ny * nz, nz, 1};
@@ -123,6 +127,7 @@ mesh::Expected<Result> audit(const Problem& p, const Options& o, Result&& r) {
             a.worst_cell = c;
         }
     }
+    stage.next("audit_gate");
     a.side_W[4] = double(bottom);
     a.side_W[5] = double(top);
     a.external_W = double(bottom + top);
