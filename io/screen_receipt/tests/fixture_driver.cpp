@@ -108,7 +108,10 @@ void edit_fixture(const Json& request) {
             checked(
                 H5Dread(dataset, H5T_NATIVE_DOUBLE, H5S_ALL, H5S_ALL, H5P_DEFAULT, values.data()));
             checked(H5Tclose(dtype));
-            dtype = H5Dget_type(dataset);
+            // H5Dget_type can return a read-only type. Mutate an owned transient copy.
+            const auto original_type = H5Dget_type(dataset);
+            dtype = H5Tcopy(original_type);
+            checked(H5Tclose(original_type));
             checked(H5Sclose(space));
             checked(H5Dclose(dataset));
             checked(H5Ldelete(file, path.c_str(), H5P_DEFAULT));
@@ -151,6 +154,13 @@ void edit_fixture(const Json& request) {
             H5Dcreate2(file, path.c_str(), dtype, space, H5P_DEFAULT, properties, H5P_DEFAULT);
         if (dataset < 0)
             throw std::runtime_error("fixture corrupt dataset create failed");
+        if (edit == "big-endian") {
+            const auto stored_type = H5Dget_type(dataset);
+            const auto order = H5Tget_order(stored_type);
+            checked(H5Tclose(stored_type));
+            if (order != H5T_ORDER_BE)
+                throw std::runtime_error("fixture did not store big-endian data");
+        }
         if (edit != "huge" && edit != "virtual" && edit != "external-storage")
             checked(
                 H5Dwrite(dataset, H5T_NATIVE_DOUBLE, H5S_ALL, H5S_ALL, H5P_DEFAULT, values.data()));
