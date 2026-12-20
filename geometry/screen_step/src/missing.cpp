@@ -43,7 +43,7 @@ ResultV1 resolve_materials(const ImportRequestV1& r) {
             if (!std::isfinite(a[i]) || (i && a[i] <= a[i - 1]))
                 return bad();
     }
-    if (r.layers.size() != r.axes_um[2].size() - 1)
+    if (r.layers.size() > r.axes_um[2].size() - 1)
         return bad();
     std::set<std::string> ids;
     double last = 0;
@@ -95,8 +95,8 @@ ResultV1 resolve_materials(const ImportRequestV1& r) {
             if (overlap)
                 return bad();
             // A retained occurrence cannot bind two independent original identities.
-            if (r.objects[i].occurrence == r.objects[j].occurrence &&
-                r.objects[i].bounds_um == r.objects[j].bounds_um)
+            if (r.objects[i].occurrence == r.objects[j].occurrence && r.objects[i].die &&
+                r.objects[j].die)
                 return bad();
         }
     ResultV1 out{"OK", r.objects, {}, false};
