@@ -79,6 +79,11 @@ Json receipt_under_test(const Json& r) {
             result = search_dies(r.at("case"), r.at("cells"));
         else if (op == "probe_merge")
             result = merge_probes(r.at("probes"), r.at("cells"));
+        else if (op == "material_association")
+            result = material_cv_ids(
+                r.at("case"), r.at("geometry").at("cells"), r.at("material_id").get<std::string>());
+        else if (op == "hmm_roundtrip")
+            result = project_hmm_load(r.at("audit"));
         else if (op == "temperature")
             result = temperature(r.at("kind").get<std::string>(),
                                  r.at("native_value"),

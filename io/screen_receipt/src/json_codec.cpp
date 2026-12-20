@@ -42,9 +42,10 @@ struct StrictSax : nlohmann::json_sax<Json> {
         --depth;
         return true;
     }
-    bool
-    parse_error(std::size_t, const std::string&, const nlohmann::detail::exception& e) override {
-        return fail(e.what());
+    bool parse_error(std::size_t position,
+                     const std::string&,
+                     const nlohmann::detail::exception&) override {
+        return fail("invalid JSON syntax or UTF-8 at byte " + std::to_string(position));
     }
 };
 } // namespace

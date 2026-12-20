@@ -138,14 +138,14 @@ Json stream_sort(const std::filesystem::path& source,
     if (statm >> pages >> resident)
         end_rss = resident * static_cast<std::uint64_t>(sysconf(_SC_PAGESIZE));
 #endif
-    return Json{
-        {"candidate_count", count},
-        {"probe_count", count},
-        {"whole_process_peak_rss_bytes", peak},
-        {"end_rss_bytes", end_rss},
-        {"exchange_bytes",
-         std::filesystem::file_size(source) + std::filesystem::file_size(destination)},
-        {"wall_s", std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()},
-        {"failure_cost_s", 0.}};
+    return Json{{"candidate_count", count},
+                {"probe_count", count},
+                {"whole_process_peak_rss_bytes", peak},
+                {"end_rss_bytes", end_rss},
+                {"exchange_bytes",
+                 std::filesystem::file_size(source) + std::filesystem::file_size(destination)},
+                {"sort_wall_s",
+                 std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()},
+                {"failure_cost_s", 0.}};
 }
 } // namespace chipcae::io::screen_receipt

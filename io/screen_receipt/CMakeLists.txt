@@ -6,7 +6,7 @@ set(SCREEN_REPO_ROOT "${CMAKE_CURRENT_LIST_DIR}/../.." CACHE PATH "Same-tree dep
 find_package(HDF5 REQUIRED COMPONENTS C)
 find_package(nlohmann_json 3.10 REQUIRED CONFIG)
 add_library(chipcae_screen_receipt src/json_codec.cpp src/canonical.cpp src/field.cpp
-    src/validation.cpp src/external_sort.cpp)
+    src/validation.cpp src/external_sort.cpp src/model.cpp src/audit.cpp)
 add_library(chipcae::screen_receipt ALIAS chipcae_screen_receipt)
 target_compile_features(chipcae_screen_receipt PUBLIC cxx_std_20)
 target_include_directories(chipcae_screen_receipt PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"

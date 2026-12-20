@@ -15,6 +15,8 @@ Json numerical_gate(std::string_view gate,
 Json search_dies(const Json& input, const Json& cells);
 Json merge_probes(const Json& probes, const Json& cells);
 Json inspect_sources(const Json& input, const Json& cells, const Json& rows);
+Json material_cv_ids(const Json& input, const Json& cells, std::string_view material_id);
+Json project_hmm_load(const Json& audit);
 Json temperature(
     std::string_view kind, double native, double ambient, const Json& stress_free, double reported);
 Json stream_sort(const std::filesystem::path& source,

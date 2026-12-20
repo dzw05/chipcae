@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <bit>
 #include <chipcae/io/screen_receipt/codec.hpp>
 #include <cmath>
 namespace chipcae::io::screen_receipt {
@@ -43,12 +44,12 @@ Json temperature(std::string_view kind,
     else if (kind == "absolute_K")
         converted = native - 273.15;
     else if (kind == "relative_stress_free")
-        converted = native + ambient - stress_free.get<double>();
+        converted = ambient + (native - (ambient - stress_free.get<double>()));
     else
         throw CodecError(
             {"UNSUPPORTED", "M01", "/model/temperature_kind", "unknown temperature convention"});
     if (!std::isfinite(converted) || !std::isfinite(reported) ||
-        std::abs(converted - reported) > 1e-10 + 5.5e-6 * std::abs(converted))
+        std::bit_cast<std::uint64_t>(converted) != std::bit_cast<std::uint64_t>(reported))
         throw CodecError({"VERIFICATION_FAILED",
                           "D1",
                           "/dies/0/peak_C",
