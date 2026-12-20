@@ -35,6 +35,7 @@ double area(const Fixture& f, const std::array<std::size_t, 3>& at, std::size_t 
     for (std::size_t d = 0; d < 3; ++d)
         if (d != normal)
             a *= f.axes[d][at[d] + 1] - f.axes[d][at[d]];
+    return a;
 }
 double half(const Fixture& f, std::size_t c, std::size_t d) {
     const auto at = coordinates(f, c);
