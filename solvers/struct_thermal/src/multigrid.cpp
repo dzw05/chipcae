@@ -411,6 +411,21 @@ bool pcg(const Problem& p,
             part.next("host");
             if (!std::isfinite(actual))
                 return false;
+            // Squaring a nonzero residual can underflow even with a positive bb.
+            if (!(actual > 0)) {
+                int ny = grid.ny;
+                for (auto b : grid.blocks)
+                    Kokkos::parallel_for(
+                        "check true residual", b.columns(), KOKKOS_LAMBDA(int c) {
+                            auto q = b.base(c);
+                            double sum = 0;
+                            for (int k = 0; k < b.nz; ++k)
+                                sum += Kokkos::abs(r(q + k));
+                            columns(b.x(c) * ny + b.y(c)) = sum;
+                        });
+                if (red.sum(columns) > 0)
+                    return false;
+            }
             result.true_relative_residual =
                 bb > 0 ? std::sqrt(actual / bb)
                        : (actual > 0 ? std::numeric_limits<double>::infinity() : 0);

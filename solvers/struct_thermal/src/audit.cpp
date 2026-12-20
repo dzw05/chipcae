@@ -105,15 +105,16 @@ mesh::Expected<Result> audit(const Problem& p, const Options& o, Result&& r, Tim
                 if (o.face)
                     o.face({c, d, 0, double(v), q, back});
             } else {
-                long double v = u;
-                if (d == 2)
-                    v += (static_cast<long double>(ambient) - u) * p.h * area / (g + p.h * area);
-                double q = double(g * (u - v));
+                const long double convection = static_cast<long double>(p.h) * area;
+                const long double delta =
+                    d == 2 ? (static_cast<long double>(u) - ambient) * g / (g + convection) : 0;
+                const long double v = d == 2 ? static_cast<long double>(ambient) + delta : u;
+                double q = d == 2 ? double(convection * delta) : 0;
                 a.cell_W[c] += q;
                 if (d == 2) {
                     top += q;
-                    a.max_robin_error_W = std::max(
-                        a.max_robin_error_W, std::abs(q - double(p.h * area * (v - ambient))));
+                    a.max_robin_error_W =
+                        std::max(a.max_robin_error_W, std::abs(q - double(g * (u - v))));
                 }
                 if (o.face)
                     o.face({c, d, int(2 * d + 2), double(v), q, 0});
@@ -132,7 +133,7 @@ mesh::Expected<Result> audit(const Problem& p, const Options& o, Result&& r, Tim
     a.side_W[5] = double(top);
     a.external_W = double(bottom + top);
     a.global_W = double(bottom + top - a.injected_W);
-    if (!(a.max_cell_W < 1e-8 && std::abs(a.global_W) < 1e-9 &&
+    if (!(a.max_robin_error_W < 1e-8 && a.max_cell_W < 1e-8 && std::abs(a.global_W) < 1e-9 &&
           std::abs(a.injected_W - a.input_W) < 1e-9))
         return mesh::Error{"audit", "heat balance failed"};
     return std::move(r);
