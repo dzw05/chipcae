@@ -145,7 +145,7 @@ void unique(const Json& a, std::string_view key, std::string p) {
 }
 void method(const Json& v, std::string p) {
     text(v, p);
-    if (v != "cc_struct_tpfa/1" && v != "fvm_hmm_face/1" && v != "fem_tet_p1/1")
+    if (v != "cc_struct_tpfa/1" && v != "fvm_hmm_face/1")
         fail("UNSUPPORTED", p, "unknown method");
 }
 void validate_result(const Json& v) {
@@ -217,7 +217,7 @@ Json SyntheticSource::resolve(std::string_view id, std::string_view side) const 
     const auto& obj = source_.at("results").at(std::string(id));
     auto raw = obj.at("raw").get<std::string>();
     auto prefix = "/" + std::string(side);
-    if (digest(raw) != obj.at("result_hash"))
+    if (digest(raw) != obj.at("result_hash").get<std::string>())
         fail("INTEGRITY_FAILED", prefix + "/result_hash", "original result hash mismatch");
     auto v = parse(raw);
     validate_result(v);
@@ -236,7 +236,8 @@ Json SyntheticSource::resolve(std::string_view id, std::string_view side) const 
         if (rel.is_absolute() || rel.string().find("..") != std::string::npos)
             fail("INPUT_INVALID", p + "/path", "relative attachment required");
         auto h = io::file_sha256(workspace_ / rel);
-        if (!h || h->hex != f["sha256"] || h->bytes != f["bytes"])
+        if (!h || h->hex != f["sha256"].get<std::string>() ||
+            h->bytes != f["bytes"].get<std::uint64_t>())
             fail("INTEGRITY_FAILED", p + "/sha256", "attachment binding mismatch");
     }
     return v;

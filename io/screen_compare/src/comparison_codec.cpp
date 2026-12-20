@@ -197,7 +197,7 @@ Json read_comparison(std::string_view raw) {
     auto claimed = v["assessment_hash"];
     auto pre = v;
     pre.erase("assessment_hash");
-    if (digest(canonical_bytes(pre)) != claimed)
+    if (digest(canonical_bytes(pre)) != claimed.get<std::string>())
         fail("INTEGRITY_FAILED", "/assessment_hash", "comparison preimage digest mismatch");
     return v;
 }
