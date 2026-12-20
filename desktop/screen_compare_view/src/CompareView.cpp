@@ -9,9 +9,13 @@
 #include <QVTKOpenGLNativeWidget.h>
 #include <cmath>
 #include <limits>
+#include <vtkActor.h>
+#include <vtkCamera.h>
+#include <vtkDataSet.h>
+#include <vtkDataSetMapper.h>
 #include <vtkGenericOpenGLRenderWindow.h>
 #include <vtkLookupTable.h>
-#include <vtkPolyDataMapper.h>
+#include <vtkPointData.h>
 #include <vtkRenderer.h>
 #include <vtkScalarBarActor.h>
 #include <vtkSmartPointer.h>
@@ -21,9 +25,10 @@ struct CompareView::Impl {
     QJsonObject input, state;
     QVBoxLayout* layout;
     QWidget* content = nullptr;
-    vtkSmartPointer<vtkPolyDataMapper> maps[2];
+    vtkSmartPointer<vtkDataSetMapper> maps[2];
     vtkSmartPointer<vtkScalarBarActor> bars[2];
     vtkSmartPointer<vtkRenderer> renderers[2];
+    vtkSmartPointer<vtkActor> actors[2];
 };
 CompareView::CompareView(CompareViewPort& l, CompareViewPort& r) : impl(std::make_unique<Impl>()) {
     impl->ports[0] = &l;
@@ -160,8 +165,11 @@ ValidationResult CompareView::setModel(const QJsonObject& m) {
         pane->setRenderWindow(window);
         impl->renderers[i] = vtkSmartPointer<vtkRenderer>::New();
         window->AddRenderer(impl->renderers[i]);
-        impl->maps[i] = vtkSmartPointer<vtkPolyDataMapper>::New();
+        impl->maps[i] = vtkSmartPointer<vtkDataSetMapper>::New();
         impl->bars[i] = vtkSmartPointer<vtkScalarBarActor>::New();
+        impl->actors[i] = vtkSmartPointer<vtkActor>::New();
+        impl->actors[i]->SetMapper(impl->maps[i]);
+        impl->renderers[i]->AddActor(impl->actors[i]);
         if (!scale.isEmpty()) {
             auto lut = vtkSmartPointer<vtkLookupTable>::New();
             double lo = scale["minimum"].toDouble(), hi = scale["maximum"].toDouble();
@@ -187,10 +195,26 @@ ValidationResult CompareView::setModel(const QJsonObject& m) {
     impl->state["rightResult"] = m["right"].toObject()["result_id"];
     return {true, {}, {}};
 }
+ValidationResult CompareView::bindField(bool right, const QString& resultId, vtkDataSet* field) {
+    const int i = right ? 1 : 0;
+    if (!field || !impl->maps[i] ||
+        impl->state[right ? "rightResult" : "leftResult"].toString() != resultId ||
+        !field->GetPointData()->GetScalars())
+        return {false, "field", "bound result and point scalars required"};
+    auto* previous = impl->maps[i]->GetInput();
+    if (previous && previous != field)
+        return {false, "field", "conflicting field binding"};
+    impl->maps[i]->SetInputData(field);
+    impl->renderers[i]->ResetCamera();
+    return {true, {}, {}};
+}
 void CompareView::locate(const QJsonObject& p) {
     if (p != impl->input["probe"].toObject() || p.isEmpty())
         return;
     for (int i = 0; i < 2; ++i) {
+        auto c = p["coordinate"].toArray();
+        impl->renderers[i]->GetActiveCamera()->SetFocalPoint(
+            c[0].toDouble(), c[1].toDouble(), c[2].toDouble());
         impl->ports[i]->locate(
             {{"coordinate", p["coordinate"]}, {"location", p[i ? "right" : "left"]}});
     }

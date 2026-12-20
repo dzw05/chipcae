@@ -2,6 +2,7 @@
 #include <QJsonObject>
 #include <QWidget>
 #include <memory>
+class vtkDataSet;
 class vtkMapper;
 class vtkScalarBarActor;
 namespace chipcae::desktop::screen_compare_v1 {
@@ -20,6 +21,7 @@ public:
     CompareView(CompareViewPort&, CompareViewPort&);
     ~CompareView() override;
     ValidationResult setModel(const QJsonObject&);
+    ValidationResult bindField(bool right, const QString& resultId, vtkDataSet* field);
     void locate(const QJsonObject&);
     void selectBaseline(const QString&);
     QJsonObject snapshot() const;
