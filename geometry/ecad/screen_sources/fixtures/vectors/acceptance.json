@@ -9943,5 +9943,165 @@
         }
       }
     ]
+  },
+  {
+    "name": "identity/name-only-unique-evidence",
+    "steps": [
+      {
+        "request": {
+          "op": "reconcile",
+          "candidates": [
+            {
+              "project_id": "P",
+              "namespace": "board",
+              "source_id": "a",
+              "object_type": "die",
+              "display_name": "same",
+              "layer_id": "L2",
+              "material_id": "M3",
+              "rect_um": [
+                0,
+                0,
+                160,
+                160
+              ]
+            },
+            {
+              "project_id": "P",
+              "namespace": "board",
+              "source_id": "b",
+              "object_type": "die",
+              "display_name": "same",
+              "layer_id": "L2",
+              "material_id": "M3",
+              "rect_um": [
+                0,
+                0,
+                160,
+                160
+              ]
+            }
+          ]
+        },
+        "expect": {
+          "ok": true
+        }
+      },
+      {
+        "request": {
+          "op": "reconcile",
+          "candidates": [
+            {
+              "project_id": "P",
+              "namespace": "board",
+              "source_id": null,
+              "object_type": "die",
+              "display_name": "same",
+              "layer_id": "L2",
+              "material_id": "M3",
+              "rect_um": [
+                0,
+                0,
+                160,
+                160
+              ]
+            },
+            {
+              "project_id": "P",
+              "namespace": "board",
+              "source_id": "b",
+              "object_type": "die",
+              "display_name": "same",
+              "layer_id": "L2",
+              "material_id": "M3",
+              "rect_um": [
+                0,
+                0,
+                160,
+                160
+              ]
+            }
+          ],
+          "explicit_matches": [
+            {
+              "candidate": 0,
+              "previous_source": {
+                "project_id": "P",
+                "namespace": "board",
+                "source_id": "a",
+                "object_type": "die",
+                "display_name": "same",
+                "layer_id": "L2",
+                "material_id": "M3",
+                "rect_um": [
+                  0,
+                  0,
+                  160,
+                  160
+                ]
+              },
+              "evidence": [
+                "layer",
+                "material",
+                "rect",
+                "provenance"
+              ]
+            }
+          ]
+        },
+        "expect": {
+          "ok": true,
+          "identity": {
+            "a": "die-1",
+            "b": "die-2"
+          }
+        }
+      }
+    ]
+  },
+  {
+    "name": "input/empty-source-id",
+    "steps": [
+      {
+        "request": {
+          "op": "reconcile",
+          "candidates": [
+            {
+              "project_id": "P",
+              "namespace": "board",
+              "source_id": "",
+              "object_type": "die",
+              "display_name": "same",
+              "layer_id": "L2",
+              "material_id": "M3",
+              "rect_um": [
+                0,
+                0,
+                160,
+                160
+              ]
+            }
+          ]
+        },
+        "expect": {
+          "ok": false,
+          "errors.0.code": "INVALID_INPUT",
+          "errors.0.field": "/candidates/0/source_id",
+          "errors.0.reason": {
+            "nonempty": true
+          },
+          "errors.0.affected_object": {
+            "nonempty": true
+          },
+          "errors.0.next_action": {
+            "nonempty": true
+          },
+          "errors.0.scope": {
+            "nonempty": true
+          },
+          "state_unchanged": true
+        }
+      }
+    ]
   }
 ]

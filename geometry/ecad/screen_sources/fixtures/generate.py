@@ -142,6 +142,9 @@ add('serialization/original-byte-digest', [step('digest_raw', good(sha256=hashli
 for corruption in ['wrong-binding', 'wrong-shape', 'nonfinite', 'missing-errors']:
     add('adapter/response-'+corruption, [build, step('edit_snapshot', bad('INVALID_INPUT'), rule_response_fault=corruption, edit={'op': 'validate'})])
 
+add('identity/name-only-unique-evidence', [initial, step('reconcile', good(identity={'a': 'die-1', 'b': 'die-2'}), candidates=[dict(A, source_id=None), B], explicit_matches=[{'candidate': 0, 'previous_source': A, 'evidence': ['layer', 'material', 'rect', 'provenance']}])])
+add('input/empty-source-id', [step('reconcile', bad('INVALID_INPUT', '/candidates/0/source_id'), candidates=[source('')])])
+
 if __name__ == '__main__':
     path = Path(__file__).parent / 'vectors' / 'acceptance.json'
     path.write_text(json.dumps(CASES, ensure_ascii=False, indent=2, allow_nan=False)+'\n', encoding='utf-8')
