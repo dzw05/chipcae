@@ -20,7 +20,12 @@ ImportRequestV1 fixture(const std::string& kind = "boxes") {
     const auto path = std::filesystem::current_path() / (kind + ".step");
     generate(path, kind);
     ImportRequestV1 r;
-    r.imported = chipcae::geometry::import_step(path);
+    chipcae::geometry::StepImportOptions options;
+    options.tolerances =
+        chipcae::geometry::compute_tolerances(chipcae::geometry::ImportScales{1.0, 0.001, 0.001, 0},
+                                              chipcae::geometry::ThresholdFile{})
+            .value();
+    r.imported = chipcae::geometry::import_step(path, options);
     require(r.imported.source != nullptr, "fixture missing retained topology");
     r.axes_um = {{{0, 80, 160, 240, 320}, {0, 80, 160, 240}, {0, 80, 160}}};
     r.objects = {{"B17", "", "L1", "M2", false, 17.0, {80, 160, 0, 160, 0, 80}},
@@ -154,7 +159,7 @@ int main() {
             [](auto& r) { r.objects[2].occurrence = r.objects[1].occurrence; });
     invalid("no dies", [](auto& r) { r.objects.resize(1); });
     invalid("missing material evidence", [](auto& r) { r.material_evidence = false; });
-    for (const std::string kind : {"rotation", "cylinder", "slanted"})
+    for (const std::string kind : {"rotation", "cylinder", "slanted", "chamfer"})
         run(kind + " unsupported no bbox", [&] {
             auto out = recognize_boxes(fixture(kind));
             require(out.code == "UNSUPPORTED", "expected UNSUPPORTED, got " + out.code);
