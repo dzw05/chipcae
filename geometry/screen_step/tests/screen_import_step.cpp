@@ -232,5 +232,5 @@ int main() {
               << usage.ru_maxrss * 1024L << " wall_s="
               << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()
               << '\n';
-    return failed || executed != planned || !executed ? 1 : 0;
+    return failed || executed != planned || executed != 51 ? 1 : 0;
 }
