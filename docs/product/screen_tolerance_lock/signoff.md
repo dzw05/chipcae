@@ -4,9 +4,9 @@ No product, validation or performance approval has been supplied. No signature,
 identity, approval timestamp or observation chronology is fabricated. This is an
 unsigned review worksheet. The preparation timestamp in JSON is not approval time.
 
-Candidate record: screen-tolerance-lock/1, revision 1.
+Candidate record: screen-tolerance-lock/1, revision 2.
 Proposed method: cc_struct_tpfa/1. Actual capability_version: null.
-Candidate raw-byte SHA-256: `6372cfa7812bcc1efc1a919015c439bab47f65f3dee1bd54dd5d29666da2df35`.
+Candidate raw-byte SHA-256: `d284c7c3f5e904d1b6d9b6873e112a4b49a4ffc8c3c853337a56a70a5d04d848`.
 This candidate digest is an integrity anchor only, not either party's signed digest.
 
 | Required field | Product approval | Independent validation approval |

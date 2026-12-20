@@ -1,6 +1,6 @@
 {
   "schema": "screen-tolerance-lock/1",
-  "record_revision": "1",
+  "record_revision": "2",
   "created_at": "2026-12-20T00:30:59Z",
   "status": "UNVERIFIED",
   "reason": "Document preparation only; no engineering thresholds, approved method checker, signatures or observation chronology supplied.",
@@ -178,8 +178,8 @@
       "id": "minimum-discernible-change",
       "quantity": "metric-specific change resolution",
       "unit": "per target metric unit",
-      "signed_formula": "delta_m = m(new)-m(baseline); e_m = delta_m_candidate-delta_m_reference",
-      "norm_reduction": "Per target metric, preserve signed delta and reduce error using that metric norm.",
+      "signed_formula": "For signed scalar targets only: delta_m = m(new)-m(baseline); e_m = delta_m_candidate-delta_m_reference. Hotspot-location sets have no signed delta under the Hausdorff norm.",
+      "norm_reduction": "For signed scalar targets, preserve signed delta and reduce error using that metric norm. For hotspot-location, retain the parent Hausdorff error gate only; do not subtract sets or interpret distances as signed displacement.",
       "comparison_operator": "<=",
       "absolute_relative_rule": "Proposed absolute error only; relative mode requires a new approved revision with its own denominator and zero rule. Signed values are retained before reduction.",
       "threshold": {
@@ -222,7 +222,7 @@
           "transverse-heat-flow"
         ],
         "discernibility_values": null,
-        "decision_rule": "Before observation assign D_m and a reference uncertainty bound u_m for every target; ranking requires abs(delta_m_reference)-u_m > D_m and the parent error gate. Equality or smaller gives 证据不足; missing D_m/u_m is UNVERIFIED. Direction reversal is FAIL.",
+        "decision_rule": "Before observation assign D_m and a reference uncertainty bound u_m for every target; ranking requires abs(delta_m_reference)-u_m > D_m and the parent error gate. Equality or smaller gives 证据不足; missing D_m/u_m is UNVERIFIED. Direction reversal of a defined signed scalar change is FAIL. Hotspot-location ranking is prohibited: Hausdorff distance, including for tied maxima, defines neither signed change nor direction reversal; report 证据不足 for location ranking. A future signed location rule requires a separately approved revision before observation.",
         "reason": "No universal discernibility number or common dimensional threshold is implied."
       },
       "status": "UNVERIFIED",
@@ -631,7 +631,7 @@
   },
   "decision_precedence": [
     "Reject structural/binding invalidity; no acceptance.",
-    "Known violated mandatory or applicable engineering predicate: FAIL, even if other evidence is missing.",
+    "Known violated independent mandatory or applicable engineering predicate: FAIL, even if other evidence is missing. Reference-stability threshold exceedance and insufficient or undefined discernibility are excluded from this general failure rule; independent mandatory failures and defined scalar direction reversals remain FAIL.",
     "Missing mandatory provenance, threshold, reference or approval: UNVERIFIED, never PASS.",
     "Unstable reference or below discernibility: 证据不足; no ranking.",
     "PASS only with complete applicable evidence and all independent gates satisfied; screening eligible remains false."
