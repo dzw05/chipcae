@@ -199,8 +199,9 @@ Json input_identity(Json c, Json files) {
     r["input_hash"] = digest("input", payload);
     c.erase("metrics");
     c.erase("material_evidence");
-    for (auto& d : c["dies"].array_range())
-        d.erase("display_name");
+    if (c.contains("dies"))
+        for (auto& d : c["dies"].array_range())
+            d.erase("display_name");
     r["physics_hash"] = digest("physics", c);
     return r;
 }
