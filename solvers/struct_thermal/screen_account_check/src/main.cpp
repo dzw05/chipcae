@@ -14,8 +14,21 @@ int main(int argc, char** argv) {
         std::cout << report.value << '\n';
         return report.rejected ? 1 : 0;
     } catch (const std::exception& error) {
-        std::cout << "{\"implementation\":[],\"engineering\":[],\"eligible\":false,"
-                     "\"retain_baseline\":true,\"solver_calls\":0}\n";
+        screen_account_check::Json report;
+        report["implementation"] = screen_account_check::Json::array();
+        screen_account_check::Json row;
+        row["case_id"] = "parse";
+        row["expected"] = "valid fixture";
+        row["actual"] = "REJECT";
+        row["status"] = "FAIL";
+        row["diagnostic"] = "validation.parse";
+        row["missing_reason"] = error.what();
+        report["implementation"].push_back(row);
+        report["engineering"] = screen_account_check::Json::array();
+        report["eligible"] = false;
+        report["retain_baseline"] = true;
+        report["solver_calls"] = 0;
+        std::cout << report << '\n';
         std::cerr << error.what() << '\n';
         return 1;
     }

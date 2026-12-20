@@ -75,7 +75,7 @@ faults = {
  'conductance_tamper': ('gx_W_K', [4,0], 'operator.conductance'),
  'mirrored_flux': ('internal_outward', [4,4], 'face.jump'),
  'cancelled_local': ('cell_balance', [1,-1], 'balance.local'),
- 'wrong_peak': ('reported_peak', 300, 'readout.peak'),
+ 'wrong_peak': ('reported_peak', 301, 'readout.peak'),
  'duplicate_cell': ('cell_ids', [0,0], 'identity'),
  'missing_layer': ('layers', [], 'validation.layer'),
  'missing_material': ('tensor', [], 'validation.material'),
@@ -108,4 +108,9 @@ for missing in ['lock','signature','method','check_item','limit','order','precis
 add('cost.solver_calls',0)
 add('cost.retain_baseline',True)
 add('eligibility',False)
-Path(__file__).with_name('cases.json').write_text(json.dumps(cases, indent=2, allow_nan=False)+'\n')
+import argparse
+parser = argparse.ArgumentParser()
+parser.add_argument('--output-dir', type=Path, default=Path(__file__).parent)
+out = parser.parse_args().output_dir
+out.mkdir(parents=True, exist_ok=True)
+(out / 'cases.json').write_text(json.dumps(cases, indent=2, allow_nan=False)+'\n')

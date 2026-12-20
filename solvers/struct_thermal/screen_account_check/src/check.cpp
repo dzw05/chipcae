@@ -99,6 +99,14 @@ void audit(const J& f) {
     // probes deliberately isolate other subsystems and are not complete solved fields.
     const auto item = str(f["requested_item"]);
     if (item.starts_with("source.")) {
+        require(count(f) == n, "validation.cells");
+        for (std::size_t b = 0; b < f["blocks"].size(); ++b)
+            require(f["blocks"][b]["block_id"].as<std::size_t>() == b, "identity");
+        for (const auto& t : f["tensor"].array_range()) {
+            require(t.size() == 3, "validation.material");
+            for (const auto& v : t.array_range())
+                require(num(v) > 0, "validation.material");
+        }
         std::map<std::string, double> supplied, deposited;
         double qs = 0, qc = 0;
         for (const auto& source : f["sources"].array_range()) {
@@ -171,9 +179,22 @@ std::vector<double> balance(const J& f, bool residual) {
             out[other] -= power;
         }
     }
-    if (residual)
-        for (auto& x : out)
-            x = -x;
+    if (residual) {
+        const auto& e = f["equation"];
+        require(e["x"].size() == cells.size() && e["rhs"].size() == cells.size(),
+                "validation.reference");
+        J replay = f;
+        for (std::size_t d = 0; d < cells.size(); ++d) {
+            const auto c = e["dof_cv"][d].as<std::size_t>();
+            replay["cells"][c]["T"] = num(e["x"][d]);
+            replay["cells"][c]["Q"] = num(e["rhs"][d]);
+            require(num(cells[c]["T"]) == num(e["x"][d]) + num(e["reference"]),
+                    "validation.reference");
+        }
+        const auto applied = balance(replay, false);
+        for (std::size_t d = 0; d < cells.size(); ++d)
+            out[d] = -applied[e["dof_cv"][d].as<std::size_t>()];
+    }
     return out;
 }
 std::vector<double> moment(const J& f) {
@@ -464,10 +485,11 @@ Report check(const Json& f) {
     out["retain_baseline"] = true;
     out["solver_calls"] = 0;
     J row;
-    row["case_id"] = f["case_id"];
+    row["case_id"] = f.contains("case_id") ? f["case_id"] : J("parse");
+    row["expected"] = f.contains("reference_result") ? f["reference_result"] : J::null();
     row["missing_reason"] = "";
     bool rejected = false;
-    const auto item = str(f["requested_item"]);
+    const auto item = f.contains("requested_item") ? str(f["requested_item"]) : "parse";
     try {
         validate(f);
         audit(f);
@@ -479,7 +501,7 @@ Report check(const Json& f) {
     } catch (const std::exception& e) {
         rejected = true;
         row["actual"] = "REJECT";
-        row["expected"] = "REJECT";
+
         row["diagnostic"] = e.what();
         row["status"] = "FAIL";
     }

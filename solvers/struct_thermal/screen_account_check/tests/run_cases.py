@@ -19,6 +19,29 @@ def exact(actual, expected):
     return type(actual) is type(expected) and actual == expected
 
 
+def assert_nonempty_mutation(f):
+    """Compare each historical supplied column with its uncorrupted counterpart."""
+    m = f['mutation']
+    key, value = m['field'], m['value']
+    original = {
+        'die_ids': [c['die_id'] for c in f['cells']],
+        'cell_ids': [c['cell_id'] for c in f['cells']],
+        'Q': [c['Q'] for c in f['cells']],
+        'source_die_ids': [s['die_id'] for s in f['sources']],
+        'load_moment': [sum(c['Q']*c['center'][d] for c in f['cells']) for d in range(3)],
+        'rhs': f['equation']['rhs'], 'reference': f['equation']['reference'],
+        'reported_peak': max(c['T'] for c in f['cells']),
+        'volume': f['cells'][0]['volume'], 'face_outward': [4, -4],
+        'internal_outward': [4, -4], 'cell_balance': [0]*len(f['cells']),
+        'layers': [0], 'T_bits': struct.pack('>d', f['cells'][0]['T']).hex(),
+        'dimensions': [len(f['axes'][a])-1 for a in ['x','y','z']],
+        'dof_cv': list(range(len(f['cells']))), 'index_values': [4, 8],
+        'gx_W_K': [2, 0],
+    }
+    baseline = original[key] if key in original else f[key]
+    assert value != baseline, 'empty rejection mutation: '+key
+
+
 def main():
     exe, manifest = sys.argv[1:]
     cases = json.loads(Path(manifest).read_text())
@@ -32,6 +55,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix='account-acceptance-') as directory:
         for case in cases:
             name = case['case_id']
+            if case['reject']:
+                assert_nonempty_mutation(case['fixture'])
             fixture = dict(case['fixture'], requested_item=case['item'], case_id=name, reference_result=case['expected'])
             path = Path(directory) / (name+'.json')
             data = json.dumps(fixture, allow_nan=False)
@@ -57,7 +82,7 @@ def main():
                     assert row in report['engineering'] and row['status'] == 'UNVERIFIED'
                     assert row['missing_reason'] and row.get('owner') == 'Zhiwei'
                 else:
-                    assert row in report['implementation'] and row['status'] == 'PASS'
+                    assert row in report['implementation'] and row['status'] == ('FAIL' if case['reject'] else 'PASS')
                 if case['reject']:
                     assert row.get('diagnostic') == case['item'], 'wrong rejection item'
                 print(f'PASS {name}')
