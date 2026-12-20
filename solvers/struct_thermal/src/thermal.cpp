@@ -66,7 +66,9 @@ std::optional<mesh::Error> validate(const Problem& p, const Options& o) {
 
 void assemble(const Problem& p, Level& a, V source, V rhs, Operator op) {
     const auto& g = a.grid;
+    Timer stage(detailed(g.timing), "axes");
     auto x = upload(p.x), y = upload(p.y), z = upload(p.z);
+    stage.next("material_ids");
     // Transport integer ids exactly in a reusable scalar halo buffer.
     auto ids = op == Operator::matrix_free ? V("material ids", g.size) : a.tmp;
     auto host = Kokkos::create_mirror_view(ids);
@@ -75,8 +77,11 @@ void assemble(const Problem& p, Level& a, V source, V rhs, Operator op) {
             int col = b.x(c) * g.ny + b.y(c);
             std::copy_n(p.material.data() + col * g.nz, g.nz, host.data() + b.base(c));
         }
+    stage.next("material_copy");
     Kokkos::deep_copy(ids, host);
+    stage.next("material_halo");
     g.halo->update(ids);
+    stage.next("material_table");
     std::vector<Conductivity> table;
     table.reserve(p.materials.size());
     for (auto m : p.materials) {
@@ -85,9 +90,11 @@ void assemble(const Problem& p, Level& a, V source, V rhs, Operator op) {
         table.push_back({{m.k[0], m.k[1], m.k[2]}});
     }
     auto materials = upload(table);
+    stage.stop();
     // Launch over clipped ranges in input order. Overlapping sources add
     // deterministically, with no per-cell search or atomic scatter.
     for (const auto& s : p.sources) {
+        Timer inject(detailed(g.timing), "inject");
         Patch patch(p, s);
         for (auto b : g.blocks) {
             int i0 = std::max(b.x0, patch.x.begin), j0 = std::max(b.y0, patch.y.begin);
@@ -105,6 +112,7 @@ void assemble(const Problem& p, Level& a, V source, V rhs, Operator op) {
                 });
         }
     }
+    Timer tpfa(detailed(g.timing), "tpfa");
     auto gx = a.gx, gy = a.gy, gz = a.gz;
     Flux flux{{x, y, z}, ids, materials, p.h};
     if (op == Operator::matrix_free)
@@ -209,27 +217,41 @@ mesh::Expected<Problem> mapped_problem(Tensor kind,
 }
 
 mesh::Expected<Result> solve(const Problem& p, const Options& o) {
-    using namespace detail;
+    return detail::solve_impl(p, o, nullptr);
+}
+
+mesh::Expected<Result> detail::solve_impl(const Problem& p, const Options& o, Timing* timing) {
+    Timer stage(timing, "validate");
     if (auto e = validate(p, o))
         return *e;
-    LocalHalo local;
-    OrderedSum ordered;
+    stage.stop();
+    LocalHalo local(detailed(timing));
+    OrderedSum ordered(detailed(timing));
     HaloExchange& halo = o.halo ? *o.halo : local;
     GlobalReduction& red = o.reduction ? *o.reduction : ordered;
     Result r;
     r.reference_K = p.bottom_K;
+    Timer phase(timing, "fine_setup");
     {
-        Level a(Grid(int(p.x.size() - 1),
-                     int(p.y.size() - 1),
-                     int(p.z.size() - 1),
-                     o.blocks[0],
-                     o.blocks[1],
-                     halo));
+        Grid finest(int(p.x.size() - 1),
+                    int(p.y.size() - 1),
+                    int(p.z.size() - 1),
+                    o.blocks[0],
+                    o.blocks[1],
+                    halo,
+                    timing);
+        Timer views(timing, "views", 0);
+        Level a(std::move(finest));
+        views.next("extra_fields");
         auto& grid = a.grid;
         V source("source", grid.size), rhs("rhs", grid.size), x("temperature rise", grid.size);
+        views.stop();
+        phase.next("assemble");
         assemble(p, a, source, rhs, o.op);
+        phase.next("representable");
         if (!representable(a, rhs, red))
             return mesh::Error{"assembly", "unrepresentable conductance or load"};
+        phase.next("pcg");
         if (!pcg(p, o, a, rhs, x, r, halo, red)) {
             std::ostringstream message;
             message << "breakdown or true residual gate failed after " << r.iterations
@@ -238,14 +260,17 @@ mesh::Expected<Result> solve(const Problem& p, const Options& o) {
                 message << ", rel=" << r.true_relative_residual;
             return mesh::Error{"pcg", message.str()};
         }
-        r.op = {grid.collect(a.gx, red),
-                grid.collect(a.gy, red),
-                grid.collect(a.gz, red),
-                grid.collect(a.gz, red, true)};
-        r.source_W = grid.collect(source, red);
-        r.rhs = grid.collect(rhs, red);
-        r.rise = grid.collect(x, red);
+        phase.next("collect");
+        r.op = {grid.collect(a.gx, red, "collect_gx"),
+                grid.collect(a.gy, red, "collect_gy"),
+                grid.collect(a.gz, red, "collect_gz"),
+                grid.collect(a.gz, red, "collect_bottom", true)};
+        r.source_W = grid.collect(source, red, "collect_source");
+        r.rhs = grid.collect(rhs, red, "collect_rhs");
+        r.rise = grid.collect(x, red, "collect_rise");
+        phase.next("release");
     }
-    return audit(p, o, std::move(r));
+    phase.next("audit");
+    return audit(p, o, std::move(r), timing);
 }
 } // namespace chipcae::solvers::struct_thermal
