@@ -11,7 +11,7 @@ get_filename_component(_inferred_root "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABS
 set(CHIPCAE_SCREEN_REPOSITORY "${_inferred_root}" CACHE PATH "Existing ECAD repository")
 if(NOT TARGET chipcae::geometry_ecad)
     if(NOT EXISTS "${CHIPCAE_SCREEN_REPOSITORY}/geometry/ecad/CMakeLists.txt")
-        message(FATAL_ERROR "Required same-repository geometry/ecad sources missing")
+        message(FATAL_ERROR "REQUIRED same-repository geometry/ecad sources missing")
     else()
         # Existing geometry/ecad use PROJECT_SOURCE_DIR/schema/include. Bind their
         # directory scope to the actual repository, without changing the parent.
