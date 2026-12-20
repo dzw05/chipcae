@@ -105,7 +105,12 @@ def run(c, representation='diag3', prepared=None):
     start = time.perf_counter()
     matrix, rhs, cells, edges, boundaries, source = prepared if prepared is not None else assemble(c, representation)
     setup = time.perf_counter()
-    x = solve(matrix, rhs)
+    diagonal = [matrix[i][i] for i in range(len(matrix))]
+    if any(not math.isfinite(v) or v <= 0 for v in diagonal):
+        raise ValueError('invalid_jacobi_diagonal')
+    scaled_matrix = [[value/diagonal[i] for value in row] for i, row in enumerate(matrix)]
+    scaled_rhs = [value/diagonal[i] for i, value in enumerate(rhs)]
+    x = solve(scaled_matrix, scaled_rhs)
     solved = time.perf_counter()
     residual = [math.fsum(a*t for a, t in zip(row, x))-b for row, b in zip(matrix, rhs)]
     out = [0.]*len(x)
@@ -127,6 +132,8 @@ def run(c, representation='diag3', prepared=None):
     return dict(numerical_status='PASS' if check['status'] == physical['status'] == 'PASS' else 'FAIL',
                 checks=checks, temperature_K=x, cells=cells, discretization=identity([c['axes_m'], representation, matrix]),
                 operator=matrix, rhs_W=rhs, source_W=source, representation=representation,
+                pc='jacobi', preconditioning=dict(method='left_diagonal_scaling', diagonal=diagonal,
+                    scaled_diagonal=[scaled_matrix[i][i] for i in range(len(matrix))]),
                 native_calls=1, method='synthetic/1', method_version='1',
                 cost=cost(start, c, {'operator': setup-start, 'solve': solved-setup, 'recovery': time.perf_counter()-solved}))
 
