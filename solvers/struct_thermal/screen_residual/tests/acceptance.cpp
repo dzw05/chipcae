@@ -213,8 +213,10 @@ int main() {
     std::size_t n = 0;
     for (std::size_t i = 0; i < 2; ++i)
         for (std::size_t j = 0; j < 3; ++j)
-            for (std::size_t k = 0; k < 4; ++k)
-                check(cell_id(i, j, k, 2, 4) == fixtures::ids[n++], "index/" + std::to_string(n));
+            for (std::size_t k = 0; k < 4; ++k) {
+                check(cell_id(i, j, k, 2, 4) == fixtures::ids[n], "index/" + std::to_string(n));
+                ++n;
+            }
     check(assertions >= 120, "driver/nonempty-coverage");
     rusage usage{};
     getrusage(RUSAGE_SELF, &usage);
