@@ -97,7 +97,9 @@ def main():
                           retain_baseline=True, eligible=False)))
     from acceptance_extended import run
     extended_failures = run(exe)
-    return 1 if failures or extended_failures else 0
+    from acceptance_arrays import run as run_arrays
+    arrays_failures = run_arrays(exe)
+    return 1 if failures or extended_failures or arrays_failures else 0
 
 
 if __name__ == '__main__':
