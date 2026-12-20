@@ -258,6 +258,45 @@ int main(int argc, char** argv) {
                            "invalid_scale",
                            "unknown_layout_schema",
                            "unknown_observation_schema"};
+        runner.required.insert("foldback_connectivity");
+        runner.run("foldback_connectivity", 1, [] {
+            for (bool rotated : {false, true}) {
+                for (bool broken : {false, true}) {
+                    LayoutV1 l;
+                    l.x = {0, 6};
+                    l.y = {0, 5};
+                    auto strip = [&](std::string id, int a, int b, int c, int d) {
+                        l.copper.push_back({id, "L0", {{a, b}, {c, b}, {c, d}, {a, d}}, {}});
+                    };
+                    strip("A", 0, 0, 5, 1);
+                    strip("B", 4, 1, 5, 2);
+                    strip("C", 1, 2, 5, 3);
+                    strip("D", 1, 3, 2, 4);
+                    strip("E", broken ? 2 : 1, 4, 6, 5);
+                    if (rotated) {
+                        std::swap(l.x, l.y);
+                        for (auto& p : l.copper)
+                            for (auto& q : p.outer)
+                                std::swap(q.x, q.y);
+                    }
+                    MappingObservationV1 o;
+                    const double volume = broken ? 15 : 16;
+                    o.cells = {{volume, {1 - volume / 30, volume / 30}, {2, 2, 2}}};
+                    o.layer_copper_volumes = {volume};
+                    for (bool claim : {false, true}) {
+                        o.bridges = {{"bridge", "L0", rotated ? "y" : "x", claim}};
+                        bool found = false;
+                        for (const auto& c : check_mapping(l, o).checks)
+                            if (c.check_id == "connectivity") {
+                                found = true;
+                                require(c.status == (claim != broken ? Status::pass : Status::fail),
+                                        "foldback connectivity disagrees with positive-width path");
+                            }
+                        require(found, "missing connectivity verdict");
+                    }
+                }
+            }
+        });
         for (const auto& v : positive_vectors())
             runner.run(v.name, v.observation.cells.size(), [&] { check_vector(v); });
         for (const auto& v : mutations())

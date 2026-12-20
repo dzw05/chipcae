@@ -253,31 +253,44 @@ std::optional<bool> spanning(const LayoutV1& l, const Bridge& b) {
         return {};
     // Each slab interval is a graph node. Positive shared cross-section joins adjacent nodes.
     Intervals previous;
-    std::vector<bool> reached;
+    std::vector<std::size_t> previous_ids, parent;
+    std::vector<bool> touches_left;
+    const auto root = [&](std::size_t node) {
+        while (parent[node] != node)
+            node = parent[node];
+        return node;
+    };
     for (std::size_t i = 1; i < s.cuts.size(); ++i) {
         Q lo = s.cuts[i - 1], hi = s.cuts[i], mid = (lo + hi) / Q(2);
         auto middle = s.at(mid), left = s.at((lo + mid) / Q(2)), right = s.at((mid + hi) / Q(2));
         if (left.size() != middle.size() || right.size() != middle.size())
             return {};
-        std::vector<bool> next(middle.size(), false);
+        std::vector<std::size_t> next;
         Intervals boundary;
         for (std::size_t j = 0; j < middle.size(); ++j) {
             Interval start{left[j].first * Q(2) - middle[j].first,
                            left[j].second * Q(2) - middle[j].second};
-            if (i == 1 && start.first < start.second)
-                next[j] = true;
+            const auto id = parent.size();
+            parent.push_back(id);
+            touches_left.push_back(i == 1 && start.first < start.second);
+            next.push_back(id);
             for (std::size_t k = 0; k < previous.size(); ++k)
-                if (reached[k] && std::max(start.first, previous[k].first) <
-                                      std::min(start.second, previous[k].second))
-                    next[j] = true;
+                if (std::max(start.first, previous[k].first) <
+                    std::min(start.second, previous[k].second)) {
+                    const auto a = root(id), b = root(previous_ids[k]);
+                    if (a != b) {
+                        parent[b] = a;
+                        touches_left[a] = touches_left[a] || touches_left[b];
+                    }
+                }
             boundary.emplace_back(right[j].first * Q(2) - middle[j].first,
                                   right[j].second * Q(2) - middle[j].second);
         }
         previous = std::move(boundary);
-        reached = std::move(next);
+        previous_ids = std::move(next);
     }
-    for (std::size_t i = 0; i < reached.size(); ++i)
-        if (reached[i] && previous[i].first < previous[i].second)
+    for (std::size_t i = 0; i < previous_ids.size(); ++i)
+        if (touches_left[root(previous_ids[i])] && previous[i].first < previous[i].second)
             return true;
     return false;
 }
