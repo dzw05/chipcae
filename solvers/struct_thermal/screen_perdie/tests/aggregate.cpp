@@ -1,5 +1,6 @@
 #include "../fixtures/fields.hpp"
 
+#include <Kokkos_Core.hpp>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -76,9 +77,9 @@ void check_deltas(bool position_only) {
     require(d->additional_solves == 0, "diagnostics triggered a solve");
     require(d->status == "UNVERIFIED", "unsigned diagnostic promoted to numerical evidence");
     near(d->peak_delta_K, position_only ? 0 : 5, "peak delta");
-    near(d->old_point_delta_K, position_only ? -2 : -5, "old point delta");
+    near(d->old_point_delta_K.value(), position_only ? -2 : -5, "old point delta");
     if (position_only)
-        require(d->position_risk && !d->temperature_risk, "lost position-only risk");
+        require(d->position_risk.value() && !d->temperature_risk, "lost position-only risk");
 }
 
 class Suite {
@@ -136,7 +137,7 @@ public:
             std::ofstream out;
             out.exceptions(std::ios::failbit | std::ios::badbit);
             out.open(output / "history.json", std::ios::binary);
-            lookup_saved_points(std::span(&saved, 1), requests, out);
+            checked(lookup_saved_points(std::span(&saved, 1), requests, out));
             out.close();
         });
     }
@@ -224,6 +225,7 @@ void readouts(Suite& s) {
 int main(int argc, char** argv) {
     if (argc != 2)
         return 2;
+    Kokkos::ScopeGuard kokkos;
     Suite s(argv[1]);
     s.run("index", index_adapter);
     s.run("reference", [] {
@@ -257,7 +259,7 @@ int main(int argc, char** argv) {
         fine.temperature = {309, 310.25, 309};
         fine.source_W = {0.25, 0.5, 0.25};
         auto d = diagnose_supplied_snapshots(coarse, fine);
-        require(d && d->temperature_risk && !d->position_risk && d->additional_solves == 0,
+        require(d && d->temperature_risk && !d->position_risk.value() && d->additional_solves == 0,
                 "expected temperature-only risk at the unchanged peak position");
         near(d->peak_delta_K, 0.25, "refinement delta");
     });

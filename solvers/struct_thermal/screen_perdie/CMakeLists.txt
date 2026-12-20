@@ -3,6 +3,40 @@ if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
     project(screen_solve_perdie LANGUAGES CXX)
 endif()
 
+if(NOT TARGET Kokkos::kokkos)
+    # Standard package locations and explicit Kokkos_ROOT take precedence.
+    # Also support a sibling deps install and compiler-specific prefixes
+    # alongside a toolchain already supplied through CMAKE_PREFIX_PATH.
+    set(perdie_prefixes "${CMAKE_CURRENT_SOURCE_DIR}/../../../../deps/kokkos")
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        string(REGEX MATCH "^[0-9]+" gcc_major "${CMAKE_CXX_COMPILER_VERSION}")
+        file(TO_CMAKE_PATH "$ENV{CMAKE_PREFIX_PATH}" env_prefixes)
+        foreach(prefix IN LISTS CMAKE_PREFIX_PATH env_prefixes)
+            file(GLOB compiler_prefixes LIST_DIRECTORIES true
+                 "${prefix}/../../../*-gcc${gcc_major}/prefix/kokkos")
+            list(APPEND perdie_prefixes ${compiler_prefixes})
+        endforeach()
+    endif()
+    find_package(Kokkos 4.3 CONFIG REQUIRED PATHS ${perdie_prefixes})
+endif()
+find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+
+function(perdie_warnings target)
+    set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF)
+    target_compile_options(${target} PRIVATE
+        $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall -Wextra -Wpedantic -Werror>
+        $<$<CXX_COMPILER_ID:MSVC>:/W4 /WX>)
+endfunction()
+
+add_library(chipcae_screen_perdie_v1
+    src/field_adapter.cpp src/perdie.cpp src/outside_spot.cpp
+    src/probes.cpp src/risk.cpp src/ordered_output.cpp)
+add_library(chipcae::screen_perdie_v1 ALIAS chipcae_screen_perdie_v1)
+target_compile_features(chipcae_screen_perdie_v1 PUBLIC cxx_std_20)
+target_include_directories(chipcae_screen_perdie_v1 PUBLIC include)
+target_link_libraries(chipcae_screen_perdie_v1 PUBLIC Kokkos::kokkos PRIVATE OpenSSL::Crypto)
+perdie_warnings(chipcae_screen_perdie_v1)
+
 option(CHIPCAE_BUILD_TESTS "Build the per-die acceptance test" ON)
 if(CHIPCAE_BUILD_TESTS)
     enable_testing()
@@ -15,15 +49,13 @@ if(CHIPCAE_BUILD_TESTS)
         VERBATIM)
     add_executable(screen_perdie_aggregate tests/aggregate.cpp "${vectors}")
     target_include_directories(screen_perdie_aggregate PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-    target_compile_features(screen_perdie_aggregate PRIVATE cxx_std_20)
-    set_target_properties(screen_perdie_aggregate PROPERTIES CXX_EXTENSIONS OFF)
-    target_compile_options(screen_perdie_aggregate PRIVATE
-        $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall -Wextra -Wpedantic -Werror>
-        $<$<CXX_COMPILER_ID:MSVC>:/W4 /WX>)
+    target_link_libraries(screen_perdie_aggregate PRIVATE chipcae::screen_perdie_v1)
+    perdie_warnings(screen_perdie_aggregate)
 
     add_test(NAME screen_solve_perdie
         COMMAND Python3::Interpreter -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_output.py"
                 "$<TARGET_FILE:screen_perdie_aggregate>")
     set_tests_properties(screen_solve_perdie PROPERTIES
+        ENVIRONMENT "OMP_NUM_THREADS=2;OMP_PROC_BIND=false"
         TIMEOUT 600 LABELS "screen;M3;tierA;numerical")
 endif()
