@@ -1,0 +1,465 @@
+#!/usr/bin/env python3
+"""One CTest, fixed manifest, independent oracles, no optional branches or skip status.
+
+The C++ test seam is deliberately empty in this TEST-FIRST commit. The request
+operations below describe test adapters, not a new public protocol. They must be
+wired to real leaf APIs in the implementation pass; no expected values are sent
+to that seam. A rejection counts only after its diagnostic and disk state match.
+"""
+import argparse
+import copy
+import hashlib
+import importlib.util
+import json
+import math
+import os
+from pathlib import Path
+import resource
+import struct
+import subprocess
+import sys
+import time
+import traceback
+
+CASES = []
+
+
+def case(name):
+    def register(fn):
+        CASES.append((name, fn))
+        return fn
+    return register
+
+
+def require(condition, message):
+    if not condition:
+        raise AssertionError(message)
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def snapshot(root):
+    return {str(p.relative_to(root)): ('link', os.readlink(p)) if p.is_symlink()
+            else ('file', sha(p.read_bytes())) for p in root.rglob('*')
+            if p.is_file() or p.is_symlink()}
+
+
+class Suite:
+    def __init__(self, args):
+        self.driver = str(Path(args.driver).resolve())
+        self.fixtures = Path(args.fixtures)
+        self.output = Path(args.output)
+        self.output.mkdir(parents=True, exist_ok=True)
+        self.expected = json.loads((self.fixtures/'expected.json').read_text())
+        self.vectors = json.loads((self.fixtures/'hash-vectors.json').read_text())
+        self.raw = (self.fixtures/'case-v3.json').read_bytes()
+        self.input = json.loads(self.raw)
+        spec = importlib.util.spec_from_file_location('synthetic', self.fixtures/'generate.py')
+        self.gen = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.gen)
+        self.geometry = self.gen.structured(self.input)
+
+    def call(self, operation, **kwargs):
+        result = subprocess.run([self.driver], input=json.dumps(dict(operation=operation, **kwargs)),
+                                text=True, capture_output=True, timeout=180, check=False)
+        require(result.returncode == 0,
+                f'driver exit={result.returncode}: {result.stderr}; operation={operation}')
+        return json.loads(result.stdout)
+
+    def ok(self, operation, **kwargs):
+        result = self.call(operation, **kwargs)
+        require(result.get('ok') is True,
+                f'{operation}: expected implemented success, received {result!r}')
+        return result
+
+    def rejected(self, operation, code, obj, field, root=None, **kwargs):
+        before = snapshot(root) if root else None
+        result = self.call(operation, **kwargs)
+        if root:
+            require(snapshot(root) == before, f'{operation}: changed installed/published state')
+        require(result.get('ok') is False, f'{operation}: expected rejection, received {result!r}')
+        errors = result.get('errors', [])
+        require(any(e.get('code') == code and e.get('affected_object', {}).get('id') == obj
+                    and e.get('field') == field and isinstance(e.get('reason'), str)
+                    and e['reason'].strip() for e in errors),
+                f'expected code={code}, object={obj}, field={field}, nonempty reason: {errors!r}')
+        require(result.get('publication_blocked') is True, 'rejection did not block publication')
+        return result
+
+    def package(self, name):
+        root = self.output/name
+        root.mkdir(exist_ok=True)
+        (root/'published-index.json').write_text('{"result_id":"R0"}\n')
+        (root/'artifacts').mkdir(exist_ok=True)
+        files=[]
+        for path,datasets in [('artifacts/audit.h5',self.geometry['audit']),
+                              ('artifacts/field.vtkhdf',self.geometry['field'])]:
+            target=root/path
+            if target.exists():
+                target.unlink()
+            meta=self.call('fixture_hdf5',path=str(target),datasets=datasets)
+            require(meta['sha256'] == sha(target.read_bytes()), 'independent fixture hash mismatch')
+            files.append(dict(name=path,path=path,bytes=meta['bytes'],sha256=meta['sha256']))
+        model = self.gen.model_payload(self.vectors)
+        model_path=root/'artifacts/model.json'
+        model_path.write_text(json.dumps(model,ensure_ascii=False)+'\n')
+        files.append(dict(name='artifacts/model.json',path='artifacts/model.json',
+                          bytes=model_path.stat().st_size,sha256=sha(model_path.read_bytes())))
+        receipt=dict(schema='screen/1',binding=dict(attempt_id='A1',model_id='M01',request_id='Q1',
+                     method='cc_struct_tpfa/1',checker_lock_sha256='a'*64,request_sha256='c'*64),
+                     model=model,dies=copy.deepcopy(self.input['dies']),files=files,
+                     probes=[],loads={},checks={},cost={},evidence={},result_hash='e'*64)
+        (root/'receipt.json').write_text(json.dumps(receipt)+'\n')
+        return root, receipt
+
+
+@case('fixed-source-bytes')
+def source(s):
+    require(sha(s.raw) == s.expected['source'], 'fixture is not the frozen synthetic byte vector')
+    got=s.ok('hash',kind='source',raw_hex=s.raw.hex())
+    require(got['sha256'] == s.expected['source'], 'source byte hash mismatch')
+
+
+for kind in ('input','physics','selection-mesh','preview-A','preview-B','command-A','command-B'):
+    @case('fixed-hash-'+kind)
+    def vector(s,kind=kind):
+        preview=copy.deepcopy(s.vectors['preview_snapshot'])
+        command=copy.deepcopy(s.vectors['submit_without_case'])
+        if kind.endswith('B'):
+            preview['selection']['settings']['pc']='GMG-z-B'
+            command['preview_sha256']=s.expected['preview-B']
+        payload = (s.input if kind in ('input','physics') else preview['selection']
+                   if kind=='selection-mesh' else preview if kind.startswith('preview') else command)
+        got=s.ok('hash',kind=kind.split('-')[0] if kind!='selection-mesh' else kind,payload=payload)
+        require(got['sha256'] == s.expected[kind], f'{kind}: fixed digest mismatch')
+
+
+@case('formatting-only-input')
+def formatting(s):
+    reformatted=json.dumps(s.input,ensure_ascii=False,separators=(',',':')).encode()
+    require(sha(reformatted) != sha(s.raw), 'format mutation did not change bytes')
+    a=s.ok('hash',kind='input',raw_hex=s.raw.hex())
+    b=s.ok('hash',kind='input',raw_hex=reformatted.hex())
+    require(a['sha256'] == b['sha256'] == s.expected['input'], 'canonical input changed')
+
+
+JCS = [('{"z":1,"a":2}', '{"a":2,"z":1}'),
+       ('{"😀":1,"\ue000":2}', '{"😀":1,"\ue000":2}'),
+       ('[1e-7,1e-6,1e20,1e21,333333333.33333329]',
+        '[1e-7,0.000001,100000000000000000000,1e+21,333333333.3333333]'),
+       ('["\\b\\t\\n\\f\\r\\\"\\\\",4.50,2e-3]', '["\\b\\t\\n\\f\\r\\\"\\\\",4.5,0.002]')]
+for i,(raw,expected) in enumerate(JCS):
+    @case(f'jcs-{i}')
+    def canonical(s,raw=raw,expected=expected):
+        got=s.ok('canonical',raw_hex=raw.encode().hex())
+        require(got['utf8_hex'] == expected.encode().hex(), 'RFC 8785 bytes differ')
+
+
+INVALID_JSON = [b'{"x":1,"x":2}', b'{"a":{"x":1,"x":2}}', b'\xef\xbb\xbf{}',
+                b'{"x":"\xff"}', b'{"x":NaN}', b'{"x":Infinity}', b'{"x":1e999}',
+                b'{"x":9007199254740992}', b'{"x":"\\ud800"}', b'{}{}', b'', b'{']
+for i,raw in enumerate(INVALID_JSON):
+    @case(f'strict-json-{i}')
+    def strict(s,raw=raw):
+        result=s.call('parse_json',raw_hex=raw.hex())
+        require(result.get('ok') is False and result.get('errors'),
+                f'invalid JSON accepted or codec absent: {result!r}')
+        for error in result['errors']:
+            require(error.get('code') in ('INPUT_INVALID','INTEGRITY_FAILED'), 'wrong parser code')
+            require(error.get('field') and error.get('reason') and error.get('affected_object'),
+                    'parser diagnostic omitted object, field or reason')
+
+
+@case('binary64-roundtrip')
+def binary64(s):
+    # Includes subnormals, normal boundary, adjacent doubles and the largest finite value.
+    bits=[0,1,0x000fffffffffffff,0x0010000000000000,0x3ff0000000000000,
+          0x3ff0000000000001,0x7fefffffffffffff,0x8000000000000001,0xffefffffffffffff]
+    got=s.ok('f8_roundtrip',bits=[f'{v:016x}' for v in bits])
+    require(got['bits'] == [f'{v:016x}' for v in bits], 'f8 bit pattern changed')
+
+
+@case('receipt-model-all-fields-roundtrip')
+def roundtrip(s):
+    model=s.gen.model_payload(s.vectors)
+    got=s.ok('model_roundtrip',model=model)
+    require(got['model'] == model, 'model fields, required nulls or reasons changed')
+    require(got['eligible'] is False, 'synthetic result acquired engineering eligibility')
+
+
+@case('independent-power-and-moments')
+def power(s):
+    rows=s.geometry['source_rows']
+    totals={key:math.fsum(r['power_W'] for r in rows if (r['die_id'],r['spot_id'])==key)
+            for key in [('D1',None),('D1','S1'),('D2',None)]}
+    for key,expected in [(('D1',None),.05),(('D1','S1'),.03),(('D2',None),0.)]:
+        require(abs(totals[key]-expected) <= 1e-17, 'independent power enumeration failed')
+    geometric=[math.fsum(r['geometry_moment_Wm'][d] for r in rows) for d in range(3)]
+    discrete=[math.fsum(r['power_W']*s.geometry['cells'][r['cv_id']]['xyz_m'][d]
+                        for r in rows) for d in range(3)]
+    for a,b in zip(geometric,s.expected['geometry_moment_Wm']):
+        require(abs(a-b)<=1e-20, 'independent geometric moment failed')
+    require(abs(discrete[0]-geometric[0])>1e-9, 'fixture lost off-center moment distinction')
+    got=s.ok('inspect_sources',case=s.input,cells=s.geometry['cells'],rows=rows)
+    require(got['source_power_W'] == [totals[('D1',None)],totals[('D1','S1')],totals[('D2',None)]],
+            'background, spot, zero neighbor not preserved')
+    require(got['geometry_moment_Wm'] == geometric and got['load_moment_Wm'] == discrete,
+            'geometric and discrete moments conflated')
+    require(got['package_W'] == math.fsum(totals.values()), 'package power changed')
+
+
+for variant in ('no-spots','full-coverage','partial-intersection','tied-peaks','zero-neighbor'):
+    @case('die-search-'+variant)
+    def search(s,variant=variant):
+        value=copy.deepcopy(s.input)
+        if variant=='no-spots': value['dies'][0]['spots']=[]
+        if variant=='full-coverage': value['dies'][0]['spots'][0]['rect_um']=[0,0,160,160]
+        grid=s.gen.structured(value)
+        got=s.ok('search_dies',case=value,cells=grid['cells'],source_rows=grid['source_rows'])
+        require([d['die_id'] for d in got['dies']] == ['D1','D2'], 'lost zero-power neighbor')
+        for die in got['dies']:
+            cells=[c for c in grid['cells'] if c['die_id']==die['die_id']]
+            require(len(die['candidates']) == len(cells), 'candidate lost, including ties')
+            require(sorted(p['cv_id'] for p in die['candidates']) == [c['cv_id'] for c in cells],
+                    'candidate support not bijective')
+            weighted=math.fsum(c['T_cell_K']*c['volume_m3'] for c in cells)/math.fsum(c['volume_m3'] for c in cells)-273.15
+            require(abs(die['mean_C']-weighted)<=1e-12, 'mean not volume weighted')
+            if die['die_id']=='D1' and variant=='full-coverage':
+                require(die['outside_spot']['peak'] is None and die['outside_spot']['reason'],
+                        'full coverage requires null plus reason')
+            else:
+                require(die['outside_spot']['peak'] is not None, 'outside search omitted')
+
+
+@case('probe-complete-key-origin-merge')
+def probes(s):
+    key=dict(source_result_id='R0',die_id='D1',frame='design',xyz_um=[40,40,60],
+             material_side='D1',read_method='cv-cell/1')
+    other=dict(key,material_side='D2')
+    got=s.ok('probe_merge',probes=[dict(key=key,origins=['previous','fixed']),
+                                 dict(key=key,origins=['fixed']),dict(key=other,origins=['fixed'])],
+             cells=s.geometry['cells'])
+    require(len(got['probes'])==2, 'merged unequal complete keys')
+    same=next(p for p in got['probes'] if p['key']==key)
+    require(same['origins']==['fixed','previous'], 'origins not unique and sorted')
+    absent=next(p for p in got['probes'] if p['key']==other)
+    require(absent['point'] is None, 'cross-side probe substituted')
+    require(any(m['code']=='POINT_MISSING' and m['reason'] for m in absent['missing']),
+            'missing same-side point lacks reason')
+
+
+for branch in ('correct','missing-subtraction','double-subtraction','direct-read','missing-reference'):
+    @case('V03-'+branch)
+    def temperature(s,branch=branch):
+        native=35.63768216846236
+        kind='summary' if branch=='direct-read' else 'relative_stress_free'
+        shown=60.63768216846236 if branch in ('correct','direct-read','missing-reference') else (
+            70.63768216846236 if branch=='missing-subtraction' else 50.63768216846236)
+        args=dict(kind=kind,native_value=shown if kind=='summary' else native,
+                  ambient_C=35.,stress_free_C=None if branch=='missing-reference' else 25.,
+                  reported_C=shown)
+        if branch=='missing-reference':
+            s.rejected('temperature','REFERENCE_MISSING','M01','/model/temperature_kind',**args)
+        elif branch in ('missing-subtraction','double-subtraction'):
+            s.rejected('temperature','VERIFICATION_FAILED','D1','/dies/0/peak_C',**args)
+        else:
+            got=s.ok('temperature',**args)
+            require(abs(got['temperature_C']-60.63768216846236)<=1e-12, 'V03 conversion wrong')
+
+
+for gate,threshold,inclusive in [('residual_relative',3e-10,True),('max_cell_abs_W',1e-8,False),
+                                ('global_W',1e-9,False)]+[(side,1e-9,False) for side in ('xmin','xmax','ymin','ymax')]:
+    for position in ('below','equal','above'):
+        for sign in (-1,1):
+            if gate=='residual_relative' and sign<0: continue
+            @case(f'gate-{gate}-{position}-{sign}')
+            def boundary(s,gate=gate,threshold=threshold,inclusive=inclusive,position=position,sign=sign):
+                value={'below':math.nextafter(threshold,0.),'equal':threshold,
+                       'above':math.nextafter(threshold,math.inf)}[position]*sign
+                expected='PASS' if position=='below' or position=='equal' and inclusive else 'FAIL'
+                got=s.ok('numerical_gate',gate=gate,value_hex=value.hex(),mandatory_evidence=True)
+                require(got['status']==expected, f'{gate}: original-precision boundary wrong')
+                require(got['eligible'] is False, 'functional boundary enabled engineering acceptance')
+
+
+@case('adiabatic-opposite-sign-cancellation')
+def cancellation(s):
+    got=s.ok('numerical_checks',side_W=dict(xmin=2e-9,xmax=-2e-9,ymin=0.,ymax=0.,zmin=-.08,zmax=.08))
+    require(got['side_status']['xmin']=='FAIL' and got['side_status']['xmax']=='FAIL',
+            'opposite side failures cancelled')
+
+
+for evidence in ('missing','UNVERIFIED','CONFLICT'):
+    @case('mandatory-evidence-'+evidence)
+    def mandatory(s,evidence=evidence):
+        got=s.call('numerical_checks',mandatory_evidence=evidence,residual_relative=0.)
+        require(got.get('accepted') is False and got.get('status') in ('UNVERIFIED','CONFLICT'),
+                'missing/unresolved/conflicting evidence accepted')
+        require(got.get('provenance') and got.get('publication_blockers'), 'lost unresolved provenance')
+
+
+for mutation in json.loads((Path(__file__).parent.parent/'fixtures/mutations.json').read_text()):
+    @case('package-'+mutation['id'])
+    def mutate(s,mutation=mutation):
+        root,receipt=s.package(mutation['id'])
+        segments=mutation['pointer'].strip('/').split('/')
+        parent=receipt
+        for segment in segments[:-1]: parent=parent[int(segment)] if isinstance(parent,list) else parent[segment]
+        key=int(segments[-1]) if isinstance(parent,list) else segments[-1]
+        if mutation['operation']=='remove': del parent[key]
+        elif mutation['operation']=='duplicate': parent.append(copy.deepcopy(parent[key]))
+        else: parent[key]=mutation['value']
+        (root/'receipt.json').write_text(json.dumps(receipt)+'\n')
+        s.rejected('read_receipt',mutation['code'],mutation['object'],mutation['field'],root=root,
+                   path=str(root),expected_case=s.input,expected_context=s.vectors['submit_without_case'])
+
+
+for fault in ('symlink','hardlink','truncation','changed-byte'):
+    @case('controlled-file-'+fault)
+    def files(s,fault=fault):
+        root,_=s.package(fault)
+        path=root/'artifacts/audit.h5'
+        if fault in ('symlink','hardlink'):
+            original=root/'original.h5'
+            path.rename(original)
+            if fault=='symlink': path.symlink_to('../original.h5')
+            else: os.link(original,path)
+        elif fault=='truncation': path.write_bytes(path.read_bytes()[:16])
+        else:
+            data=bytearray(path.read_bytes()); data[-1]^=1; path.write_bytes(data)
+        s.rejected('read_receipt','INTEGRITY_FAILED','artifacts/audit.h5','/files/0',root=root,
+                   path=str(root),expected_case=s.input)
+
+
+for fault in ('exclusive-create','write','flush','close','file-sync','install-no-replace','directory-sync'):
+    @case('writer-fault-'+fault)
+    def persistence(s,fault=fault):
+        root=s.output/('writer-'+fault); root.mkdir(exist_ok=True)
+        (root/'published-index.json').write_text('{"result_id":"R0"}\n')
+        s.rejected('write_receipt','PERSISTENCE_FAILED','A1','/binding/attempt_id',root=root,
+                   path=str(root),case=s.input,fail_at=fault)
+        require(not (root/'receipt.json').exists(), 'receipt installed before durable attachments')
+
+
+@case('duplicate-delivery-preserves-first')
+def delivery(s):
+    root,_=s.package('first-delivery')
+    before=snapshot(root)
+    result=s.call('write_receipt',path=str(root),case=s.input)
+    require(snapshot(root)==before,'duplicate delivery changed first package')
+    require(result.get('ok') is False and result.get('errors'), 'duplicate delivery not rejected')
+
+
+for method in ('cc_struct_tpfa/1','fvm_hmm_face/1'):
+    @case('method-lock-missing-'+method)
+    def lock(s,method=method):
+        s.rejected('verify_method','UNSUPPORTED','A1','/binding/method',method=method,
+                   capability_version='synthetic-only',external_locks=[])
+
+
+# Every descriptor is a concrete synthetic mutation. The implementation must validate
+# these before allocation or operator replay. No schema inventory is inferred from output.
+AUDIT_FAULTS = ['big-endian','wrong-rank','wrong-shape','scalar-instead-of-one',
+                'size-overflow','bad-offset','out-of-range-reference','nonpositive-volume',
+                'soft-link','external-link','object-alias','virtual-dataset','external-storage',
+                'missing-exact-mirror','part-not-bijection','region-owner','source-intersection',
+                'spot-union','mirrored-internal-power','boundary-side','changed-axis',
+                'changed-conductance','changed-material-evidence','block-die-overlap',
+                'block-source-not-original-id','cv-dof-not-inverse','wrong-z-contiguous-order',
+                'substituted-CSR','missing-order','bad-MG-reference']
+for fault in AUDIT_FAULTS:
+    @case('audit-'+fault)
+    def audit(s,fault=fault):
+        # Mutation recipes are carried into the fixture adapter, not assertions of
+        # a production pass bit. The validator must return the full protocol error.
+        root,_=s.package('audit-'+fault)
+        s.rejected('audit_mutation','INTEGRITY_FAILED','artifacts/audit.h5','/audit',root=root,
+                   path=str(root),fault=fault,recompute_outer_hashes=True,
+                   expected_case=s.input,geometry=s.geometry)
+
+
+for material in ('M1','M2','M3'):
+    @case('material-association-'+material)
+    def material_case(s,material=material):
+        got=s.ok('material_association',case=s.input,material_id=material,
+                 geometry=s.geometry,model=s.gen.model_payload(s.vectors))
+        expected=[c['cv_id'] for c in s.geometry['cells'] if
+                  ('M3' if c['die_id'] else 'M1' if c['xyz_m'][2]<40e-6 else 'M2')==material]
+        require(got['cv_ids']==expected, 'material association lost or crossed region')
+
+
+for chunk,run in ((257,509),(4096,8191)):
+    @case(f'million-records-{chunk}-{run}')
+    def scale(s,chunk=chunk,run=run):
+        root=s.output/f'scale-{chunk}-{run}'; root.mkdir(exist_ok=True)
+        start=time.monotonic()
+        source=root/'source.jsonl'
+        with source.open('w') as stream:
+            for i in range(1_000_000): stream.write(json.dumps(s.gen.record(i),separators=(',',':'))+'\n')
+        target=root/'read.jsonl'
+        got=s.ok('stream_roundtrip',source=str(source),destination=str(target),
+                 cells=1_000_000,chunk_records=chunk,merge_run_records=run)
+        require(target.is_file(), 'no streamed output')
+        count=0
+        # Oracle sorts seven temperature buckets, then the complete object/coordinate key.
+        # Generate one bucket at a time to avoid retaining a million Python objects.
+        with target.open() as stream:
+            for bucket in range(6,-1,-1):
+                for die in ('D1','D2'):
+                    for x in range(100):
+                        for y in range(100):
+                            for z in range(100):
+                                i=z*10000+y*100+x
+                                if i%7!=bucket or ('D1' if i%2==0 else 'D2')!=die: continue
+                                row=json.loads(next(stream))
+                                require(row==s.gen.record(i), f'merged record differs at {count}')
+                                count+=1
+            require(stream.readline()=='', 'extra merged record')
+        require(count==1_000_000 and got['candidate_count']==count and got['probe_count']==count,
+                'scale dropped candidates/probes')
+        require(got['whole_process_peak_rss_bytes']<=1_000_000_000, 'leaf RSS limit exceeded')
+        require(got['exchange_bytes']>=target.stat().st_size, 'exchange byte accounting missing')
+        require(got['end_rss_bytes']>0 and got['failure_cost_s']>=0., 'cost evidence missing')
+        print(json.dumps(dict(case='scale',wall_s=time.monotonic()-start,**got)),flush=True)
+
+
+def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--driver',required=True)
+    parser.add_argument('--fixtures',required=True)
+    parser.add_argument('--output',required=True)
+    args=parser.parse_args()
+    names=[name for name,_ in CASES]
+    require(len(names)==len(set(names)), 'duplicate manifest case')
+    # Fixed checked-in list prevents accidental removal/disabled registration.
+    manifest=json.loads((Path(args.fixtures)/'manifest.json').read_text())
+    require(names==manifest,'discovered cases differ from mandatory manifest')
+    suite=Suite(args)
+    executed=passed=0
+    failures=[]
+    start=time.monotonic()
+    for name,fn in CASES:
+        executed+=1
+        t=time.monotonic()
+        try:
+            fn(suite)
+            passed+=1
+            print(f'PASS {name}',flush=True)
+        except Exception as error:
+            failures.append(dict(name=name,error=str(error)))
+            print(f'FAIL {name}: {error}',flush=True)
+            traceback.print_exc()
+        print(f'COST {name} wall_s={time.monotonic()-t:.6f}',flush=True)
+    summary=dict(discovered=len(names),executed=executed,passed=passed,failed=len(failures),
+                 skipped=0,failures=failures,wall_s=time.monotonic()-start,
+                 harness_peak_rss_bytes=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss*
+                 (1 if sys.platform=='darwin' else 1024))
+    (suite.output/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
+    print('COUNTS '+json.dumps({k:v for k,v in summary.items() if k!='failures'}),flush=True)
+    return int(passed!=len(manifest) or executed!=len(manifest))
+
+
+if __name__=='__main__':
+    sys.exit(main())
