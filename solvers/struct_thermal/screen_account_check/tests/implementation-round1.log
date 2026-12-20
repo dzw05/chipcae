@@ -1,0 +1,327 @@
+Start testing: Dec 20 14:46 CST
+----------------------------------------------------------
+1/1 Testing: screen_account_check
+1/1 Test: screen_account_check
+Command: "/usr/bin/python3" "/workspace/chipcae-c1220-account-check/solvers/struct_thermal/screen_account_check/tests/run_cases.py" "/workspace/chipcae-c1220-account-check/build/c1220-account-check/screen_account_check_cli" "/workspace/chipcae-c1220-account-check/solvers/struct_thermal/screen_account_check/fixtures/cases.json"
+Directory: /workspace/chipcae-c1220-account-check/build/c1220-account-check
+"screen_account_check" start time: Dec 20 14:46 CST
+Output:
+----------------------------------------------------------
+PASS source.total
+COST source.total wall_s=0.001865
+PASS source.load_moment
+COST source.load_moment wall_s=0.001446
+PASS source.background
+COST source.background wall_s=0.001336
+PASS constant.flux
+COST constant.flux wall_s=0.002478
+PASS constant.cell_balance
+COST constant.cell_balance wall_s=0.009750
+PASS constant.original_residual
+COST constant.original_residual wall_s=0.007968
+PASS affine.fourier
+COST affine.fourier wall_s=0.004886
+PASS affine.side_power
+COST affine.side_power wall_s=0.013188
+PASS robin.series
+COST robin.series wall_s=0.004652
+PASS eccentric.moments
+COST eccentric.moments wall_s=0.008647
+PASS overlap.outside
+COST overlap.outside wall_s=0.001981
+PASS overlap.power
+COST overlap.power wall_s=0.002473
+PASS readout.mean
+COST readout.mean wall_s=0.007059
+PASS readout.peak
+COST readout.peak wall_s=0.003280
+PASS readout.original_hotspot
+COST readout.original_hotspot wall_s=0.002449
+PASS readout.new_peak
+COST readout.new_peak wall_s=0.002466
+PASS readout.outside_spot_peak
+COST readout.outside_spot_peak wall_s=0.002448
+PASS zero_source.readout
+COST zero_source.readout wall_s=0.002591
+FAIL neighbors.ids: actual=[]; expected=['B']
+COST neighbors.ids wall_s=0.002518
+PASS identifiers.case_sensitive
+COST identifiers.case_sensitive wall_s=0.002480
+PASS empty.spots
+COST empty.spots wall_s=0.003808
+PASS empty.refinements
+COST empty.refinements wall_s=0.009184
+PASS peak.tie_order
+COST peak.tie_order wall_s=0.003780
+PASS index.non_square
+COST index.non_square wall_s=0.004360
+FAIL reject.missing_source: 
+COST reject.missing_source wall_s=0.007287
+FAIL reject.duplicate_die: 
+COST reject.duplicate_die wall_s=0.003108
+FAIL reject.wrong_unit: 
+COST reject.wrong_unit wall_s=0.005382
+FAIL reject.sign_flip: 
+COST reject.sign_flip wall_s=0.005562
+FAIL reject.scaled_power: 
+COST reject.scaled_power wall_s=0.002415
+FAIL reject.wrong_die: 
+COST reject.wrong_die wall_s=0.005143
+FAIL reject.geometry_as_load: 
+COST reject.geometry_as_load wall_s=0.002336
+FAIL reject.rhs_tamper: 
+COST reject.rhs_tamper wall_s=0.003885
+FAIL reject.conductance_tamper: 
+COST reject.conductance_tamper wall_s=0.003810
+FAIL reject.mirrored_flux: 
+COST reject.mirrored_flux wall_s=0.003938
+FAIL reject.cancelled_local: 
+COST reject.cancelled_local wall_s=0.001419
+FAIL reject.wrong_peak: exit=0; expected rejection=True
+COST reject.wrong_peak wall_s=0.002512
+FAIL reject.duplicate_cell: 
+COST reject.duplicate_cell wall_s=0.002486
+FAIL reject.missing_layer: 
+COST reject.missing_layer wall_s=0.001418
+FAIL reject.missing_material: 
+COST reject.missing_material wall_s=0.001423
+FAIL reject.missing_reference: 
+COST reject.missing_reference wall_s=0.001436
+FAIL reject.empty_cv: 
+COST reject.empty_cv wall_s=0.001403
+FAIL reject.nan: 
+COST reject.nan wall_s=0.001415
+FAIL reject.inf: 
+COST reject.inf wall_s=0.001846
+FAIL reject.negative_volume: 
+COST reject.negative_volume wall_s=0.001705
+FAIL reject.zero_volume: 
+COST reject.zero_volume wall_s=0.001422
+FAIL reject.overflow: 
+COST reject.overflow wall_s=0.001525
+FAIL reject.illegal_reference: 
+COST reject.illegal_reference wall_s=0.001462
+FAIL reject.old_index: 
+COST reject.old_index wall_s=0.001424
+PASS gate.relative.1.0
+COST gate.relative.1.0 wall_s=0.001384
+PASS gate.relative.1.1
+COST gate.relative.1.1 wall_s=0.001363
+PASS gate.relative.1.2
+COST gate.relative.1.2 wall_s=0.001327
+PASS gate.relative.-1.0
+COST gate.relative.-1.0 wall_s=0.001367
+PASS gate.relative.-1.1
+COST gate.relative.-1.1 wall_s=0.001364
+PASS gate.relative.-1.2
+COST gate.relative.-1.2 wall_s=0.001334
+FAIL gate.global_W.1.0: actual='FAIL'; expected='PASS'
+COST gate.global_W.1.0 wall_s=0.001485
+PASS gate.global_W.1.1
+COST gate.global_W.1.1 wall_s=0.001352
+PASS gate.global_W.1.2
+COST gate.global_W.1.2 wall_s=0.001335
+FAIL gate.global_W.-1.0: actual='FAIL'; expected='PASS'
+COST gate.global_W.-1.0 wall_s=0.001439
+PASS gate.global_W.-1.1
+COST gate.global_W.-1.1 wall_s=0.001343
+PASS gate.global_W.-1.2
+COST gate.global_W.-1.2 wall_s=0.001595
+PASS gate.cell_W.1.0
+COST gate.cell_W.1.0 wall_s=0.001520
+FAIL gate.cell_W.1.1: actual='PASS'; expected='FAIL'
+COST gate.cell_W.1.1 wall_s=0.001424
+FAIL gate.cell_W.1.2: actual='PASS'; expected='FAIL'
+COST gate.cell_W.1.2 wall_s=0.001379
+PASS gate.cell_W.-1.0
+COST gate.cell_W.-1.0 wall_s=0.001341
+FAIL gate.cell_W.-1.1: actual='PASS'; expected='FAIL'
+COST gate.cell_W.-1.1 wall_s=0.001391
+FAIL gate.cell_W.-1.2: actual='PASS'; expected='FAIL'
+COST gate.cell_W.-1.2 wall_s=0.001356
+PASS gate.brief_residual.1.0
+COST gate.brief_residual.1.0 wall_s=0.001371
+PASS gate.brief_residual.1.1
+COST gate.brief_residual.1.1 wall_s=0.001481
+PASS gate.brief_residual.1.2
+COST gate.brief_residual.1.2 wall_s=0.001368
+PASS gate.brief_residual.-1.0
+COST gate.brief_residual.-1.0 wall_s=0.001375
+PASS gate.brief_residual.-1.1
+COST gate.brief_residual.-1.1 wall_s=0.001326
+PASS gate.brief_residual.-1.2
+COST gate.brief_residual.-1.2 wall_s=0.001362
+PASS evidence.lock
+COST evidence.lock wall_s=0.001445
+PASS evidence.signature
+COST evidence.signature wall_s=0.001373
+PASS evidence.method
+COST evidence.method wall_s=0.001397
+PASS evidence.check_item
+COST evidence.check_item wall_s=0.002058
+PASS evidence.limit
+COST evidence.limit wall_s=0.001448
+PASS evidence.order
+COST evidence.order wall_s=0.001480
+PASS evidence.precision
+COST evidence.precision wall_s=0.001445
+PASS evidence.production_stages
+COST evidence.production_stages wall_s=0.003570
+PASS evidence.tree_RSS_PSS
+COST evidence.tree_RSS_PSS wall_s=0.002886
+PASS evidence.integration
+COST evidence.integration wall_s=0.001353
+PASS cost.solver_calls
+COST cost.solver_calls wall_s=0.001760
+PASS cost.retain_baseline
+COST cost.retain_baseline wall_s=0.001372
+PASS eligibility
+COST eligibility wall_s=0.001349
+{"executed": 85, "failures": 31, "skips": 0, "wall_s": 0.24303668200445827, "exchange_bytes": 107589, "process_tree_RSS_PSS": "UNVERIFIED", "production_cost": "UNVERIFIED", "retain_baseline": true, "eligible": false}
+PASS extended.physical.constant.flux
+COST extended.physical.constant.flux wall_s=0.002896 cells=2 sources=0
+PASS extended.physical.constant.cell_balance
+COST extended.physical.constant.cell_balance wall_s=0.001821 cells=2 sources=0
+PASS extended.physical.constant.original_residual
+COST extended.physical.constant.original_residual wall_s=0.001492 cells=2 sources=0
+PASS extended.changed_temperature.balance
+COST extended.changed_temperature.balance wall_s=0.001513 cells=2 sources=0
+PASS extended.changed_temperature.residual
+COST extended.changed_temperature.residual wall_s=0.001482 cells=2 sources=0
+PASS extended.physical.affine_flux
+COST extended.physical.affine_flux wall_s=0.001494 cells=2 sources=0
+PASS extended.physical.affine_sides
+COST extended.physical.affine_sides wall_s=0.001478 cells=2 sources=0
+PASS extended.direct.sign_flip
+COST extended.direct.sign_flip wall_s=0.001648 cells=2 sources=0
+PASS extended.physical.total
+COST extended.physical.total wall_s=0.001591 cells=2 sources=2
+PASS extended.physical.load_moment
+COST extended.physical.load_moment wall_s=0.001486 cells=2 sources=2
+PASS extended.direct.missing_source
+COST extended.direct.missing_source wall_s=0.001566 cells=2 sources=1
+PASS extended.direct.duplicate_die
+COST extended.direct.duplicate_die wall_s=0.001516 cells=2 sources=2
+PASS extended.direct.wrong_unit
+COST extended.direct.wrong_unit wall_s=0.001636 cells=2 sources=2
+PASS extended.direct.wrong_die
+COST extended.direct.wrong_die wall_s=0.001561 cells=2 sources=2
+PASS extended.direct.same_watts_wrong_die
+COST extended.direct.same_watts_wrong_die wall_s=0.001567 cells=2 sources=2
+PASS extended.direct.rhs
+COST extended.direct.rhs wall_s=0.001526 cells=2 sources=2
+PASS extended.direct.conductance
+COST extended.direct.conductance wall_s=0.001524 cells=2 sources=2
+PASS extended.direct.dof
+COST extended.direct.dof wall_s=0.001529 cells=2 sources=2
+PASS extended.direct.reference
+COST extended.direct.reference wall_s=0.001696 cells=2 sources=2
+PASS extended.direct.layers
+COST extended.direct.layers wall_s=0.001461 cells=2 sources=2
+PASS extended.direct.material
+COST extended.direct.material wall_s=0.002085 cells=2 sources=2
+PASS extended.direct.empty_cv
+COST extended.direct.empty_cv wall_s=0.001539 cells=0 sources=2
+PASS extended.direct.volume
+COST extended.direct.volume wall_s=0.003765 cells=2 sources=2
+PASS extended.direct.duplicate_cell
+COST extended.direct.duplicate_cell wall_s=0.003875 cells=2 sources=2
+PASS extended.physical.robin
+COST extended.physical.robin wall_s=0.004246 cells=2 sources=0
+PASS extended.physical.eccentric
+COST extended.physical.eccentric wall_s=0.002589 cells=2 sources=0
+PASS extended.physical.overlap_outside
+COST extended.physical.overlap_outside wall_s=0.002081 cells=2 sources=0
+PASS extended.physical.overlap_power
+COST extended.physical.overlap_power wall_s=0.002022 cells=2 sources=0
+PASS extended.physical.empty.spots
+COST extended.physical.empty.spots wall_s=0.001961 cells=2 sources=0
+PASS extended.physical.empty.refinements
+COST extended.physical.empty.refinements wall_s=0.002037 cells=2 sources=0
+PASS extended.physical.case_sensitive
+COST extended.physical.case_sensitive wall_s=0.001961 cells=2 sources=0
+PASS extended.physical.tie_order
+COST extended.physical.tie_order wall_s=0.001979 cells=2 sources=0
+PASS extended.local.cancelled_global
+COST extended.local.cancelled_global wall_s=0.002895 cells=2 sources=0
+PASS extended.physical.readout.mean
+COST extended.physical.readout.mean wall_s=0.001493 cells=2 sources=0
+PASS extended.physical.readout.peak
+COST extended.physical.readout.peak wall_s=0.001485 cells=2 sources=0
+PASS extended.physical.readout.original_hotspot
+COST extended.physical.readout.original_hotspot wall_s=0.001497 cells=2 sources=0
+PASS extended.identity.new_peak
+COST extended.identity.new_peak wall_s=0.001461 cells=2 sources=0
+PASS extended.physical.zero_source
+COST extended.physical.zero_source wall_s=0.001513 cells=2 sources=0
+FAIL extended.topology.no_row_wrap: exit=1, expected=0; actual='REJECT', expected=['C']; report expected differs from independent reference; status=FAIL, expected=PASS
+COST extended.topology.no_row_wrap wall_s=0.003025 cells=24 sources=0
+FAIL extended.topology.all_24: exit=1, expected=0; actual='REJECT', expected=[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]; report expected differs from independent reference; status=FAIL, expected=PASS
+COST extended.topology.all_24 wall_s=0.001671 cells=24 sources=0
+PASS extended.locked.global_W.1.0
+COST extended.locked.global_W.1.0 wall_s=0.001555 cells=2 sources=0
+PASS extended.locked.global_W.1.1
+COST extended.locked.global_W.1.1 wall_s=0.002592 cells=2 sources=0
+PASS extended.locked.global_W.1.2
+COST extended.locked.global_W.1.2 wall_s=0.001485 cells=2 sources=0
+PASS extended.locked.global_W.1.3
+COST extended.locked.global_W.1.3 wall_s=0.001523 cells=2 sources=0
+PASS extended.locked.global_W.-1.0
+COST extended.locked.global_W.-1.0 wall_s=0.001492 cells=2 sources=0
+PASS extended.locked.global_W.-1.1
+COST extended.locked.global_W.-1.1 wall_s=0.001477 cells=2 sources=0
+PASS extended.locked.global_W.-1.2
+COST extended.locked.global_W.-1.2 wall_s=0.002970 cells=2 sources=0
+PASS extended.locked.global_W.-1.3
+COST extended.locked.global_W.-1.3 wall_s=0.006871 cells=2 sources=0
+PASS extended.locked.cell_W.1.0
+COST extended.locked.cell_W.1.0 wall_s=0.001500 cells=2 sources=0
+PASS extended.locked.cell_W.1.1
+COST extended.locked.cell_W.1.1 wall_s=0.001507 cells=2 sources=0
+PASS extended.locked.cell_W.1.2
+COST extended.locked.cell_W.1.2 wall_s=0.001506 cells=2 sources=0
+PASS extended.locked.cell_W.1.3
+COST extended.locked.cell_W.1.3 wall_s=0.001488 cells=2 sources=0
+PASS extended.locked.cell_W.-1.0
+COST extended.locked.cell_W.-1.0 wall_s=0.001549 cells=2 sources=0
+PASS extended.locked.cell_W.-1.1
+COST extended.locked.cell_W.-1.1 wall_s=0.001483 cells=2 sources=0
+PASS extended.locked.cell_W.-1.2
+COST extended.locked.cell_W.-1.2 wall_s=0.001472 cells=2 sources=0
+PASS extended.locked.cell_W.-1.3
+COST extended.locked.cell_W.-1.3 wall_s=0.001552 cells=2 sources=0
+PASS extended.locked.brief_residual.1.0
+COST extended.locked.brief_residual.1.0 wall_s=0.001481 cells=2 sources=0
+PASS extended.locked.brief_residual.1.1
+COST extended.locked.brief_residual.1.1 wall_s=0.003223 cells=2 sources=0
+PASS extended.locked.brief_residual.1.2
+COST extended.locked.brief_residual.1.2 wall_s=0.003147 cells=2 sources=0
+PASS extended.locked.brief_residual.1.3
+COST extended.locked.brief_residual.1.3 wall_s=0.002103 cells=2 sources=0
+PASS extended.locked.brief_residual.-1.0
+COST extended.locked.brief_residual.-1.0 wall_s=0.001536 cells=2 sources=0
+PASS extended.locked.brief_residual.-1.1
+COST extended.locked.brief_residual.-1.1 wall_s=0.001520 cells=2 sources=0
+PASS extended.locked.brief_residual.-1.2
+COST extended.locked.brief_residual.-1.2 wall_s=0.001524 cells=2 sources=0
+PASS extended.locked.brief_residual.-1.3
+COST extended.locked.brief_residual.-1.3 wall_s=0.003128 cells=2 sources=0
+{"extended_executed": 64, "extended_failures": 2, "skips": 0}
+<end of output>
+Test time =   0.45 sec
+----------------------------------------------------------
+Test Failed.
+"screen_account_check" end time: Dec 20 14:46 CST
+"screen_account_check" time elapsed: 00:00:00
+----------------------------------------------------------
+
+End testing: Dec 20 14:46 CST
+
+M3 =   0.45 sec*proc
+
+numerical =   0.45 sec*proc
+
+screen =   0.45 sec*proc
+
+tierA =   0.45 sec*proc
+

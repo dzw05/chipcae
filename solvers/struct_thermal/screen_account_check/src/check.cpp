@@ -374,14 +374,16 @@ J compute(const J& f, const std::string& item) {
         const auto nx = f["axes"]["x"].size() - 1, nz = f["axes"]["z"].size() - 1;
         const std::array<std::size_t, 3> steps{nz, nx * nz, 1};
         for (std::size_t c = 0; c < cells.size(); ++c)
-            for (auto step : steps)
-                if ((step != 1 || c % nz + 1 < nz) && (step != nz || (c / nz) % nx + 1 < nx) &&
+            for (std::size_t d = 0; d < 3; ++d) {
+                const auto step = steps[d];
+                if ((d != 2 || c % nz + 1 < nz) && (d != 0 || (c / nz) % nx + 1 < nx) &&
                     c + step < cells.size() && cells[c]["die_id"] != cells[c + step]["die_id"]) {
                     if (cells[c]["die_id"] == f["selected_die"])
                         neighbors.insert(str(cells[c + step]["die_id"]));
                     if (cells[c + step]["die_id"] == f["selected_die"])
                         neighbors.insert(str(cells[c]["die_id"]));
                 }
+            }
         J a = J::array();
         for (const auto& id : neighbors)
             a.push_back(id);
