@@ -3,13 +3,45 @@
 #include <chipcae/io/file_sha256.hpp>
 #include <chipcae/io/screen_receipt/codec.hpp>
 #include <cmath>
-#include <codecvt>
-#include <locale>
 namespace chipcae::io::screen_receipt {
 namespace {
 std::u16string utf16(const std::string& text) {
-    std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t> converter;
-    return converter.from_bytes(text);
+    std::u16string out;
+    for (std::size_t i = 0; i < text.size();) {
+        const auto lead = static_cast<unsigned char>(text[i++]);
+        std::uint32_t cp = lead;
+        int trailing = 0;
+        if (lead >= 0xc2 && lead <= 0xdf) {
+            cp = lead & 31;
+            trailing = 1;
+        } else if (lead >= 0xe0 && lead <= 0xef) {
+            cp = lead & 15;
+            trailing = 2;
+        } else if (lead >= 0xf0 && lead <= 0xf4) {
+            cp = lead & 7;
+            trailing = 3;
+        } else if (lead >= 0x80)
+            throw CodecError({"INPUT_INVALID", "json", "/", "invalid UTF-8 lead"});
+        for (int j = 0; j < trailing; ++j) {
+            if (i == text.size())
+                throw CodecError({"INPUT_INVALID", "json", "/", "truncated UTF-8"});
+            const auto c = static_cast<unsigned char>(text[i++]);
+            if ((c & 0xc0) != 0x80)
+                throw CodecError({"INPUT_INVALID", "json", "/", "invalid UTF-8 continuation"});
+            cp = (cp << 6) | (c & 63);
+        }
+        if ((trailing == 1 && cp < 0x80) || (trailing == 2 && cp < 0x800) ||
+            (trailing == 3 && cp < 0x10000) || (cp >= 0xd800 && cp <= 0xdfff) || cp > 0x10ffff)
+            throw CodecError({"INPUT_INVALID", "json", "/", "non-scalar or overlong UTF-8"});
+        if (cp <= 0xffff)
+            out.push_back(static_cast<char16_t>(cp));
+        else {
+            cp -= 0x10000;
+            out.push_back(static_cast<char16_t>(0xd800 + (cp >> 10)));
+            out.push_back(static_cast<char16_t>(0xdc00 + (cp & 1023)));
+        }
+    }
+    return out;
 }
 std::string number(double value) {
     if (!std::isfinite(value))
