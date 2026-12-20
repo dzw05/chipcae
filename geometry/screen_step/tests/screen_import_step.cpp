@@ -1,6 +1,7 @@
 #include "chipcae/screen_step/import_v1.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -257,6 +258,35 @@ int main() {
         require(std::abs(total - 12288000) <= 1e-10 + 5.5e-6 * 12288000,
                 "domain volume not conserved");
     });
+    run("binary64 persistence preserves all bits", [&] {
+        const std::vector<double> values{0.0,
+                                         -0.0,
+                                         1e-6,
+                                         -1e-6,
+                                         std::numeric_limits<double>::denorm_min(),
+                                         std::numeric_limits<double>::max()};
+        auto decoded = decode_f8(encode_f8(values));
+        require(decoded.size() == values.size(), "f8 round trip missing values");
+        for (std::size_t i = 0; i < values.size(); ++i)
+            require(std::bit_cast<std::uint64_t>(decoded[i]) ==
+                        std::bit_cast<std::uint64_t>(values[i]),
+                    "f8 bit pattern changed");
+    });
+    invalid("physical layer order must not be sorted",
+            [](auto& r) { std::reverse(r.layers.begin(), r.layers.end()); });
+    invalid("nonfinite power",
+            [](auto& r) { r.objects[1].power = std::numeric_limits<double>::infinity(); });
+    invalid("duplicate material key", [](auto& r) { r.materials.push_back("M1"); });
+    invalid("duplicate layer key", [](auto& r) { r.layers.push_back("L1"); });
+    invalid("negative extent", [](auto& r) { r.objects[0].bounds_um[1] = 40; });
+    run("orthogonal rotation retains axis alignment", [&] {
+        auto r = fixture("orthogonal");
+        auto out = recognize_boxes(r);
+        require(out.code == "OK", "expected supported orthogonal rotation, got " + out.code);
+        require(out.boxes.size() == 3, "orthogonal rotation lost bodies");
+        require(out.boxes[0].bounds_um == std::array<double, 6>{-160, -80, -160, 0, 0, 80},
+                "orthogonal endpoints changed");
+    });
     struct rusage usage{};
     getrusage(RUSAGE_SELF, &usage);
     std::cout << "executed=" << executed << " planned=" << planned << " failed=" << failed
@@ -264,5 +294,5 @@ int main() {
               << usage.ru_maxrss * 1024L << " wall_s="
               << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()
               << '\n';
-    return failed || executed != planned || executed != 54 ? 1 : 0;
+    return failed || executed != planned || executed != 61 ? 1 : 0;
 }

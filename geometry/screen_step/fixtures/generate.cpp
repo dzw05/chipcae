@@ -77,6 +77,11 @@ void generate(const std::filesystem::path& path, const std::string& kind) {
             throw std::runtime_error("nested fixture write failed");
         return;
     }
+    if (kind == "orthogonal") {
+        gp_Trsf rotation;
+        rotation.SetValues(-1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0);
+        shape = BRepBuilderAPI_Transform(shape, rotation, true).Shape();
+    }
     builder.Add(assembly, shape);
     builder.Add(assembly, BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0.08), 0.16, 0.16, 0.08).Shape());
     builder.Add(assembly, BRepPrimAPI_MakeBox(gp_Pnt(0.16, 0, 0.08), 0.16, 0.16, 0.08).Shape());
