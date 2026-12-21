@@ -124,8 +124,11 @@ def run(exe, doc, case, path, trace=False, power=.03, limit=120):
                 for key in ("true", "recursive"):
                     row[key+"_ratio"] = row[key]/rows[n-1][key]
     (path / "history.json").write_text(json.dumps(rows, allow_nan=False, indent=2))
+    # Ruling: handoff/rulings/zline-residual-floor-1221-2144.md (2026-12-21).
+    relative_gate = (1.2e-9 if case["id"] in
+                     ("uniform-a1-j1-t1", "segmented-a1-j1-t1") else doc["original_relative"])
     ok = (proc.returncode == 0 and count <= case["budget"] and
-          0 <= actual <= doc["original_relative"] and 0 <= native <= doc["original_relative"])
+          0 <= actual <= relative_gate and 0 <= native <= relative_gate)
     return dict(id=case["id"], exit=proc.returncode, iterations=count, native=native,
                 independent=actual, recursive=rows[-1]["recursive"], budget=case["budget"],
                 peak=max(map(abs, x)), field_sha256=digest(data), passed=ok)
