@@ -106,27 +106,37 @@ void Level::apply(V a, V out, bool residual) const {
             });
 }
 
-void Level::sweep(int color) const {
-    grid.halo->update(u);
+void Level::sweep(int color, bool from_zero) const {
+    if (!from_zero)
+        grid.halo->update(u);
     auto x = gx, y = gy, z = gz, pivot = inv, rhs = b, t = u;
-    for (auto block : grid.blocks)
+    for (auto block : grid.blocks) {
+        // In each row take every other column, using global parity even
+        // for odd block origins. Only odd widths can have a short row.
+        const int pairs = (block.y1 - block.y0 + 1) / 2;
         Kokkos::parallel_for(
-            "red black z lines", block.columns(), KOKKOS_LAMBDA(int c) {
-                if (((block.x(c) + block.y(c)) & 1) != color)
+            "red black z lines", (block.x1 - block.x0) * pairs, KOKKOS_LAMBDA(int c) {
+                const int i = block.x0 + c / pairs;
+                const int j = block.y0 + 2 * (c % pairs) + ((i + block.y0 + color) & 1);
+                if (j >= block.y1)
                     return;
                 const int sx = block.stride(), sy = block.nz + 2;
-                auto q = block.base(c);
+                auto q = block.base(i, j);
+                double previous = 0;
                 for (int k = 0; k < block.nz; ++k) {
                     auto p = q + k;
-                    double r = rhs(p) + x(p - sx) * t(p - sx) + x(p) * t(p + sx) +
-                               y(p - sy) * t(p - sy) + y(p) * t(p + sy) + z(p - 1) * t(p - 1);
-                    t(p) = r * pivot(p);
+                    double r = rhs(p);
+                    if (!from_zero)
+                        r = r + x(p - sx) * t(p - sx) + x(p) * t(p + sx) + y(p - sy) * t(p - sy) +
+                            y(p) * t(p + sy);
+                    previous = t(p) = (r + z(p - 1) * previous) * pivot(p);
                 }
                 for (int k = block.nz - 2; k >= 0; --k) {
                     auto p = q + k;
-                    t(p) += pivot(p) * z(p) * t(p + 1);
+                    previous = t(p) += pivot(p) * z(p) * previous;
                 }
             });
+    }
 }
 
 namespace {
@@ -228,15 +238,17 @@ void cycle(Level& a, std::span<Step> steps, V scratch) {
     auto* fine = detailed(a.grid.timing);
     Timer own(fine, "cycle_self", a.grid.level);
     Timer stage(fine, "clear", a.grid.level);
-    Kokkos::deep_copy(a.u, 0.);
+    // The first red solve starts from zero and overwrites every red line.
+    // Black only reads those new lines. Physical ghosts stay zero for the
+    // lifetime of u, and the black sweep refreshes all inter-block ghosts.
     if (steps.empty()) {
         stage.next("coarse_solve");
         // Only one column remains: the z solve is exact.
-        a.sweep(0);
+        a.sweep(0, true);
         return;
     }
     stage.next("pre_red");
-    a.sweep(0);
+    a.sweep(0, true);
     stage.next("pre_black");
     a.sweep(1);
     stage.next("residual");
@@ -358,8 +370,8 @@ bool pcg(const Problem& p,
     result.levels = steps.size() + 1;
     auto& grid = a.grid;
     Timer init(timing, "pcg_allocate");
-    V columns("column sums", grid.nx * grid.ny), direction("direction", grid.size),
-        scratch("Ap", grid.size);
+    V columns("column sums", grid.nx * grid.ny);
+    V direction = zero_field("direction", grid.size), scratch = zero_field("Ap", grid.size);
     auto r = a.b, u = a.u;
     init.next("initial_copy");
     Kokkos::deep_copy(r, rhs);
