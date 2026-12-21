@@ -21,7 +21,8 @@ set(prefixes "${repo}/../deps")
 if(NOT TARGET Kokkos::kokkos)
     find_package(Kokkos 4.3 CONFIG REQUIRED HINTS ${prefixes} PATH_SUFFIXES kokkos)
 endif()
-if(DEFINED Kokkos_DEVICES AND NOT OPENMP IN_LIST Kokkos_DEVICES)
+if((DEFINED Kokkos_DEVICES AND NOT OPENMP IN_LIST Kokkos_DEVICES) OR
+   (DEFINED Kokkos_VERSION AND Kokkos_VERSION VERSION_LESS 4.3))
     message(FATAL_ERROR "Two-thread comparison requires Kokkos OpenMP")
 endif()
 if(NOT TARGET jsoncons::jsoncons)
@@ -144,14 +145,14 @@ if(CHIPCAE_BUILD_TESTS)
     target_link_libraries(screen_linear_bench PRIVATE screen_operator_compare)
     screen_target(screen_linear_bench)
     file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/reject")
-    add_test(NAME screen_ls_operators_core_binding COMMAND Python3::Interpreter -B
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/binding.py" "$<TARGET_FILE:screen_core_acceptance>"
-        "${Kokkos_DIR}" "${jsoncons_DIR}")
     add_test(NAME screen_ls_operators_core_linear COMMAND screen_linear_bench scales)
-    foreach(group ax reject)
-        add_test(NAME screen_ls_operators_core_${group}
-            COMMAND screen_core_acceptance ${group})
+    add_test(NAME screen_ls_operators_core_ax COMMAND screen_core_acceptance ax)
+    foreach(group binding reject)
+        add_test(NAME screen_ls_operators_core_${group} COMMAND Python3::Interpreter -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/binding.py" "$<TARGET_FILE:screen_core_acceptance>"
+            ${group} "${Kokkos_DIR}" "${jsoncons_DIR}")
     endforeach()
+    set_tests_properties(screen_ls_operators_core_binding PROPERTIES RUN_SERIAL TRUE)
     set_tests_properties(screen_ls_operators_core_reject PROPERTIES
         WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/reject")
     foreach(group binding ax reject linear)

@@ -30,6 +30,21 @@ int main(int argc, char** argv) {
                     "independent threshold");
             require(!attainable(650) && attainable(640), "gamma7 bound");
         });
+        suite.test("identical products can still be ill-conditioned", [] {
+            auto p = two_cells();
+            p.grid.axes_m = {Field{0, 1, 2}, Field{0, 1}, Field{0, 1}};
+            p.grid.k_W_mK.assign(2, Triple{4096, 1, 1});
+            p.grid.sources.clear();
+            p.probes = {{1, 1}};
+            const auto report = compare(p);
+            require(report.matched.size() == 3 && report.status == "FAIL", "high rho accepted");
+            for (const auto& row : report.matched) {
+                require(compare_ax({3, 3}, row.ax_W.at(0)).status == "PASS" &&
+                            row.solutions.at(0).gates.residual == "ZERO_RHS" &&
+                            probe_rho(row).at(0) > 650,
+                        "wrong cause of rejection");
+            }
+        });
         suite.test("substitution and rhs changes", [] {
             const auto p = two_cells();
             const auto good = compare(p);

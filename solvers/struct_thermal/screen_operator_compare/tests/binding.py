@@ -8,8 +8,8 @@ import tempfile
 leaf = Path(__file__).resolve().parents[1]
 core = leaf.parent
 repo = core.parents[1]
-exe, kokkos, jsoncons = sys.argv[1:]
-subprocess.run([exe, "binding"], check=True)
+exe, group, kokkos, jsoncons = sys.argv[1:]
+subprocess.run([exe, group], check=True)
 
 
 def configure(name, preamble, reason=None, options=()):
@@ -30,7 +30,7 @@ foreach(test screen_ls_operators screen_ls_operators_core_binding
 endforeach()
 """, encoding="utf-8")
         result = subprocess.run(["cmake", "-S", source, "-B", source / "build",
-                                 "-DCMAKE_BUILD_TYPE=Release", "-DCHIPCAE_BUILD_TESTS=ON",
+                                 "-DCMAKE_BUILD_TYPE=Release", "-DCHIPCAE_WARNINGS_AS_ERRORS=ON", "-DCHIPCAE_BUILD_TESTS=ON",
                                  f"-DKokkos_DIR={kokkos}", f"-Djsoncons_DIR={jsoncons}", *options],
                                 text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         print(name, result.returncode, result.stdout)
@@ -49,7 +49,9 @@ set(CHIPCAE_BUILD_TESTS OFF)
 add_subdirectory("{core}" thermal)
 set(CHIPCAE_BUILD_TESTS ON)
 """
-configure("in-tree target", parent)
+if group == "binding":
+    configure("in-tree target", parent)
+    sys.exit(0)
 configure("foreign target", "add_library(chipcae::struct_thermal STATIC IMPORTED)",
           "Unverifiable structured thermal provider")
 configure("wrong translation units", parent + """

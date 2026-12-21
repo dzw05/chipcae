@@ -205,12 +205,13 @@ void save(const std::filesystem::path& directory,
         Json entry;
         entry["mode"] = row.mode;
         Json bounds(jsoncons::json_array_arg);
-        for (double rho : row.rho) {
-            Json bound;
-            bound["rho"] = number(rho);
-            bound["status"] = attainable(rho) ? "PASS" : "FAIL";
-            bounds.push_back(std::move(bound));
-        }
+        if (!row.replay_ax.empty())
+            for (double rho : probe_rho(row)) {
+                Json bound;
+                bound["rho"] = number(rho);
+                bound["status"] = attainable(rho) ? "PASS" : "FAIL";
+                bounds.push_back(std::move(bound));
+            }
         entry["higham"] = std::move(bounds);
         entry["measurements"] = measurements(row.measured);
         entry["geometry_conductance"] = delta(row.replay_conductance);
@@ -244,6 +245,21 @@ void save(const std::filesystem::path& directory,
         entry["solutions"] = std::move(solves);
         matched.push_back(std::move(entry));
     }
+    Json pairs(jsoncons::json_array_arg);
+    for (std::size_t a = 0; a < report.matched.size(); ++a)
+        for (std::size_t b = a + 1; b < report.matched.size(); ++b) {
+            const auto& first = report.matched[a];
+            const auto& second = report.matched[b];
+            Json pair;
+            pair["baseline"] = first.mode;
+            pair["candidate"] = second.mode;
+            std::vector<Delta> comparisons;
+            for (std::size_t i = 0; i < first.ax_W.size() && i < second.ax_W.size(); ++i)
+                comparisons.push_back(compare_ax(first.ax_W[i], second.ax_W[i]).difference);
+            pair["ax"] = deltas(comparisons, true);
+            pairs.push_back(std::move(pair));
+        }
+    j["operator_pairs"] = std::move(pairs);
     j["matched"] = std::move(matched);
     j["optimized"] = Json(jsoncons::json_array_arg);
     j["sha256"] = std::move(hashes);

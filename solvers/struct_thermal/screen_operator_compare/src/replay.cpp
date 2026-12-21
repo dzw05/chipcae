@@ -203,13 +203,38 @@ void audit(Solve& s,
 }
 } // namespace
 
+// Higham section 3. Use the independently reconstructed matrix for both
+// norms. The zero probe has an exact-zero rule and no conditioning penalty.
+Field probe_rho(const Row& row) {
+    Field rho;
+    for (const auto& x : row.applied_to) {
+        long double numerator = 0, denominator = 0;
+        for (std::size_t c = 0; c < row.cells; ++c) {
+            long double absolute = 0, product = 0;
+            for (const auto& f : faces(row, c)) {
+                const long double neighbor = f.exterior ? 0 : x[f.neighbor];
+                absolute += f.geometry * (std::abs(x[c]) + std::abs(neighbor));
+                product += f.geometry * (x[c] - neighbor);
+            }
+            numerator = std::hypot(numerator, absolute);
+            denominator = std::hypot(denominator, product);
+        }
+        rho.push_back(denominator > 0 ? double(numerator / denominator)
+                                      : (numerator > 0 ? absent : 0.));
+    }
+    return rho;
+}
+
 void replay(Row& row, const RunPlanV1& plan) {
     auto start = Clock::now();
     const auto n = row.cells;
     Field observed, expected;
     row.replay_ax.clear();
-    row.rho.clear();
-    std::vector<long double> absolute_square(plan.probes.size());
+    const auto connections = 3 * n + n / (row.actual.axes_m[0].size() - 1) +
+                             n / (row.actual.axes_m[1].size() - 1) +
+                             n / (row.actual.axes_m[2].size() - 1);
+    observed.reserve(connections);
+    expected.reserve(connections);
     const double ambient = row.actual.ambient_K - row.actual.bottom_K;
     std::vector<Field> ax(plan.probes.size(), Field(n));
     std::vector<Field> original(row.solutions.size(), Field(n)),
@@ -226,16 +251,10 @@ void replay(Row& row, const RunPlanV1& plan) {
                 observed.push_back(f.stored);
                 expected.push_back(f.geometry);
             }
-        }
-        for (std::size_t i = 0; i < ax.size(); ++i) {
-            long double absolute = 0;
-            for (const auto& f : star) {
+            for (std::size_t i = 0; i < ax.size(); ++i) {
                 auto& x = plan.probes[i];
                 ax[i][c] += f.geometry * (x[c] - (f.exterior ? 0 : x[f.neighbor]));
-                absolute +=
-                    f.geometry * (std::abs(x[c]) + (f.exterior ? 0 : std::abs(x[f.neighbor])));
             }
-            absolute_square[i] += absolute * absolute;
         }
         for (std::size_t i = 0; i < original.size(); ++i)
             residual(star,
@@ -247,12 +266,8 @@ void replay(Row& row, const RunPlanV1& plan) {
                      ambient * plan.power_scales[i]);
     }
     row.replay_conductance = difference(expected, observed, "W/K");
-    for (std::size_t i = 0; i < ax.size(); ++i) {
+    for (std::size_t i = 0; i < ax.size(); ++i)
         row.replay_ax.push_back(difference(ax[i], row.ax_W[i], "W"));
-        const auto denominator = norm(ax[i]);
-        row.rho.push_back(denominator > 0 ? double(std::sqrt(absolute_square[i]) / denominator)
-                                          : (absolute_square[i] > 0 ? absent : 0.));
-    }
     for (std::size_t i = 0; i < original.size(); ++i)
         audit(row.solutions[i], original[i], flux[i], row.actual, plan.power_scales[i]);
     row.measured.audit_s += elapsed(start);

@@ -112,7 +112,6 @@ struct Row {
     std::vector<Field> applied_to, ax_W;
     std::vector<Solve> solutions;
     Comparisons versus_sparse;
-    Field rho; // || |A||x| ||_2 / ||Ax||_2, one per probe
 };
 struct ComparisonReportV1 {
     std::string status;

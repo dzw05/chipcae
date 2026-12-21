@@ -115,7 +115,7 @@ bool equal_delta(const Delta& x, const Delta& y) {
 bool intact(const Row& row, const RunPlanV1& plan) {
     auto copy = row;
     replay(copy, plan);
-    if (!same(row.rho, copy.rho) || !std::ranges::all_of(row.rho, attainable) ||
+    if (!std::ranges::all_of(probe_rho(row), attainable) ||
         !equal_delta(row.replay_conductance, copy.replay_conductance) ||
         !std::ranges::equal(row.replay_ax, copy.replay_ax, equal_delta))
         return false;

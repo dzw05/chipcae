@@ -13,6 +13,7 @@ inline double elapsed(Clock::time_point start) {
 
 inline constexpr std::uint64_t probe_seed = 1221;
 Field uniform_probe(std::size_t cells);
+Field probe_rho(const Row&);
 bool attainable(long double rho);
 bool strict_residual(double relative);
 
