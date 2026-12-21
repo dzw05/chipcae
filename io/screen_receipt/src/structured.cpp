@@ -39,14 +39,15 @@ struct Grid {
         return m;
     }
     double half_g(I c, int d, double area) const {
-        return area * tensors.at(regions[owner[c]].material)[d] / (widths(index(c))[d] / 2);
+        return area * tensors.at(regions[owner[c]].material.as<std::string>())[d] /
+               (widths(index(c))[d] / 2);
     }
     void build(const Json& input, const Json& selection, Package& pkg) {
         auto& t = pkg.data;
         for (int d = 0; d < 3; ++d) {
             std::string key(1, "xyz"[d]);
             auto& a = axes[d];
-            a = selection.at("axes_m").at(key).get<std::vector<double>>();
+            a = selection.at("axes_m").at(key).as<std::vector<double>>();
             require(a.size() > 1 && a.front() == 0 &&
                         a.size() - 1 <= static_cast<std::size_t>(1000000 / count),
                     "invalid grid extent");
@@ -57,26 +58,26 @@ struct Grid {
                 t.f("/struct/" + key + "_m", a[j]);
             }
             if (d < 2)
-                require(at(d, input.at("footprint_um").at(d)) == n[d], "footprint");
+                require(at(d, input.at("footprint_um").at(d).as<double>()) == n[d], "footprint");
         }
         pkg.dofs = count;
         owner.resize(count);
         double z = 0;
         std::set<Json> layer_ids;
         std::vector<std::pair<Box, std::size_t>> blocks;
-        auto original = input.value("material_blocks", Json::array());
+        auto original = input.get_value_or<Json>("material_blocks", Json(jsoncons::json_array_arg));
         I previous = 0;
-        for (auto& b : original) {
+        for (auto& b : original.array_range()) {
             keys(b, {"block_id", "layer_id", "rect_um", "material_id"});
-            require(b.at("block_id").is_number_integer() && b.at("block_id").get<I>() > previous,
+            require(b.at("block_id").is_int64() && b.at("block_id").as<I>() > previous,
                     "block order");
-            previous = b.at("block_id");
+            previous = b.at("block_id").as<I>();
         }
-        for (auto& layer : input.at("layers")) {
+        for (auto& layer : input.at("layers").array_range()) {
             auto layer_id = layer.at("layer_id");
             require(layer_ids.insert(layer_id).second, "duplicate layer");
             I k0 = at(2, z);
-            z += layer.at("thickness_um").get<double>();
+            z += layer.at("thickness_um").as<double>();
             I k1 = at(2, z);
             require(k1 > k0, "layer extent");
             auto bg = regions.size();
@@ -86,7 +87,7 @@ struct Grid {
             auto replace = [&](const Json& object, I source, Json die) {
                 if (object.at("layer_id") != layer_id)
                     return;
-                auto r = object.at("rect_um").get<std::array<double, 4>>();
+                auto r = object.at("rect_um").as<std::array<double, 4>>();
                 Box box = {at(0, r[0]), at(0, r[2]), at(1, r[1]), at(1, r[3]), k0, k1};
                 require(box[1] > box[0] && box[3] > box[2], "empty replacement");
                 for (I j = box[2]; j < box[3]; ++j)
@@ -94,16 +95,16 @@ struct Grid {
                         auto& slot = plane[j * n[0] + i];
                         if (slot != bg)
                             throw CodecError({"INPUT_INVALID",
-                                              layer_id,
+                                              layer_id.as<std::string>(),
                                               "/material_blocks",
                                               "overlapping material supports"});
                         slot = regions.size();
                     }
                 regions.push_back({box, layer_id, die, object.at("material_id"), source});
             };
-            for (auto& b : original)
-                replace(b, b.at("block_id"), nullptr);
-            for (auto& die : input.at("dies"))
+            for (auto& b : original.array_range())
+                replace(b, b.at("block_id").as<I>(), nullptr);
+            for (auto& die : input.at("dies").array_range())
                 replace(die, -1, die.at("die_id"));
             std::map<Index, std::size_t> last;
             for (I j = 0; j < n[1]; ++j)
@@ -133,28 +134,30 @@ struct Grid {
         for (auto s : used) {
             auto& r = regions[s];
             r.id = pkg.regions.size();
-            materials.insert(r.material);
+            materials.insert(r.material.as<std::string>());
             auto side =
                 r.die.is_null()
-                    ? Json("layer/" + r.layer.get<std::string>() + "/" + std::to_string(r.source))
+                    ? Json("layer/" + r.layer.as<std::string>() + "/" + std::to_string(r.source))
                     : r.die;
-            pkg.regions.push_back({{"native_region_id", r.id},
-                                   {"layer_id", r.layer},
-                                   {"material_id", r.material},
-                                   {"material_side", side},
-                                   {"die_id", r.die}});
+            pkg.regions.push_back(Json{jsoncons::json_object_arg,
+                                       {{"native_region_id", r.id},
+                                        {"layer_id", r.layer},
+                                        {"material_id", r.material},
+                                        {"material_side", side},
+                                        {"die_id", r.die}}});
         }
         std::map<std::string, I> tensor_id;
         for (auto& m : materials) {
             auto& all = input.at("materials");
-            auto it = std::find_if(
-                all.begin(), all.end(), [&](auto& o) { return o.at("material_id") == m; });
-            require(it != all.end(), "unknown material");
+            auto it = std::find_if(all.array_range().begin(),
+                                   all.array_range().end(),
+                                   [&](auto& o) { return o.at("material_id") == m; });
+            require(it != all.array_range().end(), "unknown material");
             auto& v = tensors[m];
             tensor_id[m] = tensor_id.size();
             bool diag = false;
             if (it->contains("k_W_mK"))
-                v.fill(it->at("k_W_mK"));
+                v.fill(it->at("k_W_mK").as<double>());
             else {
                 auto& tensor = it->at("tensor");
                 diag = tensor.at("kind") == "diag3";
@@ -163,7 +166,7 @@ struct Grid {
                 auto& values = tensor.at("values_W_mK");
                 require(values.size() == (diag ? 3 : 1), "tensor shape");
                 for (int d = 0; d < 3; ++d)
-                    v[d] = values.at(diag ? d : 0);
+                    v[d] = values.at(diag ? d : 0).as<double>();
             }
             for (double k : v)
                 require(k > 0, "nonpositive tensor");
@@ -176,7 +179,7 @@ struct Grid {
             t.i("/struct/block_id", b++);
             t.i("/struct/block_region", r.id);
             t.i("/struct/block_source_id", r.source);
-            t.i("/struct/block_tensor", tensor_id.at(r.material));
+            t.i("/struct/block_tensor", tensor_id.at(r.material.as<std::string>()));
             for (I a : bounds)
                 t.i("/struct/block_bounds", a, 6);
         }
@@ -198,16 +201,18 @@ void geometry(Package& pkg, const Grid& g, const Tables& supplied) {
         auto& r = g.regions[g.owner[c]];
         double volume = w[0] * w[1] * w[2], temperature = x.real(c) + reference;
         require(volume > 0 && temperature > 0, "nonpositive cell volume or absolute temperature");
-        Json bounds = Json::array();
+        Json bounds = Json(jsoncons::json_array_arg);
         for (int d = 0; d < 3; ++d)
-            bounds.push_back({g.axes[d][p[d]], g.axes[d][p[d] + 1]});
-        pkg.cells.push_back({{"cv_id", c},
-                             {"die_id", r.die},
-                             {"native_region_id", r.id},
-                             {"bounds_m", bounds},
-                             {"xyz_m", mid},
-                             {"volume_m3", volume},
-                             {"T_cell_K", temperature}});
+            bounds.push_back(
+                Json{jsoncons::json_array_arg, {g.axes[d][p[d]], g.axes[d][p[d] + 1]}});
+        pkg.cells.push_back(Json{jsoncons::json_object_arg,
+                                 {{"cv_id", c},
+                                  {"die_id", r.die},
+                                  {"native_region_id", r.id},
+                                  {"bounds_m", bounds},
+                                  {"xyz_m", mid},
+                                  {"volume_m3", volume},
+                                  {"T_cell_K", temperature}}});
         t.f("/eq/x_K", x.real(c));
         for (auto path : {"/struct/cv_dof", "/struct/dof_cv", "/cv/part_off", "/cv/part"})
             t.i(path, c);
@@ -241,7 +246,9 @@ void sources(Package& pkg,
     auto& t = pkg.data;
     auto dies = input.at("dies");
     auto sort = [](Json& a, const char* key) {
-        std::sort(a.begin(), a.end(), [&](auto& l, auto& r) { return l.at(key) < r.at(key); });
+        std::sort(a.array_range().begin(), a.array_range().end(), [&](auto& l, auto& r) {
+            return l.at(key) < r.at(key);
+        });
     };
     sort(dies, "die_id");
     auto& actual = supplied.at("/source/power_W");
@@ -250,26 +257,28 @@ void sources(Package& pkg,
     I row = 0;
     double input_sum = 0, integrated = 0;
     V geom{}, load{};
-    Json records = Json::array();
-    for (auto& die : dies) {
-        double background = die.at("power_W");
+    Json records = Json(jsoncons::json_array_arg);
+    for (auto& die : dies.array_range()) {
+        double background = die.at("power_W").as<double>();
         require(background >= 0, "negative power");
         input_sum += background;
         auto spots = die.at("spots");
         sort(spots, "spot_id");
-        auto rect = die.at("rect_um").get<std::array<double, 4>>();
-        for (auto& s : spots) {
-            double p = s.at("power_W");
+        auto rect = die.at("rect_um").as<std::array<double, 4>>();
+        for (auto& s : spots.array_range()) {
+            double p = s.at("power_W").as<double>();
             require(p >= 0, "negative spot");
             background -= p;
-            auto r = s.at("rect_um").get<std::array<double, 4>>();
+            auto r = s.at("rect_um").as<std::array<double, 4>>();
             require(r[0] >= rect[0] && r[1] >= rect[1] && r[2] <= rect[2] && r[3] <= rect[3] &&
                         r[2] > r[0] && r[3] > r[1],
                     "spot bounds");
         }
         require(background >= 0, "negative remainder");
-        spots.insert(spots.begin(), Json{{"spot_id", nullptr}, {"power_W", background}});
-        for (auto& spot : spots) {
+        spots.insert(
+            spots.array_range().begin(),
+            Json{jsoncons::json_object_arg, {{"spot_id", nullptr}, {"power_W", background}}});
+        for (auto& spot : spots.array_range()) {
             bool bg = spot.at("spot_id").is_null();
             double total = 0, vol = 0;
             V gm{}, lm{};
@@ -278,13 +287,15 @@ void sources(Package& pkg,
                 auto& part = parts.at(e);
                 if (part.at("die_id") != die.at("die_id"))
                     continue;
-                auto bounds = part.at("bounds_m").get<std::array<std::array<double, 2>, 3>>();
-                auto c = part.at("cv_id").get<std::size_t>();
+                auto bounds = part.at("bounds_m").as<std::array<std::array<double, 2>, 3>>();
+                auto c = part.at("cv_id").as<std::size_t>();
                 if (bg) {
-                    auto sub = search_dies(Json{{"dies", Json::array({die})}}, Json::array({part}));
-                    outside[e] = sub.at("dies")[0].at("outside_spot").at("volume_m3");
+                    auto sub = search_dies(Json{jsoncons::json_object_arg,
+                                                {{"dies", Json(jsoncons::json_array_arg, {die})}}},
+                                           Json(jsoncons::json_array_arg, {part}));
+                    outside[e] = sub.at("dies")[0].at("outside_spot").at("volume_m3").as<double>();
                 } else {
-                    auto r = spot.at("rect_um").get<std::array<double, 4>>();
+                    auto r = spot.at("rect_um").as<std::array<double, 4>>();
                     for (int d = 0; d < 2; ++d) {
                         bounds[d][0] = std::max(bounds[d][0], r[d] / 1e6);
                         bounds[d][1] = std::min(bounds[d][1], r[d + 2] / 1e6);
@@ -304,7 +315,7 @@ void sources(Package& pkg,
                 for (int d = 0; d < 3; ++d) {
                     a[d] = p * center[d];
                     b[d] = structured_method
-                               ? p * pkg.cells.at(c).at("xyz_m").at(d).get<double>()
+                               ? p * pkg.cells.at(c).at("xyz_m").at(d).as<double>()
                                : supplied.at("/source/load_moment_Wm").real(3 * row + d);
                     gm[d] += a[d];
                     lm[d] += b[d];
@@ -325,14 +336,15 @@ void sources(Package& pkg,
                 ++row;
             }
             require(vol > 0, "missing source support");
-            records.push_back({{"die_id", die.at("die_id")},
-                               {"kind", bg ? "background" : "spot"},
-                               {"spot_id", spot.at("spot_id")},
-                               {"input_W", spot.at("power_W")},
-                               {"integrated_power_W", total},
-                               {"volume_m3", vol},
-                               {"geometry_moment_Wm", gm},
-                               {"load_moment_Wm", lm}});
+            records.push_back(Json{jsoncons::json_object_arg,
+                                   {{"die_id", die.at("die_id")},
+                                    {"kind", bg ? "background" : "spot"},
+                                    {"spot_id", spot.at("spot_id")},
+                                    {"input_W", spot.at("power_W")},
+                                    {"integrated_power_W", total},
+                                    {"volume_m3", vol},
+                                    {"geometry_moment_Wm", gm},
+                                    {"load_moment_Wm", lm}}});
         }
     }
     require(input_sum > 0 && static_cast<std::size_t>(row) == actual.size(),
@@ -343,14 +355,15 @@ void sources(Package& pkg,
     for (std::size_t c = 0; c < power.size(); ++c) {
         t.f("/cv/source_W", power[c]);
         t.xyz("/cv/moment_Wm", moment[c]);
-        t.f("/cv/q_vol_W_m3", power[c] / pkg.cells.at(c).at("volume_m3").get<double>());
+        t.f("/cv/q_vol_W_m3", power[c] / pkg.cells.at(c).at("volume_m3").as<double>());
     }
-    pkg.loads = {{"sources", records},
-                 {"package_input_W", input_sum},
-                 {"package_integrated_W", integrated},
-                 {"package_moment_Wm", geom},
-                 {"package_geometry_moment_Wm", geom},
-                 {"package_load_moment_Wm", load}};
+    pkg.loads = Json{jsoncons::json_object_arg,
+                     {{"sources", records},
+                      {"package_input_W", input_sum},
+                      {"package_integrated_W", integrated},
+                      {"package_moment_Wm", geom},
+                      {"package_geometry_moment_Wm", geom},
+                      {"package_load_moment_Wm", load}}};
 }
 void balances(Package& pkg,
               const Json& input,
@@ -378,20 +391,21 @@ void balances(Package& pkg,
         t.exact("/balance/side_W", sides[d]);
         external += sides[d];
     }
-    double watts = pkg.loads.at("package_input_W");
+    double watts = pkg.loads.at("package_input_W").as<double>();
     require(norm > 0 || (residual == 0 &&
                          t.at("/eq/x_K").bytes.find_first_not_of('\0') == std::string::npos),
             "nonzero solution for zero rhs");
-    pkg.checks = {{"input_W", watts},
-                  {"external_W", double(external)},
-                  {"global_W", double(external - watts)},
-                  {"max_cell_abs_W", double(max_abs)},
-                  {"argmax_cv", arg},
-                  {"side_W", side},
-                  {"residual_relative", norm > 0 ? double(std::sqrt(residual / norm)) : 0.}};
+    pkg.checks = Json{jsoncons::json_object_arg,
+                      {{"input_W", watts},
+                       {"external_W", double(external)},
+                       {"global_W", double(external - watts)},
+                       {"max_cell_abs_W", double(max_abs)},
+                       {"argmax_cv", arg},
+                       {"side_W", side},
+                       {"residual_relative", norm > 0 ? double(std::sqrt(residual / norm)) : 0.}}};
     t.i("/balance/argmax_cv", arg);
     for (auto name : {"input_W", "external_W", "global_W", "max_cell_abs_W"})
-        t.f(std::string("/balance/") + name, pkg.checks.at(name));
+        t.f(std::string("/balance/") + name, pkg.checks.at(name).as<double>());
     t.exact("/balance/external_W", external);
     t.exact("/balance/global_W", external - watts);
     t.exact("/balance/max_cell_abs_W", max_abs);
@@ -403,14 +417,15 @@ structured(const Json& input, const Json& selection, const Tables& supplied, boo
     Grid g;
     g.build(input, selection, pkg);
     geometry(pkg, g, supplied);
-    for (auto& cell : pkg.cells)
+    for (auto& cell : pkg.cells.array_range())
         cell["ambient_C"] = input.at("boundary").at("ambient_C");
     sources(pkg, input, supplied, pkg.cells, true);
     auto& t = pkg.data;
     auto& bc = input.at("boundary");
     double reference = t.at("/eq/reference_K").real(0);
-    double bottom = bc.at("bottom_C").get<double>() + 273.15 - reference,
-           ambient = bc.at("ambient_C").get<double>() + 273.15 - reference, h = bc.at("top_W_m2K");
+    double bottom = bc.at("bottom_C").as<double>() + 273.15 - reference,
+           ambient = bc.at("ambient_C").as<double>() + 273.15 - reference,
+           h = bc.at("top_W_m2K").as<double>();
     require(h > 0, "convection");
     auto x = [&](I c) { return t.at("/eq/x_K").real(c); };
     std::vector<long double> out(g.count);
@@ -505,22 +520,25 @@ structured(const Json& input, const Json& selection, const Tables& supplied, boo
         norm += static_cast<long double>(rhs) * rhs;
     }
     balances(pkg, input, out, sides, residual, norm);
-    pkg.order = {{"cell", "j,i,k"},
-                 {"directions", {"-x", "+x", "-y", "+y", "-z", "+z"}},
-                 {"rows", "ascending"},
-                 {"precision", "binary64"},
-                 {"accumulation", "long double"},
-                 {"boundary", "cv,side"},
-                 {"rounding", "nearest"}};
-    pkg.mg = {{"settings", selection.at("settings")},
-              {"arrays", Json::array()},
-              {"levels", Json::array()}};
+    pkg.order =
+        Json{jsoncons::json_object_arg,
+             {{"cell", "j,i,k"},
+              {"directions", Json{jsoncons::json_array_arg, {"-x", "+x", "-y", "+y", "-z", "+z"}}},
+              {"rows", "ascending"},
+              {"precision", "binary64"},
+              {"accumulation", "long double"},
+              {"boundary", "cv,side"},
+              {"rounding", "nearest"}}};
+    pkg.mg = Json{jsoncons::json_object_arg,
+                  {{"settings", selection.at("settings")},
+                   {"arrays", Json(jsoncons::json_array_arg)},
+                   {"levels", Json(jsoncons::json_array_arg)}}};
     if (!functional) {
         auto mg = parse_json(supplied.at("/struct/mg").bytes);
         require(mg.at("settings") == selection.at("settings") && !mg.at("levels").empty(),
                 "missing MG settings or levels");
-        for (auto& a : mg.at("arrays")) {
-            auto path = a.at("path").get<std::string>();
+        for (auto& a : mg.at("arrays").array_range()) {
+            auto path = a.at("path").as<std::string>();
             require(path.starts_with("/struct/mg_arrays/") &&
                         a == supplied.at(path).descriptor(path) && !t.contains(path),
                     "MG reference");

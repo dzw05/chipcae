@@ -46,7 +46,9 @@ struct Array {
         return v;
     }
     Json descriptor(const std::string& path) const {
-        return {{"path", path}, {"dtype", type}, {"shape", shape}, {"sha256", byte_hash(bytes)}};
+        return Json{
+            jsoncons::json_object_arg,
+            {{"path", path}, {"dtype", type}, {"shape", shape}, {"sha256", byte_hash(bytes)}}};
     }
     bool operator==(const Array&) const = default;
 };
@@ -88,7 +90,8 @@ struct Tables : std::map<std::string, Array> {
 };
 struct Package {
     Tables data;
-    Json regions = Json::array(), cells = Json::array(), loads, checks, order, mg;
+    Json regions = Json(jsoncons::json_array_arg), cells = Json(jsoncons::json_array_arg), loads,
+         checks, order, mg = nullptr;
     std::size_t dofs = 0;
 };
 using FaultHook = std::function<void(std::string_view)>;

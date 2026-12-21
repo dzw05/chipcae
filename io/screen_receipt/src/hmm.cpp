@@ -10,15 +10,15 @@ bool contains(const Box& box, V p) {
 }
 Json locate(const Json& input, const Box& box, I region) {
     double bottom = 0;
-    for (auto& layer : input.at("layers")) {
-        double top = bottom + layer.at("thickness_um").get<double>() / 1e6;
+    for (auto& layer : input.at("layers").array_range()) {
+        double top = bottom + layer.at("thickness_um").as<double>() / 1e6;
         if (box[2][0] >= bottom && box[2][1] <= top) {
             Json die = nullptr, material = layer.at("material_id"), side = layer.at("layer_id");
             bool replaced = false;
             auto replace = [&](const Json& item, bool chip) {
                 if (item.at("layer_id") != layer.at("layer_id"))
                     return;
-                auto r = item.at("rect_um").get<std::array<double, 4>>();
+                auto r = item.at("rect_um").as<std::array<double, 4>>();
                 for (int d = 0; d < 2; ++d)
                     if (box[d][1] <= r[d] / 1e6 || box[d][0] >= r[d + 2] / 1e6)
                         return;
@@ -32,17 +32,20 @@ Json locate(const Json& input, const Box& box, I region) {
                     die = item.at("die_id");
                     side = die;
                 } else
-                    side = "block/" + std::to_string(item.at("block_id").get<I>());
+                    side = "block/" + std::to_string(item.at("block_id").as<I>());
             };
-            for (auto& block : input.value("material_blocks", Json::array()))
+            const auto blocks =
+                input.get_value_or<Json>("material_blocks", Json(jsoncons::json_array_arg));
+            for (const auto& block : blocks.array_range())
                 replace(block, false);
-            for (auto& chip : input.at("dies"))
+            for (auto& chip : input.at("dies").array_range())
                 replace(chip, true);
-            return {{"native_region_id", region},
-                    {"material_id", material},
-                    {"material_side", side},
-                    {"die_id", die},
-                    {"layer_id", layer.at("layer_id")}};
+            return Json{jsoncons::json_object_arg,
+                        {{"native_region_id", region},
+                         {"material_id", material},
+                         {"material_side", side},
+                         {"die_id", die},
+                         {"layer_id", layer.at("layer_id")}}};
         }
         bottom = top;
     }
@@ -96,7 +99,7 @@ Package hmm(const Json& input, const Json&, const Tables& s) {
     copy("/cv/native_region_id", "i8", {C});
     copy("/cv/part", "i8", {E});
     offsets("/cv/part_off", C, E);
-    Json parts = Json::array();
+    Json parts = Json(jsoncons::json_array_arg);
     std::map<I, Json> regions;
     require(i(vtk + "Offsets", E) == static_cast<I>(8 * E), "last offset");
     std::pair<I, I> previous{-1, -1};
@@ -133,14 +136,15 @@ Package hmm(const Json& input, const Json&, const Tables& s) {
         auto r = locate(input, box, region);
         auto [pos, added] = regions.emplace(region, r);
         require(added || pos->second == r, "mixed native region");
-        parts.push_back({{"cv_id", c},
-                         {"die_id", r.at("die_id")},
-                         {"native_region_id", region},
-                         {"bounds_m", box},
-                         {"xyz_m", center},
-                         {"volume_m3", volume},
-                         {"T_cell_K", f(data + "T_cell_K", e)},
-                         {"ambient_C", input.at("boundary").at("ambient_C")}});
+        parts.push_back(Json{jsoncons::json_object_arg,
+                             {{"cv_id", c},
+                              {"die_id", r.at("die_id")},
+                              {"native_region_id", region},
+                              {"bounds_m", box},
+                              {"xyz_m", center},
+                              {"volume_m3", volume},
+                              {"T_cell_K", f(data + "T_cell_K", e)},
+                              {"ambient_C", input.at("boundary").at("ambient_C")}}});
     }
     std::set<Json> sides_used;
     for (auto& [id, r] : regions) {
@@ -151,7 +155,7 @@ Package hmm(const Json& input, const Json&, const Tables& s) {
         double vol = 0, temp = 0;
         V center{};
         I last = -1;
-        Json supports = Json::array(), boxes = Json::array();
+        Json supports = Json(jsoncons::json_array_arg), boxes = Json(jsoncons::json_array_arg);
         for (I j = i("/cv/part_off", c); j < i("/cv/part_off", c + 1); ++j) {
             auto e = index("/cv/part", j, E);
             require(static_cast<I>(e) > last && index(data + "cv_id", e, C) == c, "part inverse");
@@ -164,17 +168,17 @@ Package hmm(const Json& input, const Json&, const Tables& s) {
             supports.push_back(e);
             boxes.push_back(parts.at(e).at("bounds_m"));
             for (int d = 0; d < 3; ++d)
-                center[d] += v * parts.at(e).at("xyz_m").at(d).get<double>();
+                center[d] += v * parts.at(e).at("xyz_m").at(d).as<double>();
         }
         for (auto& v : center)
             v /= vol;
         t.f("/cv/volume_m3", vol);
         t.f("/cv/T_cell_K", temp);
         t.xyz("/cv/centroid_m", center);
-        Json cell = parts.at(supports.front().get<std::size_t>());
+        Json cell = parts.at(supports.at(0).as<std::size_t>());
         bool inside = false;
-        for (auto& b : boxes)
-            inside |= contains(b.get<Box>(), center);
+        for (auto& b : boxes.array_range())
+            inside |= contains(b.as<Box>(), center);
         if (inside)
             cell["xyz_m"] = center;
         cell["parts"] = supports;
@@ -200,8 +204,8 @@ Package hmm(const Json& input, const Json&, const Tables& s) {
     copy("/face/centroid_m", "f8", {F, 3});
     copy("/face/normal", "f8", {F, 3});
     auto& bc = input.at("boundary");
-    double bottom = bc.at("bottom_C").get<double>() + 273.15 - reference,
-           ambient = bc.at("ambient_C").get<double>() + 273.15 - reference;
+    double bottom = bc.at("bottom_C").as<double>() + 273.15 - reference,
+           ambient = bc.at("ambient_C").as<double>() + 273.15 - reference;
     std::vector<std::map<I, double>> rows(D);
     std::vector<double> rhs(D), lo(F), hi(F);
     std::vector<unsigned> visited(F);
@@ -222,7 +226,7 @@ Package hmm(const Json& input, const Json&, const Tables& s) {
                 require(f("/face/normal", 3 * a + d) ==
                             ((side - 1) / 2 == d ? (side % 2 ? -1 : 1) : 0),
                         "boundary orientation");
-        double lambda = bottom, diag = side == 6 ? area * bc.at("top_W_m2K").get<double>() : 0;
+        double lambda = bottom, diag = side == 6 ? area * bc.at("top_W_m2K").as<double>() : 0;
         if (side == 5)
             require(dof == -1, "fixed bottom");
         else {

@@ -1,6 +1,6 @@
 # screen/1 回执读写
 
-独立构建需要 CMake 3.28、C++20、HDF5 C 和 nlohmann_json 3.10 以上版本。
+独立构建需要 CMake 3.28、C++20、HDF5 C 和 jsoncons（同树版本 1.4）。
 聚合工程可通过 add_subdirectory 引入 chipcae::screen_receipt。
 测试还需要 Python 3。依赖由 CMAKE_PREFIX_PATH 和 SCREEN_REPO_ROOT 定位。
 

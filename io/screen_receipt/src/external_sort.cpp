@@ -85,7 +85,7 @@ Json stream_sort(const std::filesystem::path& source,
         auto file = std::make_unique<Temporary>(destination);
         std::ofstream out(file->path);
         for (const auto& row : rows)
-            out << row.dump() << '\n';
+            out << row.to_string() << '\n';
         checked_close(out);
         runs.push_back(std::move(file));
         rows.clear();
@@ -119,7 +119,7 @@ Json stream_sort(const std::filesystem::path& source,
             while (!heads.empty()) {
                 auto top = heads.top();
                 heads.pop();
-                out << top.record.dump() << '\n';
+                out << top.record.to_string() << '\n';
                 auto& stream = streams[top.run];
                 if (read_record(stream, line, limits.json_bytes))
                     heads.push({parse_json(line, limits), top.run});
@@ -153,14 +153,15 @@ Json stream_sort(const std::filesystem::path& source,
     if (statm >> pages >> resident)
         end_rss = resident * static_cast<std::uint64_t>(sysconf(_SC_PAGESIZE));
 #endif
-    return Json{{"candidate_count", count},
-                {"probe_count", count},
-                {"whole_process_peak_rss_bytes", peak},
-                {"end_rss_bytes", end_rss},
-                {"exchange_bytes",
-                 std::filesystem::file_size(source) + std::filesystem::file_size(destination)},
-                {"sort_wall_s",
-                 std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()},
-                {"failure_cost_s", 0.}};
+    return Json{jsoncons::json_object_arg,
+                {{"candidate_count", count},
+                 {"probe_count", count},
+                 {"whole_process_peak_rss_bytes", peak},
+                 {"end_rss_bytes", end_rss},
+                 {"exchange_bytes",
+                  std::filesystem::file_size(source) + std::filesystem::file_size(destination)},
+                 {"sort_wall_s",
+                  std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()},
+                 {"failure_cost_s", 0.}}};
 }
 } // namespace chipcae::io::screen_receipt

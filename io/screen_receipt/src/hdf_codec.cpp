@@ -41,8 +41,10 @@ Dims dimensions(hid_t space) {
     return Dims(dims, dims + rank);
 }
 void attributes(hid_t group, const Json& attrs, bool field, bool write) {
-    for (auto& [key, value] : attrs.items()) {
-        auto s = value.get<std::string>();
+    for (const auto& member : attrs.object_range()) {
+        const auto& key = member.key();
+        const auto& value = member.value();
+        auto s = value.as<std::string>();
         require(!s.empty() && s.find('\0') == s.npos, "empty or embedded NUL attribute");
         H5 type(H5Tcopy(H5T_C_S1), H5Tclose);
         string_type(type, s.size() + 1, key != "Type");

@@ -59,9 +59,12 @@ class Suite:
         spec = importlib.util.spec_from_file_location('synthetic', self.fixtures/'generate.py')
         self.gen = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.gen)
+        self.vectors['origin'] = self.gen.originals(self.vectors, self.raw.decode(), self.expected['command-A'])
         self.geometry = self.gen.structured(self.input)
 
     def call(self, operation, **kwargs):
+        if operation == 'write_receipt':
+            kwargs.setdefault('context', self.vectors)
         result = subprocess.run([self.driver], input=json.dumps(dict(operation=operation, **kwargs)),
                                 text=True, capture_output=True, timeout=180, check=False)
         require(result.returncode == 0,
@@ -546,6 +549,31 @@ for chunk,run in ((257,509),(4096,8191)):
         require(got['exchange_bytes']>=target.stat().st_size, 'exchange byte accounting missing')
         require(got['end_rss_bytes']>0 and got['failure_cost_s']>=0., 'cost evidence missing')
         print(json.dumps(dict(case='scale',wall_s=time.monotonic()-start,**got)),flush=True)
+
+
+@case('writer-missing-origin')
+def missing_origin(s):
+    root = s.output/'missing-origin'
+    root.mkdir()
+    context = copy.deepcopy(s.vectors)
+    del context['origin']
+    s.rejected('write_receipt', 'INPUT_INVALID', '', '/binding/origin', root=root,
+               path=str(root), case=s.input, context=context, geometry=s.geometry,
+               model=s.gen.model_payload(s.vectors))
+    require(not (root/'receipt.json').exists(), 'writer installed without originals')
+
+
+@case('reader-conflicting-original-case')
+def conflicting_original(s):
+    root, _ = s.package('conflicting-case')
+    context = copy.deepcopy(s.vectors)
+    changed = copy.deepcopy(s.input)
+    changed['dies'][0]['power_W'] += 1
+    context['origin']['case'] = json.dumps(changed)
+    result = s.rejected('read_receipt', 'INTEGRITY_FAILED', 'artifacts/audit.h5', '/files/0',
+                        root=root, path=str(root), expected_case=s.input, expected_context=context)
+    require(result['errors'][0]['reason'] == 'authoritative case differs from input',
+            'conflict did not reach direct case comparison')
 
 
 def main():

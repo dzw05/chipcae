@@ -139,7 +139,7 @@ void Publication::put(const fs::path& p, const std::string& text) const {
 void Publication::stage_case(const Json& input) const {
     auto tmp = stage / "case.tmp";
     auto p = stage / "case.json";
-    put(tmp, input.dump());
+    put(tmp, input.to_string());
     checkpoint("install-no-replace");
     io(link(tmp.c_str(), p.c_str()) == 0, "stage input");
     io(unlink(tmp.c_str()) == 0, "remove temporary");
@@ -161,7 +161,7 @@ void Publication::install() {
 }
 void Publication::finish(const Json& receipt) {
     auto tmp = stage / "receipt.json";
-    put(tmp, receipt.dump() + "\n");
+    put(tmp, receipt.to_string() + "\n");
     auto target = root / "receipt.json";
     checkpoint("install-no-replace");
     io(link(tmp.c_str(), target.c_str()) == 0, "install receipt");
@@ -181,7 +181,8 @@ Json file_record(const fs::path& root, const std::string& name) {
     regular(path);
     auto hash = file_sha256(path);
     require(hash.has_value(), "file hash read failed");
-    return {{"name", name}, {"path", name}, {"bytes", hash->bytes}, {"sha256", hash->hex}};
+    return Json{jsoncons::json_object_arg,
+                {{"name", name}, {"path", name}, {"bytes", hash->bytes}, {"sha256", hash->hex}}};
 }
 Json read_document(const fs::path& path) {
     regular(path);

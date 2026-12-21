@@ -38,6 +38,9 @@ plan['context'].update(method=sel['method'], input_hash=digest('input', case),
                        physics_hash=digest('physics', case),
                        source_hash=call('hash', kind='source', raw_hex=json.dumps(case).encode().hex())['sha256'])
 ctx['submit_without_case'].update(plan['context'], preview_sha256=digest('preview', plan))
+sys.path.insert(0, str(fixtures))
+from generate import originals
+ctx['origin'] = originals(ctx, json.dumps(case), digest('command', ctx['submit_without_case']))
 model = dict(selection=sel, material_blocks=[], material_evidence=None, temperature_kind='absolute_K',
              ambient_C=0., stress_free_C=0., datum_K=0., skipped_refinements=[],
              simplifications=['manufactured'], reuse=[])

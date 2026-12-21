@@ -4,13 +4,13 @@
 #include <filesystem>
 #include <hdf5.h>
 #include <iostream>
+#include <jsoncons/json.hpp>
 #include <limits>
-#include <nlohmann/json.hpp>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
-using Json = nlohmann::json;
+using Json = jsoncons::ojson;
 Json receipt_under_test(const Json& request);
 
 namespace {
@@ -22,20 +22,20 @@ void checked(herr_t value) {
 // Independent fixture materializer, never used to validate production output.
 void materialize(const Json& request) {
     const auto file = H5Fcreate(
-        request.at("path").get<std::string>().c_str(), H5F_ACC_EXCL, H5P_DEFAULT, H5P_DEFAULT);
+        request.at("path").as<std::string>().c_str(), H5F_ACC_EXCL, H5P_DEFAULT, H5P_DEFAULT);
     if (file < 0)
         throw std::runtime_error("fixture H5Fcreate failed");
-    for (const auto& item : request.at("datasets")) {
-        const auto shape = item.at("shape").get<std::vector<hsize_t>>();
+    for (const auto& item : request.at("datasets").array_range()) {
+        const auto shape = item.at("shape").as<std::vector<hsize_t>>();
         const auto space = H5Screate_simple(static_cast<int>(shape.size()), shape.data(), nullptr);
         const auto properties = H5Pcreate(H5P_LINK_CREATE);
         checked(H5Pset_create_intermediate_group(properties, 1));
-        const auto dtype = item.at("dtype").get<std::string>();
+        const auto dtype = item.at("dtype").as<std::string>();
         const hid_t disk = dtype == "f8"   ? H5T_IEEE_F64LE
                            : dtype == "u1" ? H5T_STD_U8LE
                                            : H5T_STD_I64LE;
         const auto dataset = H5Dcreate2(file,
-                                        item.at("path").get<std::string>().c_str(),
+                                        item.at("path").as<std::string>().c_str(),
                                         disk,
                                         space,
                                         properties,
@@ -44,15 +44,15 @@ void materialize(const Json& request) {
         if (dataset < 0)
             throw std::runtime_error("fixture H5Dcreate failed");
         if (dtype == "f8") {
-            const auto values = item.at("data").get<std::vector<double>>();
+            const auto values = item.at("data").as<std::vector<double>>();
             checked(
                 H5Dwrite(dataset, H5T_NATIVE_DOUBLE, H5S_ALL, H5S_ALL, H5P_DEFAULT, values.data()));
         } else if (dtype == "u1") {
-            const auto values = item.at("data").get<std::vector<std::uint8_t>>();
+            const auto values = item.at("data").as<std::vector<std::uint8_t>>();
             checked(
                 H5Dwrite(dataset, H5T_NATIVE_UINT8, H5S_ALL, H5S_ALL, H5P_DEFAULT, values.data()));
         } else {
-            const auto values = item.at("data").get<std::vector<std::int64_t>>();
+            const auto values = item.at("data").as<std::vector<std::int64_t>>();
             checked(
                 H5Dwrite(dataset, H5T_NATIVE_INT64, H5S_ALL, H5S_ALL, H5P_DEFAULT, values.data()));
         }
@@ -66,11 +66,11 @@ void materialize(const Json& request) {
 // Deliberately corrupt an existing valid package, independently of the codec.
 void edit_fixture(const Json& request) {
     const auto file =
-        H5Fopen(request.at("path").get<std::string>().c_str(), H5F_ACC_RDWR, H5P_DEFAULT);
+        H5Fopen(request.at("path").as<std::string>().c_str(), H5F_ACC_RDWR, H5P_DEFAULT);
     if (file < 0)
         throw std::runtime_error("fixture H5Fopen failed");
-    const auto path = request.at("dataset").get<std::string>();
-    const auto edit = request.at("edit").get<std::string>();
+    const auto path = request.at("dataset").as<std::string>();
+    const auto edit = request.at("edit").as<std::string>();
     if (edit == "delete") {
         // Missing optional /exact is not a meaningful mutation: require its presence.
         if (H5Lexists(file, path.c_str(), H5P_DEFAULT) <= 0)
@@ -180,13 +180,15 @@ int main() {
         std::cin >> request;
         if (request.at("operation") == "fixture_hdf5") {
             materialize(request);
-            const auto hash = chipcae::io::file_sha256(request.at("path").get<std::string>());
+            const auto hash = chipcae::io::file_sha256(request.at("path").as<std::string>());
             if (!hash)
                 throw std::runtime_error("fixture file hash failed");
-            std::cout << Json{{"sha256", hash->hex}, {"bytes", hash->bytes}} << '\n';
+            std::cout << Json{jsoncons::json_object_arg,
+                              {{"sha256", hash->hex}, {"bytes", hash->bytes}}}
+                      << '\n';
         } else if (request.at("operation") == "fixture_edit_hdf5") {
             edit_fixture(request);
-            std::cout << Json{{"edited", true}} << '\n';
+            std::cout << Json{jsoncons::json_object_arg, {{"edited", true}}} << '\n';
         } else {
             std::cout << receipt_under_test(request) << '\n';
         }

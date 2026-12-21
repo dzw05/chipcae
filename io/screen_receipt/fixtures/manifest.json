@@ -148,5 +148,7 @@
   "material-association-M2",
   "material-association-M3",
   "million-records-257-509",
-  "million-records-4096-8191"
+  "million-records-4096-8191",
+  "writer-missing-origin",
+  "reader-conflicting-original-case"
 ]

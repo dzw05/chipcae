@@ -99,3 +99,38 @@ def record(index):
 
 def f8_bytes(values):
     return b''.join(struct.pack('<d',v) for v in values)
+
+
+def originals(ctx, raw, command_hash):
+    """Build a single synthetic native attempt independently of either codec call."""
+    import hashlib
+    import json
+
+    def digest(text):
+        return hashlib.sha256(text.encode()).hexdigest()
+
+    cmd = ctx['submit_without_case']
+    sel = ctx['preview_snapshot']['selection']
+    mode = 'synthetic-functional-only'
+    version = dict(kernel=mode, method_version='1', commit='unverified', exe_sha256=digest(mode))
+    attempt = dict(attempt_id='A1', attempt_no=1, generation='G1', run_id='fixture-run')
+    process = dict(process_instance='fixture-process', pid=1234)
+    binding = {k: cmd[k] for k in ('schema', 'project_id', 'task_id', 'design_id',
+                                  'request_id', 'input_hash')}
+    binding.update(attempt, command_hash=command_hash)
+    intent = json.dumps(dict(binding, event='call_intent'))
+    start = json.dumps(dict(binding, **process, event='native_solve_started',
+                            intent_sha256=digest(intent), solver_version=version))
+    synced = json.dumps(dict(schema=cmd['schema'], attempt_id='A1', generation='G1',
+                             start_sha256=digest(start), **process))
+    request = {k: cmd[k] for k in ('budget', 'capability_version', 'checker_lock_sha256',
+                                  'preview_sha256', 'probes')}
+    requirements = {k: sel[k] for k in ('method', 'method_version', 'selection_constraints')}
+    requirements['metrics'] = json.loads(raw)['metrics']
+    request.update(binding=dict(binding, source_hash=cmd['source_hash'], physics_hash=cmd['physics_hash']),
+                   process_instance=process['process_instance'], case_sha256=digest(raw),
+                   intent_sha256=digest(intent), preview_snapshot=ctx['preview_snapshot'],
+                   requirements=requirements)
+    return dict(attempt, **process, native_version=mode, model_id='M01', native_calls=1,
+                case=raw, intent=intent, start=start, synced=synced, request=json.dumps(request),
+                solver_version=version)

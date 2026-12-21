@@ -20,13 +20,14 @@ Json numerical_gate(std::string_view gate,
     if (!std::isfinite(value))
         throw CodecError({"INPUT_INVALID", "checks", "/checks", "nonfinite check value"});
     const bool pass = residual ? value >= 0 && value <= threshold : std::abs(value) < threshold;
-    return Json{{"status",
-                 !pass      ? "FAIL"
-                 : evidence ? "PASS"
-                            : "UNVERIFIED"},
-                {"eligible", false},
-                {"value", value},
-                {"threshold", threshold}};
+    return Json{jsoncons::json_object_arg,
+                {{"status",
+                  !pass      ? "FAIL"
+                  : evidence ? "PASS"
+                             : "UNVERIFIED"},
+                 {"eligible", false},
+                 {"value", value},
+                 {"threshold", threshold}}};
 }
 Json temperature(std::string_view kind,
                  double native,
@@ -44,7 +45,7 @@ Json temperature(std::string_view kind,
     else if (kind == "absolute_K")
         converted = native - 273.15;
     else if (kind == "relative_stress_free")
-        converted = ambient + (native - (ambient - stress_free.get<double>()));
+        converted = ambient + (native - (ambient - stress_free.as<double>()));
     else
         throw CodecError(
             {"UNSUPPORTED", "M01", "/model/temperature_kind", "unknown temperature convention"});
@@ -54,6 +55,6 @@ Json temperature(std::string_view kind,
                           "D1",
                           "/dies/0/peak_C",
                           "reported temperature differs from conversion"});
-    return Json{{"temperature_C", converted}};
+    return Json{jsoncons::json_object_arg, {{"temperature_C", converted}}};
 }
 } // namespace chipcae::io::screen_receipt

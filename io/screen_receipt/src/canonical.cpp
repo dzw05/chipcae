@@ -90,17 +90,17 @@ std::string number(double value) {
     return negative ? "-" + out : out;
 }
 void emit(std::string& out, const Json& j) {
-    if (j.is_number_float())
-        out += number(j.get<double>());
-    else if (j.is_number_integer() || j.is_number_unsigned()) {
-        const double v = j.get<double>();
+    if (j.is_double())
+        out += number(j.as<double>());
+    else if (j.is_int64() || j.is_uint64()) {
+        const double v = j.as<double>();
         if (std::abs(v) > 9007199254740991.)
             throw CodecError({"INPUT_INVALID", "json", "/", "unsafe integer"});
         out += number(v);
     } else if (j.is_object()) {
         std::vector<std::string> keys;
-        for (auto it = j.begin(); it != j.end(); ++it)
-            keys.push_back(it.key());
+        for (const auto& member : j.object_range())
+            keys.push_back(member.key());
         std::sort(keys.begin(), keys.end(), [](const auto& a, const auto& b) {
             return utf16(a) < utf16(b);
         });
@@ -110,7 +110,7 @@ void emit(std::string& out, const Json& j) {
             if (!first)
                 out += ',';
             first = false;
-            out += Json(key).dump();
+            out += Json(key).to_string();
             out += ':';
             emit(out, j.at(key));
         }
@@ -118,7 +118,7 @@ void emit(std::string& out, const Json& j) {
     } else if (j.is_array()) {
         out += '[';
         bool first = true;
-        for (const auto& item : j) {
+        for (const auto& item : j.array_range()) {
             if (!first)
                 out += ',';
             first = false;
@@ -126,12 +126,15 @@ void emit(std::string& out, const Json& j) {
         }
         out += ']';
     } else
-        out += j.dump();
+        out += j.to_string();
 }
 void sort_id(Json& array, const char* key) {
-    std::sort(array.begin(), array.end(), [key](const auto& a, const auto& b) {
-        return a.at(key).template get<std::string>() < b.at(key).template get<std::string>();
-    });
+    std::sort(array.array_range().begin(),
+              array.array_range().end(),
+              [key](const auto& a, const auto& b) {
+                  return a.at(key).template as<std::string>() <
+                         b.at(key).template as<std::string>();
+              });
     for (std::size_t i = 1; i < array.size(); ++i)
         if (array[i - 1].at(key) == array[i].at(key))
             throw CodecError({"INPUT_INVALID", "case", key, "duplicate stable id"});
@@ -153,16 +156,18 @@ std::string typed_hash(std::string_view kind, Json payload) {
             sort_id(payload["materials"], "material_id");
         if (payload.contains("dies")) {
             sort_id(payload["dies"], "die_id");
-            for (auto& die : payload["dies"]) {
+            for (auto& die : payload["dies"].array_range()) {
                 sort_id(die["spots"], "spot_id");
                 if (kind == "physics")
                     die.erase("display_name");
             }
         }
         if (payload.contains("metrics"))
-            std::sort(payload["metrics"].begin(), payload["metrics"].end());
+            std::sort(payload["metrics"].array_range().begin(),
+                      payload["metrics"].array_range().end());
         if (kind == "input")
-            payload = Json{{"case", payload}, {"files", Json::array()}};
+            payload = Json{jsoncons::json_object_arg,
+                           {{"case", payload}, {"files", Json(jsoncons::json_array_arg)}}};
         else {
             payload.erase("metrics");
             payload.erase("material_evidence");
@@ -174,6 +179,7 @@ std::string typed_hash(std::string_view kind, Json payload) {
         payload.erase("model_hash");
     } else if (kind == "result")
         payload.erase("result_hash");
-    return byte_hash(canonical(Json::array({std::string(kind), "screen-c14n/1", payload})));
+    return byte_hash(
+        canonical(Json(jsoncons::json_array_arg, {std::string(kind), "screen-c14n/1", payload})));
 }
 } // namespace chipcae::io::screen_receipt

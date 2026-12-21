@@ -58,18 +58,20 @@ Json cost(Clock::time_point start) {
     require(bool(stat >> pages >> step), "statm");
     step *= sysconf(_SC_PAGESIZE);
 #endif
-    Json stage = {{"name", "receipt_attachments"},
-                  {"wall_s", std::chrono::duration<double>(Clock::now() - start).count()}};
-    return {{"native_calls", 1},
-            {"self_peak_rss_bytes", peak},
-            {"self_step_rss_bytes", step},
-            {"stages", Json::array({stage})}};
+    Json stage = Json{jsoncons::json_object_arg,
+                      {{"name", "receipt_attachments"},
+                       {"wall_s", std::chrono::duration<double>(Clock::now() - start).count()}}};
+    return Json{jsoncons::json_object_arg,
+                {{"native_calls", 1},
+                 {"self_peak_rss_bytes", peak},
+                 {"self_step_rss_bytes", step},
+                 {"stages", Json(jsoncons::json_array_arg, {stage})}}};
 }
 void manifest(const fs::path& root, const Json& files) {
     std::set<std::string> seen;
-    for (auto& f : files) {
+    for (auto& f : files.array_range()) {
         keys(f, {"name", "path", "bytes", "sha256"});
-        std::string name = f.at("name");
+        std::string name = f.at("name").as<std::string>();
         if (!seen.insert(name).second)
             reject(name, "/files", "duplicate logical name");
     }
@@ -79,11 +81,11 @@ void manifest(const fs::path& root, const Json& files) {
             reject(name, "/files", "missing attachment");
         auto& f = files.at(i);
         if (f.at("name") != name)
-            reject(f.at("name"), key + "/name", "unexpected name or order");
+            reject(f.at("name").as<std::string>(), key + "/name", "unexpected name or order");
         if (f.at("path") != name)
             reject(name, key + "/path", "uncontrolled path");
         try {
-            require(f.at("bytes").is_number_integer() && file_record(root, name) == f,
+            require(f.at("bytes").is_int64() && file_record(root, name) == f,
                     "size or raw digest mismatch");
         } catch (const std::exception& e) {
             reject(name, key, e.what());
@@ -95,15 +97,17 @@ void manifest(const fs::path& root, const Json& files) {
 }
 void identity(const Json& input, const Json& ctx, const Json& receipt) {
     auto& b = receipt.at("binding");
-    std::string attempt = b.at("attempt_id");
+    std::string attempt = b.at("attempt_id").as<std::string>();
     if (receipt.at("schema") != "screen/1")
         reject(attempt, "/schema", "unknown schema", "UNSUPPORTED");
     auto method = b.at("method");
     if (method != "cc_struct_tpfa/1" && method != "fvm_hmm_face/1")
         reject(attempt, "/binding/method", "unknown method", "UNSUPPORTED");
     if (!receipt.at("model").contains("temperature_kind"))
-        reject(
-            b.at("model_id"), "/model/temperature_kind", "missing reference", "REFERENCE_MISSING");
+        reject(b.at("model_id").as<std::string>(),
+               "/model/temperature_kind",
+               "missing reference",
+               "REFERENCE_MISSING");
     auto& command = ctx.contains("submit_without_case") ? ctx.at("submit_without_case") : ctx;
     for (auto key : {"checker_lock_sha256",
                      "method",
@@ -118,26 +122,25 @@ void identity(const Json& input, const Json& ctx, const Json& receipt) {
                      "preview_sha256"})
         if (b.at(key) != command.at(key))
             reject(attempt, std::string("/binding/") + key, "request binding differs");
-    if (b.at("request_sha256") !=
-            (ctx.contains("origin")
-                 ? byte_hash(ctx.at("origin").at("request").get_ref<const std::string&>())
-                 : byte_hash(canonical(command))) ||
-        b.at("command_hash") != typed_hash("command", command))
-        reject(command.at("request_id"),
-               "/binding/request_sha256",
-               "request content changed",
-               "REQUEST_CONFLICT");
     require(b.at("input_hash") == typed_hash("input", input) &&
                 b.at("physics_hash") == typed_hash("physics", input),
             "case differs");
     std::set<std::string> ids;
-    for (auto& d : receipt.at("dies"))
-        if (!ids.insert(d.at("die_id")).second)
-            reject(d.at("die_id"), "/dies", "duplicate die");
-    for (auto& d : input.at("dies"))
-        if (!ids.erase(d.at("die_id")))
-            reject(d.at("die_id"), "/dies", "missing die");
+    for (auto& d : receipt.at("dies").array_range())
+        if (!ids.insert(d.at("die_id").as<std::string>()).second)
+            reject(d.at("die_id").as<std::string>(), "/dies", "duplicate die");
+    for (auto& d : input.at("dies").array_range())
+        if (!ids.erase(d.at("die_id").as<std::string>()))
+            reject(d.at("die_id").as<std::string>(), "/dies", "missing die");
     require(ids.empty(), "unexpected die");
+    if (b.at("request_sha256") != (ctx.contains("origin")
+                                       ? byte_hash(ctx.at("origin").at("request").as_string_view())
+                                       : byte_hash(canonical(command))) ||
+        b.at("command_hash") != typed_hash("command", command))
+        reject(command.at("request_id").as<std::string>(),
+               "/binding/request_sha256",
+               "request content changed",
+               "REQUEST_CONFLICT");
 }
 void check_plan(const Json& input, const Json& context) {
     auto& plan = context.at("preview_snapshot");
@@ -164,7 +167,7 @@ void check_plan(const Json& input, const Json& context) {
           "checker_lock_sha256",
           "preview_sha256"});
     keys(selection.at("axes_m"), {"x", "y", "z"});
-    require(plan.at("planned_cells").is_number_integer() && plan.at("planned_cells").get<I>() > 0 &&
+    require(plan.at("planned_cells").is_int64() && plan.at("planned_cells").as<I>() > 0 &&
                 plan.at("planned_cells") <= command.at("budget").at("mesh_cells"),
             "planned cells or budget");
     auto expected = command;
@@ -193,9 +196,10 @@ void check_plan(const Json& input, const Json& context) {
 Json model_file(
     const Json& input, const Json& plan, Json& binding, const Package& pkg, const Json& version) {
     auto& sel = plan.at("selection");
-    require(pkg.cells.size() == plan.at("planned_cells").get<std::size_t>(), "plan cell count");
+    require(pkg.cells.size() == plan.at("planned_cells").as<std::size_t>(), "plan cell count");
     auto settings = sel.at("settings");
-    Json arrays = Json::array(), op = Json::array(), exact = Json::array();
+    Json arrays = Json(jsoncons::json_array_arg), op = Json(jsoncons::json_array_arg),
+         exact = Json(jsoncons::json_array_arg);
     for (auto& [p, a] : pkg.data) {
         bool structure = p.starts_with("/struct/") && p != "/struct/mg" && p != "/struct/order" &&
                          !p.starts_with("/struct/mg_arrays/");
@@ -234,7 +238,8 @@ Json model_file(
     native["settings"] = settings;
     native["regions"] = pkg.regions;
     native["arrays"] = arrays;
-    Json arithmetic = {{"method", sel.at("method")}, {"arrays", op}, {"order", pkg.order}};
+    Json arithmetic = Json{jsoncons::json_object_arg,
+                           {{"method", sel.at("method")}, {"arrays", op}, {"order", pkg.order}}};
     if (!pkg.mg.is_null())
         arithmetic["mg"] = pkg.mg;
     binding["selection_mesh_sig"] = typed_hash("selection-mesh", sel);
@@ -247,23 +252,27 @@ Json model_file(
                        "method",
                        "capability_version",
                        "checker_lock_sha256"});
-    def.update(Json{{"method_version", sel.at("method_version")},
-                    {"operator_sig", typed_hash("operator", arithmetic)},
-                    {"settings", settings},
-                    {"solver_version", version},
-                    {"material_blocks", input.value("material_blocks", Json::array())},
-                    {"material_evidence", input.value("material_evidence", Json(nullptr))},
-                    {"projection_version", sel.at("method")},
-                    {"recovery_version", sel.at("method")},
-                    {"read_method", "cv-cell/1"},
-                    {"boundary", input.at("boundary")},
-                    {"materials", input.at("materials")}});
+    def.merge_or_update(
+        Json{jsoncons::json_object_arg,
+             {{"method_version", sel.at("method_version")},
+              {"operator_sig", typed_hash("operator", arithmetic)},
+              {"settings", settings},
+              {"solver_version", version},
+              {"material_blocks",
+               input.get_value_or<Json>("material_blocks", Json(jsoncons::json_array_arg))},
+              {"material_evidence", input.get_value_or<Json>("material_evidence", Json(nullptr))},
+              {"projection_version", sel.at("method")},
+              {"recovery_version", sel.at("method")},
+              {"read_method", "cv-cell/1"},
+              {"boundary", input.at("boundary")},
+              {"materials", input.at("materials")}}});
     binding["model_hash"] = typed_hash("model", def);
-    return {{"schema", "screen-model/1"},
-            {"binding", common(binding)},
-            {"selection", sel},
-            {"native", native},
-            {"definition", def}};
+    return Json{jsoncons::json_object_arg,
+                {{"schema", "screen-model/1"},
+                 {"binding", common(binding)},
+                 {"selection", sel},
+                 {"native", native},
+                 {"definition", def}}};
 }
 Json report(const Json& input,
             const Json& binding,
@@ -272,12 +281,12 @@ Json report(const Json& input,
             const Json& summary,
             const Json& probes) {
     auto& bc = input.at("boundary");
-    double ambient = bc.at("ambient_C"), stress = bc.at("stress_free_C");
+    double ambient = bc.at("ambient_C").as<double>(), stress = bc.at("stress_free_C").as<double>();
     for (auto key : {"skipped_refinements", "simplifications", "reuse"})
         require(summary.at(key).is_array(), key);
     for (auto key : {"skipped_refinements", "simplifications"})
-        for (auto& str : summary.at(key))
-            require(str.is_string() && !str.get_ref<const std::string&>().empty(), key);
+        for (auto& str : summary.at(key).array_range())
+            require(str.is_string() && !str.as_string_view().empty(), key);
     auto m = subset(summary,
                     {"temperature_kind",
                      "ambient_C",
@@ -289,88 +298,99 @@ Json report(const Json& input,
     require(m.at("temperature_kind") == "absolute_K" && m.at("ambient_C") == ambient &&
                 m.at("stress_free_C") == stress && m.at("datum_K") == ambient - stress,
             "temperature reference");
-    for (auto& r : m.at("reuse"))
+    for (auto& r : m.at("reuse").array_range())
         keys(r,
              {"object", "dependency_hash", "planned", "actual", "extent", "reuse_from", "reason"});
-    m.update(subset(binding, {"model_id", "model_hash"}));
+    m.merge_or_update(subset(binding, {"model_id", "model_hash"}));
     m["definition"] = model.at("definition");
     m["cell_count"] = pkg.cells.size();
     m["dof_count"] = pkg.dofs;
     auto values = search_dies(input, pkg.cells);
     auto& dies = values.at("dies");
-    Json metrics = Json::array();
+    Json metrics = Json(jsoncons::json_array_arg);
     auto requested = input.at("metrics");
-    std::sort(requested.begin(), requested.end());
-    for (auto& d : dies) {
-        auto& peak = d.at("candidates").front();
-        auto& c = pkg.cells.at(peak.at("cv_id").get<std::size_t>());
+    std::sort(requested.array_range().begin(), requested.array_range().end());
+    for (auto& d : dies.array_range()) {
+        auto& peak = d.at("candidates").at(0);
+        auto& c = pkg.cells.at(peak.at("cv_id").as<std::size_t>());
         double watts = 0, total = 0, volume = 0;
-        for (auto& row : pkg.loads.at("sources"))
-            if (row.at("die_id") == d.at("die_id")) {
-                watts += row.at("input_W").get<double>();
-                total += row.at("integrated_power_W").get<double>();
+        for (auto& row : pkg.loads.at("sources").array_range())
+            if (row.at("die_id") == d.at("die_id").as<std::string>()) {
+                watts += row.at("input_W").as<double>();
+                total += row.at("integrated_power_W").as<double>();
                 if (row.at("kind") == "background")
-                    volume = row.at("volume_m3");
+                    volume = row.at("volume_m3").as<double>();
             }
-        d.update(Json{{"native_region_id", c.at("native_region_id")},
-                      {"material_side", peak.at("material_side")},
-                      {"read_method", "cv-cell/1"},
-                      {"power_W", watts},
-                      {"volume_m3", volume},
-                      {"integrated_power_W", total},
-                      {"peak_C", peak.at("temperature_C")},
-                      {"peak_xyz_um", peak.at("xyz_um")},
-                      {"peak_rise_ambient_K", peak.at("temperature_C").get<double>() - ambient},
-                      {"mean_rise_ambient_K", d.at("mean_C").get<double>() - ambient},
-                      {"risks", Json::array()},
-                      {"missing", Json::array()}});
-        for (auto& metric : requested)
+        d.merge_or_update(
+            Json{jsoncons::json_object_arg,
+                 {{"native_region_id", c.at("native_region_id")},
+                  {"material_side", peak.at("material_side")},
+                  {"read_method", "cv-cell/1"},
+                  {"power_W", watts},
+                  {"volume_m3", volume},
+                  {"integrated_power_W", total},
+                  {"peak_C", peak.at("temperature_C")},
+                  {"peak_xyz_um", peak.at("xyz_um")},
+                  {"peak_rise_ambient_K", peak.at("temperature_C").as<double>() - ambient},
+                  {"mean_rise_ambient_K", d.at("mean_C").as<double>() - ambient},
+                  {"risks", Json(jsoncons::json_array_arg)},
+                  {"missing", Json(jsoncons::json_array_arg)}}});
+        for (auto& metric : requested.array_range())
             metrics.push_back(
-                {{"die_id", d.at("die_id")},
-                 {"metric", metric},
-                 {"source", "cv-cell/1"},
-                 {"position_ambiguous",
-                  d.at("candidates").size() > 1 &&
-                      d.at("candidates")[1].at("temperature_C") == peak.at("temperature_C")},
-                 {"coverage", "all CVs"},
-                 {"risks", Json::array({"UNVERIFIED"})},
-                 {"missing", Json::array()},
-                 {"next_action", "independent verification"}});
+                Json{jsoncons::json_object_arg,
+                     {{"die_id", d.at("die_id")},
+                      {"metric", metric},
+                      {"source", "cv-cell/1"},
+                      {"position_ambiguous",
+                       d.at("candidates").size() > 1 &&
+                           d.at("candidates")[1].at("temperature_C") == peak.at("temperature_C")},
+                      {"coverage", "all CVs"},
+                      {"risks", Json(jsoncons::json_array_arg, {"UNVERIFIED"})},
+                      {"missing", Json(jsoncons::json_array_arg)},
+                      {"next_action", "independent verification"}}});
     }
     auto checks = pkg.checks;
-    Json items = Json::array();
+    Json items = Json(jsoncons::json_array_arg);
     auto record = [&](std::string id, std::string gate, std::string component, double value) {
         auto result = numerical_gate(gate, value, false);
         auto item = subset(binding, {"method", "capability_version", "checker_lock_sha256"});
-        item.update(Json{{"check_id", id},
-                         {"scope", "package"},
-                         {"component", component},
-                         {"object_id", binding.at("attempt_id")},
-                         {"checker_version", "UNVERIFIED"},
-                         {"unit", gate == "residual_relative" ? "1" : "W"},
-                         {"value", canonical(value)},
-                         {"status", result.at("status")},
-                         {"reason",
-                          result.at("status") == "FAIL" ? "original limit exceeded"
-                                                        : "external signatures unavailable"}});
+        item.merge_or_update(
+            Json{jsoncons::json_object_arg,
+                 {{"check_id", id},
+                  {"scope", "package"},
+                  {"component", component},
+                  {"object_id", binding.at("attempt_id")},
+                  {"checker_version", "UNVERIFIED"},
+                  {"unit", gate == "residual_relative" ? "1" : "W"},
+                  {"value", canonical(value)},
+                  {"status", result.at("status")},
+                  {"reason",
+                   result.at("status") == "FAIL" ? "original limit exceeded"
+                                                 : "external signatures unavailable"}}});
         items.push_back(item);
     };
     for (auto side : {"xmax", "xmin", "ymax", "ymin"})
-        record("adiabatic_abs", side, side, checks.at("side_W").at(side));
-    record("global_abs", "global_W", "global", checks.at("global_W"));
-    record("max_cell_abs", "max_cell_abs_W", "cell", checks.at("max_cell_abs_W"));
-    record("original_relative", "residual_relative", "residual", checks.at("residual_relative"));
+        record("adiabatic_abs", side, side, checks.at("side_W").at(side).as<double>());
+    record("global_abs", "global_W", "global", checks.at("global_W").as<double>());
+    record("max_cell_abs", "max_cell_abs_W", "cell", checks.at("max_cell_abs_W").as<double>());
+    record("original_relative",
+           "residual_relative",
+           "residual",
+           checks.at("residual_relative").as<double>());
     checks["items"] = items;
-    Json evidence = {{"field_sha256", byte_hash(pkg.data.at("/VTKHDF/CellData/T_cell_K").bytes)},
-                     {"metrics", metrics}};
-    return {{"schema", "screen/1"},
-            {"binding", binding},
-            {"model", m},
-            {"loads", pkg.loads},
-            {"checks", checks},
-            {"dies", dies},
-            {"probes", merge_probes(probes, pkg.cells).at("probes")},
-            {"evidence", evidence}};
+    Json evidence =
+        Json{jsoncons::json_object_arg,
+             {{"field_sha256", byte_hash(pkg.data.at("/VTKHDF/CellData/T_cell_K").bytes)},
+              {"metrics", metrics}}};
+    return Json{jsoncons::json_object_arg,
+                {{"schema", "screen/1"},
+                 {"binding", binding},
+                 {"model", m},
+                 {"loads", pkg.loads},
+                 {"checks", checks},
+                 {"dies", dies},
+                 {"probes", merge_probes(probes, pkg.cells).at("probes")},
+                 {"evidence", evidence}}};
 }
 Json request_binding(const Json& input, const Json& ctx) {
     auto& cmd = ctx.at("submit_without_case");
@@ -389,21 +409,21 @@ Json request_binding(const Json& input, const Json& ctx) {
                      "checker_lock_sha256"});
     b["command_hash"] = typed_hash("command", cmd);
     auto& origin = ctx.at("origin");
-    b.update(subset(origin,
-                    {"attempt_id",
-                     "attempt_no",
-                     "generation",
-                     "run_id",
-                     "process_instance",
-                     "pid",
-                     "model_id",
-                     "native_version",
-                     "native_calls"}));
+    b.merge_or_update(subset(origin,
+                             {"attempt_id",
+                              "attempt_no",
+                              "generation",
+                              "run_id",
+                              "process_instance",
+                              "pid",
+                              "model_id",
+                              "native_version",
+                              "native_calls"}));
     for (auto name : {"case", "request", "intent", "start", "synced"}) {
-        auto& bytes = origin.at(name).get_ref<const std::string&>();
+        auto bytes = origin.at(name).as_string_view();
         b[std::string(name) + "_sha256"] = byte_hash(bytes);
     }
-    require(parse_json(origin.at("case").get<std::string>()) == input && b.at("native_calls") == 1,
+    require(parse_json(origin.at("case").as<std::string>()) == input && b.at("native_calls") == 1,
             "input or call count");
     return b;
 }
@@ -416,19 +436,20 @@ Package replay(const Json& input, const Json& selection, const Tables& data, boo
 }
 Tables samples(const Json& input, const Json& geometry) {
     Tables sample;
-    double ref = input.at("boundary").at("ambient_C").get<double>() + 273.15;
+    double ref = input.at("boundary").at("ambient_C").as<double>() + 273.15;
     sample.f("/eq/reference_K", ref);
-    for (auto& c : geometry.at("cells"))
-        sample.f("/eq/x_K", c.at("T_cell_K").get<double>() - ref);
+    for (auto& c : geometry.at("cells").array_range())
+        sample.f("/eq/x_K", c.at("T_cell_K").as<double>() - ref);
     auto rows = geometry.at("source_rows");
-    std::sort(rows.begin(), rows.end(), [](const Json& a, const Json& b) {
-        for (auto key : {"die_id", "spot_id", "cv_id"})
-            if (a.at(key) != b.at(key))
-                return a.at(key) < b.at(key);
-        return false;
-    });
-    for (auto& r : rows)
-        sample.f("/source/power_W", r.at("power_W"));
+    std::sort(
+        rows.array_range().begin(), rows.array_range().end(), [](const Json& a, const Json& b) {
+            for (auto key : {"die_id", "spot_id", "cv_id"})
+                if (a.at(key) != b.at(key))
+                    return a.at(key) < b.at(key);
+            return false;
+        });
+    for (auto& r : rows.array_range())
+        sample.f("/source/power_W", r.at("power_W").as<double>());
     return sample;
 }
 void compare(const Tables& expected, const Tables& data) {
@@ -439,9 +460,10 @@ void compare(const Tables& expected, const Tables& data) {
 } // namespace
 Tables descriptors(const Json& rows) {
     Tables result;
-    for (auto& row : rows) {
-        std::string path = row.at("path"), type = row.at("dtype");
-        auto shape = row.at("shape").get<Dims>();
+    for (auto& row : rows.array_range()) {
+        std::string path = row.at("path").as<std::string>(),
+                    type = row.at("dtype").as<std::string>();
+        auto shape = row.at("shape").as<Dims>();
         require(!result.contains(path) && path.starts_with("/") && path.find("..") == path.npos,
                 "dataset name");
         if (type == "json") {
@@ -450,15 +472,15 @@ Tables descriptors(const Json& rows) {
         }
         auto width = shape.size() == 2 ? shape[1] : 1;
         require(width > 0 && shape.size() <= 2 && !shape.empty(), "shape");
-        for (auto& v : row.at("data")) {
+        for (auto& v : row.at("data").array_range()) {
             if (type == "f8")
-                result.f(path, v, width);
-            else if (type == "i8" && v.is_number_integer())
-                result.i(path, v, width);
-            else if (type == "u1" && v.is_number_integer() && v >= 0 && v < 256)
-                result.u(path, v);
+                result.f(path, v.as<double>(), width);
+            else if (type == "i8" && v.is_int64())
+                result.i(path, v.as<I>(), width);
+            else if (type == "u1" && v.is_int64() && v >= 0 && v < 256)
+                result.u(path, v.as<unsigned char>());
             else if (type == "hex")
-                result.exact(path.substr(6), std::stold(v.get<std::string>()));
+                result.exact(path.substr(6), std::stold(v.as<std::string>()));
             else
                 require(false, "dataset type");
         }
@@ -478,8 +500,10 @@ Json write_receipt(const fs::path& root,
     auto start = Clock::now();
     std::string id;
     try {
+        if (!context.contains("origin"))
+            reject(id, "/binding/origin", "missing originals", "INPUT_INVALID");
         const auto& origin = context.at("origin");
-        id = origin.at("attempt_id").get<std::string>();
+        id = origin.at("attempt_id").as<std::string>();
         Publication tx(root, id, std::move(hook));
         tx.stage_case(input);
         check_plan(input, context);
@@ -510,8 +534,9 @@ Json write_receipt(const fs::path& root,
                     require(geometry.at("cells").at(c).at(k) == pkg.cells.at(c).at(k),
                             std::string("input support differs: ") + k);
         }
-        require(input.value("material_blocks", Json::array()) == summary.at("material_blocks") &&
-                    input.value("material_evidence", Json(nullptr)) ==
+        require(input.get_value_or<Json>("material_blocks", Json(jsoncons::json_array_arg)) ==
+                        summary.at("material_blocks") &&
+                    input.get_value_or<Json>("material_evidence", Json(nullptr)) ==
                         summary.at("material_evidence"),
                 "material evidence");
         auto model = model_file(input, plan, binding, pkg, origin.at("solver_version"));
@@ -519,23 +544,24 @@ Json write_receipt(const fs::path& root,
         auto receipt = report(
             input, binding, pkg, model, summary, context.at("submit_without_case").at("probes"));
         require(fs::create_directory(tx.stage / "artifacts"), "staging");
-        tx.put(tx.stage / attachments[2], model.dump() + "\n");
+        tx.put(tx.stage / attachments[2], model.to_string() + "\n");
         for (int i = 0; i < 2; ++i) {
             auto path = tx.stage / attachments[i];
             write_hdf(path, i == 1, model.at("binding"), pkg.data);
             tx.sync_file(path);
         }
         tx.install();
-        receipt["files"] = Json::array();
+        receipt["files"] = Json(jsoncons::json_array_arg);
         for (auto name : attachments)
             receipt["files"].push_back(file_record(root, name));
         receipt["cost"] = cost(start);
         receipt["result_hash"] = typed_hash("result", receipt);
         tx.finish(receipt);
-        return {{"receipt", receipt}, {"eligible", false}, {"publication_blocked", true}};
+        return Json{jsoncons::json_object_arg,
+                    {{"receipt", receipt}, {"eligible", false}, {"publication_blocked", true}}};
     } catch (const CodecError&) {
         throw;
-    } catch (const Json::exception& e) {
+    } catch (const jsoncons::json_exception& e) {
         reject(id, "/binding", e.what(), "INPUT_INVALID");
     } catch (const std::exception& e) {
         reject(id, "/binding/attempt_id", e.what(), "PERSISTENCE_FAILED");
@@ -563,7 +589,7 @@ Json read_receipt(const fs::path& attempt, const Json& input, const Json& contex
         manifest(root, receipt.at("files"));
         identity(input, context, receipt);
         check_plan(input, context);
-        require(parse_json(context.at("origin").at("case").get<std::string>()) == input,
+        require(parse_json(context.at("origin").at("case").as<std::string>()) == input,
                 "authoritative case differs from input");
         require(receipt.at("result_hash") == typed_hash("result", receipt), "result digest");
         auto model = read_document(root / attachments[2]);
@@ -581,7 +607,7 @@ Json read_receipt(const fs::path& attempt, const Json& input, const Json& contex
         compare(pkg.data, data);
         auto rebuilt =
             model_file(input, plan, binding, pkg, model.at("definition").at("solver_version"));
-        require(rebuilt.dump() == model.dump(), "model definition or signatures");
+        require(rebuilt.to_string() == model.to_string(), "model definition or signatures");
         auto expected = report(input,
                                binding,
                                pkg,
@@ -590,24 +616,23 @@ Json read_receipt(const fs::path& attempt, const Json& input, const Json& contex
                                context.at("submit_without_case").at("probes"));
         auto& fees = receipt.at("cost");
         keys(fees, {"native_calls", "stages", "self_peak_rss_bytes", "self_step_rss_bytes"});
-        require(fees.at("native_calls").is_number_integer() &&
-                    fees.at("self_peak_rss_bytes").is_number_integer() &&
-                    fees.at("self_step_rss_bytes").is_number_integer() &&
-                    fees.at("stages").is_array() && fees.at("native_calls") == 1 &&
-                    fees.at("self_peak_rss_bytes").get<I>() > 0 &&
-                    fees.at("self_step_rss_bytes").get<I>() > 0 && !fees.at("stages").empty(),
+        require(fees.at("native_calls").is_int64() && fees.at("self_peak_rss_bytes").is_int64() &&
+                    fees.at("self_step_rss_bytes").is_int64() && fees.at("stages").is_array() &&
+                    fees.at("native_calls") == 1 && fees.at("self_peak_rss_bytes").as<I>() > 0 &&
+                    fees.at("self_step_rss_bytes").as<I>() > 0 && !fees.at("stages").empty(),
                 "cost");
         std::set<std::string> stages;
-        for (auto& s : fees.at("stages")) {
+        for (auto& s : fees.at("stages").array_range()) {
             keys(s, {"name", "wall_s"});
-            require(s.at("name").is_string() &&
-                        !s.at("name").get_ref<const std::string&>().empty() &&
-                        stages.insert(s.at("name")).second && s.at("wall_s").get<double>() >= 0,
+            require(s.at("name").is_string() && !s.at("name").as_string_view().empty() &&
+                        stages.insert(s.at("name").as<std::string>()).second &&
+                        s.at("wall_s").as<double>() >= 0,
                     "stage");
         }
-        expected.update(subset(receipt, {"cost", "files", "result_hash"}));
-        require(expected.dump() == receipt.dump(), "receipt replay differs");
-        return {{"receipt", receipt}, {"eligible", false}, {"publication_blocked", true}};
+        expected.merge_or_update(subset(receipt, {"cost", "files", "result_hash"}));
+        require(expected.to_string() == receipt.to_string(), "receipt replay differs");
+        return Json{jsoncons::json_object_arg,
+                    {{"receipt", receipt}, {"eligible", false}, {"publication_blocked", true}}};
     } catch (const CodecError&) {
         throw;
     } catch (const std::exception& e) {

@@ -1,12 +1,12 @@
 #pragma once
 #include <cstddef>
 #include <filesystem>
-#include <nlohmann/json.hpp>
+#include <jsoncons/json.hpp>
 #include <span>
 #include <string>
 #include <vector>
 namespace chipcae::io::screen_receipt {
-using Json = nlohmann::json;
+using Json = jsoncons::ojson;
 struct Limits {
     std::size_t json_bytes = 1 << 20;
     std::size_t depth = 128;
@@ -18,8 +18,8 @@ struct Diagnostic {
 };
 struct ValidationReport {
     std::vector<Diagnostic> diagnostics;
-    Json outcomes = Json::array();
-    Json provenance = Json::array();
+    Json outcomes = Json(jsoncons::json_array_arg);
+    Json provenance = Json(jsoncons::json_array_arg);
     std::vector<std::string> publication_blockers;
     bool eligible = false;
 };
