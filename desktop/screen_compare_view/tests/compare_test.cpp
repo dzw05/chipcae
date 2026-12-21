@@ -15,12 +15,16 @@
 #include <iostream>
 #include <stdexcept>
 #include <sys/resource.h>
+#include <vtkCamera.h>
 #include <vtkDataArray.h>
 #include <vtkDataSetMapper.h>
 #include <vtkImageData.h>
 #include <vtkMapper.h>
 #include <vtkNew.h>
 #include <vtkPointData.h>
+#include <vtkRenderWindow.h>
+#include <vtkRenderer.h>
+#include <vtkRendererCollection.h>
 #include <vtkScalarBarActor.h>
 #include <vtkScalarsToColors.h>
 using namespace chipcae::desktop::screen_compare_v1;
@@ -145,7 +149,24 @@ void shared() {
         field->GetPointData()->GetScalars()->SetNumberOfTuples(8);
         field->GetPointData()->GetScalars()->FillComponent(0, 60);
         check(view.bindField(right, id, field).accepted, "field binding accepted");
+        view.locate(input["probe"].toObject());
+        auto panes = view.findChildren<QVTKOpenGLNativeWidget*>();
+        auto* camera = panes[right ? 1 : 0]
+                           ->renderWindow()
+                           ->GetRenderers()
+                           ->GetFirstRenderer()
+                           ->GetActiveCamera();
+        camera->SetPosition(12.0, 23.0, 34.0);
+        double focal[3], position[3];
+        camera->GetFocalPoint(focal);
+        camera->GetPosition(position);
         check(view.bindField(right, id, field).accepted, "field rebinding idempotent");
+        for (int axis = 0; axis < 3; ++axis) {
+            check(bits(camera->GetFocalPoint()[axis], focal[axis]),
+                  "same field preserves located focal point");
+            check(bits(camera->GetPosition()[axis], position[axis]),
+                  "same field preserves user camera position");
+        }
         vtkNew<vtkImageData> conflict;
         conflict->SetDimensions(2, 2, 2);
         conflict->AllocateScalars(VTK_DOUBLE, 1);
@@ -204,6 +225,17 @@ void validation() {
     check(l.record.isEmpty() && r.record.isEmpty(), "no probe means no location dispatch");
     check(view.setModel(valid).accepted, "identical binding idempotent");
     check(view.snapshot() == before, "idempotent binding preserves state");
+    {
+        auto model = valid;
+        model.remove("baselines");
+        CompareView fresh(l, r);
+        check(fresh.setModel(model).accepted, "model without baselines accepted");
+        const auto state = fresh.snapshot();
+        fresh.selectBaseline("absent");
+        check(fresh.snapshot() == state, "missing baseline selection preserves state");
+        check(fresh.setModel(model).accepted, "same model after missing baseline accepted");
+        check(fresh.snapshot() == state, "same model preserves missing baseline state");
+    }
     const auto die = valid["dies"].toArray()[0].toObject();
     const QStringList defects{"empty-dies",
                               "duplicate-key",
