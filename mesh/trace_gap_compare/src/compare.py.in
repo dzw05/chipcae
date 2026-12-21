@@ -241,7 +241,7 @@ def main():
     table(output / "window_rankings.csv", ("fixture", "method", "metric"), wide)
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True)+"\n",
                                          encoding="utf-8")
-    (output / "result.md").write_text(result(rows, ranks, wide, convergence), encoding="utf-8")
+    (output / "result.md").write_text(result(rows, ranks, wide, convergence) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":
