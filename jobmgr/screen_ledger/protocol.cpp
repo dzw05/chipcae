@@ -231,7 +231,7 @@ void validate_envelope(const Json& c) {
         if (!allowed.contains(std::string(p.key())))
             fail("INPUT_INVALID", "/" + std::string(p.key()), "unknown key");
     for (const auto& k : allowed)
-        if (k != "field" && !c.contains(k))
+        if (k != "field" && !(op == "capabilities" && k == "generation") && !c.contains(k))
             fail("INPUT_INVALID", "/" + k, "required key absent");
     for (const auto* k : {"task_id",
                           "attempt_id",

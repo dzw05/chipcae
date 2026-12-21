@@ -31,6 +31,11 @@ def main():
             return rpc("handle", raw=json.dumps(value))
         try:
             rpc("open", root=temporary, test_executor=True, signed_fixture="independent-test-double")
+            capability = dict(schema="screen/1", project_id="P", request_id="cap-no-generation",
+                              op="capabilities", method="cc_struct_tpfa/1")
+            assert command(capability)["status"] == "completed"
+            assert command(dict(capability, generation=3))["code"] == "INPUT_INVALID"
+            print("capabilities: generation omitted -> completed; numeric generation -> INPUT_INVALID")
             command(fixtures.command())
             rpc("poll", evidence="valid-start-and-confirmation")
             published = rpc("poll", evidence="verified-receipt-normal-exit-clean-tree-unlocked")

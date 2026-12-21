@@ -145,6 +145,18 @@ int main(int argc, char** argv) try {
         require(text(reply, "code") == "UNSUPPORTED" &&
                     ledger.observe().at("dispatches").as<unsigned>() == 0,
                 "default adapter enabled execution");
+        auto query = parse_strict(
+            R"({"schema":"screen/1","project_id":"P","request_id":"optional-generation","op":"capabilities","method":"cc_struct_tpfa/1"})");
+        validate_envelope(query);
+        query["generation"] = 3;
+        bool bad_generation = false;
+        try {
+            validate_envelope(query);
+        } catch (const Rejection& e) {
+            bad_generation = e.code == "INPUT_INVALID" && e.field == "/generation";
+        }
+        require(bad_generation, "capabilities accepted invalid optional generation");
+        std::cout << "capabilities: omitted generation accepted; numeric generation rejected\n";
         const auto invalid = ledger.handle(
             R"({"schema":"screen/1","project_id":"P","request_id":"bad","op":"cancel","extra":1})");
         require(invalid.at("errors").size() == 4,
