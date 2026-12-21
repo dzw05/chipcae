@@ -57,6 +57,13 @@ int main() {
         return 13;
     sink.reset();
     std::filesystem::remove(file);
+    sink = make_hdf5_sink(file.string(), 7, error);
+    if (error || !sink)
+        return 14;
+    if (!sink->text(std::string("/meta\0hidden", 12), "value"))
+        return 15;
+    sink.reset();
+    std::filesystem::remove(file);
     std::cout << "PASS empty/nested JSON and UTF8; reject malformed/duplicate/invalid UTF8\n"
                  "PASS explicit zero source; reject missing source and embedded NUL\n";
     StructuredProductionViewV1 v{};

@@ -162,8 +162,9 @@ public:
     }
     Error text(const std::string& path, const std::string& value) override {
         if (failed || finished || path.empty() || path[0] != '/' ||
-            path.find("..") != std::string::npos || datasets.contains(path) ||
-            metadata.contains(path) || value.find('\0') != std::string::npos)
+            path.find('\0') != std::string::npos || path.find("..") != std::string::npos ||
+            datasets.contains(path) || metadata.contains(path) ||
+            value.find('\0') != std::string::npos)
             return fail("invalid or duplicate metadata");
         auto space = H5Screate(H5S_SCALAR), type = H5Tcopy(H5T_C_S1),
              lcpl = H5Pcreate(H5P_LINK_CREATE);
