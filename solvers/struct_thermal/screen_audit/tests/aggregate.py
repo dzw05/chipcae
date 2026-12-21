@@ -211,7 +211,10 @@ def structured_streaming(_):
     with h5py.File(output, 'r') as data:
         paths = json.loads(data['/diagnostic/exact_paths'][()].decode())
         assert paths and all(path in data for path in paths)
-        assert '/diagnostic/boundary_jump_semantics' in data
+        assert data['/diagnostic/boundary_jump_semantics'][()].decode() == 'not applicable; always zero'
+        boundary = data['/face/hi'][:] < 0
+        assert boundary.any()
+        assert (abs(data['/diagnostic/jump_W'][:][boundary]) <= 1e-10).all()
 
 
 

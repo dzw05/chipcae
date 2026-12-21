@@ -134,17 +134,23 @@ Error replay_and_recover(const StructuredProductionViewV1& v,
     auto count = v.x.size();
     r.cell_balance.assign(count, 0);
     r.residual.resize(count);
-    std::vector<long double> cell(count);
+    auto add = [](double& sum, double& correction, double x) {
+        const double t = sum + x;
+        correction += std::abs(sum) >= std::abs(x) ? (sum - t) + x : (x - t) + sum;
+        sum = t;
+    };
+    std::vector<double> cell(count), cell_correction(count);
+    std::array<double, 6> side_correction{};
     for (std::size_t c = 0; c < count; ++c)
-        cell[c] = -static_cast<long double>(v.source[c]);
+        cell[c] = -v.source[c];
     const std::array<std::size_t, 3> step{n[2], n[0] * n[2], 1};
-    long double rn = 0, bn = 0, jumps = 0;
+    double rn = 0, bn = 0, jumps = 0, jump_correction = 0;
     r.zero_rhs = true;
     for (std::size_t c = 0; c < count; ++c) {
         auto p = position(c, n);
         double sum = 0, correction = 0;
         auto add = [&](double x) {
-            auto t = sum + x;
+            const double t = sum + x;
             correction += std::abs(sum) >= std::abs(x) ? (sum - t) + x : (x - t) + sum;
             sum = t;
         };
@@ -171,7 +177,7 @@ Error replay_and_recover(const StructuredProductionViewV1& v,
         double d = v.rhs[c] - sum - correction;
         r.residual[c] = static_cast<double>(d);
         rn = std::hypot(rn, d);
-        bn = std::hypot(bn, static_cast<long double>(v.rhs[c]));
+        bn = std::hypot(bn, v.rhs[c]);
         if (v.rhs[c] != 0)
             r.zero_rhs = false;
     }
@@ -205,8 +211,9 @@ Error replay_and_recover(const StructuredProductionViewV1& v,
             e.production_G = v.G[a][f.lo];
             e.independent_G = 1 / (1 / e.g1 + 1 / e.g2);
             e.G_difference = e.production_G - e.independent_G;
-            cell[hi] += e.out_hi_W;
-            jumps += static_cast<long double>(e.out_lo_W) + e.out_hi_W;
+            add(cell[hi], cell_correction[hi], e.out_hi_W);
+            add(jumps, jump_correction, e.out_lo_W);
+            add(jumps, jump_correction, e.out_hi_W);
         } else {
             auto value = recover_boundary(
                 f.side, e.g1, v.h * e.area, v.x[f.lo], v.reference_K, v.bottom_K, v.ambient_K);
@@ -221,9 +228,9 @@ Error replay_and_recover(const StructuredProductionViewV1& v,
                 [](const auto& x, const auto& key) { return std::pair{x.cv, x.side} < key; });
             e.boundary_diag_difference = b->diag - value.diag;
             e.boundary_rhs_difference = b->rhs - value.rhs;
-            r.side_W[f.side - 1] += e.out_lo_W;
+            add(r.side_W[f.side - 1], side_correction[f.side - 1], e.out_lo_W);
         }
-        cell[f.lo] += e.out_lo_W;
+        add(cell[f.lo], cell_correction[f.lo], e.out_lo_W);
         if (!std::isfinite(e.out_lo_W) || !std::isfinite(e.out_hi_W) ||
             !std::isfinite(e.temperature_K))
             return Error{"recovery", "nonfinite recovery"};
@@ -232,8 +239,10 @@ Error replay_and_recover(const StructuredProductionViewV1& v,
     if (error)
         return error;
     for (std::size_t c = 0; c < count; ++c)
-        r.cell_balance[c] = static_cast<double>(cell[c]);
-    std::array<double, 1> jump{static_cast<double>(jumps)};
+        r.cell_balance[c] = cell[c] + cell_correction[c];
+    for (std::size_t side = 0; side < 6; ++side)
+        r.side_W[side] += side_correction[side];
+    std::array<double, 1> jump{jumps + jump_correction};
     auto b = balance(r.side_W, v.source, v.rated_W, r.cell_balance, jump);
     r.global_W = b.global;
     r.external_minus_injected_W = b.external_minus_injected;
