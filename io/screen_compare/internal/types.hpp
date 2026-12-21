@@ -3,6 +3,7 @@
 #include <cmath>
 #include <filesystem>
 #include <jsoncons/json.hpp>
+#include <ostream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -45,6 +46,10 @@ void text(const Value&, std::string path);
 void number(const Value&, std::string path);
 void unique(const Value&, std::string_view key, std::string path);
 void method(const Value&, std::string path);
+void hash_text(const Value&, std::string path);
+void probe_key(const Value&, const std::string& path);
+void read_method(const Value&, const std::string& path);
+void emit_canonical(const Value&, std::ostream&);
 void validate_result(const Value&);
 std::string canonical_bytes(const Value&);
 inline std::string canonical_bytes(const Json& doc) {

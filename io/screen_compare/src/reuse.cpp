@@ -5,6 +5,13 @@ namespace chipcae::screen_compare::internal {
 Value audit_reuse(const Value& req) {
     const auto& l = req.at("left");
     const auto& r = req.at("right");
+    if (!l.is_object() || !r.is_object())
+        fail("INPUT_INVALID", "", "dependency snapshots must be objects");
+    unique(req.at("actual_records"), "object_id", "/actual_records");
+    const auto present = [](const Value& record, std::string_view key) {
+        return record.is_object() && record.contains(key) && record.at(key).is_string() &&
+               !record.at(key).as_string_view().empty();
+    };
     std::set<std::string> changes;
     for (auto it = l.object_range().begin(); it != l.object_range().end(); ++it)
         if (!r.contains(it->key()) || it->value() != r[it->key()])
@@ -33,7 +40,10 @@ Value audit_reuse(const Value& req) {
                           {"source", null_type{}},
                           {"changed_dependencies", changes}});
         for (const auto& record : req.at("actual_records").array_range()) {
-            if (record.at("object_id") != id || !record.contains("evidence_ref") ||
+            if (record.at("object_id") != id || !present(record, "evidence_ref") ||
+                !present(record, "dependency_fingerprint") || !present(record, "source") ||
+                !present(record, "action") ||
+                (record["action"] != "reuse" && record["action"] != "rebuild") ||
                 !req.contains("records"))
                 continue;
             auto ref = record.at("evidence_ref").as<std::string>();
@@ -41,8 +51,8 @@ Value audit_reuse(const Value& req) {
                 continue;
             const auto& evidence = req["records"][ref];
             if (evidence.get_value_or<std::string>("object_id", "") != id ||
-                !record.contains("dependency_fingerprint") ||
-                !evidence.contains("dependency_fingerprint"))
+                !present(evidence, "dependency_fingerprint") ||
+                !present(evidence, "source_result_id") || !present(evidence, "action"))
                 continue;
             if (evidence["dependency_fingerprint"] != record["dependency_fingerprint"] ||
                 evidence.get_value_or<Value>("source_result_id", Value::null()) !=

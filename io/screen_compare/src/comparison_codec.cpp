@@ -1,7 +1,5 @@
 #include "../internal/types.hpp"
 
-#include <charconv>
-#include <chipcae/jobmgr/local_paths.hpp>
 #include <cmath>
 #include <set>
 namespace chipcae::screen_compare::internal {
@@ -28,19 +26,25 @@ void xyz(const Value& a, const std::string& p) {
     for (const auto& x : a.array_range())
         number(x, p);
 }
+} // namespace
 void probe_key(const Value& a, const std::string& p) {
     if (a.is_null())
         return;
     keys(a, {"source_result_id", "die_id", "frame", "xyz_um", "material_side", "read_method"}, p);
     for (auto k : {"source_result_id", "die_id", "frame", "material_side", "read_method"})
         text(a[k], p + "/" + k);
+    if (a["frame"] != "design" && a["frame"] != "material")
+        fail("INPUT_INVALID", p + "/frame", "unknown probe frame");
+    if (a["xyz_um"].is_null())
+        fail("INPUT_INVALID", p + "/xyz_um", "probe coordinates required");
     xyz(a["xyz_um"], p + "/xyz_um");
 }
+namespace {
 void missing(const Value& a, const std::string& p) {
     if (!a.is_array())
         fail("INPUT_INVALID", p, "missing array required");
     const std::set<std::string> codes = {
-        "POINT_MISSING", "REFERENCE_MISSING", "INPUT_INVALID", "UNSUPPORTED", "INTEGRITY_FAILED"};
+        "POINT_MISSING", "REFERENCE_MISSING", "IDENTITY_AMBIGUOUS"};
     for (std::size_t i = 0; i < a.size(); ++i) {
         auto q = p + "/" + std::to_string(i);
         keys(a[i], {"field", "code", "reason"}, q);
@@ -88,6 +92,9 @@ Value read_comparison(std::string_view raw) {
         for (auto it = b.object_range().begin(); it != b.object_range().end(); ++it)
             text(it->value(), p + "/" + it->key());
         method(b["method"], p + "/method");
+        read_method(b["read_method"], p + "/read_method");
+        for (auto name : {"result_hash", "native_mesh_sig"})
+            hash_text(b[name], p + "/" + name);
     }
     if (!v["eligible"].is_bool() || v["eligible"] != false)
         fail("INPUT_INVALID", "/eligible", "eligible must be false");
@@ -106,6 +113,15 @@ Value read_comparison(std::string_view raw) {
     if (status != "comparable" && status != "incomparable" && status != "unverified")
         fail("INPUT_INVALID", "/comparability/status", "unknown status");
     keys(v["evidence"], {"rule_version", "validation_refs", "tolerance_lock_sha256"}, "/evidence");
+    const auto& lock = v["evidence"]["tolerance_lock_sha256"];
+    if (!lock.is_null())
+        hash_text(lock, "/evidence/tolerance_lock_sha256");
+    if (status == "comparable" && (lock.is_null() || v["evidence"]["validation_refs"].empty()))
+        fail("UNSUPPORTED", "/comparability/status", "comparison lacks locked evidence");
+    const bool incompatible = v["left"]["method"] != v["right"]["method"] ||
+                              v["left"]["read_method"] != v["right"]["read_method"];
+    if (incompatible && status != "incomparable")
+        fail("INPUT_INVALID", "/comparability/status", "incompatible methods");
     refs(v["relations"]["reuse_sources"], "/relations/reuse_sources");
     refs(v["evidence"]["validation_refs"], "/evidence/validation_refs");
     refs(v["cost_refs"], "/cost_refs");
@@ -147,6 +163,7 @@ Value read_comparison(std::string_view raw) {
               "missing"},
              p);
         missing(d["missing"], p + "/missing");
+        read_method(d["read_method"], p + "/read_method");
         for (auto k : {"material_side", "read_method"})
             text(d[k], p + "/" + k);
         for (auto k : {"left_peak_xyz_um", "right_peak_xyz_um", "peak_shift_um"})
@@ -172,6 +189,33 @@ Value read_comparison(std::string_view raw) {
         for (auto k : {"left_C", "right_C", "delta_K"})
             if (!d["old_point"][k].is_null())
                 number(d["old_point"][k], p + "/old_point/" + k);
+        const auto& old = d["old_point"];
+        const auto& key = old["key"];
+        if (!key.is_null() &&
+            (key["die_id"] != d["die_id"] || key["source_result_id"] != v["left"]["result_id"] ||
+             key["material_side"] != d["material_side"] || key["read_method"] != d["read_method"]))
+            fail("INTEGRITY_FAILED", p + "/old_point/key", "probe identity mismatch");
+        if (key.is_null() && (!old["left_C"].is_null() || !old["right_C"].is_null()))
+            fail("INPUT_INVALID", p + "/old_point/key", "probe readings require an identity");
+        auto check_delta =
+            [&](const Value& a, const Value& b, const Value& delta, const std::string& path) {
+                if (delta.is_null())
+                    return;
+                if (incompatible || a.is_null() || b.is_null() ||
+                    delta.as<double>() != b.as<double>() - a.as<double>())
+                    fail("INTEGRITY_FAILED", path, "difference inconsistent with original values");
+            };
+        check_delta(d["left_peak_C"], d["right_peak_C"], d["peak_delta_K"], p + "/peak_delta_K");
+        check_delta(old["left_C"], old["right_C"], old["delta_K"], p + "/old_point/delta_K");
+        if (!d["peak_shift_um"].is_null()) {
+            if (d["left_peak_xyz_um"].is_null() || d["right_peak_xyz_um"].is_null())
+                fail("INPUT_INVALID", p + "/peak_shift_um", "migration requires both coordinates");
+            for (std::size_t axis = 0; axis < 3; ++axis)
+                check_delta(d["left_peak_xyz_um"][axis],
+                            d["right_peak_xyz_um"][axis],
+                            d["peak_shift_um"][axis],
+                            p + "/peak_shift_um");
+        }
         for (auto it = d.object_range().begin(); it != d.object_range().end(); ++it)
             if (it->value().is_null()) {
                 bool found = false;
@@ -196,10 +240,10 @@ Value read_comparison(std::string_view raw) {
             }
     }
     auto claimed = v["assessment_hash"];
-    auto pre = v;
-    pre.erase("assessment_hash");
-    if (digest(canonical_bytes(pre)) != claimed.as<std::string>())
+    v.erase("assessment_hash");
+    if (digest(canonical_bytes(v)) != claimed.as<std::string>())
         fail("INTEGRITY_FAILED", "/assessment_hash", "comparison preimage digest mismatch");
+    v["assessment_hash"] = std::move(claimed);
     return v;
 }
 } // namespace chipcae::screen_compare::internal

@@ -1,5 +1,6 @@
 #include "../internal/result_source.hpp"
 
+#include <charconv>
 #include <chipcae/io/file_sha256.hpp>
 #include <cmath>
 #include <set>
@@ -46,7 +47,18 @@ class Parser {
                    s[at] != '\n' && s[at] != '\r' && s[at] != '\t')
                 ++at;
         try {
-            auto v = Json::parse(s.substr(start, at - start)).value;
+            auto token = s.substr(start, at - start);
+            auto v = Json::parse(token).value;
+            // jsoncons preserves out-of-range decimals as tagged strings.
+            // Do not allow conversion to silently substitute a zero.
+            if (v.is_number() && v.is_string()) {
+                double d;
+                auto end = token.data() + token.size();
+                auto result = std::from_chars(token.data(), end, d);
+                if (result.ec != std::errc{} || result.ptr != end || !std::isfinite(d))
+                    fail("INPUT_INVALID", p, "invalid JSON token or overflow");
+                return d;
+            }
             if (v.is_number() && !std::isfinite(v.as<double>()))
                 fail("INPUT_INVALID", p, "invalid JSON token or overflow");
             return v;
@@ -58,7 +70,7 @@ class Parser {
         if (depth > 128)
             fail("INPUT_INVALID", p, "nesting limit exceeded");
         if (take('{')) {
-            Value v = Value{};
+            Value v;
             if (take('}'))
                 return v;
             do {
@@ -115,7 +127,7 @@ void keys(const Value& v,
         fail("INPUT_INVALID", p, "object required");
     for (auto it = v.object_range().begin(); it != v.object_range().end(); ++it) {
         if (std::find(names.begin(), names.end(), it->key()) == names.end())
-            fail("INPUT_INVALID", p + "/" + it->key(), "unknown field");
+            fail("INPUT_INVALID", p + "/" + escape(it->key()), "unknown field");
     }
     if (required)
         for (auto k : names)
@@ -148,24 +160,43 @@ void method(const Value& v, std::string p) {
     if (v != "cc_struct_tpfa/1" && v != "fvm_hmm_face/1")
         fail("UNSUPPORTED", p, "unknown method");
 }
+void hash_text(const Value& v, std::string p) {
+    text(v, p);
+    auto str = v.as_string_view();
+    if (str.size() != 64 || str.find_first_not_of("0123456789abcdef") != std::string_view::npos)
+        fail("INPUT_INVALID", p, "lowercase SHA-256 required");
+}
+void read_method(const Value& v, const std::string& p) {
+    text(v, p);
+    if (v != "cv-cell/1" && v != "fe-side/1")
+        fail("UNSUPPORTED", p, "unknown recovery method");
+}
 void validate_result(const Value& v) {
     if (!v.is_object())
         fail("INPUT_INVALID", "", "result object required");
     if (v.contains("schema") && v["schema"] != "screen/1")
         fail("UNSUPPORTED", "/schema", "unknown schema");
-    keys(v,
-         {"result_id",
-          "design_id",
-          "method",
-          "native_mesh_sig",
-          "read_method",
-          "temperature_reference",
-          "dies",
-          "probes",
-          "files"});
+    const std::initializer_list<std::string_view> fields = {"result_id",
+                                                            "design_id",
+                                                            "method",
+                                                            "native_mesh_sig",
+                                                            "read_method",
+                                                            "temperature_reference",
+                                                            "dies",
+                                                            "probes",
+                                                            "files"};
+    for (auto field : fields)
+        if (!v.contains(field))
+            fail("INPUT_INVALID", "/" + std::string(field), "required field absent");
+    for (const auto& member : v.object_range())
+        if (member.key() != "schema" &&
+            std::find(fields.begin(), fields.end(), member.key()) == fields.end())
+            fail("INPUT_INVALID", "/" + escape(member.key()), "unknown field");
     for (auto k : {"result_id", "design_id", "native_mesh_sig", "read_method"})
         text(v[k], "/" + std::string(k));
     method(v["method"], "/method");
+    read_method(v["read_method"], "/read_method");
+    hash_text(v["native_mesh_sig"], "/native_mesh_sig");
     if (v["temperature_reference"].is_null())
         fail(
             "REFERENCE_MISSING", "/temperature_reference", "absolute temperature reference absent");
@@ -200,6 +231,7 @@ void validate_result(const Value& v) {
             fail("INPUT_INVALID", "/dies", "power overflow");
         for (auto k : {"native_region_id", "material_side", "read_method"})
             text(d[k], p + "/" + k);
+        read_method(d["read_method"], p + "/read_method");
         if (!d["peak_xyz_um"].is_array() || d["peak_xyz_um"].size() != 3)
             fail("INPUT_INVALID", p + "/peak_xyz_um", "three coordinates required");
         for (auto& x : d["peak_xyz_um"].array_range())
@@ -229,11 +261,19 @@ void validate_result(const Value& v) {
         fail("INPUT_INVALID", "/probes", "array required");
 }
 Json SyntheticSource::resolve(std::string_view id, std::string_view side) const {
-    const auto& obj = source_.value.at("results").at(std::string(id));
-    auto raw = obj.at("raw").as<std::string>();
+    auto prefix = "/" + std::string(side);
+    const auto& results = source_.value.at("results");
+    if (!results.contains(id))
+        fail("RESULT_UNAVAILABLE", prefix, "published result unavailable");
+    const auto& obj = results.at(id);
+    keys(obj, {"binding", "raw", "payload", "result_hash"}, prefix);
+    keys(obj.at("binding"),
+         {"result_id", "design_id", "method", "native_mesh_sig", "read_method"},
+         prefix);
+    text(obj.at("raw"), prefix + "/raw");
+    auto raw = obj.at("raw").as_string_view();
     if (raw.size() > 1024 * 1024)
         fail("INPUT_INVALID", "", "synthetic result view exceeds 1 MiB limit");
-    auto prefix = "/" + std::string(side);
     if (digest(raw) != obj.at("result_hash").as<std::string>())
         fail("INTEGRITY_FAILED", prefix + "/result_hash", "original result hash mismatch");
     auto v = parse(raw);
@@ -249,10 +289,23 @@ Json SyntheticSource::resolve(std::string_view id, std::string_view side) const 
         auto& f = v["files"][i];
         auto p = "/files/" + std::to_string(i);
         keys(f, {"name", "path", "bytes", "sha256"}, p);
+        text(f.at("path"), p + "/path");
+        hash_text(f.at("sha256"), p + "/sha256");
+        if (!f.at("bytes").is_uint64())
+            fail("INPUT_INVALID", p + "/bytes", "unsigned integer required");
         auto rel = std::filesystem::path(f.at("path").as<std::string>());
-        if (rel.is_absolute() || rel.string().find("..") != std::string::npos)
+        if (rel.is_absolute() || rel.string().find('\0') != std::string::npos ||
+            std::find(rel.begin(), rel.end(), "..") != rel.end())
             fail("INPUT_INVALID", p + "/path", "relative attachment required");
-        auto h = io::file_sha256(workspace_ / rel);
+        auto path = workspace_;
+        for (const auto& component : rel) {
+            path /= component;
+            if (std::filesystem::is_symlink(path))
+                fail("INTEGRITY_FAILED", p + "/path", "attachment may not follow symbolic links");
+        }
+        if (!std::filesystem::is_regular_file(path))
+            fail("INTEGRITY_FAILED", p + "/path", "attachment unavailable");
+        auto h = io::file_sha256(path);
         if (!h || h->hex != f["sha256"].as<std::string>() ||
             h->bytes != f["bytes"].as<std::uint64_t>())
             fail("INTEGRITY_FAILED", p + "/sha256", "attachment binding mismatch");

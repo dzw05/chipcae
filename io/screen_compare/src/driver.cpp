@@ -42,10 +42,11 @@ Value contract_vectors(const Value& req) {
 Value run_request(const Value& req) {
     const auto op = req.at("op").as<std::string>();
     if (op == "compare") {
-        Json snapshot(req.at("source"));
+        Json snapshot(Value(jsoncons::json_const_pointer_arg, &req.at("source")));
         SyntheticSource source(snapshot, req.get_value_or<std::string>("workspace", "."));
-        return store_comparison(
-                   req, source, req.get_value_or<std::string>("output_dir", "comparison"))
+        return store_comparison(Value(jsoncons::json_const_pointer_arg, &req),
+                                source,
+                                req.get_value_or<std::string>("output_dir", "comparison"))
             .value;
     }
     if (op == "scenario") {
@@ -77,7 +78,8 @@ Value run_request(const Value& req) {
         while (changed) {
             changed = false;
             for (auto& e : req.at("edges").array_range())
-                if (e.at("action") != "rebuild" && e.contains("evidence_ref") &&
+                if ((e.at("action") == "reuse" || e.at("action") == "derive") &&
+                    e.contains("evidence_ref") && e.at("evidence_ref").is_string() &&
                     !e.at("evidence_ref").as<std::string>().empty() &&
                     reached.contains(e.at("source").as<std::string>()))
                     changed = reached.insert(e.at("target").as<std::string>()).second || changed;
@@ -106,10 +108,16 @@ Value run_request(const Value& req) {
     }
     if (op == "layer_verdicts") {
         Value out = Value{};
-        for (auto k : {"mapping", "discretization", "equivalence"})
-            out[k] = object({{"status", "UNVERIFIED"},
+        const auto& evidence = req.at("evidence");
+        for (auto k : {"mapping", "discretization", "equivalence"}) {
+            const auto& item = evidence.at_or_null(k);
+            bool violated = item.is_object() && item.at_or_null("status") == "FAIL";
+            out[k] = object({{"status", violated ? "FAIL" : "UNVERIFIED"},
                              {"source", std::string("evidence/") + k},
-                             {"reason", "mandatory independently signed evidence absent"}});
+                             {"reason",
+                              violated ? "recorded violation"
+                                       : "mandatory independently signed evidence absent"}});
+        }
         return out;
     }
     if (op == "validate_result") {

@@ -4,7 +4,7 @@
 #include <set>
 namespace chipcae::screen_compare::internal {
 namespace {
-Value sorted_refs(Value a) {
+Value sorted_refs(const Value& a) {
     if (!a.is_array())
         fail("INPUT_INVALID", "", "reference array required");
     std::set<std::string> s;
@@ -29,9 +29,9 @@ std::map<std::string, Value> probes(const Value& result) {
     std::map<std::string, Value> out;
     for (auto p : result["probes"].array_range()) {
         keys(p, {"key", "temperature_C", "origins", "valid"}, "/probes");
-        keys(p["key"],
-             {"source_result_id", "die_id", "frame", "xyz_um", "material_side", "read_method"},
-             "/probes/key");
+        if (p["key"].is_null())
+            fail("INPUT_INVALID", "/probes/key", "stored probe requires an identity");
+        probe_key(p["key"], "/probes/key");
         number(p["temperature_C"], "/probes/temperature_C");
         if (!p["valid"].is_bool())
             fail("INPUT_INVALID", "/probes/valid", "boolean required");
@@ -79,6 +79,10 @@ Json compare(const Json& request, const ResultSource& source) {
             fail("INPUT_INVALID", "/" + std::string(k), "array required");
     const auto& s = source.snapshot().value;
     keys(s, {"project_id", "results", "relations", "rules", "validation", "costs", "reuse"});
+    keys(s["relations"], {"design_parent_id", "reuse_sources"}, "/relations");
+    for (auto name : {"rules", "results", "validation", "costs", "reuse"})
+        if (!s.at(name).is_object())
+            fail("INPUT_INVALID", "/" + std::string(name), "reference index required");
     if (req.at("project_id") != s.at("project_id"))
         fail("INTEGRITY_FAILED", "/project_id", "project scope mismatch");
     auto left = source.resolve(req.at("left").as<std::string>(), "left").value;
@@ -90,6 +94,10 @@ Json compare(const Json& request, const ResultSource& source) {
     if (!s.at("rules").contains(rule_ref))
         fail("REFERENCE_MISSING", "/rule_ref", "rule unavailable");
     const auto& rule = s["rules"][rule_ref];
+    keys(rule, {"version", "limit_C"}, "/rule", false);
+    if (!rule.contains("version"))
+        fail("INPUT_INVALID", "/rule/version", "rule version required");
+    text(rule.at("version"), "/rule/version");
     Value limit = rule.get_value_or<Value>("limit_C", Value::null());
     if (!limit.is_null())
         number(limit, "/rule/limit_C");
@@ -142,23 +150,19 @@ Json compare(const Json& request, const ResultSource& source) {
         (void)k;
         ev["probes"].push_back(p);
     }
-    std::map<std::string, Value> l, r;
-    for (auto& d : left["dies"].array_range())
-        l[d["die_id"].as<std::string>()] = d;
-    for (auto& d : right["dies"].array_range())
-        r[d["die_id"].as<std::string>()] = d;
-    std::set<std::string> ids;
-    for (auto& [id, d] : l) {
-        (void)d;
-        ids.insert(id);
-    }
-    for (auto& [id, d] : r) {
-        (void)d;
-        ids.insert(id);
-    }
-    for (const auto& id : ids) {
-        Value ld = l.contains(id) ? l[id] : Value::null(),
-              rd = r.contains(id) ? r[id] : Value::null();
+    // Use stable references to the two immutable views instead of duplicating all dies.
+    struct Pair {
+        const Value* left = nullptr;
+        const Value* right = nullptr;
+    };
+    std::map<std::string, Pair> dies;
+    for (const auto& die : left["dies"].array_range())
+        dies[die.at("die_id").as<std::string>()].left = &die;
+    for (const auto& die : right["dies"].array_range())
+        dies[die.at("die_id").as<std::string>()].right = &die;
+    for (const auto& [id, pair] : dies) {
+        const Value& ld = pair.left ? *pair.left : Value::null();
+        const Value& rd = pair.right ? *pair.right : Value::null();
         const auto& present = ld.is_null() ? rd : ld;
         Value d = object({{"die_id", id},
                           {"material_side", present["material_side"]},
@@ -187,6 +191,11 @@ Json compare(const Json& request, const ResultSource& source) {
         bool meaning = compatible && (ld.is_null() || rd.is_null() ||
                                       (ld["read_method"] == rd["read_method"] &&
                                        ld["material_side"] == rd["material_side"]));
+        if (!meaning && compatible) {
+            c["comparability"]["status"] = "incomparable";
+            c["comparability"]["reasons"].push_back("incompatible material side or recovery for " +
+                                                    id);
+        }
         d["peak_delta_K"] =
             meaning ? difference(d["left_peak_C"], d["right_peak_C"]) : Value::null();
         if (d["peak_delta_K"].is_null())
@@ -207,7 +216,8 @@ Json compare(const Json& request, const ResultSource& source) {
             auto k = canonical_bytes(key);
             if (lp.contains(k) && lp[k]["valid"] == true)
                 old["left_C"] = lp[k]["temperature_C"];
-            if (rp.contains(k) && rp[k]["valid"] == true)
+            if (!rd.is_null() && rd["material_side"] == ld["material_side"] &&
+                rd["read_method"] == ld["read_method"] && rp.contains(k) && rp[k]["valid"] == true)
                 old["right_C"] = rp[k]["temperature_C"];
         }
         for (auto field : {"left_C", "right_C"})
@@ -218,37 +228,36 @@ Json compare(const Json& request, const ResultSource& source) {
         if (old["delta_K"].is_null())
             absent(old["missing"], "delta_K", "same-point difference unavailable");
         d["old_point"] = old;
-        Value candidates = rd.is_null() ? array() : rd["candidates"];
-        std::sort(candidates.array_range().begin(),
-                  candidates.array_range().end(),
-                  [](const Value& a, const Value& b) {
-                      if (a.at("temperature_C") != b.at("temperature_C"))
-                          return a.at("temperature_C").as<double>() >
-                                 b.at("temperature_C").as<double>();
-                      for (std::size_t axis = 0; axis < 3; ++axis) {
-                          auto x = a.at("xyz_um")[axis].as<double>(),
-                               y = b.at("xyz_um")[axis].as<double>();
-                          if (x != y)
-                              return x < y;
-                      }
-                      if (a.at("material_side") != b.at("material_side"))
-                          return a.at("material_side").as<std::string>() <
-                                 b.at("material_side").as<std::string>();
-                      return a.at("support_key").as<std::string>() <
-                             b.at("support_key").as<std::string>();
-                  });
-        bool ambiguous = candidates.size() > 1 &&
-                         candidates[0]["temperature_C"] == candidates[1]["temperature_C"];
-        if (!ld.is_null()) {
-            std::size_t tied = 0;
-            for (const auto& candidate : ld["candidates"].array_range())
-                if (candidate["temperature_C"] == ld["peak_C"])
-                    ++tied;
-            ambiguous = ambiguous || tied > 1;
-        }
+        auto ranked = [](const Value& die) {
+            Value candidates = die.is_null() ? array() : die["candidates"];
+            std::sort(candidates.array_range().begin(),
+                      candidates.array_range().end(),
+                      [](const Value& a, const Value& b) {
+                          if (a.at("temperature_C") != b.at("temperature_C"))
+                              return a.at("temperature_C").as<double>() >
+                                     b.at("temperature_C").as<double>();
+                          for (std::size_t axis = 0; axis < 3; ++axis) {
+                              auto x = a.at("xyz_um")[axis].as<double>(),
+                                   y = b.at("xyz_um")[axis].as<double>();
+                              if (x != y)
+                                  return x < y;
+                          }
+                          if (a.at("material_side") != b.at("material_side"))
+                              return a.at("material_side").as<std::string>() <
+                                     b.at("material_side").as<std::string>();
+                          return a.at("support_key").as<std::string>() <
+                                 b.at("support_key").as<std::string>();
+                      });
+            return candidates;
+        };
+        auto candidates = ranked(rd), left_candidates = ranked(ld);
+        auto tied = [](const Value& sorted) {
+            return sorted.size() > 1 && sorted[0]["temperature_C"] == sorted[1]["temperature_C"];
+        };
+        bool ambiguous = tied(candidates) || tied(left_candidates);
         ev["peaks"][id] = object({{"ambiguous", ambiguous},
                                   {"candidates", candidates},
-                                  {"left_candidates", ld.is_null() ? array() : ld["candidates"]}});
+                                  {"left_candidates", left_candidates}});
         d["peak_shift_um"] = null_type{};
         if (!ld.is_null() && !rd.is_null() && !ambiguous && meaning) {
             d["peak_shift_um"] = array();
