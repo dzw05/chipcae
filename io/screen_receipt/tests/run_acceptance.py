@@ -375,7 +375,7 @@ for mutation in json.loads((Path(__file__).parent.parent/'fixtures/mutations.jso
         else: parent[key]=mutation['value']
         (root/'receipt.json').write_text(json.dumps(receipt)+'\n')
         s.rejected('read_receipt',mutation['code'],mutation['object'],mutation['field'],root=root,
-                   path=str(root),expected_case=s.input,expected_context=s.vectors['submit_without_case'])
+                   path=str(root),expected_case=s.input,expected_context=s.vectors)
 
 
 for fault in ('symlink','hardlink','truncation','changed-byte'):
@@ -392,7 +392,7 @@ for fault in ('symlink','hardlink','truncation','changed-byte'):
         else:
             data=bytearray(path.read_bytes()); data[-1]^=1; path.write_bytes(data)
         s.rejected('read_receipt','INTEGRITY_FAILED','artifacts/audit.h5','/files/0',root=root,
-                   path=str(root),expected_case=s.input)
+                   path=str(root),expected_case=s.input,expected_context=s.vectors)
 
 
 for fault in ('exclusive-create','write','flush','close','file-sync','install-no-replace','directory-sync'):
@@ -565,6 +565,15 @@ def missing_origin(s):
                path=str(root), case=s.input, context=context, geometry=s.geometry,
                model=s.gen.model_payload(s.vectors))
     require(not (root/'receipt.json').exists(), 'writer installed without originals')
+
+
+@case('reader-missing-origin')
+def reader_missing_origin(s):
+    root, _ = s.package('reader-missing-origin')
+    context = copy.deepcopy(s.vectors)
+    del context['origin']
+    s.rejected('read_receipt', 'INPUT_INVALID', '', '/binding/origin', root=root,
+               path=str(root), expected_case=s.input, expected_context=context)
 
 
 @case('reader-conflicting-original-case')

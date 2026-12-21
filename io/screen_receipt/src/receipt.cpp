@@ -133,9 +133,7 @@ void identity(const Json& input, const Json& ctx, const Json& receipt) {
         if (!ids.erase(d.at("die_id").as<std::string>()))
             reject(d.at("die_id").as<std::string>(), "/dies", "missing die");
     require(ids.empty(), "unexpected die");
-    if (b.at("request_sha256") != (ctx.contains("origin")
-                                       ? byte_hash(ctx.at("origin").at("request").as_string_view())
-                                       : byte_hash(canonical(command))) ||
+    if (b.at("request_sha256") != byte_hash(ctx.at("origin").at("request").as_string_view()) ||
         b.at("command_hash") != typed_hash("command", command))
         reject(command.at("request_id").as<std::string>(),
                "/binding/request_sha256",
@@ -584,6 +582,8 @@ Json write_receipt(const fs::path& root,
 }
 Json read_receipt(const fs::path& attempt, const Json& input, const Json& context) {
     try {
+        if (!context.contains("origin"))
+            reject("", "/binding/origin", "missing originals", "INPUT_INVALID");
         require(is_directory(symlink_status(attempt)) && !fs::exists(attempt / "failure.json"),
                 "invalid attempt");
         Snapshot snapshot(attempt);

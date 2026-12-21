@@ -10,6 +10,7 @@
 通过目录描述符拒绝跳转和别名，将原件固定到同级临时目录再散列和解析。
 回读需要在尝试目录的上级创建临时目录的权限。调用方负责保证尝试目录独占。
 
+- 写入与回读均要求 context.origin；缺失时返回 INPUT_INVALID（/binding/origin）。
 - context 保存 submit_without_case、preview_snapshot 和外部原件。origin 中 case、
   request、intent、start、synced 为原始 UTF-8 字节串。intent 和 start 各含 time_utc。
   请求原件包含实际合并测点，回读核对原提交的测点和全部出处。非合成调用需要外部核签的
