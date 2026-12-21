@@ -167,7 +167,20 @@ void check_plan(const Json& input, const Json& context) {
           "checker_lock_sha256",
           "preview_sha256"});
     keys(selection.at("axes_m"), {"x", "y", "z"});
-    require(plan.at("planned_cells").is_int64() && plan.at("planned_cells").as<I>() > 0 &&
+    const auto& budget = command.at("budget");
+    keys(budget, {"mesh_cells", "total_heat_cells", "heat_solves"});
+    for (auto key : {"mesh_cells", "total_heat_cells", "heat_solves"})
+        require(budget.at(key).is_int64() && budget.at(key).as<I>() > 0, "invalid budget");
+    if (selection.at("method") != "cc_struct_tpfa/1" && selection.at("method") != "fvm_hmm_face/1")
+        reject(context.at("origin").at("attempt_id").as<std::string>(),
+               "/binding/method",
+               "unknown method",
+               "UNSUPPORTED");
+    require(plan.at("planned_cells").is_int64() &&
+                plan.at("planned_cells") <= budget.at("total_heat_cells") &&
+                plan.at("planned_cells") <=
+                    (selection.at("method") == "cc_struct_tpfa/1" ? 1000000 : 53000) &&
+                plan.at("planned_cells").as<I>() > 0 &&
                 plan.at("planned_cells") <= command.at("budget").at("mesh_cells"),
             "planned cells or budget");
     auto expected = command;
@@ -541,9 +554,8 @@ Json write_receipt(const fs::path& root,
                         summary.at("material_evidence"),
                 "material evidence");
         auto model = model_file(input, plan, binding, pkg, origin.at("solver_version"));
-        validate_binding(binding, context, origin.at("solver_version"));
-        auto receipt = report(
-            input, binding, pkg, model, summary, context.at("submit_without_case").at("probes"));
+        auto probes = validate_binding(binding, context, origin.at("solver_version"));
+        auto receipt = report(input, binding, pkg, model, summary, probes);
         require(fs::create_directory(tx.stage / "artifacts"), "staging");
         tx.put(tx.stage / attachments[2], model.to_string() + "\n");
         for (int i = 0; i < 2; ++i) {
@@ -575,6 +587,17 @@ Json read_receipt(const fs::path& attempt, const Json& input, const Json& contex
         Snapshot snapshot(attempt);
         const auto& root = snapshot.path;
         auto receipt = read_document(root / "receipt.json");
+        if (!receipt.contains("schema"))
+            reject("", "/schema", "missing schema", "INPUT_INVALID");
+        if (receipt.at("schema") != "screen/1") {
+            auto id = context.contains("origin")
+                          ? context.at("origin").at("attempt_id").as<std::string>()
+                          : std::string{};
+            if (receipt.contains("binding") && receipt.at("binding").contains("attempt_id") &&
+                receipt.at("binding").at("attempt_id").is_string())
+                id = receipt.at("binding").at("attempt_id").as<std::string>();
+            reject(id, "/schema", "expected screen/1", "UNSUPPORTED");
+        }
         keys(receipt,
              {"schema",
               "binding",
@@ -594,8 +617,11 @@ Json read_receipt(const fs::path& attempt, const Json& input, const Json& contex
                 "authoritative case differs from input");
         require(receipt.at("result_hash") == typed_hash("result", receipt), "result digest");
         auto model = read_document(root / attachments[2]);
+        if (model.at("schema") != "screen-model/1")
+            reject(attachments[2], "/schema", "expected screen-model/1", "UNSUPPORTED");
         auto binding = receipt.at("binding");
-        validate_binding(binding, context, model.at("definition").at("solver_version"));
+        auto probes =
+            validate_binding(binding, context, model.at("definition").at("solver_version"));
         auto& plan = context.at("preview_snapshot");
         require(same_value(model.at("binding"), common(binding)), "model binding");
         Tables data;
@@ -609,12 +635,7 @@ Json read_receipt(const fs::path& attempt, const Json& input, const Json& contex
         auto rebuilt =
             model_file(input, plan, binding, pkg, model.at("definition").at("solver_version"));
         require(same_value(rebuilt, model), "model definition or signatures");
-        auto expected = report(input,
-                               binding,
-                               pkg,
-                               rebuilt,
-                               receipt.at("model"),
-                               context.at("submit_without_case").at("probes"));
+        auto expected = report(input, binding, pkg, rebuilt, receipt.at("model"), probes);
         auto& fees = receipt.at("cost");
         keys(fees, {"native_calls", "stages", "self_peak_rss_bytes", "self_step_rss_bytes"});
         require(fees.at("native_calls").is_int64() && fees.at("self_peak_rss_bytes").is_int64() &&
@@ -627,7 +648,7 @@ Json read_receipt(const fs::path& attempt, const Json& input, const Json& contex
             keys(s, {"name", "wall_s"});
             require(s.at("name").is_string() && !s.at("name").as_string_view().empty() &&
                         stages.insert(s.at("name").as<std::string>()).second &&
-                        s.at("wall_s").as<double>() >= 0,
+                        s.at("wall_s").is_number() && s.at("wall_s").as<double>() >= 0,
                     "stage");
         }
         expected.merge_or_update(subset(receipt, {"cost", "files", "result_hash"}));

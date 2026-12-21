@@ -153,5 +153,6 @@
   "reader-conflicting-original-case",
   "hmm-manufactured-package",
   "wide-versus-deep-json",
-  "jcs-large-binary64"
+  "jcs-large-binary64",
+  "execute-originals"
 ]

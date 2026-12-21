@@ -59,7 +59,7 @@ Json verify_method(const std::string& method,
         jsoncons::json_object_arg,
         {{"checker_lock_sha256", digest}, {"checks", doc.at("checks")}, {"eligible", false}}};
 }
-void validate_binding(const Json& b, const Json& context, const Json& version) {
+Json validate_binding(const Json& b, const Json& context, const Json& version) {
     keys(b,
          {"attempt_id",
           "generation",
@@ -173,5 +173,39 @@ void validate_binding(const Json& b, const Json& context, const Json& version) {
                "input_hash",
                "command_hash"});
     match(b, request.at("binding"), {"source_hash", "physics_hash"});
+    keys(request,
+         {"binding",
+          "case_sha256",
+          "intent_sha256",
+          "budget",
+          "capability_version",
+          "checker_lock_sha256",
+          "preview_snapshot",
+          "preview_sha256",
+          "requirements",
+          "probes",
+          "process_instance"});
+    auto& requirements = request.at("requirements");
+    keys(requirements, {"method", "method_version", "selection_constraints", "metrics"});
+    const auto& selection = context.at("preview_snapshot").at("selection");
+    for (auto name : {"method", "method_version", "selection_constraints"})
+        require(same_value(requirements.at(name), selection.at(name)),
+                "execute method or constraints");
+    require(same_value(requirements.at("metrics"),
+                       parse_json(src.at("case").as_string_view()).at("metrics")),
+            "execute metrics");
+    auto& actual = request.at("probes");
+    const Json empty(jsoncons::json_array_arg);
+    auto requested = merge_probes(context.at("submit_without_case").at("probes"), empty);
+    auto merged = merge_probes(actual, empty);
+    std::map<std::string, std::set<std::string>> origins;
+    for (const auto& p : merged.at("probes").array_range())
+        for (const auto& origin : p.at("origins").array_range())
+            origins[canonical(p.at("key"))].insert(origin.as<std::string>());
+    for (const auto& p : requested.at("probes").array_range())
+        for (const auto& origin : p.at("origins").array_range())
+            require(origins[canonical(p.at("key"))].contains(origin.as<std::string>()),
+                    "execute dropped requested probe");
+    return actual;
 }
 } // namespace chipcae::io::screen_receipt

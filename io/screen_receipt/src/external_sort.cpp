@@ -5,6 +5,9 @@
 #include <queue>
 #include <sys/resource.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <mach/mach.h>
+#endif
 namespace chipcae::io::screen_receipt {
 namespace {
 bool less_record(const Json& a, const Json& b) {
@@ -147,7 +150,15 @@ Json stream_sort(const std::filesystem::path& source,
 #endif
     // End RSS is reported only when measured; a high-water mark is not an end measurement.
     std::uint64_t end_rss = 0;
-#ifdef __linux__
+#ifdef __APPLE__
+    mach_task_basic_info_data_t info{};
+    mach_msg_type_number_t size = MACH_TASK_BASIC_INFO_COUNT;
+    if (task_info(
+            mach_task_self(), MACH_TASK_BASIC_INFO, reinterpret_cast<task_info_t>(&info), &size) !=
+        KERN_SUCCESS)
+        throw std::runtime_error("end RSS query failed");
+    end_rss = info.resident_size;
+#elif defined(__linux__)
     std::ifstream statm("/proc/self/statm");
     std::uint64_t pages = 0, resident = 0;
     if (statm >> pages >> resident)

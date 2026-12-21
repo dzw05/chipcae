@@ -599,6 +599,38 @@ def large_number(s):
             'expected shortest round-trippable decimal significand')
 
 
+@case('execute-originals')
+def execute_originals(s):
+    key = dict(source_result_id='R0', die_id='D1', frame='design', xyz_um=[40,40,60],
+               material_side='D1', read_method='cv-cell/1')
+    for label in ('merged', 'metric', 'key', 'extra'):
+        root = s.output / ('execute-'+label)
+        root.mkdir()
+        context = copy.deepcopy(s.vectors)
+        request = json.loads(context['origin']['request'])
+        request['probes'] = [dict(key=key.copy(), origins=['prior'])]
+        if label == 'metric':
+            request['requirements']['metrics'] = ['ranking']
+        elif label == 'key':
+            request['probes'][0]['key']['xyz_um'][2] = '60'
+        elif label == 'extra':
+            request['unexpected'] = 42
+        context['origin']['request'] = json.dumps(request)
+        args = dict(path=str(root), case=s.input, context=context, geometry=s.geometry,
+                    model=s.gen.model_payload(context))
+        if label == 'merged':
+            written = s.ok('write_receipt', **args)
+            got = s.ok('read_receipt', path=str(root), expected_case=s.input,
+                       expected_context=context)
+            require(got['receipt']==written['receipt'], 'execute probes lost on read')
+            probes = got['receipt']['probes']
+            require(len(probes)==1 and probes[0]['key']==key and probes[0]['origins']==['prior']
+                    and probes[0]['point'] is not None, 'execute probes not bound')
+        else:
+            s.rejected('write_receipt','INTEGRITY_FAILED','artifacts/audit.h5','/files/0',
+                       root=root, **args)
+
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--driver',required=True)

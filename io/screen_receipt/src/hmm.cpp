@@ -53,7 +53,7 @@ Json locate(const Json& input, const Box& box, I region) {
     return {};
 }
 } // namespace
-Package hmm(const Json& input, const Json&, const Tables& s) {
+Package hmm(const Json& input, const Json& selection, const Tables& s) {
     Package pkg;
     auto& t = pkg.data;
     std::string vtk = "/VTKHDF/", data = vtk + "CellData/";
@@ -100,6 +100,36 @@ Package hmm(const Json& input, const Json&, const Tables& s) {
     copy("/cv/part", "i8", {E});
     offsets("/cv/part_off", C, E);
     Json parts = Json(jsoncons::json_array_arg);
+    // The mixed finite difference of a box indicator has just eight corners.
+    // Zero difference against the domain proves unit coverage, including at
+    // nonconforming interfaces, without rasterising or summing rounded volumes.
+    std::map<V, I> coverage;
+    auto cover = [&](const Box& box, I weight) {
+        for (unsigned mask = 0; mask < 8; ++mask) {
+            V point{};
+            for (int d = 0; d < 3; ++d)
+                point[d] = box[d][(mask >> d) & 1];
+            auto& count = coverage[point];
+            count += std::popcount(mask) % 2 ? -weight : weight;
+            if (!count)
+                coverage.erase(point);
+        }
+    };
+    double height = 0;
+    for (auto& layer : input.at("layers").array_range())
+        height += layer.at("thickness_um").as<double>();
+    Box domain{};
+    for (int d = 0; d < 3; ++d) {
+        auto extent = (d == 2 ? height : input.at("footprint_um").at(d).as<double>()) / 1e6;
+        domain[d] = {0, extent};
+        const auto& axis = selection.at("axes_m").at(std::string(1, "xyz"[d]));
+        require(axis.is_array() && axis.size() > 1 && axis.at(0) == 0 &&
+                    axis.at(axis.size() - 1) == extent,
+                "plan footprint");
+        for (std::size_t a = 1; a < axis.size(); ++a)
+            require(axis.at(a).is_number() && axis.at(a) > axis.at(a - 1), "nonincreasing axis");
+    }
+    cover(domain, -1);
     std::map<I, Json> regions;
     require(i(vtk + "Offsets", E) == static_cast<I>(8 * E), "last offset");
     std::pair<I, I> previous{-1, -1};
@@ -133,6 +163,8 @@ Package hmm(const Json& input, const Json&, const Tables& s) {
         require(region == i("/cv/native_region_id", c) && volume > 0 &&
                     volume == f(data + "volume_m3", e),
                 "piece assignment");
+        require(region >= 0, "negative region");
+        cover(box, 1);
         auto r = locate(input, box, region);
         auto [pos, added] = regions.emplace(region, r);
         require(added || pos->second == r, "mixed native region");
@@ -146,6 +178,7 @@ Package hmm(const Json& input, const Json&, const Tables& s) {
                               {"T_cell_K", f(data + "T_cell_K", e)},
                               {"ambient_C", input.at("boundary").at("ambient_C")}}});
     }
+    require(coverage.empty(), "overlapping or missing HMM support");
     std::set<Json> sides_used;
     for (auto& [id, r] : regions) {
         require(sides_used.insert(r.at("material_side")).second, "duplicate material side");
@@ -209,6 +242,53 @@ Package hmm(const Json& input, const Json&, const Tables& s) {
     std::vector<std::map<I, double>> rows(D);
     std::vector<double> rhs(D), lo(F), hi(F);
     std::vector<unsigned> visited(F);
+    // Reconstruct boundary patches and common rectangles from the two
+    // independent piece lists. This also checks the lo-to-hi orientation.
+    std::set<std::tuple<std::size_t, I, V>> patches;
+    auto face_geometry = [&](std::size_t face, std::size_t left, std::size_t side, double area) {
+        V center{}, normal{};
+        int axis = -1;
+        for (int d = 0; d < 3; ++d) {
+            center[d] = f("/face/centroid_m", 3 * face + d);
+            normal[d] = f("/face/normal", 3 * face + d);
+            if (normal[d] != 0) {
+                require(axis < 0 && std::abs(normal[d]) == 1, "invalid face normal");
+                axis = d;
+            }
+        }
+        require(axis >= 0 && patches.emplace(left, i("/face/hi", face), center).second,
+                "zero normal or duplicate patch");
+        int positive = normal[axis] > 0;
+        auto matches = [&](const Box& box, const Box& other) {
+            double product = 1;
+            for (int d = 0; d < 3; ++d) {
+                if (d == axis)
+                    continue;
+                auto a = std::max(box[d][0], other[d][0]), b = std::min(box[d][1], other[d][1]);
+                if (!(a < b) || (a + b) / 2 != center[d])
+                    return false;
+                product *= b - a;
+            }
+            return product == area;
+        };
+        for (auto& l : pkg.cells.at(left).at("boxes").array_range()) {
+            auto box = l.as<Box>();
+            if (box[axis][positive] != center[axis])
+                continue;
+            if (side) {
+                if (center[axis] == domain[axis][positive] && matches(box, box))
+                    return true;
+            } else {
+                auto right = index("/face/hi", face, C);
+                for (auto& r : pkg.cells.at(right).at("boxes").array_range()) {
+                    auto other = r.as<Box>();
+                    if (other[axis][1 - positive] == center[axis] && matches(box, other))
+                        return true;
+                }
+            }
+        }
+        return false;
+    };
     for (std::size_t a = 0; a < F; ++a) {
         auto side = index("/face/side", a, 7);
         auto dof = i("/eq/dof", a);
@@ -220,7 +300,8 @@ Package hmm(const Json& input, const Json&, const Tables& s) {
             t.i("/face/internal", a);
         }
         auto area = f("/face/area_m2", a);
-        require(area > 0, "face area");
+        require(area > 0 && face_geometry(a, left, side, area),
+                "face support, area or orientation");
         if (side)
             for (std::size_t d = 0; d < 3; ++d)
                 require(f("/face/normal", 3 * a + d) ==
@@ -313,17 +394,23 @@ Package hmm(const Json& input, const Json&, const Tables& s) {
         require(index("/eq/dof", index("/eq/face", row, F), D) == row &&
                     rhs[row] == f("/eq/rhs_W", row),
                 "assembled RHS");
-        long double delta = rhs[row];
+        // Match the Dot2 update and final binary64 rounding of residual_dd.
+        double high = rhs[row], low = 0;
         std::set<I> cols;
         for (I a = i("/eq/row_off", row); a < i("/eq/row_off", row + 1); ++a) {
             auto col = index("/eq/col", a, D);
             double value = f("/eq/A_W_K", a);
             require(cols.insert(col).second && rows[row][col] == value, "assembled CSR");
             rows[row].erase(col);
-            delta -= static_cast<long double>(value) * f("/eq/x_K", col);
+            double x = f("/eq/x_K", col);
+            double term = -value * x;
+            double sum = high + term, part = sum - high;
+            low += ((high - (sum - part)) + (term - part)) + std::fma(-value, x, -term);
+            high = sum;
         }
         for (auto& [col, v] : rows[row])
             require(v == 0, "missing CSR entry");
+        const long double delta = high + low;
         residual += delta * delta;
         norm += static_cast<long double>(rhs[row]) * rhs[row];
     }

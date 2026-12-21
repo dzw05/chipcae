@@ -1,5 +1,6 @@
+#include "package.hpp"
+
 #include <algorithm>
-#include <chipcae/io/screen_receipt/codec.hpp>
 #include <cmath>
 #include <map>
 #include <set>
@@ -122,7 +123,7 @@ Json search_dies(const Json& input, const Json& cells) {
                               "/dies",
                               "die has no support"});
         std::sort(candidates.array_range().begin(), candidates.array_range().end(), before);
-        Json outside_candidates = Json(jsoncons::json_array_arg);
+        Json outside_peak = nullptr;
         std::vector<double> outside_volumes;
         // Work within each actual support box, cutting at all spot edges. Every
         // uncovered positive-volume box contributes once, including overlap unions.
@@ -169,14 +170,12 @@ Json search_dies(const Json& input, const Json& cells) {
                                 p["xyz_um"] = Json(
                                     jsoncons::json_array_arg,
                                     {px * 1e6, py * 1e6, (bounds[2][0] + bounds[2][1]) * 0.5e6});
-                                outside_candidates.push_back(std::move(p));
+                                if (outside_peak.is_null() || before(p, outside_peak))
+                                    outside_peak = std::move(p);
                             }
                         }
                 }
             }
-        std::sort(outside_candidates.array_range().begin(),
-                  outside_candidates.array_range().end(),
-                  before);
         const double outside = sum(outside_volumes), mean = sum(weighted) / sum(volumes) - 273.15;
         dies.push_back(
             Json{jsoncons::json_object_arg,
@@ -186,7 +185,7 @@ Json search_dies(const Json& input, const Json& cells) {
                   {"outside_spot",
                    Json{jsoncons::json_object_arg,
                         {{"volume_m3", outside},
-                         {"peak", outside > 0 ? outside_candidates.at(0) : Json(nullptr)},
+                         {"peak", outside_peak},
                          {"reason", outside > 0 ? Json(nullptr) : Json("spots cover die")}}}}}});
     }
     std::sort(dies.array_range().begin(),
@@ -197,12 +196,26 @@ Json search_dies(const Json& input, const Json& cells) {
 Json merge_probes(const Json& probes, const Json& cells) {
     std::map<std::string, Json> merged;
     for (const auto& probe : probes.array_range()) {
-        auto& item = merged[canonical(probe.at("key"))];
+        keys(probe, {"key", "origins"});
+        auto& key = probe.at("key");
+        keys(key,
+             {"source_result_id", "die_id", "frame", "xyz_um", "material_side", "read_method"});
+        for (auto name : {"source_result_id", "die_id", "material_side", "read_method"})
+            require(key.at(name).is_string() && !key.at(name).as_string_view().empty(),
+                    "empty probe identity");
+        require(key.at("frame") == "design" || key.at("frame") == "material", "probe frame");
+        require(key.at("xyz_um").is_array() && key.at("xyz_um").size() == 3, "probe coordinates");
+        for (auto& x : key.at("xyz_um").array_range())
+            require(x.is_number() && std::isfinite(x.as<double>()), "probe coordinate type");
+        require(probe.at("origins").is_array() && !probe.at("origins").empty(), "probe provenance");
+        auto& item = merged[canonical(key)];
         if (item.empty())
             item = Json{jsoncons::json_object_arg,
                         {{"key", probe.at("key")}, {"origins", Json(jsoncons::json_array_arg)}}};
-        for (const auto& origin : probe.at("origins").array_range())
+        for (const auto& origin : probe.at("origins").array_range()) {
+            require(origin.is_string() && !origin.as_string_view().empty(), "empty probe origin");
             item["origins"].push_back(origin);
+        }
     }
     Json out = Json(jsoncons::json_array_arg);
     for (auto& [key, item] : merged) {

@@ -311,9 +311,20 @@ void sources(Package& pkg,
                     continue;
                 double p = actual.real(row);
                 require(p >= 0, "negative injection");
+                // Geometry uses the specified source density, independently
+                // of the actual discrete injection supplied by the solver.
+                const auto region = bg ? rect : spot.at("rect_um").as<std::array<double, 4>>();
+                auto thickness = bounds[2][1] - bounds[2][0];
+                {
+                    for (auto& layer : input.at("layers").array_range())
+                        if (layer.at("layer_id") == die.at("layer_id"))
+                            thickness = layer.at("thickness_um").as<double>() / 1e6;
+                }
+                double source_volume =
+                    (region[2] - region[0]) * (region[3] - region[1]) * 1e-12 * thickness;
                 V a{}, b{};
                 for (int d = 0; d < 3; ++d) {
-                    a[d] = p * center[d];
+                    a[d] = (spot.at("power_W").as<double>() / source_volume) * v * center[d];
                     b[d] = structured_method
                                ? p * pkg.cells.at(c).at("xyz_m").at(d).as<double>()
                                : supplied.at("/source/load_moment_Wm").real(3 * row + d);

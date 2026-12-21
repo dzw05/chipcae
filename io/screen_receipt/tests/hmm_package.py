@@ -1,6 +1,10 @@
 """A one-cell manufactured face system. Four insulated faces, fixed bottom,
 Robin top. Local rows couple the five free faces to the fixed face only."""
 import copy
+import decimal
+import hashlib
+import platform
+import struct
 import json
 from pathlib import Path
 import subprocess
@@ -15,6 +19,77 @@ def call(operation, **fields):
     p = subprocess.run([driver], input=json.dumps(dict(operation=operation, **fields)),
                        text=True, capture_output=True, check=True)
     return json.loads(p.stdout)
+
+
+def independent_hash(kind, value):
+    # Only the ASCII keys and finite binary64 values of this manufactured case.
+    def encode(item):
+        if isinstance(item, dict):
+            return '{'+','.join(encode(k)+':'+encode(item[k]) for k in sorted(item))+'}'
+        if isinstance(item, list):
+            return '['+','.join(map(encode, item))+']'
+        if isinstance(item, float):
+            if item == 0:
+                return '0'
+            if 1e-6 <= abs(item) < 1e21:
+                text = format(decimal.Decimal(repr(item)), 'f')
+                return text.removesuffix('.0')
+            return repr(item).replace('e-0', 'e-')
+        return json.dumps(item, ensure_ascii=False, allow_nan=False)
+    return hashlib.sha256(encode([kind, 'screen-c14n/1', value]).encode()).hexdigest()
+
+
+def check_package(root, receipt):
+    # Reconstruct logical dataset descriptors exclusively from the supplied arrays.
+    arrays = {}
+    for row in rows:
+        if row['dtype'] == 'hex':
+            continue
+        fmt = {'i8': 'q', 'f8': 'd', 'u1': 'B'}[row['dtype']]
+        raw = struct.pack('<'+str(len(row['data']))+fmt, *row['data'])
+        arrays[row['path']] = dict(path=row['path'], shape=row['shape'], dtype=row['dtype'],
+                                   sha256=hashlib.sha256(raw).hexdigest())
+    native_paths = set('/'+p for p in (
+        'cv/native_region_id', 'cv/centroid_m', 'cv/volume_m3', 'cv/part_off', 'cv/part',
+        'cv/face_off', 'cv/face', 'face/lo', 'face/hi', 'face/side', 'face/area_m2',
+        'face/centroid_m', 'face/normal', 'eq/face', 'eq/dof'))
+    native_paths.update(p for p in arrays if p.startswith(vtk) and not p.endswith('/T_cell_K'))
+    op_paths = set('/'+p for p in (
+        'eq/row_off', 'eq/col', 'eq/A_W_K', 'eq/boundary_diag_W_K', 'eq/boundary_rhs_W',
+        'local/alpha_W_K', 'local/b_W_K', 'local/block_off', 'local/S_W_K', 'local/L',
+        'local/load_W', 'local/restore'))
+    operator = dict(method=sel['method'], order='native CSR and local face order',
+                    arrays=[arrays[p] for p in sorted(op_paths)])
+    model_file = json.loads((Path(root)/'artifacts/model.json').read_text())
+    settings = dict(sel['settings'], exact_paths=sorted(r['path'][6:] for r in rows
+                                                       if r['dtype'] == 'hex'),
+                    precision=53 if sys.platform == 'darwin' and platform.machine() == 'arm64'
+                    else 113 if platform.machine() == 'aarch64' else 64,
+                    rounding='nearest', accumulation='face order')
+    native = dict(method=sel['method'], method_version='1', settings=settings,
+                  regions=[dict(native_region_id=0, material_id='Si', material_side='A',
+                                die_id='A', layer_id='layer')],
+                  arrays=[arrays[p] for p in sorted(native_paths)])
+    cmd = ctx['submit_without_case']
+    definition = dict(method=sel['method'], method_version='1', settings=settings,
+                      physics_hash=cmd['physics_hash'], capability_version=cmd['capability_version'],
+                      checker_lock_sha256=cmd['checker_lock_sha256'], material_blocks=[],
+                      material_evidence=None, boundary=case['boundary'], materials=case['materials'],
+                      native_version=ctx['origin']['native_version'],
+                      solver_version=ctx['origin']['solver_version'], read_method='cv-cell/1',
+                      projection_version=sel['method'], recovery_version=sel['method'],
+                      native_mesh_sig=independent_hash('native-mesh', native),
+                      selection_mesh_sig=independent_hash('selection-mesh', sel),
+                      operator_sig=independent_hash('operator', operator))
+    if model_file['native'] != native or model_file['definition'] != definition:
+        raise AssertionError('independent native or operator projection mismatch')
+    if receipt['binding']['model_hash'] != independent_hash('model', definition):
+        raise AssertionError('independent definition hash mismatch')
+    if receipt['evidence']['field_sha256'] != arrays[vtk+'CellData/T_cell_K']['sha256']:
+        raise AssertionError('independent temperature digest mismatch')
+    payload = {k: v for k, v in receipt.items() if k != 'result_hash'}
+    if receipt['result_hash'] != independent_hash('result', payload):
+        raise AssertionError('independent result projection mismatch')
 
 
 def digest(kind, value):
@@ -114,6 +189,7 @@ with tempfile.TemporaryDirectory(dir=output) as root:
     got = call('read_receipt', path=root, expected_case=case, expected_context=ctx)
     if not got.get('ok') or got['receipt'] != result['receipt']:
         raise AssertionError(got)
+    check_package(root, got['receipt'])
     checks = got['receipt']['checks']
     if checks['residual_relative'] != 0 or checks['side_W']['zmin'] != .5 or checks['global_W'] != 0:
         raise AssertionError(checks)
@@ -132,7 +208,8 @@ with tempfile.TemporaryDirectory(dir=output) as root:
             failures.append((group, key))
     if failures:
         raise AssertionError(f'resealed corruptions accepted: {failures}')
-for path in ('/eq/A_W_K', '/local/load_W', '/face/out_lo_W', '/eq/lambda_K', '/cv/T_cell_K'):
+for path in ('/eq/A_W_K', '/local/load_W', '/face/out_lo_W', '/eq/lambda_K', '/cv/T_cell_K',
+             '/face/area_m2', '/face/centroid_m'):
     with tempfile.TemporaryDirectory(dir=output) as root:
         bad = copy.deepcopy(rows)
         next(r for r in bad if r['path'] == path)['data'][0] += 1
@@ -140,7 +217,7 @@ for path in ('/eq/A_W_K', '/local/load_W', '/face/out_lo_W', '/eq/lambda_K', '/c
         result = call('write_receipt', **args)
         if result.get('ok') or result['errors'][0]['code'] != 'INTEGRITY_FAILED' or list(Path(root).iterdir()):
             raise AssertionError((path, result))
-print('HMM package and five independent corruptions passed')
+print('HMM package and seven independent corruptions passed')
 key = dict(source_result_id='R', die_id='A', xyz_um=[1, 2, 3], frame='design',
            material_side='A', read_method='cv-cell/1')
 probe = call('probe_merge', probes=[dict(key=key, origins=['fixed'])],
