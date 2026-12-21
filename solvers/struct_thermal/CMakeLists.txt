@@ -37,7 +37,7 @@ if(CHIPCAE_BUILD_TESTS)
     foreach(layout uniform segmented)
         struct_test(zline_mgfix_${layout} test_multigrid_zline ${layout})
         set_tests_properties(struct_thermal_zline_mgfix_${layout} PROPERTIES
-            LABELS "struct_thermal;screen;M3;tierA;numerical" TIMEOUT 120)
+            LABELS "struct_thermal;screen;M3;tierA;numerical;owner:M3" TIMEOUT 120)
     endforeach()
     foreach(name operators limits mapping)
         add_executable(test_struct_${name} tests/${name}.cpp)
