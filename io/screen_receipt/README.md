@@ -18,6 +18,10 @@
   HDF5 读写按行切成有限大小的块。结构化方法按轴、输入材料及块重建隐式行和
   面方向。HMM 保留局部面和 CSR 行内顺序，复核边界消元、原行、载荷及恢复。
 - 聚合 CTest 逐项执行 fixtures/manifest.json，包括原有全部断言。
+  每次运行将回执、外排文件和 summary.json 写入独立的 `acceptance/run-*/` 目录，
+  详细日志中的 `OUTPUT` 行给出实际路径。在叶构建目录运行
+  `ctest -V --no-tests=error --repeat until-fail:2 -R '^screen_coupling_receipt$'`
+  可验证两轮都通过且输出目录不同。单轮内的重复投递仍须拒绝覆盖首包。
   其中的 HMM 回归也可用 screen_receipt_hmm_regression 构建目标单独运行，
   验证单胞制造系统的 HMM 编解码、破坏行、重封的元数据及非中心测点。
   单胞仅用于核验代数关系，不用于产品算例准入。

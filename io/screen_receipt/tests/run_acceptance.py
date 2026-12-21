@@ -18,6 +18,7 @@ import resource
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 import traceback
 
@@ -50,8 +51,11 @@ class Suite:
     def __init__(self, args):
         self.driver = str(Path(args.driver).resolve())
         self.fixtures = Path(args.fixtures)
-        self.output = Path(args.output)
-        self.output.mkdir(parents=True, exist_ok=True)
+        # CTest reuses the build tree. Keep each run's exclusive installs and evidence separate.
+        output_root = Path(args.output)
+        output_root.mkdir(parents=True, exist_ok=True)
+        self.output = Path(tempfile.mkdtemp(prefix='run-', dir=output_root))
+        print(f'OUTPUT {self.output}', flush=True)
         self.expected = json.loads((self.fixtures/'expected.json').read_text())
         self.vectors = json.loads((self.fixtures/'hash-vectors.json').read_text())
         self.raw = (self.fixtures/'case-v3.json').read_bytes()
