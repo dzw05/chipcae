@@ -29,7 +29,7 @@ class Parser {
         }
         return false;
     }
-    Json scalar(const std::string& p) {
+    Value scalar(const std::string& p) {
         ws();
         auto start = at;
         if (at < s.size() && s[at] == '"') {
@@ -46,26 +46,26 @@ class Parser {
                    s[at] != '\n' && s[at] != '\r' && s[at] != '\t')
                 ++at;
         try {
-            auto v = Json::parse(s.substr(start, at - start));
-            if (v.is_number() && !std::isfinite(v.get<double>()))
-                fail("INPUT_INVALID", p, "nonfinite number");
+            auto v = Json::parse(s.substr(start, at - start)).value;
+            if (v.is_number() && !std::isfinite(v.as<double>()))
+                fail("INPUT_INVALID", p, "invalid JSON token or overflow");
             return v;
-        } catch (const Json::exception&) {
+        } catch (const jsoncons::json_exception&) {
             fail("INPUT_INVALID", p, "invalid JSON token or overflow");
         }
     }
-    Json value(const std::string& p, unsigned depth) {
+    Value value(const std::string& p, unsigned depth) {
         if (depth > 128)
             fail("INPUT_INVALID", p, "nesting limit exceeded");
         if (take('{')) {
-            Json v = Json::object();
+            Value v = Value{};
             if (take('}'))
                 return v;
             do {
                 auto k = scalar(p);
                 if (!k.is_string())
                     fail("INPUT_INVALID", p, "object key must be a string");
-                auto name = k.get<std::string>();
+                auto name = k.as<std::string>();
                 auto child = p + "/" + escape(name);
                 if (v.contains(name))
                     fail("INPUT_INVALID", child, "duplicate JSON key");
@@ -78,7 +78,7 @@ class Parser {
             return v;
         }
         if (take('[')) {
-            Json v = Json::array();
+            Value v = array();
             if (take(']'))
                 return v;
             do {
@@ -93,7 +93,7 @@ class Parser {
 
 public:
     explicit Parser(std::string_view raw) : s(raw) {}
-    Json run() {
+    Value run() {
         auto v = value("", 0);
         ws();
         if (at != s.size())
@@ -102,35 +102,35 @@ public:
     }
 };
 } // namespace
-Json parse(std::string_view raw) {
+Value parse(std::string_view raw) {
     if (raw.empty() || raw.size() > 32 * 1024 * 1024)
         fail("INPUT_INVALID", "", "empty or oversized input");
     return Parser(raw).run();
 }
-void keys(const Json& v,
+void keys(const Value& v,
           std::initializer_list<std::string_view> names,
           std::string p,
           bool required) {
     if (!v.is_object())
         fail("INPUT_INVALID", p, "object required");
-    for (auto it = v.begin(); it != v.end(); ++it) {
-        if (std::find(names.begin(), names.end(), it.key()) == names.end())
-            fail("INPUT_INVALID", p + "/" + it.key(), "unknown field");
+    for (auto it = v.object_range().begin(); it != v.object_range().end(); ++it) {
+        if (std::find(names.begin(), names.end(), it->key()) == names.end())
+            fail("INPUT_INVALID", p + "/" + it->key(), "unknown field");
     }
     if (required)
         for (auto k : names)
             if (!v.contains(k))
                 fail("INPUT_INVALID", p + "/" + std::string(k), "required field absent");
 }
-void text(const Json& v, std::string p) {
-    if (!v.is_string() || v.get_ref<const std::string&>().empty())
+void text(const Value& v, std::string p) {
+    if (!v.is_string() || v.as_string_view().empty())
         fail("INPUT_INVALID", p, "nonempty string required");
 }
-void number(const Json& v, std::string p) {
-    if (!v.is_number() || !std::isfinite(v.get<double>()))
+void number(const Value& v, std::string p) {
+    if (!v.is_number() || !std::isfinite(v.as<double>()))
         fail("INPUT_INVALID", p, "finite number required");
 }
-void unique(const Json& a, std::string_view key, std::string p) {
+void unique(const Value& a, std::string_view key, std::string p) {
     if (!a.is_array())
         fail("INPUT_INVALID", p, "array required");
     std::set<std::string> seen;
@@ -139,16 +139,16 @@ void unique(const Json& a, std::string_view key, std::string p) {
         if (!a[i].contains(key))
             fail("INPUT_INVALID", q, "identity absent");
         text(a[i][key], q);
-        if (!seen.insert(a[i][key].get<std::string>()).second)
+        if (!seen.insert(a[i][key].as<std::string>()).second)
             fail("INPUT_INVALID", q, "duplicate identity");
     }
 }
-void method(const Json& v, std::string p) {
+void method(const Value& v, std::string p) {
     text(v, p);
     if (v != "cc_struct_tpfa/1" && v != "fvm_hmm_face/1")
         fail("UNSUPPORTED", p, "unknown method");
 }
-void validate_result(const Json& v) {
+void validate_result(const Value& v) {
     if (!v.is_object())
         fail("INPUT_INVALID", "", "result object required");
     if (v.contains("schema") && v["schema"] != "screen/1")
@@ -191,18 +191,18 @@ void validate_result(const Json& v) {
              p);
         for (auto k : {"peak_C", "power_W", "volume_m3"})
             number(d[k], p + "/" + k);
-        if (d["volume_m3"].get<double>() <= 0)
+        if (d["volume_m3"].as<double>() <= 0)
             fail("INPUT_INVALID", p + "/volume_m3", "positive volume required");
-        if (d["power_W"].get<double>() < 0)
+        if (d["power_W"].as<double>() < 0)
             fail("INPUT_INVALID", p + "/power_W", "negative power");
-        total += d["power_W"].get<double>();
+        total += d["power_W"].as<double>();
         if (!std::isfinite(total))
             fail("INPUT_INVALID", "/dies", "power overflow");
         for (auto k : {"native_region_id", "material_side", "read_method"})
             text(d[k], p + "/" + k);
         if (!d["peak_xyz_um"].is_array() || d["peak_xyz_um"].size() != 3)
             fail("INPUT_INVALID", p + "/peak_xyz_um", "three coordinates required");
-        for (auto& x : d["peak_xyz_um"])
+        for (auto& x : d["peak_xyz_um"].array_range())
             number(x, p + "/peak_xyz_um");
         if (!d["candidates"].is_array())
             fail("INPUT_INVALID", p + "/candidates", "array required");
@@ -218,7 +218,7 @@ void validate_result(const Json& v) {
                 text(c[k], p + "/" + k);
             if (!c["xyz_um"].is_array() || c["xyz_um"].size() != 3)
                 fail("INPUT_INVALID", p + "/xyz_um", "three coordinates required");
-            for (auto& x : c["xyz_um"])
+            for (auto& x : c["xyz_um"].array_range())
                 number(x, p + "/xyz_um");
         }
     }
@@ -229,12 +229,12 @@ void validate_result(const Json& v) {
         fail("INPUT_INVALID", "/probes", "array required");
 }
 Json SyntheticSource::resolve(std::string_view id, std::string_view side) const {
-    const auto& obj = source_.at("results").at(std::string(id));
-    auto raw = obj.at("raw").get<std::string>();
+    const auto& obj = source_.value.at("results").at(std::string(id));
+    auto raw = obj.at("raw").as<std::string>();
     if (raw.size() > 1024 * 1024)
         fail("INPUT_INVALID", "", "synthetic result view exceeds 1 MiB limit");
     auto prefix = "/" + std::string(side);
-    if (digest(raw) != obj.at("result_hash").get<std::string>())
+    if (digest(raw) != obj.at("result_hash").as<std::string>())
         fail("INTEGRITY_FAILED", prefix + "/result_hash", "original result hash mismatch");
     auto v = parse(raw);
     validate_result(v);
@@ -249,12 +249,12 @@ Json SyntheticSource::resolve(std::string_view id, std::string_view side) const 
         auto& f = v["files"][i];
         auto p = "/files/" + std::to_string(i);
         keys(f, {"name", "path", "bytes", "sha256"}, p);
-        auto rel = std::filesystem::path(f.at("path").get<std::string>());
+        auto rel = std::filesystem::path(f.at("path").as<std::string>());
         if (rel.is_absolute() || rel.string().find("..") != std::string::npos)
             fail("INPUT_INVALID", p + "/path", "relative attachment required");
         auto h = io::file_sha256(workspace_ / rel);
-        if (!h || h->hex != f["sha256"].get<std::string>() ||
-            h->bytes != f["bytes"].get<std::uint64_t>())
+        if (!h || h->hex != f["sha256"].as<std::string>() ||
+            h->bytes != f["bytes"].as<std::uint64_t>())
             fail("INTEGRITY_FAILED", p + "/sha256", "attachment binding mismatch");
     }
     return v;

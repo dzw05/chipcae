@@ -6,7 +6,16 @@ endif()
 option(CHIPCAE_BUILD_TESTS "Build acceptance tests" ON)
 option(CHIPCAE_WARNINGS_AS_ERRORS "Treat warnings as errors" ON)
 set(SCREEN_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." CACHE PATH "Read-only repository primitives")
-find_package(nlohmann_json 3.11 REQUIRED CONFIG)
+if(NOT TARGET jsoncons::jsoncons)
+    find_package(jsoncons CONFIG QUIET)
+endif()
+if(NOT TARGET jsoncons::jsoncons)
+    find_path(screen_json_include jsoncons/json.hpp
+        HINTS "${SCREEN_REPO_ROOT}/desktop/third_party/jsoncons/include" REQUIRED)
+    add_library(jsoncons::jsoncons INTERFACE IMPORTED)
+    set_target_properties(jsoncons::jsoncons PROPERTIES
+        INTERFACE_INCLUDE_DIRECTORIES "${screen_json_include}")
+endif()
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 include("${SCREEN_REPO_ROOT}/cmake/ChipcaeWarnings.cmake")
 if(TARGET chipcae::jobmgr)
@@ -26,7 +35,7 @@ try_run(screen_c14n_run screen_c14n_compile
             "${SCREEN_REPO_ROOT}/jobmgr/src/sha256.cpp"
     CMAKE_FLAGS "-DCMAKE_CXX_STANDARD=20"
     COMPILE_DEFINITIONS "-I${SCREEN_REPO_ROOT}/jobmgr/include"
-    LINK_LIBRARIES nlohmann_json::nlohmann_json
+    LINK_LIBRARIES jsoncons::jsoncons
     COMPILE_OUTPUT_VARIABLE screen_c14n_log)
 if(NOT screen_c14n_compile OR NOT screen_c14n_run EQUAL 0)
     message(FATAL_ERROR "Required vector-validated canonicalizer unavailable: ${screen_c14n_log}")
@@ -36,7 +45,7 @@ add_library(screen_compare STATIC src/input_validation.cpp src/compare.cpp src/r
     src/canonical.cpp src/comparison_codec.cpp src/comparison_store.cpp src/driver.cpp)
 target_compile_features(screen_compare PUBLIC cxx_std_20)
 target_include_directories(screen_compare PRIVATE "${SCREEN_REPO_ROOT}/io/include")
-target_link_libraries(screen_compare PUBLIC nlohmann_json::nlohmann_json PRIVATE ${screen_hash_target})
+target_link_libraries(screen_compare PUBLIC jsoncons::jsoncons PRIVATE ${screen_hash_target})
 chipcae_set_warnings(screen_compare)
 add_executable(screen-compare tools/compare_main.cpp)
 target_link_libraries(screen-compare PRIVATE screen_compare)

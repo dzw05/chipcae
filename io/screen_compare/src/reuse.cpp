@@ -2,16 +2,16 @@
 
 #include <set>
 namespace chipcae::screen_compare::internal {
-Json audit_reuse(const Json& req) {
+Value audit_reuse(const Value& req) {
     const auto& l = req.at("left");
     const auto& r = req.at("right");
     std::set<std::string> changes;
-    for (auto it = l.begin(); it != l.end(); ++it)
-        if (!r.contains(it.key()) || it.value() != r[it.key()])
-            changes.insert(it.key());
-    for (auto it = r.begin(); it != r.end(); ++it)
-        if (!l.contains(it.key()))
-            changes.insert(it.key());
+    for (auto it = l.object_range().begin(); it != l.object_range().end(); ++it)
+        if (!r.contains(it->key()) || it->value() != r[it->key()])
+            changes.insert(it->key());
+    for (auto it = r.object_range().begin(); it != r.object_range().end(); ++it)
+        if (!l.contains(it->key()))
+            changes.insert(it->key());
     const std::set<std::string> all = {
         "M", "L", "K", "b", "RHS", "recovery", "metrics", "evidence"};
     std::set<std::string> invalid;
@@ -25,27 +25,28 @@ Json audit_reuse(const Json& req) {
         else
             invalid.insert(all.begin(), all.end());
     }
-    Json audit = Json::object();
+    Value audit = Value{};
     for (const auto& id : all) {
-        Json a = {{"predicted", invalid.contains(id) ? "invalidate" : "retain"},
-                  {"actual", "unknown"},
-                  {"hit", false},
-                  {"source", nullptr},
-                  {"changed_dependencies", changes}};
-        for (const auto& record : req.at("actual_records")) {
+        Value a = object({{"predicted", invalid.contains(id) ? "invalidate" : "retain"},
+                          {"actual", "unknown"},
+                          {"hit", false},
+                          {"source", null_type{}},
+                          {"changed_dependencies", changes}});
+        for (const auto& record : req.at("actual_records").array_range()) {
             if (record.at("object_id") != id || !record.contains("evidence_ref") ||
                 !req.contains("records"))
                 continue;
-            auto ref = record.at("evidence_ref").get<std::string>();
+            auto ref = record.at("evidence_ref").as<std::string>();
             if (!req["records"].contains(ref))
                 continue;
             const auto& evidence = req["records"][ref];
-            if (evidence.value("object_id", "") != id ||
+            if (evidence.get_value_or<std::string>("object_id", "") != id ||
                 !record.contains("dependency_fingerprint") ||
                 !evidence.contains("dependency_fingerprint"))
                 continue;
             if (evidence["dependency_fingerprint"] != record["dependency_fingerprint"] ||
-                evidence.value("source_result_id", Json(nullptr)) != record.at("source") ||
+                evidence.get_value_or<Value>("source_result_id", Value::null()) !=
+                    record.at("source") ||
                 evidence.at("action") != record.at("action"))
                 continue;
             a["actual"] = record["action"];
@@ -55,6 +56,6 @@ Json audit_reuse(const Json& req) {
         }
         audit[id] = a;
     }
-    return {{"audit", audit}, {"full_die_search_required", !changes.empty()}};
+    return object({{"audit", audit}, {"full_die_search_required", !changes.empty()}});
 }
 } // namespace chipcae::screen_compare::internal

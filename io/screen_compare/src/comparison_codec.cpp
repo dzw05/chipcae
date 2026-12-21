@@ -6,29 +6,29 @@
 #include <set>
 namespace chipcae::screen_compare::internal {
 namespace {
-void refs(const Json& a, const std::string& p) {
+void refs(const Value& a, const std::string& p) {
     if (!a.is_array())
         fail("INPUT_INVALID", p, "reference array required");
     std::string previous;
     bool first = true;
-    for (const auto& x : a) {
+    for (const auto& x : a.array_range()) {
         text(x, p);
-        auto v = x.get<std::string>();
+        auto v = x.as<std::string>();
         if (!first && previous >= v)
             fail("INPUT_INVALID", p, "references must be unique and UTF-8 sorted");
         previous = v;
         first = false;
     }
 }
-void xyz(const Json& a, const std::string& p) {
+void xyz(const Value& a, const std::string& p) {
     if (a.is_null())
         return;
     if (!a.is_array() || a.size() != 3)
         fail("INPUT_INVALID", p, "three coordinates required");
-    for (const auto& x : a)
+    for (const auto& x : a.array_range())
         number(x, p);
 }
-void probe_key(const Json& a, const std::string& p) {
+void probe_key(const Value& a, const std::string& p) {
     if (a.is_null())
         return;
     keys(a, {"source_result_id", "die_id", "frame", "xyz_um", "material_side", "read_method"}, p);
@@ -36,7 +36,7 @@ void probe_key(const Json& a, const std::string& p) {
         text(a[k], p + "/" + k);
     xyz(a["xyz_um"], p + "/xyz_um");
 }
-void missing(const Json& a, const std::string& p) {
+void missing(const Value& a, const std::string& p) {
     if (!a.is_array())
         fail("INPUT_INVALID", p, "missing array required");
     const std::set<std::string> codes = {
@@ -46,18 +46,18 @@ void missing(const Json& a, const std::string& p) {
         keys(a[i], {"field", "code", "reason"}, q);
         for (auto k : {"field", "code", "reason"})
             text(a[i][k], q + "/" + k);
-        if (!codes.contains(a[i]["code"].get<std::string>()))
+        if (!codes.contains(a[i]["code"].as<std::string>()))
             fail("INPUT_INVALID", q + "/code", "unknown missing code");
     }
 }
 } // namespace
-std::string write_comparison(Json& v) {
+std::string write_comparison(Value& v) {
     v.erase("assessment_hash");
     auto raw = canonical_bytes(v);
     v["assessment_hash"] = digest(raw);
     return canonical_bytes(v);
 }
-Json read_comparison(std::string_view raw) {
+Value read_comparison(std::string_view raw) {
     auto v = parse(raw);
     if (!v.is_object())
         fail("INPUT_INVALID", "", "comparison object required");
@@ -85,13 +85,13 @@ Json read_comparison(std::string_view raw) {
         keys(b,
              {"result_id", "result_hash", "design_id", "method", "native_mesh_sig", "read_method"},
              p);
-        for (auto it = b.begin(); it != b.end(); ++it)
-            text(it.value(), p + "/" + it.key());
+        for (auto it = b.object_range().begin(); it != b.object_range().end(); ++it)
+            text(it->value(), p + "/" + it->key());
         method(b["method"], p + "/method");
     }
-    if (!v["eligible"].is_boolean() || v["eligible"] != false)
+    if (!v["eligible"].is_bool() || v["eligible"] != false)
         fail("INPUT_INVALID", "/eligible", "eligible must be false");
-    if (!v["additional_heat_solves"].is_number_integer() || v["additional_heat_solves"] != 0)
+    if (!v["additional_heat_solves"].is_int64() || v["additional_heat_solves"] != 0)
         fail("INPUT_INVALID", "/additional_heat_solves", "zero solves required");
     if (v["purpose"] != "hypothesis" && v["purpose"] != "required_load" &&
         v["purpose"] != "alternative")
@@ -114,7 +114,7 @@ Json read_comparison(std::string_view raw) {
         text(v["relations"]["design_parent_id"], "/relations/design_parent_id");
     if (!v["comparability"]["reasons"].is_array())
         fail("INPUT_INVALID", "/comparability/reasons", "reason array required");
-    for (auto& reason : v["comparability"]["reasons"])
+    for (auto& reason : v["comparability"]["reasons"].array_range())
         text(reason, "/comparability/reasons");
     auto& effect = v["comparability"]["method_effect"];
     if (!effect.is_null()) {
@@ -153,10 +153,9 @@ Json read_comparison(std::string_view raw) {
             xyz(d[k], p + "/" + k);
         if (!d["risks"].is_array())
             fail("INPUT_INVALID", p + "/risks", "risk array required");
-        for (auto& risk : d["risks"])
+        for (auto& risk : d["risks"].array_range())
             text(risk, p + "/risks");
-        if (i > 0 &&
-            v["dies"][i - 1]["die_id"].get<std::string>() >= d["die_id"].get<std::string>())
+        if (i > 0 && v["dies"][i - 1]["die_id"].as<std::string>() >= d["die_id"].as<std::string>())
             fail("INPUT_INVALID", p + "/die_id", "die union must be UTF-8 sorted");
         for (auto k : {"left_peak_C",
                        "right_peak_C",
@@ -173,21 +172,21 @@ Json read_comparison(std::string_view raw) {
         for (auto k : {"left_C", "right_C", "delta_K"})
             if (!d["old_point"][k].is_null())
                 number(d["old_point"][k], p + "/old_point/" + k);
-        for (auto it = d.begin(); it != d.end(); ++it)
-            if (it.value().is_null()) {
+        for (auto it = d.object_range().begin(); it != d.object_range().end(); ++it)
+            if (it->value().is_null()) {
                 bool found = false;
-                for (auto& m : d["missing"])
-                    if (m["field"] == it.key())
+                for (auto& m : d["missing"].array_range())
+                    if (m["field"] == it->key())
                         found = true;
                 if (!found)
                     fail("INPUT_INVALID",
-                         p + "/" + it.key(),
+                         p + "/" + it->key(),
                          "null requires attributed missing value");
             }
         for (auto k : {"left_C", "right_C", "delta_K"})
             if (d["old_point"][k].is_null()) {
                 bool found = false;
-                for (auto& m : d["old_point"]["missing"])
+                for (auto& m : d["old_point"]["missing"].array_range())
                     if (m["field"] == k)
                         found = true;
                 if (!found)
@@ -199,7 +198,7 @@ Json read_comparison(std::string_view raw) {
     auto claimed = v["assessment_hash"];
     auto pre = v;
     pre.erase("assessment_hash");
-    if (digest(canonical_bytes(pre)) != claimed.get<std::string>())
+    if (digest(canonical_bytes(pre)) != claimed.as<std::string>())
         fail("INTEGRITY_FAILED", "/assessment_hash", "comparison preimage digest mismatch");
     return v;
 }

@@ -5,20 +5,20 @@
 #include <set>
 namespace chipcae::screen_compare::internal {
 namespace {
-Json file_json(const std::string& path) {
+Value file_json(const std::string& path) {
     std::ifstream f(path, std::ios::binary);
     if (!f)
         fail("INPUT_INVALID", "", "input file unavailable");
     return parse(std::string(std::istreambuf_iterator<char>(f), {}));
 }
-Json contract_vectors(const Json& req) {
-    std::ifstream f(req.at("case_file").get<std::string>(), std::ios::binary);
+Value contract_vectors(const Value& req) {
+    std::ifstream f(req.at("case_file").as<std::string>(), std::ios::binary);
     std::string raw(std::istreambuf_iterator<char>(f), {});
     auto c = parse(raw);
-    auto vectors = file_json(req.at("vector_file").get<std::string>());
+    auto vectors = file_json(req.at("vector_file").as<std::string>());
     auto physics = c;
     physics.erase("metrics");
-    for (auto& d : physics["dies"])
+    for (auto& d : physics["dies"].array_range())
         d.erase("display_name");
     auto preview = vectors.at("preview_snapshot");
     auto selection = preview.at("selection");
@@ -28,64 +28,67 @@ Json contract_vectors(const Json& req) {
     auto changed_hash = typed_digest("preview", changed);
     auto changed_command = command;
     changed_command["preview_sha256"] = changed_hash;
-    return {{"trailing_LF", !raw.empty() && raw.back() == '\n'},
-            {"source_hash", digest(raw)},
-            {"input_hash", typed_digest("input", {{"case", c}, {"files", Json::array()}})},
-            {"physics_hash", typed_digest("physics", physics)},
-            {"selection_mesh_sig", typed_digest("selection-mesh", selection)},
-            {"preview_sha256", typed_digest("preview", preview)},
-            {"command_hash", typed_digest("command", command)},
-            {"changed_preview_sha256", changed_hash},
-            {"changed_command_hash", typed_digest("command", changed_command)}};
+    return object({{"trailing_LF", !raw.empty() && raw.back() == '\n'},
+                   {"source_hash", digest(raw)},
+                   {"input_hash", typed_digest("input", object({{"case", c}, {"files", array()}}))},
+                   {"physics_hash", typed_digest("physics", physics)},
+                   {"selection_mesh_sig", typed_digest("selection-mesh", selection)},
+                   {"preview_sha256", typed_digest("preview", preview)},
+                   {"command_hash", typed_digest("command", command)},
+                   {"changed_preview_sha256", changed_hash},
+                   {"changed_command_hash", typed_digest("command", changed_command)}});
 }
 } // namespace
-Json run_request(const Json& req) {
-    const auto op = req.at("op").get<std::string>();
+Value run_request(const Value& req) {
+    const auto op = req.at("op").as<std::string>();
     if (op == "compare") {
-        SyntheticSource source(req.at("source"), req.value("workspace", "."));
-        return store_comparison(req, source, req.value("output_dir", "comparison"));
+        Json snapshot(req.at("source"));
+        SyntheticSource source(snapshot, req.get_value_or<std::string>("workspace", "."));
+        return store_comparison(
+                   req, source, req.get_value_or<std::string>("output_dir", "comparison"))
+            .value;
     }
     if (op == "scenario") {
-        Json steps = Json::array();
-        for (auto step : req.at("steps")) {
-            step["workspace"] = req.value("workspace", ".");
-            step["output_dir"] = req.value("output_dir", "comparison");
+        Value steps = array();
+        for (auto step : req.at("steps").array_range()) {
+            step["workspace"] = req.get_value_or<std::string>("workspace", ".");
+            step["output_dir"] = req.get_value_or<std::string>("output_dir", "comparison");
             steps.push_back(run_request(step));
         }
-        return {{"steps", steps}};
+        return object({{"steps", steps}});
     }
     if (op == "canonical_bytes") {
-        auto c = canonical_bytes(parse(req.at("raw").get<std::string>()));
-        return {{"canonical", c}, {"sha256", digest(c)}};
+        auto c = canonical_bytes(parse(req.at("raw").as<std::string>()));
+        return object({{"canonical", c}, {"sha256", digest(c)}});
     }
     if (op == "read_comparison" || op == "codec_roundtrip") {
-        auto c = read_comparison(req.at("raw").get<std::string>());
+        auto c = read_comparison(req.at("raw").as<std::string>());
         auto p = c;
         p.erase("assessment_hash");
-        return {{"comparison", c},
-                {"canonical", canonical_bytes(p)},
-                {"assessment_hash", c["assessment_hash"]}};
+        return object({{"comparison", c},
+                       {"canonical", canonical_bytes(p)},
+                       {"assessment_hash", c["assessment_hash"]}});
     }
     if (op == "audit_reuse")
         return audit_reuse(req);
     if (op == "affected_descendants") {
-        std::set<std::string> reached = {req.at("invalid").get<std::string>()};
+        std::set<std::string> reached = {req.at("invalid").as<std::string>()};
         bool changed = true;
         while (changed) {
             changed = false;
-            for (auto& e : req.at("edges"))
+            for (auto& e : req.at("edges").array_range())
                 if (e.at("action") != "rebuild" && e.contains("evidence_ref") &&
-                    !e.at("evidence_ref").get<std::string>().empty() &&
-                    reached.contains(e.at("source").get<std::string>()))
-                    changed = reached.insert(e.at("target").get<std::string>()).second || changed;
+                    !e.at("evidence_ref").as<std::string>().empty() &&
+                    reached.contains(e.at("source").as<std::string>()))
+                    changed = reached.insert(e.at("target").as<std::string>()).second || changed;
         }
-        reached.erase(req.at("invalid").get<std::string>());
-        return {{"affected", reached}};
+        reached.erase(req.at("invalid").as<std::string>());
+        return object({{"affected", reached}});
     }
     if (op == "check_evidence") {
-        auto metric = req.at("metric").get<std::string>();
+        auto metric = req.at("metric").as<std::string>();
         number(req.at("value"), "/value");
-        double v = std::abs(req.at("value").get<double>());
+        double v = std::abs(req.at("value").as<double>());
         bool passed;
         if (metric == "residual")
             passed = v <= 3e-10;
@@ -97,21 +100,21 @@ Json run_request(const Json& req) {
             passed = v < 1e-9;
         else
             fail("INPUT_INVALID", "/metric", "unknown evidence predicate");
-        return {{"predicate_satisfied", passed},
-                {"capability", "UNVERIFIED"},
-                {"verdict", passed ? "UNVERIFIED" : "FAIL"}};
+        return object({{"predicate_satisfied", passed},
+                       {"capability", "UNVERIFIED"},
+                       {"verdict", passed ? "UNVERIFIED" : "FAIL"}});
     }
     if (op == "layer_verdicts") {
-        Json out = Json::object();
+        Value out = Value{};
         for (auto k : {"mapping", "discretization", "equivalence"})
-            out[k] = {{"status", "UNVERIFIED"},
-                      {"source", std::string("evidence/") + k},
-                      {"reason", "mandatory independently signed evidence absent"}};
+            out[k] = object({{"status", "UNVERIFIED"},
+                             {"source", std::string("evidence/") + k},
+                             {"reason", "mandatory independently signed evidence absent"}});
         return out;
     }
     if (op == "validate_result") {
-        validate_result(parse(req.at("raw").get<std::string>()));
-        return {{"valid", true}};
+        validate_result(parse(req.at("raw").as<std::string>()));
+        return object({{"valid", true}});
     }
     if (op == "validate_source") {
         for (auto k : {"objects", "files"})
@@ -119,52 +122,52 @@ Json run_request(const Json& req) {
                 unique(req[k],
                        std::string_view(k) == "objects" ? "object_id" : "name",
                        "/" + std::string(k));
-        return {{"valid", true}};
+        return object({{"valid", true}});
     }
     if (op == "validate_case") {
-        auto v = parse(req.at("raw").get<std::string>());
-        if (!v.is_object() || v.value("schema", "") != "chipcae.screen-case/1")
+        auto v = parse(req.at("raw").as<std::string>());
+        if (!v.is_object() || v.get_value_or<std::string>("schema", "") != "chipcae.screen-case/1")
             fail("INPUT_INVALID", "", "production case schema required; index helper prohibited");
-        return {{"valid", true}};
+        return object({{"valid", true}});
     }
     if (op == "index_adapter_test_only") {
         const auto& a = req.at("input");
-        auto nx = a.at("nx").get<int>(), ny = a.at("ny").get<int>(), nz = a.at("nz").get<int>();
-        Json rows = Json::array();
+        auto nx = a.at("nx").as<int>(), ny = a.at("ny").as<int>(), nz = a.at("nz").as<int>();
+        Value rows = array();
         if (nx <= 0 || ny <= 0 || nz <= 0 || nx > 100 || ny > 100 || nz > 100)
             fail("INPUT_INVALID", "/input", "invalid helper dimensions");
         for (int j = 0; j < ny; ++j)
             for (int i = 0; i < nx; ++i)
                 for (int k = 0; k < nz; ++k)
-                    rows.push_back({{"i", i},
-                                    {"j", j},
-                                    {"k", k},
-                                    {"原型下标", (i * ny + j) * nz + k},
-                                    {"v3下标", (j * nx + i) * nz + k}});
-        return {{"mappings", rows}};
+                    rows.push_back(object({{"i", i},
+                                           {"j", j},
+                                           {"k", k},
+                                           {"原型下标", (i * ny + j) * nz + k},
+                                           {"v3下标", (j * nx + i) * nz + k}}));
+        return object({{"mappings", rows}});
     }
     if (op == "contract_vectors")
         return contract_vectors(req);
     fail("UNSUPPORTED", "/op", "unknown offline operation");
 }
 std::string acceptance_request(std::string_view raw) {
-    Json out;
+    Value out;
     try {
         out = run_request(parse(raw));
     } catch (const Diagnostic& e) {
-        out = {{"diagnostics",
-                Json::array({{{"code", e.code},
-                              {"pointer", e.pointer},
-                              {"object", e.pointer.empty() ? "request" : e.pointer},
-                              {"reason", e.what()}}})}};
+        out = object({{"diagnostics",
+                       array({object({{"code", e.code},
+                                      {"pointer", e.pointer},
+                                      {"object", e.pointer.empty() ? "request" : e.pointer},
+                                      {"reason", e.what()}})})}});
     } catch (const std::exception& e) {
-        out = {{"diagnostics",
-                Json::array({{{"code", "INPUT_INVALID"},
-                              {"pointer", ""},
-                              {"object", "request"},
-                              {"reason", e.what()}}})}};
+        out = object({{"diagnostics",
+                       array({object({{"code", "INPUT_INVALID"},
+                                      {"pointer", ""},
+                                      {"object", "request"},
+                                      {"reason", e.what()}})})}});
     }
-    out["observations"] = {{"solver_calls", 0}, {"result_id_allocations", 0}};
-    return out.dump(-1, ' ', false, Json::error_handler_t::strict);
+    out["observations"] = object({{"solver_calls", 0}, {"result_id_allocations", 0}});
+    return canonical_bytes(out);
 }
 } // namespace chipcae::screen_compare::internal

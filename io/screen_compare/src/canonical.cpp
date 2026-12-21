@@ -50,23 +50,23 @@ std::string numeric(double v) {
     }
     return (negative ? "-" : "") + out;
 }
-void emit(const Json& v, std::string& out) {
+void emit(const Value& v, std::string& out) {
     if (v.is_object()) {
         out += '{';
         bool first = true;
-        for (auto it = v.begin(); it != v.end(); ++it) {
+        for (auto it = v.object_range().begin(); it != v.object_range().end(); ++it) {
             if (!first)
                 out += ',';
             first = false;
-            out += Json(it.key()).dump(-1, ' ', false, Json::error_handler_t::strict);
+            Value(it->key()).dump(out);
             out += ':';
-            emit(it.value(), out);
+            emit(it->value(), out);
         }
         out += '}';
     } else if (v.is_array()) {
         out += '[';
         bool first = true;
-        for (const auto& x : v) {
+        for (const auto& x : v.array_range()) {
             if (!first)
                 out += ',';
             first = false;
@@ -74,17 +74,17 @@ void emit(const Json& v, std::string& out) {
         }
         out += ']';
     } else if (v.is_number())
-        out += numeric(v.get<double>());
+        out += numeric(v.as<double>());
     else
-        out += v.dump(-1, ' ', false, Json::error_handler_t::strict);
+        v.dump(out);
 }
 } // namespace
-std::string canonical_bytes(const Json& v) {
+std::string canonical_bytes(const Value& v) {
     std::string out;
     emit(v, out);
     return out;
 }
-std::string typed_digest(std::string_view type, const Json& v) {
-    return digest(canonical_bytes(Json::array({type, "screen-c14n/1", v})));
+std::string typed_digest(std::string_view type, const Value& v) {
+    return digest(canonical_bytes(array({type, "screen-c14n/1", v})));
 }
 } // namespace chipcae::screen_compare::internal

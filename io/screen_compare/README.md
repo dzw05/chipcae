@@ -74,8 +74,8 @@ B owns quarantine, full dependency extraction and ledger changes. Snapshot
 fingerprints supplied by B must cover axes, method, properties, support,
 solver/PC/tolerance, process and transfer dependencies.
 
-Configure with CMake >=3.28, C++20, Python 3, and nlohmann_json >=3.11 provided
-through CMAKE_PREFIX_PATH or an existing package installation. Required missing
+Configure with CMake >=3.28, C++20, Python 3, and jsoncons provided
+by an existing target, CMAKE_PREFIX_PATH or the repository desktop headers. Required missing
 dependencies fail configuration. Only this leaf's CMake changes. For example:
 
 ```bash
