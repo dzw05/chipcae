@@ -376,8 +376,11 @@ J compute(const J& f, const std::string& item) {
         return numbers(sides);
     }
     if (item == "robin.series") {
-        double g = 2 * num(f["tensor"][0][2]) / (num(f["axes"]["z"][1]) - num(f["axes"]["z"][0]));
-        double h = num(f["boundary"]["top_h"]), t = num(f["boundary"]["cell_T"]),
+        const double area = (num(f["axes"]["x"][1]) - num(f["axes"]["x"][0])) *
+                            (num(f["axes"]["y"][1]) - num(f["axes"]["y"][0]));
+        double g =
+            2 * area * num(f["tensor"][0][2]) / (num(f["axes"]["z"][1]) - num(f["axes"]["z"][0]));
+        double h = area * num(f["boundary"]["top_h"]), t = num(f["boundary"]["cell_T"]),
                a = num(f["boundary"]["ambient_T"]);
         J r;
         r["B"] = 1 / (1 / g + 1 / h);
@@ -425,6 +428,20 @@ J compute(const J& f, const std::string& item) {
             const auto& c = cells[i];
             if (f.contains("selected_die") && c["die_id"] != f["selected_die"])
                 continue;
+            if (item == "readout.outside_spot_peak" && f.contains("spots")) {
+                bool covered = false;
+                for (const auto& spot : f["spots"].array_range()) {
+                    require(spot.size() == 2 || spot.size() == 6, "validation.reference");
+                    bool inside = true;
+                    for (std::size_t d = 0; d < spot.size() / 2; ++d) {
+                        const double x = num(c["center"][d]);
+                        inside = inside && x >= num(spot[2 * d]) && x < num(spot[2 * d + 1]);
+                    }
+                    covered = covered || inside;
+                }
+                if (covered)
+                    continue;
+            }
             double t = num(c["T"]), v = num(c["volume"]);
             sum += v * t;
             vol += v;
@@ -454,6 +471,7 @@ J compute(const J& f, const std::string& item) {
             r["candidates"] = candidates;
             return r;
         }
+        require(!candidates.empty(), "POINT_MISSING");
         return peak;
     }
     if (item == "neighbors.ids") {

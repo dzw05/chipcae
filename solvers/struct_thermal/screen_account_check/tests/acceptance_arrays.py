@@ -129,8 +129,8 @@ def vectors():
     # power is q times the tangential area, which differs for this non-square grid.
     for d,axis in enumerate(['x','y','z']):
         g=fixture(2,3,4)
-        for c in g['cells']: c['T']=300+2*c['center'][d]
-        g['equation']['x']=[c['T']-300 for c in g['cells']]
+        for c in g['cells']: c['T']=float(F(300)+2*F(c['center'][d]))
+        g['equation']['x']=[float(F(c['T'])-300) for c in g['cells']]
         g['boundary_conditions'][2*d]=dict(kind='dirichlet',temperature=300)
         g['boundary_conditions'][2*d+1]=dict(kind='dirichlet',temperature=300+2*g['axes'][axis][-1])
         for b in g['equation']['boundaries']:
@@ -143,7 +143,7 @@ def vectors():
     g=fixture()
     for i,q in enumerate([2,6]):
         g['sources'].append(dict(source_id='S'+str(i),die_id='A',kind='spot',power=q,bounds=[i,i+1,0,1,0,1]))
-        gm=[float(F(q)*F(2*i+1,2)),q/2,q/2]
+        gm=[float(F(q)*F(2*i+1,2)),float(F(q,2)),float(F(q,2))]
         g['source_parts'].append(dict(source=i,cv=i,volume=1,power=q,geometry_moment=gm,load_moment=gm))
         g['cells'][i].update(Q=q,T=301)
     g['equation'].update(x=[1,1],rhs=[4,4])
@@ -161,7 +161,7 @@ def vectors():
     g=fixture(1,1,1)
     for i,(lo,hi) in enumerate([(0,.5),(.25,.75)]):
         g['sources'].append(dict(source_id='S'+str(i),die_id='A',kind='spot',power=1,bounds=[lo,hi,0,1,0,1]))
-        g['source_parts'].append(dict(source=i,cv=0,volume=.5,power=1,geometry_moment=[(lo+hi)/2,.5,.5],load_moment=[.5,.5,.5]))
+        g['source_parts'].append(dict(source=i,cv=0,volume=.5,power=1,geometry_moment=[float((F(lo)+F(hi))/2),.5,.5],load_moment=[.5,.5,.5]))
     g['cells'][0].update(Q=2,T=301)
     g['equation'].update(x=[1],rhs=[4])
     g['boundary_conditions'][1]=dict(kind='dirichlet',temperature=300.5)
