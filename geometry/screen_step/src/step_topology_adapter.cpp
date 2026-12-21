@@ -24,6 +24,7 @@ namespace detail = geometry::detail;
 TopoDS_Shape body_shape(const detail::StepShape& source, std::string_view body) {
     auto tool = XCAFDoc_DocumentTool::ShapeTool(source.document->Main());
     TopoDS_Shape result;
+    std::size_t matches = 0;
     std::function<void(TDF_Label, std::string, TopLoc_Location)> visit;
     visit = [&](TDF_Label label, std::string prefix, TopLoc_Location parent) {
         Handle(TDataStd_Name) name;
@@ -44,14 +45,16 @@ TopoDS_Shape body_shape(const detail::StepShape& source, std::string_view body) 
         if (tool->GetComponents(definition, children)) {
             for (int i = 1; i <= children.Length(); ++i)
                 visit(children(i), path, location);
-        } else if (path == body)
+        } else if (path == body) {
+            ++matches;
             result = tool->GetShape(definition).Moved(location);
+        }
     };
     TDF_LabelSequence roots;
     tool->GetFreeShapes(roots);
     for (int i = 1; i <= roots.Length(); ++i)
         visit(roots(i), "", TopLoc_Location());
-    return result;
+    return matches == 1 ? result : TopoDS_Shape{};
 }
 } // namespace
 ResultV1 recognize_boxes(const ImportRequestV1& r) {

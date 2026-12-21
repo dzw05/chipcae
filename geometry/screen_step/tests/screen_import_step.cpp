@@ -1,6 +1,11 @@
+#include "../src/validation.hpp"
 #include "chipcae/screen_step/import_v1.hpp"
 #include "step_inspection.hpp"
 
+#include <TDF_LabelSequence.hxx>
+#include <TDataStd_Name.hxx>
+#include <XCAFDoc_DocumentTool.hxx>
+#include <XCAFDoc_ShapeTool.hxx>
 #include <algorithm>
 #include <bit>
 #include <chrono>
@@ -161,11 +166,17 @@ int main() {
         r.objects[0].bounds_um = {80, 160, 0, 160, 80, 160};
     });
     invalid("die die positive overlap", [](auto& r) { r.objects[2].bounds_um[0] = 80; });
-    invalid("block block positive overlap", [](auto& r) {
+    run("block block positive overlap", [&] {
+        auto r = base;
         auto b = r.objects[0];
         b.id = "B18";
         b.block_id = 18.0;
         r.objects.push_back(b);
+        r.placed.push_back({b.id, b.material, {}});
+        std::string reason;
+        require(resolve_materials_checked(r, reason).code == "INPUT_INVALID" &&
+                    reason == "positive overlap",
+                "expected overlap rejection: " + reason);
     });
     invalid("outside domain", [](auto& r) { r.objects[0].bounds_um[0] = -80; });
     invalid("not through layer", [](auto& r) { r.objects[0].bounds_um[5] = 40; });
@@ -181,7 +192,17 @@ int main() {
     invalid("duplicate identity", [](auto& r) { r.objects[2].id = r.objects[1].id; });
     invalid("ambiguous occurrence",
             [](auto& r) { r.objects[2].occurrence = r.objects[1].occurrence; });
-    invalid("no dies", [](auto& r) { r.objects.resize(1); });
+    run("no dies", [&] {
+        auto r = base;
+        r.objects.resize(1);
+        r.placed.resize(1);
+        std::string reason;
+        require(resolve_materials_checked(r, reason).code == "INPUT_INVALID" &&
+                    reason == "missing die",
+                "expected die-presence rejection: " + reason);
+        r.objects[0].die = true;
+        success(r);
+    });
     invalid("missing material evidence", [](auto& r) { r.material_evidence = false; });
     for (const std::string kind : {"rotation", "cylinder", "slanted", "chamfer", "hole"})
         run(kind + " unsupported no bbox", [&] {
@@ -343,6 +364,31 @@ int main() {
             std::iota(axis.begin(), axis.end(), 0.0);
         }
     });
+    run("positive extents volume underflow", [&] {
+        auto r = base;
+        for (auto& axis : r.axes_um)
+            for (auto& x : axis)
+                x *= 1e-150;
+        for (auto& o : r.objects)
+            for (auto& x : o.bounds_um)
+                x *= 1e-150;
+        require(resolve_materials(r).code == "INPUT_INVALID", "zero volume accepted");
+    });
+    run("duplicate topology paths rejected despite unique metadata", [&] {
+        auto r = fixture("nested");
+        auto tool = XCAFDoc_DocumentTool::ShapeTool(r.imported.source->document->Main());
+        TDF_LabelSequence roots, children, leaves;
+        tool->GetFreeShapes(roots);
+        tool->GetComponents(roots(1), children);
+        TDF_Label definition;
+        tool->GetReferredShape(children(1), definition);
+        tool->GetComponents(definition, leaves);
+        Handle(TDataStd_Name) name;
+        require(leaves(2).FindAttribute(TDataStd_Name::GetID(), name), "missing leaf name");
+        TDataStd_Name::Set(leaves(3), name->Get());
+        auto out = recognize_boxes(r);
+        require(out.code == "INPUT_INVALID" && out.boxes.empty(), "ambiguous topology accepted");
+    });
     struct rusage usage{};
     getrusage(RUSAGE_SELF, &usage);
     std::cout << "executed=" << executed << " planned=" << planned << " failed=" << failed
@@ -350,5 +396,5 @@ int main() {
               << usage.ru_maxrss * 1024L << " wall_s="
               << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()
               << '\n';
-    return failed || executed != planned || executed != 71 ? 1 : 0;
+    return failed || executed != planned || executed != 73 ? 1 : 0;
 }
