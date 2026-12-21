@@ -18,6 +18,30 @@ inline void require(bool condition, const std::string& why) {
     if (!condition)
         throw CodecError({"INTEGRITY_FAILED", attachments[0], "/files/0", why});
 }
+// ojson preserves insertion order, but I25 only assigns order to arrays.
+// Walk objects by key without serializing two copies of the complete package.
+inline bool same_value(const Json& a, const Json& b) {
+    if (a.is_object()) {
+        if (!b.is_object() || a.size() != b.size())
+            return false;
+        for (const auto& m : a.object_range())
+            if (!b.contains(m.key()) || !same_value(m.value(), b.at(m.key())))
+                return false;
+        return true;
+    }
+    if (a.is_array()) {
+        if (!b.is_array() || a.size() != b.size())
+            return false;
+        for (std::size_t i = 0; i < a.size(); ++i)
+            if (!same_value(a.at(i), b.at(i)))
+                return false;
+        return true;
+    }
+    if (a.is_double() && b.is_double())
+        return std::bit_cast<std::uint64_t>(a.as<double>()) ==
+               std::bit_cast<std::uint64_t>(b.as<double>());
+    return a == b;
+}
 inline void keys(const Json& j, std::initializer_list<const char*> names) {
     require(j.is_object() && j.size() == names.size(), "wrong object inventory");
     for (auto n : names)

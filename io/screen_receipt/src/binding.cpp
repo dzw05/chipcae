@@ -129,7 +129,7 @@ void validate_binding(const Json& b, const Json& context, const Json& version) {
            "model_id",
            "native_version",
            "native_calls"});
-    require(version == src.at("solver_version"), "solver identity");
+    require(same_value(version, src.at("solver_version")), "solver identity");
     for (auto key : {"case", "intent", "request", "start", "synced"})
         require(byte_hash(src.at(key).as_string_view()) ==
                     b.at(std::string(key) + "_sha256").as<std::string>(),
@@ -139,7 +139,7 @@ void validate_binding(const Json& b, const Json& context, const Json& version) {
          synced = parse_json(src.at("synced").as<std::string>()),
          request = parse_json(src.at("request").as<std::string>());
     require(intent.at("event") == "call_intent" && start.at("event") == "native_solve_started" &&
-                start.at("solver_version") == version,
+                same_value(start.at("solver_version"), version),
             "missing native evidence");
     keys(synced, {"schema", "attempt_id", "generation", "pid", "process_instance", "start_sha256"});
     match(b,
@@ -154,8 +154,8 @@ void validate_binding(const Json& b, const Json& context, const Json& version) {
            "capability_version",
            "checker_lock_sha256",
            "preview_sha256"});
-    require(request.at("preview_snapshot") == context.at("preview_snapshot") &&
-                request.at("budget") == context.at("submit_without_case").at("budget"),
+    require(same_value(request.at("preview_snapshot"), context.at("preview_snapshot")) &&
+                same_value(request.at("budget"), context.at("submit_without_case").at("budget")),
             "request snapshot");
     for (const Json* j :
          std::initializer_list<const Json*>{&intent, &start, &request.at("binding")})

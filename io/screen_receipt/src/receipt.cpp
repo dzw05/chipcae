@@ -85,7 +85,7 @@ void manifest(const fs::path& root, const Json& files) {
         if (f.at("path") != name)
             reject(name, key + "/path", "uncontrolled path");
         try {
-            require(f.at("bytes").is_int64() && file_record(root, name) == f,
+            require(f.at("bytes").is_int64() && same_value(file_record(root, name), f),
                     "size or raw digest mismatch");
         } catch (const std::exception& e) {
             reject(name, key, e.what());
@@ -173,7 +173,7 @@ void check_plan(const Json& input, const Json& context) {
     auto expected = command;
     for (auto k : {"op", "request_id", "preview_sha256"})
         expected.erase(k);
-    require(plan.at("context") == expected && command.at("op") == "submit" &&
+    require(same_value(plan.at("context"), expected) && command.at("op") == "submit" &&
                 command.at("schema") == "screen/1" &&
                 command.at("preview_sha256") == typed_hash("preview", plan),
             "preview binding");
@@ -423,7 +423,8 @@ Json request_binding(const Json& input, const Json& ctx) {
         auto bytes = origin.at(name).as_string_view();
         b[std::string(name) + "_sha256"] = byte_hash(bytes);
     }
-    require(parse_json(origin.at("case").as<std::string>()) == input && b.at("native_calls") == 1,
+    require(same_value(parse_json(origin.at("case").as<std::string>()), input) &&
+                b.at("native_calls") == 1,
             "input or call count");
     return b;
 }
@@ -510,7 +511,7 @@ Json write_receipt(const fs::path& root,
         auto binding = request_binding(input, context);
         auto& plan = context.at("preview_snapshot");
         auto& selection = plan.at("selection");
-        require(summary.at("selection") == selection, "model selection");
+        require(same_value(summary.at("selection"), selection), "model selection");
         bool functional = origin.at("native_version") == "synthetic-functional-only";
         bool partial = functional && selection.at("method") == "cc_struct_tpfa/1" &&
                        !geometry.contains("datasets");
@@ -589,14 +590,14 @@ Json read_receipt(const fs::path& attempt, const Json& input, const Json& contex
         manifest(root, receipt.at("files"));
         identity(input, context, receipt);
         check_plan(input, context);
-        require(parse_json(context.at("origin").at("case").as<std::string>()) == input,
+        require(same_value(parse_json(context.at("origin").at("case").as<std::string>()), input),
                 "authoritative case differs from input");
         require(receipt.at("result_hash") == typed_hash("result", receipt), "result digest");
         auto model = read_document(root / attachments[2]);
         auto binding = receipt.at("binding");
         validate_binding(binding, context, model.at("definition").at("solver_version"));
         auto& plan = context.at("preview_snapshot");
-        require(model.at("binding") == common(binding), "model binding");
+        require(same_value(model.at("binding"), common(binding)), "model binding");
         Tables data;
         for (int i = 0; i < 2; ++i)
             read_hdf(root / attachments[i], i == 1, model.at("binding"), data);
@@ -607,7 +608,7 @@ Json read_receipt(const fs::path& attempt, const Json& input, const Json& contex
         compare(pkg.data, data);
         auto rebuilt =
             model_file(input, plan, binding, pkg, model.at("definition").at("solver_version"));
-        require(rebuilt.to_string() == model.to_string(), "model definition or signatures");
+        require(same_value(rebuilt, model), "model definition or signatures");
         auto expected = report(input,
                                binding,
                                pkg,
@@ -630,7 +631,7 @@ Json read_receipt(const fs::path& attempt, const Json& input, const Json& contex
                     "stage");
         }
         expected.merge_or_update(subset(receipt, {"cost", "files", "result_hash"}));
-        require(expected.to_string() == receipt.to_string(), "receipt replay differs");
+        require(same_value(expected, receipt), "receipt replay differs");
         return Json{jsoncons::json_object_arg,
                     {{"receipt", receipt}, {"eligible", false}, {"publication_blocked", true}}};
     } catch (const CodecError&) {

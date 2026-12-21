@@ -38,7 +38,8 @@ Json parse_json(std::string_view bytes, const Limits& limits) {
                        ((kind == Event::int64_value || kind == Event::uint64_value) &&
                         std::abs(event.get<double>()) > 9007199254740991.)) {
                 invalid("unsafe integer");
-            } else if (kind == Event::double_value && !std::isfinite(event.get<double>()))
+            } else if (event.tag() == jsoncons::semantic_tag::bigdec ||
+                       (kind == Event::double_value && !std::isfinite(event.get<double>())))
                 invalid("nonfinite number");
             std::error_code ec;
             event.send_json_event(decoder, cursor.context(), ec);

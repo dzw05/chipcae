@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """One CTest, fixed manifest, independent oracles, no optional branches or skip status.
 
-The C++ test seam is deliberately empty in this TEST-FIRST commit. The request
+The request
 operations below describe test adapters, not a new public protocol. They must be
 wired to real leaf APIs in the implementation pass; no expected values are sent
 to that seam. A rejection counts only after its diagnostic and disk state match.
@@ -574,6 +574,12 @@ def conflicting_original(s):
                         root=root, path=str(root), expected_case=s.input, expected_context=context)
     require(result['errors'][0]['reason'] == 'authoritative case differs from input',
             'conflict did not reach direct case comparison')
+
+
+@case('hmm-manufactured-package')
+def hmm_package(s):
+    subprocess.run([sys.executable, '-B', str(Path(__file__).with_name('hmm_package.py')),
+                    s.driver, str(s.fixtures), str(s.output)], check=True, timeout=180)
 
 
 def main():

@@ -535,12 +535,12 @@ structured(const Json& input, const Json& selection, const Tables& supplied, boo
                    {"levels", Json(jsoncons::json_array_arg)}}};
     if (!functional) {
         auto mg = parse_json(supplied.at("/struct/mg").bytes);
-        require(mg.at("settings") == selection.at("settings") && !mg.at("levels").empty(),
+        require(same_value(mg.at("settings"), selection.at("settings")) && !mg.at("levels").empty(),
                 "missing MG settings or levels");
         for (auto& a : mg.at("arrays").array_range()) {
             auto path = a.at("path").as<std::string>();
             require(path.starts_with("/struct/mg_arrays/") &&
-                        a == supplied.at(path).descriptor(path) && !t.contains(path),
+                        same_value(a, supplied.at(path).descriptor(path)) && !t.contains(path),
                     "MG reference");
             t[path] = supplied.at(path);
         }
