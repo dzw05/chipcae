@@ -25,3 +25,7 @@ source_integral_test --bench measures a million-cell integration, wall time,
 whole-process peak RSS and OS swap count via getrusage. This same-process probe
 exchanges no serialized arrays. These are observations; formal memory evidence
 and signed numerical gates remain separate. Run via the authorized slot runner.
+
+The formal aggregate remains a separate N0 gate and is not this card's merge
+condition under the scope ruling. Preserve its nonzero result and original
+log when collecting both tests; a functional pass does not certify that gate.
