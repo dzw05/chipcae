@@ -1,4 +1,4 @@
-#include "chipcae/screen_step/import_v1.hpp"
+#include "validation.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -19,6 +19,11 @@ std::vector<double> decode_f8(const std::string& s) {
     return v;
 }
 ResultV1 resolve_materials(const ImportRequestV1& r) {
+    std::string reason;
+    return resolve_materials_checked(r, reason);
+}
+ResultV1 resolve_materials_checked(const ImportRequestV1& r, std::string& reason) {
+    reason.clear();
     const auto bad = [] { return ResultV1{"INPUT_INVALID", {}, {}, false}; };
     if (!r.material_evidence || r.placed.empty() || r.layers.empty() || r.materials.empty())
         return bad();
@@ -71,7 +76,7 @@ ResultV1 resolve_materials(const ImportRequestV1& r) {
                 return bad();
             volume *= b - a;
         }
-        if (!std::isfinite(volume))
+        if (!std::isfinite(volume) || volume <= 0)
             return bad();
         if (o.die)
             die = true;
@@ -93,8 +98,10 @@ ResultV1 resolve_materials(const ImportRequestV1& r) {
     }
     if (placed_ids != ids)
         return bad();
-    if (!die)
+    if (!die) {
+        reason = "missing die";
         return bad();
+    }
     for (std::size_t i = 0; i < r.objects.size(); ++i)
         for (std::size_t j = 0; j < i; ++j) {
             bool overlap = true;
@@ -102,8 +109,10 @@ ResultV1 resolve_materials(const ImportRequestV1& r) {
                 overlap &=
                     std::min(r.objects[i].bounds_um[2 * d + 1], r.objects[j].bounds_um[2 * d + 1]) >
                     std::max(r.objects[i].bounds_um[2 * d], r.objects[j].bounds_um[2 * d]);
-            if (overlap)
+            if (overlap) {
+                reason = "positive overlap";
                 return bad();
+            }
             // A retained occurrence cannot bind two independent original identities.
             if (r.objects[i].occurrence == r.objects[j].occurrence && r.objects[i].die &&
                 r.objects[j].die)
