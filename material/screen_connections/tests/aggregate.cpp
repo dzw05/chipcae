@@ -144,11 +144,13 @@ void run(const std::string& name,
                       name + " volume cell=" + std::to_string(index));
             }
 }
-void reject(const std::string& name, InputV1 in) {
+void reject(const std::string& name, InputV1 in, const std::string& reason = {}) {
     check(executed.insert(name).second, name + " unique execution");
     auto r = assess_v1(in);
     check(!r.accepted && !r.error.empty(), name + " explicit rejection");
     check(!r.conductance, name + " no fabricated G");
+    if (!reason.empty())
+        check(r.error == reason, name + " rejection reason");
 }
 } // namespace
 int main() {
@@ -173,6 +175,14 @@ int main() {
         in.features[0].upper_contact = std::nullopt;
         run("contact-only-unknown-" + std::to_string(first), in, {}, 0, 2, 0, std::nullopt);
     }
+    in = base();
+    in.projected = {{0, 0, 1, 2}};
+    in.features[0].copper = {{1, 0, 1.5, 1e-16}};
+    const auto tiny = assess_v1(in);
+    check(tiny.accepted && tiny.added_area.size() == 3, "tiny remainder accepted");
+    if (tiny.added_area.size() == 3)
+        check(tiny.added_area[0] > 0 && std::abs(tiny.added_area[0] - 5e-17) <= 5e-29,
+              "tiny positive unprojected remainder");
     in = base();
     in.projected = in.features[0].copper;
     run("already-projected-ring", in, {"V1"}, 2, 0, 0, 4);
@@ -300,9 +310,14 @@ int main() {
     run("distinct-parallel-thickness", in, {"V1", "distinct"}, 3, 0, 3, 6);
     in.features[1].first = 1;
     in.features[1].last = 3;
-    reject("different-overlapping-intervals", in);
+    in.model.vias[1].start_layer = "L1";
+    in.model.vias[1].end_layer = "L3";
+    in.model.vias[1].dielectric_layers = {2};
+    reject("different-overlapping-intervals", in, "unsupported differing connection intervals");
     in.features[0].last = 1;
-    reject("separate-intervals", in);
+    in.model.vias[0].end_layer = "L1";
+    in.model.vias[0].dielectric_layers.clear();
+    reject("separate-intervals", in, "unsupported differing connection intervals");
     in.features[0].upper_contact = false;
     in.features[1].upper_contact = false;
     in.features[1].copper = {{1, 0, 2, 2}};
@@ -312,7 +327,8 @@ int main() {
     in.model.vias[0].end_layer = "L1";
     in.features[0].last = 1;
     in.nx = in.ny = std::numeric_limits<unsigned>::max();
-    reject("two-layer-vector-capacity", in);
+    in.model.vias[0].dielectric_layers.clear();
+    reject("two-layer-vector-capacity", in, "cell count exceeds vector capacity");
     in = base();
     in.model.vias.clear();
     reject("missing-via-evidence", in);
