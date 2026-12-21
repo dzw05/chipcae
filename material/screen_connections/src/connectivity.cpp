@@ -213,9 +213,9 @@ ResultV1 assess_v1(const InputV1& in) {
                 }
             }
         }
-        const double total = area(all, domain), through = area(proven, domain);
+        const double through = area(proven, domain);
         out.through_area[k] = through;
-        out.residual_area[k] = total - through;
+        out.residual_area[k] = difference(all, proven, domain);
         out.added_area[k] = difference(proven, in.projected, domain);
         for (unsigned i = 0; i < in.nx; ++i)
             for (unsigned j = 0; j < in.ny; ++j) {
@@ -232,11 +232,23 @@ ResultV1 assess_v1(const InputV1& in) {
     }
     if (!out.connections.empty()) {
         // Supported parallel branches share both endpoints and the supplied length.
-        const double numerator =
-            in.conductivity * *std::max_element(out.through_area.begin(), out.through_area.end());
-        if (!std::isfinite(numerator) || !std::isfinite(numerator / in.length))
+        // Split exponents so neither multiplication nor division loses a representable result.
+        const double through = *std::max_element(out.through_area.begin(), out.through_area.end());
+        // Preserve the existing rejection contract for an overflowing physical numerator.
+        if (through > 1 && in.conductivity > std::numeric_limits<double>::max() / through)
             return reject("conductance overflow");
-        out.conductance = numerator / in.length;
+        int conductivity_exp = 0, area_exp = 0, length_exp = 0;
+        const double conductivity_fraction = std::frexp(in.conductivity, &conductivity_exp);
+        const double area_fraction = std::frexp(through, &area_exp);
+        const double length_fraction = std::frexp(in.length, &length_exp);
+        const double conductance =
+            std::scalbn(conductivity_fraction * area_fraction / length_fraction,
+                        conductivity_exp + area_exp - length_exp);
+        if (!std::isfinite(conductance))
+            return reject("conductance overflow");
+        if (through > 0 && conductance == 0)
+            return reject("conductance underflow");
+        out.conductance = conductance;
     }
     out.accepted = true;
     out.mapping = in.known_violation ? "FAIL" : "UNVERIFIED";
