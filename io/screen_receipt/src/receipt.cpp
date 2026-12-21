@@ -476,9 +476,10 @@ Json write_receipt(const fs::path& root,
                    const Json& context,
                    FaultHook hook) {
     auto start = Clock::now();
-    auto origin = context.value("origin", Json::object());
-    std::string id = origin.at("attempt_id");
+    std::string id;
     try {
+        const auto& origin = context.at("origin");
+        id = origin.at("attempt_id").get<std::string>();
         Publication tx(root, id, std::move(hook));
         tx.stage_case(input);
         check_plan(input, context);
@@ -562,6 +563,8 @@ Json read_receipt(const fs::path& attempt, const Json& input, const Json& contex
         manifest(root, receipt.at("files"));
         identity(input, context, receipt);
         check_plan(input, context);
+        require(parse_json(context.at("origin").at("case").get<std::string>()) == input,
+                "authoritative case differs from input");
         require(receipt.at("result_hash") == typed_hash("result", receipt), "result digest");
         auto model = read_document(root / attachments[2]);
         auto binding = receipt.at("binding");
