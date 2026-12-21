@@ -84,7 +84,8 @@ class Prototype {
     Measurements& m;
 
     Field collect(d::V field, bool bottom = false) {
-        n1::Field values;
+        // Grid::collect writes into caller-owned storage, including on the audit path.
+        n1::Field values(bottom ? order.forward.size() / level->grid.nz : order.forward.size());
         level->grid.collect(field, values, reduction, "collect", bottom);
         Field out(values.size());
         const auto step = bottom ? p.z.size() - 1 : 1;
@@ -230,6 +231,9 @@ public:
         } else {
             // Keep N1's native heat audit in addition to the independent
             // signed package balance and row replay.
+            native.source_W.resize(order.forward.size());
+            native.rhs.resize(order.forward.size());
+            native.rise.resize(order.forward.size());
             a.grid.collect(load, native.source_W, reduction, "source");
             a.grid.collect(b, native.rhs, reduction, "rhs");
             a.grid.collect(x, native.rise, reduction, "rise");
