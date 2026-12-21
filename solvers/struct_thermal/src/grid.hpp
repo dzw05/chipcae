@@ -9,6 +9,18 @@
 
 namespace chipcae::solvers::struct_thermal::detail {
 using V = DeviceField;
+
+// First-touch the entire allocation in parallel, including physical ghosts.
+// A default-initialized host View can use a single memset for arithmetic types.
+template <std::size_t N>
+V zero_field(const char (&label)[N], std::size_t size) {
+    V field(Kokkos::view_alloc(Kokkos::WithoutInitializing, label), size);
+    Kokkos::parallel_for("zero field", size, KOKKOS_LAMBDA(int i) { field(i) = 0.; });
+    return field;
+}
+
+using HostRange = Kokkos::RangePolicy<Kokkos::DefaultHostExecutionSpace>;
+
 template <class T>
 Kokkos::View<T*> upload(const std::vector<T>& host) {
     Kokkos::View<T*> result("table", host.size());
@@ -177,24 +189,22 @@ struct Grid {
         blocks.push_back(b);
     }
 
-    Field collect(V a, GlobalReduction& comm, const char* name, bool bottom = false) const {
+    void
+    collect(V a, Field& field, GlobalReduction& comm, const char* name, bool bottom = false) const {
         Timer total(timing, name);
-        Timer stage(detailed(timing), "collect_allocate");
-        Field field(nx * ny * (bottom ? 1 : nz));
-        stage.next("collect_mirror");
+        Timer stage(detailed(timing), "collect_mirror");
         auto host = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), a);
         stage.next("collect_copy");
         for (auto b : blocks)
-            for (int c = 0; c < b.columns(); ++c) {
+            Kokkos::parallel_for("collect columns", HostRange(0, b.columns()), [&](int c) {
                 int col = b.x(c) * ny + b.y(c);
                 if (bottom)
                     field[col] = host(b.base(c) - 1);
                 else
                     std::copy_n(host.data() + b.base(c), nz, field.data() + col * nz);
-            }
+            });
         stage.next("collect_assemble");
         comm.assemble(field);
-        return field;
     }
 };
 
@@ -204,15 +214,16 @@ struct Level {
     Grid grid;
     V gx, gy, gz, inv, u, b, tmp;
     explicit Level(Grid g)
-        : grid(std::move(g)), gx("gx", grid.size), gy("gy", grid.size), gz("gz", grid.size),
-          inv("z pivots", grid.size), u("correction", grid.size), b("residual", grid.size),
-          tmp("work", grid.size) {}
+        : grid(std::move(g)), gx(zero_field("gx", grid.size)), gy(zero_field("gy", grid.size)),
+          gz(zero_field("gz", grid.size)), inv(zero_field("z pivots", grid.size)),
+          u(zero_field("correction", grid.size)), b(zero_field("residual", grid.size)),
+          tmp(zero_field("work", grid.size)) {}
     Flux flux{};
     Kokkos::View<Row*> rows;
     void build_sparse();
     void factor();
     void apply(V x, V y, bool residual = false) const;
-    void sweep(int color) const;
+    void sweep(int color, bool from_zero = false) const;
 };
 
 mesh::Expected<Result> audit(const Problem&, const Options&, Result&&, Timing*);
