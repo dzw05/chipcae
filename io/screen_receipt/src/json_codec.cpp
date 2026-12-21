@@ -21,12 +21,12 @@ Json parse_json(std::string_view bytes, const Limits& limits) {
         for (; !cursor.done(); cursor.next()) {
             const auto& event = cursor.current();
             auto kind = event.event_type();
-            if (jsoncons::is_begin_container(kind)) {
+            if (kind == Event::begin_object || kind == Event::begin_array) {
                 if (++depth > limits.depth)
                     invalid("depth limit");
                 if (kind == Event::begin_object)
                     keys.emplace_back();
-            } else if (jsoncons::is_end_container(kind)) {
+            } else if (kind == Event::end_object || kind == Event::end_array) {
                 --depth;
                 if (kind == Event::end_object)
                     keys.pop_back();

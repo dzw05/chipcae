@@ -582,6 +582,23 @@ def hmm_package(s):
                     s.driver, str(s.fixtures), str(s.output)], check=True, timeout=180)
 
 
+@case('wide-versus-deep-json')
+def nesting(s):
+    wide = [[{}] for _ in range(300)]
+    result = s.ok('parse_json', raw_hex=json.dumps(wide).encode().hex())
+    require(result['value'] == wide, 'sibling arrays counted towards depth')
+    s.rejected('parse_json', 'INPUT_INVALID', 'json', '/',
+               raw_hex=(b'['*129 + b']'*129).hex())
+
+
+@case('jcs-large-binary64')
+def large_number(s):
+    raw = b'[1.0000000000000001e18]'
+    result = s.ok('canonical', raw_hex=raw.hex())
+    require(bytes.fromhex(result['utf8_hex']) == b'[1000000000000000100]',
+            'expected shortest round-trippable decimal significand')
+
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--driver',required=True)

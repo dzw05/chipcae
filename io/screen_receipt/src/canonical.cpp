@@ -49,7 +49,8 @@ std::string number(double value) {
     if (value == 0)
         return "0";
     char buffer[64];
-    const auto result = std::to_chars(buffer, buffer + sizeof(buffer), value);
+    const auto result =
+        std::to_chars(buffer, buffer + sizeof(buffer), value, std::chars_format::general);
     if (result.ec != std::errc{})
         throw std::runtime_error("number formatting failed");
     std::string s(buffer, result.ptr);

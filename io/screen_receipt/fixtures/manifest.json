@@ -151,5 +151,7 @@
   "million-records-4096-8191",
   "writer-missing-origin",
   "reader-conflicting-original-case",
-  "hmm-manufactured-package"
+  "hmm-manufactured-package",
+  "wide-versus-deep-json",
+  "jcs-large-binary64"
 ]
