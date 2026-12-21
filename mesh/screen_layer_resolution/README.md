@@ -14,7 +14,7 @@ cmake --build build/c1218-mesh-layer -j2
 ctest --test-dir build/c1218-mesh-layer --output-on-failure --no-tests=error -R '^screen_mesh_layer$'
 ```
 
-The aggregate executes 153 named vectors, catches each assertion separately,
+The aggregate executes 172 named vectors, catches each assertion separately,
 returns nonzero on any failure, and writes `screen_mesh_layer.results.txt` into
 the CTest working directory. There are no skip paths or expected-failure CTest
 properties. Empty or incomplete execution is an error. Both standalone use and
@@ -103,3 +103,8 @@ Inputs use metres, kelvin, W/(m K), W and W/(m² K). No contact resistance
 schema exists in this private version; only the exact `none` contact token is
 accepted. The f8 helper is a typed binary bit-pattern roundtrip; it does not define
 an independent file-container protocol.
+
+Resume verification: the original 149 RED acceptance vectors are retained. The
+aggregate now includes 23 additional review regressions for independent boundary
+powers, thin-layer conductance, reported jump errors and malformed mesh records.
+The aggregate requires all 172 cases to execute; missing cases fail the run.
