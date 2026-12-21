@@ -55,10 +55,11 @@ RFC 8785's UTF-16 object-key ordering. That interpretation has fixture coverage
 but still needs format compatibility approval. screen-c14n/1 uses distinct
 [type, version, payload] triplets; raw hashes never substitute for either domain.
 
-Comparison output lives under SHA-256(project/id) subdirectories. A private
+Comparison output lives under SHA-256(project/id) subdirectories. If either ID
+contains a slash, the preimage is the canonical JSON pair of IDs instead. A private
 pending directory is populated and renamed to publish request, assessment,
-evidence and record together. The record binds evidence by digest. Reads check
-assessment and evidence bytes. Identical normalized requests return the original
+evidence and record together. The record binds evidence by digest. A replay rechecks the raw results and attachments, then verifies the entire
+record, assessment and evidence against their reconstructed canonical bytes. Identical normalized requests return the original
 assessment; changed baseline, limit or rule returns REQUEST_CONFLICT before
 writing. This is a local single-writer store, not B's durable publication
 transaction or a trusted multi-user store. It does not fsync or isolate ledger
@@ -91,14 +92,26 @@ Use the shared build shim first in PATH where required. The entry-mode harness
 configures standalone and external-parent add_subdirectory builds without
 changing root CMake. Exactly one CTest is registered, screen_coupling_compare,
 labels screen;M5;numerical, TIMEOUT=900+144*5=1620 s printed at configure time.
-All 144 prewritten acceptance branches remain mandatory and unchanged. They
-record wall time, bytes, child peak RSS and failure costs in branches.json;
-live step RSS is explicitly unavailable after child exit. These measurements
-cover leaf overhead only, not whole-chain resource or performance gates.
+All 144 prewritten acceptance branches remain mandatory and unchanged.
+The supplementary tools/check_integrity.py takes the offline executable and
+fixture directory as arguments. Run it from a build directory. It checks
+rehashed malformed documents, invalid dependency records and replay corruption.
 
-Separate outstanding evidence: Apple clang arm64 compilation, boundaries §§5–7
-full legacy compatibility runs, production B integration, externally countersigned
-method/threshold evidence, CUDA and complete-process performance measurements.
-No full solver or protected compatibility target is built by this leaf. The
-required BF1 verifier currently rejects the brief before dispatch with
-"ambiguous leaf test directory"; local acceptance does not imply BF1 acceptance.
+The original branches.json reports aggregate child high-water marks through
+each case. Individual child RSS is unavailable from that file. For Linux leaf
+cost evidence run the configured ./screen-compare-cost in the build directory
+via the shared benchmark slot. It needs external GNU time. Each invocation
+consumes one synthetic request with the same arguments as the acceptance
+adapter. The script saves screen-compare-cost.json in BF1_RESULTS or the
+build directory, including driver and fixture hashes, per-request bytes,
+wall time and rejection cost. GNU time measures the whole child lifetime.
+The --profile CLI flag writes stage durations and Linux VmRSS to stderr
+at the end of input, parsing, evaluation and output. The largest sampled
+stage is only an observation. The exact instant of the lifetime peak is
+unknown. The two RSS sources have different sampling and accounting rules.
+
+Apple clang arm64 compilation, full legacy compatibility, production B
+integration, externally countersigned method and threshold evidence, CUDA
+and full-process performance each require independent evidence. The leaf
+build includes no legacy solver targets. Formal BF1 acceptance is separate
+from these local checks.

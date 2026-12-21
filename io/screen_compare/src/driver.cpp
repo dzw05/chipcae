@@ -158,10 +158,13 @@ Value run_request(const Value& req) {
         return contract_vectors(req);
     fail("UNSUPPORTED", "/op", "unknown offline operation");
 }
-std::string acceptance_request(std::string_view raw) {
+Value dispatch(std::string_view raw, const std::function<void(std::string_view)>& stage) {
     Value out;
     try {
-        out = run_request(parse(raw));
+        auto request = parse(raw);
+        if (stage)
+            stage("parse");
+        out = run_request(request);
     } catch (const Diagnostic& e) {
         out = object({{"diagnostics",
                        array({object({{"code", e.code},
@@ -176,6 +179,9 @@ std::string acceptance_request(std::string_view raw) {
                                       {"reason", e.what()}})})}});
     }
     out["observations"] = object({{"solver_calls", 0}, {"result_id_allocations", 0}});
-    return canonical_bytes(out);
+    return out;
+}
+std::string acceptance_request(std::string_view raw) {
+    return canonical_bytes(dispatch(raw, {}));
 }
 } // namespace chipcae::screen_compare::internal

@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <functional>
 #include <jsoncons/json.hpp>
 #include <ostream>
 #include <stdexcept>
@@ -61,5 +62,6 @@ Value read_comparison(std::string_view);
 std::string write_comparison(Value&);
 Value audit_reuse(const Value&);
 Value run_request(const Value&);
+Value dispatch(std::string_view, const std::function<void(std::string_view)>&);
 std::string acceptance_request(std::string_view);
 } // namespace chipcae::screen_compare::internal
