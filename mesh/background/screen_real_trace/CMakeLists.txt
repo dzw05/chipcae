@@ -43,9 +43,8 @@ function(trace_source_dependencies)
 endfunction()
 
 set(_trace_source_cache "")
-if(NOT TARGET chipcae_mesh_background AND DEFINED chipcae_DIR)
-    find_package(chipcae CONFIG REQUIRED)
-elseif(NOT TARGET chipcae_mesh_background)
+# Internal dependencies come from the reviewed repository sources.
+if(NOT TARGET chipcae_mesh_background)
     if(NOT EXISTS "${CHIPCAE_TRACE_ROOT}/mesh/background/src/trace_mapping.cpp")
         message(FATAL_ERROR "Missing reviewed map_traces source in CHIPCAE_TRACE_ROOT")
     endif()
