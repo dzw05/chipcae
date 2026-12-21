@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <random>
 #include <stdexcept>
 
 namespace chipcae::screen_compare::v1 {
@@ -160,7 +161,27 @@ std::string_view ax_status(const Delta& d) {
                           : d.relative_l2 && *d.relative_l2 >= 0 && *d.relative_l2 <= 1e-12;
     return pass ? "PASS" : "FAIL";
 }
+Field uniform_probe(std::size_t cells) {
+    // Use the top 53 bits explicitly for identical samples across standard libraries.
+    std::mt19937_64 engine(probe_seed);
+    Field x(cells);
+    for (double& v : x)
+        v = static_cast<double>(engine() >> 11) * 0x1p-52 - 1.;
+    return x;
+}
+
+bool attainable(long double rho) {
+    constexpr long double u = 0x1p-53L, gamma7 = 7 * u / (1 - 7 * u);
+    return rho >= 0 && 2 * gamma7 * rho <= 1e-12L;
+}
+
+bool strict_residual(double relative) {
+    return relative >= 0 && relative <= 1e-12;
+}
+
 OperatorCheck compare_ax(const Field& a, const Field& b) {
+    if (a.empty() || a.size() != b.size())
+        return {{}, 1e-12, operator_rule, false, "FAIL"};
     for (const auto* field : {&a, &b})
         for (double value : *field)
             if (!std::isfinite(value))

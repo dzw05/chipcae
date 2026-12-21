@@ -1,4 +1,5 @@
 #include "backend_v1.hpp"
+#include "core_build.hpp"
 #include "driver.hpp"
 #include "sha256_stream.hpp"
 
@@ -112,6 +113,8 @@ Json solution(const Solve& s) {
     j["ordinary_relative"] = number(s.ordinary_relative);
     j["compensated_relative"] = s.zero_rhs ? Json::null() : number(s.audit.original_relative);
     j["replay_relative"] = number(s.replay_relative);
+    j["independent_gate"] =
+        s.zero_rhs ? s.gates.residual : (strict_residual(s.replay_relative) ? "PASS" : "FAIL");
     j["replay_source"] = delta(s.replay_source);
     j["replay_flux"] = delta(s.replay_flux);
     j["replay_residual"] = delta(s.replay_residual);
@@ -155,6 +158,10 @@ void save(const std::filesystem::path& directory,
         "b3018a272d53166f90fbb9db0cbfbfb49ccef54219e8d8454852cc1cf5f5b74f";
     j["operator_diagnostic_only"] = false;
     j["operator_criterion"] = 1e-12;
+    j["core_build"] = core_build;
+    j["probe_seed"] = probe_seed;
+    j["probe_distribution"] = "mt19937_64 top 53 bits U[-1,1)";
+    j["independent_criterion"] = 1e-12;
     j["wall_s"] = report.elapsed_s;
     j["parent_peak_rss_bytes"] = report.peak_rss_bytes;
     j["reference_K"] = plan.grid.reference_K;
@@ -197,6 +204,14 @@ void save(const std::filesystem::path& directory,
     for (auto& row : report.matched) {
         Json entry;
         entry["mode"] = row.mode;
+        Json bounds(jsoncons::json_array_arg);
+        for (double rho : row.rho) {
+            Json bound;
+            bound["rho"] = number(rho);
+            bound["status"] = attainable(rho) ? "PASS" : "FAIL";
+            bounds.push_back(std::move(bound));
+        }
+        entry["higham"] = std::move(bounds);
         entry["measurements"] = measurements(row.measured);
         entry["geometry_conductance"] = delta(row.replay_conductance);
         entry["geometry_ax"] = deltas(row.replay_ax);

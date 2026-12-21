@@ -1,4 +1,5 @@
 #include "backend_v1.hpp"
+#include "core_build.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -32,7 +33,7 @@ bool measured(const Row& row) {
     const auto& m = row.measured;
     if (m.precision != "binary64" || m.threads != 2 || m.pc.empty() || m.hardware.empty() ||
         m.compiler.empty() || m.backend.empty() || m.transfer.empty() || m.hierarchy.empty() ||
-        m.solver_revision != SCREEN_N1_REVISION || m.max_iterations != 120 ||
+        m.solver_revision != core_revision || m.max_iterations != 120 ||
         !bits(m.tolerance, 3e-10) || !m.process || !m.peak_rss_bytes ||
         !m.exchange_bytes.value_or(0) || !m.operator_bytes || m.applies != row.ax_W.size() ||
         m.solves != row.solutions.size() || m.pc_builds != m.solves ||
@@ -72,10 +73,21 @@ bool bound(const Row& row, const RunPlanV1& plan, const Row& base) {
         auto& s = row.solutions[i];
         if (!bits(s.power_scale, plan.power_scales[i]) || !s.native_converged || !s.native_audit ||
             !s.failure.empty() || !field(s.source_W, n) || !field(s.rise_K, n) ||
-            !field(s.flux_W, 6 * n) || !same(s.rhs_W, s.source_W) ||
+            !field(s.flux_W, 6 * n) || !field(s.rhs_W, n) ||
+            !same(s.rhs_W, base.solutions.at(i).rhs_W) ||
             !same(s.source_W, base.solutions.at(i).source_W) || s.iterations < 0 ||
             s.iterations > row.measured.max_iterations)
             return false;
+        // With no volumetric sources a scaled boundary rise supplies the RHS.
+        const auto nz = n / columns;
+        const double rise = plan.grid.ambient_K - plan.grid.bottom_K;
+        for (std::size_t c = 0; c < n; ++c) {
+            double expected = s.source_W[c];
+            if (c % nz == nz - 1 && !std::is_eq(rise <=> 0.))
+                expected = s.power_scale * (rise * g.top[c / nz]);
+            if (!bits(s.rhs_W[c], expected))
+                return false;
+        }
     }
     return true;
 }
@@ -103,7 +115,8 @@ bool equal_delta(const Delta& x, const Delta& y) {
 bool intact(const Row& row, const RunPlanV1& plan) {
     auto copy = row;
     replay(copy, plan);
-    if (!equal_delta(row.replay_conductance, copy.replay_conductance) ||
+    if (!same(row.rho, copy.rho) || !std::ranges::all_of(row.rho, attainable) ||
+        !equal_delta(row.replay_conductance, copy.replay_conductance) ||
         !std::ranges::equal(row.replay_ax, copy.replay_ax, equal_delta))
         return false;
     for (std::size_t i = 0; i < row.solutions.size(); ++i) {

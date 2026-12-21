@@ -1,3 +1,4 @@
+#include "backend_v1.hpp"
 #include "driver.hpp"
 
 #include <algorithm>
@@ -349,13 +350,7 @@ RunPlanV1 synthetic_plan(std::string_view raw, std::string_view cells, std::stri
     if (scenario != "cold")
         plan.power_scales.push_back(scenario == "multi_rhs" ? .5 : 1.);
     auto n = plan.grid.k_W_mK.size();
-    plan.probes = {Field(n), Field(n, 1.), Field(n), Field(n, 1.)};
-    plan.probes[0][n / 2 + 1] = 1;
-    for (std::size_t c = 0; c < n; ++c) {
-        plan.probes[2][c] = c % 2 ? -1. : 1.;
-        if (c % 3 == 1)
-            plan.probes[3][c] = std::nextafter(1., 2.);
-    }
+    plan.probes.push_back(uniform_probe(n));
     return plan;
 }
 } // namespace chipcae::screen_compare::v1

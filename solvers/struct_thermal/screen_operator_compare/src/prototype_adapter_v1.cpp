@@ -1,4 +1,5 @@
 #include "backend_v1.hpp"
+#include "core_build.hpp"
 #include "grid.hpp"
 #include "limits.hpp"
 #include "source.hpp"
@@ -8,7 +9,7 @@
 #include <sys/utsname.h>
 #include <unistd.h>
 
-// Private externally linked functions at the pinned N1 timing revision.
+// Private external symbols of the in-tree structured thermal core.
 // The signatures and Level layout are checked by source hashes and linkage.
 namespace chipcae::solvers::struct_thermal::detail {
 void assemble(const Problem&, Level&, V, V, Operator);
@@ -35,6 +36,9 @@ IndexMap indices(std::size_t nx, std::size_t ny, std::size_t nz) {
                 m.forward[c] = p;
                 m.inverse[p] = c;
             }
+    for (std::size_t i = 0; i < m.forward.size(); ++i)
+        if (m.inverse.at(m.forward[i]) != i || m.forward.at(m.inverse[i]) != i)
+            throw std::runtime_error("non-invertible CV mapping");
     return m;
 }
 
@@ -72,7 +76,7 @@ n1::Problem translate(const ComparisonInputV1& grid, const IndexMap& order) {
     return p;
 }
 
-class Prototype {
+class CoreAdapter {
     n1::Problem p;
     n1::Options options;
     IndexMap order;
@@ -120,7 +124,7 @@ class Prototype {
     }
 
 public:
-    explicit Prototype(Measurements& measurements) : m(measurements) {}
+    explicit CoreAdapter(Measurements& measurements) : m(measurements) {}
 
     void prepare(const ComparisonInputV1& grid, std::string_view mode) {
         const auto start = Clock::now();
@@ -168,7 +172,7 @@ public:
             g.top.push_back(std::exchange(g.positive[2][i], 0.));
     }
 
-    void apply(const Field& x, Row& row) {
+    void verify_mode() const {
         auto& a = *level;
         // PCG constructs ELL7 after setting the negative halos. Exercise
         // the *same* prepared representation in this separate probe pass.
@@ -177,6 +181,11 @@ public:
                                              : n1::Operator::stencil;
         if (actual != options.op)
             throw std::runtime_error("operator substitution");
+    }
+
+    void apply(const Field& x, Row& row) {
+        verify_mode();
+        auto& a = *level;
         d::V in("probe", a.grid.size), out("product", a.grid.size);
         auto host = Kokkos::create_mirror_view(in);
         for (auto b : a.grid.blocks)
@@ -216,6 +225,7 @@ public:
         Kokkos::fence();
         m.solve_s += elapsed(start);
         ++m.solves;
+        verify_mode();
         record_pc(native);
         auto audit_start = Clock::now();
         s.iterations = native.iterations;
@@ -252,6 +262,7 @@ public:
                 }
             };
             auto scaled = p;
+            scaled.ambient_K = p.bottom_K + scale * (p.ambient_K - p.bottom_K);
             for (auto& src : scaled.sources)
                 src.watts *= scale;
             auto result = d::audit(scaled, audit_options, std::move(native), nullptr);
@@ -294,7 +305,8 @@ bool valid(const RunPlanV1& plan) {
         return false;
     auto positive = [](double v) { return v > 0 && std::isfinite(v); };
     if (!positive(g.bottom_K) || !positive(g.h_W_m2K) ||
-        !std::is_eq(g.bottom_K <=> g.reference_K) || !std::is_eq(g.bottom_K <=> g.ambient_K))
+        !std::is_eq(g.bottom_K <=> g.reference_K) || !positive(g.ambient_K) ||
+        (!g.sources.empty() && !std::is_eq(g.bottom_K <=> g.ambient_K)))
         return false;
     auto nx = axes[0].size() - 1, ny = axes[1].size() - 1, nz = axes[2].size() - 1;
     if (!d::dimensions(nx, ny, nz, n1::default_max_cells) || g.k_W_mK.size() != nx * ny * nz)
@@ -307,7 +319,8 @@ bool valid(const RunPlanV1& plan) {
             !std::ranges::all_of(x, [](double v) { return std::isfinite(v); }))
             return false;
     for (double scale : plan.power_scales)
-        if (!std::isfinite(scale) || scale < 0)
+        if (!std::isfinite(scale) || scale < 0 ||
+            !positive(g.bottom_K + scale * (g.ambient_K - g.bottom_K)))
             return false;
     auto p = translate(g, indices(nx, ny, nz));
     if (!d::fits_levels(p, {}))
@@ -343,13 +356,13 @@ Row execute(const RunPlanV1& plan, std::string_view mode) {
     m.compiler = __VERSION__;
     m.precision = "binary64";
     m.process = getpid();
-    m.solver_revision = SCREEN_N1_REVISION;
+    m.solver_revision = core_revision;
     m.setup_s = m.pc_s = m.apply_s = m.solve_s = m.audit_s = 0;
     Kokkos::ScopeGuard scope(Kokkos::InitializationSettings().set_num_threads(2));
     m.threads = Kokkos::DefaultExecutionSpace().concurrency();
     m.backend = std::string(Kokkos::DefaultExecutionSpace::name()) + " Kokkos " +
                 std::to_string(KOKKOS_VERSION);
-    Prototype backend(m);
+    CoreAdapter backend(m);
     for (double scale : plan.power_scales) {
         if (row.solutions.empty() || plan.scenario == "reassemble")
             backend.prepare(plan.grid, mode);
