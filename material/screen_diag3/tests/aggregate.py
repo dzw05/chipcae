@@ -188,6 +188,31 @@ for name, prisms in [('horizontal', [[0, 0, 0, 8, 1, 1]]),
     if name in ['slit', 'islands']:
         case('MAP.bridge.' + name, 'mapping', dict(prisms=prisms, cells=cells, claimed_bridge=True),
              dict(status='FAIL', bridge=False))
+# Empty copper must not bypass validation of the cell geometry.
+case('MAP.empty_valid', 'mapping',
+     dict(prisms=[], cells=[[0, 0, 0, 1, 1, 1]], projected=[0]), dict(mapping='PASS'))
+for cell in [[1, 0, 0, 0, 1, 1], [0, 0, 0, 'Infinity', 1, 1]]:
+    case('MAP.empty_invalid.' + str(cell), 'mapping',
+         dict(prisms=[], cells=[cell], projected=[0]), dict(status='INPUT_INVALID'))
+for axis in range(3):
+    prism = [0, 0, 0, 1, 1, 1]
+    prism[axis+3] = 0
+    case('MAP.degenerate.' + str(axis), 'mapping',
+         dict(prisms=[prism], cells=cells, claimed_bridge=True,
+              endpoints=[prism, prism]), dict(status='INPUT_INVALID'))
+
+# RFC 8785 Appendix B binary64 values and independent decimal spellings.
+for bits, spelling in [
+        ('43abc16d674ec801', '1000000000000000100'),
+        ('0000000000000001', '5e-324'),
+        ('8000000000000000', '0'),
+        ('7fefffffffffffff', '1.7976931348623157e+308'),
+        ('444b1ae4d6e2ef50', '1e+21'),
+        ('3eb0c6f7a0b5ed8d', '0.000001')]:
+    value = struct.unpack('>d', bytes.fromhex(bits))[0]
+    case('CANONICAL.' + bits, 'canonical', dict(value=value),
+         dict(status='PASS', canonical=spelling))
+
 case('MAP.overlap', 'mapping',
      dict(prisms=[[0, 0, 0, 1, 1, 1]]*2, cells=[[0, 0, 0, 1, 1, 1]], projected=[2]),
      dict(status='INPUT_INVALID'))

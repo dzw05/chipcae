@@ -41,7 +41,7 @@ std::string canonical(const J& x) {
         if (v == 0)
             return "0";
         char buffer[64];
-        auto result = std::to_chars(buffer, buffer + 64, v);
+        auto result = std::to_chars(buffer, buffer + 64, v, std::chars_format::scientific);
         if (result.ec != std::errc{})
             throw std::invalid_argument("number encoding");
         std::string n(buffer, result.ptr);
@@ -328,6 +328,11 @@ jsoncons::json evaluate(const J& q, std::span<const MaterialParams> materials) {
             r["cells"] = q.at("cells");
             return r;
         }
+        if (op == "canonical") {
+            auto r = status("PASS");
+            r["canonical"] = canonical(q.at("value"));
+            return r;
+        }
         if (op == "roundtrip") {
             auto bits = std::bit_cast<std::uint64_t>(q.at("value").as<double>());
             std::ostringstream s;
@@ -420,7 +425,7 @@ jsoncons::json evaluate(const J& q, std::span<const MaterialParams> materials) {
                     for (std::size_t a = 0; a < 3; ++a)
                         if (!std::isfinite(p[a].as<double>()) ||
                             !std::isfinite(p[a + 3].as<double>()) ||
-                            p[a + 3].as<double>() < p[a].as<double>())
+                            p[a + 3].as<double>() <= p[a].as<double>())
                             return status("INPUT_INVALID");
                     for (std::size_t j = 0; j < i; ++j) {
                         bool overlap = true;
@@ -436,6 +441,12 @@ jsoncons::json evaluate(const J& q, std::span<const MaterialParams> materials) {
                 for (const auto& c : q.at("cells").array_range()) {
                     if (c.size() != 6)
                         return status("INPUT_INVALID");
+                    // Validate cells even when there are no copper prisms.
+                    for (std::size_t a = 0; a < 3; ++a)
+                        if (!std::isfinite(c[a].as<double>()) ||
+                            !std::isfinite(c[a + 3].as<double>()) ||
+                            c[a + 3].as<double>() < c[a].as<double>())
+                            return status("INPUT_INVALID");
                     double total = 0;
                     for (const auto& p : q.at("prisms").array_range()) {
                         if (p.size() != 6)
