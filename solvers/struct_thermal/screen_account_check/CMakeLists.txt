@@ -23,5 +23,9 @@ if(CHIPCAE_BUILD_TESTS)
   add_test(NAME screen_account_check
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_cases.py
       $<TARGET_FILE:screen_account_check_cli> ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/cases.json)
+  add_test(NAME screen_account_check_review_regressions
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/review_regressions.py
+      $<TARGET_FILE:screen_account_check_cli> ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/cases.json)
+  set_tests_properties(screen_account_check_review_regressions PROPERTIES TIMEOUT 120 LABELS "screen;M3;tierA;numerical")
   set_tests_properties(screen_account_check PROPERTIES TIMEOUT 120 LABELS "screen;M3;tierA;numerical")
 endif()

@@ -252,8 +252,13 @@ void mutation(const J& f) {
         for (std::size_t i = 0; i < v.size(); ++i)
             require(v[i] == f["cells"][i]["Q"], "source.total");
     } else if (key == "source_die_ids") {
+        require(v.is_array() && v.size() == f["sources"].size(), "source.per_die");
+        std::map<std::string, double> supplied, deposited;
         for (std::size_t i = 0; i < v.size(); ++i)
-            require(v[i] == f["sources"][i]["die_id"], "source.per_die");
+            supplied[str(v[i])] += num(f["sources"][i]["power"]);
+        for (const auto& cell : f["cells"].array_range())
+            deposited[str(cell["die_id"])] += num(cell["Q"]);
+        require(supplied == deposited, "source.per_die");
     } else if (key == "load_moment")
         require(v == numbers(moment(f)), "source.load_moment");
     else if (key == "rhs")
