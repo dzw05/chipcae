@@ -184,6 +184,25 @@ int main() {
         check(tiny.added_area[0] > 0 && std::abs(tiny.added_area[0] - 5e-17) <= 5e-29,
               "tiny positive unprojected remainder");
     in = base();
+    in.features.push_back({"unproven", 0, 2, {{1.5, 0, 2, 1e-16}}, false, false});
+    executed.insert("mixed-tiny-positive-residual");
+    const auto mixed = assess_v1(in);
+    check(mixed.accepted && mixed.residual_area.size() == 3, "mixed residual accepted");
+    if (mixed.residual_area.size() == 3)
+        for (std::size_t k = 0; k < 2; ++k)
+            check(mixed.residual_area[k] > 0 && std::abs(mixed.residual_area[k] - 5e-17) <= 5e-29,
+                  "mixed tiny positive residual layer=" + std::to_string(k));
+    in = base();
+    in.features[0].copper = {{0, 0, 1e-15, 1e-15}};
+    in.conductivity = in.length = 1e-300;
+    executed.insert("scaled-representable-conductance");
+    const auto scaled = assess_v1(in);
+    check(scaled.accepted && scaled.conductance && *scaled.conductance > 0 &&
+              std::abs(*scaled.conductance - 1e-30) <= 1e-42,
+          "scaled representable conductance 1e-30");
+    in.length = 1;
+    reject("unrepresentable-conductance", in, "conductance underflow");
+    in = base();
     in.projected = in.features[0].copper;
     run("already-projected-ring", in, {"V1"}, 2, 0, 0, 4);
     in = base();
@@ -369,7 +388,7 @@ int main() {
     in = base();
     in.model.layers[0].thickness_m = std::numeric_limits<double>::max();
     reject("cell-volume-overflow", in);
-    check(executed.size() == 74, "coverage manifest: all 74 vectors executed");
+    check(executed.size() == 77, "coverage manifest: all 77 vectors executed");
     rusage usage{};
     getrusage(RUSAGE_SELF, &usage);
     std::cout << "vectors=" << executed.size() << " failures=" << failures << " wall_s="
