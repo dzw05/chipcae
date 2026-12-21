@@ -11,12 +11,14 @@
 回读需要在尝试目录的上级创建临时目录的权限。调用方负责保证尝试目录独占。
 
 - context 保存 submit_without_case、preview_snapshot 和外部原件。origin 中 case、
-  request、intent、start、synced 为原始 UTF-8 字节串。非合成调用需要外部核签的
+  request、intent、start、synced 为原始 UTF-8 字节串。intent 和 start 各含 time_utc。
+  请求原件包含实际合并测点，回读核对原提交的测点和全部出处。非合成调用需要外部核签的
   方法原件及两方摘要。库比较摘要和身份，外部签署者身份认证由上层负责。
 - geometry.datasets 的每项给出 path、dtype、shape、data。数值按逻辑行序展开。
   HDF5 读写按行切成有限大小的块。结构化方法按轴、输入材料及块重建隐式行和
   面方向。HMM 保留局部面和 CSR 行内顺序，复核边界消元、原行、载荷及恢复。
-- 聚合 CTest 保持原 150 项清单。额外的 screen_receipt_hmm_regression 构建目标
+- 聚合 CTest 逐项执行 fixtures/manifest.json，包括原有全部断言。
+  其中的 HMM 回归也可用 screen_receipt_hmm_regression 构建目标单独运行，
   验证单胞制造系统的 HMM 编解码、破坏行、重封的元数据及非中心测点。
   单胞仅用于核验代数关系，不用于产品算例准入。
 - 合成驱动提供标明 synthetic-functional-only 的过程标识。结构化样本仅有部分

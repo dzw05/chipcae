@@ -520,6 +520,7 @@ Json write_receipt(const fs::path& root,
         id = origin.at("attempt_id").as<std::string>();
         Publication tx(root, id, std::move(hook));
         tx.stage_case(input);
+        validate_case(input);
         check_plan(input, context);
         auto binding = request_binding(input, context);
         auto& plan = context.at("preview_snapshot");
@@ -548,11 +549,12 @@ Json write_receipt(const fs::path& root,
                     require(geometry.at("cells").at(c).at(k) == pkg.cells.at(c).at(k),
                             std::string("input support differs: ") + k);
         }
-        require(input.get_value_or<Json>("material_blocks", Json(jsoncons::json_array_arg)) ==
-                        summary.at("material_blocks") &&
-                    input.get_value_or<Json>("material_evidence", Json(nullptr)) ==
-                        summary.at("material_evidence"),
-                "material evidence");
+        require(
+            same_value(input.get_value_or<Json>("material_blocks", Json(jsoncons::json_array_arg)),
+                       summary.at("material_blocks")) &&
+                same_value(input.get_value_or<Json>("material_evidence", Json(nullptr)),
+                           summary.at("material_evidence")),
+            "material evidence");
         auto model = model_file(input, plan, binding, pkg, origin.at("solver_version"));
         auto probes = validate_binding(binding, context, origin.at("solver_version"));
         auto receipt = report(input, binding, pkg, model, summary, probes);
@@ -611,6 +613,7 @@ Json read_receipt(const fs::path& attempt, const Json& input, const Json& contex
               "files",
               "result_hash"});
         manifest(root, receipt.at("files"));
+        validate_case(input);
         identity(input, context, receipt);
         check_plan(input, context);
         require(same_value(parse_json(context.at("origin").at("case").as<std::string>()), input),

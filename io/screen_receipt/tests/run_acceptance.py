@@ -631,6 +631,39 @@ def execute_originals(s):
                        root=root, **args)
 
 
+@case('hdf5-rechunked-field')
+def rechunk(s):
+    root, receipt = s.package('chunks')
+    path = root/'artifacts/field.vtkhdf'
+    field = receipt['evidence']['field_sha256']
+    expected = sha(s.gen.f8_bytes([v['T_cell_K'] for v in s.geometry['cells']]))
+    require(field == expected, 'wrong field digest')
+    s.call('fixture_edit_hdf5', path=str(path), dataset='/VTKHDF/CellData/T_cell_K',
+           edit='rechunk')
+    raw = path.read_bytes()
+    receipt['files'][1].update(bytes=len(raw), sha256=sha(raw))
+    receipt['result_hash'] = s.ok('hash', kind='result', payload=receipt)['sha256']
+    (root/'receipt.json').write_text(json.dumps(receipt))
+    got = s.ok('read_receipt', path=str(root), expected_case=s.input, expected_context=s.vectors)
+    require(got['receipt']==receipt, 'logical rows changed after partial final HDF5 chunk')
+
+
+@case('case-schema-and-material-evidence')
+def case_schema(s):
+    for field, edit in [('/extra', lambda v:v.update(extra=1)),
+                        ('/material_evidence', lambda v:v['materials'][0].update(
+                            tensor=dict(kind='scalar',values_W_mK=[v['materials'][0].pop('k_W_mK')]))),
+                        ('/materials',lambda v:v['materials'][0].update(k_W_mK=True)),
+                        ('/metrics',lambda v:v['metrics'].append('hotspot'))]:
+        root = s.output / ('invalid-'+field[1:])
+        root.mkdir()
+        value = copy.deepcopy(s.input)
+        edit(value)
+        s.rejected('write_receipt','INPUT_INVALID','case',field,root=root,
+                   path=str(root),case=value,context=s.vectors,geometry=s.geometry,
+                   model=s.gen.model_payload(s.vectors))
+
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--driver',required=True)

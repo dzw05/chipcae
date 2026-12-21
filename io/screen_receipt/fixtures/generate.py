@@ -118,8 +118,9 @@ def originals(ctx, raw, command_hash):
     binding = {k: cmd[k] for k in ('schema', 'project_id', 'task_id', 'design_id',
                                   'request_id', 'input_hash')}
     binding.update(attempt, command_hash=command_hash)
-    intent = json.dumps(dict(binding, event='call_intent'))
+    intent = json.dumps(dict(binding, event='call_intent', time_utc='2026-01-01T00:00:00Z'))
     start = json.dumps(dict(binding, **process, event='native_solve_started',
+                            time_utc='2026-01-01T00:00:01Z',
                             intent_sha256=digest(intent), solver_version=version))
     synced = json.dumps(dict(schema=cmd['schema'], attempt_id='A1', generation='G1',
                              start_sha256=digest(start), **process))

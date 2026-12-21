@@ -280,6 +280,15 @@ void sources(Package& pkg,
             Json{jsoncons::json_object_arg, {{"spot_id", nullptr}, {"power_W", background}}});
         for (auto& spot : spots.array_range()) {
             bool bg = spot.at("spot_id").is_null();
+            // Geometry uses the specified density independent of discrete injection.
+            const auto region = bg ? rect : spot.at("rect_um").as<std::array<double, 4>>();
+            double thickness = 0;
+            for (auto& layer : input.at("layers").array_range())
+                if (layer.at("layer_id") == die.at("layer_id"))
+                    thickness = layer.at("thickness_um").as<double>() / 1e6;
+            double source_volume =
+                (region[2] - region[0]) * (region[3] - region[1]) * 1e-12 * thickness;
+            require(source_volume > 0, "invalid source volume");
             double total = 0, vol = 0;
             V gm{}, lm{};
             t.i("/source/off", row);
@@ -311,17 +320,6 @@ void sources(Package& pkg,
                     continue;
                 double p = actual.real(row);
                 require(p >= 0, "negative injection");
-                // Geometry uses the specified source density, independently
-                // of the actual discrete injection supplied by the solver.
-                const auto region = bg ? rect : spot.at("rect_um").as<std::array<double, 4>>();
-                auto thickness = bounds[2][1] - bounds[2][0];
-                {
-                    for (auto& layer : input.at("layers").array_range())
-                        if (layer.at("layer_id") == die.at("layer_id"))
-                            thickness = layer.at("thickness_um").as<double>() / 1e6;
-                }
-                double source_volume =
-                    (region[2] - region[0]) * (region[3] - region[1]) * 1e-12 * thickness;
                 V a{}, b{};
                 for (int d = 0; d < 3; ++d) {
                     a[d] = (spot.at("power_W").as<double>() / source_volume) * v * center[d];

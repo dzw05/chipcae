@@ -154,5 +154,7 @@
   "hmm-manufactured-package",
   "wide-versus-deep-json",
   "jcs-large-binary64",
-  "execute-originals"
+  "execute-originals",
+  "hdf5-rechunked-field",
+  "case-schema-and-material-evidence"
 ]

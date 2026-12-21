@@ -157,7 +157,26 @@ struct Reader {
             require(n <= remaining / std::max(std::size_t(1), size), "dataset size overflow");
             size *= n;
         }
-        require(size <= remaining && size == H5Dget_storage_size(ds), "invalid storage length");
+        require(size <= remaining, "dataset byte budget");
+        if (layout == H5D_CHUNKED) {
+            hsize_t chunk[2]{};
+            require(!shape.empty() &&
+                        H5Pget_chunk(props, 2, chunk) == static_cast<int>(shape.size()),
+                    "chunk rank");
+            std::size_t n_chunks = 1, chunk_bytes = width;
+            for (std::size_t d = 0; d < shape.size(); ++d) {
+                require(chunk[d] > 0 && chunk[d] <= Limits{}.block_bytes / chunk_bytes,
+                        "chunk byte limit");
+                chunk_bytes *= chunk[d];
+                n_chunks *= shape[d] / chunk[d] + (shape[d] % chunk[d] != 0);
+            }
+            // HDF5 stores whole chunks even for the partial last slab. With
+            // filters disabled, verify allocation independently of logical size.
+            require(n_chunks <= std::numeric_limits<std::size_t>::max() / chunk_bytes &&
+                        H5Dget_storage_size(ds) == n_chunks * chunk_bytes,
+                    "missing dataset chunks");
+        } else
+            require(size == H5Dget_storage_size(ds), "invalid storage length");
         remaining -= size;
         auto& a = tables[path];
         a = {kind, shape, std::string(size, 0)};

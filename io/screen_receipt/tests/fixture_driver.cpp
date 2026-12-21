@@ -146,6 +146,10 @@ void edit_fixture(const Json& request) {
             shape.empty() ? H5Screate(H5S_SCALAR)
                           : H5Screate_simple(static_cast<int>(shape.size()), shape.data(), nullptr);
         const auto properties = H5Pcreate(H5P_DATASET_CREATE);
+        if (edit == "rechunk") {
+            const hsize_t chunk = 7;
+            checked(H5Pset_chunk(properties, 1, &chunk));
+        }
         if (edit == "virtual")
             checked(H5Pset_virtual(properties, space, "external.h5", "/values", space));
         if (edit == "external-storage")
