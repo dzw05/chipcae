@@ -123,14 +123,18 @@ def main():
     start = time.monotonic()
     temporary = None
     try:
+        if not (sys.platform.startswith('linux') or sys.platform == 'darwin'):
+            raise ValueError('unsupported peak RSS platform: ' + sys.platform)
+        try:
+            import resource
+        except ImportError as error:
+            raise ValueError('unsupported peak RSS platform: ' + sys.platform
+                             + ' (resource unavailable)') from error
         result = score(*(load_validate(getattr(args, name), name)
                          for name in ('questions', 'report', 'reference')))
-        import resource
         rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
         if sys.platform.startswith('linux'):
             rss *= 1024
-        elif sys.platform != 'darwin':
-            raise ValueError('unsupported peak RSS platform: ' + sys.platform)
         result['peak_rss_bytes'] = int(rss)
         result['wall_s'] = time.monotonic() - start
         if rss <= 0 or not math.isfinite(result['wall_s']):

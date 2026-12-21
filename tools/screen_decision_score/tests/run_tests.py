@@ -10,6 +10,8 @@ CASES = (
     'test_out_of_list_and_exact_identity',
     'test_structure_validation',
     'test_encoding_json_and_read_errors',
+    'test_unicode_validation',
+    'test_platform_precondition',
     'test_ten_thousand_resources',
 )
 

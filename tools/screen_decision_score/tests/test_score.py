@@ -2,12 +2,14 @@
 import copy
 import importlib.util
 import json
+import io
 import math
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 KEYS = ('mislocation', 'false_drop', 'missed_peak', 'reversal', 'unconfirmed', 'coverage')
@@ -211,6 +213,41 @@ class ScoreAcceptance(unittest.TestCase):
                     self.reject(base(), index, '', raw=(index, payload))
             with self.subTest(index=index, missing=True):
                 self.reject(base(), index, '', missing=index)
+
+    def test_unicode_validation(self):
+        for index, rows in enumerate(('questions', 'answers', 'answers')):
+            for field in base()[index][rows][0]:
+                for surrogate in ('\ud800', '\udfff'):
+                    with self.subTest(index=index, field=field, surrogate=repr(surrogate)):
+                        docs = base()
+                        docs[index][rows][0][field] = surrogate
+                        payload = json.dumps(docs[index], ensure_ascii=True).encode('ascii')
+                        self.reject(base(), index, f'$.{rows}[0].{field}',
+                                    raw=(index, payload))
+        docs = base()
+        docs[0]['questions'][0]['case'] = '中文😀'
+        self.success(docs)
+
+    def test_platform_precondition(self):
+        spec = importlib.util.spec_from_file_location('score_cli', ROOT / 'score.py')
+        cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cli)
+        argv = ['score', '--questions', 'Q', '--report', 'R', '--reference', 'F',
+                '--out', str(self.directory / 'output.json')]
+        for platform, resource_module in (('win32', None), ('linux', None)):
+            with self.subTest(platform=platform):
+                with mock.patch.object(sys, 'argv', argv), \
+                        mock.patch.object(sys, 'platform', platform), \
+                        mock.patch.dict(sys.modules, {'resource': resource_module}), \
+                        mock.patch.object(cli, 'load_validate') as load, \
+                        mock.patch.object(cli, 'score') as scoring, \
+                        mock.patch('sys.stderr', new_callable=io.StringIO) as stderr:
+                    self.assertEqual(cli.main(), 1)
+                    load.assert_not_called()
+                    scoring.assert_not_called()
+                    self.assertIn('unsupported peak RSS platform', stderr.getvalue())
+                    self.assertNotIn('Traceback', stderr.getvalue())
+                self.assertFalse((self.directory / 'output.json').exists())
 
     def test_ten_thousand_resources(self):
         spec = importlib.util.spec_from_file_location('fixture_generator', ROOT / 'fixtures/generate.py')
