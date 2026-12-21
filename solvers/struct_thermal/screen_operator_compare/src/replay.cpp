@@ -190,7 +190,7 @@ void audit(Solve& s,
     s.gates = assess(a);
     if (s.zero_rhs)
         s.gates.residual = a.native_converged ? "ZERO_RHS" : "FAIL";
-    if (!s.native_audit || (!s.zero_rhs && !(s.replay_relative <= 3e-10)))
+    if (!s.native_audit || (!s.zero_rhs && !(s.replay_relative <= 1e-12)))
         s.gates.overall = "FAIL";
 }
 } // namespace
