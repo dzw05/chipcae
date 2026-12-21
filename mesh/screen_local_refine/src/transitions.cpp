@@ -26,6 +26,8 @@ TransitionsV1 build_transitions(const PatchMeshV1& m) {
             std::sort(sides[1].begin(), sides[1].end(), order);
             for (auto l : sides[1])
                 for (auto r : sides[0]) {
+                    if (l == r)
+                        continue;
                     const auto& a = m.cells[l].box;
                     const auto& b = m.cells[r].box;
                     if (b.lo[u] >= a.hi[u])

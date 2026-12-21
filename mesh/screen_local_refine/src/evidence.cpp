@@ -1,7 +1,9 @@
 #include <chipcae/mesh/screen_local_refine/v1.hpp>
 namespace chipcae::mesh::screen_local_refine {
-EvidenceV1 collect_evidence(const PatchMeshV1&, const ProjectionV1& p) {
+EvidenceV1 collect_evidence(const PatchMeshV1& mesh, const ProjectionV1& p) {
     EvidenceV1 out;
+    // Offline candidates built by build_patch currently always have eligible=false.
+    out.eligible = mesh.eligible;
     for (const auto* q :
          {"power", "geometric_moment", "load_moment", "temperature", "interface_flux"}) {
         EvidenceItem item{q,

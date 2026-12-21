@@ -8,13 +8,15 @@ ProjectionV1 project_sources(const PatchMeshV1& mesh, const std::vector<Source>&
     ProjectionV1 out;
     if (!mesh.ok || !Kokkos::is_initialized() || Kokkos::is_finalized())
         return out;
+    // Invalid source boxes, including zero volume, fail explicitly with ok=false
+    // and no entries; no partial projection is returned.
     std::set<std::string> ids;
     for (const auto& s : sources) {
         if (s.id.empty() || !ids.insert(s.id).second || !std::isfinite(s.density))
             return out;
         for (std::size_t d = 0; d < 3; ++d)
             if (!std::isfinite(s.box.lo[d]) || !std::isfinite(s.box.hi[d]) ||
-                s.box.hi[d] < s.box.lo[d])
+                s.box.hi[d] <= s.box.lo[d])
                 return out;
     }
     // Host geometry planning, then contiguous device numerical work. No parallel reduction.
@@ -85,6 +87,8 @@ recover_face_sides(double a, double k1, double d1, double k2, double d2, double 
             return {};
     if (!std::isfinite(t1) || !std::isfinite(t2))
         return {};
+    // Outward is positive for heat leaving each respective cell toward the face.
+    // The two outward powers sum to zero; the face normal points left to right.
     // Each side independently evaluates its own half-cell conductance and field.
     double g1 = a * k1 / d1, g2 = a * k2 / d2, t = (g1 * t1 + g2 * t2) / (g1 + g2);
     FaceSidesV1 out{true, t, g1 * (t1 - t), g2 * (t2 - t)};

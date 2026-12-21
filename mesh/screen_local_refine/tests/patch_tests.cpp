@@ -180,6 +180,22 @@ void run() {
                   "both local cell indices recoverable");
     }
     check(fine.size() == 4 && exact(area, 1), "four unique subfaces tile original unit face");
+    for (std::size_t d = 0; d < 3; ++d) {
+        PatchMeshV1 thin;
+        thin.ok = true;
+        thin.cells.push_back({{{0, 0, 0}, {1, 1, 1}}, 0, 0, 0, false});
+        thin.cells[0].box.hi[d] = thin.cells[0].box.lo[d];
+        const auto isolated = build_transitions(thin);
+        check(isolated.ok && isolated.faces.empty() && isolated.adjacency.size() == 1 &&
+                  isolated.adjacency[0].empty(),
+              "zero-thickness cell has no self-face or self-adjacency");
+    }
+    for (bool eligible : {false, true}) {
+        auto candidate = pair;
+        candidate.eligible = eligible;
+        check(collect_evidence(candidate, {}).eligible == candidate.eligible,
+              "evidence explicitly preserves mesh eligibility");
+    }
     start("independent_face_power");
     auto flux = recover_face_sides(1, 2, 0.5, 4, 0.5, 10, 4);
     check(flux.ok && exact(flux.temperature, 6) && exact(flux.left_outward, 16) &&
@@ -205,8 +221,7 @@ void run() {
     p = project_sources(target,
                         {{"A", {{0, 0, 0}, {1, 1, 2}}, 2},
                          {"B", {{0, 0, 0}, {1, 1, 2}}, 2},
-                         {"zero", {{0, 0, 0}, {2, 2, 2}}, 0},
-                         {"empty", {{0, 0, 0}, {0, 1, 1}}, 2}});
+                         {"zero", {{0, 0, 0}, {2, 2, 2}}, 0}});
     double power = 0;
     std::set<std::size_t> sources;
     for (const auto& e : p.entries) {
@@ -214,7 +229,13 @@ void run() {
         sources.insert(e.source);
     }
     check(p.ok && exact(power, 8) && sources.contains(0) && sources.contains(1),
-          "overlapping sources integrate separately; zero/empty sources accepted");
+          "overlapping sources integrate separately; positive-volume zero-power sources accepted");
+    for (std::size_t d = 0; d < 3; ++d) {
+        Box box{{0, 0, 0}, {1, 1, 1}};
+        box.hi[d] = box.lo[d];
+        auto rejected = project_sources(target, {{"empty", box, 2}});
+        check(!rejected.ok && rejected.entries.empty(), "zero-thickness source rejected");
+    }
     start("non_square_index");
     in = input();
     in.selections.clear();
@@ -286,6 +307,7 @@ void run() {
         check(m.ok && exact(v, 4.25) && edge,
               "touching domain edge and narrow remainder preserved at each step");
         auto ev = collect_evidence(m, project_sources(m, {{"fixed", {{0, 0, 0}, {1, 1, 1}}, 2}}));
+        check(ev.eligible == m.eligible, "mesh/evidence eligibility mismatch");
         check(!ev.eligible, "offline candidate remains ineligible");
         for (const auto* quantity :
              {"power", "geometric_moment", "load_moment", "temperature", "interface_flux"}) {
