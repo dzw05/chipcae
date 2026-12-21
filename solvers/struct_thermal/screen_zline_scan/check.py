@@ -131,6 +131,40 @@ def run(exe, doc, case, path, trace=False, power=.03, limit=120):
                 peak=max(map(abs, x)), field_sha256=digest(data), passed=ok)
 
 
+def boundaries(exe, doc, root):
+    zero = run(exe, doc, doc["cases"][0], root/"zero", power=0.)
+    if not zero["passed"] or zero["iterations"] or zero["peak"] or zero["independent"]:
+        raise ValueError("zero load")
+    probes = [zero]
+    for case in doc["cases"]:
+        if case["id"].endswith("-a1000-j10000-t1"):
+            limited = run(exe, doc, case, root/("limit-"+case["layout"]), limit=1)
+            if (limited["exit"] != 1 or limited["iterations"] != 1 or
+                    not limited["peak"] > 0 or not limited["independent"] > doc["original_relative"]):
+                raise ValueError("iteration cap")
+            probes.append(limited)
+    (root / "controls.json").write_text(json.dumps(probes, allow_nan=False))
+    valid = (root / "zero/input.txt").read_text().split()
+    for value in ("nan", "inf", "-1"):
+        args = valid.copy()
+        args[-2] = value
+        rejected = subprocess.run([exe, "scan"], input=" ".join(args), cwd=root, text=True)
+        if rejected.returncode != 2:
+            raise ValueError("invalid input accepted")
+    bad = root / "drift"
+    bad.mkdir()
+    (bad/"scan.json").write_bytes((root/"scan.json").read_bytes())
+    for drift in (False, True):
+        if drift:
+            (bad/"SHA256SUMS").write_bytes((ROOT/"fixtures/SHA256SUMS").read_bytes())
+            (bad/"scan.json").write_text(json.dumps(dict(doc, max_iterations=121)))
+        try:
+            inputs(bad)
+        except (FileNotFoundError, ValueError):
+            continue
+        raise ValueError("lock failure went undetected")
+
+
 def main(exe, sha, mode):
     root = Path(tempfile.mkdtemp(prefix="zline-", dir=".")).resolve()
     print(root, flush=True)
@@ -142,6 +176,8 @@ def main(exe, sha, mode):
     cases = doc["cases"]
     if trace:
         cases = [c for c in cases if c["id"].endswith("-a1000-j10000-t1")]
+    else:
+        boundaries(exe, doc, root)
     results = []
     for case in cases:
         result = run(exe, doc, case, root/case["id"], trace)

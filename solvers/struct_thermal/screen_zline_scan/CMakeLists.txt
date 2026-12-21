@@ -31,3 +31,9 @@ foreach(mode diagnostic scan)
     set_tests_properties(${test_name} PROPERTIES LABELS "screen;M3;numerical;tierA;owner:M3"
         TIMEOUT 300 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false;OPENBLAS_NUM_THREADS=1")
 endforeach()
+
+# Optional offline diagnostic, separate from solver acceptance.
+add_custom_target(zline_precision
+    COMMAND "${CMAKE_COMMAND}" -E env OPENBLAS_NUM_THREADS=1 "${Python3_EXECUTABLE}"
+        -B "${CMAKE_CURRENT_SOURCE_DIR}/precision.py"
+    VERBATIM)
