@@ -33,13 +33,16 @@ Error validate(const StructuredProductionViewV1& v) {
     std::size_t count;
     if (auto e = checked_shape(n, count))
         return e;
-    for (auto a : {v.rhs, v.x, v.source, v.G[0], v.G[1], v.G[2]}) {
+    for (auto a : {v.rhs, v.x, v.source, v.G[0], v.G[1], v.G[2], v.volume_m3}) {
         if (a.size() != count)
             return {"validate", "cell array shape"};
         for (auto x : a)
             if (!std::isfinite(x))
                 return {"validate", "nonfinite cell value"};
     }
+    for (double volume : v.volume_m3)
+        if (!(volume > 0))
+            return {"validate", "nonpositive production volume"};
     for (double x : {v.reference_K, v.bottom_K, v.ambient_K, v.h, v.rated_W})
         if (!std::isfinite(x))
             return {"validate", "nonfinite boundary value"};

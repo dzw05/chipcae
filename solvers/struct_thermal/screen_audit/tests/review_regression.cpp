@@ -1,10 +1,34 @@
 #include "chipcae/solvers/struct_thermal/screen_audit/structured_v1.hpp"
 
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <iostream>
+#include <limits>
 using namespace chipcae::solvers::struct_thermal::screen_audit::v1;
+class VolumeSink final : public AuditSinkV1 {
+public:
+    bool saw_volume = false, saw_density = false;
+    Error begin(const std::string&, const std::string&, std::span<const std::size_t>) override {
+        return {};
+    }
+    Error write(const std::string& path, std::size_t, std::span<const std::byte> bytes) override {
+        if (path != "/cv/volume_m3" && path != "/cv/q_vol_W_m3")
+            return {};
+        const double expected = path == "/cv/volume_m3" ? .75 : 2.;
+        const auto bits = std::bit_cast<std::uint64_t>(expected);
+        if (bytes.size() != 8)
+            return {"test", "volume column length"};
+        for (std::size_t i = 0; i < 8; ++i)
+            if (std::to_integer<unsigned>(bytes[i]) != ((bits >> (8 * i)) & 255))
+                return {"test", "production volume or density bytes changed"};
+        (path == "/cv/volume_m3" ? saw_volume : saw_density) = true;
+        return {};
+    }
+    Error text(const std::string&, const std::string&) override { return {}; }
+    Error finish(std::vector<LogicalArrayV1>&) override { return {}; }
+};
 int main() {
     const auto top = recover_boundary(6, 1e40, 1, 1, 300, 300, 300);
     if (std::abs(top.out_W - 1) > .002) {
@@ -74,6 +98,47 @@ int main() {
     v.directions = {0, 1, 2, 3, 4, 5};
     if (validate_metadata(v))
         return 2;
+    // Nonuniform geometry deliberately differs from the supplied native volume:
+    // audit serialization must preserve production bytes, not recompute geometry.
+    const std::array<double, 2> wide{0, 2};
+    const std::array<double, 1> zeros{0}, source{1.5}, volumes{.75};
+    const std::array<BlockV1, 1> blocks{{{0, 0, 0, 0, {0, 1, 0, 1, 0, 1}}}};
+    const std::array<TensorV1, 1> tensors{{{0, {1, 1, 1}}}};
+    const std::array<StructuredBoundaryV1, 6> boundaries{
+        {{0, 1, 0, 0}, {0, 2, 0, 0}, {0, 3, 0, 0}, {0, 4, 0, 0}, {0, 5, 2, 0}, {0, 6, 2. / 3., 0}}};
+    v.axes = {wide, unit, unit};
+    v.G = {zeros, zeros, zeros};
+    v.x = zeros;
+    v.rhs = source;
+    v.source = source;
+    v.blocks = blocks;
+    v.tensors = tensors;
+    v.boundary = boundaries;
+    v.reference_K = v.bottom_K = v.ambient_K = 300;
+    v.h = 1;
+    v.rated_W = 0;
+    v.volume_m3 = volumes;
+    VolumeSink volume_sink;
+    StructuredResultV1 result;
+    std::vector<LogicalArrayV1> arrays;
+    if (auto e = write_audit(v, volume_sink, result, arrays)) {
+        std::cerr << e.reason;
+        return 16;
+    }
+    if (!volume_sink.saw_volume || !volume_sink.saw_density)
+        return 17;
+    for (double bad : {0.,
+                       -1.,
+                       std::numeric_limits<double>::infinity(),
+                       std::numeric_limits<double>::quiet_NaN()}) {
+        v.volume_m3 = std::span<const double>(&bad, 1);
+        if (!validate(v))
+            return 18;
+    }
+    v.volume_m3 = {};
+    if (!validate(v))
+        return 19;
+    std::cout << "PASS original production volume/density bytes; reject missing/invalid volumes\n";
     v.directions = {1, 0, 2, 3, 4, 5};
     if (!validate_metadata(v))
         return 3;

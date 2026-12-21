@@ -254,7 +254,7 @@ Error write_audit(const StructuredProductionViewV1& v,
         return e;
     if (auto e = column(sink, "/balance/side_W", std::span<const double>(result.side_W)))
         return e;
-    std::vector<double> volumes(v.x.size()), temperature(v.x.size()), density(v.x.size());
+    std::vector<double> temperature(v.x.size()), density(v.x.size());
     std::vector<std::int64_t> regions(v.x.size()), parts(v.x.size()), offsets(v.x.size() + 1);
     std::array<std::size_t, 2> cv_vectors{v.x.size(), 3};
     if (auto e = sink.begin("/cv/centroid_m", "f8", cv_vectors))
@@ -264,10 +264,8 @@ Error write_audit(const StructuredProductionViewV1& v,
     for (std::size_t c = 0; c < v.x.size(); ++c) {
         std::array<std::size_t, 3> p{c / n[2] % n[0], c / (n[0] * n[2]), c % n[2]};
         std::array<double, 3> center{}, moment{};
-        double volume = 1;
         for (std::size_t a = 0; a < 3; ++a) {
             auto lo = v.axes[a][p[a]], hi = v.axes[a][p[a] + 1];
-            volume *= hi - lo;
             center[a] = lo + (hi - lo) * .5;
             moment[a] = v.source[c] * center[a];
         }
@@ -275,9 +273,8 @@ Error write_audit(const StructuredProductionViewV1& v,
             if (p[0] >= block.bounds[0] && p[0] < block.bounds[1] && p[1] >= block.bounds[2] &&
                 p[1] < block.bounds[3] && p[2] >= block.bounds[4] && p[2] < block.bounds[5])
                 regions[c] = block.region;
-        volumes[c] = volume;
         temperature[c] = v.x[c] + v.reference_K;
-        density[c] = v.source[c] / volume;
+        density[c] = v.source[c] / v.volume_m3[c];
         parts[c] = static_cast<std::int64_t>(c);
         offsets[c] = static_cast<std::int64_t>(c);
         auto bytes = little(std::span<const double>(center));
@@ -288,7 +285,7 @@ Error write_audit(const StructuredProductionViewV1& v,
             return e;
     }
     offsets.back() = static_cast<std::int64_t>(v.x.size());
-    if (auto e = column(sink, "/cv/volume_m3", std::span<const double>(volumes)))
+    if (auto e = column(sink, "/cv/volume_m3", v.volume_m3))
         return e;
     if (auto e = column(sink, "/cv/T_cell_K", std::span<const double>(temperature)))
         return e;

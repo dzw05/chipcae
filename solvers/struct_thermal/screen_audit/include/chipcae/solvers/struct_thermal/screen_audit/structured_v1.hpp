@@ -50,6 +50,8 @@ struct StructuredProductionViewV1 {
     std::string order_json, mg_json, binding_json;
     int native_exit = 0;
     std::span<const RawArrayViewV1> raw_arrays{};
+    // Original production CV volumes, in cv_id (jik) order; required, finite and positive.
+    std::span<const double> volume_m3{};
 };
 struct FaceEvidenceV1 {
     Face face;

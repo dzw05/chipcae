@@ -24,7 +24,7 @@ int main(int argc, char** argv) {
             std::iota(axes[a].begin(), axes[a].end(), 0.);
             G[a].resize(count);
         }
-        std::vector<double> zero(count);
+        std::vector<double> zero(count), volumes(count, 1.);
         std::vector<StructuredBoundaryV1> boundary;
         for (std::size_t c = 0; c < count; ++c) {
             std::array<std::size_t, 3> p{c / n[2] % n[0], c / (n[0] * n[2]), c % n[2]};
@@ -60,6 +60,7 @@ int main(int argc, char** argv) {
             "{\"pc\":\"none\",\"arrays\":[]}",
             "{\"attempt_id\":\"synthetic\",\"native_version\":\"test/1\"}",
             0};
+        v.volume_m3 = volumes;
         if (auto e = validate(v)) {
             std::cerr << e.reason;
             return 3;
