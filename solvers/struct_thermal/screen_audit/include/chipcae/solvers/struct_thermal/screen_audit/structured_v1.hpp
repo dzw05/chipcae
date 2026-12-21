@@ -109,6 +109,8 @@ struct SourceIntersectionV1 {
     double volume_m3, geometry_W, actual_W;
     std::array<double, 3> centroid, geometry_moment, load_moment;
 };
+// Supply an explicit injection, including actual_W=0, for every positive overlap.
+// Injections must be sorted by (source, cv).
 Error source_intersections(std::array<std::span<const double>, 3> axes,
                            std::span<const SourceBoxV1>,
                            std::span<const SourceInjectionV1>,

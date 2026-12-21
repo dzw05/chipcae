@@ -4,11 +4,20 @@
 #include <iostream>
 using namespace chipcae::solvers::struct_thermal::screen_audit::v1;
 int main() {
-    const auto top = recover_boundary(6, 1e16, 1, 1, 300, 300, 300);
+    const auto top = recover_boundary(6, 1e40, 1, 1, 300, 300, 300);
     if (std::abs(top.out_W - 1) > .002) {
         std::cerr << "high contrast top recovery: " << top.out_W;
         return 1;
     }
+    std::string digest;
+    if (digest_bytes({}, digest) ||
+        digest != "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+        return 6;
+    for (const auto& bad : {std::string("{\"\xc0\xaf\":0}"),
+                            std::string("{\"\xed\xa0\x80\":0}"),
+                            std::string("{\"\xf4\x90\x80\x80\":0}")})
+        if (!canonical_digest("test", bad, digest))
+            return 7;
     StructuredProductionViewV1 v{};
     v.order_json =
         R"({"grid":"jik","directions":["-x","+x","-y","+y","-z","+z"],"precision":"binary64","rounding":"nearest","sum":"compensated"})";

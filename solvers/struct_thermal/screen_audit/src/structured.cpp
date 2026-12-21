@@ -142,8 +142,8 @@ Error replay_and_recover(const StructuredProductionViewV1& v,
     r.zero_rhs = true;
     for (std::size_t c = 0; c < count; ++c) {
         auto p = position(c, n);
-        long double sum = 0, correction = 0;
-        auto add = [&](long double x) {
+        double sum = 0, correction = 0;
+        auto add = [&](double x) {
             auto t = sum + x;
             correction += std::abs(sum) >= std::abs(x) ? (sum - t) + x : (x - t) + sum;
             sum = t;
@@ -154,7 +154,7 @@ Error replay_and_recover(const StructuredProductionViewV1& v,
             if ((positive && p[a] + 1 < n[a]) || (!positive && p[a] > 0)) {
                 auto d = positive ? c + step[a] : c - step[a];
                 auto g = v.G[a][positive ? c : d];
-                add(static_cast<long double>(g) * (static_cast<long double>(v.x[c]) - v.x[d]));
+                add(g * (v.x[c] - v.x[d]));
             } else {
                 auto side = static_cast<unsigned char>(direction + 1);
                 auto b = std::lower_bound(v.boundary.begin(),
@@ -165,10 +165,10 @@ Error replay_and_recover(const StructuredProductionViewV1& v,
                                           });
                 if (b == v.boundary.end() || b->cv != c || b->side != side)
                     return {"replay", "missing boundary"};
-                add(static_cast<long double>(b->diag) * v.x[c]);
+                add(b->diag * v.x[c]);
             }
         }
-        long double d = static_cast<long double>(v.rhs[c]) - sum - correction;
+        double d = v.rhs[c] - sum - correction;
         r.residual[c] = static_cast<double>(d);
         rn = std::hypot(rn, d);
         bn = std::hypot(bn, static_cast<long double>(v.rhs[c]));

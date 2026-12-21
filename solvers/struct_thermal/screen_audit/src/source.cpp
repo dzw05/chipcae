@@ -65,8 +65,7 @@ Error source_intersections(std::array<std::span<const double>, 3> axes,
                     r.geometry_W = source.density_W_m3 * r.volume_m3;
                     auto moments = source_moments(r.geometry_W, r.centroid, center);
                     r.geometry_moment = moments.geometry;
-                    for (std::size_t a = 0; a < 3; ++a)
-                        r.load_moment[a] = r.actual_W * center[a];
+                    r.load_moment = source_moments(r.actual_W, r.centroid, center).load;
                     if (auto e = sink(r))
                         return e;
                 }

@@ -1,4 +1,4 @@
-#include "chipcae/solvers/struct_thermal/screen_audit/v1.hpp"
+#include "chipcae/solvers/struct_thermal/screen_audit/structured_v1.hpp"
 
 #include <chrono>
 #include <cmath>
@@ -226,7 +226,18 @@ json dispatch(const json& request) {
                                                      : in.at("volume_m3").as<double>();
         if (volume < 0 || !std::isfinite(volume) || !std::isfinite(watts))
             return object({{"error", "invalid source"}});
-        return object({{"retained_geometry_m3", volume}});
+        std::array<double, 2> ax{0, volume}, unit{0, 1};
+        std::array<audit::SourceBoxV1, 1> boxes{{{{0, 0, 0}, {volume, 1, 1}, 0}}};
+        std::array<audit::SourceInjectionV1, 1> injections{{{0, 0, watts}}};
+        double retained = 0;
+        auto e = audit::source_intersections(
+            {ax, unit, unit}, boxes, injections, [&](const audit::SourceIntersectionV1& r) {
+                retained += r.volume_m3;
+                return audit::Error{};
+            });
+        if (e)
+            return object({{"error", e.reason}});
+        return object({{"retained_geometry_m3", retained}});
     }
     if (op == "exact_roundtrip") {
         audit::ExactValue r;
@@ -259,10 +270,19 @@ json dispatch(const json& request) {
         const auto start = std::chrono::steady_clock::now();
         audit::Error error;
         if (in.contains("logical_names")) {
-            std::set<std::string> names;
-            for (const auto& v : in.at("logical_names").array_range())
-                if (!names.insert(v.as<std::string>()).second)
-                    error = {"manifest", "duplicate logical name"};
+            auto path = std::filesystem::temp_directory_path() /
+                        ("audit-names-" + std::to_string(start.time_since_epoch().count()) + ".h5");
+            {
+                auto sink = audit::make_hdf5_sink(path.string(), 7, error);
+                const std::array<std::size_t, 1> shape{1};
+                if (sink)
+                    for (const auto& name : in.at("logical_names").array_range()) {
+                        error = sink->begin(name.as<std::string>(), "f8", shape);
+                        if (error)
+                            break;
+                    }
+            }
+            std::filesystem::remove(path);
         } else if (in.contains("path")) {
             auto values = in.at("x_K").as<std::vector<double>>();
             error = audit::write_f8(in.at("path").as<std::string>(), values, 7);

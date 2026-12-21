@@ -1,11 +1,11 @@
 #include "chipcae/solvers/struct_thermal/screen_audit/structured_v1.hpp"
+#include "sha256_stream.hpp"
 
 #include <algorithm>
 #include <bit>
 #include <hdf5.h>
 #include <limits>
 #include <map>
-#include <openssl/evp.h>
 namespace chipcae::solvers::struct_thermal::screen_audit::v1 {
 namespace {
 struct Dataset {
@@ -25,15 +25,6 @@ struct Dataset {
             H5Dclose(id);
     }
 };
-std::string hex(const unsigned char* bytes, unsigned int length) {
-    constexpr char chars[] = "0123456789abcdef";
-    std::string out;
-    for (unsigned int i = 0; i < length; ++i) {
-        out += chars[bytes[i] >> 4];
-        out += chars[bytes[i] & 15];
-    }
-    return out;
-}
 class Hdf5Sink final : public AuditSinkV1 {
     hid_t file;
     std::size_t chunk;
@@ -56,8 +47,9 @@ public:
                 std::span<const std::size_t> shape) override {
         if (failed || finished)
             return fail("sink no longer writable");
-        if (path.size() < 2 || path[0] != '/' || path.find("..") != std::string::npos ||
-            path.find("//") != std::string::npos || datasets.contains(path))
+        if (path.find('\0') != std::string::npos || path.size() < 2 || path[0] != '/' ||
+            path.find("..") != std::string::npos || path.find("//") != std::string::npos ||
+            datasets.contains(path))
             return fail("invalid or duplicate logical name");
         hid_t type = -1;
         std::size_t width = 0;
@@ -207,10 +199,8 @@ public:
             (void)path;
             if (d.written != d.size)
                 return fail("truncated logical array");
-            auto ctx = EVP_MD_CTX_new();
-            if (!ctx)
-                return fail("digest allocation");
-            bool ok = EVP_DigestInit_ex(ctx, EVP_sha256(), nullptr) == 1;
+            chipcae::jobmgr::detail::Sha256 hash;
+            bool ok = true;
             auto type = H5Dget_type(d.id), space = H5Dget_space(d.id);
             std::vector<hsize_t> coords(d.logical.shape.size());
             std::vector<std::byte> buffer(std::min(chunk, d.size) * d.width);
@@ -232,21 +222,18 @@ public:
                      H5Sselect_hyperslab(
                          space, H5S_SELECT_SET, coords.data(), nullptr, extent.data(), nullptr) >=
                          0 &&
-                     H5Dread(d.id, type, mem, space, H5P_DEFAULT, buffer.data()) >= 0 &&
-                     EVP_DigestUpdate(ctx, buffer.data(), run * d.width) == 1;
+                     H5Dread(d.id, type, mem, space, H5P_DEFAULT, buffer.data()) >= 0;
+                if (ok)
+                    hash.update(buffer.data(), run * d.width);
                 if (mem >= 0)
                     H5Sclose(mem);
                 offset += run;
             }
-            unsigned char result[EVP_MAX_MD_SIZE];
-            unsigned int length = 0;
-            ok = ok && EVP_DigestFinal_ex(ctx, result, &length) == 1;
-            EVP_MD_CTX_free(ctx);
             H5Tclose(type);
             H5Sclose(space);
             if (!ok)
                 return fail("logical readback digest failed");
-            d.logical.sha256 = hex(result, length);
+            d.logical.sha256 = hash.hex_final();
             arrays.push_back(d.logical);
         }
         for (const auto& [path, array] : metadata) {
@@ -279,18 +266,9 @@ make_hdf5_sink(const std::string& path, std::size_t chunk, Error& error) {
     return std::make_unique<Hdf5Sink>(file, chunk);
 }
 Error digest_bytes(std::span<const std::byte> bytes, std::string& digest) {
-    unsigned char result[EVP_MAX_MD_SIZE];
-    unsigned int length = 0;
-    auto ctx = EVP_MD_CTX_new();
-    if (!ctx)
-        return {"digest", "allocation failed"};
-    bool ok = EVP_DigestInit_ex(ctx, EVP_sha256(), nullptr) == 1 &&
-              EVP_DigestUpdate(ctx, bytes.data(), bytes.size()) == 1 &&
-              EVP_DigestFinal_ex(ctx, result, &length) == 1;
-    EVP_MD_CTX_free(ctx);
-    if (!ok)
-        return {"digest", "SHA256 failed"};
-    digest = hex(result, length);
+    chipcae::jobmgr::detail::Sha256 hash;
+    hash.update(bytes.data(), bytes.size());
+    digest = hash.hex_final();
     return {};
 }
 } // namespace chipcae::solvers::struct_thermal::screen_audit::v1

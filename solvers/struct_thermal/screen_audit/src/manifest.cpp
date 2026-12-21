@@ -1,4 +1,5 @@
 #include "chipcae/solvers/struct_thermal/screen_audit/structured_v1.hpp"
+#include "sha256_stream.hpp"
 
 #include <charconv>
 #include <cmath>
@@ -6,7 +7,6 @@
 #include <jsoncons/json_cursor.hpp>
 #include <limits>
 #include <memory>
-#include <openssl/evp.h>
 #include <set>
 #include <stdexcept>
 namespace chipcae::solvers::struct_thermal::screen_audit::v1 {
@@ -18,8 +18,12 @@ void reject_duplicates(const std::string& input) {
         auto type = cursor.current().event_type();
         if (type == jsoncons::staj_event_type::begin_object)
             keys.emplace_back();
-        if (type == jsoncons::staj_event_type::end_object)
-            keys.pop_back();
+        if (type == jsoncons::staj_event_type::end_object) {
+            if (keys.empty())
+                throw std::invalid_argument("unmatched object");
+            else
+                keys.pop_back();
+        }
         if (type == jsoncons::staj_event_type::key)
             if (keys.empty() || !keys.back().insert(cursor.current().get<std::string>()).second)
                 throw std::invalid_argument("duplicate JSON key");
@@ -41,11 +45,20 @@ std::u16string utf16(std::string_view text) {
             cp = c & 31;
             more = 1;
         }
+        const auto count = more;
+        if (c >= 0x80 && (c < 0xc2 || c > 0xf4))
+            throw std::invalid_argument("invalid UTF8 lead");
         while (more--) {
             if (i == text.size())
                 throw std::invalid_argument("truncated UTF8");
-            cp = (cp << 6) | (static_cast<unsigned char>(text[i++]) & 63);
+            auto next = static_cast<unsigned char>(text[i++]);
+            if ((next & 0xc0) != 0x80)
+                throw std::invalid_argument("invalid UTF8 continuation");
+            cp = (cp << 6) | (next & 63);
         }
+        if ((count == 1 && cp < 0x80) || (count == 2 && cp < 0x800) ||
+            (count == 3 && cp < 0x10000) || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff))
+            throw std::invalid_argument("invalid UTF8 code point");
         if (cp > 0xffff) {
             cp -= 0x10000;
             out.push_back(static_cast<char16_t>(0xd800 + (cp >> 10)));
@@ -146,20 +159,9 @@ Error canonical_digest(const std::string& type, const std::string& metadata, std
         preimage.push_back("screen-c14n/1");
         preimage.push_back(payload);
         auto bytes = canonical(preimage);
-        std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> ctx(EVP_MD_CTX_new(),
-                                                                    EVP_MD_CTX_free);
-        unsigned char result[EVP_MAX_MD_SIZE];
-        unsigned int length = 0;
-        if (!ctx || EVP_DigestInit_ex(ctx.get(), EVP_sha256(), nullptr) != 1 ||
-            EVP_DigestUpdate(ctx.get(), bytes.data(), bytes.size()) != 1 ||
-            EVP_DigestFinal_ex(ctx.get(), result, &length) != 1)
-            return {"manifest", "SHA256 failure"};
-        constexpr char hex[] = "0123456789abcdef";
-        digest.clear();
-        for (unsigned int i = 0; i < length; ++i) {
-            digest += hex[result[i] >> 4];
-            digest += hex[result[i] & 15];
-        }
+        chipcae::jobmgr::detail::Sha256 hash;
+        hash.update(bytes);
+        digest = hash.hex_final();
         return {};
     } catch (const std::exception& e) {
         return {"manifest", e.what()};

@@ -207,6 +207,12 @@ def structured_streaming(_):
     report = json.loads(run.stdout)
     assert report['cells'] == 24 and report['faces'] == 98 and not report['eligible']
     read_structured(output)
+    import h5py
+    with h5py.File(output, 'r') as data:
+        paths = json.loads(data['/diagnostic/exact_paths'][()].decode())
+        assert paths and all(path in data for path in paths)
+        assert '/diagnostic/boundary_jump_semantics' in data
+
 
 
 cases['structured.streaming.independent_read'] = (None, None, structured_streaming)
@@ -215,6 +221,9 @@ inventory = (Path(__file__).with_name('expected_cases.txt')).read_text().splitli
 expected = frozenset(inventory)
 assert expected and len(expected) == len(inventory), 'empty or duplicate inventory'
 assert frozenset(cases) == expected, ('missing/extra registration', expected ^ frozenset(cases))
+formal = "--formal" in sys.argv
+expected = frozenset(n for n in expected if n.startswith("lock.reject.") == formal)
+cases = {n: v for n, v in cases.items() if n in expected}
 start = time.monotonic()
 results = []
 for name, (operation, payload, verify) in cases.items():
@@ -234,5 +243,7 @@ report = {'synthetic_only': True, 'eligible': False, 'results': results,
           'skips': sum(r['status'] == 'UNSUPPORTED' for r in results), 'timeouts': sum('TimeoutExpired' in r['detail'] for r in results)}
 (evidence / 'acceptance.json').write_text(json.dumps(report, indent=2))
 failed = sum(r['status'] == 'FAIL' for r in results)
-print(f'Executed {len(results)} cases: {len(results)-failed} passed, {failed} failed; unsupported=6')
-sys.exit(1 if failed else 0)
+passed = sum(r['status'] == 'PASS' for r in results)
+unsupported = sum(r['status'] == 'UNSUPPORTED' for r in results)
+print(f'Synthetic functional checks: PASS={passed}, FAIL={failed}, UNSUPPORTED={unsupported}; formal acceptance incomplete')
+sys.exit(1 if failed or unsupported else 0)

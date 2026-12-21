@@ -172,9 +172,13 @@ Error write_audit(const StructuredProductionViewV1& v,
     if (internal)
         if (auto e = sink.begin("/exact/face/out_hi_W", "ascii96", internal_shape))
             return e;
-    if (auto e = sink.text("/diagnostic/exact_paths",
-                           internal ? "[\"/face/T_face_K\",\"/face/out_hi_W\",\"/face/out_lo_W\"]"
-                                    : "[\"/face/T_face_K\",\"/face/out_lo_W\"]"))
+    if (auto e = sink.text(
+            "/diagnostic/exact_paths",
+            internal
+                ? "[\"/exact/face/T_face_K\",\"/exact/face/out_hi_W\",\"/exact/face/out_lo_W\"]"
+                : "[\"/exact/face/T_face_K\",\"/exact/face/out_lo_W\"]"))
+        return e;
+    if (auto e = sink.text("/diagnostic/boundary_jump_semantics", "not applicable; always zero"))
         return e;
     std::size_t face_id = 0, internal_id = 0;
     auto error = replay_and_recover(v, result, [&](const FaceEvidenceV1& f) {
@@ -203,7 +207,7 @@ Error write_audit(const StructuredProductionViewV1& v,
              {"/diagnostic/G_difference", f.G_difference},
              {"/diagnostic/boundary_diag_difference", f.boundary_diag_difference},
              {"/diagnostic/boundary_rhs_difference", f.boundary_rhs_difference},
-             {"/diagnostic/jump_W", f.out_lo_W + f.out_hi_W}}};
+             {"/diagnostic/jump_W", f.face.hi >= 0 ? f.out_lo_W + f.out_hi_W : 0}}};
         for (std::size_t c = 0; c < columns.size(); ++c) {
             std::array<double, 1> value{columns[c].second};
             if (auto e = put(columns[c].first, face_id, std::span<const double>(value)))
@@ -311,6 +315,13 @@ Error write_audit(const StructuredProductionViewV1& v,
     for (const auto& [name, value] : scalars) {
         std::array<double, 1> row{value};
         if (auto e = column(sink, name, std::span<const double>(row)))
+            return e;
+    }
+    for (const auto& [path, value] : std::array<std::pair<const char*, std::int64_t>, 2>{
+             {{"/diagnostic/native_exit", v.native_exit},
+              {"/diagnostic/numerical_comparators_pass", result.numerical_comparators_pass}}}) {
+        const std::array<std::int64_t, 1> row{value};
+        if (auto e = column(sink, path, std::span<const std::int64_t>(row)))
             return e;
     }
     std::array<std::int64_t, 1> argmax{static_cast<std::int64_t>(result.argmax_cv)};
