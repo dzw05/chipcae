@@ -36,6 +36,34 @@ double area(const std::vector<RectV1>& rectangles, RectV1 cell) {
     }
     return result;
 }
+// Integrate the difference directly, without subtracting rounded union areas.
+double
+difference(const std::vector<RectV1>& copper, const std::vector<RectV1>& projected, RectV1 cell) {
+    std::vector<double> xs{cell.x0, cell.x1}, ys{cell.y0, cell.y1};
+    for (const auto* rectangles : {&copper, &projected})
+        for (auto r : *rectangles) {
+            xs.push_back(std::clamp(r.x0, cell.x0, cell.x1));
+            xs.push_back(std::clamp(r.x1, cell.x0, cell.x1));
+            ys.push_back(std::clamp(r.y0, cell.y0, cell.y1));
+            ys.push_back(std::clamp(r.y1, cell.y0, cell.y1));
+        }
+    std::sort(xs.begin(), xs.end());
+    std::sort(ys.begin(), ys.end());
+    double result = 0;
+    for (std::size_t i = 1; i < xs.size(); ++i)
+        for (std::size_t j = 1; j < ys.size(); ++j) {
+            if (xs[i] <= xs[i - 1] || ys[j] <= ys[j - 1])
+                continue;
+            auto covers = [&](const auto& rectangles) {
+                return std::any_of(rectangles.begin(), rectangles.end(), [&](auto r) {
+                    return r.x0 < xs[i] && r.x1 > xs[i - 1] && r.y0 < ys[j] && r.y1 > ys[j - 1];
+                });
+            };
+            if (covers(copper) && !covers(projected))
+                result += (xs[i] - xs[i - 1]) * (ys[j] - ys[j - 1]);
+        }
+    return result;
+}
 // Conservatively prove one connected copper component inside the synthetic domain.
 // Edge contact joins rectangles; a point contact cannot carry finite conductance.
 bool connected(const std::vector<RectV1>& copper) {
@@ -186,11 +214,9 @@ ResultV1 assess_v1(const InputV1& in) {
             }
         }
         const double total = area(all, domain), through = area(proven, domain);
-        auto combined = proven;
-        combined.insert(combined.end(), in.projected.begin(), in.projected.end());
         out.through_area[k] = through;
         out.residual_area[k] = total - through;
-        out.added_area[k] = area(combined, domain) - area(in.projected, domain);
+        out.added_area[k] = difference(proven, in.projected, domain);
         for (unsigned i = 0; i < in.nx; ++i)
             for (unsigned j = 0; j < in.ny; ++j) {
                 auto& volume = out.cell_volumes[(static_cast<std::size_t>(i) * in.ny + j) * nz + k];
