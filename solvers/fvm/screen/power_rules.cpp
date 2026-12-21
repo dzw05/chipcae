@@ -279,6 +279,8 @@ std::string power_rules_v1(std::string_view request) {
         double total = 0;
         validate(c, total);
         const auto& e = in["edit"];
+        require(e.is_object(), "edit", "/edit", "object required");
+        require(e.contains("op"), "edit", "/edit/op", "missing key");
         auto op = ident(e.at("op"), "/edit/op");
         if (op == "validate")
             keys(e, {"op"}, "/edit");

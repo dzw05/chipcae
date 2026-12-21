@@ -37,7 +37,7 @@ int main(int argc, char**) {
         rusage usage{};
         if (getrusage(RUSAGE_SELF, &usage) != 0)
             return 1;
-        std::cout << "peak_process_RSS_KiB=" << usage.ru_maxrss << " swaps=" << usage.ru_nswap
+        std::cout << "peak_process_RSS_KiB=" << usage.ru_maxrss
                   << " exchange_bytes=0 eligible=false\n";
         return pass ? 0 : 1;
     }
