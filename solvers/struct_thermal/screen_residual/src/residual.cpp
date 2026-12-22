@@ -6,24 +6,46 @@
 #include <stdexcept>
 namespace chipcae::struct_thermal::screen_residual {
 namespace {
-// Dot2 adaptation of solvers/fvm/src/residual_dd.hpp; explicit FMA, fixed order.
+// A nonoverlapping expansion retains every addition and FMA product remainder.
 struct Sum {
-    double high = 0, low = 0;
+    std::vector<double> parts;
+    void scalar(double q) {
+        if (!std::isfinite(q))
+            throw std::overflow_error("nonfinite arithmetic");
+        std::size_t kept = 0;
+        for (double x : parts) {
+            const double s = q + x;
+            const double part = s - q;
+            const double error = (q - (s - part)) + (x - part);
+            if (!std::isfinite(s))
+                throw std::overflow_error("nonfinite arithmetic");
+            if (error != 0)
+                parts[kept++] = error;
+            q = s;
+        }
+        parts.resize(kept);
+        if (q != 0)
+            parts.push_back(q);
+    }
     void add(double a, double b = 1) {
-        double p = a * b, e = std::fma(a, b, -p), s = high + p;
+        const double p = a * b;
+        const double e = std::fma(a, b, -p);
         // Below the normal range even FMA's product error can round to zero.
         // Identity products are exact; otherwise refuse uncertifiable underflow.
         if (a != 0 && b != 0 && std::abs(p) < std::numeric_limits<double>::min() &&
             std::abs(a) != 1 && std::abs(b) != 1)
             throw std::underflow_error("product underflow prevents reliable certification");
-        double part = s - high;
-        low += (high - (s - part)) + (p - part) + e;
-        high = s;
-        if (!std::isfinite(high) || !std::isfinite(low) || !std::isfinite(p))
-            throw std::overflow_error("nonfinite arithmetic");
+        scalar(e);
+        scalar(p);
+    }
+    void merge(const Sum& other) {
+        for (double x : other.parts)
+            scalar(x);
     }
     double value() const {
-        double v = high + low;
+        double v = 0;
+        for (double x : parts)
+            v += x;
         if (!std::isfinite(v))
             throw std::overflow_error("nonfinite sum");
         return v;
@@ -193,7 +215,7 @@ ResultV1 evaluate_balance(const InputV1& in) {
             for (unsigned side = 0; side < 6; ++side) {
                 unsigned a = side / 2;
                 bool plus = side % 2;
-                double q = 0;
+                Sum flux;
                 double area = 1;
                 for (unsigned d = 0; d < 3; ++d)
                     if (d != a)
@@ -210,22 +232,26 @@ ResultV1 evaluate_balance(const InputV1& in) {
                     const double small = std::min(own, remote);
                     const double large = std::max(own, remote);
                     const double conductance = small / (1 + small / large);
-                    q = conductance * (in.x[c] - in.x[other]);
+                    flux.add(conductance, in.x[c]);
+                    flux.add(-conductance, in.x[other]);
                 } else {
-                    if (side == 4)
-                        q = own * (in.x[c] - in.bottom_temperature);
+                    if (side == 4) {
+                        flux.add(own, in.x[c]);
+                        flux.add(-own, in.bottom_temperature);
+                    }
                     if (side == 5) {
                         const double film = in.top_film_resistance / area;
                         const double denominator = 1 + film * own;
                         require(std::isfinite(denominator));
-                        q = (own / denominator) * (in.x[c] - in.ambient_temperature);
+                        flux.add(own / denominator, in.x[c]);
+                        flux.add(-own / denominator, in.ambient_temperature);
                     }
-                    sides[side].add(q);
-                    global.add(q);
+                    sides[side].merge(flux);
+                    global.merge(flux);
                 }
-                require(std::isfinite(q));
+                const double q = flux.value();
                 r.face_outward[c * 6 + side] = q;
-                cell.add(q);
+                cell.merge(flux);
             }
             cell.add(-in.source[c]);
             global.add(-in.source[c]);

@@ -117,6 +117,19 @@ void residuals() {
     check(r.residual.size() == 1 && exact(r.residual[0], -1),
           "compensation/cancellation-lost-by-ordinary-sum");
     in = fixtures::cube();
+    in.axes[0] = {0, 1, 2};
+    in.x.assign(2, 1 + 0x1p-52);
+    in.rhs = in.source = {1, 1};
+    in.boundaries.clear();
+    for (unsigned a = 0; a < 3; ++a) {
+        in.g[a] = {a == 0 ? 0x1p160 + 0x1p108 : 0, 0};
+        in.conductivity[a] = {1, 1};
+    }
+    r = evaluate_residual(in);
+    check(r.status == Status::fail && r.relative && exact(*r.relative, 1) &&
+              r.residual.size() == 2 && exact(r.residual[0], 1) && exact(r.residual[1], 1),
+          "compensation/opposite-product-errors-preserve-unit-rhs");
+    in = fixtures::cube();
     in.rhs = {0x1p1020};
     in.source = in.rhs;
     in.x = {0x1p1018};
@@ -181,6 +194,16 @@ void balance() {
     check(film.status == Status::fail && film.face_outward.size() == 6 &&
               std::abs(film.face_outward[5] - 1) < 1e-15,
           "balance/film-high-contrast-flux");
+    in = fixtures::cube();
+    in.conductivity[2][0] = 0x1p53;
+    in.bottom_temperature = 2;
+    in.ambient_temperature = 0x1p-54;
+    in.top_film_resistance = 0;
+    in.source = {0};
+    const auto cancellation = evaluate_balance(in);
+    check(cancellation.status == Status::fail && cancellation.cell_balance.size() == 1 &&
+              exact(cancellation.cell_balance[0], -1) && exact(cancellation.global_balance, -1),
+          "balance/temperature-subtraction-retains-unit-power");
     in = fixtures::cube();
     in.conductivity[2][0] = 1e-310;
     in.x = {1e308};
@@ -278,8 +301,8 @@ int main() {
                 check(cell_id(i, j, k, 2, 4) == fixtures::ids[n], "index/" + std::to_string(n));
                 ++n;
             }
-    // 24 gate, 16 residual, 23 rejection, 13 balance, 19 binding, 24 index assertions.
-    check(assertions == 121, "driver/nonempty-coverage");
+    // Includes both review cancellation regressions.
+    check(assertions == 123, "driver/nonempty-coverage");
     rusage usage{};
     getrusage(RUSAGE_SELF, &usage);
     evidence << "engineering\tUNVERIFIED\tchecker-lock sections 2,5: independent double-sign "
