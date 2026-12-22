@@ -1,0 +1,150 @@
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QPushButton>
+#include <QVBoxLayout>
+#include <cmath>
+#include <power_rules.hpp>
+#include <screen_revision_editor/editor_v1.hpp>
+
+namespace chipcae::desktop::editor_v1 {
+namespace {
+const QString lock = "a1f6495a5c1ad82958959a2f1c665573ea34f5655435116532a2e0baefe73769";
+QByteArray encode(const QJsonObject& o) {
+    return QJsonDocument(o).toJson(QJsonDocument::Compact);
+}
+} // namespace
+RevisionEditorWidget::RevisionEditorWidget(const QJsonObject& initial)
+    : initial_(initial), state_(initial), candidate_(initial["case"].toObject()) {
+    auto* layout = new QVBoxLayout(this);
+    for (const QString action : {"preview", "confirm", "submit", "trial_limit"}) {
+        auto* button = new QPushButton(action, this);
+        button->setObjectName(action);
+        layout->addWidget(button);
+        connect(button, &QPushButton::clicked, this, [this, button, action] {
+            auto event = button->property("event_v1").toJsonObject();
+            event["action"] = action;
+            dispatch(event);
+        });
+    }
+}
+void RevisionEditorWidget::invalidate() {
+    ++generation_;
+    state_["confirmed"] = false;
+    state_["eligible"] = false;
+    preview_ = {};
+    preview_request_.clear();
+}
+void RevisionEditorWidget::apply(const QJsonObject& edit) {
+    QByteArray request = "{\"schema\":\"screen-power/1\",\"checker_lock_sha256\":\"" +
+                         lock.toUtf8() +
+                         "\",\"case\":" + (raw_.isEmpty() ? encode(candidate_) : raw_.toUtf8()) +
+                         ",\"edit\":" + encode(edit) + "}";
+    auto result =
+        QJsonDocument::fromJson(
+            QByteArray::fromStdString(chipcae::screen::power_rules_v1(request.toStdString())))
+            .object();
+    for (const QString key : {"ok", "case", "rows", "total_W", "errors"})
+        state_[key] = result[key];
+    valid_ = result["ok"].toBool();
+    if (valid_) {
+        candidate_ = result["case"].toObject();
+        raw_.clear();
+        QJsonArray materials, layers;
+        for (auto m : candidate_["materials"].toArray())
+            materials.append(m.toObject()["material_id"]);
+        QStringList ids;
+        for (auto m : materials)
+            ids.append(m.toString());
+        std::sort(ids.begin(), ids.end(), [](const QString& a, const QString& b) {
+            return a.toUtf8() < b.toUtf8();
+        });
+        materials = {};
+        for (auto id : ids)
+            materials.append(id);
+        for (auto l : candidate_["layers"].toArray())
+            layers.append(l.toObject()["layer_id"]);
+        state_["material_ids"] = materials;
+        state_["layer_ids"] = layers;
+        if (edit["op"] == "move") {
+            for (auto d : candidate_["dies"].toArray())
+                if (d.toObject()["die_id"] == edit["die_id"])
+                    for (auto s : d.toObject()["spots"].toArray())
+                        if (s.toObject()["spot_id"] == edit["spot_id"])
+                            state_["active_spot"] = s;
+        }
+    }
+}
+void RevisionEditorWidget::dispatch(const QJsonObject& event) {
+    const auto action = event["action"].toString();
+    state_["last_user_action"] = action;
+    if (action == "edit") {
+        invalidate();
+        auto edit = event;
+        edit.remove("action");
+        // A UI selection is not part of a set operation in screen-power/1.
+        if (edit["op"] == "set")
+            edit.remove("spot_id");
+        if (edit["op"] == "set" && !edit.contains("distribution"))
+            edit["distribution"] = QJsonValue::Null;
+        apply(edit);
+    } else if (action == "load_candidate_utf8") {
+        invalidate();
+        raw_ = event["raw"].toString();
+        apply(QJsonObject{{"op", "validate"}});
+    } else if (action.startsWith("change_")) {
+        invalidate();
+    } else if (action == "preview") {
+        state_["confirmed"] = false;
+        preview_ = {};
+        if (event.contains("checker_lock_sha256") && event["checker_lock_sha256"] != lock)
+            return;
+        if (!valid_)
+            return;
+        apply(QJsonObject{{"op", "validate"}});
+        if (valid_)
+            preview_request_ = event["request_id"].toString();
+    } else if (action == "preview_reply") {
+        if (valid_ && !preview_request_.isEmpty() &&
+            preview_request_ == event["request_id"].toString() &&
+            event["generation"].toInt() == generation_)
+            preview_ = event;
+    } else if (action == "confirm") {
+        state_["confirmed"] = !preview_.isEmpty();
+    } else if (action == "submit") {
+        if (!state_["confirmed"].toBool() || preview_.isEmpty())
+            return;
+        submit_request_ = event["request_id"].toString();
+        if (submit_request_.isEmpty())
+            return;
+        state_["submit_calls"] = state_["submit_calls"].toInt() + 1;
+        state_["confirmed"] = false;
+    } else if (action == "accepted") {
+        if (submit_request_.isEmpty() || event["request_id"] != submit_request_ ||
+            event["generation"].toInt() != generation_ ||
+            event["design_id"] != preview_["snapshot"].toObject()["design_id"])
+            return;
+        state_["current_version"] = event["design_id"];
+        state_["old_field_current"] = false;
+        state_["active_field"] = QJsonValue::Null;
+    } else if (action == "read_history") {
+        if (event["result_id"] == initial_["result_id"]) {
+            state_["history_result_id"] = initial_["result_id"];
+            state_["history_summary"] = initial_["numerical_summary"];
+        }
+    } else if (action == "trial_limit") {
+        if (!event["limit_C"].isDouble() || event["assessment_id"].toString().isEmpty())
+            return;
+        double margin = event["limit_C"].toDouble() -
+                        initial_["numerical_summary"].toObject()["peak_C"].toDouble();
+        if (!std::isfinite(margin))
+            return;
+        state_["assessment_id"] = event["assessment_id"];
+        state_["assessment_status"] = QString::fromUtf8("未确认");
+        state_["margin_text"] = (margin < 0 ? QString::fromUtf8("−") : QString("+")) +
+                                QString::number(std::abs(margin), 'f', 3) + " K";
+    }
+}
+QJsonObject RevisionEditorWidget::observe() const {
+    return state_;
+}
+} // namespace chipcae::desktop::editor_v1

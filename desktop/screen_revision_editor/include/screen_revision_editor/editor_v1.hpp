@@ -12,6 +12,11 @@ public:
     [[nodiscard]] QJsonObject observe() const;
 
 private:
-    QJsonObject initial_;
+    QJsonObject initial_, state_, candidate_, preview_;
+    QString raw_, preview_request_, submit_request_;
+    int generation_ = 1;
+    bool valid_ = true;
+    void invalidate();
+    void apply(const QJsonObject& edit);
 };
 } // namespace chipcae::desktop::editor_v1
