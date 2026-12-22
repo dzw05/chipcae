@@ -98,7 +98,12 @@ int main() try {
         return true;
     };
     check(correct(a.material), "native copper coordinates");
-    check(!correct(material), "missing inverse must fail coordinate oracle");
+    auto omitted = a.material;
+    for (std::size_t i = 0; i < 7; ++i)
+        for (std::size_t j = 0; j < 4; ++j)
+            for (std::size_t k = 0; k < 3; ++k)
+                omitted[(j * 7 + i) * 3 + k] = a.material[(i * 4 + j) * 3 + k];
+    check(!correct(omitted), "missing inverse must fail coordinate oracle");
     check(!correct(inverse(a.material)), "double inverse must fail coordinate oracle");
     for (std::size_t c = 0; c < 84; ++c) {
         check(std::abs(a.fraction[c] - inverse(fraction)[c]) < 1e-10, "fraction");
@@ -129,13 +134,16 @@ int main() try {
           "hotspot expected (6,0,2)");
     std::cout << "hotspot=(6,0,2); missing/double inverse detected; six native fields PASS\n";
     auto original = f.meta;
-    auto reject = [&](const char* label) {
+    auto reject = [&](const char* label, const char* context = nullptr) {
         f.save();
         bool rejected = false;
         try {
             (void)chipcae::coupling::read_trace_evidence(f.root / "evidence.json", {7, 4, 3});
         } catch (const std::runtime_error& e) {
             rejected = true;
+            if (context)
+                check(std::string(e.what()).find(context) != std::string::npos,
+                      "field-contextual reader error required");
             std::cout << label << ": " << e.what() << '\n';
         }
         check(rejected, label);
@@ -151,6 +159,14 @@ int main() try {
     reject("length");
     fs::resize_file(f.root / "arrays/material.bin", 335);
     reject("truncation");
+    fs::resize_file(f.root / "arrays/material.bin", 337);
+    reject("trailing bytes", "trace evidence/material: file size mismatch");
+    fs::remove(f.root / "arrays/material.bin");
+    reject("missing file", "trace evidence/material: file size mismatch");
+    fs::create_directory(f.root / "arrays/material.bin");
+    reject("nonregular file", "trace evidence/material: file size mismatch");
+    f.put("k_W_mK", std::vector<double>{}, "<f8", Json::parse("[0,3]"));
+    reject("empty materials", "trace evidence/k_W_mK: empty tensor table");
     return 0;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

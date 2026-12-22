@@ -8,6 +8,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 namespace chipcae::coupling {
 namespace {
 using Json = jsoncons::ojson;
@@ -47,14 +48,23 @@ std::vector<T> read(const std::filesystem::path& root,
     if (path != std::filesystem::path("arrays") / (name + ".bin"))
         fail(name, "unexpected path");
     path = root / path;
-    if (!std::filesystem::is_regular_file(path) || std::filesystem::file_size(path) != size)
+    std::error_code ec;
+    const bool regular = std::filesystem::is_regular_file(path, ec);
+    if (ec || !regular)
+        fail(name, "file size mismatch");
+    const auto bytes = std::filesystem::file_size(path, ec);
+    if (ec || bytes != size)
         fail(name, "file size mismatch");
     if (size > static_cast<std::size_t>(std::numeric_limits<std::streamsize>::max()))
         fail(name, "file too large");
     std::vector<T> values(size / sizeof(T));
     std::ifstream in(path, std::ios::binary);
-    if (!in.read(reinterpret_cast<char*>(values.data()), static_cast<std::streamsize>(size)) ||
-        in.peek() != std::char_traits<char>::eof())
+    in.read(reinterpret_cast<char*>(values.data()), static_cast<std::streamsize>(size));
+    if (in.gcount() != static_cast<std::streamsize>(size))
+        fail(name, "short read or trailing bytes");
+    char trailing;
+    in.get(trailing);
+    if (!in.eof() || in.bad())
         fail(name, "short read or trailing bytes");
     if constexpr (std::endian::native != std::endian::little) {
         for (auto& value : values) {
@@ -102,6 +112,8 @@ TraceArrays read_trace_evidence(const std::filesystem::path& evidence,
     if (!ks.is_array() || ks.size() != 2)
         fail("k_W_mK", "shape rank mismatch");
     const auto materials = count(ks.at(0));
+    if (!materials)
+        fail("k_W_mK", "empty tensor table");
     out.conductivity = read<double>(root, refs, "k_W_mK", "<f8", {materials, 3});
     out.layer_volume = read<double>(root, refs, "layer_volume_m3", "<f8", {j.at("layers").size()});
     const std::vector<std::size_t> shape{n[1], n[0], n[2]};
