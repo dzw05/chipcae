@@ -5,6 +5,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QUuid>
 #include <QVBoxLayout>
 #include <cmath>
 #include <power_rules.hpp>
@@ -19,7 +20,8 @@ QByteArray encode(const QJsonObject& o) {
 } // namespace
 RevisionEditorWidget::RevisionEditorWidget(const QJsonObject& initial, PortsV1 ports)
     : ports_(std::move(ports)), initial_(initial), state_(initial),
-      candidate_(initial["case"].toObject()) {
+      candidate_(initial["case"].toObject()),
+      checker_lock_(initial["checker_lock_sha256"].toString()) {
     auto* layout = new QVBoxLayout(this);
     auto* die = new QLineEdit(this);
     die->setObjectName("die_id");
@@ -69,13 +71,28 @@ RevisionEditorWidget::RevisionEditorWidget(const QJsonObject& initial, PortsV1 p
                                  {"spot_id", spot->text()},
                                  {"delta_um", QJsonArray{x, y}}});
     });
+    auto* assessment = new QLineEdit(this);
+    assessment->setObjectName("assessment_id");
+    assessment->setPlaceholderText("Assessment identifier");
+    layout->addWidget(assessment);
+    auto* limit = new QLineEdit(this);
+    limit->setObjectName("limit_C");
+    limit->setPlaceholderText("Trial temperature limit (°C)");
+    layout->addWidget(limit);
     for (const QString action : {"preview", "confirm", "submit", "trial_limit"}) {
         auto* button = new QPushButton(action, this);
         button->setObjectName(action);
         layout->addWidget(button);
-        connect(button, &QPushButton::clicked, this, [this, button, action] {
+        connect(button, &QPushButton::clicked, this, [this, button, action, assessment, limit] {
             auto event = button->property("event_v1").toJsonObject();
             event["action"] = action;
+            if (action == "trial_limit" && !event.contains("limit_C")) {
+                bool ok = false;
+                auto value = limit->text().toDouble(&ok);
+                if (ok)
+                    event["limit_C"] = value;
+                event["assessment_id"] = assessment->text();
+            }
             dispatch(event);
         });
     }
@@ -89,7 +106,7 @@ void RevisionEditorWidget::invalidate() {
 }
 void RevisionEditorWidget::apply(const QJsonObject& edit) {
     QByteArray request = "{\"schema\":\"screen-power/1\",\"checker_lock_sha256\":\"" +
-                         lock.toUtf8() +
+                         checker_lock_.toUtf8() +
                          "\",\"case\":" + (raw_.isEmpty() ? encode(candidate_) : raw_.toUtf8()) +
                          ",\"edit\":" + encode(edit) + "}";
     auto result =
@@ -153,13 +170,16 @@ void RevisionEditorWidget::dispatch(const QJsonObject& incoming) {
     } else if (action == "preview") {
         state_["confirmed"] = false;
         preview_ = {};
+        if (checker_lock_ != lock)
+            return;
         if (event.contains("checker_lock_sha256") && event["checker_lock_sha256"] != lock)
             return;
         if (!valid_)
             return;
         apply(QJsonObject{{"op", "validate"}});
         if (valid_ && ports_.preview) {
-            preview_request_ = event["request_id"].toString();
+            preview_request_ =
+                event["request_id"].toString(QUuid::createUuid().toString(QUuid::WithoutBraces));
             ports_.preview(QJsonObject{{"request_id", preview_request_},
                                        {"generation", generation_},
                                        {"case", candidate_}});
@@ -179,13 +199,21 @@ void RevisionEditorWidget::dispatch(const QJsonObject& incoming) {
     } else if (action == "submit") {
         if (!state_["confirmed"].toBool() || preview_.isEmpty() || !ports_.submit)
             return;
-        submit_request_ = event["request_id"].toString();
+        submit_request_ =
+            event["request_id"].toString(QUuid::createUuid().toString(QUuid::WithoutBraces));
         if (submit_request_.isEmpty())
             return;
-        ports_.submit(QJsonObject{{"request_id", submit_request_},
-                                  {"snapshot", preview_["snapshot"]},
-                                  {"preview_sha256", preview_["preview_sha256"]},
-                                  {"case", candidate_}});
+        QJsonObject command{{"request_id", submit_request_},
+                            {"snapshot", preview_["snapshot"]},
+                            {"preview_sha256", preview_["preview_sha256"]},
+                            {"case", candidate_}};
+        if (submissions_.contains(submit_request_)) {
+            if (submissions_[submit_request_] != command)
+                state_["submission_error"] = "REQUEST_CONFLICT";
+            return;
+        }
+        submissions_.insert(submit_request_, command);
+        ports_.submit(command);
         state_["submit_calls"] = state_["submit_calls"].toInt() + 1;
         state_["confirmed"] = false;
     } else if (action == "accepted") {

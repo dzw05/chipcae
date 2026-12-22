@@ -1,5 +1,6 @@
 #pragma once
 #include <QJsonObject>
+#include <QMap>
 #include <QWidget>
 #include <functional>
 
@@ -14,6 +15,7 @@ struct PortsV1 {
 };
 class RevisionEditorWidget : public QWidget {
 public:
+    // Defined by tests/test_ports.cpp only; production must supply PortsV1.
     explicit RevisionEditorWidget(const QJsonObject& initial);
     RevisionEditorWidget(const QJsonObject& initial, PortsV1 ports);
     void dispatch(const QJsonObject& event);
@@ -23,6 +25,8 @@ private:
     PortsV1 ports_;
     QJsonObject initial_, state_, candidate_, preview_;
     QString raw_, preview_request_, submit_request_;
+    QString checker_lock_;
+    QMap<QString, QJsonObject> submissions_;
     int generation_ = 1;
     bool valid_ = true;
     void invalidate();

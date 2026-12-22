@@ -161,8 +161,8 @@ int main(int argc, char** argv) {
                                 {"source", "I25@3.2 checker-lock; N1; desktop-bind; N4"},
                                 {"owner", "Zhiwei"},
                                 {"reason",
-                                 "real power module, signed checker and product integration "
-                                 "unavailable; RED stub only"}}}}};
+                                 "signed checker and product integration "
+                                 "unavailable; synthetic binding only"}}}}};
     QFile output(argv[2]);
     if (!output.open(QIODevice::WriteOnly) || output.write(QJsonDocument(report).toJson()) < 0)
         return 2;

@@ -28,5 +28,12 @@ PortsV1 testPorts() {
 } // namespace
 // Convenience constructor exists solely in this test translation unit.
 RevisionEditorWidget::RevisionEditorWidget(const QJsonObject& initial)
-    : RevisionEditorWidget(initial, testPorts()) {}
+    : RevisionEditorWidget(
+          [&] {
+              auto state = initial;
+              state["checker_lock_sha256"] =
+                  "a1f6495a5c1ad82958959a2f1c665573ea34f5655435116532a2e0baefe73769";
+              return state;
+          }(),
+          testPorts()) {}
 } // namespace chipcae::desktop::editor_v1
