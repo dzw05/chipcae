@@ -1,23 +1,41 @@
-# Implementation blocked before GREEN
+# Implementation blocked by production zero-power validation
 
-Baseline: `091b9424b88d5a37e8bc8b0327f26a9b8725396b`.
+Inspected baseline: `e5d99b66665724ff5228f955f93989ba02899b66`.
+The earlier missing-dependency diagnosis is superseded: PR #568 is merged in
+`origin/main` at `e7e138a1578839206ced3c3dc18a8c48223e1793`, and this
+branch already contains that merge. Both required production files exist.
 
-The required N1 production dependency is absent from this checkout and the
-configured SDK: repository/SDK searches found no `power_rules_v1` implementation
-or power-rules header, and `git ls-files solvers/fvm/screen/*` returned no files.
-I25@3.2 contract-draft §1.3 requires the unique implementation in
-`solvers/fvm/screen/power_rules.hpp` and forbids acceptance using a test stub.
-Implementing that dependency would exceed this card's permitted leaf scope.
+## Remaining blocker
 
-Deviation: stop before feature implementation under the requested
-BLOCKED-OUT-OF-SCOPE rule. No assertions, expected vectors, production code or
-build configuration were changed. The explicit RED stub remains RED.
-No new build, test, benchmark or formal verification was run; no new measured
-results exist. Preserve the supplied committed RED evidence: 41 subcases,
-461 assertions, 296 failures, one aggregate failure, zero skips/timeouts.
-Those are prior-run figures, not measurements from this documentation commit.
+`solvers/fvm/screen/power_rules.cpp:209` requires package `total > 0`
+inside `validate`. The production entry point validates the original case at
+line 308 and the edited candidate at line 336. Clearing D1 in the committed
+power fixture leaves both D1 and D2 at zero. Therefore the final validation
+rejects this edit, returning `ok=false` and null case/rows/total, whereas
+`editor-power-scale.expected.json:25–42` requires `ok=true`, zero rows and
+`total_W=0`. A zero-power working copy is also rejected before the subsequent
+explicit uniform/spots repower edit can run.
 
-Resume requires the architect to supply the reviewed, merged N1 implementation
-and its link target/package within an authorized dependency configuration.
-Signed checker, desktop service binding and independent N4 remain UNVERIFIED;
-no product or engineering acceptance is claimed.
+This is a direct source/fixture contradiction, not a missing link target.
+The brief requires calling this unique production implementation and forbids
+copying its rules. Fixing its validation exceeds the permitted editor leaf.
+No tolerance, expected vector, assertion or dependency source was changed.
+
+## Disposition and evidence limits
+
+Stop under the user's BLOCKED-OUT-OF-SCOPE instruction; the module architect
+must resolve zero-power editing versus N1 validation before implementation
+can proceed. Do not synthesize successful zero-power rows in the adapter or
+substitute a test implementation. The existing RED stub remains unchanged.
+
+Only this status document changed. No new build, CTest, benchmark or formal BF1
+verification ran, and there are no new measured results. Source inspection
+is the evidence for this blocker, not an executed production probe.
+The supplied earlier RED remains: 41 subcases, 461 assertions, 296 failures,
+one failed aggregate, zero skips/timeouts; these are historical figures.
+
+Deviation from the implementation plan: stop before GREEN because the merged
+production dependency cannot satisfy the immutable zero-power acceptance.
+The old missing-file blocker is resolved; this new semantic blocker remains.
+Signed checker, product binding, independent N4 and whole-process resource
+acceptance remain UNVERIFIED. No product or engineering acceptance is claimed.
