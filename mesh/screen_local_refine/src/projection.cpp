@@ -99,17 +99,31 @@ recover_face_sides(double a, double k1, double d1, double k2, double d2, double 
         return {};
     // Outward is positive for heat leaving each respective cell toward the face.
     // The two outward powers sum to zero; the face normal points left to right.
-    // Divide by the larger conductance before combining the half-cell
-    // resistances. Evaluate each outward power from its own temperature jump.
-    double g1 = a * k1 / d1, g2 = a * k2 / d2;
+    // Keep the face as two stable temperature jumps: subtracting a rounded
+    // face temperature from t1 can erase the entire jump at large contrast.
+    // Extended intermediates also preserve opposite large finite temperatures.
+    const long double g1 = static_cast<long double>(a) * k1 / d1;
+    const long double g2 = static_cast<long double>(a) * k2 / d2;
     if (!std::isfinite(g1) || !std::isfinite(g2) || g1 <= 0 || g2 <= 0)
         return {};
-    double low = std::min(g1, g2), high = std::max(g1, g2);
-    double conductance = low / (1 + low / high);
-    double w = (g1 / high) / (g1 / high + g2 / high);
-    double t = w * t1 + (1 - w) * t2;
-    FaceSidesV1 out{true, t, conductance * (t1 - t2), conductance * (t2 - t1)};
-    if (!std::isfinite(t) || !std::isfinite(out.left_outward) || !std::isfinite(out.right_outward))
+    const long double high = std::max(g1, g2);
+    const long double w1 = g1 / high, w2 = g2 / high;
+    const long double sum = w1 + w2;
+    const long double left_jump = (w2 / sum) * (static_cast<long double>(t1) - t2);
+    const long double right_jump = (w1 / sum) * (static_cast<long double>(t2) - t1);
+    // Evaluate each constitutive law using its own conductance and jump.
+    FaceSidesV1 out{true,
+                    static_cast<double>((w1 / sum) * t1 + (w2 / sum) * t2),
+                    static_cast<double>(g1 * left_jump),
+                    static_cast<double>(g2 * right_jump)};
+    if (!std::isfinite(out.temperature) || !std::isfinite(out.left_outward) ||
+        !std::isfinite(out.right_outward))
+        return {};
+    const long double residual = static_cast<long double>(out.left_outward) + out.right_outward;
+    const long double scale = std::max(std::abs(out.left_outward), std::abs(out.right_outward));
+    // Roundoff bound for the independent products and their double conversions;
+    // this is an arithmetic check, not an engineering acceptance tolerance.
+    if (std::abs(residual) > 8 * std::numeric_limits<double>::epsilon() * scale)
         return {};
     return out;
 }

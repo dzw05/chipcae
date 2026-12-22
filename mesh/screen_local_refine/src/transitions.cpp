@@ -34,10 +34,14 @@ TransitionsV1 build_transitions(const PatchMeshV1& m) {
                         break;
                     if (b.hi[u] <= a.lo[u])
                         continue;
+                    if (std::min(a.hi[v], b.hi[v]) <= std::max(a.lo[v], b.lo[v]))
+                        continue;
+                    // The intersection is geometrically positive. An unrepresentable
+                    // area is an error, never a missing adjacency or an infinite face.
                     double area = (std::min(a.hi[u], b.hi[u]) - std::max(a.lo[u], b.lo[u])) *
                                   (std::min(a.hi[v], b.hi[v]) - std::max(a.lo[v], b.lo[v]));
-                    if (std::min(a.hi[v], b.hi[v]) <= std::max(a.lo[v], b.lo[v]) || !(area > 0))
-                        continue;
+                    if (!std::isfinite(area) || area <= 0)
+                        return {};
                     Face f{l, r, m.cells[l].local, m.cells[r].local, area, {}};
                     f.normal[d] = 1;
                     out.adjacency[l].push_back(out.faces.size());

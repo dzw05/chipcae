@@ -76,6 +76,68 @@ void reject(const PatchInputV1& in, const std::string& why) {
 }
 void run() {
     // Additional review regressions do not alter the frozen twelve-case manifest.
+    // Positive tile widths survive quotient underflow on every axis.
+    for (std::size_t d = 0; d < 3; ++d) {
+        auto r = input();
+        r.blocks[0].axes = {{{0, 1}, {0, 1}, {0, 1}}};
+        r.blocks[0].axes[d] = {0, 1e-200};
+        Box selected{{0, 0, 0}, {1, 1, 1}};
+        selected.hi[d] = 1e-200;
+        r.selections = {selected};
+        r.step = {1, 1, 1};
+        r.step[d] = 1e200;
+        auto patch = build_patch(r);
+        check(patch.ok && !patch.skipped && patch.cells.size() == 1,
+              "underflowed quotient retains one selected tile");
+        if (patch.cells.size() == 1)
+            check(patch.cells[0].selected && patch.cells[0].box == selected,
+                  "underflowed quotient preserves complete selected geometry");
+    }
+    // Reject an unrepresentable positive intersection, including partial output.
+    for (std::size_t d = 0; d < 3; ++d)
+        for (double width : {1e200, 1e-200}) {
+            PatchMeshV1 mesh;
+            mesh.ok = true;
+            mesh.cells = {{{{0, 0, 0}, {1, 1, 1}}, 0, 0, 0, false},
+                          {{{0, 0, 0}, {1, 1, 1}}, 0, 1, 1, false},
+                          {{{0, 0, 0}, {1, 1, 1}}, 0, 2, 2, false}};
+            mesh.cells[1].box.lo[d] = 1;
+            mesh.cells[1].box.hi[d] = 2;
+            mesh.cells[2].box.lo[d] = 2;
+            mesh.cells[2].box.hi[d] = 3;
+            for (auto c : {1, 2})
+                for (std::size_t axis = 0; axis < 3; ++axis)
+                    if (axis != d)
+                        mesh.cells[c].box.hi[axis] = width;
+            auto transitions = build_transitions(mesh);
+            check(!transitions.ok && transitions.faces.empty() && transitions.adjacency.empty(),
+                  "unrepresentable positive face area rejects without partial adjacency");
+        }
+    // Independent half-cell constitutive relations, using an extended-precision
+    // face-temperature oracle (absolute + relative tolerance 1e-12).
+    for (const auto& data : {std::array<double, 7>{3, 7, 0.25, 11, 0.5, 13, -5},
+                             std::array<double, 7>{1, 0.5, 1, 0.25, 1, 1e308, -1e308},
+                             std::array<double, 7>{1, std::ldexp(1.0, 54), 1, 1, 1, 1, 0}}) {
+        const auto [a, k1, d1, k2, d2, t1, t2] = data;
+        const long double g1 = static_cast<long double>(a) * k1 / d1;
+        const long double g2 = static_cast<long double>(a) * k2 / d2;
+        const long double face = (g1 * t1 + g2 * t2) / (g1 + g2);
+        const long double left = g1 * (static_cast<long double>(t1) - face);
+        const long double right = g2 * (static_cast<long double>(t2) - face);
+        const auto recovered = recover_face_sides(a, k1, d1, k2, d2, t1, t2);
+        auto near = [](long double actual, long double expected) {
+            return std::abs(actual - expected) <= 1e-12L + 1e-12L * std::abs(expected);
+        };
+        check(recovered.ok && near(recovered.temperature, face) &&
+                  near(recovered.left_outward, left) && near(recovered.right_outward, right),
+              "each outward power satisfies its own half-cell constitutive relation");
+        check(
+            recovered.ok &&
+                near(static_cast<long double>(recovered.left_outward) + recovered.right_outward, 0),
+            "independently recovered half-cell powers conserve");
+    }
+    check(!recover_face_sides(1, 2, 1, 2, 1, 1e308, -1e308).ok,
+          "unrepresentable half-cell outward power is rejected");
     {
         auto r = input();
         r.blocks = {{2, 0, 7, "a", {{{0, 0.1}, {0, 0.1}, {0, 1}}}},

@@ -113,7 +113,7 @@ PatchMeshV1 build_patch(const PatchInputV1& in) {
         for (const auto& s : in.selections) {
             std::size_t n = 1;
             for (std::size_t d = 0; d < 3; ++d) {
-                double r = std::ceil((s.hi[d] - s.lo[d]) / in.step[d]);
+                double r = std::max(1.0, std::ceil((s.hi[d] - s.lo[d]) / in.step[d]));
                 require(std::isfinite(r) &&
                         r < static_cast<double>(std::numeric_limits<std::size_t>::max()));
                 n = mul(n, static_cast<std::size_t>(r));
@@ -165,8 +165,10 @@ PatchMeshV1 build_patch(const PatchInputV1& in) {
                             std::size_t n = 1;
                             for (std::size_t d = 0; d < 3; ++d) {
                                 if (t.selected) {
-                                    t.n[d] = static_cast<std::size_t>(
-                                        std::ceil((t.box.hi[d] - t.box.lo[d]) / in.step[d]));
+                                    // A positive width always needs a cell, even when width/step
+                                    // underflows to zero.
+                                    t.n[d] = static_cast<std::size_t>(std::max(
+                                        1.0, std::ceil((t.box.hi[d] - t.box.lo[d]) / in.step[d])));
                                     // A rounded quotient can invent a final zero-width cell.
                                     while (t.n[d] > 1 &&
                                            t.box.lo[d] +
