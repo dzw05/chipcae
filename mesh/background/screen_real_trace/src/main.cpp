@@ -44,7 +44,11 @@ int run(const fs::path& input, const fs::path& output) {
         if (!prepared)
             throw prepared.error();
         start = Clock::now();
+#ifdef SCREEN_TRACE_NATIVE
+        auto mapped = map_native_projection(manifest, prepared.value());
+#else
         auto mapped = map_projection(manifest, prepared.value());
+#endif
         cost.mapping_s = seconds(start);
         if (!mapped)
             throw mapped.error();

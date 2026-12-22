@@ -123,6 +123,11 @@ add_executable(screen-trace-real src/main.cpp)
 trace_warnings(screen-trace-real)
 target_link_libraries(screen-trace-real PRIVATE screen_trace_real_v1)
 
+add_executable(screen-trace-native src/main.cpp)
+trace_warnings(screen-trace-native)
+target_compile_definitions(screen-trace-native PRIVATE SCREEN_TRACE_NATIVE=1)
+target_link_libraries(screen-trace-native PRIVATE screen_trace_real_v1)
+
 if(CHIPCAE_BUILD_TESTS)
     find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
     configure_file(tests/benchmark.py.in screen-trace-bench @ONLY
@@ -137,4 +142,14 @@ if(CHIPCAE_BUILD_TESTS)
                 "${CMAKE_CURRENT_BINARY_DIR}/mapper-$<CONFIG>.txt" ${_trace_source_cache})
     set_tests_properties(screen_trace_real PROPERTIES
         TIMEOUT 180 LABELS "screen;mesh;tierA;numerical")
+endif()
+
+if(CHIPCAE_BUILD_TESTS)
+    add_subdirectory(tests/connections)
+endif()
+if(CHIPCAE_BUILD_TESTS)
+    add_test(NAME screen_trace_native_order COMMAND Python3::Interpreter -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/native_order.py
+        $<TARGET_FILE:screen-trace-real> $<TARGET_FILE:screen-trace-native>)
+    set_tests_properties(screen_trace_native_order PROPERTIES TIMEOUT 180 LABELS "screen;mesh;tierA")
 endif()

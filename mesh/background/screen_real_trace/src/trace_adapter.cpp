@@ -31,7 +31,8 @@ trace::Column column(const ConnectionV1& c, const ConnectionV1::Rings& rings, do
 }
 } // namespace
 
-Expected<ProjectionV1> map_projection(const ManifestV1& m, const PreparedInputV1& inputs) try {
+static Expected<ProjectionV1>
+map_projection_impl(const ManifestV1& m, const PreparedInputV1& inputs, bool native_order) try {
     if (!m.missing.empty())
         invalid("originals", "incomplete mapping input");
     std::vector<trace::Column> columns;
@@ -53,6 +54,7 @@ Expected<ProjectionV1> map_projection(const ManifestV1& m, const PreparedInputV1
     if (native.raw_sha256 != m.inventory.at("originals").at(0).at("sha256").as<std::string>())
         integrity("mapper", "layout digest mismatch");
     ProjectionV1 out;
+    out.native_order = native_order;
     out.mapper = object({{"version", "trace-mapping/1"},
                          {"algorithm", "sha256"},
                          {"raw_sha256", native.raw_sha256},
@@ -85,6 +87,8 @@ Expected<ProjectionV1> map_projection(const ManifestV1& m, const PreparedInputV1
     auto reorder = [&]<typename T>(std::vector<T>& values) {
         if (values.size() != m.cells)
             integrity("mapper", "cell count mismatch");
+        if (native_order)
+            return std::move(values);
         const auto nx = x.size() - 1, ny = y.size() - 1, nz = z.size() - 1;
         std::vector<T> result(m.cells);
         for (std::size_t j = 0; j < ny; ++j)
@@ -111,5 +115,11 @@ Expected<ProjectionV1> map_projection(const ManifestV1& m, const PreparedInputV1
     return e;
 } catch (const std::exception& e) {
     return Error{"trace_mapping", std::string("INPUT_INVALID ") + e.what()};
+}
+Expected<ProjectionV1> map_projection(const ManifestV1& m, const PreparedInputV1& inputs) {
+    return map_projection_impl(m, inputs, false);
+}
+Expected<ProjectionV1> map_native_projection(const ManifestV1& m, const PreparedInputV1& inputs) {
+    return map_projection_impl(m, inputs, true);
 }
 } // namespace chipcae::mesh::screen_real_trace

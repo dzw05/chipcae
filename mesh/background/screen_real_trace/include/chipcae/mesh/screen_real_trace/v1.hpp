@@ -52,6 +52,7 @@ struct PreparedInputV1 {
 };
 
 struct ProjectionV1 {
+    bool native_order = false;
     Json mapper;
     std::vector<std::string> risks;
     std::vector<std::array<double, 3>> materials;
@@ -75,6 +76,8 @@ struct RunEvidenceV1 {
                                                        const std::filesystem::path& staging);
 [[nodiscard]] Expected<ProjectionV1> map_projection(const ManifestV1& manifest,
                                                     const PreparedInputV1& inputs);
+[[nodiscard]] Expected<ProjectionV1> map_native_projection(const ManifestV1& manifest,
+                                                           const PreparedInputV1& inputs);
 [[nodiscard]] Expected<bool> write_evidence(const std::filesystem::path& staging,
                                             const std::filesystem::path& output,
                                             const ManifestV1& manifest,

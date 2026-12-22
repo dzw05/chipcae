@@ -159,7 +159,8 @@ Json write_arrays(const fs::path& stage,
     put("z_m", z, "<f8", array({z.size()}));
     put("layer_volume_m3", p.layer_volume_m3, "<f8", array({m.layers.size()}));
     put("k_W_mK", p.materials, "<f8", array({p.materials.size(), 3}));
-    auto shape = array({y.size() - 1, x.size() - 1, z.size() - 1});
+    auto shape = p.native_order ? array({x.size() - 1, y.size() - 1, z.size() - 1})
+                                : array({y.size() - 1, x.size() - 1, z.size() - 1});
     put("material", p.material, "<u4", shape);
     put("fraction", p.fraction, "<f8", shape);
     put("vertical_fraction", p.vertical_fraction, "<f8", shape);
@@ -202,7 +203,8 @@ Json material_evidence(const Json& j, const ProjectionV1& p) {
              array({result.at("layout").at("sha256"), j.at("material_map").at("sha256")}),
              equivalent);
     result["projection"] = node("projection",
-                                "trace-mapping/1 in I25 cell order",
+                                p.native_order ? "trace-mapping/1 native [nx,ny,nz]"
+                                               : "trace-mapping/1 in I25 cell order",
                                 array({result.at("equivalent").at("sha256")}),
                                 projection);
     if (j.contains("recovery"))
