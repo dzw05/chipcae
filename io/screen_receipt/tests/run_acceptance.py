@@ -501,6 +501,9 @@ def hmm(s):
                   local_L=[[.5,1.,0.,0.],[.5,0.,1.,0.]],
                   restore=[1.,0.,0.,0.],out_lo_W=.125,out_hi_W=-.124)
     result=s.ok('hmm_roundtrip',audit=original)
+    for field in ('x_K', 'rhs_W'):
+        s.rejected('hmm_nonfinite','INTEGRITY_FAILED','artifacts/audit.h5','/files/0',
+                   audit=original,nonfinite_field=field)
     require(result['audit']==original, 'HMM native CSR or local order was rewritten')
     expected_load=[math.fsum(a*b for a,b in zip(row,original['source_vector']))
                    for row in original['local_L']]

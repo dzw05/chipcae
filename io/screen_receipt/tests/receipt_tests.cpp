@@ -2,6 +2,7 @@
 #include <chipcae/io/screen_receipt/codec.hpp>
 #include <cmath>
 #include <iomanip>
+#include <limits>
 #include <sstream>
 
 using namespace chipcae::io::screen_receipt;
@@ -106,7 +107,13 @@ Json receipt_under_test(const Json& r) {
         else if (op == "material_association")
             result = material_cv_ids(
                 r.at("case"), r.at("geometry").at("cells"), r.at("material_id").as<std::string>());
-        else if (op == "hmm_roundtrip")
+        else if (op == "hmm_nonfinite") {
+            auto audit = r.at("audit");
+            const auto field = r.at("nonfinite_field").as<std::string>();
+            audit.at(field).at(0) = field == "x_K" ? std::numeric_limits<double>::quiet_NaN()
+                                                   : std::numeric_limits<double>::infinity();
+            result = project_hmm_load(audit);
+        } else if (op == "hmm_roundtrip")
             result = project_hmm_load(r.at("audit"));
         else if (op == "temperature")
             result = temperature(r.at("kind").as<std::string>(),
