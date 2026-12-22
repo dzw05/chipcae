@@ -95,8 +95,28 @@ Expected<PreparedInputV1> prepare_inputs(const ManifestV1& m, const fs::path& st
     fs::remove_all(inputs);
     if (!model.vias_missing_plating.empty())
         invalid("connections", "unresolved via plating");
-    if (!model.report.unsupported.empty())
-        throw Error{"originals", "UNSUPPORTED " + model.report.unsupported.front().element};
+    std::vector<std::string> registered_layers;
+    std::string unsupported;
+    for (const auto& entry : model.report.unsupported) {
+        const auto& element = entry.element;
+        const auto separator = element.rfind(':');
+        auto type = separator == std::string::npos ? std::string{} : element.substr(separator + 1);
+        for (auto& c : type)
+            if (c >= 'a' && c <= 'z')
+                c -= 'a' - 'A';
+        if (element.starts_with("SkippedLayer:") && separator > 13 &&
+            (type == "SILKSCREEN" || type == "LEGEND")) {
+            registered_layers.push_back(
+                "non-thermal modeling layer: name=" + element.substr(13, separator - 13) +
+                "; type=" + element.substr(separator + 1) + "; reason=silkscreen artwork");
+        } else {
+            if (!unsupported.empty())
+                unsupported += "; ";
+            unsupported += element;
+        }
+    }
+    if (!unsupported.empty())
+        throw Error{"originals", "UNSUPPORTED " + unsupported};
     check_layers(m, model);
 
     auto stack_path = staging / m.stack_name, poly_path = staging / m.polyset_name;
@@ -124,6 +144,7 @@ Expected<PreparedInputV1> prepare_inputs(const ManifestV1& m, const fs::path& st
     }
     check_vias(m, model, stack.value());
     auto warnings = std::move(stack.value().warnings);
+    warnings.insert(warnings.end(), registered_layers.begin(), registered_layers.end());
     return PreparedInputV1{std::move(stack.value()), std::move(poly.value()), std::move(warnings)};
 } catch (const Error& error) {
     return error;

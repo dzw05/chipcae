@@ -33,3 +33,30 @@ with tempfile.TemporaryDirectory() as tmp:
             for j in range(ny):
                 for k in range(nz):
                     assert b[(i*ny+j)*nz+k] == a[(j*nx+i)*nz+k]
+
+# Skipped artwork is registered only for exact silkscreen functions.
+for function in ('SILKSCREEN', 'LEGEND', 'silkscreen', 'SOLDERPASTE', 'DOCUMENT',
+                 'UNKNOWN', 'SILKSCREEN_EXTRA'):
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        manifest = generate.board(root / 'source', 'ring')
+        board = root / 'source' / 'board.xml'
+        extra = (f'<Layer name="F.Silkscreen" layerFunction="{function}"/>'
+                 '<Stackup><StackupGroup name="extra">'
+                 '<StackupLayer layerOrGroupRef="F.Silkscreen" thickness="1"/>'
+                 '</StackupGroup></Stackup>')
+        board.write_text(board.read_text().replace('<Step name="board">',
+                                                   extra + '<Step name="board">'))
+        manifest['originals'] = [generate.file_ref(board)]
+        path = root / 'source' / 'manifest.json'
+        path.write_text(json.dumps(manifest))
+        result = subprocess.run([sys.argv[2], '--manifest', str(path),
+                                 '--output', str(root / 'out')], capture_output=True, text=True)
+        if function in ('SILKSCREEN', 'LEGEND', 'silkscreen'):
+            assert result.returncode == 0, result.stdout + result.stderr
+            report = json.loads((root / 'out' / 'evidence.json').read_text())
+            assert (f'non-thermal modeling layer: name=F.Silkscreen; type={function}; '
+                    'reason=silkscreen artwork') in report['material_evidence']['risks']
+        else:
+            assert result.returncode != 0, function
+            assert 'UNSUPPORTED' in result.stdout + result.stderr, result.stderr
