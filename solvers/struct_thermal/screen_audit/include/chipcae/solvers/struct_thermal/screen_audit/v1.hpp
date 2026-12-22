@@ -91,6 +91,8 @@ struct ExactValue {
     std::size_t width;
 };
 Error exact_roundtrip(const std::string&, std::size_t width, ExactValue&);
+// Reject malformed publication locks. Success only permits external signature verification.
+Error validate_publication_lock(const std::string& lock_json, const std::string& method);
 Error probe_hdf5(const std::string&);
 Error canonical_digest(const std::string& type, const std::string& metadata, std::string& digest);
 } // namespace chipcae::solvers::struct_thermal::screen_audit::v1

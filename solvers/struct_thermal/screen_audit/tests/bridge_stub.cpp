@@ -259,12 +259,14 @@ json dispatch(const json& request) {
         return result;
     }
     if (op == "publish") {
-        // This leaf exposes evidence only; no capability publication entry point exists.
+        const auto error = audit::validate_publication_lock(in.at("lock").to_string(),
+                                                            in.at("method").as<std::string>());
         return object(
-            {{"status", "UNSUPPORTED"},
+            {{"status", error ? "REJECTED" : "UNVERIFIED"},
              {"executable", false},
              {"eligible", false},
-             {"reason", "external dual method signatures must be independently verified"}});
+             {"reason",
+              error ? error.reason : "external signature and inventory verification unavailable"}});
     }
     if (op == "persist_or_read") {
         const auto start = std::chrono::steady_clock::now();

@@ -147,7 +147,22 @@ Error replay_and_recover(const StructuredProductionViewV1& v,
     for (std::size_t c = 0; c < count; ++c)
         cell[c] = -v.source[c];
     const std::array<std::size_t, 3> step{n[2], n[0] * n[2], 1};
-    double rn = 0, bn = 0, jumps = 0, jump_correction = 0;
+    double jumps = 0, jump_correction = 0;
+    // Each norm is represented as scale * sqrt(ssq), without forming that product.
+    double rs = 0, bs = 0, rq = 1, bq = 1;
+    auto norm_add = [](double value, double& scale, double& ssq) {
+        value = std::abs(value);
+        if (value == 0)
+            return;
+        if (scale < value) {
+            const double ratio = scale / value;
+            ssq = 1 + ssq * ratio * ratio;
+            scale = value;
+        } else {
+            const double ratio = value / scale;
+            ssq += ratio * ratio;
+        }
+    };
     r.zero_rhs = true;
     for (std::size_t c = 0; c < count; ++c) {
         auto p = position(c, n);
@@ -179,12 +194,16 @@ Error replay_and_recover(const StructuredProductionViewV1& v,
         }
         double d = v.rhs[c] - sum - correction;
         r.residual[c] = static_cast<double>(d);
-        rn = std::hypot(rn, d);
-        bn = std::hypot(bn, v.rhs[c]);
+        if (!std::isfinite(d))
+            return {"replay", "nonfinite derived residual"};
+        norm_add(d, rs, rq);
+        norm_add(v.rhs[c], bs, bq);
         if (v.rhs[c] != 0)
             r.zero_rhs = false;
     }
-    r.residual_relative = static_cast<double>(r.zero_rhs ? rn : rn / bn);
+    r.residual_relative = r.zero_rhs ? rs * std::sqrt(rq) : (rs / bs) * std::sqrt(rq / bq);
+    if (!std::isfinite(r.residual_relative))
+        return {"replay", "nonfinite derived norm"};
     auto error = enumerate(n, [&](const Face& f) {
         FaceEvidenceV1 e{};
         e.face = f;

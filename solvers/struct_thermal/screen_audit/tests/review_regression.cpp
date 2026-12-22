@@ -1,5 +1,6 @@
 #include "chipcae/solvers/struct_thermal/screen_audit/structured_v1.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <chrono>
 #include <cmath>
@@ -30,11 +31,38 @@ public:
     Error finish(std::vector<LogicalArrayV1>&) override { return {}; }
 };
 int main() {
+    for (bool reverse : {false, true}) {
+        const auto face =
+            reverse ? recover_internal(1e40, 1, 0, 1e40) : recover_internal(1, 1e40, 1e40, 0);
+        if (std::abs(face.xf - 1) > 1e-10) {
+            std::cerr << "high contrast internal face cancellation\n";
+            return 20;
+        }
+    }
+    std::array<double, 5> overlap{0, 1, 2, 3, 4};
+    for (bool forward : {false, true}) {
+        if (!permute({2, 2, 1},
+                     std::span<const double>(overlap.data(), 4),
+                     forward,
+                     std::span<double>(overlap.data() + 1, 4)) ||
+            !permute({2, 2, 1},
+                     std::span<const double>(overlap.data() + 1, 4),
+                     forward,
+                     std::span<double>(overlap.data(), 4)))
+            return 21;
+    }
     const auto top = recover_boundary(6, 1e40, 1, 1, 300, 300, 300);
     if (std::abs(top.out_W - 1) > .002) {
         std::cerr << "high contrast top recovery: " << top.out_W;
         return 1;
     }
+    for (const auto& lock :
+         {R"({"method":"cc_struct_tpfa/1","checks":["a","a"],"signatures":[{},{}]})",
+          R"({"method":"cc_struct_tpfa/1","checks":[],"signatures":[{},{}]})",
+          R"({"method":"cc_struct_tpfa/1","checks":["a"],"signatures":[]})",
+          R"({"method":"fvm_hmm_face/1","checks":["a"],"signatures":[{},{}]})"})
+        if (!validate_publication_lock(lock, "cc_struct_tpfa/1"))
+            return 23;
     std::string digest;
     if (digest_bytes({}, digest) ||
         digest != "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
@@ -139,6 +167,43 @@ int main() {
     if (!validate(v))
         return 19;
     std::cout << "PASS original production volume/density bytes; reject missing/invalid volumes\n";
+    const std::array<double, 3> two_axis{0, 1, 2};
+    const std::array<double, 2> two_zero{0, 0}, two_g{1, 0}, huge_rhs{1.4e308, 1.4e308},
+        two_volume{1, 1};
+    const std::array<BlockV1, 1> two_blocks{{{0, 0, 0, 0, {0, 2, 0, 1, 0, 1}}}};
+    std::vector<StructuredBoundaryV1> two_boundary;
+    enumerate({2, 1, 1}, [&](const Face& f) -> Error {
+        if (f.side)
+            two_boundary.push_back(
+                {f.lo, static_cast<unsigned char>(f.side), 0, f.side == 5 ? 1.4e308 : 0});
+        return {};
+    });
+    std::sort(two_boundary.begin(), two_boundary.end(), [](const auto& a, const auto& b) {
+        return std::pair{a.cv, a.side} < std::pair{b.cv, b.side};
+    });
+    v.axes = {two_axis, unit, unit};
+    v.x = v.source = two_zero;
+    v.rhs = huge_rhs;
+    v.G = {two_g, two_zero, two_zero};
+    v.volume_m3 = two_volume;
+    v.blocks = two_blocks;
+    v.boundary = two_boundary;
+    if (replay_and_recover(v, result, [](const FaceEvidenceV1&) -> Error { return {}; }) ||
+        !std::isfinite(result.residual_relative) ||
+        std::abs(result.residual_relative - 1) > 1e-10 || result.numerical_comparators_pass)
+        return 22;
+    const std::array<double, 2> ones{1, 1};
+    v.x = ones;
+    for (auto& b : two_boundary)
+        if (b.side == 5)
+            b.diag = 1.4e308 - 1e300;
+    const double expected_relative = (1.4e308 - (1.4e308 - 1e300)) / 1.4e308;
+    if (replay_and_recover(v, result, [](const FaceEvidenceV1&) -> Error { return {}; }) ||
+        std::abs(result.residual_relative - expected_relative) > 1e-20 ||
+        compare(Gate::residual, result.residual_relative))
+        return 24;
+    std::cout
+        << "PASS high contrast both orientations; reject partial alias; scaled huge RHS norm\n";
     v.directions = {1, 0, 2, 3, 4, 5};
     if (!validate_metadata(v))
         return 3;

@@ -233,7 +233,13 @@ for name, (operation, payload, verify) in cases.items():
     tick = time.monotonic()
     try:
         verify(call(operation, payload) if operation else None)
-        status, detail = ('UNSUPPORTED', 'publication lock validator unavailable') if name.startswith('lock.reject.') else ('PASS', '')
+        status, detail = 'PASS', ''
+        if name.startswith('lock.reject.'):
+            result = call(operation, payload)
+            if result.get('status') == 'UNVERIFIED':
+                status, detail = 'UNVERIFIED', result.get('reason', '')
+            else:
+                assert result.get('status') == 'REJECTED', result
     except Exception:
         status, detail = 'FAIL', traceback.format_exc()
     results.append({'name': name, 'status': status, 'wall_s': time.monotonic()-tick, 'detail': detail})
@@ -249,4 +255,4 @@ failed = sum(r['status'] == 'FAIL' for r in results)
 passed = sum(r['status'] == 'PASS' for r in results)
 unsupported = sum(r['status'] == 'UNSUPPORTED' for r in results)
 print(f'Synthetic functional checks: PASS={passed}, FAIL={failed}, UNSUPPORTED={unsupported}; formal acceptance incomplete')
-sys.exit(1 if failed or unsupported else 0)
+sys.exit(1 if failed or unsupported or any(r['status'] == 'UNVERIFIED' for r in results) else 0)

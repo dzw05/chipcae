@@ -229,3 +229,30 @@ Error validate_metadata(const StructuredProductionViewV1& v) {
     }
 }
 } // namespace chipcae::solvers::struct_thermal::screen_audit::v1
+
+namespace chipcae::solvers::struct_thermal::screen_audit::v1 {
+Error validate_publication_lock(const std::string& input, const std::string& method) {
+    try {
+        reject_duplicates(input);
+        const auto lock = jsoncons::json::parse(input);
+        if (!lock.is_object() || !lock.contains("method") || !lock.at("method").is_string() ||
+            lock.at("method").as<std::string>() != method || method != "cc_struct_tpfa/1")
+            return {"lock", "missing or mismatched method"};
+        if (!lock.contains("checks") || !lock.at("checks").is_array() || lock.at("checks").empty())
+            return {"lock", "missing checks"};
+        std::set<std::string> checks;
+        for (const auto& check : lock.at("checks").array_range()) {
+            if (!check.is_string() || check.as<std::string>().empty() ||
+                !checks.insert(check.as<std::string>()).second)
+                return {"lock", "invalid or duplicate check"};
+        }
+        if (!lock.contains("signatures") || !lock.at("signatures").is_array() ||
+            lock.at("signatures").size() < 2)
+            return {"lock", "missing dual signatures"};
+        // Shape validation cannot certify external signatures or full method inventory.
+        return {};
+    } catch (const std::exception&) {
+        return {"lock", "invalid lock JSON"};
+    }
+}
+} // namespace chipcae::solvers::struct_thermal::screen_audit::v1

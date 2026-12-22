@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <hdf5.h>
 #include <iomanip>
 #include <limits>
@@ -25,7 +26,9 @@ Error permute(std::array<std::size_t, 3> n,
     std::size_t count;
     if (auto e = checked_shape(n, count))
         return e;
-    if (in.size() != count || out.size() != count || in.data() == out.data())
+    if (in.size() != count || out.size() != count ||
+        (std::less<const double*>{}(in.data(), out.data() + out.size()) &&
+         std::less<const double*>{}(out.data(), in.data() + in.size())))
         return {"adapter", "size mismatch or alias"};
     for (std::size_t j = 0; j < n[1]; ++j)
         for (std::size_t i = 0; i < n[0]; ++i)
@@ -70,8 +73,10 @@ Error enumerate(std::array<std::size_t, 3> n, const std::function<Error(const Fa
 }
 Recovery recover_internal(double a, double b, double u, double v) {
     // Adapted from prototype 32c09f2b audit.cpp: common face, then independent sides.
-    const long double f = static_cast<long double>(u) +
-                          (static_cast<long double>(v) - u) * b / (static_cast<long double>(a) + b);
+    // Normalize conductances before weighting; no subtraction of nearly equal temperatures.
+    const long double scale = std::max(a, b);
+    const long double wa = a / scale, wb = b / scale;
+    const long double f = (wa * u + wb * v) / (wa + wb);
     const long double lo =
         (static_cast<long double>(u) - v) * (a / (1 + static_cast<long double>(a) / b));
     const long double hi =
