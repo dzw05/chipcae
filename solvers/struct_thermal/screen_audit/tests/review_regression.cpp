@@ -39,6 +39,10 @@ int main() {
             return 20;
         }
     }
+    const auto independent = recover_internal(3, 7, 1, 2);
+    if (independent.exact_lo != 3.L * (1.L - independent.exact_xf) ||
+        independent.exact_hi != 7.L * (2.L - independent.exact_xf))
+        return 40;
     std::array<double, 5> overlap{0, 1, 2, 3, 4};
     for (bool forward : {false, true}) {
         if (!permute({2, 2, 1},
@@ -137,6 +141,40 @@ int main() {
             callbacks)
             return 33;
     }
+    for (const auto widths : {std::array<double, 3>{1e-200, 1e-200, 1e200},
+                              std::array<double, 3>{1e200, 1e200, 1e-200}}) {
+        std::array<std::array<double, 2>, 3> ax{{{0, widths[0]}, {0, widths[1]}, {0, widths[2]}}};
+        const std::array<SourceBoxV1, 1> box{{{{0, 0, 0}, widths, 0}}};
+        unsigned calls = 0;
+        if (source_intersections({ax[0], ax[1], ax[2]},
+                                 box,
+                                 zero,
+                                 [&](const SourceIntersectionV1& r) -> Error {
+                                     ++calls;
+                                     if (std::abs(r.volume_m3 / (widths[0]) - 1) > 1e-10)
+                                         return {"test", "scaled volume"};
+                                     return {};
+                                 }) ||
+            calls != 1)
+            return 41;
+    }
+    for (int scenario = 0; scenario < 3; ++scenario) {
+        const std::array<double, 2> small{0, 1e-200};
+        auto box = boxes;
+        box[0].density_W_m3 = scenario == 1 ? 1e-200 : 1;
+        auto actual = zero;
+        actual[0].actual_W = scenario == 2 ? 1e-200 : 0;
+        unsigned callbacks = 0;
+        if (!source_intersections({small, scenario == 0 ? small : unit, unit},
+                                  box,
+                                  scenario == 0 ? std::span<const SourceInjectionV1>{} : actual,
+                                  [&](const SourceIntersectionV1&) -> Error {
+                                      ++callbacks;
+                                      return {};
+                                  }) ||
+            callbacks)
+            return 43;
+    }
     auto file =
         std::filesystem::temp_directory_path() /
         ("audit-nul-" +
@@ -167,6 +205,25 @@ int main() {
     v.directions = {0, 1, 2, 3, 4, 5};
     if (validate_metadata(v))
         return 2;
+    const std::array<std::byte, 8> raw_bytes{};
+    const std::array<std::size_t, 1> raw_shape{1};
+    const std::array<RawArrayViewV1, 1> raw{{{"/struct/mg_arrays/a", "f8", raw_shape, raw_bytes}}};
+    v.raw_arrays = raw;
+    for (
+        const auto* bad :
+        {R"({"pc":"mg","arrays":["/struct/mg_arrays/a"],"levels":null,"application_order":null})",
+         R"({"pc":"mg","arrays":["/struct/mg_arrays/a"],"levels":[],"application_order":[]})",
+         R"({"pc":"mg","arrays":["/struct/mg_arrays/a"],"levels":["/struct/mg_arrays/missing"],"application_order":["/struct/mg_arrays/a"]})"}) {
+        v.mg_json = bad;
+        if (!validate_metadata(v))
+            return 42;
+    }
+    v.mg_json =
+        R"({"pc":"mg","arrays":["/struct/mg_arrays/a"],"levels":["/struct/mg_arrays/a"],"application_order":[{"path":"/struct/mg_arrays/a"}]})";
+    if (validate_metadata(v))
+        return 44;
+    v.raw_arrays = {};
+    v.mg_json = R"({"pc":"none","arrays":[]})";
     // Nonuniform geometry deliberately differs from the supplied native volume:
     // audit serialization must preserve production bytes, not recompute geometry.
     const std::array<double, 2> wide{0, 2};

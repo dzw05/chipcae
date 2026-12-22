@@ -46,20 +46,32 @@ Error source_intersections(std::array<std::span<const double>, 3> axes,
                     SourceIntersectionV1 r{};
                     r.source = s;
                     r.cv = (j * n[0] + i) * n[2] + k;
-                    r.volume_m3 = 1;
+                    double mantissa = 1;
+                    int exponent = 0;
+                    bool positive = true;
                     std::array<std::size_t, 3> p{i, j, k};
                     std::array<double, 3> center;
                     for (std::size_t a = 0; a < 3; ++a) {
                         double low = std::max(axes[a][p[a]], source.lo[a]),
                                high = std::min(axes[a][p[a] + 1], source.hi[a]);
-                        r.volume_m3 *= std::max(0., high - low);
+                        if (high <= low) {
+                            positive = false;
+                        } else {
+                            const double width = high - low;
+                            if (!std::isfinite(width))
+                                return {"source", "unrepresentable overlap width"};
+                            int e;
+                            mantissa *= std::frexp(width, &e);
+                            exponent += e;
+                        }
                         r.centroid[a] = std::midpoint(low, high);
                         center[a] = std::midpoint(axes[a][p[a]], axes[a][p[a] + 1]);
                     }
-                    if (!std::isfinite(r.volume_m3))
-                        return {"source", "nonfinite derived volume"};
-                    if (r.volume_m3 <= 0)
+                    if (!positive)
                         continue;
+                    r.volume_m3 = std::scalbn(mantissa, exponent);
+                    if (!(r.volume_m3 > 0) || !std::isfinite(r.volume_m3))
+                        return {"source", "nonfinite derived volume"};
                     if (consumed >= injections.size() || injections[consumed].source != s ||
                         injections[consumed].cv != r.cv)
                         return {"source", "missing original injection for positive overlap"};
@@ -68,7 +80,16 @@ Error source_intersections(std::array<std::span<const double>, 3> axes,
                     auto moments = source_moments(r.geometry_W, r.centroid, center);
                     r.geometry_moment = moments.geometry;
                     r.load_moment = source_moments(r.actual_W, r.centroid, center).load;
-                    if (!std::isfinite(r.geometry_W) ||
+                    auto lost_product = [](double x, double y, double product) {
+                        return x != 0 && y != 0 && product == 0;
+                    };
+                    bool underflow = lost_product(source.density_W_m3, r.volume_m3, r.geometry_W);
+                    for (std::size_t a = 0; a < 3; ++a)
+                        underflow =
+                            underflow ||
+                            lost_product(r.geometry_W, r.centroid[a], r.geometry_moment[a]) ||
+                            lost_product(r.actual_W, center[a], r.load_moment[a]);
+                    if (underflow || !std::isfinite(r.geometry_W) ||
                         !std::all_of(r.geometry_moment.begin(),
                                      r.geometry_moment.end(),
                                      [](double x) { return std::isfinite(x); }) ||

@@ -220,9 +220,24 @@ Error validate_metadata(const StructuredProductionViewV1& v) {
                 path.find("/struct/mg_arrays/") != 0)
                 return {"metadata", "missing or duplicate mg original"};
         }
-        if (mg.at("pc").as<std::string>() != "none" &&
-            (arrays.empty() || !mg.contains("application_order") || !mg.contains("levels")))
-            return {"metadata", "missing actual coarse arrays or application order"};
+        if (mg.at("pc").as<std::string>() != "none") {
+            if (arrays.empty() || !mg.contains("application_order") || !mg.contains("levels") ||
+                !mg.at("levels").is_array() || mg.at("levels").empty() ||
+                !mg.at("application_order").is_array() || mg.at("application_order").empty())
+                return {"metadata", "missing actual coarse arrays or application order"};
+            // Entries name original arrays, either directly or via an explicit path object.
+            for (const auto* key : {"levels", "application_order"}) {
+                for (const auto& item : mg.at(key).array_range()) {
+                    if (!item.is_string() && (!item.is_object() || !item.contains("path") ||
+                                              !item.at("path").is_string()))
+                        return {"metadata", "invalid mg level or application reference"};
+                    const auto path = item.is_string() ? item.as<std::string>()
+                                                       : item.at("path").as<std::string>();
+                    if (!referenced.contains(path))
+                        return {"metadata", "unknown mg level or application reference"};
+                }
+            }
+        }
         return {};
     } catch (const std::exception& e) {
         return {"metadata", e.what()};

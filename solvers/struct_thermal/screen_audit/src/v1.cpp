@@ -86,8 +86,8 @@ Recovery recover_internal(double a, double b, double u, double v) {
     const long double scale = std::max(a, b);
     const long double wa = a / scale, wb = b / scale;
     const long double f = (wa * u + wb * v) / (wa + wb);
-    const long double lo = (static_cast<long double>(u) - v) * series_exact(a, b);
-    const long double hi = (static_cast<long double>(v) - u) * series_exact(b, a);
+    const long double lo = static_cast<long double>(a) * (static_cast<long double>(u) - f);
+    const long double hi = static_cast<long double>(b) * (static_cast<long double>(v) - f);
     return {static_cast<double>(f), static_cast<double>(lo), static_cast<double>(hi), f, lo, hi};
 }
 Boundary recover_boundary(
