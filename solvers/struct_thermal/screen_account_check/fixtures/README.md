@@ -12,9 +12,11 @@ fixtures require exact local balance and original-equation residual; historical 
 scalar probes isolate individual subsystems and are not coherent solved systems.
 
 The exact checks apply only to these integer/dyadic synthetic constructions. They do not
-supply engineering tolerances or a native zero-RHS/underflow rule. Raw native observations
-are retained as UNVERIFIED; a recorded native exit failure is rejected. The native solver
-is never launched. Real integration, method dual signatures, engineering limits, native
+supply engineering tolerances or a native zero-RHS/underflow rule. Both the historical
+`/1` checks and complete `/2` accounting require `native_exit` to equal zero when supplied;
+a nonzero recorded exit is rejected as `validation.native_exit`, not retained as an
+UNVERIFIED result. Other raw native diagnostics do not establish engineering acceptance.
+The native solver is never launched. Real integration, method dual signatures, engineering limits, native
 floating point reduction details and production resource stages remain UNVERIFIED with
 owner Zhiwei. `eligible=false` and `retain_baseline=true` always remain in the report.
 
