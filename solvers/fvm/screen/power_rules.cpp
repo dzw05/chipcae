@@ -241,6 +241,41 @@ void set(J& d, double w, const J& distribution) {
     }
     d["power_W"] = w;
 }
+void move_spot(J& c, const J& e) {
+    J candidate = c;
+    auto& d = die(candidate, e["die_id"]);
+    const auto& delta = e["delta_um"];
+    require(delta.is_array() && delta.size() == 2,
+            "edit",
+            "/edit/delta_um",
+            "two integer offsets required");
+    bool found = false;
+    for (auto& s : d["spots"].array_range())
+        if (s["spot_id"] == e["spot_id"]) {
+            found = true;
+            for (std::size_t a = 0; a < 2; ++a) {
+                double v = number(delta[a], "edit", "/edit/delta_um");
+                require(std::floor(v) == v, "edit", "/edit/delta_um", "integer required");
+                s["rect_um"][a] = s["rect_um"][a].as<double>() + v;
+                s["rect_um"][a + 2] = s["rect_um"][a + 2].as<double>() + v;
+            }
+        }
+    require(found, "edit", "/edit/spot_id", "missing spot");
+    double total = 0;
+    validate(candidate, total);
+    c.swap(candidate);
+}
+void inspect_event(std::vector<std::set<std::string>>& objects, const jsoncons::staj_event& event) {
+    if (event.event_type() == jsoncons::staj_event_type::begin_object)
+        objects.emplace_back();
+    else if (event.event_type() == jsoncons::staj_event_type::end_object)
+        objects.pop_back();
+    else if (event.event_type() == jsoncons::staj_event_type::key) {
+        auto key = event.get<std::string>();
+        require(!objects.empty(), "request", "/" + key, "key outside object");
+        require(objects.back().insert(key).second, "request", "/" + key, "duplicate key");
+    }
+}
 } // namespace
 std::string power_rules_v1(std::string_view request) {
     J out;
@@ -257,14 +292,7 @@ std::string power_rules_v1(std::string_view request) {
         jsoncons::json_string_cursor cursor(request);
         for (; !cursor.done(); cursor.next()) {
             const auto& event = cursor.current();
-            if (event.event_type() == jsoncons::staj_event_type::begin_object)
-                objects.emplace_back();
-            else if (event.event_type() == jsoncons::staj_event_type::end_object)
-                objects.pop_back();
-            else if (event.event_type() == jsoncons::staj_event_type::key) {
-                auto key = event.get<std::string>();
-                require(objects.back().insert(key).second, "request", "/" + key, "duplicate key");
-            }
+            inspect_event(objects, event);
         }
         J in = J::parse(request);
         keys(in, {"schema", "checker_lock_sha256", "case", "edit"}, "/");
@@ -291,24 +319,7 @@ std::string power_rules_v1(std::string_view request) {
                 e["distribution"]);
         } else if (op == "move") {
             keys(e, {"op", "die_id", "spot_id", "delta_um"}, "/edit");
-            auto& d = die(c, e["die_id"]);
-            const auto& delta = e["delta_um"];
-            require(delta.is_array() && delta.size() == 2,
-                    "edit",
-                    "/edit/delta_um",
-                    "two integer offsets required");
-            bool found = false;
-            for (auto& s : d["spots"].array_range())
-                if (s["spot_id"] == e["spot_id"]) {
-                    found = true;
-                    for (std::size_t a = 0; a < 2; ++a) {
-                        double v = number(delta[a], "edit", "/edit/delta_um");
-                        require(std::floor(v) == v, "edit", "/edit/delta_um", "integer required");
-                        s["rect_um"][a] = s["rect_um"][a].as<double>() + v;
-                        s["rect_um"][a + 2] = s["rect_um"][a + 2].as<double>() + v;
-                    }
-                }
-            require(found, "edit", "/edit/spot_id", "missing spot");
+            move_spot(c, e);
         } else if (op == "transfer") {
             keys(
                 e, {"op", "from_die_id", "to_die_id", "power_W", "receiver_distribution"}, "/edit");
