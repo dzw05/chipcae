@@ -1,6 +1,9 @@
+#include <QComboBox>
 #include <QCryptographicHash>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QVBoxLayout>
 #include <cmath>
@@ -18,6 +21,54 @@ RevisionEditorWidget::RevisionEditorWidget(const QJsonObject& initial, PortsV1 p
     : ports_(std::move(ports)), initial_(initial), state_(initial),
       candidate_(initial["case"].toObject()) {
     auto* layout = new QVBoxLayout(this);
+    auto* die = new QLineEdit(this);
+    die->setObjectName("die_id");
+    die->setPlaceholderText("Die identifier");
+    layout->addWidget(die);
+    auto* power = new QLineEdit(this);
+    power->setObjectName("power_W");
+    power->setPlaceholderText("Power (W)");
+    layout->addWidget(power);
+    auto* distribution = new QComboBox(this);
+    distribution->setObjectName("distribution");
+    distribution->addItems({"", "scale", "clear", "uniform"});
+    layout->addWidget(distribution);
+    auto* set = new QPushButton("Apply power", this);
+    set->setObjectName("apply_power");
+    layout->addWidget(set);
+    connect(set, &QPushButton::clicked, this, [this, die, power, distribution] {
+        bool ok = false;
+        double watts = power->text().toDouble(&ok);
+        if (ok && std::isfinite(watts))
+            dispatch(QJsonObject{{"action", "edit"},
+                                 {"op", "set"},
+                                 {"die_id", die->text()},
+                                 {"power_W", watts},
+                                 {"distribution", distribution->currentText()}});
+    });
+    auto* spot = new QLineEdit(this);
+    spot->setObjectName("spot_id");
+    spot->setPlaceholderText("Spot identifier");
+    layout->addWidget(spot);
+    auto* dx = new QLineEdit(this);
+    dx->setObjectName("delta_x_um");
+    auto* dy = new QLineEdit(this);
+    dy->setObjectName("delta_y_um");
+    layout->addWidget(dx);
+    layout->addWidget(dy);
+    auto* move = new QPushButton("Move spot", this);
+    move->setObjectName("move_spot");
+    layout->addWidget(move);
+    connect(move, &QPushButton::clicked, this, [this, die, spot, dx, dy] {
+        bool xok = false, yok = false;
+        double x = dx->text().toDouble(&xok), y = dy->text().toDouble(&yok);
+        if (xok && yok && std::isfinite(x) && std::isfinite(y))
+            dispatch(QJsonObject{{"action", "edit"},
+                                 {"op", "move"},
+                                 {"die_id", die->text()},
+                                 {"spot_id", spot->text()},
+                                 {"delta_um", QJsonArray{x, y}}});
+    });
     for (const QString action : {"preview", "confirm", "submit", "trial_limit"}) {
         auto* button = new QPushButton(action, this);
         button->setObjectName(action);
