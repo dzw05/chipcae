@@ -15,3 +15,10 @@ if(CHIPCAE_ENABLE_OCCT)
         -DIMPORTER=$<TARGET_FILE:chipcae-import> -P ${CMAKE_CURRENT_SOURCE_DIR}/cli_read.cmake)
     set_tests_properties(step_cli_reader PROPERTIES LABELS "tierA;occt" TIMEOUT 60)
 endif()
+
+if(CHIPCAE_ENABLE_OCCT AND Python3_Interpreter_FOUND)
+    add_test(NAME step_cli_boxes COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/cli_boxes.py $<TARGET_FILE:chipcae-import>
+        $<TARGET_FILE:sp4_step_fixtures>)
+    set_tests_properties(step_cli_boxes PROPERTIES LABELS "tierA;occt" TIMEOUT 120)
+endif()

@@ -1,5 +1,5 @@
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/invalid.step" "invalid STEP")
-execute_process(COMMAND "${IMPORTER}" "${CMAKE_CURRENT_BINARY_DIR}/invalid.step" -o "${CMAKE_CURRENT_BINARY_DIR}/invalid-boxes.json" RESULT_VARIABLE result ERROR_VARIABLE error)
+execute_process(COMMAND "${IMPORTER}" "${CMAKE_CURRENT_BINARY_DIR}/invalid.step" --step-scales 1,0.001,0.001,0 -o "${CMAKE_CURRENT_BINARY_DIR}/invalid-boxes.json" RESULT_VARIABLE result ERROR_VARIABLE error)
 if(NOT result EQUAL 7 OR NOT error MATCHES "cannot read STEP")
   message(FATAL_ERROR "STEP CLI did not reach production reader: exit=${result}, stderr=${error}")
 endif()
