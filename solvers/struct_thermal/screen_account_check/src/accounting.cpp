@@ -116,8 +116,6 @@ void account(const Fixture& f, Accounting& a) {
         std::vector<Intersection> intersections;
         double volume = 0;
         for (std::size_t c = 0; c < n; ++c) {
-            if (cells[c].die != die)
-                continue;
             const auto at = coordinates(f, c);
             Intersection intersection{c, 1, {}};
             for (std::size_t d = 0; d < 3; ++d) {
@@ -127,6 +125,7 @@ void account(const Fixture& f, Accounting& a) {
                 intersection.center[d] = (lo + hi) / 2;
             }
             if (intersection.volume > 0) {
+                need(cells[c].die == die, "validation.source");
                 volume += intersection.volume;
                 intersections.push_back(intersection);
             }

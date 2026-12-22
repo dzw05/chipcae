@@ -114,6 +114,8 @@ Fixture parse_fixture(const Json& f) {
         if (!(source.is_int64() && source.as<std::int64_t>() == -1)) {
             need(!source.is_int64() || source.as<std::int64_t>() >= 0, "validation.reference");
             need(source.as<std::uint64_t>() < f["sources"].size(), "validation.reference");
+            need(string(f["sources"][source.as<std::uint64_t>()].at("die_id")) == block.die,
+                 "validation.reference");
         }
         (void)index(b.at("region"));
         shape(b.at("bounds"), 6);

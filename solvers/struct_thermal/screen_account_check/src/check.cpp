@@ -401,7 +401,26 @@ J compute(const J& f, const std::string& item) {
         std::vector<double> gm(3), lm(3);
         for (std::size_t d = 0; d < 3; ++d) {
             gm[d] = q * (b[2 * d] + b[2 * d + 1]) / 2;
-            lm[d] = q * num(cells[0]["center"][d]);
+        }
+        const std::array axes{"x", "y", "z"};
+        const auto nx = f["axes"]["x"].size() - 1;
+        const auto nz = f["axes"]["z"].size() - 1;
+        double spot_volume = 1;
+        for (std::size_t d = 0; d < 3; ++d) {
+            require(b[2 * d] < b[2 * d + 1] && b[2 * d] >= num(f["axes"][axes[d]][0]) &&
+                        b[2 * d + 1] <= num(f["axes"][axes[d]][f["axes"][axes[d]].size() - 1]),
+                    "validation.source");
+            spot_volume *= b[2 * d + 1] - b[2 * d];
+        }
+        for (std::size_t c = 0; c < cells.size(); ++c) {
+            const std::array at{(c / nz) % nx, c / (nx * nz), c % nz};
+            double volume = 1;
+            for (std::size_t d = 0; d < 3; ++d)
+                volume *= std::max(0.0,
+                                   std::min(b[2 * d + 1], num(f["axes"][axes[d]][at[d] + 1])) -
+                                       std::max(b[2 * d], num(f["axes"][axes[d]][at[d]])));
+            for (std::size_t d = 0; d < 3; ++d)
+                lm[d] += q * volume / spot_volume * num(cells[c]["center"][d]);
         }
         J r;
         r["geometry"] = numbers(gm);
@@ -607,6 +626,8 @@ Report check(const Json& f) {
         row["status"] = "FAIL";
     }
     if (item.starts_with("evidence.")) {
+        if (rejected)
+            out["implementation"].push_back(row);
         row["status"] = "UNVERIFIED";
         row["missing_reason"] = "missing independent evidence: " + str(f["missing_evidence"]);
         row["owner"] = "Zhiwei";
