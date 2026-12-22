@@ -9,6 +9,8 @@
 #include <jsoncons/json.hpp>
 #include <stdexcept>
 #include <sys/resource.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 namespace {
 using namespace gap;
@@ -94,6 +96,9 @@ Fixture read_fixture(const char* path) {
             if (diagonals != 1)
                 throw std::runtime_error("expected exactly one diagonal edge per polygon");
         }
+        // The downstream analytic integrator supports the prescribed 3:7 diagonal.
+        if (std::abs(lines[0][0] - 3. / 7.) > 1e-10 || std::abs(lines[0][1]) > 1e-10)
+            throw std::runtime_error("unsupported fixture diagonal: expected y=3x/7 lower edge");
         const double shift = lines[0][1] - lines[1][1];
         if (std::abs(lines[0][0] - lines[1][0]) > 1e-10 || shift < 0 || shift > c.extent[1] ||
             std::abs(shift - std::round(shift)) > 1e-10)
@@ -200,6 +205,17 @@ int main(int argc, char** argv) try {
     }
     if (argc != 4)
         throw std::runtime_error("expected validated fixture, method and resolution");
+    // exec preserves the launcher's ru_maxrss on Linux. Fork after exec so the
+    // measurement starts with this worker's resident pages, before Kokkos or solving.
+    const auto child = fork();
+    if (child < 0)
+        throw std::runtime_error("cannot fork measurement worker");
+    if (child > 0) {
+        int status = 0;
+        if (waitpid(child, &status, 0) < 0 || !WIFEXITED(status))
+            throw std::runtime_error("measurement worker did not exit normally");
+        return WEXITSTATUS(status);
+    }
     Kokkos::ScopeGuard runtime;
     std::cout << run(read_fixture(argv[1]), argv[2], argv[3]) << '\n';
     return 0;
