@@ -116,9 +116,12 @@ std::string number(double value) {
 }
 std::string canonical(const jsoncons::json& value) {
     if (value.is_object()) {
-        std::vector<std::pair<std::u16string, std::string>> keys;
-        for (const auto& kv : value.object_range())
-            keys.emplace_back(utf16(kv.key()), std::string(kv.key()));
+        std::vector<std::string> keys;
+        for (const auto& kv : value.object_range()) {
+            (void)utf16(kv.key()); // Retain UTF-8 validation independently of ordering.
+            keys.emplace_back(kv.key());
+        }
+        // std::string compares the original UTF-8 bytes, including supplementary keys.
         std::sort(keys.begin(), keys.end());
         std::string out = "{";
         bool first = true;
@@ -126,7 +129,7 @@ std::string canonical(const jsoncons::json& value) {
             if (!first)
                 out += ",";
             first = false;
-            out += jsoncons::json(item.second).to_string() + ":" + canonical(value.at(item.second));
+            out += jsoncons::json(item).to_string() + ":" + canonical(value.at(item));
         }
         return out + "}";
     }

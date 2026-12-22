@@ -195,7 +195,7 @@ public:
     Error finish(std::vector<LogicalArrayV1>& arrays) override {
         if (failed || finished || datasets.empty())
             return fail("incomplete or finalized sink");
-        arrays.clear();
+        std::vector<LogicalArrayV1> collected;
         for (auto& [path, d] : datasets) {
             (void)path;
             if (d.written != d.size)
@@ -235,17 +235,18 @@ public:
             if (!ok)
                 return fail("logical readback digest failed");
             d.logical.sha256 = hash.hex_final();
-            arrays.push_back(d.logical);
+            collected.push_back(d.logical);
         }
         for (const auto& [path, array] : metadata) {
             (void)path;
-            arrays.push_back(array);
+            collected.push_back(array);
         }
-        std::sort(arrays.begin(), arrays.end(), [](const auto& a, const auto& b) {
+        std::sort(collected.begin(), collected.end(), [](const auto& a, const auto& b) {
             return a.path < b.path;
         });
         if (H5Fflush(file, H5F_SCOPE_GLOBAL) < 0)
             return fail("file flush failed");
+        arrays = std::move(collected);
         finished = true;
         return {};
     }

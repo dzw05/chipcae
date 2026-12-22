@@ -30,7 +30,73 @@ public:
     Error text(const std::string&, const std::string&) override { return {}; }
     Error finish(std::vector<LogicalArrayV1>&) override { return {}; }
 };
+
+namespace {
+bool utf8_key_order_regression() {
+    // The canonical preimage must serialize keys as a, U+E000, U+10000.
+    const std::string expected =
+        "[\"test\",\"screen-c14n/1\",{\"a\":1,\"\xee\x80\x80\":2,\"\xf0\x90\x80\x80\":3}]";
+    std::string expected_digest, actual_digest;
+    if (digest_bytes(std::as_bytes(std::span(expected.data(), expected.size())), expected_digest))
+        return false;
+    for (const std::string input : {"{\"\xf0\x90\x80\x80\":3,\"a\":1,\"\xee\x80\x80\":2}",
+                                    "{\"a\":1,\"\xee\x80\x80\":2,\"\xf0\x90\x80\x80\":3}"}) {
+        if (canonical_digest("test", input, actual_digest) || actual_digest != expected_digest) {
+            std::cerr << "FAIL canonical UTF8 key order: expected a, U+E000, U+10000\n";
+            return false;
+        }
+    }
+    std::cout << "PASS canonical UTF8 key order and handwritten preimage digest\n";
+    return true;
+}
+bool finish_atomicity_regression() {
+    bool passed = true;
+    for (bool prepopulated : {false, true}) {
+        const auto file =
+            std::filesystem::temp_directory_path() /
+            ("audit-finish-" +
+             std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".h5");
+        Error error;
+        auto sink = make_hdf5_sink(file.string(), 7, error);
+        const std::array<std::size_t, 1> shape{2};
+        const std::array<std::byte, 2> bytes{std::byte{1}, std::byte{2}};
+        if (error || !sink || sink->begin("/a_complete", "u1", shape) ||
+            sink->begin("/z_truncated", "u1", shape) || sink->write("/a_complete", 0, bytes) ||
+            sink->write("/z_truncated", 0, std::span(bytes).first(1))) {
+            std::cerr << "FAIL finish regression setup\n";
+            passed = false;
+        } else {
+            const LogicalArrayV1 sentinel{"/original", "u1", {5}, "original digest"};
+            std::vector<LogicalArrayV1> arrays;
+            if (prepopulated)
+                arrays.push_back(sentinel);
+            const auto result = sink->finish(arrays);
+            const bool unchanged = prepopulated
+                                       ? arrays.size() == 1 && arrays[0].path == sentinel.path &&
+                                             arrays[0].dtype == sentinel.dtype &&
+                                             arrays[0].shape == sentinel.shape &&
+                                             arrays[0].sha256 == sentinel.sha256
+                                       : arrays.empty();
+            if (!result || result.reason != "truncated logical array" || !unchanged) {
+                std::cerr << "FAIL finish preserves " << (prepopulated ? "existing" : "empty")
+                          << " arrays after later truncated dataset\n";
+                passed = false;
+            }
+        }
+        sink.reset();
+        std::filesystem::remove(file);
+    }
+    if (passed)
+        std::cout << "PASS finish preserves empty and existing arrays on failure\n";
+    return passed;
+}
+} // namespace
+
 int main() {
+    const bool key_order_passed = utf8_key_order_regression();
+    const bool finish_passed = finish_atomicity_regression();
+    if (!key_order_passed || !finish_passed)
+        return 45;
     for (bool reverse : {false, true}) {
         const auto face =
             reverse ? recover_internal(1e40, 1, 0, 1e40) : recover_internal(1, 1e40, 1e40, 0);
