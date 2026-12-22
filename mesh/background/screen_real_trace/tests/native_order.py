@@ -19,6 +19,7 @@ with tempfile.TemporaryDirectory() as tmp:
     reports = [json.loads((root/n/'evidence.json').read_text()) for n in ('i25', 'native')]
     # Array names and byte layout are part of the existing evidence contract.
     old, native = [r['arrays'] for r in reports]
+    assert 'thermal mapped_problem consumed native Mapping' in reports[1]['material_evidence']['risks']
     ny, nx, nz = old['fraction']['shape']
     assert nx != ny, 'fixture must expose an axis-order error'
     for key in ('material', 'fraction', 'vertical_fraction', 'through', 'direction', 'unconfirmed'):

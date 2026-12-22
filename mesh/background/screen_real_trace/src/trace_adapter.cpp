@@ -1,3 +1,5 @@
+#include "chipcae/solvers/struct_thermal/trace_adapter.hpp"
+
 #include "chipcae/mesh/background/trace_mapping.hpp"
 #include "detail.hpp"
 
@@ -53,6 +55,17 @@ map_projection_impl(const ManifestV1& m, const PreparedInputV1& inputs, bool nat
     auto& native = mapped.value();
     if (native.raw_sha256 != m.inventory.at("originals").at(0).at("sha256").as<std::string>())
         integrity("mapper", "layout digest mismatch");
+    if (native_order) {
+        auto problem = solvers::struct_thermal::mapped_problem(native);
+        if (!problem)
+            return problem.error();
+        const auto& consumed = problem.value();
+        const auto& grid = native.projection.grid;
+        if (consumed.x != grid.x || consumed.y != grid.y || consumed.z != grid.z ||
+            consumed.material != native.projection.material ||
+            consumed.direction != native.projection.direction)
+            integrity("thermal", "native Mapping consumption mismatch");
+    }
     ProjectionV1 out;
     out.native_order = native_order;
     out.mapper = object({{"version", "trace-mapping/1"},
@@ -64,6 +77,8 @@ map_projection_impl(const ManifestV1& m, const PreparedInputV1& inputs, bool nat
                          {"signature", native.signature},
                          {"direction_count", native.direction_count}});
     out.risks = inputs.warnings;
+    if (native_order)
+        out.risks.emplace_back("thermal mapped_problem consumed native Mapping");
     auto& p = native.projection;
     if (!native.direction_warning().empty())
         out.risks.emplace_back(native.direction_warning());

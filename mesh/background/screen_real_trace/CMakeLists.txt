@@ -110,6 +110,14 @@ function(trace_warnings target)
         $<$<CXX_COMPILER_ID:MSVC>:/W4 /WX>)
 endfunction()
 
+if(NOT TARGET chipcae_struct_thermal)
+    find_package(Kokkos 4.3 REQUIRED)
+    set(_saved_tests "${CHIPCAE_BUILD_TESTS}")
+    set(CHIPCAE_BUILD_TESTS OFF)
+    add_subdirectory("${_root}/solvers/struct_thermal" "deps/struct_thermal" EXCLUDE_FROM_ALL)
+    set(CHIPCAE_BUILD_TESTS "${_saved_tests}")
+endif()
+
 add_library(screen_trace_real_v1 STATIC
     src/manifest.cpp src/ecad_adapter.cpp src/trace_adapter.cpp src/evidence.cpp)
 trace_warnings(screen_trace_real_v1)
@@ -118,7 +126,7 @@ target_include_directories(screen_trace_real_v1 PUBLIC include
 target_compile_definitions(screen_trace_real_v1 PRIVATE
     SCREEN_TRACE_STACK_SCHEMA="${CHIPCAE_TRACE_STACK_SCHEMA}")
 target_link_libraries(screen_trace_real_v1 PUBLIC chipcae_stack jsoncons
-    PRIVATE chipcae_mesh_background chipcae::geometry_ecad)
+    PRIVATE chipcae_mesh_background chipcae::geometry_ecad chipcae::struct_thermal)
 add_executable(screen-trace-real src/main.cpp)
 trace_warnings(screen-trace-real)
 target_link_libraries(screen-trace-real PRIVATE screen_trace_real_v1)
