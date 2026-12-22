@@ -3,6 +3,7 @@
 #include "power_rules.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <jsoncons/json.hpp>
 #include <map>
 namespace chipcae::screen_source::v1 {
@@ -93,6 +94,18 @@ AdaptedCase adapt_case(std::string_view request) {
             const auto& r = die["rect_um"];
             double full =
                 (r[2].as<double>() - r[0].as<double>()) * (r[3].as<double>() - r[1].as<double>());
+            if (!std::isfinite(full) || !std::isfinite(area) || full < area) {
+                J error;
+                error["code"] = "INPUT_INVALID";
+                error["affected_object"]["type"] = "input";
+                error["affected_object"]["id"] = id;
+                error["field"] = "/dies/" + prefix + "/rect_um";
+                error["reason"] = "finite full and spot areas with full >= area required";
+                error["next_action"] = "correct input";
+                error["scope"] = "request";
+                result.error = J(J::array({error})).to_string();
+                return result;
+            }
             result.outside_spots_m3.push_back((full - area) * 1e-12 * (hi - lo));
         }
     }
