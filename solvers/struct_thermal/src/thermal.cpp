@@ -150,10 +150,13 @@ void assemble(const Problem& p, Level& a, V source, V rhs, Operator op) {
     }
     Timer tpfa(detailed(g.timing), "tpfa");
     auto gx = a.gx, gy = a.gy, gz = a.gz;
-    Flux flux{{x, y, z}, ids, materials, p.h};
+    Flux flux{{x, y, z}, ids, materials, p.h, {}};
+    for (int side = 0; side < 6; ++side)
+        flux.boundary[side] = p.boundaries[side];
     if (op == Operator::matrix_free)
         a.flux = flux;
-    double ambient = p.ambient_K - p.bottom_K;
+    double reference = p.bottom_K;
+    int nx = g.nx, ny = g.ny, nz = g.nz;
     for (auto b : g.blocks)
         Kokkos::parallel_for(
             "assemble TPFA", b.columns(), KOKKOS_LAMBDA(int c) {
@@ -169,8 +172,21 @@ void assemble(const Problem& p, Level& a, V source, V rhs, Operator op) {
                         gz(t - 1) = flux.g(2, k, t, 1, dx * dy, false);
                     gz(t) = flux.g(2, k, t, 1, dx * dy, true);
                     rhs(t) = source(t);
-                    if (k + 1 == b.nz)
-                        rhs(t) += ambient * gz(t);
+                    int pos[3] = {i, j, k};
+                    int count[3] = {nx, ny, nz};
+                    double areas[3] = {dy * dz, dx * dz, dx * dy};
+                    int strides[3] = {b.stride(), b.nz + 2, 1};
+                    if (i == 0)
+                        gx(t - b.stride()) = flux.g(0, i, t, b.stride(), dy * dz, false);
+                    if (j == 0)
+                        gy(t - b.nz - 2) = flux.g(1, j, t, b.nz + 2, dx * dz, false);
+                    for (int d = 0; d < 3; ++d)
+                        for (int plus = 0; plus < 2; ++plus)
+                            if (pos[d] == (plus ? count[d] - 1 : 0)) {
+                                auto bc = flux.boundary[2 * d + plus];
+                                rhs(t) += flux.g(d, pos[d], t, strides[d], areas[d], plus) *
+                                          (bc.temperature_K - reference);
+                            }
                 }
             });
 }
@@ -188,12 +204,12 @@ bool representable(const Level& a, V rhs, GlobalReduction& red) {
             b.columns(),
             KOKKOS_LAMBDA(int c, int& bad) {
                 auto q = b.base(c);
-                bool ok = z(q - 1) > 0 && Kokkos::isfinite(z(q - 1));
+                bool ok = z(q - 1) >= 0 && Kokkos::isfinite(z(q - 1));
                 for (int k = 0; k < b.nz; ++k) {
                     auto t = q + k;
                     ok = ok && (b.x(c) + 1 == nx || x(t) > 0) && (b.y(c) + 1 == ny || y(t) > 0) &&
-                         z(t) > 0 && Kokkos::isfinite(x(t) + y(t) + z(t)) &&
-                         Kokkos::isfinite(rhs(t));
+                         (k + 1 == b.nz ? z(t) >= 0 : z(t) > 0) &&
+                         Kokkos::isfinite(x(t) + y(t) + z(t)) && Kokkos::isfinite(rhs(t));
                 }
                 if (!ok)
                     ++bad;
@@ -252,11 +268,65 @@ mesh::Expected<Problem> mapped_problem(Tensor kind,
     return p;
 }
 
-mesh::Expected<Result> solve(const Problem& p, const Options& o) {
+mesh::Expected<Result> solve(const Problem& input, const Options& o) {
+    Problem p = input;
+    if (auto e = detail::validate(p, o))
+        return *e;
+    if (p.boundaries.empty() && !p.surface_sources.empty())
+        return mesh::Error{"boundary", "surface sources require six explicit declarations"};
+    if (p.boundaries.empty()) {
+        p.boundaries.resize(6, {BoundaryKind::adiabatic, 0, 0});
+        p.boundaries[4] = {BoundaryKind::fixed, p.bottom_K, 0};
+        p.boundaries[5] = {BoundaryKind::convective, p.ambient_K, p.h};
+    }
+    if (p.boundaries.size() != 6)
+        return mesh::Error{"boundary", "six declarations required"};
+    bool anchored = false;
+    for (auto bc : p.boundaries) {
+        if (bc.kind != BoundaryKind::fixed && bc.kind != BoundaryKind::convective &&
+            bc.kind != BoundaryKind::adiabatic)
+            return mesh::Error{"boundary", "undeclared exterior face"};
+        if (bc.kind != BoundaryKind::adiabatic) {
+            if (!(bc.temperature_K > 0 && std::isfinite(bc.temperature_K)) ||
+                (bc.kind == BoundaryKind::convective && !(bc.h > 0 && std::isfinite(bc.h))))
+                return mesh::Error{"boundary", "invalid temperature or h"};
+            anchored = true;
+        }
+    }
+    if (!anchored)
+        return mesh::Error{"boundary",
+                           p.sources.empty() && p.surface_sources.empty()
+                               ? "singular all-adiabatic problem"
+                               : "all-adiabatic problem with source rejected"};
+    for (std::size_t n = 0; n < p.surface_sources.size(); ++n) {
+        const auto& s = p.surface_sources[n];
+        if (!(s.lo[2] == s.hi[2]) || p.z.size() < 2)
+            return mesh::Error{"surface_source", "horizontal grid face required"};
+        auto face = std::lower_bound(p.z.begin(), p.z.end(), s.lo[2]);
+        if (face == p.z.end() || face + 1 == p.z.end() || *face != s.lo[2])
+            return mesh::Error{"surface_source", "plane must coincide with grid face"};
+        for (std::size_t m = 0; m < n; ++m)
+            if (s.lo == p.surface_sources[m].lo && s.hi == p.surface_sources[m].hi)
+                return mesh::Error{"surface_source", "duplicate rectangle"};
+        auto k = std::size_t(face - p.z.begin());
+        if (k + 1 == p.z.size())
+            --k;
+        Source volume{s.lo, s.hi, s.watts};
+        volume.lo[2] = p.z[k];
+        volume.hi[2] = p.z[k + 1];
+        p.sources.push_back(volume); // single adjacent-cell layer, injected exactly once
+    }
     return detail::solve_impl(p, o, nullptr);
 }
 
 mesh::Expected<Result> detail::solve_impl(const Problem& p, const Options& o, Timing* timing) {
+    if (p.boundaries.empty()) {
+        Problem legacy = p;
+        legacy.boundaries.resize(6, {BoundaryKind::adiabatic, 0, 0});
+        legacy.boundaries[4] = {BoundaryKind::fixed, p.bottom_K, 0};
+        legacy.boundaries[5] = {BoundaryKind::convective, p.ambient_K, p.h};
+        return solve_impl(legacy, o, timing);
+    }
     Timer stage(timing, "validate");
     if (auto e = validate(p, o))
         return *e;
