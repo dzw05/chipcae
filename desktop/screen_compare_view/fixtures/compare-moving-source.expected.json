@@ -1,0 +1,1 @@
+{"labels":{"oldPoint":"80.0 °C → 70.0 °C (−10.0 °C)","newPeak":"80.0 °C → 90.0 °C (+10.0 °C)","neighbor":"DieB","left.result_id":"r-left","left.version":"7","left.purpose":"baseline","left.source":"synthetic","right.result_id":"r-right","right.version":"8","right.purpose":"candidate","right.source":"synthetic"},"visible":{"oldPoint":true,"newPeak":true,"improvement":false}}
