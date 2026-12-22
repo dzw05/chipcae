@@ -1,4 +1,5 @@
 #include <chipcae/mesh/screen_layer_check/check.hpp>
+#include <cmath>
 #include <iostream>
 #include <stdexcept>
 using namespace chipcae::mesh::screen_layer_check;
@@ -8,6 +9,43 @@ void require(bool ok) {
 }
 int main() {
     try {
+        {
+            std::vector<double> axis{0, 1, 2}, unit{0, 1};
+            std::vector<std::size_t> mapping{0, 1};
+            std::vector<double> temperatures{304, 312}, zeros(2), internal{2, 0};
+            std::vector<BlockV1> materials{{-1, 0, 0, {0, 0, 0}, {1, 1, 1}},
+                                           {-1, 1, 1, {1, 0, 0}, {2, 1, 1}}};
+            std::vector<std::array<double, 3>> conductivities{{1e18, 1, 1}, {1, 1, 1}};
+            std::vector<BoundaryV1> adiabatic(10, {"adiabatic", 300, 0, 0, 0});
+            StructuredViewV1 view{{axis, unit, unit},
+                                  mapping,
+                                  mapping,
+                                  {},
+                                  materials,
+                                  conductivities,
+                                  {internal, zeros, zeros},
+                                  adiabatic,
+                                  temperatures,
+                                  zeros,
+                                  0};
+            for (bool reverse : {false, true}) {
+                conductivities[0][0] = reverse ? 1. : 1e18;
+                conductivities[1][0] = reverse ? 1e18 : 1.;
+                auto result = check_interfaces(view);
+                require(!result.rejected);
+                std::size_t checked = 0;
+                for (const auto& face : result.actual.at("faces").array_range()) {
+                    if (!face.contains("out_lo_W"))
+                        continue;
+                    ++checked;
+                    require(std::abs(face.at("out_lo_W").as<double>() + 16) <= 1e-12);
+                    require(std::abs(face.at("out_hi_W").as<double>() - 16) <= 1e-12);
+                }
+                require(checked == 1);
+                require(std::abs(result.actual.at("cell_balance_W")[0].as<double>() + 16) <= 1e-12);
+                require(std::abs(result.actual.at("cell_balance_W")[1].as<double>() - 16) <= 1e-12);
+            }
+        }
         std::vector<double> x{0, 1, 2}, y{0, 1, 2, 3}, z{0, 1, 2, 3, 4};
         std::vector<std::size_t> ids(24);
         std::vector<double> rise(24), source(24);

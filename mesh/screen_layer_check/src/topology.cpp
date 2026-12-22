@@ -167,13 +167,17 @@ ResultV1 check_interfaces(const StructuredViewV1& v) {
                     f["area_m2"] = area;
                     f["ordinal"] = faces.size();
                     if (!outer) {
-                        double g1 = half(lo), g2 = half(hi), g = 1 / (1 / g1 + 1 / g2),
-                               x1 = v.rise_K[lc], x2 = v.rise_K[hc],
-                               xf = (g1 * x1 + g2 * x2) / (g1 + g2);
+                        double g1 = half(lo), g2 = half(hi);
+                        const double small = std::min(g1, g2), large = std::max(g1, g2);
+                        const double g = small / (1 + small / large);
+                        const long double x1 = v.rise_K[lc], x2 = v.rise_K[hc];
+                        const double xf = static_cast<double>((g / g2) * x1 + (g / g1) * x2);
                         if (!finite(g1) || !finite(g2) || g1 <= 0 || g2 <= 0 || !finite(g) ||
                             g <= 0)
                             return invalid("conductance");
-                        double w1 = g1 * (x1 - xf), w2 = g2 * (x2 - xf);
+                        // Both outward fluxes share the same equivalent conductance;
+                        // the rounded face temperature is for reporting only.
+                        const double w1 = static_cast<double>(g * (x1 - x2)), w2 = -w1;
                         balance[lc] += w1;
                         balance[hc] += w2;
                         f["lo"] = lc;

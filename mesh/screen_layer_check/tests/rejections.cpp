@@ -1,4 +1,5 @@
 #include <chipcae/mesh/screen_layer_check/check.hpp>
+#include <cmath>
 #include <iostream>
 #include <stdexcept>
 
@@ -18,6 +19,48 @@ int main() {
             "z":[0,1,2],"left_layer":0,"right_layer":1,"parent":[0,1,0,1],
             "left":[[0,1,0,1]],"right":[[0,1,0,1]],"cell_id":[1],"right_cell_id":[2]
         })");
+        rejected(validate(ObjectV1::parse(R"({"shape":[1,1,1],"cv_dof":[0],"area":-1})")));
+        {
+            auto data = interfaces;
+            data["left_K"] = 304;
+            data["right_K"] = 312;
+            for (bool reverse : {false, true}) {
+                data["k_left"] = reverse ? 1. : 1e18;
+                data["k_right"] = reverse ? 1e18 : 1.;
+                const auto result = check_interfaces(data);
+                if (result.rejected ||
+                    std::abs(result.actual.at("left_W")[0].as<double>() + 16) > 1e-12 ||
+                    std::abs(result.actual.at("right_W")[0].as<double>() - 16) > 1e-12 ||
+                    std::abs(result.actual.at("global_balance_W").as<double>()) > 1e-12)
+                    throw std::runtime_error("high contrast interface lost conservation");
+            }
+        }
+        {
+            auto data = interfaces;
+            data["right"] = ObjectV1::parse("[[0,0.5,0,1],[0.5,1,0,1]]");
+            data["right_cell_id"] = ObjectV1::parse("[2,3]");
+            data["k_left"] = .75;
+            data["k_right"] = .75;
+            data["left_K"] = 1.6e308;
+            data["right_K"] = -1.6e308;
+            const auto overflow = check_interfaces(data);
+            rejected(overflow);
+            if (overflow.actual.at("error_object").as<std::string>() != "interface_flux")
+                throw std::runtime_error("row overflow lacks flux diagnostic");
+            // The same contributions are individually finite in separate rows.
+            data["left"] = data.at("right");
+            data["cell_id"] = ObjectV1::parse("[1,4]");
+            const auto separate = check_interfaces(data);
+            if (separate.rejected)
+                throw std::runtime_error("finite subface flux rejected");
+            for (std::size_t i = 0; i < 2; ++i) {
+                const double left = separate.actual.at("left_W")[i].as<double>();
+                const double right = separate.actual.at("right_W")[i].as<double>();
+                if (!std::isfinite(left) || left <= 0 || !std::isfinite(right) ||
+                    std::abs(left + right) > 1e-12)
+                    throw std::runtime_error("individual subface flux lost conservation");
+            }
+        }
         if (check_interfaces(interfaces).rejected)
             throw std::runtime_error("valid interfaces rejected");
         {
@@ -55,6 +98,15 @@ int main() {
             for (const auto& member : data.object_range())
                 request["data"][member.key()] = member.value();
             rejected(execute(request));
+        }
+        {
+            auto data = series.at("data");
+            data["shape"] = ObjectV1::parse("[1,1,1]");
+            data["cv_dof"] = ObjectV1::parse("[0]");
+            if (validate(data).rejected)
+                throw std::runtime_error("valid mixed layer contract rejected");
+            data["area"] = -1;
+            rejected(validate(data));
         }
         for (const auto* temperatures : {"[300,300,300]", "[300,302,304]"}) {
             auto request = series;

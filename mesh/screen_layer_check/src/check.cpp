@@ -65,7 +65,19 @@ ResultV1 validate(const J& d) {
                 }
                 if (seen.size() != n)
                     return bad("cv_dof");
-                return {J(), false, {}};
+                bool has_layers = false;
+                for (const auto* key : {"z",
+                                        "material",
+                                        "cell_id",
+                                        "temperatures",
+                                        "k",
+                                        "area",
+                                        "reference_K",
+                                        "block_source_id",
+                                        "input_block_id"})
+                    has_layers = has_layers || d.contains(key);
+                if (!has_layers)
+                    return {J(), false, {}};
             }
         } catch (...) {
             return bad("shape");
@@ -217,10 +229,14 @@ ResultV1 check_interfaces(const J& d) try {
                         (d.at("z")[r + 1].as<double>() - d.at("z")[r].as<double>());
             if (!std::isfinite(g1) || !std::isfinite(g2) || g1 <= 0 || g2 <= 0)
                 return bad("conductance");
-            double t1 = number(d, "left_K"), t2 = number(d, "right_K"),
-                   tf = (g1 * t1 + g2 * t2) / (g1 + g2);
-            double w1 = g1 * (t1 - tf), w2 = g2 * (t2 - tf);
-            if (!std::isfinite(tf) || !std::isfinite(w1) || !std::isfinite(w2))
+            // Compute the shared flux before rounding a face temperature. Scale the
+            // harmonic conductance to avoid overflow in g1 + g2 or g1 * g2.
+            const double small = std::min(g1, g2), large = std::max(g1, g2);
+            const double g = small / (1 + small / large);
+            const long double delta = static_cast<long double>(number(d, "left_K")) -
+                                      static_cast<long double>(number(d, "right_K"));
+            const double w1 = static_cast<double>(g * delta), w2 = -w1;
+            if (!std::isfinite(g) || g <= 0 || !std::isfinite(w1) || !std::isfinite(w2))
                 return bad("interface_flux");
             row_area += ar;
             row_left += w1;
@@ -228,6 +244,8 @@ ResultV1 check_interfaces(const J& d) try {
             total += ar;
             balance += w1 + w2;
         }
+        if (!std::isfinite(row_area) || !std::isfinite(row_left) || !std::isfinite(row_right))
+            return bad("interface_flux");
         a["area_m2"].push_back(row_area);
         a["coverage"].push_back(1);
         a["left_W"].push_back(row_left);

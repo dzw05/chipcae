@@ -42,7 +42,7 @@ def verify(row, code, report):
     require(len(items)==1, f"{row['case_id']}: expected one executed record, got {len(items)}")
     item=items[0]
     require(isinstance(item, dict), 'implementation record must be an object')
-    for key in ['case_id','expected','actual','status','missing_reason']:
+    for key in ['case_id','expected','actual','status','missing_reason','execution_status']:
         require(key in item, f'missing report field {key}')
     require(item['case_id']==row['case_id'], 'case identity mismatch')
     require(item['expected'] is None, 'driver fabricated expectations')
