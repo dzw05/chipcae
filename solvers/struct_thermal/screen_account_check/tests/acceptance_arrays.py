@@ -259,10 +259,11 @@ def run(exe, completed=None):
                         assert exact(q['load_moment'],[10,4,4])
                     if name=='overlap':
                         assert q['source_total']==2 and exact(q['outside_volume'],[.25])
-                completed.append(name)
                 print('PASS arrays.'+name)
             except (AssertionError,ValueError,KeyError,StopIteration,subprocess.TimeoutExpired) as e:
                 failures+=1; print(f'FAIL arrays.{name}: {e}')
+            finally:
+                completed.append(name)
             print(f'COST arrays.{name} wall_s={time.monotonic()-started:.6f}')
     print(json.dumps(dict(arrays_executed=len(completed),arrays_failures=failures,skips=0,
                           wall_s=time.monotonic()-wall_started, self_peak_rss_bytes=peak_rss,

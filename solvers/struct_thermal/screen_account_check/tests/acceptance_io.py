@@ -31,9 +31,10 @@ def run(exe, completed=None):
                 assert cost['solver_calls']==0 and cost['failed'] is True
                 assert cost['self_peak_rss_bytes']>0 and cost['wall_s']>0
                 assert cost['exchange_bytes']==cost['input_bytes']+len(p.stdout.encode())
-                completed.append(name)
                 print('PASS io.'+name)
             except (AssertionError,ValueError,KeyError,subprocess.TimeoutExpired) as e:
                 failed+=1; print(f'FAIL io.{name}: {e}')
+            finally:
+                completed.append(name)
     print(json.dumps(dict(io_executed=len(completed),io_failures=failed,skips=0)))
     return failed

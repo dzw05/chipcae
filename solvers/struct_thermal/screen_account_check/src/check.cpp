@@ -368,6 +368,12 @@ J compute(const J& f, const std::string& item) {
         double q = -num(f["tensor"][0][d]) * num(f["field"]["gradient"]);
         if (item == "affine.fourier")
             return q;
+        const std::array axes{"x", "y", "z"};
+        for (std::size_t tangent = 0; tangent < 3; ++tangent)
+            if (tangent != d)
+                q *= num(f["axes"][axes[tangent]][f["axes"][axes[tangent]].size() - 1]) -
+                     num(f["axes"][axes[tangent]][0]);
+        require(std::isfinite(q), "validation.finite");
         std::vector<double> sides(6);
         sides[2 * d] = -q;
         sides[2 * d + 1] = q;
@@ -451,6 +457,9 @@ J compute(const J& f, const std::string& item) {
                 best = i;
             }
         }
+        require(!candidates.empty(), "POINT_MISSING");
+        require(std::isfinite(sum) && std::isfinite(vol) && std::isfinite(sum / vol),
+                "validation.finite");
         if (item == "readout.mean")
             return sum / vol;
         if (item == "readout.new_peak")
@@ -575,10 +584,13 @@ Report check(const Json& f) {
     const auto item = f.contains("requested_item") ? str(f["requested_item"]) : "parse";
     try {
         validate(f);
+        if (f.contains("native_exit"))
+            require(f["native_exit"] == J(0), "validation.native_exit");
         audit(f);
         if (f.contains("mutation"))
             mutation(f);
         row["actual"] = compute(f, item);
+        finite(row["actual"]);
         row["expected"] = f.contains("reference_result") ? f["reference_result"] : J::null();
         const bool mismatch =
             f.contains("reference_result") && row["actual"] != f["reference_result"];

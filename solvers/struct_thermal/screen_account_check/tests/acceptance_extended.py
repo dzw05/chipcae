@@ -220,12 +220,12 @@ def run(exe, completed=None):
                 assert report['eligible'] is False and report['retain_baseline'] is True
                 assert not errors, '; '.join(errors)
                 validate_row(report,name,expected,diagnostic)
-                completed.append(name)
                 print('PASS extended.'+name)
             except (AssertionError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
                 failed += 1
                 print(f'FAIL extended.{name}: {error}', flush=True)
             finally:
+                completed.append(name)
                 print(f'COST extended.{name} wall_s={time.monotonic()-started:.6f} cells={len(fixture["cells"])} sources={len(fixture["sources"])}')
     print(json.dumps(dict(extended_executed=len(completed), extended_failures=failed, skips=0)))
     return failed

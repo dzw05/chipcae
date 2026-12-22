@@ -81,7 +81,6 @@ def main():
             before = time.monotonic()
             try:
                 result = subprocess.run([exe, str(path)], text=True, capture_output=True, timeout=5)
-                executed.append(name)
                 exchanged += len(data.encode()) + len(result.stdout.encode()) + len(result.stderr.encode())
                 report = json.loads(result.stdout)
                 assert result.returncode == (1 if case['reject'] else 0), f'exit={result.returncode}; expected rejection={case["reject"]}'
@@ -109,6 +108,7 @@ def main():
                 failures.append(name)
                 print(f'FAIL {name}: {error}', flush=True)
             finally:
+                executed.append(name)
                 print(f'COST {name} wall_s={time.monotonic()-before:.6f}')
     inventory(required, executed)
     print(json.dumps(dict(executed=len(executed), failures=len(failures), skips=0,

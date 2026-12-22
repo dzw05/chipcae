@@ -12,6 +12,16 @@ void need(bool ok, const char* code) {
     if (!ok)
         throw std::runtime_error(code);
 }
+void finite(const Json& value) {
+    if (value.is_number())
+        need(std::isfinite(value.as<double>()), "validation.finite");
+    else if (value.is_array())
+        for (const auto& v : value.array_range())
+            finite(v);
+    else if (value.is_object())
+        for (const auto& v : value.object_range())
+            finite(v.value());
+}
 double number(const Json& v) {
     return v.as<double>();
 }
@@ -23,8 +33,10 @@ std::size_t index(const Json& v) {
 }
 Json array(std::span<const double> values) {
     auto out = Json::array();
-    for (auto v : values)
+    for (auto v : values) {
+        need(std::isfinite(v), "validation.finite");
         out.push_back(v == 0 ? 0.0 : v);
+    }
     return out;
 }
 std::array<std::size_t, 3> coordinates(const Fixture& f, std::size_t c) {
@@ -43,6 +55,8 @@ double half(const Fixture& f, std::size_t c, std::size_t d) {
            (f.axes[d][at[d] + 1] - f.axes[d][at[d]]);
 }
 void equal(Accounting& a, const std::string& key, const Json& expected, const Json& actual) {
+    finite(expected);
+    finite(actual);
     // /2 is a synthetic exact construction only. No engineering epsilon is inferred.
     a.findings.push_back({key, expected, actual, expected == actual ? "PASS" : "FAIL", ""});
     if (expected != actual)
@@ -156,6 +170,7 @@ void account(const Fixture& f, Accounting& a) {
     need(matched == supplied.size(), "source.decomposition");
     for (std::size_t c = 0; c < n; ++c)
         equal(a, "source.per_cv", deposited[c], cells[c].power);
+    need(std::isfinite(total_source), "validation.finite");
     a.quantities["source_total"] = total_source;
     a.quantities["sources"] = source_rows;
     a.quantities["geometry_moment"] = array(package_geometry);
@@ -269,6 +284,9 @@ void account(const Fixture& f, Accounting& a) {
             const auto power = g * (cells[c].temperature - face_t);
             boundary_power[c][side - 1] = power;
             side_power[side - 1] += power;
+            need(std::isfinite(side_power[side - 1]) && std::isfinite(power) &&
+                     std::isfinite(face_t),
+                 "validation.finite");
             Json row;
             row["cv"] = c;
             row["side"] = side;
@@ -422,5 +440,6 @@ void account(const Fixture& f, Accounting& a) {
         equal(a, "balance.local", 0.0, v);
     for (auto v : residual)
         equal(a, "operator.residual", 0.0, v);
+    finite(a.quantities);
 }
 } // namespace screen_account_check
