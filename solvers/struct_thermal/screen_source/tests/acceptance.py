@@ -116,6 +116,26 @@ for name, edit in [
             assert d["spots"][0] == {"spot_id": "S1", "rect_um": [61, 33, 101, 73], "power_W": .03}
     run(name + " atomic edit", editing)
 
+def clear_only_powered_die():
+    o = accepted(edit={"op": "set", "die_id": "D1", "power_W": 0,
+                       "distribution": "clear"})
+    assert abs(o["total_W"]) <= 1e-10
+    assert abs(o["case"]["dies"][0]["power_W"]) <= 1e-10
+    assert o["case"]["dies"][0]["spots"] == []
+run("clear only powered die to zero package power", clear_only_powered_die)
+
+def repower_zero_package():
+    c = case()
+    c["dies"][0]["power_W"] = 0
+    c["dies"][0]["spots"] = []
+    o = accepted(c, {"op": "set", "die_id": "D1", "power_W": .08,
+                     "distribution": "uniform"})
+    assert abs(o["total_W"] - .08) <= 1e-12 * .08
+    assert abs(o["case"]["dies"][0]["power_W"] - .08) <= 1e-12 * .08
+    assert abs(o["rows"][0]["background_W"] - .08) <= 1e-12 * .08
+    assert o["case"]["dies"][0]["spots"] == []
+run("uniform repower from zero package power", repower_zero_package)
+
 for name, mutate in [
     ("no dies", lambda c: c.update(dies=[])),
     ("missing layer", lambda c: c["dies"][0].update(layer_id="missing")),
