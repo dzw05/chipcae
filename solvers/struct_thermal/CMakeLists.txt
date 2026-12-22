@@ -1,0 +1,146 @@
+cmake_minimum_required(VERSION 3.22)
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    project(chipcae_struct_thermal LANGUAGES CXX)
+    find_package(Kokkos 4.3 REQUIRED)
+    include(../../cmake/ChipcaeWarnings.cmake)
+    option(CHIPCAE_BUILD_TESTS "Build solver tests" ON)
+    if(CHIPCAE_BUILD_TESTS)
+        enable_testing()
+    endif()
+endif()
+
+add_library(chipcae_struct_thermal src/thermal.cpp src/multigrid.cpp src/audit.cpp)
+add_library(chipcae::struct_thermal ALIAS chipcae_struct_thermal)
+target_compile_features(chipcae_struct_thermal PUBLIC cxx_std_20)
+target_link_libraries(chipcae_struct_thermal PUBLIC Kokkos::kokkos)
+target_include_directories(chipcae_struct_thermal PUBLIC include ../../schema/include ../../core/include)
+chipcae_set_warnings(chipcae_struct_thermal)
+
+add_executable(struct_thermal_bench src/bench.cpp)
+target_link_libraries(struct_thermal_bench PRIVATE chipcae::struct_thermal)
+chipcae_set_warnings(struct_thermal_bench)
+
+add_executable(struct_thermal src/product.cpp)
+target_link_libraries(struct_thermal PRIVATE chipcae::struct_thermal)
+chipcae_set_warnings(struct_thermal)
+
+if(CHIPCAE_BUILD_TESTS)
+    function(struct_test name target)
+        add_test(NAME struct_thermal_${name} COMMAND ${target} ${ARGN})
+        set_tests_properties(struct_thermal_${name} PROPERTIES
+            LABELS "struct_thermal;numerical;module;owner:M3" TIMEOUT 120
+            ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+    endfunction()
+    foreach(name operators limits mapping)
+        add_executable(test_struct_${name} tests/${name}.cpp)
+        target_link_libraries(test_struct_${name} PRIVATE chipcae::struct_thermal)
+        chipcae_set_warnings(test_struct_${name})
+        struct_test(${name} test_struct_${name})
+    endforeach()
+    set(CHIPCAE_TRACE_MAPPING_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." CACHE PATH
+        "Source tree containing mesh/background/include/chipcae/mesh/background/trace_mapping.hpp")
+    set(trace_include "${CHIPCAE_TRACE_MAPPING_ROOT}/mesh/background/include")
+    if(EXISTS "${trace_include}/chipcae/mesh/background/trace_mapping.hpp")
+        add_executable(test_struct_trace tests/trace_mapping.cpp)
+        target_include_directories(test_struct_trace PRIVATE "${trace_include}")
+        target_link_libraries(test_struct_trace PRIVATE chipcae::struct_thermal)
+        chipcae_set_warnings(test_struct_trace)
+        struct_test(trace_mapping test_struct_trace)
+    else()
+        struct_test(trace_mapping cmake -E echo
+            "SKIP: trace_mapping.hpp unavailable. Set CHIPCAE_TRACE_MAPPING_ROOT")
+        set_tests_properties(struct_thermal_trace_mapping PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP:")
+    endif()
+    add_executable(test_struct_thermal tests/test_thermal.cpp)
+    target_link_libraries(test_struct_thermal PRIVATE chipcae::struct_thermal)
+    chipcae_set_warnings(test_struct_thermal)
+    foreach(name sources invalid layered affine mms contrast anisotropy aspect blocks replay)
+        struct_test(${name} test_struct_thermal ${name})
+    endforeach()
+    if(TARGET chipcae_fvm AND CHIPCAE_ENABLE_MFEM AND MFEM_USE_PETSC)
+        add_executable(test_struct_hmm tests/test_hmm.cpp)
+        # Enable the existing session guard even in REQUIRE_KOKKOS-only builds.
+        target_compile_definitions(test_struct_hmm PRIVATE CHIPCAE_ENABLE_KOKKOS=1)
+        target_include_directories(test_struct_hmm PRIVATE ../fvm/tests ../fvm/src)
+        target_link_libraries(test_struct_hmm PRIVATE chipcae::struct_thermal chipcae::fvm)
+        chipcae_set_warnings(test_struct_hmm)
+        struct_test(hmm test_struct_hmm)
+    endif()
+    struct_test(reproducible cmake -Dsolver=$<TARGET_FILE:struct_thermal_bench>
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/reproduce.cmake")
+    struct_test(modes cmake -Dsolver=$<TARGET_FILE:struct_thermal_bench>
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/repro_modes.cmake")
+    find_package(Python3 QUIET COMPONENTS Interpreter)
+    if(Python3_Interpreter_FOUND)
+        struct_test(timing "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/timing.py"
+            $<TARGET_FILE:struct_thermal_bench>)
+        struct_test(product "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/product.py"
+                    $<TARGET_FILE:struct_thermal>)
+        struct_test(cross_operators "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/compare_operators.py" $<TARGET_FILE:struct_thermal_bench>)
+    else()
+        message(WARNING "Python3 interpreter missing: product and cross-operator tests unavailable")
+    endif()
+    struct_test(high_power struct_thermal_bench 200 200 1 high-power.bin stencil --power-W 100)
+    set_tests_properties(struct_thermal_high_power PROPERTIES
+        PASS_REGULAR_EXPRESSION "input_W=100 ")
+    find_program(GNU_TIME NAMES gtime time)
+    find_program(BASH_PROGRAM bash)
+    if(GNU_TIME AND BASH_PROGRAM AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        struct_test(invalid_rss cmake -Dtimer=${GNU_TIME} -Dbash=${BASH_PROGRAM}
+            -Dcli=$<TARGET_FILE:struct_thermal> -Dbench=$<TARGET_FILE:struct_thermal_bench>
+            -Dlimits=$<TARGET_FILE:test_struct_limits>
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/invalid_rss.cmake")
+        set_tests_properties(struct_thermal_invalid_rss PROPERTIES TIMEOUT 30)
+    else()
+        struct_test(invalid_rss cmake -E echo "SKIP: Linux, GNU time and bash required")
+        set_tests_properties(struct_thermal_invalid_rss PROPERTIES SKIP_REGULAR_EXPRESSION "SKIP:")
+    endif()
+    option(CHIPCAE_STRUCT_THERMAL_BENCHMARKS "Run full-process GNU time measurements" OFF)
+    if(CHIPCAE_STRUCT_THERMAL_BENCHMARKS)
+        find_program(GNU_TIME NAMES gtime time REQUIRED)
+        function(measure nx ny threads splits mode)
+            set(tag "${nx}x${ny}_t${threads}_b${splits}")
+            if(NOT mode STREQUAL "stencil")
+                string(APPEND tag "_${mode}")
+            endif()
+            add_test(NAME struct_bench_${tag}
+                COMMAND "${GNU_TIME}" -v -o "${tag}.time" $<TARGET_FILE:struct_thermal_bench>
+                        ${nx} ${ny} ${splits} "${tag}.bin" ${mode})
+            set_tests_properties(struct_bench_${tag} PROPERTIES LABELS "struct_bench;perf;owner:M3"
+                TIMEOUT 300 RUN_SERIAL TRUE
+                ENVIRONMENT "LC_ALL=C;OMP_PROC_BIND=false;OMP_NUM_THREADS=${threads}")
+            if(nx EQUAL 200 AND splits EQUAL 1)
+                set_tests_properties(struct_bench_${tag} PROPERTIES FIXTURES_SETUP struct_million)
+            endif()
+            if(threads EQUAL 4 AND splits EQUAL 1)
+                set_property(TEST struct_bench_${tag} APPEND PROPERTY FIXTURES_SETUP "${nx}x${ny}")
+            endif()
+        endfunction()
+        foreach(mode stencil sparse matrix-free)
+            foreach(threads 1 2 4)
+                measure(200 200 ${threads} 1 ${mode})
+            endforeach()
+            measure(400 250 4 1 ${mode})
+        endforeach()
+        measure(200 200 4 2 stencil)
+        add_test(NAME struct_bench_check COMMAND cmake
+                 -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/bench_check.cmake")
+        set_tests_properties(struct_bench_check PROPERTIES LABELS "struct_bench;perf;owner:M3"
+            FIXTURES_REQUIRED struct_million TIMEOUT 120)
+        add_test(NAME struct_bench_ten_million COMMAND struct_thermal_bench
+                 800 500 1 ten-million.bin stencil --max-cells 10000000)
+        set_tests_properties(struct_bench_ten_million PROPERTIES LABELS "struct_bench;perf;owner:M3"
+            TIMEOUT 600 RUN_SERIAL TRUE ENVIRONMENT "OMP_PROC_BIND=false;OMP_NUM_THREADS=4")
+        if(Python3_Interpreter_FOUND)
+            foreach(size 200x200 400x250)
+                set(tag "${size}_t4_b1")
+                add_test(NAME struct_bench_compare_${size} COMMAND "${Python3_EXECUTABLE}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/compare_operators.py"
+                    "${tag}.bin" "${tag}_sparse.bin" "${tag}_matrix-free.bin")
+                set_tests_properties(struct_bench_compare_${size} PROPERTIES
+                    LABELS "struct_bench;perf;owner:M3" TIMEOUT 120 FIXTURES_REQUIRED "${size}")
+            endforeach()
+        endif()
+    endif()
+endif()

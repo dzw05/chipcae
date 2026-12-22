@@ -108,3 +108,8 @@ endif()
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/elastic/CMakeLists.txt)
     add_subdirectory(elastic)
 endif()
+
+# Separate backend. Only its comparison test links the legacy hybrid solver.
+if(TARGET Kokkos::kokkos)
+    add_subdirectory(../struct_thermal "${CMAKE_CURRENT_BINARY_DIR}/../struct_thermal")
+endif()

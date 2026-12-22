@@ -1,0 +1,104 @@
+{
+  "schema": "screen-benchmark-case/1",
+  "id": "synthetic-A",
+  "units": "SI",
+  "axes_m": {
+    "x": [
+      0,
+      1,
+      2
+    ],
+    "y": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "z": [
+      0,
+      1,
+      2,
+      3,
+      4
+    ]
+  },
+  "materials": [
+    {
+      "id": "base",
+      "k_diag_W_mK": [
+        2,
+        2,
+        2
+      ]
+    }
+  ],
+  "layers": [
+    {
+      "id": "bottom",
+      "material": "base",
+      "z": [
+        0,
+        2
+      ]
+    },
+    {
+      "id": "top",
+      "material": "base",
+      "z": [
+        2,
+        4
+      ]
+    }
+  ],
+  "dies": [
+    {
+      "id": "Die-a",
+      "layer": "top",
+      "box": [
+        0,
+        0,
+        2,
+        1,
+        1,
+        4
+      ],
+      "power_W": 2
+    },
+    {
+      "id": "die-a",
+      "layer": "top",
+      "box": [
+        1,
+        0,
+        2,
+        2,
+        1,
+        4
+      ],
+      "power_W": 0
+    }
+  ],
+  "spots": [
+    {
+      "id": "spot",
+      "die": "Die-a",
+      "box": [
+        0,
+        0,
+        2,
+        1,
+        1,
+        3
+      ],
+      "power_W": 1
+    }
+  ],
+  "boundary": {
+    "bottom_K": 300,
+    "ambient_K": 300,
+    "top_h_W_m2K": 1,
+    "lateral": "adiabatic"
+  },
+  "copper": [],
+  "connections": []
+}
