@@ -78,20 +78,36 @@ PatchMeshV1 build_patch(const PatchInputV1& in) {
         for (const auto& s : in.selections) {
             for (std::size_t d = 0; d < 3; ++d)
                 require(std::isfinite(s.lo[d]) && std::isfinite(s.hi[d]) && s.hi[d] > s.lo[d]);
-            double covered = 0;
-            for (const auto& b : in.blocks)
-                if (b.layer == in.selected_layer) {
-                    double v = 1;
-                    for (std::size_t d = 0; d < 3; ++d)
-                        v *= std::max(0.0,
-                                      std::min(s.hi[d], b.axes[d].back()) -
-                                          std::max(s.lo[d], b.axes[d].front()));
-                    covered += v;
-                }
-            double v = 1;
-            for (std::size_t d = 0; d < 3; ++d)
-                v *= s.hi[d] - s.lo[d];
-            require(std::isfinite(v) && covered == v);
+            // Partition the selection by block planes. Every open elementary box
+            // must be contained in a selected-layer block: no volume summation.
+            std::array<std::vector<double>, 3> cuts;
+            for (std::size_t d = 0; d < 3; ++d) {
+                cuts[d] = {s.lo[d], s.hi[d]};
+                for (const auto& b : in.blocks)
+                    if (b.layer == in.selected_layer)
+                        for (double x : {b.axes[d].front(), b.axes[d].back()})
+                            if (x > s.lo[d] && x < s.hi[d])
+                                cuts[d].push_back(x);
+                unique(cuts[d]);
+            }
+            for (std::size_t i = 1; i < cuts[0].size(); ++i)
+                for (std::size_t j = 1; j < cuts[1].size(); ++j)
+                    for (std::size_t k = 1; k < cuts[2].size(); ++k) {
+                        Box part{{cuts[0][i - 1], cuts[1][j - 1], cuts[2][k - 1]},
+                                 {cuts[0][i], cuts[1][j], cuts[2][k]}};
+                        bool covered = false;
+                        for (const auto& b : in.blocks)
+                            if (b.layer == in.selected_layer)
+                                covered =
+                                    covered ||
+                                    contains(
+                                        Box{{b.axes[0].front(),
+                                             b.axes[1].front(),
+                                             b.axes[2].front()},
+                                            {b.axes[0].back(), b.axes[1].back(), b.axes[2].back()}},
+                                        part);
+                        require(covered);
+                    }
         }
         // Reject impossible requested counts before converting to size_t or allocating axes.
         for (const auto& s : in.selections) {
@@ -114,49 +130,84 @@ PatchMeshV1 build_patch(const PatchInputV1& in) {
         };
         std::vector<Tile> tiles;
         std::size_t count = 0;
-        for (const auto& c : base.cells) {
-            std::array<std::vector<double>, 3> a;
-            for (std::size_t d = 0; d < 3; ++d) {
-                a[d] = {c.box.lo[d], c.box.hi[d]};
-                if (in.blocks[c.block].layer == in.selected_layer)
-                    for (const auto& s : in.selections)
-                        for (double x : {s.lo[d], s.hi[d]})
-                            if (x > c.box.lo[d] && x < c.box.hi[d])
-                                a[d].push_back(x);
-                unique(a[d]);
-            }
-            for (std::size_t j = 0; j + 1 < a[1].size(); ++j)
-                for (std::size_t i = 0; i + 1 < a[0].size(); ++i)
-                    for (std::size_t k = 0; k + 1 < a[2].size(); ++k) {
-                        Tile t{
-                            {{a[0][i], a[1][j], a[2][k]}, {a[0][i + 1], a[1][j + 1], a[2][k + 1]}},
-                            c.block,
-                            c.original,
-                            false,
-                            {1, 1, 1}};
-                        if (in.blocks[c.block].layer == in.selected_layer)
-                            for (const auto& s : in.selections)
-                                t.selected = t.selected || contains(s, t.box);
-                        std::size_t n = 1;
-                        for (std::size_t d = 0; d < 3; ++d) {
-                            if (t.selected)
-                                t.n[d] = static_cast<std::size_t>(
-                                    std::ceil((t.box.hi[d] - t.box.lo[d]) / in.step[d]));
-                            n = mul(n, t.n[d]);
+        auto plan = [&](bool store) {
+            count = 0;
+            for (const auto& c : base.cells) {
+                std::array<std::vector<double>, 3> a;
+                for (std::size_t d = 0; d < 3; ++d) {
+                    a[d] = {c.box.lo[d], c.box.hi[d]};
+                    if (in.blocks[c.block].layer == in.selected_layer)
+                        for (const auto& s : in.selections) {
+                            bool overlap = true;
+                            for (std::size_t axis = 0; axis < 3; ++axis)
+                                overlap = overlap && std::min(s.hi[axis], c.box.hi[axis]) >
+                                                         std::max(s.lo[axis], c.box.lo[axis]);
+                            if (!overlap)
+                                continue;
+                            for (double x : {s.lo[d], s.hi[d]})
+                                if (x > c.box.lo[d] && x < c.box.hi[d])
+                                    a[d].push_back(x);
                         }
-                        require(count <= std::numeric_limits<std::size_t>::max() - n);
-                        count += n;
-                        tiles.push_back(t);
-                    }
-        }
-        // Conservative upper bound: six face incidences per cell, including boundaries.
-        auto faces = mul(count, 6);
-        auto bytes = mul(count, sizeof(Cell) + 6 * (sizeof(Face) + 2 * sizeof(std::size_t)));
-        if (count > in.cell_budget || faces > in.face_budget || bytes > in.byte_budget) {
+                    unique(a[d]);
+                }
+                for (std::size_t j = 0; j + 1 < a[1].size(); ++j)
+                    for (std::size_t i = 0; i + 1 < a[0].size(); ++i)
+                        for (std::size_t k = 0; k + 1 < a[2].size(); ++k) {
+                            Tile t{{{a[0][i], a[1][j], a[2][k]},
+                                    {a[0][i + 1], a[1][j + 1], a[2][k + 1]}},
+                                   c.block,
+                                   c.original,
+                                   false,
+                                   {1, 1, 1}};
+                            if (in.blocks[c.block].layer == in.selected_layer)
+                                for (const auto& s : in.selections)
+                                    t.selected = t.selected || contains(s, t.box);
+                            std::size_t n = 1;
+                            for (std::size_t d = 0; d < 3; ++d) {
+                                if (t.selected) {
+                                    t.n[d] = static_cast<std::size_t>(
+                                        std::ceil((t.box.hi[d] - t.box.lo[d]) / in.step[d]));
+                                    // A rounded quotient can invent a final zero-width cell.
+                                    while (t.n[d] > 1 &&
+                                           t.box.lo[d] +
+                                                   static_cast<double>(t.n[d] - 1) * in.step[d] >=
+                                               t.box.hi[d])
+                                        --t.n[d];
+                                }
+                                n = mul(n, t.n[d]);
+                            }
+                            require(count <= std::numeric_limits<std::size_t>::max() - n);
+                            count += n;
+                            if (store)
+                                tiles.push_back(t);
+                        }
+            }
+        };
+        plan(false);
+        // Each distinct pair of positive-volume boxes can share at most one
+        // positive-area face. Add six boundary faces per cell conservatively.
+        auto saturated_mul = [](std::size_t a, std::size_t b) {
+            const auto limit = std::numeric_limits<std::size_t>::max();
+            return b && a > limit / b ? limit : a * b;
+        };
+        auto saturated_add = [](std::size_t a, std::size_t b) {
+            const auto limit = std::numeric_limits<std::size_t>::max();
+            return a > limit - b ? limit : a + b;
+        };
+        auto pairs = count ? saturated_mul(count % 2 ? count : count / 2,
+                                           count % 2 ? (count - 1) / 2 : count - 1)
+                           : 0;
+        auto faces = saturated_add(saturated_mul(count, 6), pairs);
+        auto bytes = saturated_add(saturated_mul(count, sizeof(Cell)),
+                                   saturated_mul(faces, sizeof(Face) + 2 * sizeof(std::size_t)));
+        if (faces == std::numeric_limits<std::size_t>::max() ||
+            bytes == std::numeric_limits<std::size_t>::max() || count > in.cell_budget ||
+            faces > in.face_budget || bytes > in.byte_budget) {
             base.skipped = true;
             base.reason = "preflight cell/face/byte budget exceeded (conservative face bound)";
             return base;
         }
+        plan(true);
         PatchMeshV1 m;
         m.ok = true;
         m.blocks = in.blocks;

@@ -75,6 +75,58 @@ void reject(const PatchInputV1& in, const std::string& why) {
           "reject without partial output: " + why);
 }
 void run() {
+    // Additional review regressions do not alter the frozen twelve-case manifest.
+    {
+        auto r = input();
+        r.blocks = {{2, 0, 7, "a", {{{0, 0.1}, {0, 0.1}, {0, 1}}}},
+                    {3, 0, 7, "b", {{{0.1, 1}, {0, 0.1}, {0, 1}}}}};
+        r.selections = {{{0, 0, 0}, {1, 0.1, 1}}};
+        check(build_patch(r).ok, "non-dyadic adjacent blocks cover selection");
+        r.blocks[1].axes[0][0] = 0.2;
+        reject(r, "geometric coverage gap");
+        r = input();
+        r.blocks[0].axes = {{{0.1, 0.4}, {0, 1}, {0, 1}}};
+        r.selections = {{{0.1, 0, 0}, {0.4, 1, 1}}};
+        r.step = {0.1, 1, 1};
+        auto rounded = build_patch(r);
+        check(rounded.ok && rounded.cells.size() == 3, "rounded ceil has no empty final cell");
+        r = input();
+        r.blocks[0].axes = {{{0, 1}, {0, 1, 2}, {0, 1}}};
+        r.selections = {{{0.25, 0.25, 0}, {0.75, 0.75, 1}}};
+        r.step = {1, 1, 1};
+        r.cell_budget = 10;
+        auto local = build_patch(r);
+        check(local.ok && !local.skipped && local.cells.size() == 10,
+              "disjoint cell remains unsplit within budget");
+        r = input();
+        r.blocks = {{2, 0, 7, "a", {{{0, 1}, {0, 1}, {0, 1}}}},
+                    {3, 0, 7, "b", {{{1, 2}, {0, 1}, {0, 1}}}}};
+        for (int i = 1; i < 16; ++i) {
+            r.blocks[0].axes[1].insert(r.blocks[0].axes[1].end() - 1, i / 16.0);
+            r.blocks[1].axes[2].insert(r.blocks[1].axes[2].end() - 1, i / 16.0);
+        }
+        r.selections = {{{0, 0, 0}, {2, 1, 1}}};
+        r.step = {2, 2, 2};
+        r.face_budget = 192;
+        check(build_patch(r).skipped, "perpendicular strips exceed face budget");
+        r.face_budget = std::numeric_limits<std::size_t>::max();
+        r.byte_budget = 32 * sizeof(Cell) + 192 * (sizeof(Face) + 2 * sizeof(std::size_t));
+        check(build_patch(r).skipped, "perpendicular strips exceed byte budget");
+        PatchMeshV1 target;
+        target.ok = true;
+        target.cells = {{{{0, 0, 0}, {2, 2, 2}}, 0, 0, 0, false}};
+        for (const auto& box : {Box{{0, 0, 0}, {1, 1, 2}}, Box{{1, 1, 1}, {2, 2, 2}}}) {
+            auto rejected =
+                project_sources(target,
+                                {{"valid", {{0, 0, 0}, {1, 1, 1}}, 1},
+                                 {"overflow", box, std::numeric_limits<double>::max()}});
+            check(!rejected.ok && rejected.entries.empty(), "derived overflow clears all entries");
+        }
+        auto stable = recover_face_sides(1, std::ldexp(1.0, 54), 1, 1, 1, 1, 0);
+        check(stable.ok && std::abs(stable.left_outward - 1) < 1e-15 &&
+                  std::abs(stable.left_outward + stable.right_outward) < 1e-15,
+              "large conductance contrast conserves outward power");
+    }
     start("union_coverage");
     auto in = input();
     auto m = build_patch(in);

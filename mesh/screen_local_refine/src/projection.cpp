@@ -34,6 +34,8 @@ ProjectionV1 project_sources(const PatchMeshV1& mesh, const std::vector<Source>&
                 e.volume *= std::max(0.0, hi - lo);
                 e.center[d] = lo + (hi - lo) / 2;
             }
+            if (!std::isfinite(e.volume))
+                return {};
             if (e.volume > 0) {
                 out.entries.push_back(e);
                 density.push_back(sources[s].density);
@@ -77,6 +79,14 @@ ProjectionV1 project_sources(const PatchMeshV1& mesh, const std::vector<Source>&
             }
         }
     }
+    for (const auto& e : out.entries) {
+        if (!std::isfinite(e.volume) || !std::isfinite(e.power))
+            return {};
+        for (std::size_t d = 0; d < 3; ++d)
+            if (!std::isfinite(e.center[d]) || !std::isfinite(e.geometric_moment[d]) ||
+                !std::isfinite(e.load_moment[d]))
+                return {};
+    }
     out.ok = true;
     return out;
 }
@@ -89,9 +99,16 @@ recover_face_sides(double a, double k1, double d1, double k2, double d2, double 
         return {};
     // Outward is positive for heat leaving each respective cell toward the face.
     // The two outward powers sum to zero; the face normal points left to right.
-    // Each side independently evaluates its own half-cell conductance and field.
-    double g1 = a * k1 / d1, g2 = a * k2 / d2, t = (g1 * t1 + g2 * t2) / (g1 + g2);
-    FaceSidesV1 out{true, t, g1 * (t1 - t), g2 * (t2 - t)};
+    // Divide by the larger conductance before combining the half-cell
+    // resistances. Evaluate each outward power from its own temperature jump.
+    double g1 = a * k1 / d1, g2 = a * k2 / d2;
+    if (!std::isfinite(g1) || !std::isfinite(g2) || g1 <= 0 || g2 <= 0)
+        return {};
+    double low = std::min(g1, g2), high = std::max(g1, g2);
+    double conductance = low / (1 + low / high);
+    double w = (g1 / high) / (g1 / high + g2 / high);
+    double t = w * t1 + (1 - w) * t2;
+    FaceSidesV1 out{true, t, conductance * (t1 - t2), conductance * (t2 - t1)};
     if (!std::isfinite(t) || !std::isfinite(out.left_outward) || !std::isfinite(out.right_outward))
         return {};
     return out;
