@@ -41,6 +41,8 @@ ResultV1 validate(const J& d) {
     if (d.empty())
         return bad("layers");
     if (d.contains("raw_json")) {
+        if (d.size() != 1)
+            return bad("raw_json");
         try {
             return validate(parse_request(d.at("raw_json").as<std::string>()));
         } catch (const std::exception& e) {
@@ -247,6 +249,8 @@ ResultV1 execute(const J& request) {
     J a;
     if (op == "validate")
         return validate(d);
+    if (d.contains("raw_json"))
+        return bad("raw_json");
     if (op == "interfaces")
         return check_interfaces(d);
     if (op == "compare" || op == "cost" || op == "engineering" || op == "roundtrip")
@@ -273,22 +277,34 @@ ResultV1 execute(const J& request) {
         double resistance = 0;
         std::vector<double> rs;
         for (std::size_t i = 0; i < d.at("k").size(); ++i) {
-            double r = (d.at("z")[i + 1].as<double>() - d.at("z")[i].as<double>()) /
-                       (d.at("k")[i].as<double>() * number(d, "area"));
+            const double denominator = d.at("k")[i].as<double>() * number(d, "area");
+            const double r =
+                (d.at("z")[i + 1].as<double>() - d.at("z")[i].as<double>()) / denominator;
+            if (!std::isfinite(denominator) || denominator <= 0 || !std::isfinite(r) || r <= 0)
+                return bad("resistance");
             rs.push_back(r);
             resistance += r;
         }
+        if (!std::isfinite(resistance) || resistance <= 0)
+            return bad("resistance");
         const auto& ts = d.at("temperatures");
         double flow = (ts[0].as<double>() - ts[ts.size() - 1].as<double>()) / resistance;
+        const double interface = ts[0].as<double>() - flow * rs[0];
+        if (!std::isfinite(flow) || !std::isfinite(interface))
+            return bad("temperatures");
         a["resistance_K_W"] = resistance;
-        a["interface_K"] = ts[0].as<double>() - flow * rs[0];
+        a["interface_K"] = interface;
         a["flow_W"] = flow;
         a["layer_drop_K"] = array();
         a["outward_W"] = array();
         a["balance_W"] = array();
         std::vector<double> flows;
-        for (std::size_t i = 0; i < rs.size(); ++i)
-            flows.push_back((ts[i].as<double>() - ts[i + 1].as<double>()) / rs[i]);
+        for (std::size_t i = 0; i < rs.size(); ++i) {
+            const double layer_flow = (ts[i].as<double>() - ts[i + 1].as<double>()) / rs[i];
+            if (!std::isfinite(layer_flow))
+                return bad("temperatures");
+            flows.push_back(layer_flow);
+        }
         for (std::size_t i = 0; i < rs.size(); ++i) {
             double t0 = ts[i].as<double>(), t1 = ts[i + 1].as<double>();
             double lo = -flows[i], hi = flows[i];
@@ -297,8 +313,13 @@ ResultV1 execute(const J& request) {
             pair.push_back(lo);
             pair.push_back(hi);
             a["outward_W"].push_back(pair);
-            a["balance_W"].push_back(i + 1 < flows.size() ? flows[i] - flows[i + 1] : 0.);
+            const double balance = i + 1 < flows.size() ? flows[i] - flows[i + 1] : 0.;
+            if (!std::isfinite(t0 - t1) || !std::isfinite(balance))
+                return bad("temperatures");
+            a["balance_W"].push_back(balance);
         }
+        if (!std::isfinite(flows.back() - flows.front()))
+            return bad("temperatures");
         a["global_balance_W"] = flows.back() - flows.front();
     } else if (op == "affine" || op == "sweep") {
         for (const auto* key : {"gradient", "tensor_diag"}) {

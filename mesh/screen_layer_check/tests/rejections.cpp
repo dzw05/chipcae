@@ -28,10 +28,59 @@ int main() {
         rejected(execute(ObjectV1::parse(R"({"schema":"layer-check-test/1",
             "operation":"series","data":{"shape":[1,1,1],"cv_dof":[0],
             "k":[],"temperatures":[300]}})")));
+        const auto series = ObjectV1::parse(R"({"schema":"layer-check-test/1",
+            "operation":"series","data":{"z":[0,1,2],"material":["a","b"],
+            "cell_id":[0,1],"k":[1,1],"area":1,"reference_K":300,
+            "temperatures":[304,302,300]}})");
+        {
+            auto request = series;
+            request["data"]["raw_json"] = series.at("data").to_string();
+            rejected(execute(request));
+            request["data"]["k"] = ObjectV1::array();
+            request["data"]["temperatures"] = ObjectV1::parse("[300]");
+            rejected(execute(request));
+            rejected(validate(request.at("data")));
+            ObjectV1 standalone;
+            standalone["raw_json"] = series.at("data").to_string();
+            if (validate(standalone).rejected)
+                throw std::runtime_error("standalone validation rejected");
+        }
+        for (const auto* changes : {R"({"k":[1e308,1e308],"area":1e308})",
+                                    R"({"k":[1e-308,1e-308],"area":1e-308})",
+                                    R"({"k":[1e-308,1e-308],"z":[0,1,3]})",
+                                    R"({"k":[1e308,1e308],"temperatures":[304,302,300]})",
+                                    R"({"temperatures":[1e308,-1e308,1e308]})"}) {
+            auto request = series;
+            const auto data = ObjectV1::parse(changes);
+            for (const auto& member : data.object_range())
+                request["data"][member.key()] = member.value();
+            rejected(execute(request));
+        }
+        for (const auto* temperatures : {"[300,300,300]", "[300,302,304]"}) {
+            auto request = series;
+            request["data"]["temperatures"] = ObjectV1::parse(temperatures);
+            if (execute(request).rejected)
+                throw std::runtime_error("valid zero or reverse flow rejected");
+        }
         const auto sample = ObjectV1::parse(R"({"operation":"compare","data":{
             "points":[[0,0,0]],"baseline_K":[300],"candidate_K":[300],
             "material_side":["a"],"read_method":["analytic/1"],
             "baseline_cell_id":[0],"candidate_cell_id":[1]}})");
+        for (const auto* point : {"[0.0,0.0,0.0]", "[-0.0,0,0]"}) {
+            auto request = sample;
+            for (const auto* key : {"baseline_K",
+                                    "candidate_K",
+                                    "material_side",
+                                    "read_method",
+                                    "baseline_cell_id",
+                                    "candidate_cell_id"})
+                request["data"][key].push_back(sample.at("data").at(key)[0]);
+            request["data"]["points"].push_back(ObjectV1::parse(point));
+            rejected(compare(request));
+            request["data"]["material_side"][1] = "b";
+            if (compare(request).rejected)
+                throw std::runtime_error("distinct material side rejected");
+        }
         for (const auto* value : {"[]", "[0,0]", "[0,0,0,0]", "[0,{},0]"}) {
             auto request = sample;
             request["data"]["points"][0] = ObjectV1::parse(value);

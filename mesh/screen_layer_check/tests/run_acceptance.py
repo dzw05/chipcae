@@ -4,7 +4,7 @@ import subprocess
 import sys
 
 here = Path(__file__).resolve().parent
-commands = [[sys.argv[1]], [sys.executable, str(here / 'test_timeout.py')],
+commands = [[sys.executable, str(here / 'test_malformed.py')], [sys.argv[1]], [sys.executable, str(here / 'test_timeout.py')],
             [sys.executable, str(here / 'aggregate.py'), *sys.argv[2:]]]
 failed = False
 for command in commands:

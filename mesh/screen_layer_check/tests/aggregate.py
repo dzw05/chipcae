@@ -31,14 +31,17 @@ def equal(actual, expected):
 
 
 def verify(row, code, report):
+    require(isinstance(report, dict), 'report must be an object')
     require(isinstance(report.get('implementation'),list), 'implementation array missing')
     eng=report.get('engineering',{})
+    require(isinstance(eng, dict), 'engineering must be an object')
     require(eng.get('status')=='UNVERIFIED' and eng.get('eligible') is False,
             'synthetic functionality cannot certify engineering')
     require(bool(eng.get('missing_reason')), 'engineering missing evidence must explain why')
     items=report['implementation']
     require(len(items)==1, f"{row['case_id']}: expected one executed record, got {len(items)}")
     item=items[0]
+    require(isinstance(item, dict), 'implementation record must be an object')
     for key in ['case_id','expected','actual','status','missing_reason']:
         require(key in item, f'missing report field {key}')
     require(item['case_id']==row['case_id'], 'case identity mismatch')

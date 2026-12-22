@@ -5,6 +5,7 @@
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <tuple>
 namespace chipcae::mesh::screen_layer_check {
 ResultV1 compare(const ObjectV1& request) try {
     using J = ObjectV1;
@@ -27,7 +28,7 @@ ResultV1 compare(const ObjectV1& request) try {
         double peak = -std::numeric_limits<double>::infinity();
         a["delta_K"] = J::array();
         a["peak_xyz"] = J::array();
-        std::set<std::string> keys;
+        std::set<std::tuple<double, double, double, std::string, std::string>> keys;
         for (std::size_t i = 0; i < n; ++i) {
             if (!pts[i].is_array() || pts[i].size() != 3)
                 throw std::runtime_error("points");
@@ -40,8 +41,11 @@ ResultV1 compare(const ObjectV1& request) try {
             if (!d.at("read_method")[i].is_string() ||
                 d.at("read_method")[i].as<std::string>() != "analytic/1")
                 throw std::runtime_error("read_method");
-            auto key = pts[i].to_string() + d.at("material_side")[i].to_string() +
-                       d.at("read_method")[i].to_string();
+            auto key = std::make_tuple(pts[i][0].as<double>(),
+                                       pts[i][1].as<double>(),
+                                       pts[i][2].as<double>(),
+                                       d.at("material_side")[i].as<std::string>(),
+                                       d.at("read_method")[i].as<std::string>());
             if (!keys.insert(key).second)
                 throw std::runtime_error("duplicate sample key");
             double b = d.at("baseline_K")[i].as<double>(), c = d.at("candidate_K")[i].as<double>();
