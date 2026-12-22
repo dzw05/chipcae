@@ -1,5 +1,6 @@
 #include "limits.hpp"
 #include "source.hpp"
+#include "surface.hpp"
 
 #include <cmath>
 #include <exception>
@@ -43,6 +44,19 @@ std::optional<mesh::Error> validate(const Problem& p, const Options& o) {
     for (auto id : p.material)
         if (id >= p.materials.size())
             return mesh::Error{"material", "unknown index"};
+    if (!p.boundaries.empty()) {
+        if (p.boundaries.size() != 6)
+            return mesh::Error{"boundary", "six declarations required"};
+        for (auto bc : p.boundaries) {
+            if (bc.kind != BoundaryKind::adiabatic && bc.kind != BoundaryKind::fixed &&
+                bc.kind != BoundaryKind::convective)
+                return mesh::Error{"boundary", "undeclared exterior face"};
+            if (bc.kind != BoundaryKind::adiabatic &&
+                (!positive(bc.temperature_K) ||
+                 (bc.kind == BoundaryKind::convective && !positive(bc.h))))
+                return mesh::Error{"boundary", "invalid temperature or h"};
+        }
+    }
     if (!fits_levels(p, o))
         return mesh::Error{"grid", "multigrid storage limit exceeded"};
     std::size_t remaining = 25000000;
@@ -184,8 +198,9 @@ void assemble(const Problem& p, Level& a, V source, V rhs, Operator op) {
                         for (int plus = 0; plus < 2; ++plus)
                             if (pos[d] == (plus ? count[d] - 1 : 0)) {
                                 auto bc = flux.boundary[2 * d + plus];
-                                rhs(t) += flux.g(d, pos[d], t, strides[d], areas[d], plus) *
-                                          (bc.temperature_K - reference);
+                                if (bc.kind != BoundaryKind::adiabatic)
+                                    rhs(t) += flux.g(d, pos[d], t, strides[d], areas[d], plus) *
+                                              (bc.temperature_K - reference);
                             }
                 }
             });
@@ -300,21 +315,13 @@ mesh::Expected<Result> solve(const Problem& input, const Options& o) {
                                : "all-adiabatic problem with source rejected"};
     for (std::size_t n = 0; n < p.surface_sources.size(); ++n) {
         const auto& s = p.surface_sources[n];
-        if (!(s.lo[2] == s.hi[2]) || p.z.size() < 2)
-            return mesh::Error{"surface_source", "horizontal grid face required"};
-        auto face = std::lower_bound(p.z.begin(), p.z.end(), s.lo[2]);
-        if (face == p.z.end() || face + 1 == p.z.end() || *face != s.lo[2])
-            return mesh::Error{"surface_source", "plane must coincide with grid face"};
         for (std::size_t m = 0; m < n; ++m)
             if (s.lo == p.surface_sources[m].lo && s.hi == p.surface_sources[m].hi)
                 return mesh::Error{"surface_source", "duplicate rectangle"};
-        auto k = std::size_t(face - p.z.begin());
-        if (k + 1 == p.z.size())
-            --k;
-        Source volume{s.lo, s.hi, s.watts};
-        volume.lo[2] = p.z[k];
-        volume.hi[2] = p.z[k + 1];
-        p.sources.push_back(volume); // single adjacent-cell layer, injected exactly once
+        auto volume = detail::surface_volume(p, s);
+        if (!volume)
+            return volume.error();
+        p.sources.push_back(volume.value()); // inject exactly once
     }
     return detail::solve_impl(p, o, nullptr);
 }

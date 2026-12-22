@@ -1,3 +1,4 @@
+#include "../src/source.hpp"
 #include "chipcae/solvers/struct_thermal/thermal.hpp"
 
 #include <Kokkos_Core.hpp>
@@ -12,6 +13,39 @@ void check(bool ok, std::source_location loc = std::source_location::current()) 
     if (!ok)
         throw std::runtime_error("RB1 regression failed at " + std::to_string(loc.line()));
 }
+// Inspect physical boundary slots on every level, before halo exchange.
+// A converged fine-grid solution alone cannot detect a faulty preconditioner.
+struct BoundaryHalo : HaloExchange {
+    detail::LocalHalo local{nullptr};
+    double expected;
+    mutable int inspected = 0;
+    explicit BoundaryHalo(double g) : expected(g) {}
+    bool owns(int id) const override { return local.owns(id); }
+    struct Plan : HaloExchange::Plan {
+        const BoundaryHalo& owner;
+        std::vector<Block> blocks;
+        std::unique_ptr<HaloExchange::Plan> inner;
+        Plan(const BoundaryHalo& o, std::span<const Block> b, std::unique_ptr<HaloExchange::Plan> p)
+            : owner(o), blocks(b.begin(), b.end()), inner(std::move(p)) {}
+        void update(DeviceField field) const override {
+            if (field.label() == "gx") {
+                auto host = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), field);
+                double sum = 0;
+                for (auto b : blocks)
+                    if (b.x0 == 0)
+                        for (int j = b.y0; j < b.y1; ++j)
+                            for (int k = 0; k < b.nz; ++k)
+                                sum += host(b.base(0, j) + k - b.stride());
+                check(std::abs(sum - owner.expected) < 1e-10);
+                ++owner.inspected;
+            }
+            inner->update(field);
+        }
+    };
+    std::unique_ptr<HaloExchange::Plan> bind(std::span<const Block> b, int nx, int ny) override {
+        return std::make_unique<Plan>(*this, b, local.bind(b, nx, ny));
+    }
+};
 int main(int argc, char** argv) {
     Kokkos::ScopeGuard guard(argc, argv);
     Problem p;
@@ -49,8 +83,18 @@ int main(int argc, char** argv) {
         doubled.surface_sources[0].watts *= 2;
         auto wrong = solve(doubled, o);
         check(bool(wrong));
-        // Independent receipt uses the original requested 30 W: a double RHS fails.
-        check(std::abs(wrong.value().balance.side_W[5] - 30) / 30 > .99);
+        // The 60 W solution balances physically, but the original 30 W receipt
+        // must be rejected by the injected/input consistency gate.
+        auto receipt = p;
+        receipt.surface_sources.clear();
+        receipt.sources.push_back({{0, 0, 0}, {.01, .01, .001}, 30});
+        auto negative = wrong.value();
+        negative.balance = {};
+        negative.loads.clear();
+        check(std::abs(wrong.value().balance.injected_W - 60) < 1e-9);
+        auto rejected = detail::audit(receipt, {}, std::move(negative), nullptr);
+        check(!rejected);
+        check(rejected.error().reason == "heat balance failed");
         std::ostringstream out;
         write_field(out, p, r);
         check(out.str().find("cv_id") != std::string::npos);
@@ -73,6 +117,54 @@ int main(int argc, char** argv) {
                 check(std::abs(rise - 10) < 1e-7);
         }
     }
+    // Three coarsening steps, with both boundary types and nonzero power.
+    for (auto kind : {BoundaryKind::fixed, BoundaryKind::convective}) {
+        Problem multi;
+        for (int i = 0; i <= 8; ++i)
+            multi.x.push_back(i * .001);
+        multi.y = multi.x;
+        multi.z = {0, .001};
+        multi.materials = p.materials;
+        multi.material.resize(64, 0);
+        multi.boundaries.assign(6, {BoundaryKind::adiabatic, 0, 0});
+        multi.boundaries[0] = {kind, 300, 1000};
+        multi.sources.push_back({{0, 0, 0}, {.008, .008, .001}, .001});
+        BoundaryHalo halo(8 * .000001 /
+                          (.0005 / 10 + (kind == BoundaryKind::convective ? 1. / 1000 : 0)));
+        Options options;
+        options.halo = &halo;
+        auto r = solve(multi, options);
+        check(halo.inspected >= 4);
+        check(bool(r));
+        check(r.value().levels >= 4);
+        check(std::abs(r.value().balance.side_W[0] - .001) < 1e-9);
+        std::cout << "multilevel boundary passed\n";
+    }
+    auto bad_grid = p;
+    bad_grid.x = {.01, 0};
+    check(!assembly_problem(bad_grid, "[]"));
+    auto result = solve(p);
+    check(bool(result));
+    std::ostringstream valid_json;
+    write_audit_json(valid_json, p, result.value());
+    check(!valid_json.fail());
+    auto hi = valid_json.str().find("\"hi_m\"");
+    check(hi != std::string::npos);
+    auto coordinates = valid_json.str().substr(valid_json.str().find('[', hi) + 1);
+    std::replace(coordinates.begin(), coordinates.end(), ',', ' ');
+    std::istringstream xyz(coordinates);
+    double x, y, z;
+    check(bool(xyz >> x >> y >> z));
+    check(std::abs(z - p.z[1]) < 1e-10);
+    auto invalid_h = p;
+    invalid_h.boundaries[5].h = 0;
+    check(!detail::solve_impl(invalid_h, {}, nullptr));
+    auto short_boundary = p;
+    short_boundary.boundaries.clear();
+    check(!detail::audit(short_boundary, {}, Result(result.value()), nullptr));
+    std::ostringstream invalid_json;
+    write_audit_json(invalid_json, p, Result{});
+    check(invalid_json.fail());
     auto twice = p;
     twice.surface_sources.push_back(p.surface_sources[0]);
     check(!solve(twice));

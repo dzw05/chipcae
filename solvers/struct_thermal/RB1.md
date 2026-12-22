@@ -40,3 +40,6 @@ Tests cover all three operators, all six boundary orientations with block
 partitioning and coarsening, the 1D solution and 30 W conservation, missing
 boundaries, duplicate sources, doubled-power negative control, singular inputs,
 and box material assignment. Solver acceptance thresholds are unchanged.
+
+Direct `detail::audit` calls require six explicit boundary declarations; other sizes return an error.
+`write_audit_json` sets the output stream failbit for mismatched grid/result sizes.

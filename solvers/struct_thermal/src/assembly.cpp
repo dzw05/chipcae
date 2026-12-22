@@ -1,4 +1,6 @@
 #include "chipcae/solvers/struct_thermal/thermal.hpp"
+#include "limits.hpp"
+#include "surface.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -15,7 +17,7 @@ mesh::Expected<Problem> assembly_problem(const Problem& input, std::string_view 
         if (!boxes.is_array())
             return mesh::Error{"assembly", "expected array"};
         Problem p = input;
-        if (p.x.size() < 2 || p.y.size() < 2 || p.z.size() < 2 ||
+        if (!detail::valid_axis(p.x) || !detail::valid_axis(p.y) || !detail::valid_axis(p.z) ||
             p.material.size() != (p.x.size() - 1) * (p.y.size() - 1) * (p.z.size() - 1))
             return mesh::Error{"assembly", "invalid grid"};
         std::set<std::string> names;
@@ -54,6 +56,12 @@ mesh::Expected<Problem> assembly_problem(const Problem& input, std::string_view 
     }
 }
 void write_audit_json(std::ostream& out, const Problem& p, const Result& r) {
+    if (!detail::valid_axis(p.x) || !detail::valid_axis(p.y) || !detail::valid_axis(p.z) ||
+        r.rise.size() != (p.x.size() - 1) * (p.y.size() - 1) * (p.z.size() - 1) ||
+        p.material.size() != r.rise.size() || (!p.boundaries.empty() && p.boundaries.size() != 6)) {
+        out.setstate(std::ios::failbit);
+        return;
+    }
     using J = jsoncons::json;
     J d;
     d["axis_order"] = J::parse(R"(["x","y","z"])");
@@ -122,8 +130,14 @@ void write_audit_json(std::ostream& out, const Problem& p, const Result& r) {
     };
     for (auto s : p.sources)
         source(s.lo, s.hi, s.watts, false);
-    for (auto s : p.surface_sources)
-        source(s.lo, s.hi, s.watts, true);
+    for (auto s : p.surface_sources) {
+        auto volume = detail::surface_volume(p, s);
+        if (!volume) {
+            out.setstate(std::ios::failbit);
+            return;
+        }
+        source(volume.value().lo, volume.value().hi, s.watts, true);
+    }
     d["injected_W"] = r.balance.injected_W;
     d["true_relative_residual"] = r.true_relative_residual;
     const auto peak = std::size_t(std::max_element(r.rise.begin(), r.rise.end()) - r.rise.begin());

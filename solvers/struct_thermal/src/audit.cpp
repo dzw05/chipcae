@@ -49,6 +49,8 @@ Load load(const Problem& p, const Options& o, std::size_t id) {
 } // namespace
 
 mesh::Expected<Result> audit(const Problem& p, const Options& o, Result&& r, Timing* timing) {
+    if (p.boundaries.size() != 6)
+        return mesh::Error{"boundary", "six declarations required"};
     Timer stage(detailed(timing), "intersections");
     auto& a = r.balance;
     long double input = 0;
@@ -126,6 +128,11 @@ mesh::Expected<Result> audit(const Problem& p, const Options& o, Result&& r, Tim
                             : area / (.5 * width[d] / conductivity(c, d) +
                                       (bc.kind == BoundaryKind::convective ? 1 / bc.h : 0));
                     double q = conductance * (u + p.bottom_K - bc.temperature_K);
+                    if (bc.kind == BoundaryKind::convective)
+                        local.max_robin_error_W =
+                            std::max(local.max_robin_error_W,
+                                     std::abs(q - area * bc.h *
+                                                      (u - q / g + p.bottom_K - bc.temperature_K)));
                     exterior[2 * d][d == 0   ? c % (ny * nz)
                                     : d == 1 ? pos[0] * nz + pos[2]
                                              : c / nz] = q;
@@ -150,6 +157,11 @@ mesh::Expected<Result> audit(const Problem& p, const Options& o, Result&& r, Tim
                             : area / (.5 * width[d] / conductivity(c, d) +
                                       (bc.kind == BoundaryKind::convective ? 1 / bc.h : 0));
                     double q = conductance * (u + p.bottom_K - bc.temperature_K);
+                    if (bc.kind == BoundaryKind::convective)
+                        local.max_robin_error_W =
+                            std::max(local.max_robin_error_W,
+                                     std::abs(q - area * bc.h *
+                                                      (u - q / g + p.bottom_K - bc.temperature_K)));
                     exterior[2 * d + 1][d == 0   ? c % (ny * nz)
                                         : d == 1 ? pos[0] * nz + pos[2]
                                                  : c / nz] = q;
