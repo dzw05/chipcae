@@ -15,6 +15,8 @@ struct Face {
     std::ptrdiff_t hi;
     unsigned side;
 };
+// Series conductance for positive finite half-cell conductances.
+double series_conductance(double a, double b);
 struct Recovery {
     double xf, out_lo_W, out_hi_W;
     long double exact_xf = 0, exact_lo = 0, exact_hi = 0;

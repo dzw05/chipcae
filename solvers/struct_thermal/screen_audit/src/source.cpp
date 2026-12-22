@@ -56,6 +56,8 @@ Error source_intersections(std::array<std::span<const double>, 3> axes,
                         r.centroid[a] = std::midpoint(low, high);
                         center[a] = std::midpoint(axes[a][p[a]], axes[a][p[a] + 1]);
                     }
+                    if (!std::isfinite(r.volume_m3))
+                        return {"source", "nonfinite derived volume"};
                     if (r.volume_m3 <= 0)
                         continue;
                     if (consumed >= injections.size() || injections[consumed].source != s ||
@@ -66,6 +68,14 @@ Error source_intersections(std::array<std::span<const double>, 3> axes,
                     auto moments = source_moments(r.geometry_W, r.centroid, center);
                     r.geometry_moment = moments.geometry;
                     r.load_moment = source_moments(r.actual_W, r.centroid, center).load;
+                    if (!std::isfinite(r.geometry_W) ||
+                        !std::all_of(r.geometry_moment.begin(),
+                                     r.geometry_moment.end(),
+                                     [](double x) { return std::isfinite(x); }) ||
+                        !std::all_of(r.load_moment.begin(), r.load_moment.end(), [](double x) {
+                            return std::isfinite(x);
+                        }))
+                        return {"source", "nonfinite derived power or moment"};
                     if (auto e = sink(r))
                         return e;
                 }

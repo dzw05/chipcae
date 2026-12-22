@@ -63,6 +63,24 @@ int main() {
           R"({"method":"fvm_hmm_face/1","checks":["a"],"signatures":[{},{}]})"})
         if (!validate_publication_lock(lock, "cc_struct_tpfa/1"))
             return 23;
+    const std::string valid_lock =
+        R"({"method":"cc_struct_tpfa/1","checks":["a"],"signatures":[{"signer":"solver","signature":"a"},{"signer":"verifier","signature":"b"}]})";
+    if (validate_publication_lock(valid_lock, "cc_struct_tpfa/1"))
+        return 30;
+    for (const std::string signatures :
+         {"[null,null]",
+          "[{},{}]",
+          R"([{"signer":"solver","signature":"a"},{"signer":"solver","signature":"b"}])",
+          R"([{"signer":"","signature":"a"},{"signer":"verifier","signature":"b"}])"}) {
+        auto lock = valid_lock;
+        lock.replace(lock.find("[{"), lock.size() - lock.find("[{") - 1, signatures);
+        if (!validate_publication_lock(lock, "cc_struct_tpfa/1"))
+            return 31;
+    }
+    const auto tiny = check_halfcell(1, 1, 1, 2e-310, 2e-310, 1e-310);
+    const auto robin = recover_boundary(6, 2e-310, 2e-310, 1, 300, 300, 300);
+    if (std::abs(tiny.G / 1e-310 - 1) > 1e-10 || std::abs(robin.diag / 1e-310 - 1) > 1e-10)
+        return 32;
     std::string digest;
     if (digest_bytes({}, digest) ||
         digest != "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
@@ -96,6 +114,29 @@ int main() {
         return 10;
     if (!source_intersections({unit, unit, unit}, boxes, {}, check))
         return 11;
+    for (int scenario = 0; scenario < 4; ++scenario) {
+        const std::array<double, 2> large{0, 1e200}, shifted{1e200, 2e200};
+        auto overflow_boxes = boxes;
+        overflow_boxes[0].hi = {2e200, 2e200, 2e200};
+        overflow_boxes[0].density_W_m3 = scenario == 1 ? 1e200 : scenario == 3 ? 0 : 1;
+        auto actual = zero;
+        actual[0].actual_W = scenario == 3 ? 1e200 : 0;
+        std::array<std::span<const double>, 3> axes{large, unit, unit};
+        if (scenario == 0)
+            axes = {large, large, unit};
+        if (scenario >= 2)
+            axes = {shifted, unit, unit};
+        unsigned callbacks = 0;
+        if (!source_intersections(axes,
+                                  overflow_boxes,
+                                  actual,
+                                  [&](const SourceIntersectionV1&) -> Error {
+                                      ++callbacks;
+                                      return {};
+                                  }) ||
+            callbacks)
+            return 33;
+    }
     auto file =
         std::filesystem::temp_directory_path() /
         ("audit-nul-" +
@@ -155,6 +196,11 @@ int main() {
     }
     if (!volume_sink.saw_volume || !volume_sink.saw_density)
         return 17;
+    const double tiny_volume = 1e-310;
+    v.volume_m3 = std::span<const double>(&tiny_volume, 1);
+    if (!write_audit(v, volume_sink, result, arrays))
+        return 34;
+    v.volume_m3 = volumes;
     for (double bad : {0.,
                        -1.,
                        std::numeric_limits<double>::infinity(),
@@ -204,6 +250,26 @@ int main() {
         return 24;
     std::cout
         << "PASS high contrast both orientations; reject partial alias; scaled huge RHS norm\n";
+    const std::array<TensorV1, 1> tiny_tensor{{{0, {1e-310, 1e-310, 1e-310}}}};
+    const std::array<double, 2> tiny_g{1e-310, 0};
+    v.tensors = tiny_tensor;
+    v.x = v.source = v.rhs = two_zero;
+    v.G = {tiny_g, two_zero, two_zero};
+    for (auto& b : two_boundary)
+        b.diag = b.rhs = 0;
+    bool internal_seen = false;
+    if (replay_and_recover(v,
+                           result,
+                           [&](const FaceEvidenceV1& f) -> Error {
+                               if (f.face.hi >= 0) {
+                                   internal_seen = true;
+                                   if (std::abs(f.independent_G / 1e-310 - 1) > 1e-10)
+                                       return {"test", "tiny independent G"};
+                               }
+                               return {};
+                           }) ||
+        !internal_seen)
+        return 35;
     v.directions = {1, 0, 2, 3, 4, 5};
     if (!validate_metadata(v))
         return 3;

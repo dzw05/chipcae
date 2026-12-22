@@ -71,16 +71,23 @@ Error enumerate(std::array<std::size_t, 3> n, const std::function<Error(const Fa
     }
     return {};
 }
+namespace {
+long double series_exact(double a, double b) {
+    const long double low = std::min(a, b), high = std::max(a, b);
+    return low / (1 + low / high);
+}
+} // namespace
+double series_conductance(double a, double b) {
+    return static_cast<double>(series_exact(a, b));
+}
 Recovery recover_internal(double a, double b, double u, double v) {
     // Adapted from prototype 32c09f2b audit.cpp: common face, then independent sides.
     // Normalize conductances before weighting; no subtraction of nearly equal temperatures.
     const long double scale = std::max(a, b);
     const long double wa = a / scale, wb = b / scale;
     const long double f = (wa * u + wb * v) / (wa + wb);
-    const long double lo =
-        (static_cast<long double>(u) - v) * (a / (1 + static_cast<long double>(a) / b));
-    const long double hi =
-        (static_cast<long double>(v) - u) * (b / (1 + static_cast<long double>(b) / a));
+    const long double lo = (static_cast<long double>(u) - v) * series_exact(a, b);
+    const long double hi = (static_cast<long double>(v) - u) * series_exact(b, a);
     return {static_cast<double>(f), static_cast<double>(lo), static_cast<double>(hi), f, lo, hi};
 }
 Boundary recover_boundary(
@@ -95,12 +102,12 @@ Boundary recover_boundary(
     if (side == 6) {
         f = (static_cast<long double>(g) * x + static_cast<long double>(h) * (ambient - ref)) /
             (static_cast<long double>(g) + h);
-        diag = 1 / (1 / g + 1 / h);
+        diag = series_conductance(g, h);
         rhs = diag * (ambient - ref);
     }
-    const long double flux = side == 6 ? (static_cast<long double>(x) - (ambient - ref)) *
-                                             (h / (1 + static_cast<long double>(h) / g))
-                                       : g * (static_cast<long double>(x) - f);
+    const long double flux =
+        side == 6 ? (static_cast<long double>(x) - (ambient - ref)) * series_exact(h, g)
+                  : g * (static_cast<long double>(x) - f);
     return {diag, rhs, static_cast<double>(f), static_cast<double>(flux), f, flux};
 }
 bool compare(Gate gate, double v) {
@@ -229,7 +236,7 @@ Error write_f8(const std::string& path, std::span<const double> values, std::siz
 Halfcell
 check_halfcell(double area, double d1, double d2, double k1, double k2, double production) {
     double g1 = area * k1 / d1, g2 = area * k2 / d2;
-    double G = 1 / (1 / g1 + 1 / g2);
+    double G = series_conductance(g1, g2);
     return {g1, g2, G, production - G};
 }
 Balance balance(std::span<const double, 6> sides,

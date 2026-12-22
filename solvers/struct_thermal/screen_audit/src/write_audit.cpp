@@ -3,6 +3,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <numeric>
 #include <sstream>
 #include <type_traits>
 namespace chipcae::solvers::struct_thermal::screen_audit::v1 {
@@ -20,6 +21,10 @@ std::vector<std::byte> little(std::span<const T> values) {
 }
 template <class T>
 Error column(AuditSinkV1& sink, const std::string& path, std::span<const T> values) {
+    if constexpr (std::is_same_v<T, double>)
+        for (double value : values)
+            if (!std::isfinite(value))
+                return {"write", "nonfinite numeric column"};
     const std::array<std::size_t, 1> shape{values.size()};
     const std::string dtype = std::is_same_v<T, double> ? "f8" : sizeof(T) == 1 ? "u1" : "i8";
     if (auto e = sink.begin(path, dtype, shape))
@@ -266,8 +271,10 @@ Error write_audit(const StructuredProductionViewV1& v,
         std::array<double, 3> center{}, moment{};
         for (std::size_t a = 0; a < 3; ++a) {
             auto lo = v.axes[a][p[a]], hi = v.axes[a][p[a] + 1];
-            center[a] = lo + (hi - lo) * .5;
+            center[a] = std::midpoint(lo, hi);
             moment[a] = v.source[c] * center[a];
+            if (!std::isfinite(center[a]) || !std::isfinite(moment[a]))
+                return {"write", "nonfinite derived CV geometry or moment"};
         }
         for (const auto& block : v.blocks)
             if (p[0] >= block.bounds[0] && p[0] < block.bounds[1] && p[1] >= block.bounds[2] &&
@@ -275,6 +282,8 @@ Error write_audit(const StructuredProductionViewV1& v,
                 regions[c] = block.region;
         temperature[c] = v.x[c] + v.reference_K;
         density[c] = v.source[c] / v.volume_m3[c];
+        if (!std::isfinite(temperature[c]) || !std::isfinite(density[c]))
+            return {"write", "nonfinite derived CV temperature or density"};
         parts[c] = static_cast<std::int64_t>(c);
         offsets[c] = static_cast<std::int64_t>(c);
         auto bytes = little(std::span<const double>(center));

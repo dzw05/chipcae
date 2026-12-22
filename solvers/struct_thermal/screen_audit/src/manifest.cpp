@@ -249,6 +249,16 @@ Error validate_publication_lock(const std::string& input, const std::string& met
         if (!lock.contains("signatures") || !lock.at("signatures").is_array() ||
             lock.at("signatures").size() < 2)
             return {"lock", "missing dual signatures"};
+        std::set<std::string> signers;
+        for (const auto& signature : lock.at("signatures").array_range()) {
+            if (!signature.is_object() || !signature.contains("signer") ||
+                !signature.at("signer").is_string() ||
+                signature.at("signer").as<std::string>().empty() ||
+                !signature.contains("signature") || !signature.at("signature").is_string() ||
+                signature.at("signature").as<std::string>().empty() ||
+                !signers.insert(signature.at("signer").as<std::string>()).second)
+                return {"lock", "invalid or duplicate signer"};
+        }
         // Shape validation cannot certify external signatures or full method inventory.
         return {};
     } catch (const std::exception&) {

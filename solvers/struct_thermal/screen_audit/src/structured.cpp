@@ -231,7 +231,7 @@ Error replay_and_recover(const StructuredProductionViewV1& v,
             e.out_lo_W = value.out_lo_W;
             e.out_hi_W = value.out_hi_W;
             e.production_G = v.G[a][f.lo];
-            e.independent_G = 1 / (1 / e.g1 + 1 / e.g2);
+            e.independent_G = series_conductance(e.g1, e.g2);
             e.G_difference = e.production_G - e.independent_G;
             add(cell[hi], cell_correction[hi], e.out_hi_W);
             add(jumps, jump_correction, e.out_lo_W);
@@ -253,6 +253,15 @@ Error replay_and_recover(const StructuredProductionViewV1& v,
             add(r.side_W[f.side - 1], side_correction[f.side - 1], e.out_lo_W);
         }
         add(cell[f.lo], cell_correction[f.lo], e.out_lo_W);
+        for (double value : {e.area,
+                             e.g1,
+                             e.g2,
+                             e.independent_G,
+                             e.G_difference,
+                             e.boundary_diag_difference,
+                             e.boundary_rhs_difference})
+            if (!std::isfinite(value))
+                return Error{"recovery", "nonfinite derived face quantity"};
         if (!std::isfinite(e.out_lo_W) || !std::isfinite(e.out_hi_W) ||
             !std::isfinite(e.temperature_K))
             return Error{"recovery", "nonfinite recovery"};
@@ -271,6 +280,14 @@ Error replay_and_recover(const StructuredProductionViewV1& v,
     r.cell_sum_W = b.cell_sum;
     r.internal_jump_sum_W = b.internal_jump_sum;
     r.argmax_cv = b.argmax;
+    for (double value :
+         {r.global_W, r.external_minus_injected_W, r.cell_sum_W, r.internal_jump_sum_W})
+        if (!std::isfinite(value))
+            return {"recovery", "nonfinite derived balance"};
+    for (auto values : {std::span<const double>(r.cell_balance), std::span<const double>(r.side_W)})
+        for (double value : values)
+            if (!std::isfinite(value))
+                return {"recovery", "nonfinite derived balance"};
     r.numerical_comparators_pass =
         v.native_exit == 0 && compare(Gate::residual, r.residual_relative) &&
         compare(Gate::global, r.global_W) && compare(Gate::cell, r.cell_balance[r.argmax_cv]) &&

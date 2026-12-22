@@ -156,12 +156,23 @@ for key in ['reference_K', 'method', 'order', 'mg', 'binding', 'tensor_kind']:
 case('validate.valid_nonuniform_diag3', 'validate', fixture.grid(), equal('accepted', True))
 case('reject.size_overflow', 'checked_shape', {'shape': [2**62, 8, 4]}, equal('accepted', False))
 
-for name, lock in [('missing', None), ('empty', []), ('duplicate', ['a', 'a']),
-                   ('unsigned', {'checks': ['a'], 'signatures': []}),
-                   ('mixed_method', {'method': 'fvm_hmm_face/1'}),
-                   ('missing_item', {'checks': ['residual']})]:
+valid_lock = {'method': 'cc_struct_tpfa/1', 'checks': ['a'],
+              'signatures': [{'signer': 'solver', 'signature': 'synthetic-a'},
+                             {'signer': 'verifier', 'signature': 'synthetic-b'}]}
+lock_mutations = [('missing', None), ('empty', []), ('duplicate', ['a', 'a']),
+                  ('unsigned', []), ('mixed_method', 'fvm_hmm_face/1'),
+                  ('missing_item', [])]
+for name, value in lock_mutations:
+    lock = copy.deepcopy(valid_lock)
+    if name == 'missing':
+        lock.pop('checks')
+    else:
+        field = 'method' if name == 'mixed_method' else 'signatures' if name == 'unsigned' else 'checks'
+        lock[field] = value
+    reason = 'missing or mismatched method' if name == 'mixed_method' else 'missing dual signatures' if name == 'unsigned' else 'invalid or duplicate check' if name == 'duplicate' else 'missing checks'
     case('lock.reject.' + name, 'publish', {'lock': lock, 'method': 'cc_struct_tpfa/1'},
-         lambda r: (equal('executable', False)(r), equal('eligible', False)(r)))
+         lambda r, reason=reason: (equal('executable', False)(r), equal('eligible', False)(r),
+                                  equal('reason', reason)(r)))
 case('lock.unverified.keeps_provenance', 'check_evidence',
      {'status': 'UNVERIFIED', 'source': 'checker-lock section 5.1', 'owner': 'Zhiwei',
       'reason': 'no signed tolerance'},
@@ -228,6 +239,11 @@ formal = "--formal" in sys.argv
 expected = frozenset(n for n in expected if n.startswith("lock.reject.") == formal)
 cases = {n: v for n, v in cases.items() if n in expected}
 start = time.monotonic()
+publication_control = None
+if formal:
+    publication_control = call('publish', {'lock': valid_lock, 'method': 'cc_struct_tpfa/1'})
+    assert publication_control['status'] == 'UNVERIFIED', publication_control
+    print('UNVERIFIED external signature and inventory verification unavailable', flush=True)
 results = []
 for name, (operation, payload, verify) in cases.items():
     tick = time.monotonic()
@@ -246,6 +262,7 @@ for name, (operation, payload, verify) in cases.items():
     print(status, name, detail, flush=True)
 assert {r['name'] for r in results} == expected and len(results) == len(expected)
 report = {'synthetic_only': True, 'eligible': False, 'results': results,
+          'publication_control': publication_control,
           'wall_s': time.monotonic()-start, 'input_cells': 24,
           'peak_rss_bytes': resource.getrusage(resource.RUSAGE_SELF).ru_maxrss*1024,
           'exchange_bytes': sum(p.stat().st_size for p in evidence.glob('*.h5')),
@@ -255,4 +272,4 @@ failed = sum(r['status'] == 'FAIL' for r in results)
 passed = sum(r['status'] == 'PASS' for r in results)
 unsupported = sum(r['status'] == 'UNSUPPORTED' for r in results)
 print(f'Synthetic functional checks: PASS={passed}, FAIL={failed}, UNSUPPORTED={unsupported}; formal acceptance incomplete')
-sys.exit(1 if failed or unsupported or any(r['status'] == 'UNVERIFIED' for r in results) else 0)
+sys.exit(1 if formal or failed or unsupported or any(r['status'] == 'UNVERIFIED' for r in results) else 0)
