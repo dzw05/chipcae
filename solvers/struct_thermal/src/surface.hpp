@@ -2,9 +2,12 @@
 #include "chipcae/solvers/struct_thermal/thermal.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace chipcae::solvers::struct_thermal::detail {
 inline mesh::Expected<Source> surface_volume(const Problem& p, const SurfaceSource& s) {
+    if (!(s.watts > 0 && std::isfinite(s.watts)))
+        return mesh::Error{"surface_source", "expected positive finite power"};
     if (!(s.lo[2] == s.hi[2]) || p.z.size() < 2)
         return mesh::Error{"surface_source", "horizontal grid face required"};
     auto face = std::lower_bound(p.z.begin(), p.z.end(), s.lo[2]);

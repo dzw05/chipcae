@@ -64,14 +64,92 @@ int main(int argc, char** argv) {
     p.surface_sources.push_back({{0, 0, 0}, {.01, .01, 0}, 30});
     check(!solve(p));
     p.boundaries[5] = {BoundaryKind::convective, 298.15, 1000};
+    // Collect independent third-round failures so one rejection cannot hide another.
+    int failures = 0;
+    auto expect = [&](bool ok, const std::string& name) {
+        std::cout << "R3 " << name << (ok ? " PASS" : " FAIL") << std::endl;
+        failures += !ok;
+    };
+    for (int invalid = 0; invalid < 16; ++invalid) {
+        auto bad = p;
+        auto& s = bad.surface_sources[0];
+        if (invalid < 4) { // zero and reversed extent, in either horizontal axis
+            int d = invalid / 2;
+            s.hi[d] = invalid % 2 ? -.001 : s.lo[d];
+        } else if (invalid < 8) { // outside either end of either horizontal axis
+            int d = (invalid - 4) / 2;
+            if (invalid % 2)
+                s.hi[d] = .011;
+            else
+                s.lo[d] = -.001;
+        } else if (invalid < 12) {
+            int d = (invalid - 8) / 2;
+            if (invalid % 2)
+                s.hi[d] = std::numeric_limits<double>::infinity();
+            else
+                s.lo[d] = std::numeric_limits<double>::quiet_NaN();
+        } else {
+            const double powers[] = {0,
+                                     -1,
+                                     std::numeric_limits<double>::infinity(),
+                                     std::numeric_limits<double>::quiet_NaN()};
+            s.watts = powers[invalid - 12];
+        }
+        expect(!solve(bad), "surface " + std::to_string(invalid));
+        expect(!detail::solve_impl(bad, {}, nullptr),
+               "internal surface " + std::to_string(invalid));
+    }
+    for (const auto* id : {"-1",
+                           "-4294967296",
+                           "4294967296",
+                           "4294967297",
+                           "9223372036854775808",
+                           "18446744073709551615",
+                           "99"}) {
+        auto text =
+            std::string(R"([{"name":"bad","lo":[0,0,0],"hi":[1,1,1],"material_id":)") + id + "}]";
+        auto a = assembly_problem(p, text);
+        expect(!a && a.error().path == "assembly" && a.error().reason == "unknown material",
+               "material " + std::string(id));
+    }
+    detail::Timing timing;
+    auto timed = detail::solve_impl(p, {}, &timing);
+    expect(bool(timed), "timed solve");
+    expect(std::count_if(timing.samples.begin(),
+                         timing.samples.end(),
+                         [](const auto& sample) {
+                             return std::string_view(sample.stage) == "validate";
+                         }) == 1,
+           "one validate timing sample");
+    auto bad_order = p;
+    bad_order.boundaries[0] = {};
+    bad_order.surface_sources[0].hi[2] = .0005;
+    auto ordered = detail::solve_impl(bad_order, {}, nullptr);
+    expect(!ordered && ordered.error().path == "boundary", "boundary before surface");
     for (auto op : {Operator::stencil, Operator::sparse, Operator::matrix_free}) {
         Options o;
         o.op = op;
+        std::vector<Face> faces;
+        o.face = [&](const Face& f) {
+            check(std::isfinite(f.rise) && std::isfinite(f.out_W) &&
+                  std::isfinite(f.neighbor_out_W));
+            faces.push_back(f);
+        };
         auto result = solve(p, o);
         if (!result)
             std::cerr << result.error().path << ": " << result.error().reason << "\n";
         check(bool(result));
         const auto& r = result.value();
+        std::size_t adiabatic = 0;
+        for (const auto& f : faces)
+            if (f.side && p.boundaries[f.side - 1].kind == BoundaryKind::adiabatic) {
+                ++adiabatic;
+                check(std::abs(f.rise - r.rise[f.cell]) < 1e-10);
+                check(std::abs(f.out_W) < 1e-10);
+            }
+        check(adiabatic == 13); // four lateral faces per CV and the bottom face
+        std::cout << "R3 finite adiabatic callbacks PASS op=" << int(op) << std::endl;
+
         if (op == Operator::stencil && argc > 1) {
             std::ofstream out(argv[1]);
             write_audit_json(out, p, r);
@@ -236,5 +314,6 @@ int main(int argc, char** argv) {
     check(bool(a));
     check(a.value().material[0] == 1 && a.value().material[1] == 0);
     check(!assembly_problem(p, R"([{"name":"bad","lo":[0,0,0],"hi":[1,1,1],"material_id":99}])"));
+    check(failures == 0);
     std::cout << "RB1: analytic, 30W balance, singular, missing, duplicate and assembly passed\n";
 }

@@ -7,6 +7,7 @@
 #include <cmath>
 #include <iomanip>
 #include <jsoncons/json.hpp>
+#include <limits>
 #include <numeric>
 #include <ostream>
 #include <set>
@@ -26,9 +27,11 @@ mesh::Expected<Problem> assembly_problem(const Problem& input, std::string_view 
             auto name = box.at("name").as<std::string>();
             if (name.empty() || !names.insert(name).second)
                 return mesh::Error{"assembly", "duplicate or empty name"};
-            auto id = box.at("material_id").as<std::uint32_t>();
-            if (id >= p.materials.size())
+            const auto& raw_id = box.at("material_id");
+            if (!raw_id.is_uint64() || raw_id.as<std::uint64_t>() >= p.materials.size() ||
+                raw_id.as<std::uint64_t>() > std::numeric_limits<std::uint32_t>::max())
                 return mesh::Error{"assembly", "unknown material"};
+            const auto id = raw_id.as<std::uint32_t>();
             Triple lo{}, hi{};
             if (box.at("lo").size() != 3 || box.at("hi").size() != 3)
                 return mesh::Error{"assembly", "expected xyz boxes"};
