@@ -1,17 +1,26 @@
 #pragma once
 #include <QJsonObject>
 #include <QWidget>
+#include <functional>
 
 namespace chipcae::desktop::editor_v1 {
-// Internal observation seam, not screen/1 fields. Events represent user actions or
-// version-bound service events. Replace the RED stub with the real component later.
+// Versioned binding ports. Canonicalize must implement screen-c14n/1 (RFC 8785).
+// No default production canonicalizer or service is installed.
+struct PortsV1 {
+    std::function<QByteArray(const QJsonObject&)> canonical_preview;
+    std::function<void(const QJsonObject&)> preview, submit;
+    // Synthetic event translation is supplied only by the test-linked constructor.
+    std::function<QJsonObject(const QJsonObject&)> translate_event;
+};
 class RevisionEditorWidget : public QWidget {
 public:
     explicit RevisionEditorWidget(const QJsonObject& initial);
+    RevisionEditorWidget(const QJsonObject& initial, PortsV1 ports);
     void dispatch(const QJsonObject& event);
     [[nodiscard]] QJsonObject observe() const;
 
 private:
+    PortsV1 ports_;
     QJsonObject initial_, state_, candidate_, preview_;
     QString raw_, preview_request_, submit_request_;
     int generation_ = 1;

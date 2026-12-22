@@ -1,3 +1,4 @@
+#include <QCryptographicHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QPushButton>
@@ -13,8 +14,9 @@ QByteArray encode(const QJsonObject& o) {
     return QJsonDocument(o).toJson(QJsonDocument::Compact);
 }
 } // namespace
-RevisionEditorWidget::RevisionEditorWidget(const QJsonObject& initial)
-    : initial_(initial), state_(initial), candidate_(initial["case"].toObject()) {
+RevisionEditorWidget::RevisionEditorWidget(const QJsonObject& initial, PortsV1 ports)
+    : ports_(std::move(ports)), initial_(initial), state_(initial),
+      candidate_(initial["case"].toObject()) {
     auto* layout = new QVBoxLayout(this);
     for (const QString action : {"preview", "confirm", "submit", "trial_limit"}) {
         auto* button = new QPushButton(action, this);
@@ -69,12 +71,16 @@ void RevisionEditorWidget::apply(const QJsonObject& edit) {
             for (auto d : candidate_["dies"].toArray())
                 if (d.toObject()["die_id"] == edit["die_id"])
                     for (auto s : d.toObject()["spots"].toArray())
-                        if (s.toObject()["spot_id"] == edit["spot_id"])
-                            state_["active_spot"] = s;
+                        if (s.toObject()["spot_id"] == edit["spot_id"]) {
+                            auto spot = s.toObject();
+                            spot["die_id"] = edit["die_id"];
+                            state_["active_spot"] = spot;
+                        }
         }
     }
 }
-void RevisionEditorWidget::dispatch(const QJsonObject& event) {
+void RevisionEditorWidget::dispatch(const QJsonObject& incoming) {
+    const auto event = ports_.translate_event ? ports_.translate_event(incoming) : incoming;
     const auto action = event["action"].toString();
     state_["last_user_action"] = action;
     if (action == "edit") {
@@ -101,21 +107,34 @@ void RevisionEditorWidget::dispatch(const QJsonObject& event) {
         if (!valid_)
             return;
         apply(QJsonObject{{"op", "validate"}});
-        if (valid_)
+        if (valid_ && ports_.preview) {
             preview_request_ = event["request_id"].toString();
+            ports_.preview(QJsonObject{{"request_id", preview_request_},
+                                       {"generation", generation_},
+                                       {"case", candidate_}});
+        }
     } else if (action == "preview_reply") {
         if (valid_ && !preview_request_.isEmpty() &&
             preview_request_ == event["request_id"].toString() &&
-            event["generation"].toInt() == generation_)
-            preview_ = event;
+            event["generation"].toInt() == generation_ && ports_.canonical_preview) {
+            const auto bytes = ports_.canonical_preview(event["snapshot"].toObject());
+            const auto digest = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex();
+            if (!bytes.isEmpty() &&
+                QString::fromLatin1(digest) == event["preview_sha256"].toString())
+                preview_ = event;
+        }
     } else if (action == "confirm") {
         state_["confirmed"] = !preview_.isEmpty();
     } else if (action == "submit") {
-        if (!state_["confirmed"].toBool() || preview_.isEmpty())
+        if (!state_["confirmed"].toBool() || preview_.isEmpty() || !ports_.submit)
             return;
         submit_request_ = event["request_id"].toString();
         if (submit_request_.isEmpty())
             return;
+        ports_.submit(QJsonObject{{"request_id", submit_request_},
+                                  {"snapshot", preview_["snapshot"]},
+                                  {"preview_sha256", preview_["preview_sha256"]},
+                                  {"case", candidate_}});
         state_["submit_calls"] = state_["submit_calls"].toInt() + 1;
         state_["confirmed"] = false;
     } else if (action == "accepted") {

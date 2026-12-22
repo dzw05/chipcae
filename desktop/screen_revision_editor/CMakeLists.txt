@@ -19,7 +19,7 @@ target_compile_options(screen_revision_editor PRIVATE -Wall -Wextra -Wpedantic -
 target_link_libraries(screen_revision_editor PUBLIC Qt6::Core Qt6::Widgets PRIVATE jsoncons)
 if(CHIPCAE_BUILD_TESTS)
     enable_testing()
-    add_executable(screen_desktop_editor_test tests/editor_test.cpp)
+    add_executable(screen_desktop_editor_test tests/editor_test.cpp tests/test_ports.cpp)
     target_include_directories(screen_desktop_editor_test PRIVATE include)
     target_compile_features(screen_desktop_editor_test PRIVATE cxx_std_20)
     target_compile_options(screen_desktop_editor_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
