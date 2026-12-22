@@ -30,6 +30,20 @@ inline Operator assemble(const Mesh& m, const Interfaces& f, const ThermalInput&
         !std::isfinite(t.bottom_K) || !std::isfinite(t.ambient_K) || !std::isfinite(t.top_h) ||
         t.top_h <= 0)
         throw std::runtime_error("invalid thermal input");
+    auto rebuilt = build_interfaces(m);
+    if (std::holds_alternative<Error>(rebuilt))
+        throw std::runtime_error("invalid interface mesh");
+    const auto& expected = std::get<Interfaces>(rebuilt);
+    if (f.by_parent != expected.by_parent || f.faces.size() != expected.faces.size())
+        throw std::runtime_error("incomplete interfaces");
+    for (std::size_t n = 0; n < f.faces.size(); ++n) {
+        const auto& a = f.faces[n];
+        const auto& b = expected.faces[n];
+        if (a.layer != b.layer || a.lower != b.lower || a.upper != b.upper ||
+            a.lower_parent != b.lower_parent || a.upper_parent != b.upper_parent ||
+            a.rect != b.rect || a.area != b.area || a.center != b.center || a.normal != b.normal)
+            throw std::runtime_error("invalid interface geometry");
+    }
     Operator op;
     op.cells.resize(m.cells);
     for (std::size_t n = 0; n < m.layers.size(); ++n) {
@@ -99,9 +113,11 @@ recover(const Interfaces& f, const Operator& op, const std::vector<Temperature>&
         const auto& a = op.cells[s.lower];
         const auto& b = op.cells[s.upper];
         double gl = 2 * s.area * a.k[2] / a.dz, gh = 2 * s.area * b.k[2] / b.dz;
-        Temperature face{temp[s.lower].base,
-                         temp[s.lower].increment +
-                             (temp[s.upper] - temp[s.lower]) * (gh / (gl + gh))};
+        // Keep the small correction separate from the more conductive cell's rise.
+        const auto anchor = gl >= gh ? temp[s.lower] : temp[s.upper];
+        const double correction = gl >= gh ? (temp[s.upper] - temp[s.lower]) * (gh / (gl + gh))
+                                           : (temp[s.lower] - temp[s.upper]) * (gl / (gl + gh));
+        Temperature face{anchor.base, anchor.increment + correction};
         out.push_back({n, face, gl, gh, gl * (temp[s.lower] - face), gh * (temp[s.upper] - face)});
     }
     return out;

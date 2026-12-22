@@ -52,7 +52,7 @@ Expected<Mesh> build_layers(const Input& in) {
             return bad(p + ".dy");
         long double nx = std::ceil(static_cast<long double>(in.width) / a.dx),
                     ny = std::ceil(static_cast<long double>(in.height) / a.dy);
-        const auto limit = std::numeric_limits<std::size_t>::max() / sizeof(double);
+        const auto limit = std::vector<double>{}.max_size();
         if (nx < 1 || ny < 1 || nx >= limit || ny >= limit || nx * ny >= limit ||
             nx * ny + static_cast<long double>(m.cells) >= limit)
             return bad(p + ".count");

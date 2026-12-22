@@ -109,8 +109,13 @@ Expected<Solution> solve_candidate(const Mesh& m, const Interfaces& f, const The
         auto result = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace{}, x);
         Solution s;
         s.temperature_K.resize(n);
-        for (std::size_t c = 0; c < n; ++c)
-            s.temperature_K[c] = Temperature{t.bottom_K, static_cast<double>(result(c))};
+        for (std::size_t c = 0; c < n; ++c) {
+            const double rise = static_cast<double>(result(c));
+            const double sum = t.bottom_K + rise;
+            const double part = sum - t.bottom_K;
+            const double residual = (t.bottom_K - (sum - part)) + (rise - part);
+            s.temperature_K[c] = Temperature{sum, residual};
+        }
         s.lateral_face_K.resize(n);
         for (std::size_t c = 0; c < n; ++c)
             s.lateral_face_K[c].fill(s.temperature_K[c]);
