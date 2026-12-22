@@ -206,7 +206,7 @@ J validate(const J& c, double& total) {
         row["spots"] = spots;
         rows.push_back(row);
     }
-    require(spotcount <= 24 && std::isfinite(total) && total > 0,
+    require(spotcount <= 24 && std::isfinite(total) && total >= 0,
             "case",
             "/case/dies",
             "invalid package power or spot count");
