@@ -1,3 +1,4 @@
+#include "boundary.hpp"
 #include "source.hpp"
 
 #include <cmath>
@@ -51,6 +52,8 @@ Load load(const Problem& p, const Options& o, std::size_t id) {
 mesh::Expected<Result> audit(const Problem& p, const Options& o, Result&& r, Timing* timing) {
     if (p.boundaries.size() != 6)
         return mesh::Error{"boundary", "six declarations required"};
+    if (auto e = validate_boundaries(p))
+        return *e;
     Timer stage(detailed(timing), "intersections");
     auto& a = r.balance;
     long double input = 0;
@@ -201,9 +204,13 @@ mesh::Expected<Result> audit(const Problem& p, const Options& o, Result&& r, Tim
         a.max_robin_error_W = std::max(a.max_robin_error_W, local.max_robin_error_W);
     }
     stage.next("audit_gate");
-    for (int side = 0; side < 6; ++side)
-        a.side_W[side] = double(std::accumulate(exterior[side].begin(), exterior[side].end(), 0.L));
-    a.external_W = std::accumulate(a.side_W.begin(), a.side_W.end(), 0.);
+    long double external = 0;
+    for (int side = 0; side < 6; ++side) {
+        const auto sum = std::accumulate(exterior[side].begin(), exterior[side].end(), 0.L);
+        a.side_W[side] = double(sum);
+        external += sum;
+    }
+    a.external_W = double(external);
     a.global_W = a.external_W - a.injected_W;
     if (!(a.max_robin_error_W < 1e-8 && a.max_cell_W < 1e-8 && std::abs(a.global_W) < 1e-9 &&
           std::abs(a.injected_W - a.input_W) < 1e-9))

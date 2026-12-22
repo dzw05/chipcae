@@ -1,3 +1,4 @@
+#include "boundary.hpp"
 #include "limits.hpp"
 #include "source.hpp"
 #include "surface.hpp"
@@ -44,19 +45,8 @@ std::optional<mesh::Error> validate(const Problem& p, const Options& o) {
     for (auto id : p.material)
         if (id >= p.materials.size())
             return mesh::Error{"material", "unknown index"};
-    if (!p.boundaries.empty()) {
-        if (p.boundaries.size() != 6)
-            return mesh::Error{"boundary", "six declarations required"};
-        for (auto bc : p.boundaries) {
-            if (bc.kind != BoundaryKind::adiabatic && bc.kind != BoundaryKind::fixed &&
-                bc.kind != BoundaryKind::convective)
-                return mesh::Error{"boundary", "undeclared exterior face"};
-            if (bc.kind != BoundaryKind::adiabatic &&
-                (!positive(bc.temperature_K) ||
-                 (bc.kind == BoundaryKind::convective && !positive(bc.h))))
-                return mesh::Error{"boundary", "invalid temperature or h"};
-        }
-    }
+    if (auto e = validate_boundaries(p))
+        return e;
     if (!fits_levels(p, o))
         return mesh::Error{"grid", "multigrid storage limit exceeded"};
     std::size_t remaining = 25000000;
@@ -284,9 +274,11 @@ mesh::Expected<Problem> mapped_problem(Tensor kind,
 }
 
 mesh::Expected<Result> solve(const Problem& input, const Options& o) {
+    return detail::solve_impl(input, o, nullptr);
+}
+
+mesh::Expected<Result> detail::solve_impl(const Problem& input, const Options& o, Timing* timing) {
     Problem p = input;
-    if (auto e = detail::validate(p, o))
-        return *e;
     if (p.boundaries.empty() && !p.surface_sources.empty())
         return mesh::Error{"boundary", "surface sources require six explicit declarations"};
     if (p.boundaries.empty()) {
@@ -294,20 +286,11 @@ mesh::Expected<Result> solve(const Problem& input, const Options& o) {
         p.boundaries[4] = {BoundaryKind::fixed, p.bottom_K, 0};
         p.boundaries[5] = {BoundaryKind::convective, p.ambient_K, p.h};
     }
-    if (p.boundaries.size() != 6)
-        return mesh::Error{"boundary", "six declarations required"};
-    bool anchored = false;
-    for (auto bc : p.boundaries) {
-        if (bc.kind != BoundaryKind::fixed && bc.kind != BoundaryKind::convective &&
-            bc.kind != BoundaryKind::adiabatic)
-            return mesh::Error{"boundary", "undeclared exterior face"};
-        if (bc.kind != BoundaryKind::adiabatic) {
-            if (!(bc.temperature_K > 0 && std::isfinite(bc.temperature_K)) ||
-                (bc.kind == BoundaryKind::convective && !(bc.h > 0 && std::isfinite(bc.h))))
-                return mesh::Error{"boundary", "invalid temperature or h"};
-            anchored = true;
-        }
-    }
+    if (auto e = validate(p, o))
+        return *e;
+    bool anchored = std::any_of(p.boundaries.begin(), p.boundaries.end(), [](auto bc) {
+        return bc.kind != BoundaryKind::adiabatic;
+    });
     if (!anchored)
         return mesh::Error{"boundary",
                            p.sources.empty() && p.surface_sources.empty()
@@ -322,17 +305,6 @@ mesh::Expected<Result> solve(const Problem& input, const Options& o) {
         if (!volume)
             return volume.error();
         p.sources.push_back(volume.value()); // inject exactly once
-    }
-    return detail::solve_impl(p, o, nullptr);
-}
-
-mesh::Expected<Result> detail::solve_impl(const Problem& p, const Options& o, Timing* timing) {
-    if (p.boundaries.empty()) {
-        Problem legacy = p;
-        legacy.boundaries.resize(6, {BoundaryKind::adiabatic, 0, 0});
-        legacy.boundaries[4] = {BoundaryKind::fixed, p.bottom_K, 0};
-        legacy.boundaries[5] = {BoundaryKind::convective, p.ambient_K, p.h};
-        return solve_impl(legacy, o, timing);
     }
     Timer stage(timing, "validate");
     if (auto e = validate(p, o))

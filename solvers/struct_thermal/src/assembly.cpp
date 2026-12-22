@@ -1,3 +1,4 @@
+#include "boundary.hpp"
 #include "chipcae/solvers/struct_thermal/thermal.hpp"
 #include "limits.hpp"
 #include "surface.hpp"
@@ -58,7 +59,8 @@ mesh::Expected<Problem> assembly_problem(const Problem& input, std::string_view 
 void write_audit_json(std::ostream& out, const Problem& p, const Result& r) {
     if (!detail::valid_axis(p.x) || !detail::valid_axis(p.y) || !detail::valid_axis(p.z) ||
         r.rise.size() != (p.x.size() - 1) * (p.y.size() - 1) * (p.z.size() - 1) ||
-        p.material.size() != r.rise.size() || (!p.boundaries.empty() && p.boundaries.size() != 6)) {
+        p.material.size() != r.rise.size() ||
+        (!p.boundaries.empty() && detail::validate_boundaries(p))) {
         out.setstate(std::ios::failbit);
         return;
     }
@@ -151,6 +153,13 @@ void write_audit_json(std::ostream& out, const Problem& p, const Result& r) {
     out << pretty_print(d);
 }
 void write_field(std::ostream& out, const Problem& p, const Result& r) {
+    if (!detail::valid_axis(p.x) || !detail::valid_axis(p.y) || !detail::valid_axis(p.z) ||
+        r.rise.size() != (p.x.size() - 1) * (p.y.size() - 1) * (p.z.size() - 1) ||
+        p.material.size() != r.rise.size() ||
+        (!p.boundaries.empty() && detail::validate_boundaries(p))) {
+        out.setstate(std::ios::failbit);
+        return;
+    }
     out << std::setprecision(17)
         << "# axes=x,y,z; order=C; cv_id=(i*ny+j)*nz+k; coordinates=m; temperature=K\n";
     out << "cv_id,i,j,k,x_m,y_m,z_m,temperature_K\n";

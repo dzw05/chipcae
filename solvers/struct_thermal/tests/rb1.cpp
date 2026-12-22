@@ -5,6 +5,7 @@
 #include <cmath>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <source_location>
 #include <sstream>
 #include <stdexcept>
@@ -18,8 +19,9 @@ void check(bool ok, std::source_location loc = std::source_location::current()) 
 struct BoundaryHalo : HaloExchange {
     detail::LocalHalo local{nullptr};
     double expected;
+    bool z_axis;
     mutable int inspected = 0;
-    explicit BoundaryHalo(double g) : expected(g) {}
+    explicit BoundaryHalo(double g, bool z = false) : expected(g), z_axis(z) {}
     bool owns(int id) const override { return local.owns(id); }
     struct Plan : HaloExchange::Plan {
         const BoundaryHalo& owner;
@@ -28,11 +30,14 @@ struct BoundaryHalo : HaloExchange {
         Plan(const BoundaryHalo& o, std::span<const Block> b, std::unique_ptr<HaloExchange::Plan> p)
             : owner(o), blocks(b.begin(), b.end()), inner(std::move(p)) {}
         void update(DeviceField field) const override {
-            if (field.label() == "gx") {
+            if (field.label() == (owner.z_axis ? "gz" : "gx")) {
                 auto host = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), field);
                 double sum = 0;
                 for (auto b : blocks)
-                    if (b.x0 == 0)
+                    if (owner.z_axis) {
+                        for (int col = 0; col < b.columns(); ++col)
+                            sum += host(b.base(col) - 1);
+                    } else if (b.x0 == 0)
                         for (int j = b.y0; j < b.y1; ++j)
                             for (int k = 0; k < b.nz; ++k)
                                 sum += host(b.base(0, j) + k - b.stride());
@@ -118,27 +123,80 @@ int main(int argc, char** argv) {
         }
     }
     // Three coarsening steps, with both boundary types and nonzero power.
-    for (auto kind : {BoundaryKind::fixed, BoundaryKind::convective}) {
-        Problem multi;
-        for (int i = 0; i <= 8; ++i)
-            multi.x.push_back(i * .001);
-        multi.y = multi.x;
-        multi.z = {0, .001};
-        multi.materials = p.materials;
-        multi.material.resize(64, 0);
-        multi.boundaries.assign(6, {BoundaryKind::adiabatic, 0, 0});
-        multi.boundaries[0] = {kind, 300, 1000};
-        multi.sources.push_back({{0, 0, 0}, {.008, .008, .001}, .001});
-        BoundaryHalo halo(8 * .000001 /
-                          (.0005 / 10 + (kind == BoundaryKind::convective ? 1. / 1000 : 0)));
-        Options options;
-        options.halo = &halo;
-        auto r = solve(multi, options);
-        check(halo.inspected >= 4);
-        check(bool(r));
-        check(r.value().levels >= 4);
-        check(std::abs(r.value().balance.side_W[0] - .001) < 1e-9);
-        std::cout << "multilevel boundary passed\n";
+    for (bool z_axis : {false, true})
+        for (auto kind : {BoundaryKind::fixed, BoundaryKind::convective}) {
+            Problem multi;
+            for (int i = 0; i <= 8; ++i)
+                multi.x.push_back(i * .001);
+            multi.y = multi.x;
+            multi.z = {0, .001};
+            multi.materials = p.materials;
+            multi.material.resize(64, 0);
+            multi.boundaries.assign(6, {BoundaryKind::adiabatic, 0, 0});
+            multi.boundaries[z_axis ? 4 : 0] = {kind, 300, 1000};
+            multi.sources.push_back({{0, 0, 0}, {.008, .008, .001}, .001});
+            BoundaryHalo halo((z_axis ? 64 : 8) * .000001 /
+                                  (.0005 / 10 + (kind == BoundaryKind::convective ? 1. / 1000 : 0)),
+                              z_axis);
+            Options options;
+            options.halo = &halo;
+            auto r = solve(multi, options);
+            if (z_axis)
+                check(halo.inspected >=
+                      3); // gz is exchanged before each aggregation, not on the last level.
+            else
+                check(halo.inspected >= 4);
+            check(bool(r));
+            check(r.value().levels >= 4);
+            check(std::abs(r.value().balance.side_W[z_axis ? 4 : 0] - .001) < 1e-9);
+            std::cout << "multilevel boundary passed\n";
+        }
+    // Direct internal entry must share surface-source preparation with solve.
+    auto legacy_surface = p;
+    legacy_surface.boundaries.clear();
+    check(!detail::solve_impl(legacy_surface, {}, nullptr));
+    auto internal_surface = detail::solve_impl(p, {}, nullptr);
+    check(bool(internal_surface));
+    check(std::abs(internal_surface.value().balance.injected_W - 30) < 1e-9);
+    for (double invalid :
+         {std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()}) {
+        auto bad = p;
+        bad.boundaries[5].temperature_K = invalid;
+        check(!solve(bad));
+        check(!detail::solve_impl(bad, {}, nullptr));
+        bad.boundaries[5].temperature_K = 298.15;
+        bad.boundaries[5].h = invalid;
+        check(!solve(bad));
+        check(!detail::solve_impl(bad, {}, nullptr));
+    }
+    auto undeclared = p;
+    undeclared.boundaries[0] = {};
+    auto good = solve(p);
+    check(bool(good));
+    auto bad_audit = detail::audit(undeclared, {}, Result(good.value()), nullptr);
+    check(!bad_audit);
+    check(bad_audit.error().path == "boundary");
+    std::ostringstream undeclared_json;
+    write_audit_json(undeclared_json, undeclared, good.value());
+    check(undeclared_json.fail());
+    for (int invalid = 0; invalid < 5; ++invalid) {
+        auto grid = p;
+        auto field = good.value();
+        if (invalid == 0)
+            field.rise.clear();
+        if (invalid == 1)
+            field.rise.pop_back();
+        if (invalid == 2)
+            grid.x = {.01, 0};
+        if (invalid == 3)
+            grid.material.clear();
+        if (invalid == 4)
+            grid.z.clear();
+        for (auto writer : {write_field, write_audit_json}) {
+            std::ostringstream out;
+            writer(out, grid, field);
+            check(out.fail());
+        }
     }
     auto bad_grid = p;
     bad_grid.x = {.01, 0};
