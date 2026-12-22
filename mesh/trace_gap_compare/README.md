@@ -1,6 +1,6 @@
 # Copper gap temperature-drop experiment
 
-This standalone Linux C++20 experiment compares four material extractions on
+This standalone C++20 experiment compares four material extractions on
 the same 63 temperature cells. It uses only the [synthetic fixtures](fixtures/README.md).
 The dependencies are the in-repository `mesh/background` mapping implementation
 and the `solvers/struct_thermal` implementation from `origin/main`. No external
@@ -13,8 +13,8 @@ and jsoncons. The original run used GNU 14.2, Kokkos 4.7.1 Serial and jsoncons
 1.4.0. Set `CMAKE_PREFIX_PATH` to the installed package prefixes. Clipper2
 2.0.1 can be installed, supplied as an unpacked archive through
 `FETCHCONTENT_SOURCE_DIR_CLIPPER2`, or fetched with the repository's pinned
-SHA-256. Use a single-configuration generator. Linux procfs supplies isolated
-worker peak memory.
+SHA-256. Use a single-configuration generator. Worker peak RSS uses getrusage(RUSAGE_SELF). Linux ru_maxrss is in KiB;
+macOS reports bytes, which are divided by 1024 to produce KiB.
 
 From the repository root, configure the standalone leaf project below. CMake
 sets `GAP_MAPPING_ROOT` and `GAP_SOLVER_ROOT` to the current repository root;
@@ -23,7 +23,9 @@ the solver available on `origin/main`. If the required upstream interface is
 missing, report `BLOCKED-UPSTREAM` rather than changing either dependency.
 
 CMake records the source revision from `CHIPCAE_SOURCE_SHA` when supplied
-(as a full 40-character Git SHA for packaged sources), or automatically from
+(as a full 40-character Git SHA for packaged sources, together with
+`CHIPCAE_SOURCE_DIRTY=true` or `false`; omitted status is unknown and fails
+source assertions), or automatically from
 Git HEAD and working-tree status otherwise. The manifest records this build
 source for the comparison and both in-repository dependencies.
 
@@ -100,7 +102,9 @@ Only scalar measurement and ordering records cross process boundaries.
   not classify a finite dielectric heat flow as a copper contact.
 * `performance.csv` times material extraction through global measurement with
   a steady clock. It excludes process startup, fixture parsing and serialization.
-  RSS and virtual peaks are the worker's Linux VmHWM and VmPeak in KiB.
+  RSS uses ru_maxrss in KiB as described above. Linux additionally records VmPeak
+  from procfs in KiB; on other platforms this optional virtual peak is null and
+  its status is UNVERIFIED.
   Extraction count is zero for v1 and the reference, whose actual solve sizes
   appear in `comparison.csv`. Timings and memory are observations of single runs.
 * `reference_convergence.csv` gives both successive differences for each

@@ -20,7 +20,7 @@ RUNS = [(m, "coarse") for m in METHODS] + [("local_field", "wide")]
 RUNS += [("reference", level) for level in LEVELS]
 METRICS = ("drop_K", "specimen_K_W", "total_K_W")
 KEY = ("fixture", "revision", "method", "resolution")
-PERFORMANCE = ("wall_s", "peak_rss_kib", "peak_virtual_kib", "extraction_cells")
+PERFORMANCE = ("wall_s", "peak_rss_kib", "peak_virtual_kib", "extraction_cells", "peak_virtual_status")
 os.environ.update(OMP_NUM_THREADS="1", OMP_PROC_BIND="false")
 sys.dont_write_bytecode = True
 
@@ -41,7 +41,7 @@ def provenance():
                                        reference="centre phase, fit slit, lower owns shared edge",
                                        branch="cold end strip, net outward and absolute wall flow",
                                        wall_s="extraction, global solve and measurement",
-                                       peak_rss_kib="Linux worker VmHWM after exec",
+                                       peak_rss_kib="getrusage RUSAGE_SELF ru_maxrss; KiB (macOS bytes divided by 1024)",
                                        tie_absolute=1e-10, engineering_tolerance=None))
 
 
@@ -70,7 +70,7 @@ def collect(inputs):
                 raise ValueError(f"duplicate {key}")
             row = json.loads(subprocess.check_output([WORKER, path, method, resolution]))
             if any(v is None or (isinstance(v, float) and not math.isfinite(v))
-                   for v in row.values()):
+                   for k, v in row.items() if k != "peak_virtual_kib"):
                 raise ValueError(f"nonfinite measurement {key}")
             if method == "v1_diag3" and row["raw_sha256"] != digest:
                 raise ValueError(f"mapping signature mismatch {key}")
@@ -220,6 +220,13 @@ def result(rows, ranks, wide, convergence):
 
 
 def main():
+    for root, files in ((Path(r"@GAP_MAPPING_ROOT@"), (
+            "mesh/background/src/trace_mapping.cpp", "mesh/background/src/trace_field.cpp")),
+            (Path(r"@GAP_SOLVER_ROOT@"), ("solvers/struct_thermal/CMakeLists.txt",
+             "solvers/struct_thermal/include/chipcae/solvers/struct_thermal/thermal.hpp"))):
+        for name in files:
+            if not (root / name).is_file():
+                raise RuntimeError(f"BLOCKED-UPSTREAM: missing source {name}")
     manifest = provenance()
     if sys.argv[1:] == ["--check-sources"]:
         return
