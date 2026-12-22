@@ -1,0 +1,57 @@
+{
+  "schema": "screen_compare_view/1",
+  "left": {
+    "result_id": "r-left",
+    "version": "7",
+    "purpose": "baseline",
+    "source": "synthetic"
+  },
+  "right": {
+    "result_id": "r-right",
+    "version": "8",
+    "purpose": "candidate",
+    "source": "synthetic"
+  },
+  "dies": [
+    {
+      "die_id": "DieA",
+      "block_id": 1,
+      "layer": "L1",
+      "material": "Si",
+      "volume": 1.0,
+      "power": 0.0,
+      "sources": []
+    }
+  ],
+  "layers": [
+    "L1"
+  ],
+  "materials": [
+    "Si"
+  ],
+  "eligible": false,
+  "readings": "70.0 °C",
+  "cases": [
+    {
+      "meshChanged": true,
+      "missingSameSide": false,
+      "insufficientEvidence": false
+    },
+    {
+      "meshChanged": false,
+      "missingSameSide": true,
+      "insufficientEvidence": false
+    },
+    {
+      "meshChanged": false,
+      "missingSameSide": false,
+      "insufficientEvidence": true
+    },
+    {
+      "meshChanged": true,
+      "missingSameSide": true,
+      "insufficientEvidence": true
+    }
+  ],
+  "temperatureLimit": null
+}
