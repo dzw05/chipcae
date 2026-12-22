@@ -148,6 +148,7 @@ J validate(const J& c, double& total) {
                 p,
                 "duplicate identity or missing reference");
         require(d["display_name"].is_string(), id, p + "/display_name", "string required");
+        rect(d["rect_um"], domain, id, p + "/rect_um", true);
         for (const auto& other : ds.array_range()) {
             if (&other == &d)
                 break;
@@ -163,7 +164,6 @@ J validate(const J& c, double& total) {
                         "overlapping dies");
             }
         }
-        rect(d["rect_um"], domain, id, p + "/rect_um", true);
         double power = number(d["power_W"], id, p + "/power_W");
         require(power >= 0, id, p + "/power_W", "negative power");
         total += power;
