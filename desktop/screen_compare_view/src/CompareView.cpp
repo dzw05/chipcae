@@ -222,6 +222,8 @@ ValidationResult CompareView::bindField(bool right, const QString& resultId, vtk
     auto* previous = impl->maps[i]->GetInput();
     if (previous && previous != field)
         return {false, "field", "conflicting field binding"};
+    if (previous == field)
+        return {true, {}, {}};
     impl->maps[i]->SetInputData(field);
     impl->renderers[i]->ResetCamera();
     impl->renderers[i]->GetRenderWindow()->Render();
@@ -240,7 +242,7 @@ void CompareView::locate(const QJsonObject& p) {
     }
 }
 void CompareView::selectBaseline(const QString& key) {
-    if (impl->input["baselines"].toArray().contains(key))
+    if (impl->input.value("baselines").toArray().contains(key))
         impl->state["baseline"] = key;
 }
 QJsonObject CompareView::snapshot() const {
