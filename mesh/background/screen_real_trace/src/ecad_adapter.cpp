@@ -1,8 +1,10 @@
+#include "../../../../geometry/ecad/src/soldermask_opening_internal.hpp"
 #include "chipcae/geometry/ecad/ipc2581.hpp"
 #include "chipcae/geometry/ecad/odbpp.hpp"
 #include "detail.hpp"
 
 #include <cmath>
+#include <iostream>
 #include <set>
 
 namespace chipcae::mesh::screen_real_trace {
@@ -83,14 +85,18 @@ Expected<PreparedInputV1> prepare_inputs(const ManifestV1& m, const fs::path& st
     auto mapping = inputs / "material-map.json";
     write_file(board, m.raw_layout);
     write_file(mapping, m.material_map);
-    auto read = ipc ? ecad::read_ipc2581(board) : ecad::read_odbpp(board);
+    ecad::detail::SoldermaskOpeningContext openings;
+    auto read =
+        ipc ? ecad::detail::read_ipc2581_openings(board, openings) : ecad::read_odbpp(board);
     if (!read)
         invalid("originals", read.error);
     auto& model = read.model;
     std::string message;
-    if (!ecad::restore_solder_masks(model, mapping, &message) ||
+    if (!(ipc ? ecad::detail::restore_solder_masks_openings(model, mapping, openings, &message)
+              : ecad::restore_solder_masks(model, mapping, &message)) ||
         !ecad::apply_material_map(model, mapping, &message) ||
-        !ecad::validate_mapped_targets(model, &message))
+        !(ipc ? ecad::detail::validate_mapped_targets_openings(model, openings, &message)
+              : ecad::validate_mapped_targets(model, &message)))
         invalid("material_map", message);
     fs::remove_all(inputs);
     if (!model.vias_missing_plating.empty())
@@ -99,6 +105,7 @@ Expected<PreparedInputV1> prepare_inputs(const ManifestV1& m, const fs::path& st
     std::string unsupported;
     for (const auto& entry : model.report.unsupported) {
         const auto& element = entry.element;
+        std::clog << "IMPORT_UNRESOLVED line=" << entry.line << " element=" << element << '\n';
         const auto separator = element.rfind(':');
         auto type = separator == std::string::npos ? std::string{} : element.substr(separator + 1);
         for (auto& c : type)
@@ -120,7 +127,8 @@ Expected<PreparedInputV1> prepare_inputs(const ManifestV1& m, const fs::path& st
     check_layers(m, model);
 
     auto stack_path = staging / m.stack_name, poly_path = staging / m.polyset_name;
-    if (!ecad::to_stack(model, stack_path, poly_path, &message))
+    if (!(ipc ? ecad::detail::to_stack_openings(model, openings, stack_path, poly_path, &message)
+              : ecad::to_stack(model, stack_path, poly_path, &message)))
         invalid("import_products", message);
     auto stack = load_stack(stack_path, SCREEN_TRACE_STACK_SCHEMA);
     if (!stack)
@@ -128,18 +136,29 @@ Expected<PreparedInputV1> prepare_inputs(const ManifestV1& m, const fs::path& st
     auto poly = read_polyset(poly_path);
     if (!poly)
         return poly.error();
+    std::set<std::string> expected_poly_layers;
+    for (const auto& layer : model.layers) {
+        expected_poly_layers.insert(layer.name);
+        if (ecad::detail::enabled_opening(&openings, layer.name))
+            expected_poly_layers.insert(layer.name + "#opening");
+    }
+    std::set<std::string> actual_poly_layers;
+    for (const auto& layer : poly.value().layers)
+        if (!actual_poly_layers.insert(layer.name).second)
+            invalid("import_products", "duplicate polyset layer");
     if (stack.value().layers.size() != m.layers.size() ||
-        poly.value().layers.size() != m.layers.size())
+        actual_poly_layers != expected_poly_layers)
         invalid("import_products", "inconsistent layer count");
     for (std::size_t i = 0; i < m.layers.size(); ++i) {
         const auto& layer = stack.value().layers[i];
         const auto& source = model.layers[i];
+        const bool opening = ecad::detail::enabled_opening(&openings, source.name) != nullptr;
         if (layer.name != source.name || layer.material != source.material ||
-            layer.thickness != source.thickness_m || poly.value().layers[i].name != source.name ||
+            layer.thickness != source.thickness_m ||
             (source.copper && (!layer.copper || layer.copper->metal != source.metal)) ||
             (layer.copper &&
              (!layer.copper->polygons || layer.copper->polygons->file != m.polyset_name ||
-              layer.copper->polygons->layer != source.name)))
+              layer.copper->polygons->layer != source.name + (opening ? "#opening" : ""))))
             invalid("import_products", "unresolved stack or polygon reference at " + source.name);
     }
     check_vias(m, model, stack.value());

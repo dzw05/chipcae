@@ -1,3 +1,4 @@
+#include "../../geometry/ecad/src/soldermask_opening_internal.hpp"
 #include "chipcae/geometry/ecad/ipc2581.hpp"
 
 #include <array>
@@ -293,7 +294,9 @@ static ecad::EcadModel geometry_read(const std::filesystem::path& path) {
         throw std::runtime_error("import failed: " + r.error);
     return std::move(r.model);
 }
-static ecad::EcadModel geometry_xml(const std::string& body, const std::string& dictionary = "") {
+static ecad::EcadModel geometry_xml(const std::string& body,
+                                    const std::string& dictionary = "",
+                                    ecad::detail::SoldermaskOpeningContext* context = nullptr) {
     ScopedMap temporary;
     auto path = temporary.directory / "input.xml";
     {
@@ -305,7 +308,12 @@ static ecad::EcadModel geometry_xml(const std::string& body, const std::string& 
             << dictionary << "<Step name='acceptance'><LayerFeature layerRef='F.Cu'><Set>" << body
             << "</Set></LayerFeature></Step></CadData></IPC-2581>";
     }
-    return geometry_read(path);
+    if (!context)
+        return geometry_read(path);
+    auto imported = ecad::detail::read_ipc2581_openings(path, *context);
+    if (!imported)
+        throw std::runtime_error(imported.error);
+    return std::move(imported.model);
 }
 static std::string geometry_line(int y, const std::string& desc) {
     return "<Line startX='1' startY='" + std::to_string(y) + "' endX='11' endY='" +
@@ -504,7 +512,8 @@ static bool geometry_acceptance() {
     run("ipc_pinref_copper_mask_pair", [&] {
         const std::string defs =
             "<DictionaryStandard><EntryStandard id='D'><Circle diameter='2'/></EntryStandard>"
-            "</DictionaryStandard><Layer name='F.Mask' layerFunction='SOLDERMASK'/>"
+            "</DictionaryStandard><PadStackDef name='P'/><Layer name='F.Mask' "
+            "layerFunction='SOLDERMASK'/>"
             "<Package name='K'><Pin number='1'><Location x='1' y='2'/>"
             "<StandardPrimitiveRef id='D'/></Pin></Package>"
             "<Component refDes='U1' packageRef='K'><Location x='10' y='20'/></Component>";
@@ -523,6 +532,59 @@ static bool geometry_acceptance() {
         const auto good = geometry_xml(body(pad("11"), pad("11")), defs);
         absent(good, "PinRef");
         area(good, pi);
+        absent(geometry_xml(body(pad("11", "<Xform rotation='90' mirror='true'/>"),
+                                 pad("11", "<Xform rotation='90' mirror='true'/>")),
+                            defs),
+               "PinRef");
+        present(geometry_xml(body(pad("11"), pad("11")), defs + "<PadStackDef name='P'/>"),
+                "PinRef");
+        ecad::detail::SoldermaskOpeningContext context;
+        const auto with_context = geometry_xml(body(pad("11"), pad("11")), defs, &context);
+        absent(with_context, "PinRef");
+        check(context.pin_copper.size() == 1 && context.pin_copper[0].net == "GND" &&
+                  context.pin_copper[0].component == "U1" && context.pin_copper[0].pin == "1" &&
+                  context.pin_copper[0].layer == "F.Cu" && !context.pin_copper[0].polygons.empty(),
+              "source net bound to proven pin copper, mask creates no copper binding");
+        ecad::detail::SoldermaskOpeningContext exported;
+        const auto profile =
+            "<Profile><Polygon><PolyBegin x='0' y='0'/><PolyStepSegment x='40' y='0'/>"
+            "<PolyStepSegment x='40' y='40'/><PolyStepSegment x='0' y='40'/></Polygon></Profile>";
+        auto restored =
+            geometry_xml(body(pad("11"), pad("11")),
+                         defs +
+                             "<Stackup><StackupGroup><StackupLayer layerOrGroupRef='F.Mask' "
+                             "thickness='0.01'/></StackupGroup></Stackup>" +
+                             profile,
+                         &exported);
+        ScopedMap mapping;
+        {
+            std::ofstream out(mapping.path());
+            out << R"({"layer:F.Mask":"mask_eq","soldermask_opening":"air_opening_reg"})";
+        }
+        std::string error;
+        check(
+            ecad::detail::restore_solder_masks_openings(restored, mapping.path(), exported, &error),
+            error);
+        check(ecad::detail::enabled_opening(&exported, "F.Mask") != nullptr,
+              "paired mask enabled for subtraction");
+        absent(restored, "StandardPrimitiveRef");
+        area(restored, pi);
+        check(exported.layers.at("F.Mask").openings.size() == 1,
+              "one opening, independent of copper geometry");
+        ecad::detail::SoldermaskOpeningContext conflict;
+        auto conflicted =
+            geometry_xml(body(pad("11"), pad("12")),
+                         defs +
+                             "<Stackup><StackupGroup><StackupLayer layerOrGroupRef='F.Mask' "
+                             "thickness='0.01'/></StackupGroup></Stackup>" +
+                             profile,
+                         &conflict);
+        check(ecad::detail::restore_solder_masks_openings(
+                  conflicted, mapping.path(), conflict, &error),
+              error);
+        present(conflicted, "PinRef");
+        present(conflicted, "StandardPrimitiveRef");
+        check(conflict.pin_copper.empty(), "conflicted pair cannot create a net binding");
         const auto duplicate = geometry_xml(body(pad("11") + pad("11"), pad("11")), defs);
         present(duplicate, "PinRef");
         area(duplicate, pi);

@@ -701,11 +701,11 @@ struct Parser {
             if (!layers || mask_def == layer_defs.end() ||
                 classify(mask_def->second.first) != Kind::mask || c.pin_refs != 1 ||
                 m.pin_refs != 1 || c.net.empty() || !m.net.empty() || c.via.padstack.empty() ||
-                c.via.padstack != m.via.padstack || c.locations != 1 || m.locations != 1 ||
-                !c.location_valid || !m.location_valid || !c.oval_transform_supported ||
-                !m.oval_transform_supported || !proven_pin_geometry.contains(copper) ||
-                uses[copper].size() != 1 || uses[mask].size() != 1 ||
-                uses[copper][0]->id != uses[mask][0]->id)
+                c.via.padstack != m.via.padstack || padstack_counts[c.via.padstack] != 1 ||
+                c.locations != 1 || m.locations != 1 || !c.location_valid || !m.location_valid ||
+                !c.oval_transform_supported || !m.oval_transform_supported ||
+                !proven_pin_geometry.contains(copper) || uses[copper].size() != 1 ||
+                uses[mask].size() != 1 || uses[copper][0]->id != uses[mask][0]->id)
                 continue;
             const auto close = [](double a, double b) {
                 return std::abs(a - b) <= 1e-15 + 1e-12 * std::max(std::abs(a), std::abs(b));
