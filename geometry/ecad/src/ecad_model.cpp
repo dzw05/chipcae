@@ -198,9 +198,16 @@ bool to_stack_impl(const EcadModel& model,
     std::size_t scans;
     if (!layer_plans(model, plans, scans))
         return fail("invalid layer thickness or required element count exceeds range");
+    double ring_dbu = 1e-7;
     std::vector<detail::ViaRingLayer> rings;
     try {
-        rings = detail::build_via_rings(model);
+        ring_dbu = std::min(model.dbu_m, detail::via_ring_dbu(model));
+        if (context &&
+            std::any_of(model.layers.begin(), model.layers.end(), [&](const auto& layer) {
+                return detail::enabled_opening(context, layer.name);
+            }))
+            ring_dbu = std::min(ring_dbu, context->dbu_m);
+        rings = detail::build_via_rings(model, ring_dbu);
     } catch (const std::invalid_argument& e) {
         return fail(e.what());
     }
@@ -216,7 +223,7 @@ bool to_stack_impl(const EcadModel& model,
         }))
         ps.dbu_m = context->dbu_m;
     if (has_rings)
-        ps.dbu_m = 1e-7;
+        ps.dbu_m = ring_dbu;
     if (!(ps.dbu_m > 0) || !std::isfinite(ps.dbu_m))
         return fail("polyset DBU must be finite and positive");
     // Enabled openings put the whole polyset on the fine grid. Reject a model DBU
@@ -262,7 +269,10 @@ bool to_stack_impl(const EcadModel& model,
             }
         }
         if (const auto* opening = detail::enabled_opening(context, layer.name))
-            if (!append(ps, layer.name + "#opening", opening->openings, 1))
+            if (!append(ps,
+                        layer.name + "#opening",
+                        opening->openings,
+                        static_cast<std::int64_t>(std::llround(context->dbu_m / ps.dbu_m))))
                 return fail("polyset opening coordinates exceed int64 range");
     }
     auto write_sidecar = [&](const chipcae::mesh::Polyset& data,

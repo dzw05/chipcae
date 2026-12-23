@@ -83,6 +83,11 @@ void prepare(const fs::path& fixture, const fs::path& root) {
                {"z", array({0, 0.00001, 0.00002, 0.00004, 0.00005, 0.00007, 0.00008, 0.00009})}})},
          {"representation", "diag3"}});
     write_file(root / "manifest.json", canonical(manifest));
+    auto baseline_manifest = load_manifest(root / "manifest.json");
+    check(bool(baseline_manifest), "baseline manifest");
+    fs::create_directory(root / "precision-baseline");
+    const auto baseline = prepare_inputs(baseline_manifest.value(), root / "precision-baseline");
+    check(bool(baseline), "baseline import");
     // Nonintegral drill centers must survive the production import and exporter.
     for (const bool mismatch : {false, true}) {
         auto loaded = load_manifest(root / "manifest.json");
@@ -101,6 +106,23 @@ void prepare(const fs::path& fixture, const fs::path& root) {
         if (!result)
             check(result.error().reason.find("center mismatch") != std::string::npos,
                   "wrong precision rejection");
+        if (result) {
+            const auto& a = baseline.value().polyset;
+            const auto& b = result.value().polyset;
+            const auto layer = [](const auto& poly) -> const auto& {
+                return *std::find_if(poly.layers.begin(), poly.layers.end(), [](const auto& l) {
+                    return l.name == "Core1";
+                });
+            };
+            const auto& before = layer(a).coordinates;
+            const auto& after = layer(b).coordinates;
+            check(before.size() == after.size() && !after.empty(), "barrel vertices");
+            for (std::size_t i = 0; i < after.size(); ++i) {
+                const double delta = after[i] * b.dbu_m - before[i] * a.dbu_m;
+                check(std::abs(delta - (i % 2 ? 0.05e-6 : 0)) <= 1e-12,
+                      "exported barrel must translate by the source center displacement");
+            }
+        }
     }
     // Negative controls are fed to the same production parser and entry point.
     auto conditions =
