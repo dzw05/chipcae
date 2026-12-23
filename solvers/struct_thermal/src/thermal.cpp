@@ -1,7 +1,10 @@
+#include "boundary.hpp"
 #include "limits.hpp"
 #include "source.hpp"
+#include "surface.hpp"
 
 #include <cmath>
+#include <exception>
 #include <limits>
 #include <optional>
 #include <sstream>
@@ -42,6 +45,8 @@ std::optional<mesh::Error> validate(const Problem& p, const Options& o) {
     for (auto id : p.material)
         if (id >= p.materials.size())
             return mesh::Error{"material", "unknown index"};
+    if (auto e = validate_boundaries(p))
+        return e;
     if (!fits_levels(p, o))
         return mesh::Error{"grid", "multigrid storage limit exceeded"};
     std::size_t remaining = 25000000;
@@ -62,6 +67,41 @@ std::optional<mesh::Error> validate(const Problem& p, const Options& o) {
     }
     return {};
 }
+
+void collect(const Level& a, V source, V rhs, V x, GlobalReduction& red, Result& r) {
+    const auto& grid = a.grid;
+    struct Output {
+        V data;
+        Field& field;
+        const char* name;
+        bool bottom = false;
+    };
+    const Output outputs[] = {{a.gx, r.op.gx, "collect_gx"},
+                              {a.gy, r.op.gy, "collect_gy"},
+                              {a.gz, r.op.gz, "collect_gz"},
+                              {a.gz, r.op.bottom, "collect_bottom", true},
+                              {source, r.source_W, "collect_source"},
+                              {rhs, r.rhs, "collect_rhs"},
+                              {x, r.rise, "collect_rise"}};
+
+    // vector::resize touches every page. Allocate independent fields together,
+    // but keep mirrors and collective calls on the dispatch thread in order.
+    Timer allocate(detailed(grid.timing), "collect_allocate");
+    std::exception_ptr errors[std::size(outputs)];
+    Kokkos::parallel_for("allocate outputs", HostRange(0, std::size(outputs)), [&](int i) {
+        try {
+            outputs[i].field.resize(grid.nx * grid.ny * (outputs[i].bottom ? 1 : grid.nz));
+        } catch (...) {
+            errors[i] = std::current_exception();
+        }
+    });
+    for (const auto& error : errors)
+        if (error)
+            std::rethrow_exception(error);
+    allocate.stop();
+    for (const auto& out : outputs)
+        grid.collect(out.data, out.field, red, out.name, out.bottom);
+}
 } // namespace
 
 void assemble(const Problem& p, Level& a, V source, V rhs, Operator op) {
@@ -73,10 +113,10 @@ void assemble(const Problem& p, Level& a, V source, V rhs, Operator op) {
     auto ids = op == Operator::matrix_free ? V("material ids", g.size) : a.tmp;
     auto host = Kokkos::create_mirror_view(ids);
     for (auto b : g.blocks)
-        for (int c = 0; c < b.columns(); ++c) {
+        Kokkos::parallel_for("pack material ids", HostRange(0, b.columns()), [&](int c) {
             int col = b.x(c) * g.ny + b.y(c);
             std::copy_n(p.material.data() + col * g.nz, g.nz, host.data() + b.base(c));
-        }
+        });
     stage.next("material_copy");
     Kokkos::deep_copy(ids, host);
     stage.next("material_halo");
@@ -114,10 +154,13 @@ void assemble(const Problem& p, Level& a, V source, V rhs, Operator op) {
     }
     Timer tpfa(detailed(g.timing), "tpfa");
     auto gx = a.gx, gy = a.gy, gz = a.gz;
-    Flux flux{{x, y, z}, ids, materials, p.h};
+    Flux flux{{x, y, z}, ids, materials, p.h, {}};
+    for (int side = 0; side < 6; ++side)
+        flux.boundary[side] = p.boundaries[side];
     if (op == Operator::matrix_free)
         a.flux = flux;
-    double ambient = p.ambient_K - p.bottom_K;
+    double reference = p.bottom_K;
+    int nx = g.nx, ny = g.ny, nz = g.nz;
     for (auto b : g.blocks)
         Kokkos::parallel_for(
             "assemble TPFA", b.columns(), KOKKOS_LAMBDA(int c) {
@@ -133,8 +176,22 @@ void assemble(const Problem& p, Level& a, V source, V rhs, Operator op) {
                         gz(t - 1) = flux.g(2, k, t, 1, dx * dy, false);
                     gz(t) = flux.g(2, k, t, 1, dx * dy, true);
                     rhs(t) = source(t);
-                    if (k + 1 == b.nz)
-                        rhs(t) += ambient * gz(t);
+                    int pos[3] = {i, j, k};
+                    int count[3] = {nx, ny, nz};
+                    double areas[3] = {dy * dz, dx * dz, dx * dy};
+                    int strides[3] = {b.stride(), b.nz + 2, 1};
+                    if (i == 0)
+                        gx(t - b.stride()) = flux.g(0, i, t, b.stride(), dy * dz, false);
+                    if (j == 0)
+                        gy(t - b.nz - 2) = flux.g(1, j, t, b.nz + 2, dx * dz, false);
+                    for (int d = 0; d < 3; ++d)
+                        for (int plus = 0; plus < 2; ++plus)
+                            if (pos[d] == (plus ? count[d] - 1 : 0)) {
+                                auto bc = flux.boundary[2 * d + plus];
+                                if (bc.kind != BoundaryKind::adiabatic)
+                                    rhs(t) += flux.g(d, pos[d], t, strides[d], areas[d], plus) *
+                                              (bc.temperature_K - reference);
+                            }
                 }
             });
 }
@@ -152,12 +209,12 @@ bool representable(const Level& a, V rhs, GlobalReduction& red) {
             b.columns(),
             KOKKOS_LAMBDA(int c, int& bad) {
                 auto q = b.base(c);
-                bool ok = z(q - 1) > 0 && Kokkos::isfinite(z(q - 1));
+                bool ok = z(q - 1) >= 0 && Kokkos::isfinite(z(q - 1));
                 for (int k = 0; k < b.nz; ++k) {
                     auto t = q + k;
                     ok = ok && (b.x(c) + 1 == nx || x(t) > 0) && (b.y(c) + 1 == ny || y(t) > 0) &&
-                         z(t) > 0 && Kokkos::isfinite(x(t) + y(t) + z(t)) &&
-                         Kokkos::isfinite(rhs(t));
+                         (k + 1 == b.nz ? z(t) >= 0 : z(t) > 0) &&
+                         Kokkos::isfinite(x(t) + y(t) + z(t)) && Kokkos::isfinite(rhs(t));
                 }
                 if (!ok)
                     ++bad;
@@ -216,11 +273,39 @@ mesh::Expected<Problem> mapped_problem(Tensor kind,
     return p;
 }
 
-mesh::Expected<Result> solve(const Problem& p, const Options& o) {
-    return detail::solve_impl(p, o, nullptr);
+mesh::Expected<Result> solve(const Problem& input, const Options& o) {
+    return detail::solve_impl(input, o, nullptr);
 }
 
-mesh::Expected<Result> detail::solve_impl(const Problem& p, const Options& o, Timing* timing) {
+mesh::Expected<Result> detail::solve_impl(const Problem& input, const Options& o, Timing* timing) {
+    Problem p = input;
+    if (p.boundaries.empty() && !p.surface_sources.empty())
+        return mesh::Error{"boundary", "surface sources require six explicit declarations"};
+    if (p.boundaries.empty()) {
+        p.boundaries.resize(6, {BoundaryKind::adiabatic, 0, 0});
+        p.boundaries[4] = {BoundaryKind::fixed, p.bottom_K, 0};
+        p.boundaries[5] = {BoundaryKind::convective, p.ambient_K, p.h};
+    }
+    if (auto e = validate(p, o))
+        return *e;
+    bool anchored = std::any_of(p.boundaries.begin(), p.boundaries.end(), [](auto bc) {
+        return bc.kind != BoundaryKind::adiabatic;
+    });
+    if (!anchored)
+        return mesh::Error{"boundary",
+                           p.sources.empty() && p.surface_sources.empty()
+                               ? "singular all-adiabatic problem"
+                               : "all-adiabatic problem with source rejected"};
+    for (std::size_t n = 0; n < p.surface_sources.size(); ++n) {
+        const auto& s = p.surface_sources[n];
+        for (std::size_t m = 0; m < n; ++m)
+            if (s.lo == p.surface_sources[m].lo && s.hi == p.surface_sources[m].hi)
+                return mesh::Error{"surface_source", "duplicate rectangle"};
+        auto volume = detail::surface_volume(p, s);
+        if (!volume)
+            return volume.error();
+        p.sources.push_back(volume.value()); // inject exactly once
+    }
     Timer stage(timing, "validate");
     if (auto e = validate(p, o))
         return *e;
@@ -244,7 +329,8 @@ mesh::Expected<Result> detail::solve_impl(const Problem& p, const Options& o, Ti
         Level a(std::move(finest));
         views.next("extra_fields");
         auto& grid = a.grid;
-        V source("source", grid.size), rhs("rhs", grid.size), x("temperature rise", grid.size);
+        V source = zero_field("source", grid.size), rhs = zero_field("rhs", grid.size),
+          x = zero_field("temperature rise", grid.size);
         views.stop();
         phase.next("assemble");
         assemble(p, a, source, rhs, o.op);
@@ -261,13 +347,7 @@ mesh::Expected<Result> detail::solve_impl(const Problem& p, const Options& o, Ti
             return mesh::Error{"pcg", message.str()};
         }
         phase.next("collect");
-        r.op = {grid.collect(a.gx, red, "collect_gx"),
-                grid.collect(a.gy, red, "collect_gy"),
-                grid.collect(a.gz, red, "collect_gz"),
-                grid.collect(a.gz, red, "collect_bottom", true)};
-        r.source_W = grid.collect(source, red, "collect_source");
-        r.rhs = grid.collect(rhs, red, "collect_rhs");
-        r.rise = grid.collect(x, red, "collect_rise");
+        collect(a, source, rhs, x, red, r);
         phase.next("release");
     }
     phase.next("audit");
