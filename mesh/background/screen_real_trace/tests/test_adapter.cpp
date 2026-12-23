@@ -88,6 +88,10 @@ int main(int argc, char** argv) try {
          false},
         {"<Layer name='paste' layerFunction='SOLDERPASTE'/><Stackup><StackupGroup>"
          "<StackupLayer layerOrGroupRef='paste' thickness='nan'/></StackupGroup></Stackup>",
+         false},
+        {"<Layer name='paste' layerFunction='SOLDERPASTE'/><Stackup><StackupGroup>"
+         "<StackupLayer layerOrGroupRef='paste' thickness='0'/>"
+         "<StackupLayer layerOrGroupRef='paste' thickness='1'/></StackupGroup></Stackup>",
          false}};
     for (std::size_t i = 0; i < metadata_cases.size(); ++i) {
         auto m = take(load_manifest(root / "ring" / "manifest.json"));

@@ -103,6 +103,7 @@ struct Parser {
     }
     std::map<std::size_t, std::string> stack_specs;
     std::map<std::size_t, std::uint64_t> explicit_zero_thickness;
+    std::map<std::string, std::size_t> stack_layer_counts;
     std::set<std::size_t> explicit_materials;
     std::map<std::string, std::string> materials;
     std::size_t material_general_depth = 0;
@@ -256,7 +257,8 @@ struct Parser {
                         const auto zero = explicit_zero_thickness.find(i);
                         const bool paste =
                             (uppercase(f) == "SOLDERPASTE" || uppercase(f) == "PASTEMASK") &&
-                            zero != explicit_zero_thickness.end();
+                            zero != explicit_zero_thickness.end() &&
+                            stack_layer_counts[layer.name] == 1;
                         // Zero-volume paste has no steady-state thermal domain. Preserve
                         // the source diagnostic and its explicit thickness evidence.
                         additions.push_back({"IMPORT_UNSUPPORTED_ELEMENT",
@@ -2023,6 +2025,7 @@ struct Parser {
             EcadLayer l;
             const char* ref = attr(a, "layerOrGroupRef");
             l.name = ref ? ref : "layer" + std::to_string(model.layers.size());
+            ++stack_layer_counts[l.name];
             l.material = attr(a, "matDes") ? attr(a, "matDes") : "";
             if (attr(a, "matDes"))
                 explicit_materials.insert(model.layers.size());
