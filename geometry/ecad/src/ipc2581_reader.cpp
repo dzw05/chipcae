@@ -255,6 +255,8 @@ struct Parser {
             if (standard_id_counts[circle_uses[artwork.use].id] != 1)
                 continue;
             const auto& pad = pending[artwork.pad];
+            if (!pad.oval_transform_supported)
+                continue;
             if (opening_context && omitted_masks.count(pad.layer) &&
                 artwork.shape == Artwork::Shape::circle) {
                 const double radius = artwork.radius_m / opening_context->dbu_m;
@@ -1538,7 +1540,7 @@ struct Parser {
         } else if (name == "PadstackHoleDef") {
             holes[padstack] = {number(attr(a, "diameter")) * scale(),
                                value(a, "platingStatus") != "NONPLATED"};
-        } else if (name == "Hole" || (name == "Pad" && attr(a, "padstackDefRef"))) {
+        } else if (name == "Hole" || name == "Pad") {
             Pending p;
             p.layer = current_layer;
             p.via.id = value(a, "name");

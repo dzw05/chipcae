@@ -767,6 +767,34 @@ static bool geometry_acceptance() {
         area(model, round_area(10, .4));
         reports(model, {});
     });
+    run("ipc_explicit_pad_without_padstack", [&] {
+        const std::string dictionary =
+            "<EntryStandard id='disk'><Circle diameter='1'/></EntryStandard>";
+        const std::string pad = "<Pad><Location x='2' y='3'/>"
+                                "<StandardPrimitiveRef id='disk'/></Pad>";
+        const auto model = geometry_xml(pad + pad, dictionary);
+        area(model, pi / 4);
+        absent(model, "StandardPrimitiveRef");
+        check(model.vias.empty(), "explicit artwork without padstack is not a drilled via");
+        const auto unknown = geometry_xml(
+            "<Pad><Location x='2' y='3'/><StandardPrimitiveRef id='unknown'/></Pad>", dictionary);
+        present(unknown, "StandardPrimitiveRef");
+        no_copper(unknown);
+    });
+    run("ipc_circle_pad_unknown_transform_rejected", [&] {
+        const std::string dictionary =
+            "<EntryStandard id='disk'><Circle diameter='1'/></EntryStandard>";
+        for (const auto* transform : {"<Xform scaleFactor='2'/>",
+                                      "<Xform rotation='invalid'/>",
+                                      "<Xform mirror='UNKNOWN'/>"}) {
+            const auto model =
+                geometry_xml(std::string("<Pad padstackDefRef='artwork'><Location x='2' y='3'/>") +
+                                 transform + "<StandardPrimitiveRef id='disk'/></Pad>",
+                             dictionary);
+            present(model, "StandardPrimitiveRef");
+            no_copper(model);
+        }
+    });
     run("ipc_pad_artwork_before_stackup", [&] {
         ScopedMap temporary;
         const auto path = temporary.directory / "forward-pad.xml";
