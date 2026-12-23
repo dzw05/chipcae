@@ -28,6 +28,18 @@ class Audit(unittest.TestCase):
         self.assertEqual(result['records'][0]['net'], 'N')
         self.assertIn('UNVERIFIED', result['connectivity'])
 
+    def test_real_hole_candidate_inventory(self):
+        text = FIXTURE.replace('<IPC>', '<IPC><Layer name="DRILL"><Span fromLayer="TOP" toLayer="BOT"/></Layer>')
+        text = text.replace('</IPC>', '<LayerFeature layerRef="DRILL"><Set net="N" geometry="PS"><Hole x="0" y="0"/></Set></LayerFeature></IPC>')
+        result = self.run_case(text)['endpoint_reconciliation'][0]
+        self.assertEqual(result['errors'], [])
+        self.assertEqual(len(result['candidates']), 1)
+        self.assertEqual(result['candidates'][0]['padstack'], 'PS')
+        self.assertIn('UNVERIFIED', result['status'])
+        self.assertNotEqual(result['hole_byte'], result['candidates'][0]['byte'])
+        missing = self.run_case(text.replace('geometry="PS"', ''))['endpoint_reconciliation'][0]
+        self.assertIn('hole padstack missing: cannot certify unique ownership', missing['errors'])
+
     def test_missing_component(self):
         result = self.run_case(FIXTURE.replace('componentRef="C"', 'componentRef="missing"'))
         self.assertIn('missing/ambiguous component', result['issues'][0]['errors'])

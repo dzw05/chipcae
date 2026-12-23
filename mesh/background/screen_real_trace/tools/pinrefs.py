@@ -68,7 +68,7 @@ def reconcile_endpoints(holes, primitives):
 
 def audit(path):
     parser = expat.ParserCreate(namespace_separator='}')
-    stack, nodes, parents, lines = [], [], {}, {}
+    stack, nodes, parents, lines, offsets = [], [], {}, {}, {}
 
     def start(name, attrs):
         node = ET.Element(name.split('}')[-1], attrs)
@@ -78,6 +78,7 @@ def audit(path):
         stack.append(node)
         nodes.append(node)
         lines[node] = parser.CurrentLineNumber
+        offsets[node] = parser.CurrentByteIndex
 
     parser.StartElementHandler = start
     parser.EndElementHandler = lambda name: stack.pop()
@@ -157,7 +158,54 @@ def audit(path):
             holes.append(dict(line=lines[node], **node.attrib, net=attr(group, 'net'),
                               padstack=attr(group, 'geometry'),
                               span=spans.get(attr(layer, 'layerRef'))))
-    return dict(input_sha256=hashlib.sha256(Path(path).read_bytes()).hexdigest(),
+    # Source byte offsets distinguish records even for single-line exports.
+    from decimal import Decimal, InvalidOperation
+    def position(attrs):
+        try:
+            xy = tuple(Decimal(attrs[k]) for k in ('x', 'y'))
+            return xy if all(v.is_finite() for v in xy) else None
+        except (KeyError, InvalidOperation):
+            return None
+
+    pad_index = collections.defaultdict(list)
+    for node in nodes:
+        if node.tag != 'Pad':
+            continue
+        group, layer = ancestor(node, 'Set'), ancestor(node, 'LayerFeature')
+        loc = node.find('Location')
+        xy = position(loc.attrib) if loc is not None else None
+        if xy is None:
+            continue
+        pad_index[xy].append(dict(
+            line=lines[node], byte=offsets[node], net=attr(group, 'net'),
+            padstack=node.get('padstackDefRef', ''), layer=attr(layer, 'layerRef'),
+            transform=[dict(x.attrib) for x in node.findall('Xform')],
+            set_transform=[] if group is None else [dict(x.attrib) for x in group.findall('Xform')],
+            primitives=[dict(line=lines[x], byte=offsets[x], **x.attrib)
+                        for x in node.findall('StandardPrimitiveRef')]))
+    reconciliation = []
+    for node, hole in zip((n for n in nodes if n.tag == 'Hole'), holes):
+        xy = position(node.attrib)
+        candidates = pad_index.get(xy, []) if xy is not None else []
+        span = hole.get('span') or {}
+        endpoint_layers = [span.get('fromLayer'), span.get('toLayer')]
+        candidates = [p for p in candidates if p['layer'] in endpoint_layers]
+        errors = []
+        if not hole['net']:
+            errors.append('hole net missing: cannot certify same-net association')
+        if not all(endpoint_layers):
+            errors.append('hole span missing')
+        if not hole['padstack']:
+            errors.append('hole padstack missing: cannot certify unique ownership')
+        if not candidates:
+            errors.append('no same-position endpoint candidates')
+        if any(p['transform'] or p['set_transform'] for p in candidates):
+            errors.append('transformed candidate requires frame normalization')
+        # Candidate inventory is deliberately not a physical acceptance result.
+        reconciliation.append(dict(hole_line=lines[node], hole_byte=offsets[node],
+            hole=hole, endpoint_layers=endpoint_layers, candidates=candidates,
+            errors=errors, status='UNVERIFIED_GEOMETRIC_CONTACT_AND_UNION'))
+    return dict(endpoint_reconciliation=reconciliation, input_sha256=hashlib.sha256(Path(path).read_bytes()).hexdigest(),
                 pinref_count=len(records), unique_component_pin_net=len(groups),
                 primitive_count=sum(n.tag == 'StandardPrimitiveRef' for n in nodes),
                 primitive_without_pinref=exceptions, duplicates=duplicate, issues=issues,
@@ -174,4 +222,4 @@ if __name__ == '__main__':
     result = audit(args.layout)
     Path(args.output).write_text(json.dumps(result, indent=2) + '\n')
     print(json.dumps({k: v for k, v in result.items()
-                      if k not in {'records', 'cross_layer_holes', 'primitive_without_pinref', 'duplicates', 'issues'}}))
+                      if k not in {'records', 'cross_layer_holes', 'primitive_without_pinref', 'duplicates', 'issues', 'endpoint_reconciliation'}}))
