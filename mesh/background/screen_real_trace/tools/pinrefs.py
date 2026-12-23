@@ -208,7 +208,7 @@ def audit(path):
     # Uniqueness uses explicit padstack references; co-located other stacks
     # remain in the ledger and are never silently merged into that identity.
     ownership = collections.Counter((r['hole']['net'], r['hole']['padstack'],
-                                    r['hole'].get('x'), r['hole'].get('y'))
+                                    position(r['hole']))
                                    for r in reconciliation)
     for row in reconciliation:
         hole = row['hole']
@@ -218,7 +218,7 @@ def audit(path):
         row['owned_pad_bytes'] = [p['byte'] for p in matched]
         if any(counts[layer] != 1 for layer in row['endpoint_layers']):
             row['errors'].append('endpoint padstack is not one-to-one')
-        if ownership[(hole['net'], hole['padstack'], hole.get('x'), hole.get('y'))] != 1:
+        if ownership[(hole['net'], hole['padstack'], position(hole))] != 1:
             row['errors'].append('padstack location shared by holes')
         row['identity_status'] = 'FAIL' if row['errors'] else 'PASS_IDENTITY_ONLY'
     return dict(endpoint_reconciliation=reconciliation, input_sha256=hashlib.sha256(Path(path).read_bytes()).hexdigest(),

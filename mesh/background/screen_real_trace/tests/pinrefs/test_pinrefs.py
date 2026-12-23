@@ -40,6 +40,14 @@ class Audit(unittest.TestCase):
         missing = self.run_case(text.replace('geometry="PS"', ''))['endpoint_reconciliation'][0]
         self.assertIn('hole padstack missing: cannot certify unique ownership', missing['errors'])
 
+    def test_owned_endpoints_and_shared_hole(self):
+        text = FIXTURE.replace('<IPC>', '<IPC><Layer name="DRILL"><Span fromLayer="TOP" toLayer="BOT"/></Layer>')
+        text = text.replace('</IPC>', '<LayerFeature layerRef="BOT"><Set net="N"><Pad padstackDefRef="PS"><Location x="0" y="0"/><StandardPrimitiveRef id="P"/></Pad></Set></LayerFeature><LayerFeature layerRef="DRILL"><Set net="N" geometry="PS"><Hole x="0" y="0"/></Set></LayerFeature></IPC>')
+        self.assertEqual(self.run_case(text)['endpoint_reconciliation'][0]['identity_status'], 'PASS_IDENTITY_ONLY')
+        text = text.replace('<Hole x="0" y="0"/>', '<Hole x="0" y="0"/><Hole x="0.0" y="0.00"/>')
+        rows = self.run_case(text)['endpoint_reconciliation']
+        self.assertTrue(all('padstack location shared by holes' in r['errors'] for r in rows))
+
     def test_missing_component(self):
         result = self.run_case(FIXTURE.replace('componentRef="C"', 'componentRef="missing"'))
         self.assertIn('missing/ambiguous component', result['issues'][0]['errors'])
