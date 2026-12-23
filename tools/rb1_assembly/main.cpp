@@ -10,6 +10,7 @@
 #include <Bnd_Box.hxx>
 #include <GProp_GProps.hxx>
 #include <STEPCAFControl_Writer.hxx>
+#include <Standard_Version.hxx>
 #include <TDataStd_Name.hxx>
 #include <TopExp_Explorer.hxx>
 #include <XCAFDoc_DocumentTool.hxx>
@@ -192,12 +193,13 @@ void write(const std::filesystem::path& p, const J& j) {
     need(read(p) == j, "JSON disk readback mismatch");
 }
 void binding(const J& j, std::set<std::string>& ids, std::set<std::string>& roles) {
-    keys(j, {"id", "role", "step_body", "k_W_mK"});
+    keys(j, {"id", "role", "step_body", "material_ref", "k_W_mK"});
     auto id = j.at("id").as<std::string>(), r = j.at("role").as<std::string>();
     need(!id.empty() && ids.insert(id).second, "duplicate/empty body id");
     need((r == "silicon" || r == "tim" || r == "lid" || r == "adhesive") && roles.insert(r).second,
          "unknown/duplicate role");
     need(!j.at("step_body").as<std::string>().empty(), "empty STEP path");
+    need(!j.at("material_ref").as<std::string>().empty(), "empty material reference");
     need(j.at("k_W_mK").is_number(), "conductivity not numeric");
     auto k = j.at("k_W_mK").as<double>();
     need(std::isfinite(k) && k > 0, "invalid conductivity");
@@ -238,6 +240,7 @@ void roundtrip_test() {
     cfg["source_step"] = "parts.step";
     cfg["source_board"] = "board";
     cfg["source_materials"] = "materials";
+    cfg["material_library"] = "library.json";
     cfg["mapped_problem"] = "mapped";
     cfg["native_evidence"] = "native.json";
     J native;
@@ -253,14 +256,27 @@ void roundtrip_test() {
     cfg["scales_m"] = J::parse("[0.056,0.00001,0.00056,0]");
     cfg["lower_gap_m"] = 0.001;
     cfg["bindings"] = J::array();
+    J library;
+    library["schema"] = "chipcae.material_library/1";
+    library["materials"] = J::array();
     for (auto role : {"silicon", "tim", "lid", "adhesive"}) {
         J b;
         b["id"] = role;
         b["role"] = role;
         b["step_body"] = role;
+        b["material_ref"] = role;
         b["k_W_mK"] = 1;
         cfg["bindings"].push_back(b);
+        J material;
+        material["id"] = role;
+        material["conductivity"] = 1;
+        library["materials"].push_back(material);
     }
+    J air;
+    air["id"] = "air_opening_reg";
+    air["conductivity"] = 0.02551;
+    library["materials"].push_back(air);
+    write(root / "library.json", library);
     write(root / "config.json", cfg);
     std::array<std::string, 4> args{"test",
                                     (root / "config.json").string(),
@@ -274,6 +290,41 @@ void roundtrip_test() {
     need(output.at("contacts").size() == 2, "two generated face contacts");
     need(output.at("mapped_sha256") == source(root / "mapped").at("sha256"),
          "mapped binding disk readback");
+    const auto valid_config = cfg;
+    cfg["bindings"][0]["k_W_mK"] = 2;
+    write(root / "material-mismatch.json", cfg);
+    args[1] = (root / "material-mismatch.json").string();
+    args[2] = (root / "material-rejected.json").string();
+    args[3] = (root / "material-rejected-faces.json").string();
+    for (std::size_t i = 0; i < args.size(); ++i)
+        argv[i] = args[i].data();
+    bool material_rejected = false;
+    try {
+        run(4, argv.data());
+    } catch (const std::exception&) {
+        material_rejected = true;
+    }
+    need(material_rejected && !std::filesystem::exists(root / "material-rejected.json"),
+         "material conductivity mismatch accepted");
+    cfg = valid_config;
+    native["source"]["kind"] = "synthetic";
+    write(root / "synthetic-native.json", native);
+    cfg["native_evidence"] = "synthetic-native.json";
+    write(root / "synthetic-config.json", cfg);
+    args[1] = (root / "synthetic-config.json").string();
+    args[2] = (root / "synthetic-rejected.json").string();
+    args[3] = (root / "synthetic-rejected-faces.json").string();
+    for (std::size_t i = 0; i < args.size(); ++i)
+        argv[i] = args[i].data();
+    bool native_rejected = false;
+    try {
+        run(4, argv.data());
+    } catch (const std::exception&) {
+        native_rejected = true;
+    }
+    need(native_rejected && !std::filesystem::exists(root / "synthetic-rejected.json"),
+         "synthetic native provenance accepted");
+    cfg = valid_config;
     // Missing input cannot leave a formal output behind.
     cfg["mapped_problem"] = "absent";
     write(root / "negative.json", cfg);
@@ -309,7 +360,8 @@ void self_test() {
     need(contact(a, b, {}, ev).is_null(), "gap negative");
     b = measure(BRepPrimAPI_MakeBox(gp_Pnt(1, 0, 1), 1, 1, 1).Shape());
     need(contact(a, b, {}, ev).is_null(), "edge negative");
-    J j = J::parse(R"({"id":"s","role":"silicon","step_body":"a/s","k_W_mK":148})");
+    J j = J::parse(
+        R"({"id":"s","role":"silicon","step_body":"a/s","material_ref":"silicon","k_W_mK":148})");
     std::set<std::string> ids, roles;
     binding(j, ids, roles);
     auto reject = [&](J bad) {
@@ -354,6 +406,7 @@ int run(int argc, char** argv) {
          {"source_step",
           "source_board",
           "source_materials",
+          "material_library",
           "mapped_problem",
           "native_evidence",
           "placement_m",
@@ -369,6 +422,19 @@ int run(int argc, char** argv) {
     out["units"] = "m";
     for (auto key : {"source_step", "source_board", "source_materials"})
         out[key] = source(path(key));
+    const auto library_source = source(path("material_library"));
+    const auto library = read(path("material_library"));
+    need(library.at("schema").as<std::string>() == "chipcae.material_library/1" &&
+             library.at("materials").is_array(),
+         "invalid material library");
+    std::map<std::string, double> conductivity;
+    for (const auto& m : library.at("materials").array_range()) {
+        const auto id = m.at("id").as<std::string>();
+        need(m.at("conductivity").is_number(), "unsupported material conductivity");
+        const auto k = m.at("conductivity").as<double>();
+        need(!id.empty() && std::isfinite(k) && k > 0 && conductivity.emplace(id, k).second,
+             "invalid/duplicate material library entry");
+    }
     if (!measurement_only) {
         out["mapped_sha256"] = source(path("mapped_problem")).at("sha256");
         out["native_evidence"] = source(path("native_evidence"));
@@ -444,6 +510,9 @@ int run(int argc, char** argv) {
         b.id = bind.at("id").as<std::string>();
         b.role = bind.at("role").as<std::string>();
         b.k = bind.at("k_W_mK").as<double>();
+        const auto material = bind.at("material_ref").as<std::string>();
+        need(conductivity.contains(material) && close(conductivity.at(material), b.k),
+             "material reference or conductivity mismatch");
         J j;
         j["id"] = b.id;
         j["role"] = b.role;
@@ -458,7 +527,24 @@ int run(int argc, char** argv) {
     for (auto role : {"silicon", "tim", "lid", "adhesive"})
         need(roles.contains(role), "missing role");
     J evidence;
+    evidence["occt_version"] = OCC_VERSION_COMPLETE;
+    evidence["scales_m"] = scales;
+    evidence["diagnostics"] = J::array();
+    for (const auto& d : imported.defects) {
+        J diagnostic;
+        diagnostic["id"] = d.defect_id;
+        diagnostic["body"] = d.body_name;
+        diagnostic["kind"] = static_cast<unsigned>(d.kind);
+        diagnostic["tier"] = static_cast<unsigned>(d.tier);
+        diagnostic["status"] = d.status;
+        diagnostic["step_entity"] = d.step_entity;
+        diagnostic["face_index"] = d.face_index;
+        diagnostic["measured"] = d.measured;
+        evidence["diagnostics"].push_back(diagnostic);
+    }
     evidence["pairs"] = J::array();
+    evidence["material_library"] = library_source;
+    evidence["material_bindings"] = cfg.at("bindings");
     evidence["binding_config"] = source(config_path);
     evidence["source_step"] = out.at("source_step");
     out["contacts"] = J::array();
@@ -489,8 +575,12 @@ int run(int argc, char** argv) {
     lower["k_W_mK"] = 0.02551;
     lower["gap_m"] = gap;
     out["lower_path"] = lower;
+    need(conductivity.contains("air_opening_reg") &&
+             close(conductivity.at("air_opening_reg"), 0.02551),
+         "lower air material missing or conductivity mismatch");
     for (auto key : {"source_step", "source_board", "source_materials"})
         need(out.at(key) == source(path(key)), "source changed while exporting");
+    need(library_source == source(path("material_library")), "material library changed");
     if (!measurement_only)
         need(out.at("mapped_sha256") == source(path("mapped_problem")).at("sha256"),
              "mapped changed");

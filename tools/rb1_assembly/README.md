@@ -23,10 +23,13 @@ mapped file; never substitute a synthetic mapping or invent a hash.
 
 Configuration fields (unknown/duplicate keys are rejected): `source_step`,
 `source_board`, `source_materials` (material map), `mapped_problem`, `native_evidence` are paths
-relative to the config; `placement_m` is an assumed translation; `scales_m`
+relative to the config; `material_library` names the original material library.
+Its SHA and complete body-to-material bindings are recorded in the evidence;
+conductivities must agree with that library, including `air_opening_reg`.
+`placement_m` is an assumed translation; `scales_m`
 is the production reader's `[L,t_min,h_xy,dbu_m]`; `lower_gap_m` explicitly
 records the assumed board-to-silicon air path. `bindings` lists
-`{id,role,step_body,k_W_mK}` for every original body, using complete STEP paths.
+`{id,role,step_body,material_ref,k_W_mK}` for every original body, using complete STEP paths.
 Conductivities and placement are assumptions; source coordinates, volumes and
 face areas are measured. The consumer independently checks the lower gap against
 the mapped substrate and rejects obstructed or incompatible paths.
