@@ -62,6 +62,16 @@ int main(int argc, char** argv) try {
         check_import(root, name);
     // Exercise the production importer with synthetic XML, including rejection paths.
     const std::vector<std::pair<std::string, bool>> metadata_cases{
+        {"<Content><LayerRef name='L2'/><StepRef name='board'/>"
+         "<FunctionMode mode='ASSEMBLY'/></Content>",
+         true},
+        {"<Content><LayerRef name='missing'/></Content>", false},
+        {"<Content><StepRef name='missing'/></Content>", false},
+        {"<Layer name='L2' layerFunction='SIGNAL'/><Content><LayerRef name='L2'/></Content>",
+         false},
+        {"<Content><LayerRef name='L2'><Location x='0' y='0'/></LayerRef></Content>", false},
+        {"<Content><FunctionMode mode='UNKNOWN'/></Content>", false},
+        {"<Content><LayerRef name='L2' thickness='4'/></Content>", false},
         {"<LogisticHeader><Role/></LogisticHeader>", true},
         {"<LogisticHeader><UnknownMetadata/></LogisticHeader>", false},
         {"<Spec name='electrical'><Dielectric type='LOSS_TANGENT'>"

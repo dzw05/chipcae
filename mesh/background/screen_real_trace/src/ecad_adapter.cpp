@@ -113,7 +113,8 @@ Expected<PreparedInputV1> prepare_inputs(const ManifestV1& m, const fs::path& st
                                                      "spec-text",
                                                      "doc-layer",
                                                      "outline-doc",
-                                                     "empty-dict"};
+                                                     "empty-dict",
+                                                     "content"};
     for (const auto& entry : model.report.unsupported) {
         const auto& element = entry.element;
         std::clog << "IMPORT_UNRESOLVED line=" << entry.line << " element=" << element << '\n';

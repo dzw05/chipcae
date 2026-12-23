@@ -1050,6 +1050,13 @@ struct Parser {
     std::vector<DefinitionRef> definition_refs;
     static constexpr auto no_slot = std::numeric_limits<std::size_t>::max();
     std::size_t text_property_slot = no_slot, text_property_depth = 0;
+    struct CatalogReference {
+        std::size_t slot, depth;
+        std::string kind, target;
+        bool valid;
+    };
+    std::vector<CatalogReference> catalog_references;
+    std::map<std::string, std::map<std::string, unsigned>> catalog_counts;
 
     bool ancestor(std::string_view name) const {
         return std::find(path.begin(), path.end() - 1, name) != path.end() - 1;
@@ -1190,6 +1197,11 @@ struct Parser {
         return true;
     }
     void metadata_start(const std::string& name, const XML_Char** a, const std::string& parent) {
+        for (auto& ref : catalog_references)
+            if (ref.depth && path.size() > ref.depth)
+                ref.valid = false;
+        if (name == "Layer" || name == "Step" || name == "Bom" || name == "Avl")
+            ++catalog_counts[name][value(a, "name")];
         if (text_property_slot != no_slot) {
             // Only the new text-only branch is invalidated by child elements.
             model.report.unsupported[text_property_slot].context.clear();
@@ -1316,19 +1328,32 @@ struct Parser {
                 pending.back().pin_slots.push_back(slot);
         } else if ((parent == "Content" &&
                     is({"LayerRef", "StepRef", "FunctionMode", "BomRef", "AvlRef"})) ||
-                   (name == "StepRef" && parent == "Bom"))
-            context = kContent;
-        else if ((name == "StepRef" && parent == "BomHeader" && path.size() >= 3 &&
-                  path[path.size() - 3] == "Bom") ||
-                 (is({"BomHeader",
-                      "BomItem",
-                      "RefDes",
-                      "Characteristics",
-                      "Textual",
-                      "Avl",
-                      "AvlHeader",
-                      "AvlItem"}) &&
-                  (ancestor("Bom") || ancestor("Avl") || name == "Avl")))
+                   (name == "StepRef" && parent == "Bom")) {
+            // Resolve catalog ownership after all forward declarations have been read.
+            context.clear();
+            const bool mode = name == "FunctionMode";
+            const auto key = mode ? "mode" : "name";
+            bool valid = attr(a, key) && !value(a, key).empty();
+            for (auto p = a; p && *p; p += 2)
+                valid &= local(*p) == key;
+            if (mode)
+                valid &= value(a, key) == "ASSEMBLY";
+            catalog_references.push_back({slot,
+                                          path.size(),
+                                          mode ? "" : name.substr(0, name.size() - 3),
+                                          value(a, key),
+                                          valid});
+        } else if ((name == "StepRef" && parent == "BomHeader" && path.size() >= 3 &&
+                    path[path.size() - 3] == "Bom") ||
+                   (is({"BomHeader",
+                        "BomItem",
+                        "RefDes",
+                        "Characteristics",
+                        "Textual",
+                        "Avl",
+                        "AvlHeader",
+                        "AvlItem"}) &&
+                    (ancestor("Bom") || ancestor("Avl") || name == "Avl")))
             context = kBom;
         else if (is({"Role",
                      "Enterprise",
@@ -1441,6 +1466,9 @@ struct Parser {
         }
     }
     void metadata_end() {
+        for (auto& ref : catalog_references)
+            if (ref.depth == path.size())
+                ref.depth = 0;
         if (path.size() == text_property_depth)
             text_property_slot = no_slot;
         if (!electrical.empty() && path.size() == electrical.back().depth) {
@@ -1588,6 +1616,9 @@ struct Parser {
         const auto mark = [&](std::size_t slot, const char* context) {
             reports[slot].context = context;
         };
+        for (const auto& ref : catalog_references)
+            if (ref.valid && (ref.kind.empty() || catalog_counts[ref.kind][ref.target] == 1))
+                mark(ref.slot, kContent);
         Bounds profile;
         for (const auto& p : model.outline.points)
             profile.add(p);
