@@ -29,6 +29,12 @@ def select(root, expected, step):
         row = dict(path=str(path), matched_fields=[], rejected=[])
         try:
             job = json.loads(path.read_text())
+            run = path.parent.parent if path.parent.name == 'results' else path.parent
+            # A second dispatch record is authoritative too: never select one
+            # convenient copy while ignoring conflicting metadata in the other.
+            for copy in (run / 'job.json', run / 'results/job.json'):
+                if copy.is_file() and json.loads(copy.read_text()) != job:
+                    raise ValueError('conflicting job records')
             identity = job.get('reuse_identity', {})
             for key in FIELDS:
                 if identity.get(key) == expected[key]:

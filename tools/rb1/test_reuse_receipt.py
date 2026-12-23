@@ -39,6 +39,11 @@ class ReuseTests(unittest.TestCase):
                 with patch('subprocess.run', side_effect=AssertionError('must not execute')), patch('subprocess.Popen', side_effect=AssertionError('must not compile')):
                     self.assertEqual(resume(root, identity, root / 'out'), 0)
                 self.assertEqual((root / 'out/source-map').read_text(), 'synthetic')
+                # Conflicting duplicate dispatch metadata must poison both paths.
+                other = results / 'job.json' if location == 'job.json' else run / 'job.json'
+                other.write_text(json.dumps(dict(job, commit='conflicting')))
+                self.assertIsNone(select(root, identity, 'source-map')['selected'])
+                other.unlink()
                 for key in FIELDS:
                     changed = copy.deepcopy(identity)
                     changed[key] = ['different'] if key == 'command' else 'different'
