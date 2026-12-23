@@ -32,10 +32,10 @@ class Audit(unittest.TestCase):
         text = FIXTURE.replace('<IPC>', '<IPC><Layer name="DRILL"><Span fromLayer="TOP" toLayer="BOT"/></Layer>')
         text = text.replace('</IPC>', '<LayerFeature layerRef="DRILL"><Set net="N" geometry="PS"><Hole x="0" y="0"/></Set></LayerFeature></IPC>')
         result = self.run_case(text)['endpoint_reconciliation'][0]
-        self.assertEqual(result['errors'], [])
         self.assertEqual(len(result['candidates']), 1)
         self.assertEqual(result['candidates'][0]['padstack'], 'PS')
         self.assertIn('UNVERIFIED', result['status'])
+        self.assertIn('endpoint padstack is not one-to-one', result['errors'])
         self.assertNotEqual(result['hole_byte'], result['candidates'][0]['byte'])
         missing = self.run_case(text.replace('geometry="PS"', ''))['endpoint_reconciliation'][0]
         self.assertIn('hole padstack missing: cannot certify unique ownership', missing['errors'])
