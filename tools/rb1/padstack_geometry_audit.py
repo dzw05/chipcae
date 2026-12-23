@@ -12,7 +12,7 @@ import math
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
-VERSION = 'padstack-instance-circles-v1'
+VERSION = 'padstack-instance-circles-v2'
 
 
 def tag(node):
@@ -31,7 +31,28 @@ def location(node):
     a = attrs(child(node, 'Location'))
     if set(a) != {'x', 'y'}:
         raise ValueError('missing or unknown Location fields')
-    return tuple(Decimal(a[k]) for k in ('x', 'y'))
+    point = tuple(Decimal(a[k]) for k in ('x', 'y'))
+    if not all(v.is_finite() for v in point):
+        raise ValueError('nonfinite Location')
+    return point
+
+
+def instance_transform(node):
+    transforms = [c for c in node if tag(c) == 'Xform']
+    if len(transforms) > 1:
+        raise ValueError('ambiguous transform')
+    transform = attrs(transforms[0]) if transforms else {}
+    if set(transform) - {'rotation', 'mirror', 'scaleFactor'}:
+        raise ValueError('unknown transform fields')
+    rotation = Decimal(transform.get('rotation', '0'))
+    scale = Decimal(transform.get('scaleFactor', '1'))
+    mirror = transform.get('mirror', 'false')
+    # Match the reader's identity-scale contract; never certify an unscaled
+    # comparison for a scaled instance. Circle sets tolerate rotation/mirror.
+    if (not rotation.is_finite() or not scale.is_finite() or scale != 1
+            or mirror not in {'false', 'true'}):
+        raise ValueError('unsupported or invalid transform')
+    return transform
 
 
 def circle(ref, definitions):
@@ -122,11 +143,7 @@ def audit(source, output):
                         raise ValueError(base['error'])
                     actual = circle(primitive(pad), definitions)
                     center = location(pad)
-                    transform = attrs(child(pad, 'Xform'))
-                    rotation = Decimal(transform.get('rotation', '0'))
-                    mirror = transform.get('mirror', 'false')
-                    if mirror not in {'false', 'true'} or not rotation.is_finite():
-                        raise ValueError('invalid transform')
+                    instance_transform(pad)
                     # A circular primitive is invariant under rotation/mirror at zero offset.
                     # Nonzero offsets need an independently verified frame contract.
                     if offset != (Decimal(0), Decimal(0)) or attrs(child(definition, 'Xform')):
