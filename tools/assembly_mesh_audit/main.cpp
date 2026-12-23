@@ -31,8 +31,8 @@ int main(int argc, char** argv) {
         }
         const auto poly = checked(read_polyset(argv[3]));
         GridOptions options;
-        options.nx = 16;
-        options.ny = 16;
+        options.nx = 2;
+        options.ny = 2;
         options.levels = 1;
         options.cell_budget = 2000000;
         const auto mesh = checked(build_tensor_grid(stack, options, poly));
