@@ -1,11 +1,15 @@
 """Black-box X2 acceptance. No install rules or runtime implementation live here."""
 import argparse
+import ctypes
+import errno
 from contextlib import contextmanager
 import json
 import os
+import platform
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 
 
@@ -22,13 +26,84 @@ def success(argv, cwd, env):
     return result
 
 
+def isolate_schema_reads(source):
+    """Deny source schema reads to this process and its installed children.
+
+    Linux Landlock composes with the build host's existing sandbox. Only read
+    and execute access is handled here; no source write permission is needed.
+    Return False on platforms without this facility, retaining rename isolation.
+    """
+    if sys.platform != 'linux' or platform.machine() not in ('x86_64', 'aarch64'):
+        return False
+    libc = ctypes.CDLL(None, use_errno=True)
+    # These syscall numbers are shared by Linux x86_64 and aarch64.
+    abi = libc.syscall(444, 0, 0, 1)
+    if abi < 0:
+        if ctypes.get_errno() in (errno.ENOSYS, errno.EOPNOTSUPP, errno.EINVAL):
+            return False
+        raise OSError(ctypes.get_errno(), 'query Landlock ABI')
+
+    class Ruleset(ctypes.Structure):
+        _fields_ = [('handled_access_fs', ctypes.c_uint64)]
+
+    class PathRule(ctypes.Structure):
+        _pack_ = 1
+        _fields_ = [('allowed_access', ctypes.c_uint64), ('parent_fd', ctypes.c_int32)]
+
+    read_execute = 1 | 4
+    attr = Ruleset(read_execute)
+    fd = libc.syscall(444, ctypes.byref(attr), ctypes.sizeof(attr), 0)
+    if fd < 0:
+        raise OSError(ctypes.get_errno(), 'create Landlock ruleset')
+    excluded = [(source / name).resolve() for name in ('schema', 'material/schema')]
+    probes = [next(path.glob('*.schema.json')) for path in excluded]
+
+    def allow(path):
+        # Symlinks acquire access through their canonical target's rule. Ignoring
+        # them also avoids stale links and aliases back into an excluded tree.
+        if path.is_symlink():
+            return
+        resolved = path.resolve()
+        if any(resolved == item or item in resolved.parents for item in excluded):
+            return
+        if any(resolved in item.parents for item in excluded):
+            for child in path.iterdir():
+                allow(child)
+            return
+        handle = os.open(path, os.O_PATH | os.O_CLOEXEC)
+        try:
+            rule = PathRule(read_execute, handle)
+            if libc.syscall(445, fd, 1, ctypes.byref(rule), 0) < 0:
+                raise OSError(ctypes.get_errno(), f'allow isolated runtime path: {path}')
+        finally:
+            os.close(handle)
+
+    try:
+        allow(Path('/'))
+        if libc.prctl(38, 1, 0, 0, 0) < 0 or libc.syscall(446, fd, 0) < 0:
+            raise OSError(ctypes.get_errno(), 'restrict source schema reads')
+    finally:
+        os.close(fd)
+    for probe in probes:
+        try:
+            probe.read_bytes()
+        except PermissionError:
+            continue
+        raise AssertionError(f'source schema remains readable: {probe}')
+    print('Source schema reads denied for installed runtime and children', flush=True)
+    return True
+
+
 @contextmanager
 def hidden_schemas(source):
-    """Hide the paths baked into today's binaries, even when running as root.
+    """Make baked-in source schemas unavailable, including read-only sources.
 
-    Keep CTest's build tree and the helper readable. RUN_SERIAL prevents another
-    CTest test from observing this temporary change. Restore on assertion/error.
+    Landlock restricts this acceptance process and its children until exit.
+    Other platforms retain temporary renames under CTest's RUN_SERIAL lock.
     """
+    if isolate_schema_reads(source):
+        yield
+        return
     moved = []
     try:
         for original in (source / 'schema', source / 'material/schema'):
