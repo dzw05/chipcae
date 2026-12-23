@@ -120,7 +120,7 @@ ContactAssessment assess_contacts(const geometry::ecad::EcadModel& model) {
             last == layers.end() || first->second >= last->second ||
             !model.layers[first->second].copper || !model.layers[last->second].copper)
             return fail("invalid via identity or interval: " + via.id);
-        if (via.padstack.empty() || via.plating_source.empty() || via.plating_reference.empty() ||
+        if (via.plating_source.empty() || via.plating_reference.empty() ||
             !std::isfinite(via.outer_radius_dbu) || !std::isfinite(via.inner_radius_dbu) ||
             via.outer_radius_dbu <= 0 || via.inner_radius_dbu < 0 ||
             via.inner_radius_dbu >= via.outer_radius_dbu || via.slot_length_dbu != 0)

@@ -3,9 +3,13 @@
 #include "chipcae/geometry/ecad/odbpp.hpp"
 #include "detail.hpp"
 
+#include <chipcae/material/screen_connections/contacts.hpp>
+#include <chipcae/material/screen_connections/materials.hpp>
 #include <cmath>
+#include <iomanip>
 #include <iostream>
 #include <set>
+#include <sstream>
 
 namespace chipcae::mesh::screen_real_trace {
 using namespace detail;
@@ -144,6 +148,45 @@ Expected<PreparedInputV1> prepare_inputs(const ManifestV1& m, const fs::path& st
     if (!unsupported.empty())
         throw Error{"originals", "UNSUPPORTED " + unsupported};
     check_layers(m, model);
+    std::vector<std::string> opening_fills;
+    for (const auto& layer : model.layers)
+        if (const auto* opening = ecad::detail::enabled_opening(&openings, layer.name))
+            opening_fills.push_back(opening->fill_material);
+    const auto material_error = material::screen_connections::validate_material_inventory(
+        model, m.conductivity, opening_fills);
+    if (!material_error.empty())
+        invalid("material_map", material_error);
+    for (const auto& layer : model.layers) {
+        std::clog << "MATERIAL_MAP layer=" << layer.name << " base=" << layer.material
+                  << " k_W_mK=" << m.conductivity.at(layer.material);
+        if (layer.copper)
+            std::clog << " metal=" << layer.metal
+                      << " metal_k_W_mK=" << m.conductivity.at(layer.metal);
+        if (const auto* opening = ecad::detail::enabled_opening(&openings, layer.name)) {
+            std::clog << " opening_fill=" << opening->fill_material
+                      << " fill_k_W_mK=" << m.conductivity.at(opening->fill_material);
+        }
+        std::clog << '\n';
+    }
+
+    const auto contacts = material::screen_connections::assess_contacts(model);
+    for (const auto& via : contacts.vias) {
+        std::ostringstream evidence;
+        evidence << std::setprecision(17) << "VIA_CONTACT id=" << via.id << " source=" << via.source
+                 << " first=" << model.layers[via.first].name
+                 << " last=" << model.layers[via.last].name
+                 << " conductor_area_m2=" << via.conductor_area_m2 << " length_m=" << via.length_m;
+        for (const auto& contact : via.contacts)
+            evidence << " contact[" << model.layers[contact.layer].name
+                     << "]_m2=" << contact.area_m2;
+        evidence << " closed=" << via.closed;
+        std::clog << evidence.str() << '\n';
+    }
+    std::clog << "VIA_CONTACT_API assess_contacts imported=" << model.vias.size()
+              << " assessed=" << contacts.vias.size() << " accepted=" << contacts.accepted
+              << " error=" << contacts.error << '\n';
+    if (!contacts.accepted)
+        invalid("connections", contacts.error);
 
     auto stack_path = staging / m.stack_name, poly_path = staging / m.polyset_name;
     if (!(ipc ? ecad::detail::to_stack_openings(model, openings, stack_path, poly_path, &message)

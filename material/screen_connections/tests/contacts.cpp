@@ -1,4 +1,6 @@
+#include <algorithm>
 #include <chipcae/material/screen_connections/contacts.hpp>
+#include <chipcae/material/screen_connections/materials.hpp>
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -49,6 +51,29 @@ void near(double actual, double expected, const char* name) {
 }
 } // namespace
 int main() {
+    ecad::EcadModel mapped;
+    ecad::EcadLayer mask;
+    mask.name = "B.Mask";
+    mask.material = "soldermask_lpi_eq";
+    mapped.layers.push_back(mask);
+    std::map<std::string, double> inventory{{"soldermask_lpi_eq", 0.2},
+                                            {"air_opening_reg", 0.02551}};
+    check(validate_material_inventory(mapped, inventory, {"air_opening_reg"}).empty(),
+          "actual B.Mask and air material inventory");
+    check(mapped.layers[0].name == "B.Mask", "material validation retains source name");
+    check(!validate_material_inventory(mapped, inventory, {"unknown"}).empty(),
+          "unknown opening material blocked");
+    mapped.layers[0].material = "unknown_eq";
+    check(!validate_material_inventory(mapped, inventory, {}).empty(), "unknown base blocked");
+    mapped.layers[0].material = "soldermask_lpi_eq";
+    mapped.layers[0].copper = true;
+    mapped.layers[0].metal = "unknown";
+    check(!validate_material_inventory(mapped, inventory, {}).empty(), "unknown metal blocked");
+    mapped.layers[0].copper = false;
+    inventory["air_opening_reg"] = 0.026;
+    check(!validate_material_inventory(mapped, inventory, {}).empty(), "air ruling enforced");
+    inventory["air_opening_reg"] = std::numeric_limits<double>::quiet_NaN();
+    check(!validate_material_inventory(mapped, inventory, {}).empty(), "nonfinite air blocked");
     auto m = model();
     auto r = assess_contacts(m);
     const double ring = std::numbers::pi * 3600e-12;
@@ -117,6 +142,14 @@ int main() {
     m = model();
     m.vias[0].slot_length_dbu = 1;
     check(!assess_contacts(m).accepted, "unsupported slot remains blocked");
+    m = model();
+    m.vias[0].padstack.clear();
+    check(assess_contacts(m).accepted, "direct drill source needs no padstack reference");
+    m = model();
+    auto hole = rect(890, 1890, 1110, 2110);
+    std::reverse(hole.points.begin(), hole.points.end());
+    m.layers[0].polygons = {rect(800, 1800, 1200, 2200), hole};
+    check(!assess_contacts(m).accepted, "copper union preserves negative winding hole");
     m = model();
     m.vias[0].plating_reference.clear();
     check(!assess_contacts(m).accepted, "missing plating evidence");

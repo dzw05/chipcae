@@ -118,6 +118,13 @@ if(NOT TARGET chipcae_struct_thermal)
     set(CHIPCAE_BUILD_TESTS "${_saved_tests}")
 endif()
 
+if(NOT TARGET screen_material_connections)
+    set(_contacts_tests "${CHIPCAE_BUILD_TESTS}")
+    set(CHIPCAE_BUILD_TESTS OFF)
+    add_subdirectory("${_root}/material/screen_connections" "deps/screen_connections")
+    set(CHIPCAE_BUILD_TESTS "${_contacts_tests}")
+endif()
+
 add_library(screen_trace_real_v1 STATIC
     src/manifest.cpp src/ecad_adapter.cpp src/trace_adapter.cpp src/evidence.cpp)
 trace_warnings(screen_trace_real_v1)
@@ -126,7 +133,8 @@ target_include_directories(screen_trace_real_v1 PUBLIC include
 target_compile_definitions(screen_trace_real_v1 PRIVATE
     SCREEN_TRACE_STACK_SCHEMA="${CHIPCAE_TRACE_STACK_SCHEMA}")
 target_link_libraries(screen_trace_real_v1 PUBLIC chipcae_stack jsoncons
-    PRIVATE chipcae_mesh_background chipcae::geometry_ecad chipcae::struct_thermal)
+    PRIVATE chipcae_mesh_background chipcae::geometry_ecad chipcae::struct_thermal
+            screen_material_connections)
 add_executable(screen-trace-real src/main.cpp)
 trace_warnings(screen-trace-real)
 target_link_libraries(screen-trace-real PRIVATE screen_trace_real_v1)
@@ -158,6 +166,11 @@ endif()
 
 if(CHIPCAE_BUILD_TESTS)
     add_subdirectory(tests/connections)
+    add_executable(screen_import_contacts_test "${_root}/material/screen_connections/tests/import_contacts.cpp")
+    target_link_libraries(screen_import_contacts_test PRIVATE screen_trace_real_v1)
+    trace_warnings(screen_import_contacts_test)
+    add_test(NAME screen_import_contacts COMMAND screen_import_contacts_test)
+    set_tests_properties(screen_import_contacts PROPERTIES TIMEOUT 120 LABELS "screen;material;tierA;numerical")
 endif()
 if(CHIPCAE_BUILD_TESTS)
     add_test(NAME screen_trace_native_order COMMAND Python3::Interpreter -B
