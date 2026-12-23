@@ -103,10 +103,15 @@ mesh::Expected<Result> audit(const Problem& p, const Options& o, Result&& r, Tim
         if (bc.kind == BoundaryKind::fixed)
             return Triple{ambient, g * (u - ambient), 0};
         const long double convection = static_cast<long double>(bc.h) * area;
-        const long double delta = (static_cast<long double>(u) - ambient) * g / (g + convection);
+        const long double difference = static_cast<long double>(u) - ambient;
+        const long double sum = g + convection;
+        const long double delta = difference * (g / sum);
+        // Independently recover the small cell-to-face drop before adding any
+        // absolute temperature. This retains the Robin check at high contrast.
+        const long double from_cell = difference * (convection / sum);
         const long double v = static_cast<long double>(ambient) + delta;
         const double q = double(convection * delta);
-        return Triple{double(v), q, std::abs(q - double(g * (u - v)))};
+        return Triple{double(v), q, std::abs(q - double(g * from_cell))};
     };
 
     const std::size_t nx = p.x.size() - 1;
