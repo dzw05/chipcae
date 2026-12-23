@@ -1,6 +1,9 @@
 #include "detail.hpp"
 
+#include <iomanip>
 #include <iostream>
+#include <regex>
+#include <sstream>
 #include <stdexcept>
 
 using namespace chipcae::mesh::screen_real_trace;
@@ -52,12 +55,45 @@ void check_import(const fs::path& root, const std::string& name) {
 } // namespace
 
 int main(int argc, char** argv) try {
-    check(argc == 2, "give the directory of generated cases");
+    check(argc == 2 || argc == 3, "give the directory of generated cases");
     fs::path root = argv[1];
     check(canonical(parse_json(R"({"z":[1e-7,0.000001,1e21,-0.0,333333333.33333329],"a":"µ"})",
                                "vector")) ==
               R"({"a":"µ","z":[1e-7,0.000001,1e+21,0,333333333.3333333]})",
           "canonical numeric encoding");
+    for (const bool mismatch : {false, true}) {
+        auto m = take(load_manifest(root / "ring" / "manifest.json"));
+        auto& xml = m.raw_layout;
+        auto units = xml.find("MICRON");
+        check(units != std::string::npos, "micron fixture");
+        xml.replace(units, 6, "MILLIMETER");
+        const std::regex thickness("thickness=\"([^\"]+)\"");
+        std::string rewritten;
+        std::size_t end = 0, index = 0;
+        for (auto it = std::sregex_iterator(xml.begin(), xml.end(), thickness);
+             it != std::sregex_iterator();
+             ++it, ++index) {
+            const auto& match = *it;
+            rewritten += xml.substr(end, static_cast<std::size_t>(match.position()) - end);
+            const double um = index == 0 ? 35.0 : std::stod(match[1].str());
+            std::ostringstream value;
+            value << std::setprecision(17) << um / 1000;
+            rewritten += "thickness=\"" + value.str() + "\"";
+            end = static_cast<std::size_t>(match.position() + match.length());
+        }
+        rewritten += xml.substr(end);
+        xml = rewritten;
+        m.layers.at(0).thickness_um = mismatch ? 35.000001 : 35;
+        if (m.layers.at(0).copper_thickness_um > 0)
+            m.layers.at(0).copper_thickness_um = m.layers.at(0).thickness_um;
+        const auto stage = root / (mismatch ? "mm-bad" : "mm-good");
+        fs::create_directory(stage);
+        const auto imported = prepare_inputs(m, stage);
+        check(bool(imported) != mismatch, "mm source exact conversion and thickness mismatch");
+    }
+    std::cout << "millimetre thickness positive/negative passed\n";
+    if (argc == 3)
+        return 0;
     for (auto name : {"ring", "odb", "via", "span", "gap", "order", "million"})
         check_import(root, name);
     // Exercise the production importer with synthetic XML, including rejection paths.

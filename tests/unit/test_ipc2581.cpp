@@ -561,6 +561,17 @@ static bool geometry_acceptance() {
         const auto unused = geometry_xml("", defs);
         check(evidence(unused, "PadstackPadDef") != "uninstantiated-padstack-layer",
               "unreferenced owner remains blocked");
+        auto unsupported_primitive = defs;
+        unsupported_primitive.insert(unsupported_primitive.find("diameter='0.1'"), "mystery='1' ");
+        check(evidence(geometry_xml(pad, unsupported_primitive), "PadstackPadDef") !=
+                  "uninstantiated-padstack-layer",
+              "unknown template primitive attribute blocks");
+        auto mismatched_units = defs;
+        mismatched_units.replace(
+            mismatched_units.find("<DictionaryStandard>"), 20, "<DictionaryStandard units='INCH'>");
+        check(evidence(geometry_xml(pad, mismatched_units), "PadstackPadDef") !=
+                  "uninstantiated-padstack-layer",
+              "template dictionary units must match");
         auto bad = defs;
         bad.replace(bad.find("padUse='REGULAR'"), 16, "padUse='OTHER'");
         check(evidence(geometry_xml(pad, bad), "PadstackPadDef") != "uninstantiated-padstack-layer",

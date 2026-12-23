@@ -609,6 +609,15 @@ struct Parser {
     std::set<std::string> duplicate_ids, missing_ids, missing_layers, end_layers;
     std::map<std::string, double> circles, circle_diameters_m;
     std::map<std::string, std::size_t> standard_id_counts;
+    struct DormantPrimitive {
+        bool valid = true;
+        unsigned shapes = 0;
+        std::string units;
+    };
+    std::map<std::string, DormantPrimitive> dormant_primitives;
+    std::map<std::string, bool> dormant_stacks;
+    std::string dormant_dictionary_units;
+    bool dormant_dictionary_valid = true;
     struct Oval {
         double width, height;
     };
@@ -1037,9 +1046,21 @@ struct Parser {
                             p.locations == 1 && p.location_valid && p.oval_transform_supported &&
                             p.artwork && feature_counts[i] == 1 && modeled_features[i] == 1;
             }
+            const auto primitive = dormant_primitives.find(d.primitive);
+            const auto matching_units = [&](const std::string& units) {
+                return units.empty() ||
+                       (units == "MILLIMETER" && std::abs(units_to_m - 1e-3) < 1e-15) ||
+                       (units == "MICRON" && std::abs(units_to_m - 1e-6) < 1e-15) ||
+                       (units == "INCH" && std::abs(units_to_m - 0.0254) < 1e-15);
+            };
+            const bool catalog_proven = !d.user && dormant_stacks[d.owner] &&
+                                        primitive != dormant_primitives.end() &&
+                                        primitive->second.valid && primitive->second.shapes == 1 &&
+                                        matching_units(primitive->second.units);
             if (!d.pin_definition && instances[key(d)].empty() && d.catalog_valid &&
-                d.locations == 1 && d.transforms <= 1 && target != layer_index.end() &&
-                model.layers[target->second].copper && referenced && resolved) {
+                catalog_proven && d.locations == 1 && d.transforms <= 1 &&
+                target != layer_index.end() && model.layers[target->second].copper && referenced &&
+                resolved) {
                 for (const auto slot : {d.slot, d.primitive_slot})
                     if (slot != no_slot)
                         model.report.unsupported[slot].context = "uninstantiated-padstack-layer";
@@ -1317,6 +1338,30 @@ struct Parser {
         return true;
     }
     void metadata_start(const std::string& name, const XML_Char** a, const std::string& parent) {
+        if (name == "DictionaryStandard") {
+            dormant_dictionary_units = value(a, "units");
+            dormant_dictionary_valid = true;
+            for (auto p = a; p && *p; p += 2)
+                dormant_dictionary_valid &= local(*p) == "units";
+        } else if (name == "EntryStandard") {
+            auto& primitive = dormant_primitives[value(a, "id")];
+            primitive.valid &= dormant_dictionary_valid && parent == "DictionaryStandard";
+            primitive.units = dormant_dictionary_units;
+            for (auto p = a; p && *p; p += 2)
+                primitive.valid &= local(*p) == "id";
+        } else if (!standard.empty()) {
+            auto& primitive = dormant_primitives[standard];
+            ++primitive.shapes;
+            primitive.valid &= name == "Circle" && parent == "EntryStandard";
+            for (auto p = a; p && *p; p += 2)
+                primitive.valid &= local(*p) == "diameter";
+        }
+        if (name == "PadStackDef") {
+            bool valid = true;
+            for (auto p = a; p && *p; p += 2)
+                valid &= local(*p) == "name";
+            dormant_stacks[value(a, "name")] = valid;
+        }
         if (side_depth && path.size() > side_depth) {
             auto& side = side_views.back();
             const auto depth = path.size() - side_depth;

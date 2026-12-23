@@ -21,6 +21,8 @@ bool same_length(double metres, double um) {
     return metres == um * 1e-6 || metres == um / 1e6;
 }
 
+// IPC millimetre source thicknesses take a different exact double conversion path
+// from micron declarations. Enumerate that path without adding a numeric tolerance.
 void check_layers(const ManifestV1& manifest, const ecad::EcadModel& model) {
     if (model.layers.size() != manifest.layers.size())
         invalid("layers", "ECAD layer count differs");
@@ -29,9 +31,17 @@ void check_layers(const ManifestV1& manifest, const ecad::EcadModel& model) {
         const auto& declared = manifest.layers[i];
         const auto path = "layers/" + std::to_string(i);
         if (layer.name != declared.id || layer.material != declared.material ||
-            !same_length(layer.thickness_m, declared.thickness_um) ||
-            declared.copper_thickness_um != (layer.copper ? declared.thickness_um : 0))
-            invalid(path, "ECAD order, material or thickness mismatch");
+            !(same_length(layer.thickness_m, declared.thickness_um) ||
+              layer.thickness_m == (declared.thickness_um / 1000) * 1e-3) ||
+            declared.copper_thickness_um != (layer.copper ? declared.thickness_um : 0)) {
+            std::ostringstream detail;
+            detail << std::setprecision(17) << "ECAD order, material or thickness mismatch"
+                   << "; imported=" << layer.name << ',' << layer.material << ','
+                   << layer.thickness_m << ",copper=" << layer.copper
+                   << "; declared=" << declared.id << ',' << declared.material << ','
+                   << declared.thickness_um << ",copper_um=" << declared.copper_thickness_um;
+            invalid(path, detail.str());
+        }
         if (layer.copper && !manifest.conductivity.contains(layer.metal))
             invalid("materials", "missing conductivity for " + layer.metal);
         // to_stack emits layer names directly in its JSON strings.
