@@ -35,6 +35,12 @@ class ConnectionContact(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     validate_contacts(data, ends)
 
+    def test_endpoints_must_belong_to_same_hole(self):
+        data, ends = self.fixture()
+        ends[1]['hole_byte'] = 2
+        with self.assertRaises(ValueError):
+            validate_contacts(data, ends)
+
     def test_rejections(self):
         for change in ('missing', 'duplicate', 'wrong_net', 'owner_disconnected', 'shared_hole'):
             with self.subTest(change=change):

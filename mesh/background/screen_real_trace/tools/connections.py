@@ -42,11 +42,16 @@ def validate_contacts(data, endpoints):
         seen.add(k)
         row = dict(hole=c['connection_id'], net=i['net'], padstack=i['padstack'],
                    section=c['section'], endpoints=[])
+        endpoint_hole = None
         for layer in (c['first'], c['last']):
             candidates = index[k + (layer,)]
             if len(candidates) != 1:
                 raise ValueError('missing/ambiguous endpoint: ' + c['connection_id'] + '/' + layer)
             e = candidates[0]
+            if endpoint_hole is None:
+                endpoint_hole = e['hole_byte']
+            elif endpoint_hole != e['hole_byte']:
+                raise ValueError('endpoints belong to different holes: ' + c['connection_id'])
             owner_key = (e['hole_byte'], layer)
             if owner_key in used:
                 raise ValueError('endpoint reused')
