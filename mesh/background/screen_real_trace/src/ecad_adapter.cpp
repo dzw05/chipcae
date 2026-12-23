@@ -121,6 +121,7 @@ Expected<PreparedInputV1> prepare_inputs(const ManifestV1& m, const fs::path& st
                                                      "pickup-point",
                                                      "outline-line-catalog",
                                                      "user-geometry-catalog",
+                                                     "uninstantiated-padstack-layer",
                                                      "content"};
     for (const auto& entry : model.report.unsupported) {
         const auto& element = entry.element;

@@ -529,6 +529,52 @@ static bool geometry_acceptance() {
                   1e-10,
               "unmatched layer definition cannot add phantom copper");
     });
+    run("ipc_uninstantiated_padstack_layer", [&] {
+        const std::string defs =
+            "<Layer name='B.Cu' layerFunction='CONDUCTOR'/>"
+            "<Stackup><StackupGroup><StackupLayer layerOrGroupRef='B.Cu' thickness='0.035'/>"
+            "</StackupGroup></Stackup>"
+            "<DictionaryStandard><EntryStandard id='C'><Circle diameter='0.1'/>"
+            "</EntryStandard></DictionaryStandard><PadStackDef name='P'>"
+            "<PadstackPadDef layerRef='B.Cu' padUse='REGULAR'><Location x='0' y='0'/>"
+            "<StandardPrimitiveRef id='C'/></PadstackPadDef></PadStackDef>";
+        const std::string pad = "<Pad padstackDefRef='P'><Location x='5' y='7'/>"
+                                "<StandardPrimitiveRef id='C'/></Pad>";
+        const auto evidence = [](const auto& m, const std::string& tag) {
+            for (const auto& u : m.report.unsupported)
+                if (u.element == tag)
+                    return u.context;
+            return std::string{};
+        };
+        const auto m = geometry_xml(pad, defs);
+        check(evidence(m, "PadstackPadDef") == "uninstantiated-padstack-layer",
+              "unused declared layer retains definition evidence");
+        check(evidence(m, "StandardPrimitiveRef") == "uninstantiated-padstack-layer",
+              "unused primitive retains source evidence");
+        const auto baseline = geometry_xml(pad,
+                                           "<DictionaryStandard><EntryStandard id='C'>"
+                                           "<Circle diameter='0.1'/></EntryStandard>"
+                                           "</DictionaryStandard>");
+        check(std::abs(geometry_area(m, "F.Cu") - geometry_area(baseline, "F.Cu")) < 1e-10,
+              "unused definition preserves exact instance area");
+        check(geometry_area(m, "B.Cu") < 1e-10, "template adds no opposite layer copper");
+        const auto unused = geometry_xml("", defs);
+        check(evidence(unused, "PadstackPadDef") != "uninstantiated-padstack-layer",
+              "unreferenced owner remains blocked");
+        auto bad = defs;
+        bad.replace(bad.find("padUse='REGULAR'"), 16, "padUse='OTHER'");
+        check(evidence(geometry_xml(pad, bad), "PadstackPadDef") != "uninstantiated-padstack-layer",
+              "unknown purpose remains blocked");
+        auto unresolved = pad;
+        unresolved.replace(unresolved.find("id='C'"), 6, "id='missing'");
+        check(evidence(geometry_xml(unresolved, defs), "PadstackPadDef") !=
+                  "uninstantiated-padstack-layer",
+              "unresolved instance remains blocked");
+        bad = defs;
+        bad.insert(bad.find("padUse="), "unknown='1' ");
+        check(evidence(geometry_xml(pad, bad), "PadstackPadDef") != "uninstantiated-padstack-layer",
+              "unknown definition attribute remains blocked");
+    });
     run("ipc_outline_line_catalog_evidence", [&] {
         const auto catalog = [&](const std::string& description,
                                  const std::string& extra = "",

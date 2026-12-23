@@ -82,6 +82,8 @@ struct Parser {
         bool user = false, valid = true, pin_definition = false;
         std::string pin_name;
         unsigned references = 0;
+        bool catalog_valid = true;
+        unsigned locations = 0, transforms = 0;
     };
     std::vector<PadDefinitionGeometry> pad_geometry_definitions;
     std::size_t pad_geometry_depth = 0, pin_geometry_depth = 0;
@@ -996,6 +998,29 @@ struct Parser {
                     p.artwork = true;
                 }
             }
+            // IPC-2581C 8.2.3.2.2 and 8.2.3.10.3: a layer template is
+            // not an instruction to instantiate copper on every referenced stack.
+            // Retain both source records; qualify only a fully parsed template and
+            // fully resolved explicit uses elsewhere. Unknown layers/uses still block.
+            const auto target = layer_index.find(d.layer);
+            bool referenced = false, resolved = true;
+            for (std::size_t i = 0; i < pending.size(); ++i) {
+                const auto& p = pending[i];
+                if (p.via.padstack != d.owner)
+                    continue;
+                referenced = true;
+                resolved &= layer_index.contains(p.layer) && p.locations == 1 && p.location_valid &&
+                            p.oval_transform_supported && p.artwork && feature_counts[i] == 1 &&
+                            modeled_features[i] == 1;
+            }
+            if (!d.pin_definition && instances[key(d)].empty() && d.catalog_valid &&
+                d.locations == 1 && d.transforms <= 1 && target != layer_index.end() &&
+                model.layers[target->second].copper && referenced && resolved) {
+                for (const auto slot : {d.slot, d.primitive_slot})
+                    if (slot != no_slot)
+                        model.report.unsupported[slot].context = "uninstantiated-padstack-layer";
+                continue;
+            }
             if (used && complete) {
                 if (!d.pin_definition && d.slot != no_slot)
                     std::clog << "IMPORT_GEOMETRY_CHECK line="
@@ -1818,7 +1843,8 @@ struct Parser {
                                  ? modeled_padstacks.contains(d.owner)
                                  : placed.contains(d.owner);
             if (hit) {
-                if (!reports[d.slot].context.starts_with("padstack-")) {
+                if (!reports[d.slot].context.starts_with("padstack-") &&
+                    reports[d.slot].context != "uninstantiated-padstack-layer") {
                     mark(d.slot, kInstanced);
                     instanced.insert(d.slot);
                 }
@@ -2024,6 +2050,9 @@ struct Parser {
             definition.slot = slot;
             const auto use = value(a, "padUse");
             definition.valid = use.empty() || use == "REGULAR";
+            for (auto p = a; p && *p; p += 2)
+                definition.catalog_valid &=
+                    local(*p) == "layerRef" || local(*p) == "padUse" || local(*p) == "comment";
             pad_geometry_definitions.push_back(std::move(definition));
             pad_geometry_depth = path.size();
             return;
@@ -2033,13 +2062,22 @@ struct Parser {
             if (path.size() != pad_geometry_depth + 1)
                 definition.valid = false;
             if (name == "Location") {
+                ++definition.locations;
                 double x = 0, y = 0;
                 definition.valid &=
                     finite_number(attr(a, "x"), x) && finite_number(attr(a, "y"), y);
+                definition.catalog_valid &=
+                    std::isfinite(x * units_to_m) && std::isfinite(y * units_to_m);
+                for (auto p = a; p && *p; p += 2)
+                    definition.catalog_valid &= local(*p) == "x" || local(*p) == "y";
                 definition.local.via.position = point(a);
                 return;
             }
             if (name == "Xform") {
+                ++definition.transforms;
+                for (auto p = a; p && *p; p += 2)
+                    definition.catalog_valid &= local(*p) == "rotation" || local(*p) == "mirror" ||
+                                                local(*p) == "scaleFactor";
                 read_transform(a, definition.local);
                 return;
             }
@@ -2048,6 +2086,8 @@ struct Parser {
                 ++definition.references;
                 definition.primitive = value(a, "id");
                 definition.user = name == "UserPrimitiveRef";
+                for (auto p = a; p && *p; p += 2)
+                    definition.catalog_valid &= local(*p) == "id";
                 if (!definition.user) {
                     definition.primitive_slot = model.report.unsupported.size();
                     model.report.unsupported.push_back(
