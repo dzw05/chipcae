@@ -175,6 +175,10 @@ ResultV1 assess_v1(const InputV1& in) {
                            connected(f.copper);
         proven_features.push_back(proof);
         if (proof) {
+            // Connectivity proves positive geometric area; do not silently drop it
+            // when its double representation underflows.
+            if (area(f.copper, {0, 0, 2, 2}) == 0)
+                return reject("connection area underflow");
             if (via == in.model.vias.end() || via->padstack.empty() ||
                 via->plating_source.empty() || via->plating_reference.empty())
                 return reject("missing connection source");
@@ -235,7 +239,7 @@ ResultV1 assess_v1(const InputV1& in) {
         // Split exponents so neither multiplication nor division loses a representable result.
         const double through = *std::max_element(out.through_area.begin(), out.through_area.end());
         // Preserve the existing rejection contract for an overflowing physical numerator.
-        if (through > 1 && in.conductivity > std::numeric_limits<double>::max() / through)
+        if (!std::isfinite(in.conductivity * through))
             return reject("conductance overflow");
         int conductivity_exp = 0, area_exp = 0, length_exp = 0;
         const double conductivity_fraction = std::frexp(in.conductivity, &conductivity_exp);

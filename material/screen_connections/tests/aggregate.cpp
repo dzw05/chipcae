@@ -203,6 +203,16 @@ int main() {
     in.length = 1;
     reject("unrepresentable-conductance", in, "conductance underflow");
     in = base();
+    in.features[0].copper = {{0, 0, 1e-200, 1e-200}};
+    in.conductivity = 1e200;
+    in.length = 1;
+    reject("connected-area-underflow", in, "connection area underflow");
+    in = base();
+    in.features[0].copper = {{0, 0, 1.5, 2}};
+    in.conductivity = std::numeric_limits<double>::max() / 3;
+    in.length = 3;
+    reject("rounded-numerator-overflow", in, "conductance overflow");
+    in = base();
     in.projected = in.features[0].copper;
     run("already-projected-ring", in, {"V1"}, 2, 0, 0, 4);
     in = base();
@@ -388,7 +398,7 @@ int main() {
     in = base();
     in.model.layers[0].thickness_m = std::numeric_limits<double>::max();
     reject("cell-volume-overflow", in);
-    check(executed.size() == 77, "coverage manifest: all 77 vectors executed");
+    check(executed.size() == 79, "coverage manifest: all 79 vectors executed");
     rusage usage{};
     getrusage(RUSAGE_SELF, &usage);
     std::cout << "vectors=" << executed.size() << " failures=" << failures << " wall_s="
