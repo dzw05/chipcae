@@ -20,12 +20,21 @@ int main(int argc, char** argv) {
     try {
         if (argc != 4)
             throw std::runtime_error("usage: assembly_mesh_audit stack schema polyset");
-        const auto stack = checked(load_stack(argv[1], argv[2]));
+        auto stack = checked(load_stack(argv[1], argv[2]));
+        double dz = 1e9;
+        for (const auto& layer : stack.layers)
+            dz = std::min(dz, layer.thickness / layer.n_elem_min);
+        // Refine the discretization only; retain all physical interfaces and geometry.
+        for (auto& layer : stack.layers) {
+            layer.n_elem_min = static_cast<Local>(std::ceil(layer.thickness / dz));
+            std::cout << "Z_DIVISIONS " << layer.name << ' ' << layer.n_elem_min << '\n';
+        }
         const auto poly = checked(read_polyset(argv[3]));
         GridOptions options;
         options.nx = 16;
         options.ny = 16;
         options.levels = 1;
+        options.cell_budget = 2000000;
         const auto mesh = checked(build_tensor_grid(stack, options, poly));
         std::map<std::string, std::size_t> cells;
         std::map<std::string, double> volumes;
