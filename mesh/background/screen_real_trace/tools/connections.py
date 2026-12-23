@@ -103,8 +103,8 @@ def generate(layout, mapping, endpoints=None):
                     if not math.isclose(float(definition.attrib['diameter']) * scale, diameter,
                                         rel_tol=1e-12, abs_tol=1e-10):
                         raise ValueError('padstack diameter mismatch')
-                    endpoints = {p.attrib['layerRef'] for p in pad.findall('PadstackPadDef')}
-                    if not {first, last} <= endpoints:
+                    pad_layers = {p.attrib['layerRef'] for p in pad.findall('PadstackPadDef')}
+                    if not {first, last} <= pad_layers:
                         raise ValueError('padstack missing endpoint')
                     # Numeric comparison avoids dependence on JSON exponent spelling.
                     matches = []
