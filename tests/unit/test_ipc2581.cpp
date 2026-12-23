@@ -479,6 +479,79 @@ static bool geometry_acceptance() {
                               "</Polygon></Cutout></Contour></UserSpecial></Features>");
         present(m, "Cutout");
     });
+    run("ipc_padstack_layer_geometry", [&] {
+        const std::string defs =
+            "<DictionaryStandard><EntryStandard id='R'><RectCenter width='2' height='4'/>"
+            "</EntryStandard></DictionaryStandard><PadStackDef name='P'>"
+            "<PadstackPadDef layerRef='F.Cu'><Location x='1' y='0'/>"
+            "<StandardPrimitiveRef id='R'/></PadstackPadDef></PadStackDef>";
+        auto m = geometry_xml("<Pad padstackDefRef='P'><Location x='10' y='20'/>"
+                              "<Xform rotation='90' mirror='true'/></Pad>",
+                              defs);
+        area(m, 8);
+        absent(m, "PadstackPadDef");
+        absent(m, "StandardPrimitiveRef");
+        check(m.vias.empty(), "padstack artwork creates no drill");
+        for (const auto& poly : m.layers.front().polygons)
+            for (const auto& p : poly.points) {
+                check(p[0] >= 8000 && p[0] <= 12000 && p[1] >= 18000 && p[1] <= 20000,
+                      "definition offset is mirrored before instance rotation");
+            }
+        const auto wrong_layer =
+            geometry_xml("<Pad padstackDefRef='P'><Location x='10' y='20'/></Pad>",
+                         "<PadStackDef name='P'><PadstackPadDef layerRef='B.Cu'>"
+                         "<StandardPrimitiveRef id='R'/></PadstackPadDef></PadStackDef>");
+        no_copper(wrong_layer);
+        present(wrong_layer, "PadstackPadDef");
+        for (const auto* ref : {"missing", "R"}) {
+            const auto bad =
+                geometry_xml("<Pad padstackDefRef='P'><Location x='10' y='20'/></Pad>",
+                             std::string("<PadStackDef name='P'><PadstackPadDef layerRef='F.Cu'>") +
+                                 "<StandardPrimitiveRef id='" + ref +
+                                 "'/><UnknownShape/>"
+                                 "</PadstackPadDef></PadStackDef>");
+            no_copper(bad);
+            present(bad, "UnknownShape");
+            present(bad, "StandardPrimitiveRef");
+        }
+    });
+    run("ipc_padstack_user_hollow_and_equivalence", [&] {
+        const std::string defs =
+            "<DictionaryUser><EntryUser id='U'><UserSpecial><Circle diameter='2'>"
+            "<LineDesc lineWidth='0.2'/><FillDesc fillProperty='HOLLOW'/></Circle>"
+            "</UserSpecial></EntryUser></DictionaryUser><PadStackDef name='P'>"
+            "<PadstackPadDef layerRef='F.Cu'><Location x='0' y='0'/>"
+            "<UserPrimitiveRef id='U'/></PadstackPadDef></PadStackDef>";
+        const std::string instance = "<Pad padstackDefRef='P'><Location x='5' y='7'/>";
+        const auto implicit = geometry_xml(instance + "</Pad>", defs);
+        const auto explicit_pad = geometry_xml(instance + "<UserPrimitiveRef id='U'/></Pad>", defs);
+        long double twice = 0;
+        for (const auto& polygon : implicit.layers.front().polygons)
+            for (std::size_t i = 0; i < polygon.points.size(); ++i) {
+                const auto a = polygon.points[i];
+                const auto b = polygon.points[(i + 1) % polygon.points.size()];
+                twice +=
+                    static_cast<long double>(a[0]) * b[1] - static_cast<long double>(b[0]) * a[1];
+            }
+        const double signed_area =
+            std::abs(static_cast<double>(twice)) * implicit.dbu_m * implicit.dbu_m * 1e6 / 2;
+        check(std::abs(signed_area / (pi * (1.1 * 1.1 - .9 * .9)) - 1) <= 1e-3,
+              "padstack HOLLOW signed copper area");
+        check(std::abs(geometry_area(implicit, "F.Cu") - geometry_area(explicit_pad, "F.Cu")) <
+                  1e-10,
+              "equivalent explicit geometry is counted once");
+        absent(implicit, "PadstackPadDef");
+        absent(explicit_pad, "PadstackPadDef");
+        auto displaced = defs;
+        displaced.replace(displaced.find("x='0' y='0'"), 11, "x='1' y='0'");
+        const auto mismatch =
+            geometry_xml(instance + "<UserPrimitiveRef id='U'/></Pad>", displaced);
+        present(mismatch, "PadstackPadDef");
+        area(mismatch, geometry_area(explicit_pad, "F.Cu"));
+        const auto duplicate = geometry_xml(instance + "</Pad>", defs + defs);
+        present(duplicate, "PadstackPadDef");
+        no_copper(duplicate);
+    });
     run("ipc_padstackdef_user_primitive_silent", [&] {
         auto m =
             geometry_xml("",
