@@ -722,7 +722,7 @@ struct Mapper {
         Via v;
         v.outer_radius_dbu = radii.outer;
         v.inner_radius_dbu = radii.inner;
-        v.position = {pos.x, pos.y};
+        v.position = {static_cast<double>(pos.x), static_cast<double>(pos.y)};
         v.start_layer = model.layers[span.start].name;
         v.end_layer = model.layers[span.end].name;
         for (auto i = std::min(span.start, span.end) + 1; i < std::max(span.start, span.end); ++i)
@@ -946,7 +946,14 @@ void augment_drills(const OdbJob& job, const ImportReport& parser_report, EcadMo
             const double angle = length > 0 ? slot_angle(pad, s) : 0;
             if (!plating) {
                 model.vias_missing_plating.push_back(
-                    {new_id(), start, end, {pos.x, pos.y}, diameter, index, length, angle});
+                    {new_id(),
+                     start,
+                     end,
+                     {static_cast<double>(pos.x), static_cast<double>(pos.y)},
+                     diameter,
+                     index,
+                     length,
+                     angle});
                 ++index;
                 pending_slot |= !circle;
                 continue;

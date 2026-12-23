@@ -39,7 +39,8 @@ struct ImportReport {
 // Thickness >= radius denotes solid fill; absent thickness is reported unsupported.
 struct Via {
     std::string id, padstack, start_layer, end_layer;
-    std::array<std::int64_t, 2> position{};
+    // Continuous drill center in DBU; polygon vertices remain integer coordinates.
+    std::array<double, 2> position{};
     double outer_radius_dbu = 0, inner_radius_dbu = 0;
     std::vector<std::size_t> dielectric_layers;
     std::string plating_source{};
@@ -51,10 +52,13 @@ struct Via {
     // radii. Round holes have zero straight length and ignore the angle.
     double slot_length_dbu = 0;
     double slot_angle_rad = 0; // Major axis, counter-clockwise from +x.
+    std::string net{};
+    std::uint64_t source_line = 0;
 };
 struct PendingVia {
     std::string id, start_layer, end_layer;
-    std::array<std::int64_t, 2> position{};
+    // Continuous drill center in DBU; polygon vertices remain integer coordinates.
+    std::array<double, 2> position{};
     double diameter_dbu = 0; // Twice the outer end-arc radius for slots.
     std::size_t parse_index = 0;
     double slot_length_dbu = 0;
@@ -71,6 +75,10 @@ struct Component {
     bool mirror = false;
     Polygon outline;
     std::vector<ComponentPad> pads;
+    // Opposite-side package view, already mirrored in the package definition.
+    // Both outlines use board coordinates after the component placement transform.
+    Polygon other_side_outline;
+    double other_side_outline_width_m = 0;
 };
 struct ViaFraction {
     std::size_t layer = 0;
@@ -79,6 +87,13 @@ struct ViaFraction {
     double fraction = 0;
     std::size_t via_count = 0;
 };
+struct PadCopperSource {
+    std::string padstack, net, layer;
+    std::array<double, 2> position{};
+    Polygon polygon;
+    std::uint64_t line = 0;
+    double circle_radius_m = 0; // Zero means an unsupported analytic source shape.
+};
 struct EcadModel {
     std::string id = "ipc2581";
     double dbu_m = 1e-6;
@@ -86,6 +101,7 @@ struct EcadModel {
     Polygon outline;
     ImportReport report;
     std::vector<Via> vias;
+    std::vector<PadCopperSource> pad_copper_sources;
     std::vector<Component> components;
     // Import initializes one bounding cell per crossed dielectric layer.
     std::vector<ViaFraction> via_fractions;

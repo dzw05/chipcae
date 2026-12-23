@@ -69,6 +69,31 @@ int main() try {
         stack, poly, {}, k, Grid{{0, 16}, {0, 1}, {0, 1}}, Kind::diag3, "synthetic", input);
     check(bool(coarse) && coarse.value().one_to_many == 0 && coarse.value().duplicated_holes == 0,
           "disjoint holes sharing one cell");
+    auto observed = input;
+    observed.rings.clear();
+    for (std::size_t i = 0; i < 8; ++i) {
+        PolysetLayer shape{"L1", {0}, {}};
+        for (std::size_t ring = 2 * i; ring < 2 * i + 2; ++ring) {
+            const auto begin = static_cast<std::size_t>(poly.layers[0].ring_offsets[ring]) * 2;
+            const auto end = static_cast<std::size_t>(poly.layers[0].ring_offsets[ring + 1]) * 2;
+            shape.coordinates.insert(shape.coordinates.end(),
+                                     poly.layers[0].coordinates.begin() + begin,
+                                     poly.layers[0].coordinates.begin() + end);
+            shape.ring_offsets.push_back(static_cast<std::int64_t>(shape.coordinates.size() / 2));
+        }
+        observed.sources.push_back({std::move(shape), i});
+    }
+    const auto sources =
+        map_traces_attributed(stack, poly, {}, k, grid, Kind::diag3, "synthetic", observed);
+    check(bool(sources) &&
+              sources.value().mapping.projection.fraction == plain.value().projection.fraction &&
+              sources.value().mapping.signature == plain.value().signature,
+          "source observers changed formal mapping");
+    for (const auto& hole : sources.value().holes)
+        close(hole.consumed_m3, .75);
+    observed.sources[0].hole = 8;
+    check(!map_traces_attributed(stack, poly, {}, k, grid, Kind::diag3, "synthetic", observed),
+          "invalid observer owner accepted");
     input.rings.pop_back();
     input.rings.pop_back();
     input.rings.push_back({"L1", 1, 1});

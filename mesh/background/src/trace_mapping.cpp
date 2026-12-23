@@ -69,6 +69,7 @@ struct Ring {
     bool oblique = false;
     Point low, high;
     std::vector<std::size_t> owners{};
+    bool observer = false;
 };
 struct LayerData {
     double bottom, top, base, metal;
@@ -251,6 +252,19 @@ std::vector<LayerData> prepare(const StackModel& stack,
             data.add(c.section, poly.dbu_m, false);
         }
     }
+    if (attribution)
+        for (const auto& source : attribution->sources) {
+            require(index.contains(source.shape.name) && source.hole < attribution->holes.size(),
+                    "invalid diagnostic source ownership");
+            auto& data = layers[index.at(source.shape.name)];
+            const auto begin = data.rings.size();
+            std::map<std::size_t, std::vector<std::size_t>> owners;
+            for (std::size_t i = 1; i < source.shape.ring_offsets.size(); ++i)
+                owners[i - 1] = {source.hole};
+            data.add(source.shape, poly.dbu_m, false, owners);
+            for (auto i = begin; i < data.rings.size(); ++i)
+                data.rings[i].observer = true;
+        }
     split_shared_edges(layers);
     return layers;
 }
@@ -290,6 +304,7 @@ struct Segment {
     Point a, b;
     size_t slice, group;
     const std::vector<std::size_t>* owners = nullptr;
+    bool observer = false;
     Wide at(size_t axis, Wide u) const { return copper_detail::canonical_at(a, b, axis, u); }
 };
 struct Crossing {
@@ -412,9 +427,11 @@ Wide sweep(const std::vector<Segment>& edges,
             advance(height);
             auto& count = winding[edge->group];
             auto& active = states[edge->slice].active;
-            active -= count != 0;
-            count += edge->a[axis] < edge->b[axis] ? 1 : -1;
-            active += count != 0;
+            if (!edge->observer) {
+                active -= count != 0;
+                count += edge->a[axis] < edge->b[axis] ? 1 : -1;
+                active += count != 0;
+            }
             if (attribute && axis == 0 && edge->owners)
                 for (auto owner : *edge->owners)
                     owner_winding[edge->slice][owner] += edge->a[axis] < edge->b[axis] ? 1 : -1;
@@ -485,8 +502,8 @@ Coverage clip(Point low,
         auto prev = path.back();
         Wide twice = 0;
         for (auto p : path) {
-            edges.push_back({prev, p, j, group, &ring->owners});
-            if (analyze)
+            edges.push_back({prev, p, j, group, &ring->owners, ring->observer});
+            if (analyze && !ring->observer)
                 slices[j].observe_edge(prev, p, {high[0] - low[0], high[1] - low[1]});
             twice += prev[0] * p[1] - prev[1] * p[0];
             prev = p;
@@ -885,6 +902,11 @@ Expected<AttributedMapping> map_traces_attributed(const StackModel& stack,
         build(stack, poly, columns, conductivity, grid, kind, raw_layout, nullptr, &input, &result);
     if (!mapping)
         return mapping.error();
+    if (!input.sources.empty()) {
+        mapping = map_traces(stack, poly, columns, conductivity, grid, kind, raw_layout);
+        if (!mapping)
+            return mapping.error();
+    }
     result.mapping = std::move(mapping.value());
     for (const auto& hole : result.holes) {
         result.one_to_many += hole.cells_m3.size() > 1;

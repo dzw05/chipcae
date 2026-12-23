@@ -1,7 +1,10 @@
+#include "boundary.hpp"
 #include "source.hpp"
 
 #include <cmath>
+#include <iomanip>
 #include <numeric>
+#include <sstream>
 
 namespace chipcae::solvers::struct_thermal::detail {
 namespace {
@@ -49,6 +52,10 @@ Load load(const Problem& p, const Options& o, std::size_t id) {
 } // namespace
 
 mesh::Expected<Result> audit(const Problem& p, const Options& o, Result&& r, Timing* timing) {
+    if (p.boundaries.size() != 6)
+        return mesh::Error{"boundary", "six declarations required"};
+    if (auto e = validate_boundaries(p))
+        return *e;
     Timer stage(detailed(timing), "intersections");
     auto& a = r.balance;
     long double input = 0;
@@ -76,16 +83,43 @@ mesh::Expected<Result> audit(const Problem& p, const Options& o, Result&& r, Tim
         const auto& axis = *axes[d];
         const double other = area / (.5 * (axis[i + 2] - axis[i + 1]) / conductivity(t, d));
         const double u = r.rise[c];
-        const long double v = u + (static_cast<long double>(r.rise[t]) - u) * other / (g + other);
-        return Triple{double(v), double(g * (u - v)), double(other * (r.rise[t] - v))};
+        const long double difference = static_cast<long double>(r.rise[t]) - u;
+        const long double sum = static_cast<long double>(g) + other;
+        // Represent the common face by its offsets from each cell. Subtracting
+        // the reconstructed absolute face temperature loses the smaller drop
+        // when the two half-cell conductances have very different magnitudes.
+        // Evaluate both outward fluxes independently from that same face.
+        const long double from_owner = difference * (other / sum);
+        const long double from_neighbor = -difference * (g / sum);
+        return Triple{
+            double(u + from_owner), double(-g * from_owner), double(-other * from_neighbor)};
     };
 
-    const double ambient = p.ambient_K - p.bottom_K;
+    // Generalize main's long-double Robin face recovery to each declared side.
+    auto boundary = [&](const Boundary& bc, double u, double area, double g) {
+        if (bc.kind == BoundaryKind::adiabatic)
+            return Triple{u, 0, 0};
+        const double ambient = bc.temperature_K - p.bottom_K;
+        if (bc.kind == BoundaryKind::fixed)
+            return Triple{ambient, g * (u - ambient), 0};
+        const long double convection = static_cast<long double>(bc.h) * area;
+        const long double delta = (static_cast<long double>(u) - ambient) * g / (g + convection);
+        const long double v = static_cast<long double>(ambient) + delta;
+        const double q = double(convection * delta);
+        return Triple{double(v), q, std::abs(q - double(g * (u - v)))};
+    };
+
     const std::size_t nx = p.x.size() - 1;
     const std::size_t slabs =
         o.face ? 1 : std::min<std::size_t>(nx, Kokkos::DefaultHostExecutionSpace().concurrency());
     std::vector<Balance> partial(slabs);
-    Field lower(nx * ny), upper(nx * ny);
+
+    std::array<Field, 6> exterior;
+    for (int d = 0; d < 3; ++d) {
+        const auto count = d == 0 ? ny * nz : d == 1 ? nx * nz : nx * ny;
+        exterior[2 * d].resize(count);
+        exterior[2 * d + 1].resize(count);
+    }
     auto sweep = [&](std::size_t slab) {
         Balance local;
         const auto first = slab * nx / slabs;
@@ -114,12 +148,15 @@ mesh::Expected<Result> audit(const Problem& p, const Options& o, Result&& r, Tim
                 const double area = width[(d + 1) % 3] * width[(d + 2) % 3];
                 const double g = area / (.5 * width[d] / conductivity(c, d));
                 if (i == 0) {
-                    double q = d == 2 ? g * u : 0;
-                    if (d == 2)
-                        lower[c / nz] = q;
+                    auto bc = p.boundaries[2 * d];
+                    const auto [v, q, robin_error] = boundary(bc, u, area, g);
+                    local.max_robin_error_W = std::max(local.max_robin_error_W, robin_error);
+                    exterior[2 * d][d == 0   ? c % (ny * nz)
+                                    : d == 1 ? pos[0] * nz + pos[2]
+                                             : c / nz] = q;
                     a.cell_W[c] += q;
                     if (o.face)
-                        o.face({c, d, int(2 * d + 1), d == 2 ? 0 : u, q, 0});
+                        o.face({c, d, int(2 * d + 1), v, q, 0});
                 }
                 if (i + 2 < axis.size()) {
                     const auto t = c + step[d];
@@ -131,19 +168,15 @@ mesh::Expected<Result> audit(const Problem& p, const Options& o, Result&& r, Tim
                     if (o.face)
                         o.face({c, d, 0, v, q, back});
                 } else {
-                    const long double convection = static_cast<long double>(p.h) * area;
-                    const long double delta =
-                        d == 2 ? (static_cast<long double>(u) - ambient) * g / (g + convection) : 0;
-                    const long double v = d == 2 ? static_cast<long double>(ambient) + delta : u;
-                    double q = d == 2 ? double(convection * delta) : 0;
+                    auto bc = p.boundaries[2 * d + 1];
+                    const auto [v, q, robin_error] = boundary(bc, u, area, g);
+                    local.max_robin_error_W = std::max(local.max_robin_error_W, robin_error);
+                    exterior[2 * d + 1][d == 0   ? c % (ny * nz)
+                                        : d == 1 ? pos[0] * nz + pos[2]
+                                                 : c / nz] = q;
                     a.cell_W[c] += q;
-                    if (d == 2) {
-                        upper[c / nz] = q;
-                        local.max_robin_error_W =
-                            std::max(local.max_robin_error_W, std::abs(q - double(g * (u - v))));
-                    }
                     if (o.face)
-                        o.face({c, d, int(2 * d + 2), double(v), q, 0});
+                        o.face({c, d, int(2 * d + 2), v, q, 0});
                 }
             }
             double defect = std::abs(a.cell_W[c]);
@@ -163,9 +196,7 @@ mesh::Expected<Result> audit(const Problem& p, const Options& o, Result&& r, Tim
     else
         Kokkos::parallel_for("audit x slabs", HostRange(0, slabs), sweep);
 
-    // Preserve the original long double addition order and first maximum.
-    const auto bottom = std::accumulate(lower.begin(), lower.end(), 0.L);
-    const auto top = std::accumulate(upper.begin(), upper.end(), 0.L);
+    // Preserve the original first maximum across slabs.
     for (const auto& local : partial) {
         if (!std::isfinite(local.max_cell_W))
             return mesh::Error{"audit", "nonfinite flux"};
@@ -177,13 +208,24 @@ mesh::Expected<Result> audit(const Problem& p, const Options& o, Result&& r, Tim
         a.max_robin_error_W = std::max(a.max_robin_error_W, local.max_robin_error_W);
     }
     stage.next("audit_gate");
-    a.side_W[4] = double(bottom);
-    a.side_W[5] = double(top);
-    a.external_W = double(bottom + top);
-    a.global_W = double(bottom + top - a.injected_W);
+    long double external = 0;
+    for (int side = 0; side < 6; ++side) {
+        const auto sum = std::accumulate(exterior[side].begin(), exterior[side].end(), 0.L);
+        a.side_W[side] = double(sum);
+        external += sum;
+    }
+    a.external_W = double(external);
+    a.global_W = double(external - a.injected_W);
     if (!(a.max_robin_error_W < 1e-8 && a.max_cell_W < 1e-8 && std::abs(a.global_W) < 1e-9 &&
-          std::abs(a.injected_W - a.input_W) < 1e-9))
-        return mesh::Error{"audit", "heat balance failed"};
+          std::abs(a.injected_W - a.input_W) < 1e-9)) {
+        std::ostringstream message;
+        message << std::setprecision(17) << "heat balance failed; input_W=" << a.input_W
+                << "; injected_W=" << a.injected_W << "; external_W=" << a.external_W
+                << "; global_W=" << a.global_W << "; max_cell_W=" << a.max_cell_W
+                << "; max_robin_error_W=" << a.max_robin_error_W
+                << "; original_relative_residual=" << r.true_relative_residual;
+        return mesh::Error{"audit", message.str()};
+    }
     return std::move(r);
 }
 } // namespace chipcae::solvers::struct_thermal::detail

@@ -17,9 +17,14 @@ struct RingOwnership {
     std::string layer; // Polyset layer name, not stack index.
     std::size_t ring = 0, hole = 0;
 };
+struct SourceOwnership {
+    PolysetLayer shape; // Original pre-union source; same DBU as the formal polyset.
+    std::size_t hole = 0;
+};
 struct AttributionInput {
     std::vector<HoleIdentity> holes;
     std::vector<RingOwnership> rings;
+    std::vector<SourceOwnership> sources;
 };
 struct HoleConsumption {
     // Native (i*ny+j)*nz+k indices, ascending; each cell occurs once.
