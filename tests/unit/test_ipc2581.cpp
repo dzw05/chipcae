@@ -509,6 +509,23 @@ static bool geometry_acceptance() {
                          defs);
         present(shifted, "StandardPrimitiveRef");
     });
+    run("ipc_pin_circle_rotation_equivalence", [&] {
+        const std::string defs =
+            "<DictionaryStandard><EntryStandard id='D'><Circle diameter='2'/></EntryStandard>"
+            "</DictionaryStandard><Package name='K'><Pin number='1'><Location x='0' y='0'/>"
+            "<Xform rotation='45'/><StandardPrimitiveRef id='D'/></Pin></Package>"
+            "<Component refDes='U1' packageRef='K'><Location x='11' y='22'/></Component>";
+        const auto good =
+            geometry_xml("<Pad><Location x='11' y='22'/><StandardPrimitiveRef id='D'/>"
+                         "<PinRef componentRef='U1' pin='1'/></Pad>",
+                         defs);
+        absent(good, "StandardPrimitiveRef");
+        area(good, pi);
+        present(geometry_xml("<Pad><Location x='11.001' y='22'/><StandardPrimitiveRef id='D'/>"
+                             "<PinRef componentRef='U1' pin='1'/></Pad>",
+                             defs),
+                "StandardPrimitiveRef");
+    });
     run("ipc_pinref_copper_mask_pair", [&] {
         const std::string defs =
             "<DictionaryStandard><EntryStandard id='D'><Circle diameter='2'/></EntryStandard>"

@@ -850,6 +850,8 @@ struct Parser {
                             continue;
                         }
                         placement.via.position = component.position;
+                        placement.source_center_m = {component_origins[ci][0] * model.dbu_m,
+                                                     component_origins[ci][1] * model.dbu_m};
                         placement.rotation = component.rotation_degrees;
                         placement.mirror = component.mirror;
                     }
@@ -894,6 +896,35 @@ struct Parser {
                 if (!valid) {
                     complete = false;
                     continue;
+                }
+                if (d.pin_definition && circles.contains(d.primitive)) {
+                    // A circle is invariant under rotation/reflection. Transform its
+                    // source center before tessellating, rather than rotating already
+                    // rounded vertices (which can create spurious one-DBU XOR slivers).
+                    double x = d.local.source_center_m[0] / model.dbu_m;
+                    const double y = d.local.source_center_m[1] / model.dbu_m;
+                    if (placement.mirror)
+                        x = -x;
+                    const double angle = placement.rotation * std::numbers::pi / 180;
+                    const SourcePoint center{placement.source_center_m[0] / model.dbu_m +
+                                                 x * std::cos(angle) - y * std::sin(angle),
+                                             placement.source_center_m[1] / model.dbu_m +
+                                                 x * std::sin(angle) + y * std::cos(angle)};
+                    bool same_center = true;
+                    for (std::size_t axis = 0; axis < 2; ++axis) {
+                        const double actual = p.source_center_m[axis] / model.dbu_m;
+                        same_center &=
+                            std::isfinite(center[axis]) &&
+                            std::abs(center[axis] - actual) <=
+                                1e-8 + 1e-14 * std::max(std::abs(center[axis]), std::abs(actual));
+                    }
+                    if (!same_center) {
+                        complete = false;
+                        continue;
+                    }
+                    transformed = {circle_polygon({static_cast<double>(p.via.position[0]),
+                                                   static_cast<double>(p.via.position[1])},
+                                                  circles.at(d.primitive) / 2)};
                 }
                 const auto candidate = to_paths(transformed, false);
                 const auto existing = pad_geometry.find(i);
@@ -1741,6 +1772,7 @@ struct Parser {
                 definition.valid &=
                     finite_number(attr(a, "x"), x) && finite_number(attr(a, "y"), y);
                 definition.local.via.position = point(a);
+                definition.local.source_center_m = {x * units_to_m, y * units_to_m};
             } else if (name == "Xform") {
                 read_transform(a, definition.local);
                 return;
