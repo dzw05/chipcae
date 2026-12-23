@@ -70,6 +70,11 @@ for shape, accepted in (
         ('<Circle diameter="nan"/>', False),
         ('<Circle diameter="inf"/>', False),
         ('<Circle diameter="1e999"/>', False),
+        ('''<RectCenter width="2" height="4"/>''', True),
+        ('<RectCenter height="4"/>', False),
+        ('<RectCenter width="0" height="4"/>', False),
+        ('<RectCenter width="nan" height="4"/>', False),
+        ('<RectCenter width="2" height="inf"/>', False),
         ('<UnknownPrimitive/>', False)):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -105,3 +110,36 @@ with tempfile.TemporaryDirectory() as tmp:
     assert result.returncode != 0, result.stdout + result.stderr
     assert 'UNSUPPORTED' in result.stdout + result.stderr, result.stderr
     print('SPR missing reference: absent rejected', flush=True)
+
+# Rectangle instances preserve area under rotation and duplicate union.
+for rotation, copies in ((0, 1), (90, 1), (0, 2)):
+    with tempfile.TemporaryDirectory() as tmp:
+        import re
+        root = Path(tmp)
+        manifest = generate.board(root / 'source', 'ring')
+        # Isolate artwork area from the fixture's supplemental via column.
+        manifest['connections'] = []
+        manifest['grid_m']['x'] = [0, 6e-6]
+        manifest['grid_m']['y'] = [0, 6e-6]
+        board = root / 'source' / 'board.xml'
+        definition = ('<DictionaryStandard><EntryStandard id="rectangle-test">'
+                      '<RectCenter width="2" height="4"/>'
+                      '</EntryStandard></DictionaryStandard>')
+        pad = (f'<Pad padstackDefRef=""><Xform rotation="{rotation}"/><Location x="3" y="3"/>'
+               '<StandardPrimitiveRef id="rectangle-test"/></Pad>')
+        xml = board.read_text().replace('<CadData>', '<CadData>' + definition)
+        xml = re.sub(r'<LayerFeature layerRef="L2">.*?</LayerFeature>',
+                     '<LayerFeature layerRef="L2"><Set>' + pad * copies +
+                     '</Set></LayerFeature>', xml)
+        board.write_text(xml)
+        manifest['originals'] = [generate.file_ref(board)]
+        path = root / 'source' / 'manifest.json'
+        path.write_text(json.dumps(manifest))
+        result = subprocess.run([sys.argv[2], '--manifest', str(path),
+                                 '--output', str(root / 'out')], capture_output=True, text=True)
+        assert result.returncode == 0, result.stdout + result.stderr
+        report = json.loads((root / 'out' / 'evidence.json').read_text())
+        data = (root / 'out' / report['arrays']['fraction']['path']).read_bytes()
+        fractions = struct.unpack('<' + 'd' * (len(data) // 8), data)
+        assert abs(fractions[1] - 8 / 36) <= 1e-10 + 5.5e-6 * (8 / 36), fractions
+        print(f'SPR rectangle rotation={rotation} copies={copies} area=8 um2', flush=True)

@@ -284,7 +284,32 @@ struct Parser {
             if (oval && !pad.oval_transform_supported)
                 continue;
             // Equal dimensions use the established Circle vertices, independent of rotation.
-            if (!oval || artwork.width == artwork.height) {
+            if (artwork.shape == Artwork::Shape::rectangle) {
+                if (!pad.oval_transform_supported)
+                    continue;
+                const double angle = std::remainder(pad.rotation, 360.0) * std::acos(-1.0) / 180;
+                const double c = std::cos(angle), sn = std::sin(angle);
+                Clipper2Lib::Path64 ring;
+                bool invalid = false;
+                for (const auto& corner :
+                     std::array<std::array<double, 2>, 4>{{{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}}) {
+                    const double x = corner[0] * artwork.width / 2;
+                    const double y = corner[1] * artwork.height / 2;
+                    const double px = center[0] + x * c - y * sn;
+                    const double py = center[1] + x * sn + y * c;
+                    constexpr double limit = static_cast<double>(Clipper2Lib::MAX_COORD);
+                    if (!std::isfinite(px) || !std::isfinite(py) || std::abs(px) >= limit ||
+                        std::abs(py) >= limit) {
+                        invalid = true;
+                        break;
+                    }
+                    ring.push_back({std::llround(px), std::llround(py)});
+                }
+                if (invalid || ring.size() != 4 || std::abs(Clipper2Lib::Area(ring)) < 1.0)
+                    continue;
+                for (const auto& v : ring)
+                    polygon.points.push_back({v.x, v.y});
+            } else if (!oval || artwork.width == artwork.height) {
                 const double radius = oval ? artwork.width / 2 : artwork.radius;
                 Clipper2Lib::Path64 ring;
                 bool invalid = false;
@@ -516,7 +541,7 @@ struct Parser {
     struct Oval {
         double width, height;
     };
-    std::map<std::string, Oval> ovals;
+    std::map<std::string, Oval> ovals, rectangles;
     std::set<std::string> oval_ids;
     std::string standard;
     struct CircleUse {
@@ -530,7 +555,7 @@ struct Parser {
     struct Artwork {
         std::size_t pad, use;
         double radius;
-        enum class Shape { circle, oval } shape = Shape::circle;
+        enum class Shape { circle, oval, rectangle } shape = Shape::circle;
         double width = 0, height = 0;
         double radius_m = 0;
     };
@@ -1548,6 +1573,15 @@ struct Parser {
                 return;
             }
             model.report.unsupported.push_back({"IMPORT_UNSUPPORTED_ELEMENT", name, line_number()});
+        } else if (name == "RectCenter" && parent == "EntryStandard" && !standard.empty() &&
+                   path.size() >= 3 && path[path.size() - 3] == "DictionaryStandard") {
+            Oval dimensions{};
+            if (read_oval(a, dimensions)) {
+                rectangles[standard] = dimensions;
+                standard_entries.back().consumed = true;
+            } else
+                model.report.unsupported.push_back(
+                    {"IMPORT_UNSUPPORTED_ELEMENT", name, line_number()});
         } else if (name == "StandardPrimitiveRef") {
             const auto slot = model.report.unsupported.size();
             model.report.unsupported.push_back({"IMPORT_UNSUPPORTED_ELEMENT", name, line_number()});
@@ -1569,7 +1603,15 @@ struct Parser {
                                                 0,
                                                 0,
                                                 circle_diameters_m[id] / 2});
-                else if (in_pad && ovals.count(id)) {
+                else if (in_pad && rectangles.count(id)) {
+                    const auto& rectangle = rectangles.at(id);
+                    deferred_artwork.push_back({pending.size() - 1,
+                                                circle_uses.size() - 1,
+                                                0,
+                                                Artwork::Shape::rectangle,
+                                                rectangle.width,
+                                                rectangle.height});
+                } else if (in_pad && ovals.count(id)) {
                     const auto& oval = ovals.at(id);
                     deferred_artwork.push_back({pending.size() - 1,
                                                 circle_uses.size() - 1,
