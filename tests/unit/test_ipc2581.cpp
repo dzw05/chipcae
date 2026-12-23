@@ -404,6 +404,15 @@ static bool geometry_acceptance() {
               "hollow ring signed area");
         check(std::abs(geometry_area(a, "F.Cu") - geometry_area(b, "F.Cu")) <= 1e-10,
               "explicit/reference stroke equivalence");
+        check(a.layers.front().polygons.size() == b.layers.front().polygons.size(),
+              "explicit/reference contour count");
+        for (std::size_t i = 0;
+             i < a.layers.front().polygons.size() && i < b.layers.front().polygons.size();
+             ++i)
+            check(a.layers.front().polygons[i].points == b.layers.front().polygons[i].points,
+                  "explicit/reference vertices");
+        const auto wide = geometry_xml(body, dictionary("<LineDesc lineWidth='3'/>"));
+        area(wide, pi * 2.5 * 2.5);
         for (const auto& layer : a.layers)
             for (const auto& polygon : layer.polygons)
                 for (const auto& point : polygon.points) {
