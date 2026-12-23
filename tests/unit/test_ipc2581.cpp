@@ -497,11 +497,24 @@ static bool geometry_acceptance() {
                          "</EntryStandard></DictionaryStandard>");
         check(std::abs(geometry_area(m, "F.Cu") - geometry_area(explicit_only, "F.Cu")) < 1e-10,
               "conflicting definition adds no copper to explicit Pad");
-        bool conflict = false;
-        for (const auto& u : m.report.unsupported)
-            if (u.element == "PadstackPadDef")
-                conflict = u.context.find("padstack-outline-conflict") == 0;
-        check(conflict, "conflicting definition retains source diagnostic and reason");
+        absent(m, "PadstackPadDef");
+        // IPC-2581C 8.2.3.10.3: the Pad Feature is its individual image.
+        // The stack definition is linkage, not an additional copper image.
+        const auto unresolved = geometry_xml("<Pad padstackDefRef='P'><Location x='5' y='7'/>"
+                                             "<StandardPrimitiveRef id='UNKNOWN'/></Pad>",
+                                             defs);
+        present(unresolved, "PadstackPadDef");
+        const auto ambiguous =
+            geometry_xml("<Pad padstackDefRef='P'><Location x='5' y='7'/>"
+                         "<StandardPrimitiveRef id='C'/><StandardPrimitiveRef id='C'/></Pad>",
+                         defs);
+        present(ambiguous, "PadstackPadDef");
+        const auto transformed =
+            geometry_xml("<Pad padstackDefRef='P'><Xform rotation='45' mirror='true'/>"
+                         "<Location x='5' y='7'/><StandardPrimitiveRef id='C'/></Pad>",
+                         defs);
+        absent(transformed, "PadstackPadDef");
+        area(transformed, geometry_area(explicit_only, "F.Cu"));
         auto wrong_layer = defs;
         wrong_layer.replace(wrong_layer.find("layerRef='F.Cu'"), 15, "layerRef='B.Cu'");
         const auto missing = geometry_xml("<Pad padstackDefRef='P'><Location x='5' y='7'/>"

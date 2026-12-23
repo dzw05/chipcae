@@ -9,6 +9,7 @@
 #include <cmath>
 #include <expat.h>
 #include <fstream>
+#include <iostream>
 #include <limits>
 #include <map>
 #include <memory>
@@ -748,6 +749,13 @@ struct Parser {
         };
         std::map<Key, std::size_t> definition_counts;
         std::map<Key, std::vector<std::size_t>> instances;
+        std::vector<std::size_t> feature_counts(pending.size()), modeled_features(pending.size());
+        for (const auto& use : circle_uses)
+            if (use.pad < pending.size()) {
+                ++feature_counts[use.pad];
+                if (use.modeled)
+                    ++modeled_features[use.pad];
+            }
         for (const auto& d : pad_geometry_definitions)
             ++definition_counts[key(d)];
         for (std::size_t i = 0; i < pending.size(); ++i) {
@@ -842,7 +850,7 @@ struct Parser {
                     continue;
             }
             bool used = false, complete = true;
-            std::size_t compared = 0, conflicts = 0;
+            std::size_t compared = 0, conflicts = 0, overrides = 0;
             for (const auto i : instances[key(d)]) {
                 auto& p = pending[i];
                 const auto layer = layer_index.find(p.layer);
@@ -947,8 +955,37 @@ struct Parser {
                                           to_paths(existing->second, false),
                                           Clipper2Lib::FillRule::NonZero)
                              .empty()) {
-                        complete = false;
-                        ++conflicts;
+                        // IPC-2581C 8.2.3.10.3: Pad's Feature specifies the individual
+                        // image; padstackDefRef links its stack/layer characteristics.
+                        // A resolved explicit image supersedes the stack's template,
+                        // without emitting the template as additional copper. Pin
+                        // proofs still require exact contour equality. Require a
+                        // unique feature and coincident source origins for linkage.
+                        double x = d.local.source_center_m[0];
+                        const double y = d.local.source_center_m[1];
+                        if (p.mirror)
+                            x = -x;
+                        const double angle = p.rotation * std::numbers::pi / 180;
+                        const SourcePoint center{
+                            p.source_center_m[0] + x * std::cos(angle) - y * std::sin(angle),
+                            p.source_center_m[1] + x * std::sin(angle) + y * std::cos(angle)};
+                        bool same_center = true;
+                        for (std::size_t axis = 0; axis < 2; ++axis) {
+                            const double expected = center[axis] / model.dbu_m;
+                            const double actual = p.source_center_m[axis] / model.dbu_m;
+                            same_center &=
+                                std::isfinite(expected) &&
+                                std::abs(expected - actual) <=
+                                    1e-8 + 1e-14 * std::max(std::abs(expected), std::abs(actual));
+                        }
+                        if (!d.pin_definition && p.artwork && p.locations == 1 &&
+                            p.location_valid && feature_counts[i] == 1 &&
+                            modeled_features[i] == 1 && same_center)
+                            ++overrides;
+                        else {
+                            complete = false;
+                            ++conflicts;
+                        }
                     } else if (d.pin_definition)
                         proven_pin_geometry.insert(i);
                 } else if (p.artwork || d.pin_definition) {
@@ -960,6 +997,13 @@ struct Parser {
                 }
             }
             if (used && complete) {
+                if (!d.pin_definition && d.slot != no_slot)
+                    std::clog << "IMPORT_GEOMETRY_CHECK line="
+                              << model.report.unsupported[d.slot].line
+                              << " padstack-instance-image; owner=" << d.owner
+                              << "; layer=" << d.layer << "; compared=" << compared
+                              << "; conflicts=" << conflicts << "; overrides=" << overrides
+                              << "; evidence=IPC-2581C-8.2.3.10.3\n";
                 if (d.slot != no_slot)
                     model.report.unsupported[d.slot] = {};
                 if (d.primitive_slot != no_slot)
