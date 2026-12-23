@@ -65,10 +65,15 @@ struct Parser {
         double diameter = 0, rotation = 0;
         bool oval_transform_supported = true;
         bool plated = true, artwork = false, mirror = false;
-        std::string component_ref, pin_ref;
+        std::string component_ref, pin_ref, net;
+        std::vector<std::size_t> pin_slots;
+        unsigned locations = 0;
+        bool location_valid = true;
         std::size_t pin_refs = 0;
     };
     std::vector<Pending> pending;
+    std::string set_net;
+    std::set<std::size_t> proven_pin_geometry, paired_pads;
     struct PadDefinitionGeometry {
         std::string owner, layer, primitive;
         Pending local;
@@ -396,6 +401,11 @@ struct Parser {
             circle_uses[artwork.use].modeled = true;
         }
         resolve_padstack_geometry();
+        resolve_pin_pairs();
+        for (const auto& use : circle_uses)
+            if (use.pad < pending.size() && pending[use.pad].pin_refs &&
+                !paired_pads.contains(use.pad))
+                opening_spr_slots.erase(use.slot);
         resolve_metadata();
         resolve_slots();
         for (const auto& use : circle_uses)
@@ -664,6 +674,61 @@ struct Parser {
     }
 
     // A definition is consumed only after every matching layer instance has geometry evidence.
+    // The net belongs to the uniquely placed copper instance, never to the mask.
+    // Keep the source slots until all geometry and ownership checks have succeeded.
+    void resolve_pin_pairs() {
+        using Key = std::pair<std::string, std::string>;
+        std::map<Key, std::vector<std::size_t>> groups;
+        std::map<std::size_t, std::vector<const CircleUse*>> uses;
+        for (const auto& use : circle_uses)
+            if (use.pad < pending.size())
+                uses[use.pad].push_back(&use);
+        for (std::size_t i = 0; i < pending.size(); ++i)
+            if (pending[i].pin_refs)
+                groups[{pending[i].component_ref, pending[i].pin_ref}].push_back(i);
+        for (const auto& [key, indices] : groups) {
+            if (key.first.empty() || key.second.empty() || indices.size() != 2)
+                continue;
+            auto copper = indices[0], mask = indices[1];
+            if (pending[copper].layer == "F.Mask" || pending[copper].layer == "B.Mask")
+                std::swap(copper, mask);
+            const auto& c = pending[copper];
+            const auto& m = pending[mask];
+            const bool layers =
+                ((c.layer == "LAND_TOP" || c.layer == "F.Cu") && m.layer == "F.Mask") ||
+                ((c.layer == "LAND_BOTTOM" || c.layer == "B.Cu") && m.layer == "B.Mask");
+            const auto mask_def = layer_defs.find(m.layer);
+            if (!layers || mask_def == layer_defs.end() ||
+                classify(mask_def->second.first) != Kind::mask || c.pin_refs != 1 ||
+                m.pin_refs != 1 || c.net.empty() || !m.net.empty() || c.via.padstack.empty() ||
+                c.via.padstack != m.via.padstack || c.locations != 1 || m.locations != 1 ||
+                !c.location_valid || !m.location_valid || !c.oval_transform_supported ||
+                !m.oval_transform_supported || !proven_pin_geometry.contains(copper) ||
+                uses[copper].size() != 1 || uses[mask].size() != 1 ||
+                uses[copper][0]->id != uses[mask][0]->id)
+                continue;
+            const auto close = [](double a, double b) {
+                return std::abs(a - b) <= 1e-15 + 1e-12 * std::max(std::abs(a), std::abs(b));
+            };
+            if (!close(c.source_center_m[0], m.source_center_m[0]) ||
+                !close(c.source_center_m[1], m.source_center_m[1]) || c.mirror != m.mirror ||
+                !close(std::remainder(c.rotation - m.rotation, 360.0), 0))
+                continue;
+            // Circle openings are the only supported mask primitive here. Unknown
+            // shape/duplicate IDs stay diagnosed even when the reference names agree.
+            const auto& id = uses[mask][0]->id;
+            if (!circles.contains(id) || standard_id_counts[id] != 1)
+                continue;
+            paired_pads.insert(copper);
+            paired_pads.insert(mask);
+            if (opening_context)
+                opening_context->pin_copper.push_back(
+                    {key.first, key.second, c.net, c.layer, pad_geometry.at(copper)});
+            for (const auto i : indices)
+                for (const auto slot : pending[i].pin_slots)
+                    model.report.unsupported[slot] = {};
+        }
+    }
     void resolve_padstack_geometry() {
         using Key = std::tuple<bool, std::string, std::string>;
         const auto key = [](const PadDefinitionGeometry& d) {
@@ -838,6 +903,8 @@ struct Parser {
                                           Clipper2Lib::FillRule::NonZero)
                              .empty())
                         complete = false;
+                    else if (d.pin_definition)
+                        proven_pin_geometry.insert(i);
                 } else if (p.artwork || d.pin_definition) {
                     complete = false; // Explicit but unresolved geometry must still block.
                 } else {
@@ -1000,6 +1067,7 @@ struct Parser {
             slots.push_back({pending.size(), report});
             auto& p = pending.emplace_back();
             p.layer = current_layer;
+            p.net = set_net;
             p.via.id = value(a, "name");
             p.plated = value(a, "platingStatus") != "NONPLATED";
             return;
@@ -1201,11 +1269,13 @@ struct Parser {
         const auto is = [&](std::initializer_list<std::string_view> names) {
             return std::find(names.begin(), names.end(), name) != names.end();
         };
-        if (name == "PinRef" && pad_path())
+        if (name == "PinRef" && pad_path()) {
             context = kNetlist;
-        else if ((parent == "Content" &&
-                  is({"LayerRef", "StepRef", "FunctionMode", "BomRef", "AvlRef"})) ||
-                 (name == "StepRef" && parent == "Bom"))
+            if (in_pad)
+                pending.back().pin_slots.push_back(slot);
+        } else if ((parent == "Content" &&
+                    is({"LayerRef", "StepRef", "FunctionMode", "BomRef", "AvlRef"})) ||
+                   (name == "StepRef" && parent == "Bom"))
             context = kContent;
         else if ((name == "StepRef" && parent == "BomHeader" && path.size() >= 3 &&
                   path[path.size() - 3] == "Bom") ||
@@ -1651,6 +1721,8 @@ struct Parser {
             pending.back().artwork = true;
         const auto parent = path.size() > 1 ? path[path.size() - 2] : std::string{};
         metadata_start(name, a, parent);
+        if (name == "Set" && parent == "LayerFeature")
+            set_net = value(a, "net");
         if (name == "Pin" && parent == "Package") {
             PadDefinitionGeometry definition;
             definition.owner = package;
@@ -1829,6 +1901,7 @@ struct Parser {
         } else if (name == "Hole" || name == "Pad") {
             Pending p;
             p.layer = current_layer;
+            p.net = set_net;
             p.via.id = value(a, "name");
             p.via.padstack = value(a, "padstackDefRef");
             p.via.position = point(a);
@@ -1842,6 +1915,10 @@ struct Parser {
         } else if (name == "Xform" && parent == "Pad" && in_pad) {
             read_transform(a, pending.back());
         } else if (name == "Location" && in_pad) {
+            ++pending.back().locations;
+            double x = 0, y = 0;
+            pending.back().location_valid &=
+                finite_number(attr(a, "x"), x) && finite_number(attr(a, "y"), y);
             pending.back().via.position = point(a);
             pending.back().source_center_m = {number(attr(a, "x")) * units_to_m,
                                               number(attr(a, "y")) * units_to_m};

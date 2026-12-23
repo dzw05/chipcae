@@ -501,6 +501,38 @@ static bool geometry_acceptance() {
                          defs);
         present(shifted, "StandardPrimitiveRef");
     });
+    run("ipc_pinref_copper_mask_pair", [&] {
+        const std::string defs =
+            "<DictionaryStandard><EntryStandard id='D'><Circle diameter='2'/></EntryStandard>"
+            "</DictionaryStandard><Layer name='F.Mask' layerFunction='SOLDERMASK'/>"
+            "<Package name='K'><Pin number='1'><Location x='1' y='2'/>"
+            "<StandardPrimitiveRef id='D'/></Pin></Package>"
+            "<Component refDes='U1' packageRef='K'><Location x='10' y='20'/></Component>";
+        const auto pad = [](const std::string& location, const std::string& extra = "") {
+            return "<Pad padstackDefRef='P'><Location x='" + location +
+                   "' y='22'/><StandardPrimitiveRef id='D'/>" + extra +
+                   "<PinRef componentRef='U1' pin='1'/></Pad>";
+        };
+        const auto body = [&](const std::string& copper,
+                              const std::string& mask,
+                              const std::string& mask_net = "") {
+            return "</Set><Set net='GND'>" + copper +
+                   "</Set></LayerFeature><LayerFeature layerRef='F.Mask'><Set" + mask_net + ">" +
+                   mask + "</Set></LayerFeature><LayerFeature layerRef='F.Cu'><Set>";
+        };
+        const auto good = geometry_xml(body(pad("11"), pad("11")), defs);
+        absent(good, "PinRef");
+        area(good, pi);
+        const auto duplicate = geometry_xml(body(pad("11") + pad("11"), pad("11")), defs);
+        present(duplicate, "PinRef");
+        area(duplicate, pi);
+        for (const auto& bad : {body(pad("11"), pad("12")),
+                                body(pad("11"), ""),
+                                body(pad("11"), pad("11"), " net='OTHER'"),
+                                body(pad("11"), pad("11", "<Xform scaleFactor='2'/>")),
+                                body(pad("11"), pad("11") + pad("11"))})
+            present(geometry_xml(bad, defs), "PinRef");
+    });
     run("ipc_padstack_layer_geometry", [&] {
         const std::string defs =
             "<DictionaryStandard><EntryStandard id='R'><RectCenter width='2' height='4'/>"
