@@ -1094,7 +1094,9 @@ struct Parser {
         bool user, owned;
         bool valid = true;
         unsigned descriptions = 0;
+        unsigned specials = 0, circles = 0, fills = 0;
     };
+    std::size_t active_user_entry = std::numeric_limits<std::size_t>::max(), user_entry_depth = 0;
     std::size_t active_line_entry = std::numeric_limits<std::size_t>::max(), line_entry_depth = 0;
     struct DefinitionDictionary {
         std::size_t depth, slot;
@@ -1266,6 +1268,35 @@ struct Parser {
         return true;
     }
     void metadata_start(const std::string& name, const XML_Char** a, const std::string& parent) {
+        if (user_entry_depth && path.size() > user_entry_depth) {
+            auto& entry = definition_entries[active_user_entry];
+            const auto depth = path.size() - user_entry_depth;
+            std::set<std::string_view> allowed;
+            if (depth == 1 && name == "UserSpecial")
+                ++entry.specials;
+            else if (depth == 2 && parent == "UserSpecial" && name == "Circle") {
+                ++entry.circles;
+                allowed = {"diameter"};
+                double diameter = 0;
+                entry.valid &= finite_number(attr(a, "diameter"), diameter) && diameter > 0;
+            } else if (depth == 3 && parent == "Circle" && name == "LineDesc") {
+                ++entry.descriptions;
+                allowed = {"lineWidth", "lineEnd", "lineProperty"};
+                double width = 0;
+                entry.valid &= finite_number(attr(a, "lineWidth"), width) && width >= 0;
+                const auto end = value(a, "lineEnd"), property = value(a, "lineProperty");
+                entry.valid &=
+                    (end.empty() || end == "ROUND") && (property.empty() || property == "SOLID");
+            } else if (depth == 3 && parent == "Circle" && name == "FillDesc") {
+                ++entry.fills;
+                allowed = {"fillProperty"};
+                const auto fill = value(a, "fillProperty");
+                entry.valid &= fill == "FILL" || fill == "HOLLOW";
+            } else
+                entry.valid = false;
+            for (auto p = a; p && *p; p += 2)
+                entry.valid &= allowed.contains(local(*p));
+        }
         if (line_entry_depth && path.size() > line_entry_depth) {
             auto& entry = definition_entries[active_line_entry];
             if (path.size() != line_entry_depth + 1 || name != "LineDesc")
@@ -1549,14 +1580,19 @@ struct Parser {
             definition_dictionaries.push_back(
                 {path.size(), slot, name == "DictionaryUser", true, {}});
             definition_dictionaries.back().units = value(a, "units");
-            if (name == "DictionaryLineDesc")
-                for (auto p = a; p && *p; p += 2)
-                    definition_dictionaries.back().valid &= local(*p) == "units";
+            for (auto p = a; p && *p; p += 2)
+                definition_dictionaries.back().valid &= local(*p) == "units";
         }
         if (name == "EntryUser" || name == "EntryLineDesc") {
             const bool user = name == "EntryUser";
             const auto index = definition_entries.size();
             definition_entries.push_back({slot, value(a, "id"), user, false});
+            for (auto p = a; p && *p; p += 2)
+                definition_entries.back().valid &= local(*p) == "id";
+            if (user) {
+                active_user_entry = index;
+                user_entry_depth = path.size();
+            }
             if (!user) {
                 active_line_entry = index;
                 line_entry_depth = path.size();
@@ -1573,6 +1609,8 @@ struct Parser {
         }
     }
     void metadata_end() {
+        if (path.size() == user_entry_depth)
+            user_entry_depth = 0;
         if (path.size() == line_entry_depth)
             line_entry_depth = 0;
         for (auto& pickup : pickup_evidence)
@@ -1806,7 +1844,9 @@ struct Parser {
             bool valid = false;
             if (r.owner != no_slot) {
                 if (r.user)
-                    valid = instanced.contains(r.owner);
+                    // Geometry resolution clears the original slot only after all
+                    // instances are consumed. Metadata's instanced label is not proof.
+                    valid = reports[r.owner].element.empty();
                 else {
                     const auto& b = outline_ref_scopes[r.owner];
                     valid = b.bounds.area() && package_counts[b.owner] == 1 &&
@@ -1822,14 +1862,25 @@ struct Parser {
             const auto& e = definition_entries[i];
             const EntryKey key{e.user, e.id};
             const auto r = refs.find(key);
-            qualified[i] =
-                e.owned && !e.id.empty() && entry_counts[key] == 1 && r != refs.end() &&
-                r->second &&
-                (e.user || (e.valid && e.descriptions == 1 && line_widths.contains(e.id) &&
-                            !duplicate_ids.contains(e.id)));
+            qualified[i] = e.owned && !e.id.empty() && entry_counts[key] == 1 && r != refs.end() &&
+                           r->second &&
+                           ((e.user && e.valid && e.specials == 1 && e.circles == 1 &&
+                             e.descriptions == 1 && e.fills == 1 && user_counts[e.id] == 1 &&
+                             user_circles.contains(e.id) && user_circles.at(e.id).valid) ||
+                            (!e.user && e.valid && e.descriptions == 1 &&
+                             line_widths.contains(e.id) && !duplicate_ids.contains(e.id)));
+            if (e.user)
+                for (const auto& d : definition_dictionaries)
+                    if (std::find(d.entries.begin(), d.entries.end(), i) != d.entries.end())
+                        qualified[i] =
+                            qualified[i] && d.valid &&
+                            (d.units.empty() ||
+                             (d.units == "MILLIMETER" && std::abs(units_to_m - 1e-3) < 1e-15) ||
+                             (d.units == "MICRON" && std::abs(units_to_m - 1e-6) < 1e-15) ||
+                             (d.units == "INCH" && std::abs(units_to_m - 0.0254) < 1e-15));
             if (qualified[i])
                 // IPC-2581C 3.5.5: all uses have verified package Outline ownership.
-                mark(e.slot, e.user ? kInstanced : "outline-line-catalog");
+                mark(e.slot, e.user ? "user-geometry-catalog" : "outline-line-catalog");
         }
         for (const auto& d : definition_dictionaries) {
             const double unit = d.units == "MILLIMETER" ? 1e-3
@@ -1838,10 +1889,10 @@ struct Parser {
                                                         : 0;
             const bool units_match =
                 d.units.empty() || (unit > 0 && std::abs(unit - units_to_m) < 1e-15);
-            if (d.valid && (d.user || units_match) && !d.entries.empty() &&
+            if (d.valid && units_match && !d.entries.empty() &&
                 std::all_of(
                     d.entries.begin(), d.entries.end(), [&](auto i) { return qualified[i]; }))
-                mark(d.slot, d.user ? kInstanced : "outline-line-catalog");
+                mark(d.slot, d.user ? "user-geometry-catalog" : "outline-line-catalog");
         }
     }
     void draw_trace(Trace& t, Clipper2Lib::EndType end = Clipper2Lib::EndType::Round) {

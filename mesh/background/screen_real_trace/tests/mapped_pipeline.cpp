@@ -137,6 +137,39 @@ void inspect(const fs::path& root) {
                   "pickup must fail at unsupported gate");
         }
     }
+    for (const auto& [attributes, accepted] :
+         std::vector<std::pair<std::string, bool>>{{"units='MICRON'", true},
+                                                   {"units='INCH'", false},
+                                                   {"units='MICRON' mystery='1'", false}}) {
+        auto variant = m.value();
+        const auto end = variant.raw_layout.find("</Step>");
+        check(end != std::string::npos, "user catalog fixture insertion point");
+        variant.raw_layout.insert(
+            end,
+            "<DictionaryUser " + attributes +
+                "><EntryUser id='user-circle'><UserSpecial>"
+                "<Circle diameter='100'><LineDesc lineWidth='100' lineEnd='ROUND'/>"
+                "<FillDesc fillProperty='HOLLOW'/></Circle></UserSpecial></EntryUser>"
+                "</DictionaryUser><PadStackDef name='user-stack'><PadstackPadDef layerRef='F.Cu'>"
+                "<Location x='0' y='0'/><UserPrimitiveRef id='user-circle'/></PadstackPadDef>"
+                "</PadStackDef><LayerFeature layerRef='F.Cu'><Set><Pad padstackDefRef='user-stack'>"
+                "<Location x='800' y='800'/></Pad></Set></LayerFeature>");
+        auto stage = root / ("user-catalog-stage-" + std::to_string(pickup_case++));
+        fs::create_directory(stage);
+        auto imported = prepare_inputs(variant, stage);
+        check(bool(imported) == accepted, "user catalog production acceptance");
+        if (imported)
+            check(std::any_of(imported.value().warnings.begin(),
+                              imported.value().warnings.end(),
+                              [](const auto& warning) {
+                                  return warning.find("evidence=user-geometry-catalog") !=
+                                         std::string::npos;
+                              }),
+                  "consumed user geometry source evidence lost");
+        else
+            check(imported.error().reason.find("UNSUPPORTED") != std::string::npos,
+                  "invalid user catalog must fail at unsupported gate");
+    }
     for (const auto& [description, accepted] : std::vector<std::pair<std::string, bool>>{
              {"<LineDesc lineWidth='0' lineEnd='ROUND'/>", true},
              {"<LineDesc lineWidth='nan'/>", false},

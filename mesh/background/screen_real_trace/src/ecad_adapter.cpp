@@ -120,6 +120,7 @@ Expected<PreparedInputV1> prepare_inputs(const ManifestV1& m, const fs::path& st
                                                      "empty-dict",
                                                      "pickup-point",
                                                      "outline-line-catalog",
+                                                     "user-geometry-catalog",
                                                      "content"};
     for (const auto& entry : model.report.unsupported) {
         const auto& element = entry.element;
