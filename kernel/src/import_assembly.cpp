@@ -578,6 +578,7 @@ int assembly_error_exit(const std::string& message) {
 #include <jsoncons_ext/jsonschema/jsonschema.hpp>
 #ifdef CHIPCAE_ENABLE_ECAD
 #include "../../geometry/ecad/src/soldermask_opening_internal.hpp"
+#include "../../geometry/ecad/src/via_rings.hpp"
 #include "chipcae/geometry/ecad/ipc2581.hpp"
 #include "import_ecad_defects.hpp"
 #ifdef CHIPCAE_ASSEMBLY_ODBPP_AVAILABLE
