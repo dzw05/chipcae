@@ -41,13 +41,12 @@ void keys(const J& j, std::initializer_list<std::string_view> names) {
     for (auto n : names)
         need(j.contains(n), "missing field: " + std::string(n));
 }
-J read(const std::filesystem::path& path) {
-    need(std::filesystem::file_size(path) <= 1024 * 1024, "oversized JSON");
+J read(const std::filesystem::path& path, bool configuration = true) {
+    if (configuration)
+        need(std::filesystem::file_size(path) <= 1024 * 1024, "oversized JSON");
     std::ifstream in(path);
     need(bool(in), "cannot open JSON");
-    std::string bytes{std::istreambuf_iterator<char>(in), {}};
-    need(!in.bad(), "cannot read JSON");
-    jsoncons::json_string_cursor c(bytes);
+    jsoncons::json_stream_cursor c(in);
     std::vector<std::set<std::string>> seen;
     for (; !c.done(); c.next()) {
         using E = jsoncons::staj_event_type;
@@ -59,7 +58,11 @@ J read(const std::filesystem::path& path) {
         else if (e.event_type() == E::key)
             need(seen.back().insert(e.get<std::string>()).second, "duplicate JSON key");
     }
-    return J::parse(bytes);
+    need(!in.bad(), "cannot read JSON");
+    in.clear();
+    in.seekg(0);
+    need(bool(in), "cannot rewind JSON");
+    return J::parse(in);
 }
 V triple(const J& j) {
     need(j.is_array() && j.size() == 3, "expected xyz");
@@ -251,7 +254,23 @@ void roundtrip_test() {
     native["mapper"]["raw_sha256"] = source(root / "board").at("sha256");
     native["originals"] = J::array();
     native["originals"].push_back(source(root / "board"));
-    write(root / "native.json", native);
+    // A formal board can have enough connection records to exceed the config limit.
+    native["connections"] = J::array();
+    const auto record = J::parse(
+        R"({"connection_id":"via","feature":"via","first":"top","last":"bottom","metal":"copper","ownership":"imported","section":{"center_um":[0,0],"diameter_um":100,"wall_um":20}})");
+    const auto count = 1024 * 1024 / record.to_string().size() + 1;
+    for (std::size_t i = 0; i < count; ++i) {
+        auto connection = record;
+        connection["connection_id"] = "via-" + std::to_string(i);
+        native["connections"].push_back(std::move(connection));
+    }
+    {
+        std::ofstream stream(root / "native.json");
+        stream << native;
+        need(bool(stream), "large native fixture write");
+    }
+    need(std::filesystem::file_size(root / "native.json") > 1024 * 1024,
+         "native fixture must exceed the configuration limit");
     cfg["placement_m"] = vec({0, 0, 0});
     cfg["scales_m"] = J::parse("[0.056,0.00001,0.00056,0]");
     cfg["lower_gap_m"] = 0.001;
@@ -290,6 +309,35 @@ void roundtrip_test() {
     need(output.at("contacts").size() == 2, "two generated face contacts");
     need(output.at("mapped_sha256") == source(root / "mapped").at("sha256"),
          "mapped binding disk readback");
+    // A larger provenance file still rejects duplicate keys and oversized configs.
+    {
+        std::ofstream duplicate(root / "large-duplicate.json");
+        duplicate << "{\"padding\":\"" << std::string(1024 * 1024, 'x')
+                  << "\",\"source\":{},\"source\":{}}";
+    }
+    auto duplicate_config = cfg;
+    duplicate_config["native_evidence"] = "large-duplicate.json";
+    write(root / "large-duplicate-config.json", duplicate_config);
+    args[1] = (root / "large-duplicate-config.json").string();
+    args[2] = (root / "large-duplicate-rejected.json").string();
+    for (std::size_t i = 0; i < args.size(); ++i)
+        argv[i] = args[i].data();
+    bool large_duplicate_rejected = false;
+    try {
+        run(4, argv.data());
+    } catch (const std::exception& error) {
+        large_duplicate_rejected = std::string(error.what()) == "duplicate JSON key";
+    }
+    need(large_duplicate_rejected && !std::filesystem::exists(args[2]),
+         "large native duplicate keys not validated");
+    bool config_limit_preserved = false;
+    try {
+        read(root / "native.json");
+    } catch (const std::exception& error) {
+        config_limit_preserved = std::string(error.what()) == "oversized JSON";
+    }
+    need(config_limit_preserved, "configuration size limit changed");
+    native["connections"] = J::array();
     const auto valid_config = cfg;
     cfg["bindings"][0]["k_W_mK"] = 2;
     write(root / "material-mismatch.json", cfg);
@@ -438,7 +486,9 @@ int run(int argc, char** argv) {
     if (!measurement_only) {
         out["mapped_sha256"] = source(path("mapped_problem")).at("sha256");
         out["native_evidence"] = source(path("native_evidence"));
-        const auto native = read(path("native_evidence"));
+        // Native provenance grows with the board's connections; stream it with
+        // the same syntax/duplicate-key checks, independently of config size.
+        const auto native = read(path("native_evidence"), false);
         need(native.at("schema").as<std::string>() == "chipcae.screen-trace-evidence/1" &&
                  native.at("source").at("kind").as<std::string>() == "board" &&
                  native.at("mapped_problem").at("sha256") == out.at("mapped_sha256") &&
