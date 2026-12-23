@@ -26,6 +26,12 @@ if(CHIPCAE_ENABLE_KOKKOS)
     # wall-clock budget independent of concurrent numerical/IO tests.
     set_tests_properties(k1_public_headers_kokkos PROPERTIES LABELS "mesh;tierA"
       TIMEOUT 60 RUN_SERIAL TRUE)
+    # BF1 timing ruling (2026-12-20): the same 40-header single-core probe
+    # measured 60.437s on BF1 / 42.501s on box, rounded up to a 1.5 factor.
+    # The existing worker supplies both markers; ordinary box/CI keeps 60s.
+    if(DEFINED ENV{BF1_RESULTS} AND "$ENV{BF1_SOURCE}" STREQUAL "${PROJECT_SOURCE_DIR}")
+      set_tests_properties(k1_public_headers_kokkos PROPERTIES TIMEOUT 90)
+    endif()
   endif()
 endif()
 
