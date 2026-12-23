@@ -73,11 +73,13 @@ struct Parser {
         std::string owner, layer, primitive;
         Pending local;
         std::size_t slot, primitive_slot = std::numeric_limits<std::size_t>::max();
-        bool user = false, valid = true;
+        bool user = false, valid = true, pin_definition = false;
+        std::string pin_name;
         unsigned references = 0;
     };
     std::vector<PadDefinitionGeometry> pad_geometry_definitions;
-    std::size_t pad_geometry_depth = 0;
+    std::size_t pad_geometry_depth = 0, pin_geometry_depth = 0;
+    std::size_t pin_geometry_index = 0;
     std::map<std::size_t, std::vector<Polygon>> pad_geometry;
     void emit_pad_geometry(std::size_t index, Polygon polygon) {
         pad_geometry[index].push_back(polygon);
@@ -663,14 +665,30 @@ struct Parser {
 
     // A definition is consumed only after every matching layer instance has geometry evidence.
     void resolve_padstack_geometry() {
+        using Key = std::tuple<bool, std::string, std::string>;
+        const auto key = [](const PadDefinitionGeometry& d) {
+            return Key{d.pin_definition, d.owner, d.pin_definition ? d.pin_name : d.layer};
+        };
+        std::map<Key, std::size_t> definition_counts;
+        std::map<Key, std::vector<std::size_t>> instances;
+        for (const auto& d : pad_geometry_definitions)
+            ++definition_counts[key(d)];
+        for (std::size_t i = 0; i < pending.size(); ++i) {
+            const auto& p = pending[i];
+            instances[{false, p.via.padstack, p.layer}].push_back(i);
+            if (p.pin_refs == 1)
+                for (const auto& component : model.components)
+                    if (component.id == p.component_ref)
+                        instances[{true, component.package, p.pin_ref}].push_back(i);
+        }
         for (const auto& d : pad_geometry_definitions) {
-            if (!d.valid || d.references != 1 || padstack_counts[d.owner] != 1 ||
+            if (!d.valid || d.references != 1 ||
+                (d.pin_definition
+                     ? package_counts[d.owner] != 1 || pin_counts[{d.owner, d.pin_name}] != 1
+                     : padstack_counts[d.owner] != 1) ||
                 !d.local.oval_transform_supported)
                 continue;
-            std::size_t matching_definitions = 0;
-            for (const auto& other : pad_geometry_definitions)
-                matching_definitions += other.owner == d.owner && other.layer == d.layer;
-            if (matching_definitions != 1)
+            if (definition_counts[key(d)] != 1)
                 continue;
             std::vector<Polygon> shape;
             if (d.user) {
@@ -747,11 +765,32 @@ struct Parser {
                     continue;
             }
             bool used = false, complete = true;
-            for (std::size_t i = 0; i < pending.size(); ++i) {
+            for (const auto i : instances[key(d)]) {
                 auto& p = pending[i];
                 const auto layer = layer_index.find(p.layer);
-                if (p.via.padstack != d.owner || p.layer != d.layer || layer == layer_index.end() ||
-                    !model.layers[layer->second].copper)
+                if (layer == layer_index.end() || !model.layers[layer->second].copper)
+                    continue;
+                Pending placement = p;
+                if (d.pin_definition) {
+                    if (p.pin_refs != 1 || p.pin_ref != d.pin_name)
+                        continue;
+                    std::size_t count = 0;
+                    for (std::size_t ci = 0; ci < model.components.size(); ++ci) {
+                        const auto& component = model.components[ci];
+                        if (component.id != p.component_ref)
+                            continue;
+                        ++count;
+                        if (component.package != d.owner || !placed_components.contains(ci)) {
+                            count += 2;
+                            continue;
+                        }
+                        placement.via.position = component.position;
+                        placement.rotation = component.rotation_degrees;
+                        placement.mirror = component.mirror;
+                    }
+                    if (count != 1)
+                        continue;
+                } else if (p.via.padstack != d.owner || p.layer != d.layer)
                     continue;
                 used = true;
                 if (!p.oval_transform_supported) {
@@ -774,7 +813,7 @@ struct Parser {
                         const auto q = transform(transform({static_cast<double>(point[0]),
                                                             static_cast<double>(point[1])},
                                                            d.local),
-                                                 p);
+                                                 placement);
                         constexpr double limit = static_cast<double>(Clipper2Lib::MAX_COORD);
                         if (!std::isfinite(q[0]) || !std::isfinite(q[1]) ||
                             std::abs(q[0]) >= limit || std::abs(q[1]) >= limit) {
@@ -784,7 +823,7 @@ struct Parser {
                         point = {std::llround(q[0]), std::llround(q[1])};
                     }
                     // Preserve the relative winding of HOLLOW rings after reflection.
-                    if (p.mirror != d.local.mirror)
+                    if (placement.mirror != d.local.mirror)
                         std::reverse(polygon.points.begin(), polygon.points.end());
                 }
                 if (!valid) {
@@ -799,7 +838,7 @@ struct Parser {
                                           Clipper2Lib::FillRule::NonZero)
                              .empty())
                         complete = false;
-                } else if (p.artwork) {
+                } else if (p.artwork || d.pin_definition) {
                     complete = false; // Explicit but unresolved geometry must still block.
                 } else {
                     for (auto& polygon : transformed)
@@ -808,7 +847,8 @@ struct Parser {
                 }
             }
             if (used && complete) {
-                model.report.unsupported[d.slot] = {};
+                if (d.slot != no_slot)
+                    model.report.unsupported[d.slot] = {};
                 if (d.primitive_slot != no_slot)
                     model.report.unsupported[d.primitive_slot] = {};
             }
@@ -1611,6 +1651,38 @@ struct Parser {
             pending.back().artwork = true;
         const auto parent = path.size() > 1 ? path[path.size() - 2] : std::string{};
         metadata_start(name, a, parent);
+        if (name == "Pin" && parent == "Package") {
+            PadDefinitionGeometry definition;
+            definition.owner = package;
+            definition.pin_name = value(a, "number");
+            definition.pin_definition = true;
+            definition.slot = no_slot;
+            pin_geometry_index = pad_geometry_definitions.size();
+            pad_geometry_definitions.push_back(std::move(definition));
+            pin_geometry_depth = path.size();
+        } else if (pin_geometry_depth && path.size() > pin_geometry_depth) {
+            auto& definition = pad_geometry_definitions[pin_geometry_index];
+            if (path.size() != pin_geometry_depth + 1)
+                definition.valid = false;
+            if (name == "Location") {
+                double x = 0, y = 0;
+                definition.valid &=
+                    finite_number(attr(a, "x"), x) && finite_number(attr(a, "y"), y);
+                definition.local.via.position = point(a);
+            } else if (name == "Xform") {
+                read_transform(a, definition.local);
+                return;
+            } else if (name == "StandardPrimitiveRef") {
+                ++definition.references;
+                definition.primitive = value(a, "id");
+                definition.primitive_slot = model.report.unsupported.size();
+                model.report.unsupported.push_back(
+                    {"IMPORT_UNSUPPORTED_ELEMENT", name, line_number()});
+                annotate_report(definition.primitive_slot, name, a, parent);
+                return;
+            } else
+                definition.valid = false;
+        }
         if (name == "PadstackPadDef" && parent == "PadStackDef") {
             const auto slot = model.report.unsupported.size();
             model.report.unsupported.push_back({"IMPORT_UNSUPPORTED_ELEMENT", name, line_number()});
@@ -2048,6 +2120,8 @@ struct Parser {
         metadata_end();
         if (path.size() == pad_geometry_depth)
             pad_geometry_depth = 0;
+        if (path.size() == pin_geometry_depth)
+            pin_geometry_depth = 0;
         if (path.size() == slot_depth)
             slot_depth = 0;
         if (!user_specials.empty() && path.size() == user_specials.back().depth)

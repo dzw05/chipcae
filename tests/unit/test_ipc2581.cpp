@@ -479,6 +479,28 @@ static bool geometry_acceptance() {
                               "</Polygon></Cutout></Contour></UserSpecial></Features>");
         present(m, "Cutout");
     });
+    run("ipc_pin_primitive_requires_placed_copper", [&] {
+        const std::string defs =
+            "<DictionaryStandard><EntryStandard id='D'><Circle diameter='2'/></EntryStandard>"
+            "</DictionaryStandard><Package name='K'><Pin number='1'><Location x='1' y='2'/>"
+            "<StandardPrimitiveRef id='D'/></Pin></Package>"
+            "<Component refDes='U1' packageRef='K'><Location x='10' y='20'/></Component>";
+        const std::string pad = "<Pad><Location x='11' y='22'/><StandardPrimitiveRef id='D'/>";
+        const auto good = geometry_xml(pad + "<PinRef componentRef='U1' pin='1'/></Pad>", defs);
+        absent(good, "StandardPrimitiveRef");
+        area(good, pi);
+        for (const auto* ref : {"<PinRef componentRef='U1' pin='wrong'/>",
+                                "<PinRef componentRef='wrong' pin='1'/>",
+                                ""}) {
+            const auto bad = geometry_xml(pad + ref + "</Pad>", defs);
+            present(bad, "StandardPrimitiveRef");
+        }
+        const auto shifted =
+            geometry_xml("<Pad><Location x='12' y='22'/><StandardPrimitiveRef id='D'/>"
+                         "<PinRef componentRef='U1' pin='1'/></Pad>",
+                         defs);
+        present(shifted, "StandardPrimitiveRef");
+    });
     run("ipc_padstack_layer_geometry", [&] {
         const std::string defs =
             "<DictionaryStandard><EntryStandard id='R'><RectCenter width='2' height='4'/>"
