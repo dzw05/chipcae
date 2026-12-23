@@ -72,10 +72,17 @@ Faces faces(const Row& row, std::size_t c) {
     return result;
 }
 
-void residual(
-    const Faces& star, std::size_t c, Solve& s, bool sparse, Field& independent, Field& flux) {
+void residual(const Faces& star,
+              std::size_t c,
+              Solve& s,
+              bool sparse,
+              Field& independent,
+              Field& flux,
+              double ambient) {
     auto b = s.rhs_W[c], x = s.rise_K[c];
-    RowSum r{b}, check{b};
+    RowSum r{b}, check{s.source_W[c]};
+    if (star[5].exterior)
+        check.product(star[5].geometry, ambient);
     double ordinary = 0;
     if (sparse) {
         // The native ELL7 diagonal is rounded once in this order.
@@ -99,10 +106,10 @@ void residual(
         check.product(f.geometry, y);
         // Each visit computes its own outward value. No sign-copying.
         const long double face =
-            f.other > 0
-                ? (static_cast<long double>(f.half) * x + static_cast<long double>(f.other) * y) /
-                      (static_cast<long double>(f.half) + f.other)
-                : (i == 4 ? 0. : x);
+            f.other > 0 ? (static_cast<long double>(f.half) * x +
+                           static_cast<long double>(f.other) * (f.exterior ? ambient : y)) /
+                              (static_cast<long double>(f.half) + f.other)
+                        : (i == 4 ? 0. : x);
         flux[6 * c + i] = double(f.half * (x - face));
     }
     s.ordinary_W[c] = b - ordinary;
@@ -179,7 +186,8 @@ void audit(Solve& s,
             a.native_converged && !s.native_relative && s.iterations == 0 &&
             std::fpclassify(bnorm) == FP_ZERO && std::fpclassify(norm(s.rise_K)) == FP_ZERO &&
             std::fpclassify(norm(s.compensated_W)) == FP_ZERO &&
-            std::fpclassify(norm(s.ordinary_W)) == FP_ZERO && std::fpclassify(power) == FP_ZERO;
+            std::fpclassify(norm(s.ordinary_W)) == FP_ZERO &&
+            std::fpclassify(norm(independent)) == FP_ZERO && std::fpclassify(power) == FP_ZERO;
     } else {
         a.original_relative = norm(s.compensated_W) / bnorm;
         s.ordinary_relative = norm(s.ordinary_W) / bnorm;
@@ -190,16 +198,44 @@ void audit(Solve& s,
     s.gates = assess(a);
     if (s.zero_rhs)
         s.gates.residual = a.native_converged ? "ZERO_RHS" : "FAIL";
-    if (!s.native_audit || (!s.zero_rhs && !(s.replay_relative <= 3e-10)))
+    if (!s.native_audit || (!s.zero_rhs && !strict_residual(s.replay_relative)))
         s.gates.overall = "FAIL";
 }
 } // namespace
+
+// Higham section 3. Use the independently reconstructed matrix for both
+// norms. The zero probe has an exact-zero rule and no conditioning penalty.
+Field probe_rho(const Row& row) {
+    Field rho;
+    for (const auto& x : row.applied_to) {
+        long double numerator = 0, denominator = 0;
+        for (std::size_t c = 0; c < row.cells; ++c) {
+            long double absolute = 0, product = 0;
+            for (const auto& f : faces(row, c)) {
+                const long double neighbor = f.exterior ? 0 : x[f.neighbor];
+                absolute += f.geometry * (std::abs(x[c]) + std::abs(neighbor));
+                product += f.geometry * (x[c] - neighbor);
+            }
+            numerator = std::hypot(numerator, absolute);
+            denominator = std::hypot(denominator, product);
+        }
+        rho.push_back(denominator > 0 ? double(numerator / denominator)
+                                      : (numerator > 0 ? absent : 0.));
+    }
+    return rho;
+}
 
 void replay(Row& row, const RunPlanV1& plan) {
     auto start = Clock::now();
     const auto n = row.cells;
     Field observed, expected;
     row.replay_ax.clear();
+    const auto connections = 3 * n + n / (row.actual.axes_m[0].size() - 1) +
+                             n / (row.actual.axes_m[1].size() - 1) +
+                             n / (row.actual.axes_m[2].size() - 1);
+    observed.reserve(connections);
+    expected.reserve(connections);
+    const double ambient = row.actual.ambient_K - row.actual.bottom_K;
     std::vector<Field> ax(plan.probes.size(), Field(n));
     std::vector<Field> original(row.solutions.size(), Field(n)),
         flux(row.solutions.size(), Field(6 * n));
@@ -221,7 +257,13 @@ void replay(Row& row, const RunPlanV1& plan) {
             }
         }
         for (std::size_t i = 0; i < original.size(); ++i)
-            residual(star, c, row.solutions[i], row.mode == "sparse", original[i], flux[i]);
+            residual(star,
+                     c,
+                     row.solutions[i],
+                     row.mode == "sparse",
+                     original[i],
+                     flux[i],
+                     ambient * plan.power_scales[i]);
     }
     row.replay_conductance = difference(expected, observed, "W/K");
     for (std::size_t i = 0; i < ax.size(); ++i)
