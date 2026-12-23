@@ -184,7 +184,9 @@ Expected<PreparedInputV1> prepare_inputs(const ManifestV1& m, const fs::path& st
     }
     std::clog << "VIA_CONTACT_API assess_contacts imported=" << model.vias.size()
               << " assessed=" << contacts.vias.size() << " accepted=" << contacts.accepted
-              << " error=" << contacts.error << '\n';
+              << " layout_sha256=" << digest(m.raw_layout)
+              << " material_map_sha256=" << digest(m.material_map) << " error=" << contacts.error
+              << '\n';
     if (!contacts.accepted)
         invalid("connections", contacts.error);
 

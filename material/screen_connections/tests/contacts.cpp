@@ -146,6 +146,23 @@ int main() {
     m.vias[0].padstack.clear();
     check(assess_contacts(m).accepted, "direct drill source needs no padstack reference");
     m = model();
+    for (auto& layer : m.layers)
+        for (auto& polygon : layer.polygons)
+            for (auto& point : polygon.points) {
+                point[0] -= 1000000000;
+                point[1] -= 2000000000;
+            }
+    m.vias[0].position[0] -= 1000000000;
+    m.vias[0].position[1] -= 2000000000;
+    r = assess_contacts(m);
+    check(r.accepted, "translated negative coordinates outside any fixed domain");
+    near(r.vias[0].contacts[0].area_m2, ring, "translation invariant area");
+    m = model();
+    m.layers[2].polygons.clear();
+    r = assess_contacts(m);
+    check(r.accepted && r.vias[0].contacts[1].area_m2 < 1e-30,
+          "barrel continuity independent of intermediate plane contact");
+    m = model();
     auto hole = rect(890, 1890, 1110, 2110);
     std::reverse(hole.points.begin(), hole.points.end());
     m.layers[0].polygons = {rect(800, 1800, 1200, 2200), hole};

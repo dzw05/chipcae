@@ -1,8 +1,21 @@
 # c1218 implementation checkpoint
 
-This checkpoint implements only the pre-existing rectangular synthetic seam.
-It is not the completed ECAD connection evidence component. No engineering
-capability is enabled: every assessment remains eligible=false.
+The production `assess_contacts` entry now consumes the imported ECAD model.
+It unions each copper layer with NonZero winding, then integrates circular or
+annular conductor intersections using exact segment/circle boundary integrals.
+It records each via separately, including intermediate copper contacts, source
+references, actual layer interval and length. Both endpoint areas must be positive;
+unknown intervals, unsupported slots and missing plating sources reject the model.
+The production adapter calls this entry and emits per-via evidence and input hashes.
+No engineering checker signoff is implied by geometric contact acceptance.
+
+The material inventory gate checks effective base, metal and opening-fill IDs and
+conductivities, preserving source layer names including B.Mask. The named
+air_opening_reg card must have the ruled 0.02551 W/(m K) conductivity.
+
+The rectangular `assess_v1` seam remains only for historical accounting regressions.
+It requires explicit domain bounds; its contact flags default to unknown. It is
+not used by the production adapter and does not confer engineering eligibility.
 
 The static library uses an x sweep and merged y intervals, independent of the
 acceptance driver's partition integration. It unions distinct features before
@@ -12,9 +25,9 @@ The test-first stub remains as historical source but is no longer linked.
 
 Limitations requiring further implementation or adjudication:
 
-- The synthetic domain is [0,2] x [0,2]; endpoint booleans are synthetic evidence,
-  not actual pad contact geometry. Equal-length heat conductance is supported
-  only by this seam. It is not a general network solver.
+- Historical rectangular tests explicitly request [0,2] x [0,2]; their flags are
+  synthetic evidence. Equal-length heat conductance remains restricted to this
+  historical seam. Production contact records are not a general network solver.
 - geometry/ecad/src/via_fraction.cpp uses 4096-sided inscribed circular rings.
   The analytic polygon deficit 1 - sin(2*pi/4096)/(2*pi/4096) is about
   3.921827967934277e-7, exceeding the brief's 1e-12 physical volume gate.
@@ -24,8 +37,7 @@ Limitations requiring further implementation or adjudication:
 - An adapter must retain independent actual geometry, ECAD raster coverage and
   the conflict as separate evidence. The upstream source is outside this card's
   write scope; it has not been modified.
-- No production Expected error API, versioned connection/projection records,
-  real per-layer contact graph, cross-material
+- No versioned connection/projection records, cross-material
   half-cell resistance, protocol serialization/digests, replay semantics,
   fixture generator or expanded coverage manifest has been implemented here.
 - The inherited vectors are not complete brief coverage. In particular their
