@@ -83,6 +83,25 @@ void prepare(const fs::path& fixture, const fs::path& root) {
                {"z", array({0, 0.00001, 0.00002, 0.00004, 0.00005, 0.00007, 0.00008, 0.00009})}})},
          {"representation", "diag3"}});
     write_file(root / "manifest.json", canonical(manifest));
+    // Nonintegral drill centers must survive the production import and exporter.
+    for (const bool mismatch : {false, true}) {
+        auto loaded = load_manifest(root / "manifest.json");
+        check(bool(loaded), "precision manifest");
+        auto m = std::move(loaded.value());
+        const auto hole = m.raw_layout.find("<Hole name=\"V1\"");
+        check(hole != std::string::npos, "precision hole");
+        const auto y = m.raw_layout.find("y=\"500\"", hole);
+        m.raw_layout.replace(y, 7, "y=\"500.05\"");
+        auto& drill = std::get<DrillV1>(m.connections.at(0).section);
+        drill.center_um[1] = mismatch ? 500.06 : 500.05;
+        auto stage = root / (mismatch ? "precision-bad" : "precision-good");
+        fs::create_directory(stage);
+        const auto result = prepare_inputs(m, stage);
+        check(bool(result) != mismatch, "fractional center preservation and mismatch rejection");
+        if (!result)
+            check(result.error().reason.find("center mismatch") != std::string::npos,
+                  "wrong precision rejection");
+    }
     // Negative controls are fed to the same production parser and entry point.
     auto conditions =
         parse_json(read_file(fixture / "conditions.json", "conditions"), "conditions");

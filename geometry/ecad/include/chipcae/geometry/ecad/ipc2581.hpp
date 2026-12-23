@@ -39,7 +39,8 @@ struct ImportReport {
 // Thickness >= radius denotes solid fill; absent thickness is reported unsupported.
 struct Via {
     std::string id, padstack, start_layer, end_layer;
-    std::array<std::int64_t, 2> position{};
+    // Continuous drill center in DBU; polygon vertices remain integer coordinates.
+    std::array<double, 2> position{};
     double outer_radius_dbu = 0, inner_radius_dbu = 0;
     std::vector<std::size_t> dielectric_layers;
     std::string plating_source{};
@@ -54,7 +55,8 @@ struct Via {
 };
 struct PendingVia {
     std::string id, start_layer, end_layer;
-    std::array<std::int64_t, 2> position{};
+    // Continuous drill center in DBU; polygon vertices remain integer coordinates.
+    std::array<double, 2> position{};
     double diameter_dbu = 0; // Twice the outer end-arc radius for slots.
     std::size_t parse_index = 0;
     double slot_length_dbu = 0;

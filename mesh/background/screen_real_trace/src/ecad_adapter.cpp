@@ -73,8 +73,12 @@ void check_vias(const ManifestV1& manifest, const ecad::EcadModel& model, const 
             !same_length(2 * v.outer_radius_dbu * model.dbu_m, drill->diameter_um) ||
             !same_length(v.plating_thickness_m, drill->wall_um))
             invalid(path, "via span or section mismatch");
+        // Compare continuous DBU centers along the exact micron/mm reader paths.
+        // No half-DBU allowance: a genuinely shifted drill must still fail.
         for (std::size_t d = 0; d < 2; ++d)
-            if (!same_length(v.position[d] * model.dbu_m, drill->center_um[d]))
+            if (!(same_length(v.position[d] * model.dbu_m, drill->center_um[d]) ||
+                  v.position[d] == drill->center_um[d] * (1e-6 / model.dbu_m) ||
+                  v.position[d] == (drill->center_um[d] / 1000) * (1e-3 / model.dbu_m)))
                 invalid(path, "via center mismatch");
         for (auto index : v.dielectric_layers) {
             const auto& copper = stack.layers.at(index).copper;

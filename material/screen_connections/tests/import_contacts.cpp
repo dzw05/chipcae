@@ -1,7 +1,10 @@
 #include <chipcae/mesh/screen_real_trace/v1.hpp>
 #include <chrono>
 #include <filesystem>
+#include <iomanip>
 #include <iostream>
+#include <regex>
+#include <sstream>
 
 namespace trace = chipcae::mesh::screen_real_trace;
 namespace fs = std::filesystem;
@@ -54,6 +57,41 @@ int main() {
              result.error().reason.find("open via endpoint contact") == std::string::npos)) {
             ++failures;
             std::cerr << (result ? "unexpected acceptance" : result.error().reason) << '\n';
+        }
+    }
+    for (const bool mismatch : {false, true}) {
+        auto m = manifest(true);
+        std::get<trace::DrillV1>(m.connections[0].section).diameter_um = 10;
+        auto& xml = m.raw_layout;
+        xml.replace(xml.find("diameter='4'"), 12, "diameter='10'");
+        const auto units = xml.find("units='MICRON'");
+        xml.replace(units, 14, "units='MILLIMETER'");
+        const std::regex coordinates("(x|y|diameter|thickness)='([^']+)'");
+        std::string converted;
+        std::size_t end = 0;
+        for (auto it = std::sregex_iterator(xml.begin(), xml.end(), coordinates);
+             it != std::sregex_iterator();
+             ++it) {
+            const auto& match = *it;
+            converted += xml.substr(end, static_cast<std::size_t>(match.position()) - end);
+            std::ostringstream value;
+            value << std::setprecision(17) << std::stod(match[2].str()) / 1000;
+            converted += match[1].str() + "='" + value.str() + "'";
+            end = static_cast<std::size_t>(match.position() + match.length());
+        }
+        xml = converted + xml.substr(end);
+        const auto hole = xml.find("<Hole");
+        const auto y = xml.find("y='", hole);
+        const auto last = xml.find("'", y + 3);
+        xml.replace(y, last - y + 1, "y='0.01005'");
+        std::get<trace::DrillV1>(m.connections[0].section).center_um[1] = mismatch ? 10.06 : 10.05;
+        auto staging = root / (mismatch ? "mm-mismatch" : "mm-center");
+        fs::create_directory(staging);
+        auto result = trace::prepare_inputs(m, staging);
+        if (bool(result) == mismatch ||
+            (!result && result.error().reason.find("center mismatch") == std::string::npos)) {
+            ++failures;
+            std::cerr << (result ? "unexpected mm acceptance" : result.error().reason) << '\n';
         }
     }
     fs::remove_all(root);

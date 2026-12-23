@@ -551,6 +551,7 @@ struct Parser {
             auto thickness = plating.find(p.spec.empty() ? layer_specs[p.layer] : p.spec);
             if (a == layer_index.end() || b == layer_index.end() ||
                 !model.layers[a->second].copper || !model.layers[b->second].copper ||
+                !std::isfinite(p.via.position[0]) || !std::isfinite(p.via.position[1]) ||
                 p.diameter <= 0 || (thickness != plating.end() && thickness->second <= 0)) {
                 model.report.unsupported.push_back(
                     {"IMPORT_UNSUPPORTED_ELEMENT", "ViaGeometry:" + p.via.id, 0});
@@ -903,7 +904,7 @@ struct Parser {
                             count += 2;
                             continue;
                         }
-                        placement.via.position = component.position;
+                        placement.via.position = component_origins[ci];
                         placement.source_center_m = {component_origins[ci][0] * model.dbu_m,
                                                      component_origins[ci][1] * model.dbu_m};
                         placement.rotation = component.rotation_degrees;
@@ -1267,7 +1268,10 @@ struct Parser {
             slot.valid = false;
         } else if (name == "Location" && !slot.located) {
             Bounds bounds;
-            slot.valid &= bounds_point(bounds, a, "x", "y", &p.via.position);
+            slot.valid &= bounds_point(bounds, a, "x", "y");
+            p.via.position = source_point(a);
+            p.source_center_m = {number(attr(a, "x")) * units_to_m,
+                                 number(attr(a, "y")) * units_to_m};
             slot.located = true;
         } else if (name == "Oval" && slot.oval == no_slot) {
             slot.oval = report;
@@ -2193,7 +2197,7 @@ struct Parser {
                 double x = 0, y = 0;
                 definition.valid &=
                     finite_number(attr(a, "x"), x) && finite_number(attr(a, "y"), y);
-                definition.local.via.position = point(a);
+                definition.local.via.position = source_point(a);
                 definition.local.source_center_m = {x * units_to_m, y * units_to_m};
             } else if (name == "Xform") {
                 read_transform(a, definition.local);
@@ -2239,7 +2243,7 @@ struct Parser {
                     std::isfinite(x * units_to_m) && std::isfinite(y * units_to_m);
                 for (auto p = a; p && *p; p += 2)
                     definition.catalog_valid &= local(*p) == "x" || local(*p) == "y";
-                definition.local.via.position = point(a);
+                definition.local.via.position = source_point(a);
                 return;
             }
             if (name == "Xform") {
@@ -2391,7 +2395,7 @@ struct Parser {
             p.net = set_net;
             p.via.id = value(a, "name");
             p.via.padstack = value(a, "padstackDefRef");
-            p.via.position = point(a);
+            p.via.position = source_point(a);
             p.source_center_m = {number(attr(a, "x")) * units_to_m,
                                  number(attr(a, "y")) * units_to_m};
             p.diameter = number(attr(a, "diameter")) * scale();
@@ -2406,7 +2410,7 @@ struct Parser {
             double x = 0, y = 0;
             pending.back().location_valid &=
                 finite_number(attr(a, "x"), x) && finite_number(attr(a, "y"), y);
-            pending.back().via.position = point(a);
+            pending.back().via.position = source_point(a);
             pending.back().source_center_m = {number(attr(a, "x")) * units_to_m,
                                               number(attr(a, "y")) * units_to_m};
         } else if (name == "Span") {

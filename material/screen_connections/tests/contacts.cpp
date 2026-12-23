@@ -102,6 +102,13 @@ int main() {
     check(!r.accepted && !r.vias[0].closed, "pad in annular void is open");
     m.layers[0].polygons = {rect(1100, 1900, 1200, 2100)};
     check(!assess_contacts(m).accepted, "tangent has zero contact area");
+    m.vias[0].position[0] += 0.05;
+    check(assess_contacts(m).accepted, "fractional center enters tangent pad");
+    m.vias[0].position[0] -= 0.10;
+    check(!assess_contacts(m).accepted, "fractional center leaves tangent pad");
+    m.vias[0].position[0] = std::numeric_limits<double>::quiet_NaN();
+    check(!assess_contacts(m).accepted, "nonfinite center blocked");
+    m.vias[0].position[0] = 1000;
     m.layers[0].polygons = {rect(1101, 1900, 1200, 2100)};
     check(!assess_contacts(m).accepted, "offset pad");
     m = model();
