@@ -11,20 +11,25 @@ def audit_copper(layout, reconciliation, records, output):
     output = Path(output)
     definitions = collections.defaultdict(list)
     stack = []
-    unsupported_frames = []
+    transformed = set()
+    layer_paths = {}
+    sequence = 0
     units = []
     # Streaming traversal retains only primitive definitions and Pad frame flags.
     for event, node in ET.iterparse(layout, events=('start', 'end')):
         node.tag = node.tag.split('}')[-1]
         if event == 'start':
-            stack.append(node)
+            sequence += 1
+            stack.append((sequence, node.tag))
+            if node.tag == 'LayerFeature':
+                layer_paths[node.get('layerRef')] = tuple(uid for uid, _ in stack)
             if node.tag == 'DictionaryStandard':
                 units.append(node.get('units'))
             continue
         if node.tag == 'EntryStandard':
             definitions[node.get('id')].append(ET.fromstring(ET.tostring(node)))
-        if node.tag == 'Xform' and stack[-2].tag not in {'Pad', 'Set'}:
-            unsupported_frames.append(stack[-2].tag)
+        if node.tag == 'Xform':
+            transformed.add(stack[-2][0])
         stack.pop()
         if node.tag not in {'Circle', 'EntryStandard'}:
             node.clear()
@@ -40,14 +45,10 @@ def audit_copper(layout, reconciliation, records, output):
             row = dict(hole_line=item['hole_line'], hole_byte=item['hole_byte'],
                        net=hole['net'], padstack=hole['padstack'], layer=layer,
                        identity_status=item['identity_status'], primitives=[],
-                       errors=list(item['errors']) + ['unsupported ancestor transform: '+tag for tag in unsupported_frames])
+                       errors=list(item['errors']) + (['unsupported layer ancestor transform']
+                               if transformed.intersection(layer_paths.get(layer, ())) else []))
             shapes = []
             for pad in candidates:
-                if pad['padstack'] != hole['padstack']:
-                    # Keep coincident foreign stacks visible; they are not part
-                    # of this hole's copper ownership claim.
-                    row['errors'].append('coincident foreign padstack: '+str(pad['byte']))
-                    continue
                 network = pad['net'] or inherited.get(pad['byte'], {}).get('net')
                 if network and network != hole['net']:
                     row['errors'].append('conflicting endpoint net: '+str(pad['byte']))
@@ -60,6 +61,8 @@ def audit_copper(layout, reconciliation, records, output):
                     continue
                 for ref in pad['primitives']:
                     evidence = dict(pad_byte=pad['byte'], net=network,
+                                    padstack=pad['padstack'],
+                                    hole_owner=pad['padstack'] == hole['padstack'],
                                     network_source_lines=inherited.get(pad['byte'], {}).get('network_source_lines', []), **ref)
                     try:
                         entries = definitions[ref['id']]
@@ -82,7 +85,7 @@ def audit_copper(layout, reconciliation, records, output):
             rows.append(row)
             if row['status'] == 'FAIL':
                 errors.append(row)
-    summary = dict(scope='hole endpoint standard primitives only; not whole-board copper',
+    summary = dict(scope='gross endpoint pad union before drill subtraction; not whole-board copper',
                    units=units, endpoints=len(rows), exceptions=len(errors),
                    layers={layer: dict(primitives=len(shapes),
                        area_sum=math.fsum(math.pi*r*r for _, _, r in shapes),

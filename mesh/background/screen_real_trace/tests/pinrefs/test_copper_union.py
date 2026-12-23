@@ -51,7 +51,16 @@ class Union(unittest.TestCase):
             self.assertEqual(report['exceptions'], 0)
             self.close(report['layers']['TOP']['union_area'], math.pi)
             self.close(report['layers']['TOP']['area_sum'], 2*math.pi)
+            path.write_text('<IPC><Component><Xform rotation="90"/></Component><DictionaryStandard units="MM"><EntryStandard id="P"><Circle diameter="2"/></EntryStandard></DictionaryStandard></IPC>')
+            pads[1]['padstack'] = 'OVERLAY'
+            report = audit_copper(path, ledger, [], directory)
+            self.assertEqual(report['exceptions'], 0)
+            self.close(report['layers']['TOP']['union_area'], math.pi)
             pads[1]['net'] = 'WRONG'
+            report = audit_copper(path, ledger, [], directory)
+            self.assertEqual(report['exceptions'], 1)
+            pads[1]['net'] = 'N'
+            path.write_text('<IPC><DictionaryStandard><EntryStandard id="P"><Circle diameter="2"/></EntryStandard></DictionaryStandard><LayerFeature layerRef="TOP"><Xform rotation="90"/></LayerFeature></IPC>')
             report = audit_copper(path, ledger, [], directory)
             self.assertEqual(report['exceptions'], 1)
 
