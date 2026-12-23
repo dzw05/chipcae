@@ -71,6 +71,10 @@ struct Component {
     bool mirror = false;
     Polygon outline;
     std::vector<ComponentPad> pads;
+    // Opposite-side package view, already mirrored in the package definition.
+    // Both outlines use board coordinates after the component placement transform.
+    Polygon other_side_outline;
+    double other_side_outline_width_m = 0;
 };
 struct ViaFraction {
     std::size_t layer = 0;

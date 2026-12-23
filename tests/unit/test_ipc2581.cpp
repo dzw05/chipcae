@@ -575,6 +575,44 @@ static bool geometry_acceptance() {
         check(evidence(geometry_xml(pad, bad), "PadstackPadDef") != "uninstantiated-padstack-layer",
               "unknown definition attribute remains blocked");
     });
+    run("ipc_other_side_outline_separate", [&] {
+        const auto make = [&](const std::string& extra = "") {
+            return geometry_xml(
+                "",
+                "<DictionaryLineDesc><EntryLineDesc id='view-line'><LineDesc lineWidth='0.001'/>"
+                "</EntryLineDesc></DictionaryLineDesc><Package name='P'>"
+                "<Outline><Polygon><PolyBegin x='0' y='0'/><PolyStepSegment x='8' y='0'/>"
+                "<PolyStepSegment x='8' y='6'/><PolyStepSegment x='0' y='6'/>"
+                "</Polygon></Outline><OtherSideView " +
+                    extra +
+                    ">"
+                    "<Outline><Polygon><PolyBegin x='1' y='1'/><PolyStepSegment x='3' y='1'/>"
+                    "<PolyStepSegment x='3' y='4'/><PolyStepSegment x='1' y='4'/>"
+                    "<PolyStepSegment x='1' y='1'/></Polygon><LineDescRef id='view-line'/>"
+                    "</Outline></OtherSideView></Package><Component refDes='J' packageRef='P'>"
+                    "<Xform rotation='90' mirror='true'/><Location x='10' y='20'/></Component>");
+        };
+        const auto m = make();
+        check(m.components.size() == 1, "placed view component");
+        check(m.components.front().outline.points.size() == 4,
+              "opposite view must not be concatenated into primary outline");
+        bool registered = false;
+        for (const auto& u : m.report.unsupported)
+            if (u.element == "OtherSideView")
+                registered = u.context == "modeled-other-side-outline";
+        check(registered, "distinct physical view retained with geometry evidence");
+        const auto& side = m.components.front().other_side_outline;
+        check(side.points.size() == 5, "closed opposite view saved separately");
+        check(side.points.front() == std::array<std::int64_t, 2>{9000, 19000},
+              "pre-mirrored view receives component mirror and rotation exactly once");
+        check(std::abs(m.components.front().other_side_outline_width_m - 1e-6) < 1e-15,
+              "opposite outline stroke retains source units");
+        const auto bad = make("mystery='1'");
+        for (const auto& u : bad.report.unsupported)
+            if (u.element == "OtherSideView")
+                check(u.context != "modeled-other-side-outline", "unknown view attribute blocks");
+        no_copper(m);
+    });
     run("ipc_outline_line_catalog_evidence", [&] {
         const auto catalog = [&](const std::string& description,
                                  const std::string& extra = "",

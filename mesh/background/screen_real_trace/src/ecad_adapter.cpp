@@ -122,6 +122,7 @@ Expected<PreparedInputV1> prepare_inputs(const ManifestV1& m, const fs::path& st
                                                      "outline-line-catalog",
                                                      "user-geometry-catalog",
                                                      "uninstantiated-padstack-layer",
+                                                     "modeled-other-side-outline",
                                                      "content"};
     for (const auto& entry : model.report.unsupported) {
         const auto& element = entry.element;
@@ -233,6 +234,31 @@ Expected<PreparedInputV1> prepare_inputs(const ManifestV1& m, const fs::path& st
             invalid("import_products", "unresolved stack or polygon reference at " + source.name);
     }
     check_vias(m, model, stack.value());
+    if (ipc) {
+        Json views = array();
+        for (const auto& component : model.components) {
+            if (component.other_side_outline.points.empty())
+                continue;
+            const auto points = [&](const ecad::Polygon& outline) {
+                Json result = array();
+                for (const auto& point : outline.points)
+                    result.push_back(array({point[0] * model.dbu_m, point[1] * model.dbu_m}));
+                return result;
+            };
+            views.push_back(
+                object({{"component", component.id},
+                        {"package", component.package},
+                        {"primary_outline_m", points(component.outline)},
+                        {"other_side_outline_m", points(component.other_side_outline)},
+                        {"other_side_line_width_m", component.other_side_outline_width_m}}));
+        }
+        if (!views.empty())
+            write_file(staging / "component-views.json",
+                       canonical(object({{"schema", "chipcae.component-views/1"},
+                                         {"layout_sha256", digest(m.raw_layout)},
+                                         {"views", views}})) +
+                           "\n");
+    }
     auto warnings = std::move(stack.value().warnings);
     warnings.insert(warnings.end(), registered_layers.begin(), registered_layers.end());
     return PreparedInputV1{std::move(stack.value()), std::move(poly.value()), std::move(warnings)};

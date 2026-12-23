@@ -51,6 +51,11 @@ struct Parser {
     using SourcePoint = std::array<double, 2>;
     std::map<std::string, std::vector<SourcePoint>> package_points, package_pins;
     std::vector<SourcePoint> component_origins;
+    struct ComponentPlacement {
+        unsigned locations = 0, transforms = 0;
+        bool valid = true;
+    };
+    std::vector<ComponentPlacement> component_placements;
     SourcePoint source_point(const XML_Char** a) const {
         return {number(attr(a, "x")) * scale(), number(attr(a, "y")) * scale()};
     }
@@ -72,6 +77,15 @@ struct Parser {
         bool location_valid = true;
         std::size_t pin_refs = 0;
     };
+    struct SideView {
+        std::size_t slot, depth;
+        std::string owner, line;
+        std::vector<SourcePoint> points;
+        unsigned outlines = 0, polygons = 0, descriptions = 0;
+        bool valid = true;
+    };
+    std::vector<SideView> side_views;
+    std::size_t side_depth = 0;
     std::vector<Pending> pending;
     std::string set_net;
     std::set<std::size_t> proven_pin_geometry, paired_pads;
@@ -492,6 +506,14 @@ struct Parser {
             };
             c.outline = pkg->second.outline;
             c.pads = pkg->second.pads;
+            for (const auto& side : side_views)
+                if (side.owner == c.package && side.valid) {
+                    c.other_side_outline.points.clear();
+                    for (const auto& p : side.points)
+                        c.other_side_outline.points.push_back(transform(p));
+                    if (line_widths.contains(side.line))
+                        c.other_side_outline_width_m = line_widths.at(side.line) * units_to_m;
+                }
             for (std::size_t i = 0; i < c.outline.points.size(); ++i)
                 c.outline.points[i] = transform(package_points[c.package][i]);
             for (std::size_t i = 0; i < c.pads.size(); ++i)
@@ -1295,6 +1317,34 @@ struct Parser {
         return true;
     }
     void metadata_start(const std::string& name, const XML_Char** a, const std::string& parent) {
+        if (side_depth && path.size() > side_depth) {
+            auto& side = side_views.back();
+            const auto depth = path.size() - side_depth;
+            std::set<std::string_view> allowed;
+            if (depth == 1 && name == "Outline")
+                ++side.outlines;
+            else if (depth == 2 && parent == "Outline" && name == "Polygon")
+                ++side.polygons;
+            else if (depth == 2 && parent == "Outline" && name == "LineDescRef") {
+                ++side.descriptions;
+                side.line = value(a, "id");
+                allowed = {"id"};
+            } else if (depth == 3 && parent == "Polygon" &&
+                       (name == "PolyBegin" || name == "PolyStepSegment")) {
+                allowed = {"x", "y"};
+                double x = 0, y = 0;
+                side.valid &= finite_number(attr(a, "x"), x) && finite_number(attr(a, "y"), y) &&
+                              std::isfinite(x * scale()) && std::isfinite(y * scale()) &&
+                              std::abs(x * scale()) < static_cast<double>(Clipper2Lib::MAX_COORD) &&
+                              std::abs(y * scale()) < static_cast<double>(Clipper2Lib::MAX_COORD) &&
+                              (name == "PolyBegin" ? side.points.empty() : !side.points.empty());
+                if (side.valid)
+                    side.points.push_back(source_point(a));
+            } else
+                side.valid = false;
+            for (auto p = a; p && *p; p += 2)
+                side.valid &= allowed.contains(local(*p));
+        }
         if (user_entry_depth && path.size() > user_entry_depth) {
             auto& entry = definition_entries[active_user_entry];
             const auto depth = path.size() - user_entry_depth;
@@ -1594,6 +1644,10 @@ struct Parser {
         }
         if ((name == "PickupPoint" || name == "OtherSideView") && parent == "Package")
             definitions.push_back({slot, DefinitionKind::placement, package, {}});
+        if (name == "OtherSideView" && parent == "Package") {
+            side_views.push_back({slot, path.size(), package, {}, {}, 0, 0, 0, !a || !*a});
+            side_depth = path.size();
+        }
         if (name == "PickupPoint" && parent == "Package") {
             double x = 0, y = 0;
             bool valid = finite_number(attr(a, "x"), x) && finite_number(attr(a, "y"), y) &&
@@ -1636,6 +1690,8 @@ struct Parser {
         }
     }
     void metadata_end() {
+        if (side_depth == path.size())
+            side_depth = 0;
         if (path.size() == user_entry_depth)
             user_entry_depth = 0;
         if (path.size() == line_entry_depth)
@@ -1673,7 +1729,10 @@ struct Parser {
         if (!active_outline_refs.empty() &&
             path.size() == outline_ref_scopes[active_outline_refs.back()].depth) {
             auto& outline = outline_ref_scopes[active_outline_refs.back()];
-            outline.bounds.valid &= package_points[outline.owner].size() >= outline.read_points + 3;
+            outline.bounds.valid &=
+                outline.side_outline
+                    ? !side_views.empty() && side_views.back().points.size() >= 4
+                    : package_points[outline.owner].size() >= outline.read_points + 3;
             active_outline_refs.pop_back();
         }
         if (!active_dictionaries.empty() &&
@@ -1861,6 +1920,69 @@ struct Parser {
             reports[pickup.slot].context.clear();
             if (pickup.valid && pickup_counts[pickup.owner] == 1 && placed.contains(pickup.owner))
                 mark(pickup.slot, "pickup-point");
+        }
+        std::map<std::string, std::size_t> side_counts;
+        for (const auto& side : side_views)
+            ++side_counts[side.owner];
+        for (auto& side : side_views) {
+            side.valid &= side_counts[side.owner] == 1 && side.outlines == 1 &&
+                          side.polygons == 1 && side.descriptions == 1 &&
+                          placed.contains(side.owner) && package_counts[side.owner] == 1 &&
+                          side.points.size() >= 4 && line_widths.contains(side.line) &&
+                          !duplicate_ids.contains(side.line);
+            // Strictly convex, closed linear outlines only. Curves, self intersections,
+            // degenerate edges and ambiguous structures remain unsupported.
+            int orientation = 0;
+            for (std::size_t ci = 0; ci < model.components.size(); ++ci)
+                if (model.components[ci].package == side.owner) {
+                    const auto& placement = component_placements[ci];
+                    side.valid &=
+                        placement.valid && placement.locations == 1 && placement.transforms <= 1;
+                }
+            if (side.valid) {
+                for (std::size_t axis = 0; axis < 2; ++axis)
+                    side.valid &=
+                        std::abs(side.points.front()[axis] - side.points.back()[axis]) <= 1e-8;
+                const auto n = side.points.size() - 1;
+                for (std::size_t i = 0; i < n; ++i) {
+                    const auto& a = side.points[i];
+                    const auto& b = side.points[(i + 1) % n];
+                    const auto& c = side.points[(i + 2) % n];
+                    const long double cross =
+                        (static_cast<long double>(b[0]) - a[0]) * (c[1] - b[1]) -
+                        (static_cast<long double>(b[1]) - a[1]) * (c[0] - b[0]);
+                    const int sign = cross > 0 ? 1 : cross < 0 ? -1 : 0;
+                    side.valid &= sign != 0 && (!orientation || sign == orientation);
+                    orientation = sign;
+                    for (std::size_t j = 0; j < n; ++j) {
+                        const auto& p = side.points[j];
+                        const long double side_cross =
+                            (static_cast<long double>(b[0]) - a[0]) * (p[1] - a[1]) -
+                            (static_cast<long double>(b[1]) - a[1]) * (p[0] - a[0]);
+                        side.valid &= sign > 0 ? side_cross >= 0 : side_cross <= 0;
+                    }
+                }
+                for (const auto& entry : definition_entries)
+                    if (!entry.user && entry.id == side.line)
+                        side.valid &= entry.valid && entry.descriptions == 1;
+                for (const auto& dictionary : definition_dictionaries)
+                    if (!dictionary.user)
+                        side.valid &=
+                            dictionary.valid &&
+                            (dictionary.units.empty() ||
+                             (dictionary.units == "MILLIMETER" &&
+                              std::abs(units_to_m - 1e-3) < 1e-15) ||
+                             (dictionary.units == "MICRON" &&
+                              std::abs(units_to_m - 1e-6) < 1e-15) ||
+                             (dictionary.units == "INCH" && std::abs(units_to_m - 0.0254) < 1e-15));
+            }
+            if (side.valid) {
+                mark(side.slot, "modeled-other-side-outline");
+                std::clog << "IMPORT_COMPONENT_VIEW line=" << reports[side.slot].line
+                          << " owner=" << side.owner << " points=" << side.points.size()
+                          << " width_m=" << line_widths.at(side.line) * units_to_m
+                          << " evidence=IPC-2581C-8.2.3.6.6; placement-transform-once\n";
+            }
         }
         using EntryKey = std::pair<bool, std::string>;
         std::map<EntryKey, std::size_t> entry_counts;
@@ -2177,6 +2299,7 @@ struct Parser {
         } else if (name == "Component") {
             model.components.emplace_back();
             component_origins.push_back({});
+            component_placements.emplace_back();
             auto& c = model.components.back();
             c.id = value(a, "refDes");
             c.package = value(a, "packageRef");
@@ -2186,9 +2309,27 @@ struct Parser {
             package_pins[package].push_back({});
         } else if (name == "Xform" && in_component) {
             auto& c = model.components.back();
-            c.rotation_degrees = number(attr(a, "rotation"));
-            c.mirror = value(a, "mirror") == "true";
+            auto& placement = component_placements.back();
+            ++placement.transforms;
+            Pending transform;
+            read_transform(a, transform);
+            placement.valid &= transform.oval_transform_supported;
+            for (auto p = a; p && *p; p += 2)
+                placement.valid &=
+                    local(*p) == "rotation" || local(*p) == "mirror" || local(*p) == "scaleFactor";
+            c.rotation_degrees = transform.rotation;
+            c.mirror = transform.mirror;
         } else if (name == "Location" && in_component) {
+            auto& placement = component_placements.back();
+            ++placement.locations;
+            double x = 0, y = 0;
+            placement.valid &=
+                finite_number(attr(a, "x"), x) && finite_number(attr(a, "y"), y) &&
+                std::isfinite(x * scale()) && std::isfinite(y * scale()) &&
+                std::abs(x * scale()) < static_cast<double>(Clipper2Lib::MAX_COORD) &&
+                std::abs(y * scale()) < static_cast<double>(Clipper2Lib::MAX_COORD);
+            for (auto p = a; p && *p; p += 2)
+                placement.valid &= local(*p) == "x" || local(*p) == "y";
             model.components.back().position = point(a);
             component_origins.back() = source_point(a);
         } else if (name == "Location" && parent == "Pin" && !package.empty()) {
@@ -2300,7 +2441,8 @@ struct Parser {
             active = nullptr;
             auto it = layer_index.find(current_layer);
             if (!package.empty()) {
-                active = &packages[package].outline;
+                if (!side_depth)
+                    active = &packages[package].outline;
             } else if (it != layer_index.end() && !skipped(current_layer)) {
                 model.layers[it->second].copper = true;
                 model.layers[it->second].polygons.emplace_back();

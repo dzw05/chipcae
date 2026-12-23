@@ -236,6 +236,12 @@ std::set<fs::path> contents(const fs::path& dir) {
 void publish(const fs::path& stage, const fs::path& output, Json& report) {
     if (fs::is_symlink(output))
         integrity("output", "refusing a symlink");
+    if (fs::exists(stage / "component-views.json")) {
+        const auto views = read_file(stage / "component-views.json", "component-views");
+        report["component_views"] = object({{"path", "component-views.json"},
+                                            {"length", views.size()},
+                                            {"sha256", digest(views)}});
+    }
     bool replay = fs::exists(output) && !fs::is_empty(output);
     if (replay) {
         if (!fs::is_directory(output))

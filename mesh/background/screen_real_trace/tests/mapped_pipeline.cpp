@@ -23,6 +23,19 @@ Json ref(const fs::path& p) {
 void prepare(const fs::path& fixture, const fs::path& root) {
     fs::create_directories(root);
     fs::copy_file(fixture / "board.xml", root / "board.xml", fs::copy_options::overwrite_existing);
+    auto board = read_file(root / "board.xml", "fixture");
+    board.insert(board.find("</Step>"),
+                 "<DictionaryLineDesc><EntryLineDesc id='view-line'><LineDesc lineWidth='1'/>"
+                 "</EntryLineDesc></DictionaryLineDesc><Package name='view-package'>"
+                 "<Outline><Polygon><PolyBegin x='0' y='0'/><PolyStepSegment x='8' y='0'/>"
+                 "<PolyStepSegment x='8' y='6'/><PolyStepSegment x='0' y='6'/></Polygon></Outline>"
+                 "<OtherSideView><Outline><Polygon><PolyBegin x='1' y='1'/>"
+                 "<PolyStepSegment x='3' y='1'/><PolyStepSegment x='3' y='4'/>"
+                 "<PolyStepSegment x='1' y='4'/><PolyStepSegment x='1' y='1'/></Polygon>"
+                 "<LineDescRef id='view-line'/></Outline></OtherSideView></Package>"
+                 "<Component refDes='view-component' packageRef='view-package'>"
+                 "<Xform rotation='90' mirror='true'/><Location x='10' y='20'/></Component>");
+    write_file(root / "board.xml", board);
     write_file(
         root / "map.json",
         R"({"Copper":"cu","Resin":"resin_eq","copper_base":"resin_eq","copper_base@B.Cu":"resin_eq","copper_base@M.Cu":"resin_eq","copper_base@F.Cu":"resin_eq","SOLDERMASK":"mask_eq"})");
@@ -91,6 +104,16 @@ void prepare(const fs::path& fixture, const fs::path& root) {
 void inspect(const fs::path& root) {
     auto output = root / "projection";
     auto evidence = parse_json(read_file(output / "evidence.json", "evidence"), "evidence");
+    const auto views_data = read_file(output / "component-views.json", "component-views");
+    check(evidence.at("component_views").at("sha256").as<std::string>() == digest(views_data),
+          "component geometry file must be sealed by native evidence");
+    auto views = parse_json(views_data, "component-views");
+    const auto& view = views.at("views")[0];
+    check(view.at("primary_outline_m").size() == 4 && view.at("other_side_outline_m").size() == 5,
+          "primary and opposite geometry must remain separate on disk");
+    check(std::abs(view.at("other_side_outline_m")[0][0].as<double>() - 9e-6) < 1e-15 &&
+              std::abs(view.at("other_side_outline_m")[0][1].as<double>() - 19e-6) < 1e-15,
+          "disk opposite geometry must use exactly one component placement");
     const auto data = read_file(output / "mapped_problem.txt", "mapping");
     check(evidence.at("mapped_problem").at("sha256").as<std::string>() == digest(data),
           "mapping SHA mismatch");
@@ -254,6 +277,21 @@ void inspect(const fs::path& root) {
         fs::create_directory(stage);
         auto imported = prepare_inputs(variant, stage);
         check(bool(imported) == accepted, "unused template requires resolved mask opening too");
+    }
+    for (const auto& replacement : std::vector<std::pair<std::string, std::string>>{
+             {"<OtherSideView>", "<OtherSideView mystery='1'>"},
+             {"id='view-line'", "id='missing-view-line'"},
+             {"<PolyStepSegment x='1' y='1'/>", "<PolyStepSegment x='2' y='1'/>"},
+             {"rotation='90'", "rotation='nan'"},
+             {"rotation='90'", "rotation='90' scaleFactor='2'"}}) {
+        auto variant = m.value();
+        auto& layout = variant.raw_layout;
+        const auto position = layout.find(replacement.first);
+        check(position != std::string::npos, "invalid view fixture marker");
+        layout.replace(position, replacement.first.size(), replacement.second);
+        auto stage = root / ("invalid-view-stage-" + std::to_string(pickup_case++));
+        fs::create_directory(stage);
+        check(!prepare_inputs(variant, stage), "unknown or ambiguous side view must block");
     }
     auto projection = map_native_projection(m.value(), input.value());
     check(bool(projection), "mapping");
