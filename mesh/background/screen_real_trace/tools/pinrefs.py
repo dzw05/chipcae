@@ -105,6 +105,34 @@ def audit(path):
             pins[(parents[node].get('name'), node.get('number'))] += 1
         if node.tag == 'EntryStandard':
             entries[node.get('id')].append(node)
+    # Only explicit net assignments at the identical component/pin/location
+    # may supply electrical ownership. This does not infer physical contact.
+    from decimal import Decimal, InvalidOperation
+
+    def pin_key(node):
+        pad = parents.get(node)
+        loc = None if pad is None else pad.find('Location')
+        # Unnormalized transforms must not establish a same-position match.
+        current = pad
+        while current is not None:
+            if current.find('Xform') is not None:
+                return None
+            current = parents.get(current)
+        try:
+            xy = tuple(Decimal(loc.get(k, 'NaN')) for k in ('x', 'y'))
+            if not all(v.is_finite() for v in xy):
+                return None
+        except (AttributeError, InvalidOperation):
+            return None
+        return node.get('componentRef'), node.get('pin'), xy
+
+    explicit_networks = collections.defaultdict(lambda: collections.defaultdict(list))
+    for node in nodes:
+        if node.tag == 'PinRef':
+            key = pin_key(node)
+            net = attr(ancestor(node, 'Set'), 'net')
+            if key is not None and net:
+                explicit_networks[key][net].append(lines[node])
     records, issues, exceptions = [], [], []
     for node in nodes:
         if node.tag != 'PinRef':
@@ -120,7 +148,18 @@ def audit(path):
                    primitives=[dict(line=lines[p], id=p.get('id')) for p in primitives],
                    location=None if pad is None or pad.find('Location') is None
                    else dict(pad.find('Location').attrib))
+        row['byte'] = offsets[node]
+        row['direct_net'] = row['net']
+        networks = explicit_networks.get(pin_key(node), {})
+        row['network_source_lines'] = []
+        if not row['net'] and len(networks) == 1:
+            row['net'], sources = next(iter(networks.items()))
+            row['network_source_lines'] = sorted(sources)
+        row['coverage_status'] = 'UNVERIFIED'
+        row['definition_lines'] = [lines[e] for p in primitives for e in entries[p.get('id')]]
         errors = []
+        if len(networks) > 1:
+            errors.append('conflicting explicit networks at component/pin/location')
         if len(candidates) != 1:
             errors.append('missing/ambiguous component')
         elif pins[(candidates[0].get('packageRef'), pin)] != 1:
@@ -134,6 +173,8 @@ def audit(path):
         # PinRef must be an attribute-only leaf before considering ownership-only semantics.
         if list(node) or set(node.attrib) != {'componentRef', 'pin'}:
             errors.append('PinRef has additional content')
+        if not errors:
+            row['coverage_status'] = 'PARENT_PRIMITIVE_OWNERSHIP_ONLY'
         if errors:
             issues.append(dict(line=lines[node], errors=errors))
         records.append(row)
@@ -143,7 +184,9 @@ def audit(path):
             # Only layer artwork with no PinRef is a separate population from definitions.
             if parent.tag != 'Pad' or not parent.findall('PinRef'):
                 exceptions.append(dict(line=lines[node], id=node.get('id'),
-                                       parent=parent.tag, parent_line=lines[parent]))
+                                       parent=parent.tag, parent_line=lines[parent], byte=offsets[node],
+                                       definition_lines=[lines[e] for e in entries[node.get('id')]],
+                                       parent_attributes=dict(parent.attrib)))
     groups = collections.defaultdict(list)
     for row in records:
         groups[(row['component'], row['pin'], row['net'])].append(row['line'])

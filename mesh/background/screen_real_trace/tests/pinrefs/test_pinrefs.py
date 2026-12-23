@@ -28,6 +28,31 @@ class Audit(unittest.TestCase):
         self.assertEqual(result['records'][0]['net'], 'N')
         self.assertIn('UNVERIFIED', result['connectivity'])
 
+    def test_inherited_network_has_source_and_coverage(self):
+        mask = '<LayerFeature layerRef="MASK"><Set><Pad padstackDefRef="PS"><Location x="0.00" y="0"/><StandardPrimitiveRef id="P"/><PinRef componentRef="C" pin="1"/></Pad></Set></LayerFeature>'
+        result = self.run_case(FIXTURE.replace('</IPC>', mask + '</IPC>'))
+        row = result['records'][1]
+        self.assertEqual(row['net'], 'N')
+        self.assertEqual(row['network_source_lines'], [result['records'][0]['line']])
+        self.assertEqual(row['coverage_status'], 'PARENT_PRIMITIVE_OWNERSHIP_ONLY')
+        self.assertEqual(result['issues'], [])
+
+    def test_network_conflict_and_displaced_pin_are_not_inherited(self):
+        extra = '<LayerFeature layerRef="MASK"><Set><Pad><Location x="2" y="0"/><StandardPrimitiveRef id="P"/><PinRef componentRef="C" pin="1"/></Pad></Set></LayerFeature>'
+        result = self.run_case(FIXTURE.replace('</IPC>', extra + '</IPC>'))
+        self.assertEqual(result['records'][1]['net'], '')
+        conflict = FIXTURE.replace('net="N"', 'net="OTHER"').replace('<IPC>', '').replace('</IPC>', '')
+        result = self.run_case(FIXTURE.replace('</IPC>', conflict + extra.replace('x="2"', 'x="0"') + '</IPC>'))
+        self.assertEqual(result['records'][-1]['net'], '')
+        self.assertTrue(result['issues'])
+
+    def test_extra_primitive_has_definition_and_source(self):
+        result = self.run_case(FIXTURE.replace('</IPC>', '<PadstackPadDef><StandardPrimitiveRef id="P"/></PadstackPadDef></IPC>'))
+        row = result['primitive_without_pinref'][0]
+        self.assertEqual(row['parent'], 'PadstackPadDef')
+        self.assertTrue(row['definition_lines'])
+        self.assertGreater(row['byte'], 0)
+
     def test_real_hole_candidate_inventory(self):
         text = FIXTURE.replace('<IPC>', '<IPC><Layer name="DRILL"><Span fromLayer="TOP" toLayer="BOT"/></Layer>')
         text = text.replace('</IPC>', '<LayerFeature layerRef="DRILL"><Set net="N" geometry="PS"><Hole x="0" y="0"/></Set></LayerFeature></IPC>')
