@@ -66,10 +66,13 @@ difference(const std::vector<RectV1>& copper, const std::vector<RectV1>& project
 }
 // Conservatively prove one connected copper component inside the synthetic domain.
 // Edge contact joins rectangles; a point contact cannot carry finite conductance.
-bool connected(const std::vector<RectV1>& copper) {
+bool connected(const std::vector<RectV1>& copper, RectV1 domain) {
     std::vector<RectV1> clipped;
     for (auto r : copper) {
-        r = {std::max(0.0, r.x0), std::max(0.0, r.y0), std::min(2.0, r.x1), std::min(2.0, r.y1)};
+        r = {std::max(domain.x0, r.x0),
+             std::max(domain.y0, r.y0),
+             std::min(domain.x1, r.x1),
+             std::min(domain.y1, r.y1)};
         if (r.x0 < r.x1 && r.y0 < r.y1)
             clipped.push_back(r);
     }
@@ -105,6 +108,8 @@ ResultV1 assess_v1(const InputV1& in) {
         out.error = message;
         return out;
     };
+    if (!valid(in.domain))
+        return reject("invalid rectangular domain");
     if (!std::isfinite(in.model.dbu_m) || in.model.dbu_m <= 0 || !std::isfinite(in.volume) ||
         in.volume < 0 || !std::isfinite(in.length) || in.length <= 0 ||
         !std::isfinite(in.conductivity) || in.conductivity <= 0)
@@ -172,7 +177,7 @@ ResultV1 assess_v1(const InputV1& in) {
         if (out.source.empty() && !source.empty())
             out.source = source;
         const bool proof = f.lower_contact.value_or(false) && f.upper_contact.value_or(false) &&
-                           connected(f.copper);
+                           connected(f.copper, in.domain);
         proven_features.push_back(proof);
         if (proof) {
             if (via == in.model.vias.end() || via->padstack.empty() ||
@@ -192,7 +197,7 @@ ResultV1 assess_v1(const InputV1& in) {
     out.residual_area.resize(nz);
     out.added_area.resize(nz);
     out.cell_volumes.resize(count);
-    const RectV1 domain{0, 0, 2, 2};
+    const auto domain = in.domain;
     for (std::size_t k = 0; k < nz; ++k) {
         std::vector<RectV1> all, proven;
         for (std::size_t index = 0; index < in.features.size(); ++index) {
@@ -221,10 +226,10 @@ ResultV1 assess_v1(const InputV1& in) {
             for (unsigned j = 0; j < in.ny; ++j) {
                 auto& volume = out.cell_volumes[(static_cast<std::size_t>(i) * in.ny + j) * nz + k];
                 volume = area(all,
-                              {2.0 * i / in.nx,
-                               2.0 * j / in.ny,
-                               2.0 * (i + 1) / in.nx,
-                               2.0 * (j + 1) / in.ny}) *
+                              {domain.x0 + (domain.x1 - domain.x0) * i / in.nx,
+                               domain.y0 + (domain.y1 - domain.y0) * j / in.ny,
+                               domain.x0 + (domain.x1 - domain.x0) * (i + 1) / in.nx,
+                               domain.y0 + (domain.y1 - domain.y0) * (j + 1) / in.ny}) *
                          in.model.layers[k].thickness_m;
                 if (!std::isfinite(volume))
                     return reject("cell volume overflow");

@@ -14,10 +14,12 @@ struct FeatureV1 {
     std::string id;
     std::size_t first = 0, last = 2;
     std::vector<RectV1> copper;
-    std::optional<bool> lower_contact = true, upper_contact = true;
+    std::optional<bool> lower_contact = std::nullopt, upper_contact = std::nullopt;
 };
 struct InputV1 {
     geometry::ecad::EcadModel model;
+    // Explicit bounds for the historical rectangular acceptance seam only.
+    RectV1 domain{};
     std::vector<FeatureV1> features;
     std::vector<RectV1> projected;
     std::vector<unsigned> block_ids{1};

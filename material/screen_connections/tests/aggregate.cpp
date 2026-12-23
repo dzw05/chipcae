@@ -41,6 +41,7 @@ double area(const std::vector<RectV1>& rects, RectV1 cell) {
 }
 InputV1 base() {
     InputV1 in;
+    in.domain = {0, 0, 2, 2};
     in.model.dbu_m = 1;
     for (unsigned i = 0; i < 4; ++i) {
         chipcae::geometry::ecad::EcadLayer layer;
