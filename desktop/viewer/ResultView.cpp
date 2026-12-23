@@ -742,11 +742,15 @@ void ResultView::rebuild() {
         vtkNew<vtkDataSetMapper> mapper;
         mapper->SetInputData(b.shown);
         vtkDataArray* scalar = nullptr;
-        const bool cellField =
+        bool cellField =
             d->field == ResultColorField::LayerId || d->field == ResultColorField::MaterialId;
         switch (d->field) {
         case ResultColorField::Temperature:
             scalar = b.shown->GetPointData()->GetArray("T");
+            if (!scalar) {
+                scalar = b.shown->GetCellData()->GetArray("T");
+                cellField = true;
+            }
             break;
         case ResultColorField::LayerId:
             scalar = b.shown->GetCellData()->GetArray("layer_id");
@@ -781,9 +785,9 @@ void ResultView::rebuild() {
                     d->range = {value,
                                 value,
                                 true,
-                                cellField                                   ? ""
-                                : d->field == ResultColorField::Temperature ? "K"
-                                                                            : "m"};
+                                d->field == ResultColorField::Temperature ? "K"
+                                : cellField                               ? ""
+                                                                          : "m"};
                 } else {
                     d->range.min = std::min(d->range.min, value);
                     d->range.max = std::max(d->range.max, value);

@@ -1,5 +1,7 @@
 #include "ResultSession.hpp"
 
+#include "ThermalAudit.hpp"
+
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
@@ -260,10 +262,38 @@ bool ResultSession::open(const QString& input, const QString& sidecar, const QSt
             throw std::runtime_error("run directory missing");
         if (QFileInfo::exists(manifestPath)) {
             QJsonParseError parse;
-            auto doc = QJsonDocument::fromJson(bytes(manifestPath), &parse);
+            const auto raw = bytes(manifestPath);
+            auto doc = QJsonDocument::fromJson(raw, &parse);
             if (parse.error != QJsonParseError::NoError || !doc.isObject())
                 throw std::runtime_error("invalid manifest JSON");
             manifest_ = doc.object();
+            if (manifest_.contains("cv_id_formula")) {
+                detail::thermalAudit(manifest_);
+                const auto audit = manifest_;
+                const auto receipt = audit["receipt"].toObject();
+                const auto sha = QString::fromLatin1(
+                    QCryptographicHash::hash(raw, QCryptographicHash::Sha256).toHex());
+                manifest_ = QJsonObject{
+                    {"schema_version", "chipcae.results/1.0"},
+                    {"thermal_source_sha256", sha},
+                    {"qualification", audit["qualification"]},
+                    {"steps",
+                     QJsonArray{QJsonObject{{"n", 0},
+                                            {"time", 0.0},
+                                            {"file", QFileInfo(manifestPath).fileName()},
+                                            {"checksum", sha},
+                                            {"structured_thermal_audit", true}}}},
+                    {"fields",
+                     QJsonArray{QJsonObject{
+                         {"name", "T"}, {"location", "cell"}, {"components", 1}, {"unit", "K"}}}},
+                    {"summary",
+                     QJsonArray{QJsonObject{{"name", "T_max"},
+                                            {"step", 0},
+                                            {"value", receipt["temperature_K"]},
+                                            {"unit", "K"},
+                                            {"xyz", receipt["xyz_m"]},
+                                            {"method", "cell_centers"}}}}};
+            }
             if (!manifest_["steps"].isArray() || !manifest_["fields"].isArray())
                 throw std::runtime_error("manifest requires steps and fields arrays");
             if (manifest_["schema_version"].toString() != "chipcae.results/1.0")
@@ -529,6 +559,11 @@ vtkSmartPointer<vtkDataObject> ResultSession::loadStep(qint64 n, const QString& 
             hash.addData(&file);
             if (hash.result().toHex() != checksum.toLatin1())
                 throw std::runtime_error("step checksum mismatch");
+        }
+        if (step["structured_thermal_audit"].toBool()) {
+            if (!field.isEmpty() && field != "T")
+                throw std::runtime_error("structured thermal field absent");
+            return detail::thermalAudit(QJsonDocument::fromJson(bytes(path)).object());
         }
         if (!preflight(path))
             return nullptr;
