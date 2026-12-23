@@ -276,6 +276,28 @@ int main(int argc, char** argv) {
             check(out.fail());
         }
     }
+    // Export must reject corrupt flux receipts before writing any bytes.
+    for (double invalid :
+         {std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()}) {
+        for (int side = 0; side < 6; ++side) {
+            auto corrupt = good.value();
+            corrupt.balance.side_W[side] = invalid;
+            for (auto writer : {write_field, write_audit_json}) {
+                std::ostringstream out;
+                writer(out, p, corrupt);
+                expect(out.fail() && out.str().empty(), "nonfinite exported side flux");
+            }
+        }
+    }
+    auto outside_surface = p;
+    outside_surface.surface_sources[0].lo[0] = -.001;
+    std::ostringstream outside_json;
+    write_audit_json(outside_json, outside_surface, good.value());
+    expect(outside_json.fail() && outside_json.str().empty(), "exported surface outside domain");
+    std::ostringstream explicit_profile;
+    write_audit_json(explicit_profile, p, good.value());
+    expect(explicit_profile.str().find("synthetic_explicit_boundaries") != std::string::npos,
+           "explicit boundary validation profile");
     auto bad_grid = p;
     bad_grid.x = {.01, 0};
     check(!assembly_problem(bad_grid, "[]"));

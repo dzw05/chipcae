@@ -63,6 +63,9 @@ void write_audit_json(std::ostream& out, const Problem& p, const Result& r) {
     if (!detail::valid_axis(p.x) || !detail::valid_axis(p.y) || !detail::valid_axis(p.z) ||
         r.rise.size() != (p.x.size() - 1) * (p.y.size() - 1) * (p.z.size() - 1) ||
         p.material.size() != r.rise.size() ||
+        !std::all_of(r.balance.side_W.begin(),
+                     r.balance.side_W.end(),
+                     [](double q) { return std::isfinite(q); }) ||
         (!p.boundaries.empty() && detail::validate_boundaries(p))) {
         out.setstate(std::ios::failbit);
         return;
@@ -75,7 +78,8 @@ void write_audit_json(std::ostream& out, const Problem& p, const Result& r) {
     d["axes"]["z"] = p.z;
     d["cv_id_formula"] = "(i*ny+j)*nz+k";
     d["coordinate_unit"] = "m";
-    d["validation_profile"] = "synthetic_bottom_dirichlet";
+    d["validation_profile"] =
+        p.boundaries.empty() ? "synthetic_bottom_dirichlet" : "synthetic_explicit_boundaries";
     d["materials_W_mK"] = J::array();
     for (auto m : p.materials) {
         if (m.tensor == Tensor::scalar)
@@ -159,6 +163,9 @@ void write_field(std::ostream& out, const Problem& p, const Result& r) {
     if (!detail::valid_axis(p.x) || !detail::valid_axis(p.y) || !detail::valid_axis(p.z) ||
         r.rise.size() != (p.x.size() - 1) * (p.y.size() - 1) * (p.z.size() - 1) ||
         p.material.size() != r.rise.size() ||
+        !std::all_of(r.balance.side_W.begin(),
+                     r.balance.side_W.end(),
+                     [](double q) { return std::isfinite(q); }) ||
         (!p.boundaries.empty() && detail::validate_boundaries(p))) {
         out.setstate(std::ios::failbit);
         return;
