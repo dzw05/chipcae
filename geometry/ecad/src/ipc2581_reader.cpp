@@ -251,6 +251,8 @@ struct Parser {
         };
         std::map<std::size_t, std::string> opening_spr_slots;
         for (const auto& artwork : deferred_artwork) {
+            if (standard_id_counts[circle_uses[artwork.use].id] != 1)
+                continue;
             const auto& pad = pending[artwork.pad];
             if (opening_context && omitted_masks.count(pad.layer) &&
                 artwork.shape == Artwork::Shape::circle) {
@@ -538,6 +540,7 @@ struct Parser {
     std::vector<Trace> deferred_traces;
     std::set<std::string> duplicate_ids, missing_ids, missing_layers, end_layers;
     std::map<std::string, double> circles, circle_diameters_m;
+    std::map<std::string, std::size_t> standard_id_counts;
     struct Oval {
         double width, height;
     };
@@ -1554,6 +1557,10 @@ struct Parser {
                 ++standard_dictionaries.back().entries;
             model.report.unsupported.push_back({"IMPORT_UNSUPPORTED_ELEMENT", name, line_number()});
             standard = value(a, "id");
+            if (++standard_id_counts[standard] > 1)
+                model.report.unsupported.push_back({"IMPORT_UNSUPPORTED_ELEMENT",
+                                                    "StandardPrimitiveDuplicate:" + standard,
+                                                    line_number()});
         } else if (name == "Circle" && !standard.empty()) {
             double diameter = 0;
             if (finite_number(attr(a, "diameter"), diameter) && diameter > 0 &&

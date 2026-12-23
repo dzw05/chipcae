@@ -149,3 +149,26 @@ for rotation, copies in ((0, 1), (90, 1), (0, 2)):
         area = float(next(v.split('=', 1)[1] for v in layer if v.startswith('area_m2=')))
         assert abs(area / 1e-12 - 8) <= 1e-10 + 5.5e-6 * 8, inventory
         print(f'SPR rectangle rotation={rotation} copies={copies} area=8 um2', flush=True)
+
+# Ambiguous standard IDs must not silently select the last definition.
+for second in ('<Circle diameter="4"/>', '<RectCenter width="2" height="4"/>'):
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        manifest = generate.board(root / 'source', 'ring')
+        board = root / 'source' / 'board.xml'
+        dictionary = ('<DictionaryStandard><EntryStandard id="ambiguous">'
+                      '<Circle diameter="2"/></EntryStandard>'
+                      '<EntryStandard id="ambiguous">' + second +
+                      '</EntryStandard></DictionaryStandard>')
+        pad = ('<LayerFeature layerRef="L2"><Set><Pad padstackDefRef=""><Location x="2" y="2"/>'
+               '<StandardPrimitiveRef id="ambiguous"/></Pad></Set></LayerFeature>')
+        board.write_text(board.read_text().replace('<CadData>', '<CadData>' + dictionary)
+                         .replace('</Step>', pad + '</Step>'))
+        manifest['originals'] = [generate.file_ref(board)]
+        path = root / 'source' / 'manifest.json'
+        path.write_text(json.dumps(manifest))
+        result = subprocess.run([sys.argv[2], '--manifest', str(path),
+                                 '--output', str(root / 'out')], capture_output=True, text=True)
+        assert result.returncode != 0, (second, result.stdout, result.stderr)
+        assert 'UNSUPPORTED' in result.stdout + result.stderr, result.stderr
+        print(f'SPR ambiguous definition rejected: {second}', flush=True)
