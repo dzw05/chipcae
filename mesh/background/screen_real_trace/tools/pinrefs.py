@@ -144,7 +144,7 @@ def audit(path):
         primitives = [] if pad is None else pad.findall('StandardPrimitiveRef')
         row = dict(line=lines[node], component=component, pin=pin,
                    net=attr(group, 'net'), layer=attr(layer, 'layerRef'),
-                   pad_line=lines.get(pad), padstack=attr(pad, 'padstackDefRef'),
+                   pad_line=lines.get(pad), pad_byte=offsets.get(pad), padstack=attr(pad, 'padstackDefRef'),
                    primitives=[dict(line=lines[p], id=p.get('id')) for p in primitives],
                    location=None if pad is None or pad.find('Location') is None
                    else dict(pad.find('Location').attrib))
