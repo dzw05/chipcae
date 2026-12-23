@@ -25,6 +25,16 @@ class ConnectionContact(unittest.TestCase):
         self.assertAlmostEqual(rows[0]['endpoints'][0]['physical']['contact_area'],
                                3.141592653589793 * (.5**2 - .4**2))
 
+    def test_invalid_extra_primitive_rejected(self):
+        for primitive in ({'hole_owner': False},
+                          {'disk': [float('nan'), 0, 1], 'hole_owner': False},
+                          {'disk': [0, 0, -1], 'hole_owner': False}):
+            with self.subTest(primitive=primitive):
+                data, ends = self.fixture()
+                ends[0]['primitives'].append(primitive)
+                with self.assertRaises(ValueError):
+                    validate_contacts(data, ends)
+
     def test_rejections(self):
         for change in ('missing', 'duplicate', 'wrong_net', 'owner_disconnected', 'shared_hole'):
             with self.subTest(change=change):

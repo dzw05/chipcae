@@ -5,7 +5,7 @@ its imported outer diameter and inward wall thickness, as in connections.py.
 No plating thickness is inferred. Unsupported/missing inputs fail closed.
 """
 import math
-from copper_union import union_area
+from copper_union import disk, union_area
 
 
 def intersection(disks, clip):
@@ -21,7 +21,11 @@ def contact(endpoint, section, layer, shared=False):
         errors.append('wrong endpoint layer')
     if endpoint['identity_status'] != 'PASS_IDENTITY_ONLY':
         errors.append('endpoint identity unverified')
-    disks = [p['disk'] for p in endpoint['primitives'] if 'disk' in p]
+    disks = []
+    for primitive in endpoint['primitives']:
+        if 'disk' not in primitive:
+            raise ValueError('unsupported endpoint primitive')
+        disks.append(disk(*primitive['disk']))
     if not disks:
         errors.append('no decoded endpoint copper')
     if section is None:
