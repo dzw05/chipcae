@@ -83,8 +83,16 @@ mesh::Expected<Result> audit(const Problem& p, const Options& o, Result&& r, Tim
         const auto& axis = *axes[d];
         const double other = area / (.5 * (axis[i + 2] - axis[i + 1]) / conductivity(t, d));
         const double u = r.rise[c];
-        const long double v = u + (static_cast<long double>(r.rise[t]) - u) * other / (g + other);
-        return Triple{double(v), double(g * (u - v)), double(other * (r.rise[t] - v))};
+        const long double difference = static_cast<long double>(r.rise[t]) - u;
+        const long double sum = static_cast<long double>(g) + other;
+        // Represent the common face by its offsets from each cell. Subtracting
+        // the reconstructed absolute face temperature loses the smaller drop
+        // when the two half-cell conductances have very different magnitudes.
+        // Evaluate both outward fluxes independently from that same face.
+        const long double from_owner = difference * (other / sum);
+        const long double from_neighbor = -difference * (g / sum);
+        return Triple{
+            double(u + from_owner), double(-g * from_owner), double(-other * from_neighbor)};
     };
 
     const std::size_t nx = p.x.size() - 1;

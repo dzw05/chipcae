@@ -64,6 +64,31 @@ int main(int argc, char** argv) {
     p.surface_sources.push_back({{0, 0, 0}, {.01, .01, 0}, 30});
     check(!solve(p));
     p.boundaries[5] = {BoundaryKind::convective, 298.15, 1000};
+    // A common face can be much closer to one cell temperature than its
+    // absolute value can represent. Audit both outward fluxes without losing
+    // the small half-cell temperature drop to cancellation.
+    for (bool high_first : {false, true}) {
+        auto contrast = p;
+        contrast.z = {0, .001, .002};
+        contrast.materials = {{Tensor::scalar, {10, 0, 0}}, {Tensor::scalar, {1e12, 0, 0}}};
+        contrast.material =
+            high_first ? std::vector<std::uint32_t>{1, 0} : std::vector<std::uint32_t>{0, 1};
+        auto balanced = solve(contrast);
+        if (!balanced)
+            std::cerr << balanced.error().path << ": " << balanced.error().reason << '\n';
+        check(bool(balanced));
+        check(std::abs(balanced.value().balance.side_W[5] - 30) < 1e-9);
+        check(balanced.value().balance.max_cell_W < 1e-8);
+        check(balanced.value().balance.max_jump_W < 1e-8);
+        // A physically altered field must still fail the unchanged audit gate.
+        auto corrupted = balanced.value();
+        corrupted.rise[0] += 1;
+        corrupted.balance = {};
+        auto receipt = contrast;
+        receipt.surface_sources.clear();
+        receipt.sources.push_back({{0, 0, 0}, {.01, .01, .001}, 30});
+        check(!detail::audit(receipt, {}, std::move(corrupted), nullptr));
+    }
     // Collect independent third-round failures so one rejection cannot hide another.
     int failures = 0;
     auto expect = [&](bool ok, const std::string& name) {
