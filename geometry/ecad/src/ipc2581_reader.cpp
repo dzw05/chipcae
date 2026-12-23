@@ -241,6 +241,7 @@ struct Parser {
             retained.push_back(std::move(layer));
         }
         model.layers = std::move(retained);
+        resolve_user_circles();
         auto valid_opening = [&](const auto& artwork, const auto& pad) {
             const double radius = artwork.radius_m / opening_context->dbu_m;
             const double cx = pad.source_center_m[0] / opening_context->dbu_m;
@@ -580,6 +581,68 @@ struct Parser {
         bool dictionary, layer, reported = false;
     };
     std::vector<UserSpecial> user_specials;
+
+    struct UserCircle {
+        double diameter = 0, width = 0;
+        std::string line_ref;
+        bool hollow = false, valid = true;
+        unsigned circles = 0;
+    };
+    std::map<std::string, UserCircle> user_circles;
+    std::string user_id, line_entry;
+    std::map<std::string, unsigned> user_counts;
+    struct UserUse {
+        std::string id;
+        std::size_t pad, slot;
+    };
+    std::vector<UserUse> user_uses;
+    void resolve_user_circles() {
+        for (const auto& use : user_uses) {
+            auto it = user_circles.find(use.id);
+            if (use.id.empty() || it == user_circles.end() || user_counts[use.id] != 1)
+                continue;
+            const auto& d = it->second;
+            double width = d.width;
+            if (!d.line_ref.empty()) {
+                auto w = line_widths.find(d.line_ref);
+                if (w == line_widths.end() || duplicate_ids.count(d.line_ref))
+                    continue;
+                width = w->second;
+            }
+            if (!d.valid || d.circles != 1 || d.diameter <= 0 || (d.hollow && width <= 0))
+                continue;
+            const auto& pad = pending[use.pad];
+            if (!pad.oval_transform_supported)
+                continue;
+            auto layer = layer_index.find(pad.layer);
+            if (layer == layer_index.end() || skipped(pad.layer))
+                continue;
+            const double outer = (d.diameter + width) * scale() / 2;
+            const double inner = d.hollow ? std::max(0.0, d.diameter - width) * scale() / 2 : 0;
+            constexpr double limit = static_cast<double>(Clipper2Lib::MAX_COORD);
+            if (!std::isfinite(outer) || outer <= 0 ||
+                std::abs(static_cast<double>(pad.via.position[0])) + outer >= limit ||
+                std::abs(static_cast<double>(pad.via.position[1])) + outer >= limit)
+                continue;
+            SourcePoint center{static_cast<double>(pad.via.position[0]),
+                               static_cast<double>(pad.via.position[1])};
+            auto outside = circle_polygon(center, outer);
+            auto& polygons = model.layers[layer->second].polygons;
+            if (inner <= 0)
+                polygons.push_back(std::move(outside));
+            else {
+                auto inside = circle_polygon(center, inner);
+                for (std::size_t i = 0; i < outside.points.size(); ++i) {
+                    const auto j = (i + 1) % outside.points.size();
+                    Polygon piece;
+                    piece.points = {
+                        outside.points[i], outside.points[j], inside.points[j], inside.points[i]};
+                    polygons.push_back(std::move(piece));
+                }
+            }
+            model.report.unsupported[use.slot] = {};
+        }
+    }
 
     // Only slots and reference ownership are retained, not a second XML tree/report.
     struct Bounds {
@@ -1381,8 +1444,36 @@ struct Parser {
             track_slot(name, a);
         if (name == "DictionaryUser")
             dictionary_user_depth = path.size();
-        if (name == "EntryUser" && dictionary_user_depth)
+        if (name == "EntryLineDesc")
+            line_entry = value(a, "id");
+        if (name == "EntryUser" && dictionary_user_depth) {
             entry_user_depth = path.size();
+            user_id = value(a, "id");
+            ++user_counts[user_id];
+        }
+        if (entry_user_depth && name != "EntryUser") {
+            auto& d = user_circles[user_id];
+            if (name == "Circle") {
+                ++d.circles;
+                d.valid &= finite_number(attr(a, "diameter"), d.diameter) && d.diameter > 0;
+            } else if (name == "LineDesc") {
+                d.valid &= finite_number(attr(a, "lineWidth"), d.width) && d.width >= 0;
+            } else if (name == "LineDescRef") {
+                d.line_ref = value(a, "id");
+                d.valid &= !d.line_ref.empty();
+            } else if (name == "FillDesc") {
+                const auto fill = value(a, "fillProperty");
+                d.hollow = fill == "HOLLOW";
+                d.valid &= d.hollow || fill == "FILL";
+            } else if (name != "UserSpecial")
+                d.valid = false;
+        }
+        if (name == "UserPrimitiveRef" && in_pad) {
+            const auto slot = model.report.unsupported.size();
+            model.report.unsupported.push_back({"IMPORT_UNSUPPORTED_ELEMENT", name, line_number()});
+            user_uses.push_back({value(a, "id"), pending.size() - 1, slot});
+            return;
+        }
         if (name == "UserSpecial") {
             user_specials.push_back(
                 {path.size(), line_number(), entry_user_depth != 0, !current_layer.empty()});
@@ -1630,6 +1721,8 @@ struct Parser {
             }
         } else if (name == "LineDesc") {
             const char* id = attr(a, "id");
+            if (!id && !line_entry.empty())
+                id = line_entry.c_str();
             const double width = number(attr(a, "lineWidth"));
             if (id && !line_widths.emplace(id, width).second && duplicate_ids.insert(id).second)
                 model.report.unsupported.push_back({"IMPORT_UNSUPPORTED_ELEMENT",
@@ -1745,6 +1838,8 @@ struct Parser {
             entry_user_depth = 0;
         if (path.size() == dictionary_user_depth)
             dictionary_user_depth = 0;
+        if (n == "EntryLineDesc")
+            line_entry.clear();
         if (n == "General" && path.size() == material_general_depth)
             material_general_depth = 0;
         if (n == "Package")

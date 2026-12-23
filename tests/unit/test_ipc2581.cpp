@@ -379,6 +379,48 @@ static bool geometry_acceptance() {
         }
         std::cout << (before == failures ? "PASS " : "FAIL ") << name << '\n';
     };
+    run("user-circle-stroke", [&] {
+        const auto dictionary = [](const std::string& desc, const std::string& shape = "Circle") {
+            return "<DictionaryLineDesc><EntryLineDesc id='L'><LineDesc lineWidth='0.2'/>"
+                   "</EntryLineDesc></DictionaryLineDesc><DictionaryUser><EntryUser id='U'>"
+                   "<UserSpecial><" +
+                   shape + " diameter='2'>" + desc + "<FillDesc fillProperty='HOLLOW'/></" + shape +
+                   "></UserSpecial></EntryUser></DictionaryUser>";
+        };
+        const std::string body =
+            "<Pad padstackDefRef='P'><Location x='5' y='7'/><UserPrimitiveRef id='U'/></Pad>";
+        const auto a = geometry_xml(body, dictionary("<LineDesc lineWidth='0.2'/>"));
+        const auto b = geometry_xml(body, dictionary("<LineDescRef id='L'/>"));
+        long double twice = 0;
+        for (const auto& l : a.layers)
+            for (const auto& p : l.polygons)
+                for (std::size_t i = 0; i < p.points.size(); ++i) {
+                    const auto u = p.points[i], v = p.points[(i + 1) % p.points.size()];
+                    twice += static_cast<long double>(u[0]) * v[1] -
+                             static_cast<long double>(v[0]) * u[1];
+                }
+        const double ring_area = std::abs(static_cast<double>(twice)) * a.dbu_m * a.dbu_m * 1e6 / 2;
+        check(std::abs(ring_area / (pi * (1.1 * 1.1 - 0.9 * 0.9)) - 1) <= 1e-3,
+              "hollow ring signed area");
+        check(std::abs(geometry_area(a, "F.Cu") - geometry_area(b, "F.Cu")) <= 1e-10,
+              "explicit/reference stroke equivalence");
+        for (const auto& layer : a.layers)
+            for (const auto& polygon : layer.polygons)
+                for (const auto& point : polygon.points) {
+                    const double x = point[0] * a.dbu_m * 1e3;
+                    const double y = point[1] * a.dbu_m * 1e3;
+                    check(x >= 3.899 && x <= 6.101 && y >= 5.899 && y <= 8.101,
+                          "user circle location offset");
+                }
+        for (const auto& desc : {std::string("<LineDescRef id='missing'/>"),
+                                 std::string("<LineDesc lineWidth='0.2'/>")}) {
+            const auto bad = geometry_xml(
+                body,
+                dictionary(desc, desc.find("missing") != std::string::npos ? "Circle" : "Unknown"));
+            check(geometry_area(bad, "F.Cu") <= 1e-10, "invalid user geometry rejected");
+            check(!bad.report.unsupported.empty(), "invalid reference/shape diagnostic retained");
+        }
+    });
     // These cases distinguish supported containers from unmodeled geometry and references.
     auto diagnostic_lines = [](const ecad::EcadModel& m, const std::string& tag) {
         std::vector<std::uint64_t> lines;
