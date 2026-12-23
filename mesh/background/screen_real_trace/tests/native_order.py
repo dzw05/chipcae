@@ -142,4 +142,10 @@ for rotation, copies in ((0, 1), (90, 1), (0, 2)):
         data = (root / 'out' / report['arrays']['fraction']['path']).read_bytes()
         fractions = struct.unpack('<' + 'd' * (len(data) // 8), data)
         assert abs(fractions[1] - 8 / 36) <= 1e-10 + 5.5e-6 * (8 / 36), fractions
+        import shlex
+        inventory = subprocess.check_output([sys.argv[3], str(board)], text=True)
+        layer = next(shlex.split(line) for line in inventory.splitlines()
+                     if line.startswith('LAYER \"L2\" '))
+        area = float(next(v.split('=', 1)[1] for v in layer if v.startswith('area_m2=')))
+        assert abs(area / 1e-12 - 8) <= 1e-10 + 5.5e-6 * 8, inventory
         print(f'SPR rectangle rotation={rotation} copies={copies} area=8 um2', flush=True)

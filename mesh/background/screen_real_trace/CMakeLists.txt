@@ -136,6 +136,10 @@ trace_warnings(screen-trace-native)
 target_compile_definitions(screen-trace-native PRIVATE SCREEN_TRACE_NATIVE=1)
 target_link_libraries(screen-trace-native PRIVATE screen_trace_real_v1)
 
+add_executable(screen-trace-inventory src/inventory.cpp)
+trace_warnings(screen-trace-inventory)
+target_link_libraries(screen-trace-inventory PRIVATE chipcae::geometry_ecad)
+
 if(CHIPCAE_BUILD_TESTS)
     find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
     configure_file(tests/benchmark.py.in screen-trace-bench @ONLY
@@ -158,6 +162,7 @@ endif()
 if(CHIPCAE_BUILD_TESTS)
     add_test(NAME screen_trace_native_order COMMAND Python3::Interpreter -B
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/native_order.py
-        $<TARGET_FILE:screen-trace-real> $<TARGET_FILE:screen-trace-native>)
+        $<TARGET_FILE:screen-trace-real> $<TARGET_FILE:screen-trace-native>
+        $<TARGET_FILE:screen-trace-inventory>)
     set_tests_properties(screen_trace_native_order PROPERTIES TIMEOUT 180 LABELS "screen;mesh;tierA")
 endif()
