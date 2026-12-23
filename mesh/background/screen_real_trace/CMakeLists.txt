@@ -179,3 +179,20 @@ if(CHIPCAE_BUILD_TESTS)
         $<TARGET_FILE:screen-trace-inventory>)
     set_tests_properties(screen_trace_native_order PROPERTIES TIMEOUT 180 LABELS "screen;mesh;tierA")
 endif()
+
+if(CHIPCAE_BUILD_TESTS)
+    add_executable(screen_trace_mapped_pipeline_test tests/mapped_pipeline.cpp)
+    target_include_directories(screen_trace_mapped_pipeline_test PRIVATE src)
+    target_link_libraries(screen_trace_mapped_pipeline_test PRIVATE screen_trace_real_v1
+        chipcae::struct_thermal)
+    trace_warnings(screen_trace_mapped_pipeline_test)
+    add_test(NAME screen_trace_mapped_pipeline COMMAND ${CMAKE_COMMAND}
+        -Dtest=$<TARGET_FILE:screen_trace_mapped_pipeline_test>
+        -Dnative=$<TARGET_FILE:screen-trace-native>
+        -Dsolver=$<TARGET_FILE:struct_thermal_mapped>
+        -Dfixture=${CMAKE_CURRENT_SOURCE_DIR}/fixtures/mapped
+        -Dscratch=${CMAKE_CURRENT_BINARY_DIR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/mapped_pipeline.cmake)
+    set_tests_properties(screen_trace_mapped_pipeline PROPERTIES TIMEOUT 180
+        LABELS "screen;mesh;tierA;numerical" ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
+endif()

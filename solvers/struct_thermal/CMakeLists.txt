@@ -9,7 +9,8 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     endif()
 endif()
 
-add_library(chipcae_struct_thermal src/thermal.cpp src/multigrid.cpp src/audit.cpp src/assembly.cpp)
+add_library(chipcae_struct_thermal src/thermal.cpp src/multigrid.cpp src/audit.cpp src/assembly.cpp
+    src/mapped_file.cpp)
 add_library(chipcae::struct_thermal ALIAS chipcae_struct_thermal)
 target_compile_features(chipcae_struct_thermal PUBLIC cxx_std_20)
 target_link_libraries(chipcae_struct_thermal PUBLIC Kokkos::kokkos)
@@ -25,6 +26,12 @@ add_executable(struct_thermal src/product.cpp)
 target_link_libraries(struct_thermal PRIVATE chipcae::struct_thermal)
 chipcae_set_warnings(struct_thermal)
 
+add_executable(struct_thermal_mapped src/mapped_product.cpp)
+target_link_libraries(struct_thermal_mapped PRIVATE chipcae::struct_thermal)
+target_include_directories(struct_thermal_mapped PRIVATE ../../desktop/third_party/jsoncons/include
+    ../../io/include)
+chipcae_set_warnings(struct_thermal_mapped)
+
 if(CHIPCAE_BUILD_TESTS)
     function(struct_test name target)
         add_test(NAME struct_thermal_${name} COMMAND ${target} ${ARGN})
@@ -32,7 +39,7 @@ if(CHIPCAE_BUILD_TESTS)
             LABELS "struct_thermal;numerical;module;owner:M3" TIMEOUT 120
             ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
     endfunction()
-    foreach(name operators limits mapping rb1)
+    foreach(name operators limits mapping rb1 mapped_file)
         add_executable(test_struct_${name} tests/${name}.cpp)
         target_link_libraries(test_struct_${name} PRIVATE chipcae::struct_thermal)
         chipcae_set_warnings(test_struct_${name})

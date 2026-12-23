@@ -43,3 +43,23 @@ and box material assignment. Solver acceptance thresholds are unchanged.
 
 Direct `detail::audit` calls require six explicit boundary declarations; other sizes return an error.
 `write_audit_json` sets the output stream failbit for mismatched grid/result sizes.
+
+The native trace CLI now publishes `mapped_problem.txt` (geometry and materials only)
+with its SHA-256 in `evidence.json`. `read_mapped_file` opens and validates this
+versioned text exchange in native `(i*ny+j)*nz+k` order. No conditions are inferred.
+
+`struct_thermal_mapped mapped_problem.txt conditions.json OUTPUT_DIR` reads the
+file in a separate process, records its digest in `thermal.json`, applies explicit
+six-face conditions and nonempty surface sources, and writes `temperature.csv`.
+The conditions schema is `chipcae.thermal-conditions/1`; the checked-in synthetic
+example is under `mesh/background/screen_real_trace/fixtures/mapped/conditions.json`.
+Duplicate/unknown keys, missing faces, empty sources and unknown profiles reject.
+The entry checks original-equation residual <=1e-12 and relative power balance
+<=1e-12 (absolute floor 1 W). CSV/JSON disk readback is covered by a C++/CTest
+pipeline through the formal IPC reader, `to_stack`, real via contacts and mapper.
+
+This entry currently accepts only the explicitly synthetic profile. A PCB-only
+mapping cannot establish the STEP silicon/TIM/lid assembly or its contacts. The
+real first-run profile remains rejected until the production assembly bridge is
+available; renaming a synthetic profile is not a real-board validation. CSV and
+audit JSON are not desktop VTKHDF products and do not establish desktop readback.

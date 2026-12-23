@@ -1,0 +1,157 @@
+#include "chipcae/solvers/struct_thermal/mapped_file.hpp"
+#include "detail.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <iostream>
+
+using namespace chipcae::mesh::screen_real_trace;
+using namespace chipcae::mesh::screen_real_trace::detail;
+namespace st = chipcae::solvers::struct_thermal;
+namespace {
+void check(bool ok, const char* why) {
+    if (!ok)
+        throw std::runtime_error(why);
+}
+Json ref(const fs::path& p) {
+    auto data = read_file(p, "fixture");
+    return object({{"logical_name", p.filename().string()},
+                   {"path", p.filename().string()},
+                   {"length", data.size()},
+                   {"sha256", digest(data)}});
+}
+void prepare(const fs::path& fixture, const fs::path& root) {
+    fs::create_directories(root);
+    fs::copy_file(fixture / "board.xml", root / "board.xml", fs::copy_options::overwrite_existing);
+    write_file(
+        root / "map.json",
+        R"({"Copper":"cu","Resin":"resin_eq","copper_base":"resin_eq","copper_base@B.Cu":"resin_eq","copper_base@M.Cu":"resin_eq","copper_base@F.Cu":"resin_eq","SOLDERMASK":"mask_eq"})");
+    write_file(root / "authorization.txt", "Synthetic fixture, mapping authorized.\n");
+    Json layers = array();
+    const std::vector<std::string> names{
+        "B.Mask", "B.Cu", "Core1", "M.Cu", "Core2", "F.Cu", "F.Mask"};
+    for (const auto& name : names) {
+        bool copper = name.find("Cu") != std::string::npos;
+        bool mask = name.find("Mask") != std::string::npos;
+        layers.push_back(object({{"layer_id", name},
+                                 {"material_id", mask ? "mask_eq" : "resin_eq"},
+                                 {"thickness_um", (copper || mask) ? 10 : 20},
+                                 {"copper_thickness_um", copper ? 10 : 0}}));
+    }
+    auto manifest = object(
+        {{"schema", "chipcae.screen-trace-real/1"},
+         {"source",
+          object({{"id", "mapped-synthetic"}, {"kind", "synthetic"}, {"format", "ipc2581"}})},
+         {"originals", array({ref(root / "board.xml")})},
+         {"authorization", ref(root / "authorization.txt")},
+         {"import_products", object({{"stack", "stack.json"}, {"polyset", "copper.polyset"}})},
+         {"material_map", ref(root / "map.json")},
+         {"layers", layers},
+         {"materials",
+          array({object({{"material_id", "cu"}, {"k_W_mK", 100}, {"source", "synthetic"}}),
+                 object({{"material_id", "resin_eq"}, {"k_W_mK", 1}, {"source", "synthetic"}}),
+                 object({{"material_id", "mask_eq"}, {"k_W_mK", 0.2}, {"source", "synthetic"}})})},
+         {"connection_source", "synthetic"},
+         {"connections",
+          array({object(
+              {{"connection_id", "V1"},
+               {"feature", "via"},
+               {"first", "B.Cu"},
+               {"last", "F.Cu"},
+               {"metal", "cu"},
+               {"ownership", "imported"},
+               {"section",
+                object(
+                    {{"center_um", array({500, 500})}, {"diameter_um", 80}, {"wall_um", 10}})}})})},
+         {"grid_m",
+          object(
+              {{"x", array({0, 0.0004, 0.001})},
+               {"y", array({0, 0.0005, 0.001})},
+               {"z", array({0, 0.00001, 0.00002, 0.00004, 0.00005, 0.00007, 0.00008, 0.00009})}})},
+         {"representation", "diag3"}});
+    write_file(root / "manifest.json", canonical(manifest));
+    // Negative controls are fed to the same production parser and entry point.
+    auto conditions =
+        parse_json(read_file(fixture / "conditions.json", "conditions"), "conditions");
+    auto bad = conditions;
+    bad["surface_sources"] = array();
+    write_file(root / "empty-source.json", canonical(bad));
+    bad = conditions;
+    bad["boundaries"].erase(bad["boundaries"].array_range().begin());
+    write_file(root / "missing-boundary.json", canonical(bad));
+    bad = conditions;
+    bad["profile"] = "rb1_first_run";
+    write_file(root / "unassembled-real.json", canonical(bad));
+    auto duplicate = canonical(conditions);
+    const auto watts = duplicate.find("\"watts\":30");
+    check(watts != std::string::npos, "duplicate-key fixture marker");
+    duplicate.replace(watts, 10, "\"watts\":30,\"watts\":30");
+    write_file(root / "duplicate-key.json", duplicate);
+}
+void inspect(const fs::path& root) {
+    auto output = root / "projection";
+    auto evidence = parse_json(read_file(output / "evidence.json", "evidence"), "evidence");
+    const auto data = read_file(output / "mapped_problem.txt", "mapping");
+    check(evidence.at("mapped_problem").at("sha256").as<std::string>() == digest(data),
+          "mapping SHA mismatch");
+    auto p = st::read_mapped_file(output / "mapped_problem.txt");
+    check(bool(p), "production mapping parser rejected generated file");
+    // A second pass through the exact importer/mapper must agree bit-for-bit.
+    auto m = load_manifest(root / "manifest.json");
+    check(bool(m), "manifest");
+    check(p.value().material.size() == m.value().cells, "fixture dimensions");
+    fs::create_directory(root / "replay-stage");
+    auto input = prepare_inputs(m.value(), root / "replay-stage");
+    check(bool(input), "import");
+    auto projection = map_native_projection(m.value(), input.value());
+    check(bool(projection), "mapping");
+    check(projection.value().material == p.value().material, "native IDs changed on disk");
+    check(projection.value().materials.size() == p.value().materials.size(),
+          "material table changed");
+    for (std::size_t i = 0; i < p.value().materials.size(); ++i)
+        check(projection.value().materials[i] == p.value().materials[i].k, "conductivity changed");
+    for (auto suffix : {" garbage", " 0"}) {
+        write_file(root / "bad-mapping.txt", data + suffix);
+        check(!st::read_mapped_file(root / "bad-mapping.txt"), "trailing data accepted");
+    }
+    write_file(root / "bad-mapping.txt", data.substr(0, data.size() / 2));
+    check(!st::read_mapped_file(root / "bad-mapping.txt"), "truncated mapping accepted");
+    write_file(root / "bad-mapping.txt", "chipcae.mapped-problem/99\n");
+    check(!st::read_mapped_file(root / "bad-mapping.txt"), "unknown mapping version accepted");
+    check(!st::read_mapped_file(output / "mapped_problem.txt", 1), "grid limit ignored");
+    std::cout << "mapped_problem SHA256=" << digest(data) << '\n';
+}
+void verify(const fs::path& root) {
+    auto r = parse_json(read_file(root / "thermal" / "thermal.json", "thermal"), "thermal");
+    check(r.at("mapping_sha256").as<std::string>() ==
+              digest(read_file(root / "projection" / "mapped_problem.txt", "mapping")),
+          "solver consumed mapping SHA mismatch");
+    for (auto key : {"input_W", "injected_W", "external_W"})
+        check(std::abs(r.at(key).as<double>() - 30) <= 3e-11, "30W balance");
+    check(r.at("true_relative_residual").as<double>() <= 1e-12, "original residual");
+    check(std::abs(r.at("side_outward_W").at("zmax").as<double>() - 30) <= 3e-11, "top discharge");
+    for (auto side : {"xmin", "xmax", "ymin", "ymax", "zmin"})
+        check(std::abs(r.at("side_outward_W").at(side).as<double>()) <= 3e-11, "adiabatic leakage");
+    check(std::isfinite(r.at("receipt").at("temperature_K").as<double>()), "hotspot");
+    check(!read_file(root / "thermal" / "temperature.csv", "field").empty(), "field missing");
+    std::cout << "thermal disk readback receipt=" << r.at("receipt") << '\n';
+}
+} // namespace
+int main(int argc, char** argv) try {
+    check(argc == 4, "usage: test fixture scratch prepare|inspect|verify");
+    if (std::string_view(argv[3]) == "prepare")
+        prepare(argv[1], argv[2]);
+    else if (std::string_view(argv[3]) == "inspect")
+        inspect(argv[2]);
+    else if (std::string_view(argv[3]) == "verify")
+        verify(argv[2]);
+    else
+        check(false, "unknown mode");
+    return 0;
+} catch (const chipcae::mesh::Error& e) {
+    std::cerr << e.path << ' ' << e.reason << '\n';
+    return 1;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 1;
+}

@@ -1,4 +1,5 @@
 #include "chipcae/io/file_sha256.hpp"
+#include "chipcae/solvers/struct_thermal/mapped_file.hpp"
 #include "detail.hpp"
 
 #include <algorithm>
@@ -313,6 +314,24 @@ Expected<bool> write_evidence(const fs::path& stage,
         report["mapper"] = p->mapper;
         report["arrays"] = write_arrays(stage, m, *p, cost);
         report["material_evidence"] = material_evidence(report, *p);
+        if (p->native_order) {
+            namespace st = solvers::struct_thermal;
+            auto problem = st::mapped_problem(m.representation == "diag3" ? st::Tensor::diag3
+                                                                          : st::Tensor::scalar,
+                                              m.axes_m[0],
+                                              m.axes_m[1],
+                                              m.axes_m[2],
+                                              p->materials,
+                                              p->material,
+                                              p->direction,
+                                              p->mapper.at("direction_count").as<std::size_t>());
+            if (!problem)
+                return problem.error();
+            auto saved = st::write_mapped_file(stage / "mapped_problem.txt", problem.value());
+            if (!saved)
+                return saved.error();
+            report["mapped_problem"] = file_ref(stage, "mapped_problem.txt", cost);
+        }
     } else {
         report.erase("import_products");
     }
