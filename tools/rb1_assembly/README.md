@@ -14,14 +14,15 @@ chipcae_assembly_export --measure config.json face-evidence.json
 ```
 
 Both commands read back written JSON. The first hashes the actual mapped file,
-source STEP, board and material map and refuses changes during export. The second
+source STEP, board, material map and formal native evidence and refuses changes
+during export. Native source kind and original/material/mapped SHA must agree. The second
 produces only `MEASURED_UNBOUND_NOT_SOLVER_INPUT` evidence: it does not create a
 solver assembly or accept a missing mapping as a successful formal export.
 After the formal board importer succeeds, rerun the first command with its actual
 mapped file; never substitute a synthetic mapping or invent a hash.
 
 Configuration fields (unknown/duplicate keys are rejected): `source_step`,
-`source_board`, `source_materials` (material map), `mapped_problem` are paths
+`source_board`, `source_materials` (material map), `mapped_problem`, `native_evidence` are paths
 relative to the config; `placement_m` is an assumed translation; `scales_m`
 is the production reader's `[L,t_min,h_xy,dbu_m]`; `lower_gap_m` explicitly
 records the assumed board-to-silicon air path. `bindings` lists
@@ -36,6 +37,8 @@ the board-to-silicon air thickness; the assembly card's first-run placement uses
 No silicon-to-adhesive contact is inferred from those vertical distances.
 
 `ctest -R '^assembly_export_contract$'` runs C++ positive and negative geometry
-and binding checks. These generated boxes are unit tests, not real-case evidence.
+and binding checks, plus generated STEP → production reader → JSON → disk readback
+and missing-mapping/duplicate-key rejection. These generated boxes are unit tests,
+not real-case evidence.
 
 真实几何、假设工况，仅验证流程，不能认定实际温度。

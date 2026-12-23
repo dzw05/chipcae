@@ -6,14 +6,17 @@
 #include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepGProp.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
+#include <BRepPrimAPI_MakeCylinder.hxx>
 #include <Bnd_Box.hxx>
 #include <GProp_GProps.hxx>
+#include <STEPCAFControl_Writer.hxx>
 #include <TDataStd_Name.hxx>
 #include <TopExp_Explorer.hxx>
 #include <XCAFDoc_DocumentTool.hxx>
 #include <XCAFDoc_ShapeTool.hxx>
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
 #include <functional>
 #include <iostream>
@@ -199,6 +202,104 @@ void binding(const J& j, std::set<std::string>& ids, std::set<std::string>& role
     auto k = j.at("k_W_mK").as<double>();
     need(std::isfinite(k) && k > 0, "invalid conductivity");
 }
+int run(int argc, char** argv);
+void roundtrip_test() {
+    std::string pattern =
+        (std::filesystem::temp_directory_path() / "assembly-export-XXXXXX").string();
+    const auto dir = ::mkdtemp(pattern.data());
+    need(dir != nullptr, "cannot create test directory");
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() {
+            std::error_code ec;
+            std::filesystem::remove_all(path, ec);
+        }
+    } cleanup{dir};
+    const auto root = cleanup.path;
+    Handle(TDocStd_Document) doc = new TDocStd_Document("BinXCAF");
+    auto tool = XCAFDoc_DocumentTool::ShapeTool(doc->Main());
+    auto add = [&](const char* id, gp_Pnt p, double x, double y, double z) {
+        auto label = tool->AddShape(BRepPrimAPI_MakeBox(p, x, y, z).Shape(), false);
+        TDataStd_Name::Set(label, id);
+    };
+    // Writer input is millimetres, production reader output is metres.
+    add("silicon", {0, 0, 1}, 24, 24, 0.661);
+    add("tim", {0, 0, 1.661}, 56, 44, 0.05);
+    add("lid", {0, 0, 1.711}, 56, 44, 0.5);
+    add("adhesive", {30, 30, 0}, 2, 2, 0.02);
+    STEPCAFControl_Writer writer;
+    need(writer.Transfer(doc, STEPControl_AsIs), "fixture transfer");
+    need(writer.Write((root / "parts.step").c_str()) == IFSelect_RetDone, "fixture write");
+    for (auto file : {"board", "materials", "mapped"}) {
+        std::ofstream f(root / file);
+        f << "generated unit-test source\n";
+    }
+    J cfg;
+    cfg["source_step"] = "parts.step";
+    cfg["source_board"] = "board";
+    cfg["source_materials"] = "materials";
+    cfg["mapped_problem"] = "mapped";
+    cfg["native_evidence"] = "native.json";
+    J native;
+    native["schema"] = "chipcae.screen-trace-evidence/1";
+    native["source"]["kind"] = "board";
+    native["mapped_problem"] = source(root / "mapped");
+    native["material_map"] = source(root / "materials");
+    native["mapper"]["raw_sha256"] = source(root / "board").at("sha256");
+    native["originals"] = J::array();
+    native["originals"].push_back(source(root / "board"));
+    write(root / "native.json", native);
+    cfg["placement_m"] = vec({0, 0, 0});
+    cfg["scales_m"] = J::parse("[0.056,0.00001,0.00056,0]");
+    cfg["lower_gap_m"] = 0.001;
+    cfg["bindings"] = J::array();
+    for (auto role : {"silicon", "tim", "lid", "adhesive"}) {
+        J b;
+        b["id"] = role;
+        b["role"] = role;
+        b["step_body"] = role;
+        b["k_W_mK"] = 1;
+        cfg["bindings"].push_back(b);
+    }
+    write(root / "config.json", cfg);
+    std::array<std::string, 4> args{"test",
+                                    (root / "config.json").string(),
+                                    (root / "assembly.json").string(),
+                                    (root / "faces.json").string()};
+    std::array<char*, 4> argv{};
+    for (std::size_t i = 0; i < args.size(); ++i)
+        argv[i] = args[i].data();
+    need(run(4, argv.data()) == 0, "formal export positive");
+    auto output = read(root / "assembly.json");
+    need(output.at("contacts").size() == 2, "two generated face contacts");
+    need(output.at("mapped_sha256") == source(root / "mapped").at("sha256"),
+         "mapped binding disk readback");
+    // Missing input cannot leave a formal output behind.
+    cfg["mapped_problem"] = "absent";
+    write(root / "negative.json", cfg);
+    args[1] = (root / "negative.json").string();
+    args[2] = (root / "rejected.json").string();
+    args[3] = (root / "rejected-faces.json").string();
+    for (std::size_t i = 0; i < args.size(); ++i)
+        argv[i] = args[i].data();
+    bool rejected = false;
+    try {
+        run(4, argv.data());
+    } catch (const std::exception&) {
+        rejected = true;
+    }
+    need(rejected && !std::filesystem::exists(root / "rejected.json"), "missing mapped accepted");
+    std::ofstream duplicate(root / "duplicate.json");
+    duplicate << "{\"a\":1,\"a\":2}";
+    duplicate.close();
+    rejected = false;
+    try {
+        read(root / "duplicate.json");
+    } catch (const std::exception&) {
+        rejected = true;
+    }
+    need(rejected, "duplicate disk keys accepted");
+}
 void self_test() {
     const auto a = measure(BRepPrimAPI_MakeBox(1, 1, 1).Shape());
     auto b = measure(BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 1), 1, 1, 1).Shape());
@@ -220,6 +321,14 @@ void self_test() {
         throw std::runtime_error("negative accepted");
     };
     reject(j);
+    bool rejected = false;
+    try {
+        measure(BRepPrimAPI_MakeCylinder(1, 1).Shape());
+    } catch (const std::exception&) {
+        rejected = true;
+    }
+    need(rejected, "noncuboid accepted");
+    roundtrip_test();
     j["id"] = "new";
     j["role"] = "unknown";
     reject(j);
@@ -246,6 +355,7 @@ int run(int argc, char** argv) {
           "source_board",
           "source_materials",
           "mapped_problem",
+          "native_evidence",
           "placement_m",
           "scales_m",
           "lower_gap_m",
@@ -259,12 +369,28 @@ int run(int argc, char** argv) {
     out["units"] = "m";
     for (auto key : {"source_step", "source_board", "source_materials"})
         out[key] = source(path(key));
-    if (!measurement_only)
+    if (!measurement_only) {
         out["mapped_sha256"] = source(path("mapped_problem")).at("sha256");
+        out["native_evidence"] = source(path("native_evidence"));
+        const auto native = read(path("native_evidence"));
+        need(native.at("schema").as<std::string>() == "chipcae.screen-trace-evidence/1" &&
+                 native.at("source").at("kind").as<std::string>() == "board" &&
+                 native.at("mapped_problem").at("sha256") == out.at("mapped_sha256") &&
+                 native.at("material_map").at("sha256") ==
+                     out.at("source_materials").at("sha256") &&
+                 native.at("mapper").at("raw_sha256") == out.at("source_board").at("sha256"),
+             "formal native provenance mismatch");
+        const auto& originals = native.at("originals");
+        need(originals.is_array() && originals.size() == 1 &&
+                 originals[0].at("sha256") == out.at("source_board").at("sha256"),
+             "native original identity mismatch");
+    }
     auto placement = triple(cfg.at("placement_m"));
     out["placement_m"] = vec(placement);
     const auto& scales = cfg.at("scales_m");
     need(scales.is_array() && scales.size() == 4, "four import scales required");
+    for (const auto& s : scales.array_range())
+        need(s.is_number() && std::isfinite(s.as<double>()), "invalid numeric import scale");
     chipcae::geometry::ImportScales context{scales[0].as<double>(),
                                             scales[1].as<double>(),
                                             scales[2].as<double>(),
@@ -354,6 +480,7 @@ int run(int argc, char** argv) {
     need(connected.contains(std::minmax(std::string("silicon"), std::string("tim"))) &&
              connected.contains(std::minmax(std::string("tim"), std::string("lid"))),
          "missing upper contact");
+    need(cfg.at("lower_gap_m").is_number(), "gap must be numeric");
     double gap = cfg.at("lower_gap_m").as<double>();
     need(std::isfinite(gap) && gap > 0, "invalid lower gap");
     J lower;
@@ -367,6 +494,9 @@ int run(int argc, char** argv) {
     if (!measurement_only)
         need(out.at("mapped_sha256") == source(path("mapped_problem")).at("sha256"),
              "mapped changed");
+    if (!measurement_only)
+        need(out.at("native_evidence") == source(path("native_evidence")),
+             "native evidence changed");
     evidence["assembly"] = out;
     evidence["status"] = measurement_only ? "MEASURED_UNBOUND_NOT_SOLVER_INPUT" : "BOUND";
     evidence["notice"] = "真实几何、假设工况，仅验证流程，不能认定实际温度。";

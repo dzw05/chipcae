@@ -1,6 +1,15 @@
 cmake_minimum_required(VERSION 3.28)
 project(rb1_assembly LANGUAGES C CXX)
 enable_testing()
+# Some OCCT distro targets name runtime dependencies without providing development
+# symlinks. Resolve their installed SONAMEs without changing the OCCT interface.
+foreach(dep fontconfig tbb tbbmalloc)
+    if(NOT TARGET ${dep})
+        find_library(rb1_${dep} NAMES ${dep} lib${dep}.so.1 lib${dep}.so.2 lib${dep}.so.12 REQUIRED)
+        add_library(${dep} UNKNOWN IMPORTED)
+        set_target_properties(${dep} PROPERTIES IMPORTED_LOCATION "${rb1_${dep}}")
+    endif()
+endforeach()
 add_subdirectory(../.. chipcae)
 if(NOT CHIPCAE_ENABLE_OCCT)
     message(FATAL_ERROR "assembly export requires production OCCT reader")
