@@ -543,6 +543,52 @@ double norm(std::span<const double> v) {
         n = std::hypot(n, x);
     return n;
 }
+// PETSc CG updates the array shared with solution in place. Reapply the original
+// operator on the free rows, in exactly the order used for the VEM_LINEAR event.
+struct FreeResidual {
+    const mfem::SparseMatrix& matrix;
+    const mfem::Vector& solution;
+    mfem::Vector& applied;
+    std::span<const int> free;
+    std::span<const double> rhs;
+    double rhs_norm;
+    void* default_ctx{};
+
+    ~FreeResidual() {
+        if (default_ctx)
+            KSPConvergedDefaultDestroy(&default_ctx);
+    }
+
+    double norm() const {
+        matrix.Mult(solution, applied);
+        double n = 0;
+        for (int i : free)
+            n = std::hypot(n, applied[i] - rhs[static_cast<std::size_t>(i)]);
+        return n;
+    }
+
+    static PetscErrorCode
+    converged(KSP ksp, PetscInt it, PetscReal rnorm, KSPConvergedReason* reason, void* ctx) {
+        auto& residual = *static_cast<FreeResidual*>(ctx);
+        // Keep PETSc's divergence checks and use the cheap CG norm to screen
+        // candidates. A positive reason alone cannot authorize convergence.
+        PetscCall(KSPConvergedDefault(ksp, it, rnorm, reason, residual.default_ctx));
+        if (*reason > 0) {
+            PetscReal rtol{};
+            PetscCall(KSPGetTolerances(ksp, &rtol, nullptr, nullptr, nullptr));
+            try {
+                const double ratio = residual.norm() / residual.rhs_norm;
+                if (!std::isfinite(ratio))
+                    *reason = KSP_DIVERGED_NANORINF;
+                else if (ratio > rtol)
+                    *reason = KSP_CONVERGED_ITERATING;
+            } catch (...) {
+                return PETSC_ERR_LIB;
+            }
+        }
+        return PETSC_SUCCESS;
+    }
+};
 using Observer = std::function<void(bool, Mat, Vec, Vec, KSP)>;
 using Clock = std::chrono::steady_clock;
 double elapsed(Clock::time_point start) {
@@ -922,6 +968,8 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
             std::all_of(reduced_rhs.begin(), reduced_rhs.end(), [](double x) { return x == 0.0; });
         result.rhs_norm = norm(reduced_rhs);
         std::vector<double> solution(static_cast<std::size_t>(dim));
+        mfem::Vector ur(solution.data(), dim);
+        FreeResidual residual{*A, ur, applied, free, reduced_rhs, result.rhs_norm};
         PetscObjects petsc;
         std::string solver_diag;
         // Rank of the prescribed rigid modes is checked before KSP, even on
@@ -986,6 +1034,12 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
             }
         }
         if (!result.zero_rhs) {
+            const double rtol_eff = p.rtol.value_or(kRtol);
+            const int max_iter_eff = p.max_iter.value_or(kMaxIterations);
+            if (!std::isfinite(rtol_eff) || rtol_eff <= 0)
+                return Error{"vem/input", "rtol must be finite and positive"};
+            if (max_iter_eff < 1)
+                return Error{"vem/input", "max_iter must be positive"};
             std::vector<PetscInt> row_nnz(static_cast<std::size_t>(dim));
             for (int row = 0; row < dim; ++row) {
                 if (fixed[static_cast<std::size_t>(row)])
@@ -1068,6 +1122,11 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
             if (observe)
                 observe(true, petsc.matrix, petsc.rhs, petsc.solution, nullptr);
             check(KSPCreate(PETSC_COMM_SELF, &petsc.ksp));
+            if (p.rtol) {
+                check(KSPConvergedDefaultCreate(&residual.default_ctx));
+                check(
+                    KSPSetConvergenceTest(petsc.ksp, FreeResidual::converged, &residual, nullptr));
+            }
             int levels = 0;
             double complexity = std::numeric_limits<double>::quiet_NaN();
             double setup_s{}, solve_s{}, rss_setup{}, rss_solve{};
@@ -1121,7 +1180,11 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
                     check(KSPSetSkipPCSetFromOptions(petsc.ksp, PETSC_TRUE));
                     check(KSPSetFromOptions(petsc.ksp));
                     // Contract (colgmg_highar.cpp:303-305): leave two-level PCMG on this KSP.
-                    colagg = vk::solve_colgmg_highar(petsc.ksp, petsc.rhs, petsc.solution, input);
+                    vk::ColgmgHighArOptions options;
+                    options.rtol = std::min(options.rtol, rtol_eff);
+                    options.max_iter = std::min<PetscInt>(options.max_iter, max_iter_eff);
+                    colagg = vk::solve_colgmg_highar(
+                        petsc.ksp, petsc.rhs, petsc.solution, input, options);
                     if (observe)
                         observe(false, petsc.matrix, petsc.rhs, petsc.solution, petsc.ksp);
                     PC pc{};
@@ -1185,12 +1248,6 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
                         petsc.options, "-vem_pc_hypre_boomeramg_vec_interp_variant", "3"));
                     check(PCSetFromOptions(pc));
                 }
-                const double rtol_eff = p.rtol.value_or(kRtol);
-                const int max_iter_eff = p.max_iter.value_or(kMaxIterations);
-                if (!std::isfinite(rtol_eff) || rtol_eff <= 0)
-                    return Error{"vem/input", "rtol must be finite and positive"};
-                if (max_iter_eff < 1)
-                    return Error{"vem/input", "max_iter must be positive"};
                 check(KSPSetTolerances(petsc.ksp, rtol_eff, 0, PETSC_DEFAULT, max_iter_eff));
                 // Preserve the explicit PC configuration and its original parsing
                 // order; only the KSP's approved observational options are parsed.
@@ -1306,16 +1363,13 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
                 return Error{"vem/solver", solver_diag};
         } else
             result.pc_used = "none";
-        mfem::Vector ur(solution.data(), dim);
-        A->Mult(ur, applied);
-        std::vector<double> residual;
-        for (auto i : free)
-            residual.push_back(applied[i] - reduced_rhs[static_cast<std::size_t>(i)]);
-        result.residual_norm = norm(residual);
+        result.residual_norm = residual.norm();
         if (!std::isfinite(result.residual_norm) || !std::isfinite(result.rhs_norm) ||
             !(result.residual_norm <= kResidualDoor * result.rhs_norm))
             return Error{"vem/solver", "true residual failed multiplicative R5 gate"};
         if (!result.zero_rhs) {
+            if (p.rtol && !(result.residual_norm / result.rhs_norm <= *p.rtol))
+                return Error{"vem/solver", "true residual exceeds case rtol"};
             const auto fields = solver_diag.find(" reason=");
             std::clog << "vem/solver: diag" << solver_diag.substr(fields) << '\n';
         }
