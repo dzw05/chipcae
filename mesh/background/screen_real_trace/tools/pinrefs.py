@@ -8,6 +8,64 @@ import xml.etree.ElementTree as ET
 import xml.parsers.expat as expat
 
 
+def reconcile_endpoints(holes, primitives):
+    """Reconcile normalized record identities, NOT geometric contact or copper union.
+
+    Coordinates must already share units/frame; layers must be verified hole
+    endpoints. Source line IDs must uniquely identify original XML records.
+    A pair is two distinct records, not proof of their physical coverage.
+    """
+    from decimal import Decimal, InvalidOperation
+
+    def key(row, layer):
+        if any(not row.get(k) for k in ('net', 'padstack')) or not layer:
+            raise ValueError('missing endpoint identity')
+        try:
+            xy = tuple(Decimal(str(row[k])) for k in ('x', 'y'))
+        except (KeyError, InvalidOperation, ValueError) as exc:
+            raise ValueError('invalid endpoint coordinates') from exc
+        if not all(v.is_finite() for v in xy):
+            raise ValueError('nonfinite endpoint coordinates')
+        return row['net'], row['padstack'], *xy, layer
+
+    index = collections.defaultdict(list)
+    source_counts = collections.Counter(p['line'] for p in primitives)
+    if len({h['line'] for h in holes}) != len(holes):
+        raise ValueError('duplicate hole source')
+    for primitive in primitives:
+        index[key(primitive, primitive.get('layer'))].append(primitive['line'])
+    owners = collections.defaultdict(set)
+    hole_keys = []
+    for hole in holes:
+        if not hole.get('layers') or len(set(hole['layers'])) != len(hole['layers']):
+            raise ValueError('missing/duplicate endpoint layers')
+        keys = [key(hole, layer) for layer in hole['layers']]
+        hole_keys.append(keys)
+        for k in keys:
+            owners[k].add(hole['line'])
+    results = []
+    for hole, keys in zip(holes, hole_keys):
+        endpoints, errors = {}, []
+        pair = False
+        for k in keys:
+            candidates = index[k]
+            endpoints[k[-1]] = sorted(candidates)
+            if len(candidates) == 2 and len(set(candidates)) == 2:
+                pair = True
+            if len(candidates) > 2:
+                errors.append('ambiguous endpoint')
+            if any(source_counts[c] != 1 for c in candidates):
+                errors.append('duplicate primitive source')
+            if candidates and len(owners[k]) > 1:
+                errors.append('endpoint shared by holes')
+        if not pair:
+            errors.append('no endpoint pair')
+        results.append(dict(hole_line=hole['line'], net=hole['net'],
+                            padstack=hole['padstack'], endpoints=endpoints,
+                            errors=sorted(set(errors))))
+    return results
+
+
 def audit(path):
     parser = expat.ParserCreate(namespace_separator='}')
     stack, nodes, parents, lines = [], [], {}, {}

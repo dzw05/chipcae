@@ -49,5 +49,42 @@ class Audit(unittest.TestCase):
         self.assertEqual(len(result['duplicates']), 1)
 
 
+class EndpointCandidates(unittest.TestCase):
+    def setUp(self):
+        self.hole = dict(line=10, net='N', padstack='PS', x='0', y='1', layers=['TOP', 'BOT'])
+        self.pads = [dict(line=i, net='N', padstack='PS', x='0.0', y='1.00', layer='TOP')
+                     for i in (20, 21)]
+
+    def check(self, holes=None, pads=None):
+        return module.reconcile_endpoints(holes if holes is not None else [self.hole],
+                                          pads if pads is not None else self.pads)
+
+    def test_pair(self):
+        row = self.check()[0]
+        self.assertEqual(row['errors'], [])
+        self.assertEqual(row['endpoints']['TOP'], [20, 21])
+        self.assertEqual(row['endpoints']['BOT'], [])
+
+    def test_missing_or_wrong_identity(self):
+        for field, value in [('net', 'OTHER'), ('padstack', 'OTHER'), ('x', '2'), ('layer', 'MID')]:
+            with self.subTest(field=field):
+                self.assertIn('no endpoint pair', self.check(pads=[dict(p, **{field: value}) for p in self.pads])[0]['errors'])
+
+    def test_multiple_primitives(self):
+        self.assertIn('ambiguous endpoint', self.check(pads=self.pads + [dict(self.pads[0], line=22)])[0]['errors'])
+
+    def test_shared_pair(self):
+        rows = self.check(holes=[self.hole, dict(self.hole, line=11)])
+        self.assertTrue(all('endpoint shared by holes' in r['errors'] for r in rows))
+
+    def test_repeated_source_is_not_pair(self):
+        self.assertIn('duplicate primitive source', self.check(pads=[self.pads[0]] * 2)[0]['errors'])
+
+    def test_invalid_coordinates_or_missing_metadata(self):
+        for change in [dict(x='NaN'), dict(x='Infinity'), dict(net=''), dict(layers=[])]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.check(holes=[dict(self.hole, **change)])
+
+
 if __name__ == '__main__':
     unittest.main()
