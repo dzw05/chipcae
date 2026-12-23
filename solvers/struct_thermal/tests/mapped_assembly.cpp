@@ -86,6 +86,10 @@ int main() try {
               receipt.at("receipt").at("temperature_K").as<double>() > 298.15,
           "hotspot receipt");
     auto bad = a;
+    bad["bodies"][3]["lo_m"] = J::parse("[0.001,0.002,0.002]");
+    bad["bodies"][3]["hi_m"] = J::parse("[0.002,0.003,0.0021]");
+    reject(bad); // An undeclared lateral STEP contact must not become a conductive grid face.
+    bad = a;
     bad["bodies"][1]["lo_m"][2] = .003 + 1e-15;
     reject(bad); // Even a sub-tolerance gap is not a proven shared face.
     bad = a;

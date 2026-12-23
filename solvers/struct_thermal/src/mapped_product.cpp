@@ -267,6 +267,24 @@ void assemble_geometry(const J& a, Problem& p) {
                 pairs.contains(std::minmax(tim.id, lid.id)) && near(silicon.hi[2], tim.lo[2]) &&
                 near(tim.hi[2], lid.lo[2]),
             "missing silicon-TIM-lid upward path");
+    // Every shared solid interface becomes conductive in TPFA. It must have evidence,
+    // including contacts beyond the required upward path; otherwise grid insertion
+    // would silently invent an additional thermal connection.
+    for (const auto& b : bodies)
+        for (const auto& c : bodies) {
+            if (b.id >= c.id)
+                continue;
+            for (std::size_t normal = 0; normal < 3; ++normal) {
+                if (b.hi[normal] != c.lo[normal] && c.hi[normal] != b.lo[normal])
+                    continue;
+                bool face = true;
+                for (std::size_t d = 0; d < 3; ++d)
+                    if (d != normal)
+                        face = face && std::min(b.hi[d], c.hi[d]) > std::max(b.lo[d], c.lo[d]);
+                require(!face || pairs.contains(std::minmax(b.id, c.id)),
+                        "shared STEP face lacks contact evidence");
+            }
+        }
     // Insert exact interfaces. No averaging, snapping, or cell-center overwrite of PCB data.
     std::array<Field*, 3> axes{&q.x, &q.y, &q.z};
     for (std::size_t d = 0; d < 3; ++d) {
