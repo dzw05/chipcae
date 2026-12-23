@@ -32,6 +32,7 @@ def validate_contacts(data, endpoints):
         index[key(e['net'], e['padstack'], e['primitives'][0]['disk'][:2]) +
               (e['layer'],)].append(e)
     rows, seen, identities, used = [], set(), set(), set()
+    original_holes = set()
     for c, i in zip(data['connections'], data['inventory']):
         if c['connection_id'] != i['connection_id'] or c['connection_id'] in identities:
             raise ValueError('ambiguous connection identity')
@@ -62,6 +63,9 @@ def validate_contacts(data, endpoints):
             if any(r['status'] != 'PASS_ANALYTIC_CONTACT' for r in (physical, owned)):
                 raise ValueError('physical contact failed: ' + c['connection_id'] + '/' + layer)
             row['endpoints'].append(dict(e, physical=physical, owner_physical=owned))
+        if endpoint_hole in original_holes:
+            raise ValueError('original hole reused: ' + c['connection_id'])
+        original_holes.add(endpoint_hole)
         rows.append(row)
     if len(used) != len(endpoints):
         raise ValueError('unmatched endpoints')

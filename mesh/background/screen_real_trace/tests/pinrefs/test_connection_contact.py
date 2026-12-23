@@ -41,6 +41,18 @@ class ConnectionContact(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_contacts(data, ends)
 
+    def test_original_hole_cannot_own_two_disjoint_connections(self):
+        data, ends = self.fixture()
+        data['connections'].append(dict(data['connections'][0], connection_id='W',
+                                        first='C', last='D'))
+        data['inventory'].append(dict(data['inventory'][0], connection_id='W', padstack='Q'))
+        extra = copy.deepcopy(ends)
+        for endpoint, layer in zip(extra, ('C', 'D')):
+            endpoint['layer'] = layer
+            endpoint['padstack'] = 'Q'
+        with self.assertRaisesRegex(ValueError, 'original hole reused'):
+            validate_contacts(data, ends + extra)
+
     def test_rejections(self):
         for change in ('missing', 'duplicate', 'wrong_net', 'owner_disconnected', 'shared_hole'):
             with self.subTest(change=change):
