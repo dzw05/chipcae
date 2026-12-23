@@ -22,7 +22,10 @@ if(CHIPCAE_ENABLE_KOKKOS)
         "-DINCLUDES=${_k1_kokkos_inc}"
         "-DFLAGS=-fopenmp"
         -P ${CMAKE_CURRENT_SOURCE_DIR}/check_standalone_headers.cmake)
-    set_tests_properties(k1_public_headers_kokkos PROPERTIES LABELS "mesh;tierA" TIMEOUT 60)
+    # This test launches 40 compiler processes in sequence. Keep its existing
+    # wall-clock budget independent of concurrent numerical/IO tests.
+    set_tests_properties(k1_public_headers_kokkos PROPERTIES LABELS "mesh;tierA"
+      TIMEOUT 60 RUN_SERIAL TRUE)
   endif()
 endif()
 
