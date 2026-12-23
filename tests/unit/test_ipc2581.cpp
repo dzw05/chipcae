@@ -456,6 +456,53 @@ static bool geometry_acceptance() {
         for (const auto& layer : m.layers)
             check(layer.polygons.empty(), layer.name + " has no polygons");
     };
+    run("ipc_pickup_source_evidence", [&] {
+        const auto evidence = [&](const std::string& point, const std::string& extra = "") {
+            const auto m = geometry_xml("",
+                                        "<Package name='P'>" + point + "</Package>" +
+                                            "<Component refDes='U' packageRef='P'>"
+                                            "<Location x='1' y='2'/></Component>" +
+                                            extra);
+            for (const auto& u : m.report.unsupported)
+                if (u.element == "PickupPoint")
+                    return u.context;
+            throw std::runtime_error("pickup source diagnostic was lost");
+        };
+        check(evidence("<PickupPoint x='0' y='0'/>") == "pickup-point",
+              "placed package pickup is documented without creating geometry");
+        for (const auto* bad : {"<PickupPoint x='nan' y='0'/>",
+                                "<PickupPoint x='0'/>",
+                                "<PickupPoint x='0' y='0' z='1'/>",
+                                "<PickupPoint x='0' y='0'><Location x='0' y='0'/></PickupPoint>",
+                                "<PickupPoint x='0' y='0'/><PickupPoint x='1' y='1'/>"})
+            check(evidence(bad) != "pickup-point", "ambiguous pickup must block");
+        check(evidence("<PickupPoint x='0' y='0'/>", "<Package name='P'/>") != "pickup-point",
+              "duplicate package must block pickup evidence");
+    });
+    run("ipc_padstack_conflict_evidence", [&] {
+        const std::string defs =
+            "<DictionaryStandard><EntryStandard id='C'><Circle diameter='0.1'/>"
+            "</EntryStandard></DictionaryStandard>"
+            "<DictionaryUser><EntryUser id='U'><UserSpecial><Circle diameter='0.1'>"
+            "<LineDesc lineWidth='0.1'/><FillDesc fillProperty='HOLLOW'/></Circle>"
+            "</UserSpecial></EntryUser></DictionaryUser><PadStackDef name='P'>"
+            "<PadstackPadDef layerRef='F.Cu'><Location x='0' y='0'/>"
+            "<UserPrimitiveRef id='U'/></PadstackPadDef></PadStackDef>";
+        const auto m = geometry_xml("<Pad padstackDefRef='P'><Location x='5' y='7'/>"
+                                    "<StandardPrimitiveRef id='C'/></Pad>",
+                                    defs);
+        const auto explicit_only =
+            geometry_xml("<Pad><Location x='5' y='7'/><StandardPrimitiveRef id='C'/></Pad>",
+                         "<DictionaryStandard><EntryStandard id='C'><Circle diameter='0.1'/>"
+                         "</EntryStandard></DictionaryStandard>");
+        check(std::abs(geometry_area(m, "F.Cu") - geometry_area(explicit_only, "F.Cu")) < 1e-10,
+              "conflicting definition adds no copper to explicit Pad");
+        bool conflict = false;
+        for (const auto& u : m.report.unsupported)
+            if (u.element == "PadstackPadDef")
+                conflict = u.context.find("padstack-outline-conflict") == 0;
+        check(conflict, "conflicting definition retains source diagnostic and reason");
+    });
     const std::string square =
         "<Polygon><PolyBegin x='20' y='20'/><PolyStepSegment x='30' y='20'/>"
         "<PolyStepSegment x='30' y='30'/><PolyStepSegment x='20' y='30'/></Polygon>";

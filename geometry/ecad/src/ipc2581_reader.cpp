@@ -842,6 +842,7 @@ struct Parser {
                     continue;
             }
             bool used = false, complete = true;
+            std::size_t compared = 0, conflicts = 0;
             for (const auto i : instances[key(d)]) {
                 auto& p = pending[i];
                 const auto layer = layer_index.find(p.layer);
@@ -941,12 +942,14 @@ struct Parser {
                 const auto candidate = to_paths(transformed, false);
                 const auto existing = pad_geometry.find(i);
                 if (existing != pad_geometry.end()) {
+                    ++compared;
                     if (!Clipper2Lib::Xor(candidate,
                                           to_paths(existing->second, false),
                                           Clipper2Lib::FillRule::NonZero)
-                             .empty())
+                             .empty()) {
                         complete = false;
-                    else if (d.pin_definition)
+                        ++conflicts;
+                    } else if (d.pin_definition)
                         proven_pin_geometry.insert(i);
                 } else if (p.artwork || d.pin_definition) {
                     complete = false; // Explicit but unresolved geometry must still block.
@@ -961,6 +964,16 @@ struct Parser {
                     model.report.unsupported[d.slot] = {};
                 if (d.primitive_slot != no_slot)
                     model.report.unsupported[d.primitive_slot] = {};
+            } else if (!d.pin_definition && d.slot != no_slot) {
+                // Retain the original element/line and the blocking geometry evidence.
+                // A different definition is never added on top of explicit Pad copper.
+                model.report.unsupported[d.slot].context =
+                    std::string(conflicts ? "padstack-outline-conflict"
+                                : !used   ? "padstack-no-copper-instance"
+                                          : "padstack-unresolved-instance") +
+                    "; owner=" + d.owner + "; layer=" + d.layer +
+                    "; compared=" + std::to_string(compared) +
+                    "; conflicts=" + std::to_string(conflicts);
             }
         }
     }
@@ -1058,6 +1071,12 @@ struct Parser {
         bool valid;
     };
     std::vector<CatalogReference> catalog_references;
+    struct PickupEvidence {
+        std::size_t slot, depth;
+        std::string owner;
+        bool valid;
+    };
+    std::vector<PickupEvidence> pickup_evidence;
     std::map<std::string, std::map<std::string, unsigned>> catalog_counts;
 
     bool ancestor(std::string_view name) const {
@@ -1199,6 +1218,9 @@ struct Parser {
         return true;
     }
     void metadata_start(const std::string& name, const XML_Char** a, const std::string& parent) {
+        for (auto& pickup : pickup_evidence)
+            if (pickup.depth && path.size() > pickup.depth)
+                pickup.valid = false;
         for (auto& ref : catalog_references)
             if (ref.depth && path.size() > ref.depth)
                 ref.valid = false;
@@ -1449,6 +1471,14 @@ struct Parser {
         }
         if ((name == "PickupPoint" || name == "OtherSideView") && parent == "Package")
             definitions.push_back({slot, DefinitionKind::placement, package, {}});
+        if (name == "PickupPoint" && parent == "Package") {
+            double x = 0, y = 0;
+            bool valid = finite_number(attr(a, "x"), x) && finite_number(attr(a, "y"), y) &&
+                         std::isfinite(x * units_to_m) && std::isfinite(y * units_to_m);
+            for (auto p = a; p && *p; p += 2)
+                valid &= local(*p) == "x" || local(*p) == "y";
+            pickup_evidence.push_back({slot, path.size(), package, valid});
+        }
         if (name == "DictionaryUser" || name == "DictionaryLineDesc") {
             active_dictionaries.push_back(definition_dictionaries.size());
             definition_dictionaries.push_back(
@@ -1468,6 +1498,9 @@ struct Parser {
         }
     }
     void metadata_end() {
+        for (auto& pickup : pickup_evidence)
+            if (pickup.depth == path.size())
+                pickup.depth = 0;
         for (auto& ref : catalog_references)
             if (ref.depth == path.size())
                 ref.depth = 0;
@@ -1670,9 +1703,21 @@ struct Parser {
                                  ? modeled_padstacks.contains(d.owner)
                                  : placed.contains(d.owner);
             if (hit) {
-                mark(d.slot, kInstanced);
-                instanced.insert(d.slot);
+                if (!reports[d.slot].context.starts_with("padstack-")) {
+                    mark(d.slot, kInstanced);
+                    instanced.insert(d.slot);
+                }
             }
+        }
+        std::map<std::string, std::size_t> pickup_counts;
+        for (const auto& pickup : pickup_evidence)
+            ++pickup_counts[pickup.owner];
+        // IPC-2581C 8.2.3.6: handling location of a placed package, no thermal volume.
+        // Keep the source report for the production caller's descriptive evidence ledger.
+        for (const auto& pickup : pickup_evidence) {
+            reports[pickup.slot].context.clear();
+            if (pickup.valid && pickup_counts[pickup.owner] == 1 && placed.contains(pickup.owner))
+                mark(pickup.slot, "pickup-point");
         }
         using EntryKey = std::pair<bool, std::string>;
         std::map<EntryKey, std::size_t> entry_counts;

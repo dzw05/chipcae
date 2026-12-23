@@ -118,10 +118,14 @@ Expected<PreparedInputV1> prepare_inputs(const ManifestV1& m, const fs::path& st
                                                      "doc-layer",
                                                      "outline-doc",
                                                      "empty-dict",
+                                                     "pickup-point",
                                                      "content"};
     for (const auto& entry : model.report.unsupported) {
         const auto& element = entry.element;
         std::clog << "IMPORT_UNRESOLVED line=" << entry.line << " element=" << element << '\n';
+        if (entry.context.starts_with("padstack-"))
+            std::clog << "IMPORT_GEOMETRY_CHECK line=" << entry.line << " " << entry.context
+                      << '\n';
         const auto separator = element.rfind(':');
         auto type = separator == std::string::npos ? std::string{} : element.substr(separator + 1);
         for (auto& c : type)

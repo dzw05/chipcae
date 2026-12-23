@@ -103,6 +103,40 @@ void inspect(const fs::path& root) {
     fs::create_directory(root / "replay-stage");
     auto input = prepare_inputs(m.value(), root / "replay-stage");
     check(bool(input), "import");
+    // Exercise the production descriptive ledger, including its rejection paths.
+    std::size_t pickup_case = 0;
+    for (const auto& [point, accepted] : std::vector<std::pair<std::string, bool>>{
+             {"<PickupPoint x='0' y='0'/>", true},
+             {"<PickupPoint x='nan' y='0'/>", false},
+             {"<PickupPoint x='0' y='0' thickness='1'/>", false},
+             {"<PickupPoint x='0' y='0'><Location x='0' y='0'/></PickupPoint>", false},
+             {"<PickupPoint x='0' y='0'/><PickupPoint x='1' y='0'/>", false}}) {
+        auto variant = m.value();
+        const auto end = variant.raw_layout.find("</Step>");
+        check(end != std::string::npos, "pickup fixture insertion point");
+        variant.raw_layout.insert(end,
+                                  "<Package name='handling'>" + point +
+                                      "</Package>"
+                                      "<Component refDes='U' packageRef='handling'>"
+                                      "<Location x='0' y='0'/></Component>");
+        auto stage = root / ("pickup-stage-" + std::to_string(pickup_case++));
+        fs::create_directory(stage);
+        auto imported = prepare_inputs(variant, stage);
+        check(bool(imported) == accepted, "pickup production acceptance");
+        if (imported) {
+            check(std::any_of(imported.value().warnings.begin(),
+                              imported.value().warnings.end(),
+                              [](const auto& warning) {
+                                  return warning.find("evidence=pickup-point") != std::string::npos;
+                              }),
+                  "pickup source evidence lost");
+            check(imported.value().polyset.layers.size() == input.value().polyset.layers.size(),
+                  "handling point changed thermal layers");
+        } else {
+            check(imported.error().reason.find("UNSUPPORTED") != std::string::npos,
+                  "pickup must fail at unsupported gate");
+        }
+    }
     auto projection = map_native_projection(m.value(), input.value());
     check(bool(projection), "mapping");
     check(projection.value().material == p.value().material, "native IDs changed on disk");
