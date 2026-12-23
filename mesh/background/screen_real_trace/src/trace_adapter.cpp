@@ -1,0 +1,115 @@
+#include "chipcae/mesh/background/trace_mapping.hpp"
+#include "detail.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace chipcae::mesh::screen_real_trace {
+using namespace detail;
+namespace {
+trace::Column column(const ConnectionV1& c, const ConnectionV1::Rings& rings, double dbu_m) {
+    const std::map<std::string, trace::Feature> features{{"via", trace::Feature::via},
+                                                         {"tsv", trace::Feature::tsv},
+                                                         {"ball", trace::Feature::ball},
+                                                         {"bump", trace::Feature::bump}};
+    PolysetLayer section{c.id, {0}, {}};
+    // Match the importer's two lattices. Reconstruct the source coordinate
+    // from the integer DBU to reject ambiguous off-lattice geometry.
+    const double scale = 1e-6 / dbu_m;
+    for (const auto& ring : rings) {
+        for (const auto& point : ring)
+            for (double um : point) {
+                double tick = std::round(um * scale);
+                if (!std::isfinite(tick) || std::abs(tick) > 9007199254740991.0 ||
+                    tick / scale != um)
+                    invalid("connections/" + c.id, "coordinate outside polyset lattice");
+                section.coordinates.push_back(static_cast<std::int64_t>(tick));
+            }
+        section.ring_offsets.push_back(static_cast<std::int64_t>(section.coordinates.size() / 2));
+    }
+    return {features.at(c.feature), c.first, c.last, c.metal, std::move(section)};
+}
+} // namespace
+
+Expected<ProjectionV1> map_projection(const ManifestV1& m, const PreparedInputV1& inputs) try {
+    if (!m.missing.empty())
+        invalid("originals", "incomplete mapping input");
+    std::vector<trace::Column> columns;
+    for (const auto& c : m.connections)
+        if (const auto* rings = std::get_if<ConnectionV1::Rings>(&c.section))
+            columns.push_back(column(c, *rings, inputs.polyset.dbu_m));
+    const auto& [x, y, z] = m.axes_m;
+    auto kind = m.representation == "diag3" ? trace::Kind::diag3 : trace::Kind::scalar;
+    auto mapped = trace::map_traces(inputs.stack,
+                                    inputs.polyset,
+                                    columns,
+                                    m.conductivity,
+                                    trace::Grid{x, y, z},
+                                    kind,
+                                    m.raw_layout);
+    if (!mapped)
+        return mapped.error();
+    auto& native = mapped.value();
+    if (native.raw_sha256 != m.inventory.at("originals").at(0).at("sha256").as<std::string>())
+        integrity("mapper", "layout digest mismatch");
+    ProjectionV1 out;
+    out.mapper = object({{"version", "trace-mapping/1"},
+                         {"algorithm", "sha256"},
+                         {"raw_sha256", native.raw_sha256},
+                         {"layout_signature", native.layout_signature},
+                         {"material_signature", native.material_signature},
+                         {"projection_signature", native.projection_signature},
+                         {"signature", native.signature},
+                         {"direction_count", native.direction_count}});
+    out.risks = inputs.warnings;
+    auto& p = native.projection;
+    if (!native.direction_warning().empty())
+        out.risks.emplace_back(native.direction_warning());
+    if (std::find(p.unconfirmed.begin(), p.unconfirmed.end(), 1) != p.unconfirmed.end())
+        out.risks.emplace_back("未确认");
+
+    if (native.layer_volume.size() != m.layers.size() || native.materials.empty())
+        integrity("mapper", "invalid volume or material table");
+    for (double v : native.layer_volume)
+        if (!std::isfinite(v) || v < 0)
+            integrity("mapper", "invalid layer volume");
+    for (const auto& k : native.materials)
+        for (double value : k)
+            if (!std::isfinite(value) || !(value > 0))
+                integrity("mapper", "invalid conductivity");
+    out.materials = std::move(native.materials);
+    out.layer_volume_m3 = std::move(native.layer_volume);
+
+    // Only one array of scratch space is live. Copy contiguous z columns
+    // from native (i*ny+j)*nz to I25 (j*nx+i)*nz for every per-cell field.
+    auto reorder = [&]<typename T>(std::vector<T>& values) {
+        if (values.size() != m.cells)
+            integrity("mapper", "cell count mismatch");
+        const auto nx = x.size() - 1, ny = y.size() - 1, nz = z.size() - 1;
+        std::vector<T> result(m.cells);
+        for (std::size_t j = 0; j < ny; ++j)
+            for (std::size_t i = 0; i < nx; ++i)
+                std::copy_n(
+                    values.data() + (i * ny + j) * nz, nz, result.data() + (j * nx + i) * nz);
+        std::vector<T>().swap(values);
+        return result;
+    };
+    out.material = reorder(p.material);
+    out.fraction = reorder(p.fraction);
+    out.vertical_fraction = reorder(p.vertical_fraction);
+    out.through = reorder(p.through);
+    out.direction = reorder(p.direction);
+    out.unconfirmed = reorder(p.unconfirmed);
+    for (std::size_t i = 0; i < m.cells; ++i)
+        if (out.material[i] >= out.materials.size() ||
+            !(0 <= out.vertical_fraction[i] && out.vertical_fraction[i] <= out.fraction[i] &&
+              out.fraction[i] <= 1) ||
+            out.through[i] > 7 || out.direction[i] > 1 || out.unconfirmed[i] > 1)
+            integrity("mapper", "invalid projected cell " + std::to_string(i));
+    return out;
+} catch (const Error& e) {
+    return e;
+} catch (const std::exception& e) {
+    return Error{"trace_mapping", std::string("INPUT_INVALID ") + e.what()};
+}
+} // namespace chipcae::mesh::screen_real_trace
