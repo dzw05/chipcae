@@ -1048,11 +1048,15 @@ struct Parser {
         std::size_t slot;
         std::string id;
         bool user, owned;
+        bool valid = true;
+        unsigned descriptions = 0;
     };
+    std::size_t active_line_entry = std::numeric_limits<std::size_t>::max(), line_entry_depth = 0;
     struct DefinitionDictionary {
         std::size_t depth, slot;
         bool user, valid = true;
         std::vector<std::size_t> entries;
+        std::string units{};
     };
     std::vector<DefinitionEntry> definition_entries;
     std::vector<DefinitionDictionary> definition_dictionaries;
@@ -1218,6 +1222,23 @@ struct Parser {
         return true;
     }
     void metadata_start(const std::string& name, const XML_Char** a, const std::string& parent) {
+        if (line_entry_depth && path.size() > line_entry_depth) {
+            auto& entry = definition_entries[active_line_entry];
+            if (path.size() != line_entry_depth + 1 || name != "LineDesc")
+                entry.valid = false;
+            else {
+                ++entry.descriptions;
+                double width = 0;
+                entry.valid &= finite_number(attr(a, "lineWidth"), width) && width >= 0;
+                for (auto p = a; p && *p; p += 2)
+                    entry.valid &= local(*p) == "lineWidth" || local(*p) == "lineEnd" ||
+                                   local(*p) == "lineProperty";
+                const auto end = value(a, "lineEnd"), property = value(a, "lineProperty");
+                entry.valid &=
+                    (end.empty() || end == "ROUND" || end == "SQUARE" || end == "NONE") &&
+                    (property.empty() || property == "SOLID");
+            }
+        }
         for (auto& pickup : pickup_evidence)
             if (pickup.depth && path.size() > pickup.depth)
                 pickup.valid = false;
@@ -1483,11 +1504,21 @@ struct Parser {
             active_dictionaries.push_back(definition_dictionaries.size());
             definition_dictionaries.push_back(
                 {path.size(), slot, name == "DictionaryUser", true, {}});
+            definition_dictionaries.back().units = value(a, "units");
+            if (name == "DictionaryLineDesc")
+                for (auto p = a; p && *p; p += 2)
+                    definition_dictionaries.back().valid &= local(*p) == "units";
         }
         if (name == "EntryUser" || name == "EntryLineDesc") {
             const bool user = name == "EntryUser";
             const auto index = definition_entries.size();
             definition_entries.push_back({slot, value(a, "id"), user, false});
+            if (!user) {
+                active_line_entry = index;
+                line_entry_depth = path.size();
+                for (auto p = a; p && *p; p += 2)
+                    definition_entries.back().valid &= local(*p) == "id";
+            }
             if (!active_dictionaries.empty()) {
                 auto& d = definition_dictionaries[active_dictionaries.back()];
                 if (user == d.user && path.size() == d.depth + 1) {
@@ -1498,6 +1529,8 @@ struct Parser {
         }
     }
     void metadata_end() {
+        if (path.size() == line_entry_depth)
+            line_entry_depth = 0;
         for (auto& pickup : pickup_evidence)
             if (pickup.depth == path.size())
                 pickup.depth = 0;
@@ -1746,15 +1779,26 @@ struct Parser {
             const EntryKey key{e.user, e.id};
             const auto r = refs.find(key);
             qualified[i] =
-                e.owned && !e.id.empty() && entry_counts[key] == 1 && r != refs.end() && r->second;
+                e.owned && !e.id.empty() && entry_counts[key] == 1 && r != refs.end() &&
+                r->second &&
+                (e.user || (e.valid && e.descriptions == 1 && line_widths.contains(e.id) &&
+                            !duplicate_ids.contains(e.id)));
             if (qualified[i])
-                mark(e.slot, kInstanced);
+                // IPC-2581C 3.5.5: all uses have verified package Outline ownership.
+                mark(e.slot, e.user ? kInstanced : "outline-line-catalog");
         }
-        for (const auto& d : definition_dictionaries)
-            if (d.valid && !d.entries.empty() &&
+        for (const auto& d : definition_dictionaries) {
+            const double unit = d.units == "MILLIMETER" ? 1e-3
+                                : d.units == "MICRON"   ? 1e-6
+                                : d.units == "INCH"     ? 0.0254
+                                                        : 0;
+            const bool units_match =
+                d.units.empty() || (unit > 0 && std::abs(unit - units_to_m) < 1e-15);
+            if (d.valid && (d.user || units_match) && !d.entries.empty() &&
                 std::all_of(
                     d.entries.begin(), d.entries.end(), [&](auto i) { return qualified[i]; }))
-                mark(d.slot, kInstanced);
+                mark(d.slot, d.user ? kInstanced : "outline-line-catalog");
+        }
     }
     void draw_trace(Trace& t, Clipper2Lib::EndType end = Clipper2Lib::EndType::Round) {
         auto li = layer_index.find(t.layer);

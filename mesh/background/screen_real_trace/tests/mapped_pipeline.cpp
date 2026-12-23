@@ -137,6 +137,37 @@ void inspect(const fs::path& root) {
                   "pickup must fail at unsupported gate");
         }
     }
+    for (const auto& [description, accepted] : std::vector<std::pair<std::string, bool>>{
+             {"<LineDesc lineWidth='0' lineEnd='ROUND'/>", true},
+             {"<LineDesc lineWidth='nan'/>", false},
+             {"<LineDesc lineWidth='0.1' thermal='400'/>", false}}) {
+        auto variant = m.value();
+        const auto end = variant.raw_layout.find("</Step>");
+        check(end != std::string::npos, "outline fixture insertion point");
+        variant.raw_layout.insert(
+            end,
+            "<DictionaryLineDesc><EntryLineDesc id='outline-line'>" + description +
+                "</EntryLineDesc></DictionaryLineDesc><Package name='drawing'>"
+                "<Outline><Polygon><PolyBegin x='0' y='0'/>"
+                "<PolyStepSegment x='1' y='0'/><PolyStepSegment x='1' y='1'/>"
+                "<PolyStepSegment x='0' y='1'/></Polygon>"
+                "<LineDescRef id='outline-line'/></Outline></Package>");
+        auto stage = root / ("outline-stage-" + std::to_string(pickup_case++));
+        fs::create_directory(stage);
+        auto imported = prepare_inputs(variant, stage);
+        check(bool(imported) == accepted, "outline line catalog production acceptance");
+        if (imported)
+            check(std::any_of(imported.value().warnings.begin(),
+                              imported.value().warnings.end(),
+                              [](const auto& warning) {
+                                  return warning.find("evidence=outline-line-catalog") !=
+                                         std::string::npos;
+                              }),
+                  "line catalog source evidence lost");
+        else
+            check(imported.error().reason.find("UNSUPPORTED") != std::string::npos,
+                  "invalid line catalog must fail at unsupported gate");
+    }
     auto projection = map_native_projection(m.value(), input.value());
     check(bool(projection), "mapping");
     check(projection.value().material == p.value().material, "native IDs changed on disk");

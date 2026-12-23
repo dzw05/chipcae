@@ -502,6 +502,62 @@ static bool geometry_acceptance() {
             if (u.element == "PadstackPadDef")
                 conflict = u.context.find("padstack-outline-conflict") == 0;
         check(conflict, "conflicting definition retains source diagnostic and reason");
+        auto wrong_layer = defs;
+        wrong_layer.replace(wrong_layer.find("layerRef='F.Cu'"), 15, "layerRef='B.Cu'");
+        const auto missing = geometry_xml("<Pad padstackDefRef='P'><Location x='5' y='7'/>"
+                                          "<StandardPrimitiveRef id='C'/></Pad>",
+                                          wrong_layer);
+        bool no_instance = false;
+        for (const auto& u : missing.report.unsupported)
+            if (u.element == "PadstackPadDef")
+                no_instance = u.context.find("padstack-no-copper-instance") == 0;
+        check(no_instance, "definition on a different layer remains blocked");
+        check(std::abs(geometry_area(missing, "F.Cu") - geometry_area(explicit_only, "F.Cu")) <
+                  1e-10,
+              "unmatched layer definition cannot add phantom copper");
+    });
+    run("ipc_outline_line_catalog_evidence", [&] {
+        const auto catalog = [&](const std::string& description,
+                                 const std::string& extra = "",
+                                 const std::string& attributes = "") {
+            return geometry_xml("",
+                                "<DictionaryLineDesc" + attributes + "><EntryLineDesc id='L'>" +
+                                    description + "</EntryLineDesc>" + extra +
+                                    "</DictionaryLineDesc>"
+                                    "<Package name='P'><Outline><Polygon><PolyBegin x='0' y='0'/>"
+                                    "<PolyStepSegment x='2' y='0'/><PolyStepSegment x='2' y='2'/>"
+                                    "<PolyStepSegment x='0' y='2'/></Polygon><LineDescRef id='L'/>"
+                                    "</Outline></Package>");
+        };
+        const auto context = [](const auto& m, const std::string& name) {
+            for (const auto& u : m.report.unsupported)
+                if (u.element == name)
+                    return u.context;
+            return std::string{};
+        };
+        for (const auto* width : {"0", "0.001"}) {
+            const auto m =
+                catalog(std::string("<LineDesc lineWidth='") + width + "' lineEnd='ROUND'/>");
+            check(context(m, "EntryLineDesc") == "outline-line-catalog" &&
+                      context(m, "DictionaryLineDesc") == "outline-line-catalog",
+                  "unique drawing-only line catalog keeps source evidence");
+            no_copper(m);
+        }
+        for (const auto* bad : {"<LineDesc lineWidth='nan'/>",
+                                "<LineDesc lineWidth='-1'/>",
+                                "<LineDesc lineWidth='0.1' thermal='400'/>",
+                                "<LineDesc lineWidth='0.1'><Location x='0' y='0'/></LineDesc>",
+                                "<LineDesc lineWidth='0.1'/><LineDesc lineWidth='0.1'/>"})
+            check(context(catalog(bad), "EntryLineDesc") != "outline-line-catalog",
+                  "unknown or invalid line description blocks");
+        check(context(catalog("<LineDesc lineWidth='0.1'/>",
+                              "<EntryLineDesc id='L'><LineDesc lineWidth='0.1'/></EntryLineDesc>"),
+                      "DictionaryLineDesc") != "outline-line-catalog",
+              "duplicate line catalog key blocks");
+        for (const auto* attributes : {" units='UNKNOWN'", " units='INCH'", " thermal='400'"})
+            check(context(catalog("<LineDesc lineWidth='0.1'/>", "", attributes),
+                          "DictionaryLineDesc") != "outline-line-catalog",
+                  "unknown or conflicting dictionary units/attributes block");
     });
     const std::string square =
         "<Polygon><PolyBegin x='20' y='20'/><PolyStepSegment x='30' y='20'/>"
