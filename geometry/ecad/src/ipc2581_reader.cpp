@@ -102,6 +102,7 @@ struct Parser {
                 std::llround(number(attr(a, "y")) * scale())};
     }
     std::map<std::size_t, std::string> stack_specs;
+    std::map<std::size_t, std::uint64_t> explicit_zero_thickness;
     std::set<std::size_t> explicit_materials;
     std::map<std::string, std::string> materials;
     std::size_t material_general_depth = 0;
@@ -252,7 +253,16 @@ struct Parser {
                                              : k == Kind::skipped
                                                  ? "SkippedLayer:" + layer.name + ":" + f
                                                  : "LayerFunction:" + f + ":" + layer.name;
-                        additions.push_back({"IMPORT_UNSUPPORTED_ELEMENT", element, 0});
+                        const auto zero = explicit_zero_thickness.find(i);
+                        const bool paste =
+                            (uppercase(f) == "SOLDERPASTE" || uppercase(f) == "PASTEMASK") &&
+                            zero != explicit_zero_thickness.end();
+                        // Zero-volume paste has no steady-state thermal domain. Preserve
+                        // the source diagnostic and its explicit thickness evidence.
+                        additions.push_back({"IMPORT_UNSUPPORTED_ELEMENT",
+                                             element,
+                                             paste ? zero->second : 0,
+                                             paste ? "zero-thickness-paste" : ""});
                     }
                     continue;
                 }
@@ -1994,6 +2004,9 @@ struct Parser {
             l.copper = l.copper || l.function.find("SIGNAL") != std::string::npos ||
                        l.function.find("PLANE") != std::string::npos;
             const auto index = model.layers.size();
+            double source_thickness = 0;
+            if (finite_number(attr(a, "thickness"), source_thickness) && source_thickness == 0)
+                explicit_zero_thickness[index] = line_number();
             layer_index[l.name] = index;
             model.layers.push_back(std::move(l));
             current_layer.clear();

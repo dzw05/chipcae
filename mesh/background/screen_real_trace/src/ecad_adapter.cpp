@@ -103,6 +103,17 @@ Expected<PreparedInputV1> prepare_inputs(const ManifestV1& m, const fs::path& st
         invalid("connections", "unresolved via plating");
     std::vector<std::string> registered_layers;
     std::string unsupported;
+    // Reader contexts are evidence from exact XML parent/type/value checks.
+    // Definitions and reference catalogs require separate physical resolution.
+    const std::set<std::string> descriptive_contexts{"bom",
+                                                     "header",
+                                                     "step-attr",
+                                                     "datum",
+                                                     "spec-electrical",
+                                                     "spec-text",
+                                                     "doc-layer",
+                                                     "outline-doc",
+                                                     "empty-dict"};
     for (const auto& entry : model.report.unsupported) {
         const auto& element = entry.element;
         std::clog << "IMPORT_UNRESOLVED line=" << entry.line << " element=" << element << '\n';
@@ -111,8 +122,15 @@ Expected<PreparedInputV1> prepare_inputs(const ManifestV1& m, const fs::path& st
         for (auto& c : type)
             if (c >= 'a' && c <= 'z')
                 c -= 'a' - 'A';
-        if (element.starts_with("SkippedLayer:") && separator > 13 &&
-            (type == "SILKSCREEN" || type == "LEGEND")) {
+        if (ipc && entry.line > 0 &&
+            (descriptive_contexts.contains(entry.context) ||
+             entry.context == "zero-thickness-paste")) {
+            const auto evidence = "IPC source line=" + std::to_string(entry.line) +
+                                  "; element=" + element + "; evidence=" + entry.context;
+            registered_layers.push_back(evidence);
+            std::clog << "IMPORT_REGISTERED " << evidence << '\n';
+        } else if (element.starts_with("SkippedLayer:") && separator > 13 &&
+                   (type == "SILKSCREEN" || type == "LEGEND")) {
             registered_layers.push_back(
                 "non-thermal modeling layer: name=" + element.substr(13, separator - 13) +
                 "; type=" + element.substr(separator + 1) + "; reason=silkscreen artwork");

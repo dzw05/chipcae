@@ -60,6 +60,41 @@ int main(int argc, char** argv) try {
           "canonical numeric encoding");
     for (auto name : {"ring", "odb", "via", "span", "gap", "order", "million"})
         check_import(root, name);
+    // Exercise the production importer with synthetic XML, including rejection paths.
+    const std::vector<std::pair<std::string, bool>> metadata_cases{
+        {"<LogisticHeader><Role/></LogisticHeader>", true},
+        {"<LogisticHeader><UnknownMetadata/></LogisticHeader>", false},
+        {"<Spec name='electrical'><Dielectric type='LOSS_TANGENT'>"
+         "<Property value='0.01'/></Dielectric></Spec>",
+         true},
+        {"<Spec name='thermal'><Conductor type='THERMAL_CONDUCTIVITY'>"
+         "<Property value='400'/></Conductor></Spec>",
+         false},
+        {"<Layer name='paste' layerFunction='SOLDERPASTE'/><Stackup><StackupGroup>"
+         "<StackupLayer layerOrGroupRef='paste' thickness='0'/></StackupGroup></Stackup>",
+         true},
+        {"<Layer name='paste' layerFunction='SOLDERPASTE'/><Stackup><StackupGroup>"
+         "<StackupLayer layerOrGroupRef='paste' thickness='1'/></StackupGroup></Stackup>",
+         false},
+        {"<Layer name='paste' layerFunction='SOLDERPASTE'/><Stackup><StackupGroup>"
+         "<StackupLayer layerOrGroupRef='paste' thickness='nan'/></StackupGroup></Stackup>",
+         false}};
+    for (std::size_t i = 0; i < metadata_cases.size(); ++i) {
+        auto m = take(load_manifest(root / "ring" / "manifest.json"));
+        const auto pos = m.raw_layout.find("<CadData>");
+        check(pos != std::string::npos, "synthetic XML insertion point");
+        m.raw_layout.insert(pos + 9, metadata_cases[i].first);
+        const auto staging = root / ("metadata-stage-" + std::to_string(i));
+        fs::create_directory(staging);
+        auto result = prepare_inputs(m, staging);
+        check(static_cast<bool>(result) == metadata_cases[i].second,
+              "metadata case " + std::to_string(i));
+        if (result)
+            check(!result.value().warnings.empty(), "accepted source evidence must survive");
+        else
+            check(result.error().reason.find("UNSUPPORTED") != std::string::npos,
+                  "unknown physical data must remain diagnosed");
+    }
     for (auto field : {"authorization", "originals", "connections"}) {
         auto dir = root / field;
         auto m = take(load_manifest(dir / "manifest.json"));
