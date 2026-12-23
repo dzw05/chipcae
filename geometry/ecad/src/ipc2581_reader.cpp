@@ -1530,9 +1530,14 @@ struct Parser {
             model.report.unsupported.push_back({"IMPORT_UNSUPPORTED_ELEMENT", name, line_number()});
             standard = value(a, "id");
         } else if (name == "Circle" && !standard.empty()) {
-            circles[standard] = number(attr(a, "diameter")) * scale();
-            circle_diameters_m[standard] = number(attr(a, "diameter")) * units_to_m;
-            standard_entries.back().consumed = true;
+            double diameter = 0;
+            if (finite_number(attr(a, "diameter"), diameter) && diameter > 0 &&
+                std::isfinite(diameter * scale()) && std::isfinite(diameter * units_to_m) &&
+                diameter * scale() > 0 && diameter * units_to_m > 0) {
+                circles[standard] = diameter * scale();
+                circle_diameters_m[standard] = diameter * units_to_m;
+                standard_entries.back().consumed = true;
+            }
         } else if (name == "Oval" && parent == "EntryStandard" && !standard.empty() &&
                    path.size() >= 3 && path[path.size() - 3] == "DictionaryStandard") {
             oval_ids.insert(standard);

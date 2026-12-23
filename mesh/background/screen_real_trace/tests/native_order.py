@@ -60,3 +60,48 @@ for function in ('SILKSCREEN', 'LEGEND', 'silkscreen', 'SOLDERPASTE', 'DOCUMENT'
         else:
             assert result.returncode != 0, function
             assert 'UNSUPPORTED' in result.stdout + result.stderr, result.stderr
+
+# A Circle definition must not silently consume malformed or unsupported geometry.
+for shape, accepted in (
+        ('<Circle diameter="2"/>', True),
+        ('<Circle/>', False),
+        ('<Circle diameter="0"/>', False),
+        ('<Circle diameter="-2"/>', False),
+        ('<Circle diameter="nan"/>', False),
+        ('<Circle diameter="inf"/>', False),
+        ('<Circle diameter="1e999"/>', False),
+        ('<UnknownPrimitive/>', False)):
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        manifest = generate.board(root / 'source', 'ring')
+        board = root / 'source' / 'board.xml'
+        dictionary = ('<DictionaryStandard><EntryStandard id="spr-test">'
+                      + shape + '</EntryStandard></DictionaryStandard>')
+        board.write_text(board.read_text().replace('<CadData>', '<CadData>' + dictionary))
+        manifest['originals'] = [generate.file_ref(board)]
+        path = root / 'source' / 'manifest.json'
+        path.write_text(json.dumps(manifest))
+        result = subprocess.run([sys.argv[2], '--manifest', str(path),
+                                 '--output', str(root / 'out')], capture_output=True, text=True)
+        assert (result.returncode == 0) == accepted, (shape, result.stdout, result.stderr)
+        if not accepted:
+            assert 'UNSUPPORTED' in result.stdout + result.stderr, result.stderr
+        print(f'SPR definition validation: {shape} accepted={accepted}', flush=True)
+
+# A layer instance may not resolve to an absent definition, even with valid artwork nearby.
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    manifest = generate.board(root / 'source', 'ring')
+    board = root / 'source' / 'board.xml'
+    missing = ('<LayerFeature layerRef="L2"><Set><Pad>'
+               '<Location x="3" y="3"/><StandardPrimitiveRef id="absent"/>'
+               '</Pad></Set></LayerFeature>')
+    board.write_text(board.read_text().replace('</Step>', missing + '</Step>'))
+    manifest['originals'] = [generate.file_ref(board)]
+    path = root / 'source' / 'manifest.json'
+    path.write_text(json.dumps(manifest))
+    result = subprocess.run([sys.argv[2], '--manifest', str(path),
+                             '--output', str(root / 'out')], capture_output=True, text=True)
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert 'UNSUPPORTED' in result.stdout + result.stderr, result.stderr
+    print('SPR missing reference: absent rejected', flush=True)
