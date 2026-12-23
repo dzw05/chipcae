@@ -1,0 +1,32 @@
+#!@Python3_EXECUTABLE@
+"""One synthetic 10000-question scoring run, with independent exact checks."""
+import importlib.util
+import json
+import math
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+root = Path('@CMAKE_CURRENT_SOURCE_DIR@')
+spec = importlib.util.spec_from_file_location('generator', root / 'fixtures/generate.py')
+generator = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(generator)
+with tempfile.TemporaryDirectory() as directory:
+    path = Path(directory)
+    generator.generate(path)
+    subprocess.run([sys.executable, '-B', str(root / 'score.py'),
+                    '--questions', str(path / 'questions.json'),
+                    '--report', str(path / 'report.json'),
+                    '--reference', str(path / 'reference.json'),
+                    '--out', str(path / 'result.json')], check=True)
+    result = json.loads((path / 'result.json').read_text(encoding='utf-8'))
+    assert result['n_questions'] == 10000
+    for stage in ('first', 'review'):
+        for key, num in zip(('mislocation', 'false_drop', 'missed_peak', 'reversal',
+                             'unconfirmed', 'coverage'), (10000, 0, 0, 10000, 0, 10000)):
+            assert result['stages'][stage][key] == dict(num=num, den=10000, ratio=f'{num}/10000')
+    assert math.isfinite(result['wall_s']) and result['wall_s'] >= 0
+    assert type(result['peak_rss_bytes']) is int and result['peak_rss_bytes'] > 0
+    assert result['thresholds'] == 'UNVERIFIED' and result['out_of_list'] == []
+    print(json.dumps(result, ensure_ascii=False, indent=2))
