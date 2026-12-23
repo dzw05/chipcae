@@ -415,7 +415,7 @@ struct Parser {
             emit_pad_geometry(artwork.pad, std::move(polygon));
             circle_uses[artwork.use].modeled = true;
         }
-        resolve_padstack_geometry();
+        resolve_padstack_geometry(opening_spr_slots);
         resolve_pin_pairs();
         for (const auto& use : circle_uses)
             if (use.pad < pending.size() && pending[use.pad].pin_refs &&
@@ -744,7 +744,7 @@ struct Parser {
                     model.report.unsupported[slot] = {};
         }
     }
-    void resolve_padstack_geometry() {
+    void resolve_padstack_geometry(const std::map<std::size_t, std::string>& openings) {
         using Key = std::tuple<bool, std::string, std::string>;
         const auto key = [](const PadDefinitionGeometry& d) {
             return Key{d.pin_definition, d.owner, d.pin_definition ? d.pin_name : d.layer};
@@ -755,7 +755,7 @@ struct Parser {
         for (const auto& use : circle_uses)
             if (use.pad < pending.size()) {
                 ++feature_counts[use.pad];
-                if (use.modeled)
+                if (use.modeled || openings.contains(use.slot))
                     ++modeled_features[use.pad];
             }
         for (const auto& d : pad_geometry_definitions)
@@ -1009,9 +1009,11 @@ struct Parser {
                 if (p.via.padstack != d.owner)
                     continue;
                 referenced = true;
-                resolved &= layer_index.contains(p.layer) && p.locations == 1 && p.location_valid &&
-                            p.oval_transform_supported && p.artwork && feature_counts[i] == 1 &&
-                            modeled_features[i] == 1;
+                resolved &= (layer_index.contains(p.layer) ||
+                             (layer_defs.contains(p.layer) &&
+                              classify(layer_defs.at(p.layer).first) == Kind::mask)) &&
+                            p.locations == 1 && p.location_valid && p.oval_transform_supported &&
+                            p.artwork && feature_counts[i] == 1 && modeled_features[i] == 1;
             }
             if (!d.pin_definition && instances[key(d)].empty() && d.catalog_valid &&
                 d.locations == 1 && d.transforms <= 1 && target != layer_index.end() &&

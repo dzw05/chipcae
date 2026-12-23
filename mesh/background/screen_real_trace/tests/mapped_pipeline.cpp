@@ -229,6 +229,32 @@ void inspect(const fs::path& root) {
                                 }) == 2,
                   "both unused template source records retained");
     }
+    for (const auto& [ref, accepted] : std::vector<std::pair<std::string, bool>>{
+             {"unused-circle", true}, {"unknown-circle", false}}) {
+        auto variant = m.value();
+        const auto end = variant.raw_layout.find("</Step>");
+        variant.raw_layout.insert(
+            end,
+            "<DictionaryStandard><EntryStandard id='unused-circle'><Circle diameter='100'/>"
+            "</EntryStandard></DictionaryStandard><PadStackDef name='mask-stack'>"
+            "<PadstackPadDef layerRef='B.Cu' padUse='REGULAR'><Location x='0' y='0'/>"
+            "<StandardPrimitiveRef id='unused-circle'/></PadstackPadDef></PadStackDef>"
+            "<LayerFeature layerRef='F.Cu'><Set><Pad padstackDefRef='mask-stack'>"
+            "<Location x='800' y='800'/><StandardPrimitiveRef id='unused-circle'/></Pad></Set>"
+            "</LayerFeature>\n<LayerFeature layerRef='B.Mask'><Set><Pad "
+            "padstackDefRef='mask-stack'>"
+            "<Location x='800' y='800'/><StandardPrimitiveRef id='" +
+                ref +
+                "'/></Pad></Set>"
+                "</LayerFeature>");
+        auto mask_map = parse_json(variant.material_map, "mask-map");
+        mask_map["soldermask_opening"] = "resin_eq";
+        variant.material_map = canonical(mask_map);
+        auto stage = root / ("unused-mask-stage-" + std::to_string(pickup_case++));
+        fs::create_directory(stage);
+        auto imported = prepare_inputs(variant, stage);
+        check(bool(imported) == accepted, "unused template requires resolved mask opening too");
+    }
     auto projection = map_native_projection(m.value(), input.value());
     check(bool(projection), "mapping");
     check(projection.value().material == p.value().material, "native IDs changed on disk");
