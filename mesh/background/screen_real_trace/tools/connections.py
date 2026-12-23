@@ -13,7 +13,57 @@ def digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def generate(layout, mapping):
+def validate_contacts(data, endpoints):
+    """Return deterministic per-via physical proofs or reject the whole inventory.
+
+    Key: net, owned padstack, centre (mm rounded to 12 decimal places), layer.
+    Duplicate holes/keys and missing or unused endpoints are errors, never merged.
+    Coincident copper primitives are integrated as a union by contact().
+    """
+    from via_contact import contact
+    def key(net, stack, xy):
+        return (net, stack, *(round(v, 12) for v in xy))
+    if len(data['connections']) != len(data['inventory']):
+        raise ValueError('inventory length mismatch')
+    index = collections.defaultdict(list)
+    for e in endpoints:
+        if not e['primitives']:
+            raise ValueError('empty endpoint primitives')
+        index[key(e['net'], e['padstack'], e['primitives'][0]['disk'][:2]) +
+              (e['layer'],)].append(e)
+    rows, seen, identities, used = [], set(), set(), set()
+    for c, i in zip(data['connections'], data['inventory']):
+        if c['connection_id'] != i['connection_id'] or c['connection_id'] in identities:
+            raise ValueError('ambiguous connection identity')
+        identities.add(c['connection_id'])
+        k = key(i['net'], i['padstack'], [v / 1000 for v in c['section']['center_um']])
+        if k in seen or c['first'] == c['last']:
+            raise ValueError('shared hole or invalid span')
+        seen.add(k)
+        row = dict(hole=c['connection_id'], net=i['net'], padstack=i['padstack'],
+                   section=c['section'], endpoints=[])
+        for layer in (c['first'], c['last']):
+            candidates = index[k + (layer,)]
+            if len(candidates) != 1:
+                raise ValueError('missing/ambiguous endpoint: ' + c['connection_id'] + '/' + layer)
+            e = candidates[0]
+            owner_key = (e['hole_byte'], layer)
+            if owner_key in used:
+                raise ValueError('endpoint reused')
+            used.add(owner_key)
+            physical = contact(e, c['section'], layer)
+            owner = dict(e, primitives=[p for p in e['primitives'] if p['hole_owner']])
+            owned = contact(owner, c['section'], layer)
+            if any(r['status'] != 'PASS_ANALYTIC_CONTACT' for r in (physical, owned)):
+                raise ValueError('physical contact failed: ' + c['connection_id'] + '/' + layer)
+            row['endpoints'].append(dict(e, physical=physical, owner_physical=owned))
+        rows.append(row)
+    if len(used) != len(endpoints):
+        raise ValueError('unmatched endpoints')
+    return rows
+
+
+def generate(layout, mapping, endpoints=None):
     root = ET.parse(layout).getroot()
     for node in root.iter():
         node.tag = node.tag.split('}')[-1]
@@ -87,10 +137,14 @@ def generate(layout, mapping):
                                       'rev-parse', 'HEAD'], text=True).strip()
     source = dict(tool='ipc2581-connections/1', commit=commit,
                   input_sha256=digest(layout), mapping_sha256=digest(mapping))
-    return dict(connections=connections, connection_source=json.dumps(source, sort_keys=True),
+    result = dict(connections=connections, connection_source=json.dumps(source, sort_keys=True),
                 inventory=inventory, hole_count=hole_count,
                 by_span=dict(collections.Counter(c['first']+'->'+c['last'] for c in connections)),
                 by_net=dict(collections.Counter(c['net'] for c in inventory)))
+
+    if endpoints is not None:
+        result['physical_contacts'] = validate_contacts(result, endpoints)
+    return result
 
 
 if __name__ == '__main__':
@@ -98,8 +152,13 @@ if __name__ == '__main__':
     parser.add_argument('layout')
     parser.add_argument('mapping')
     parser.add_argument('output')
+    parser.add_argument('--endpoints', help='JSONL endpoint copper; require physical contact proof')
     args = parser.parse_args()
-    result = generate(args.layout, args.mapping)
+    endpoints = None
+    if args.endpoints:
+        with open(args.endpoints) as stream:
+            endpoints = [json.loads(line) for line in stream]
+    result = generate(args.layout, args.mapping, endpoints)
     with open(args.output, 'x') as stream:
         json.dump(result, stream, indent=2, sort_keys=True)
         stream.write('\n')
