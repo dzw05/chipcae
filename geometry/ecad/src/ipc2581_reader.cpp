@@ -64,11 +64,33 @@ struct Parser {
         std::string layer, spec;
         double diameter = 0, rotation = 0;
         bool oval_transform_supported = true;
-        bool plated = true, artwork = false;
-        std::string component_ref, pin_ref;
+        bool plated = true, artwork = false, mirror = false;
+        std::string component_ref, pin_ref, net;
+        std::vector<std::size_t> pin_slots;
+        unsigned locations = 0;
+        bool location_valid = true;
         std::size_t pin_refs = 0;
     };
     std::vector<Pending> pending;
+    std::string set_net;
+    std::set<std::size_t> proven_pin_geometry, paired_pads;
+    struct PadDefinitionGeometry {
+        std::string owner, layer, primitive;
+        Pending local;
+        std::size_t slot, primitive_slot = std::numeric_limits<std::size_t>::max();
+        bool user = false, valid = true, pin_definition = false;
+        std::string pin_name;
+        unsigned references = 0;
+    };
+    std::vector<PadDefinitionGeometry> pad_geometry_definitions;
+    std::size_t pad_geometry_depth = 0, pin_geometry_depth = 0;
+    std::size_t pin_geometry_index = 0;
+    std::map<std::size_t, std::vector<Polygon>> pad_geometry;
+    void emit_pad_geometry(std::size_t index, Polygon polygon) {
+        pad_geometry[index].push_back(polygon);
+        model.layers[layer_index.at(pending[index].layer)].polygons.push_back(std::move(polygon));
+    }
+
     bool in_hole = false, in_pad = false, in_component = false;
     double scale() const { return units_to_m / model.dbu_m; }
     static std::string value(const XML_Char** a, const char* key) {
@@ -80,6 +102,7 @@ struct Parser {
                 std::llround(number(attr(a, "y")) * scale())};
     }
     std::map<std::size_t, std::string> stack_specs;
+    std::map<std::size_t, std::uint64_t> explicit_zero_thickness;
     std::set<std::size_t> explicit_materials;
     std::map<std::string, std::string> materials;
     std::size_t material_general_depth = 0;
@@ -230,7 +253,16 @@ struct Parser {
                                              : k == Kind::skipped
                                                  ? "SkippedLayer:" + layer.name + ":" + f
                                                  : "LayerFunction:" + f + ":" + layer.name;
-                        additions.push_back({"IMPORT_UNSUPPORTED_ELEMENT", element, 0});
+                        const auto zero = explicit_zero_thickness.find(i);
+                        const bool paste =
+                            (uppercase(f) == "SOLDERPASTE" || uppercase(f) == "PASTEMASK") &&
+                            zero != explicit_zero_thickness.end();
+                        // Zero-volume paste has no steady-state thermal domain. Preserve
+                        // the source diagnostic and its explicit thickness evidence.
+                        additions.push_back({"IMPORT_UNSUPPORTED_ELEMENT",
+                                             element,
+                                             paste ? zero->second : 0,
+                                             paste ? "zero-thickness-paste" : ""});
                     }
                     continue;
                 }
@@ -241,6 +273,7 @@ struct Parser {
             retained.push_back(std::move(layer));
         }
         model.layers = std::move(retained);
+        resolve_user_circles();
         auto valid_opening = [&](const auto& artwork, const auto& pad) {
             const double radius = artwork.radius_m / opening_context->dbu_m;
             const double cx = pad.source_center_m[0] / opening_context->dbu_m;
@@ -251,7 +284,11 @@ struct Parser {
         };
         std::map<std::size_t, std::string> opening_spr_slots;
         for (const auto& artwork : deferred_artwork) {
+            if (standard_id_counts[circle_uses[artwork.use].id] != 1)
+                continue;
             const auto& pad = pending[artwork.pad];
+            if (!pad.oval_transform_supported)
+                continue;
             if (opening_context && omitted_masks.count(pad.layer) &&
                 artwork.shape == Artwork::Shape::circle) {
                 const double radius = artwork.radius_m / opening_context->dbu_m;
@@ -284,7 +321,32 @@ struct Parser {
             if (oval && !pad.oval_transform_supported)
                 continue;
             // Equal dimensions use the established Circle vertices, independent of rotation.
-            if (!oval || artwork.width == artwork.height) {
+            if (artwork.shape == Artwork::Shape::rectangle) {
+                if (!pad.oval_transform_supported)
+                    continue;
+                const double angle = std::remainder(pad.rotation, 360.0) * std::acos(-1.0) / 180;
+                const double c = std::cos(angle), sn = std::sin(angle);
+                Clipper2Lib::Path64 ring;
+                bool invalid = false;
+                for (const auto& corner :
+                     std::array<std::array<double, 2>, 4>{{{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}}) {
+                    const double x = corner[0] * artwork.width / 2;
+                    const double y = corner[1] * artwork.height / 2;
+                    const double px = center[0] + x * c - y * sn;
+                    const double py = center[1] + x * sn + y * c;
+                    constexpr double limit = static_cast<double>(Clipper2Lib::MAX_COORD);
+                    if (!std::isfinite(px) || !std::isfinite(py) || std::abs(px) >= limit ||
+                        std::abs(py) >= limit) {
+                        invalid = true;
+                        break;
+                    }
+                    ring.push_back({std::llround(px), std::llround(py)});
+                }
+                if (invalid || ring.size() != 4 || std::abs(Clipper2Lib::Area(ring)) < 1.0)
+                    continue;
+                for (const auto& v : ring)
+                    polygon.points.push_back({v.x, v.y});
+            } else if (!oval || artwork.width == artwork.height) {
                 const double radius = oval ? artwork.width / 2 : artwork.radius;
                 Clipper2Lib::Path64 ring;
                 bool invalid = false;
@@ -345,9 +407,15 @@ struct Parser {
                 for (const auto& v : ring)
                     polygon.points.push_back({v.x, v.y});
             }
-            model.layers[li->second].polygons.push_back(std::move(polygon));
+            emit_pad_geometry(artwork.pad, std::move(polygon));
             circle_uses[artwork.use].modeled = true;
         }
+        resolve_padstack_geometry();
+        resolve_pin_pairs();
+        for (const auto& use : circle_uses)
+            if (use.pad < pending.size() && pending[use.pad].pin_refs &&
+                !paired_pads.contains(use.pad))
+                opening_spr_slots.erase(use.slot);
         resolve_metadata();
         resolve_slots();
         for (const auto& use : circle_uses)
@@ -513,10 +581,11 @@ struct Parser {
     std::vector<Trace> deferred_traces;
     std::set<std::string> duplicate_ids, missing_ids, missing_layers, end_layers;
     std::map<std::string, double> circles, circle_diameters_m;
+    std::map<std::string, std::size_t> standard_id_counts;
     struct Oval {
         double width, height;
     };
-    std::map<std::string, Oval> ovals;
+    std::map<std::string, Oval> ovals, rectangles;
     std::set<std::string> oval_ids;
     std::string standard;
     struct CircleUse {
@@ -530,7 +599,7 @@ struct Parser {
     struct Artwork {
         std::size_t pad, use;
         double radius;
-        enum class Shape { circle, oval } shape = Shape::circle;
+        enum class Shape { circle, oval, rectangle } shape = Shape::circle;
         double width = 0, height = 0;
         double radius_m = 0;
     };
@@ -552,6 +621,347 @@ struct Parser {
         bool dictionary, layer, reported = false;
     };
     std::vector<UserSpecial> user_specials;
+
+    struct UserCircle {
+        double diameter = 0, width = 0;
+        std::string line_ref;
+        bool hollow = false, valid = true;
+        unsigned circles = 0;
+    };
+    std::map<std::string, UserCircle> user_circles;
+    std::string user_id, line_entry;
+    std::map<std::string, unsigned> user_counts;
+    struct UserUse {
+        std::string id;
+        std::size_t pad, slot;
+    };
+    std::vector<UserUse> user_uses;
+    void resolve_user_circles() {
+        for (const auto& use : user_uses) {
+            auto it = user_circles.find(use.id);
+            if (use.id.empty() || it == user_circles.end() || user_counts[use.id] != 1)
+                continue;
+            const auto& d = it->second;
+            double width = d.width;
+            if (!d.line_ref.empty()) {
+                auto w = line_widths.find(d.line_ref);
+                if (w == line_widths.end() || duplicate_ids.count(d.line_ref))
+                    continue;
+                width = w->second;
+            }
+            if (!d.valid || d.circles != 1 || d.diameter <= 0 || (d.hollow && width <= 0))
+                continue;
+            const auto& pad = pending[use.pad];
+            if (!pad.oval_transform_supported)
+                continue;
+            auto layer = layer_index.find(pad.layer);
+            if (layer == layer_index.end() || skipped(pad.layer))
+                continue;
+            const double outer = (d.diameter + width) * scale() / 2;
+            const double inner = d.hollow ? std::max(0.0, d.diameter - width) * scale() / 2 : 0;
+            constexpr double limit = static_cast<double>(Clipper2Lib::MAX_COORD);
+            if (!std::isfinite(outer) || outer <= 0 ||
+                std::abs(static_cast<double>(pad.via.position[0])) + outer >= limit ||
+                std::abs(static_cast<double>(pad.via.position[1])) + outer >= limit)
+                continue;
+            SourcePoint center{static_cast<double>(pad.via.position[0]),
+                               static_cast<double>(pad.via.position[1])};
+            auto outside = circle_polygon(center, outer);
+            if (inner <= 0)
+                emit_pad_geometry(use.pad, std::move(outside));
+            else {
+                auto inside = circle_polygon(center, inner);
+                for (std::size_t i = 0; i < outside.points.size(); ++i) {
+                    const auto j = (i + 1) % outside.points.size();
+                    Polygon piece;
+                    piece.points = {
+                        outside.points[i], outside.points[j], inside.points[j], inside.points[i]};
+                    emit_pad_geometry(use.pad, std::move(piece));
+                }
+            }
+            model.report.unsupported[use.slot] = {};
+        }
+    }
+
+    // A definition is consumed only after every matching layer instance has geometry evidence.
+    // The net belongs to the uniquely placed copper instance, never to the mask.
+    // Keep the source slots until all geometry and ownership checks have succeeded.
+    void resolve_pin_pairs() {
+        using Key = std::pair<std::string, std::string>;
+        std::map<Key, std::vector<std::size_t>> groups;
+        std::map<std::size_t, std::vector<const CircleUse*>> uses;
+        for (const auto& use : circle_uses)
+            if (use.pad < pending.size())
+                uses[use.pad].push_back(&use);
+        for (std::size_t i = 0; i < pending.size(); ++i)
+            if (pending[i].pin_refs)
+                groups[{pending[i].component_ref, pending[i].pin_ref}].push_back(i);
+        for (const auto& [key, indices] : groups) {
+            if (key.first.empty() || key.second.empty() || indices.size() != 2)
+                continue;
+            auto copper = indices[0], mask = indices[1];
+            if (pending[copper].layer == "F.Mask" || pending[copper].layer == "B.Mask")
+                std::swap(copper, mask);
+            const auto& c = pending[copper];
+            const auto& m = pending[mask];
+            const bool layers =
+                ((c.layer == "LAND_TOP" || c.layer == "F.Cu") && m.layer == "F.Mask") ||
+                ((c.layer == "LAND_BOTTOM" || c.layer == "B.Cu") && m.layer == "B.Mask");
+            const auto mask_def = layer_defs.find(m.layer);
+            if (!layers || mask_def == layer_defs.end() ||
+                classify(mask_def->second.first) != Kind::mask || c.pin_refs != 1 ||
+                m.pin_refs != 1 || c.net.empty() || !m.net.empty() || c.via.padstack.empty() ||
+                c.via.padstack != m.via.padstack || padstack_counts[c.via.padstack] != 1 ||
+                c.locations != 1 || m.locations != 1 || !c.location_valid || !m.location_valid ||
+                !c.oval_transform_supported || !m.oval_transform_supported ||
+                !proven_pin_geometry.contains(copper) || uses[copper].size() != 1 ||
+                uses[mask].size() != 1 || uses[copper][0]->id != uses[mask][0]->id)
+                continue;
+            const auto close = [](double a, double b) {
+                return std::abs(a - b) <= 1e-15 + 1e-12 * std::max(std::abs(a), std::abs(b));
+            };
+            if (!close(c.source_center_m[0], m.source_center_m[0]) ||
+                !close(c.source_center_m[1], m.source_center_m[1]) || c.mirror != m.mirror ||
+                !close(std::remainder(c.rotation - m.rotation, 360.0), 0))
+                continue;
+            // Circle openings are the only supported mask primitive here. Unknown
+            // shape/duplicate IDs stay diagnosed even when the reference names agree.
+            const auto& id = uses[mask][0]->id;
+            if (!circles.contains(id) || standard_id_counts[id] != 1)
+                continue;
+            paired_pads.insert(copper);
+            paired_pads.insert(mask);
+            if (opening_context)
+                opening_context->pin_copper.push_back(
+                    {key.first, key.second, c.net, c.layer, pad_geometry.at(copper)});
+            for (const auto i : indices)
+                for (const auto slot : pending[i].pin_slots)
+                    model.report.unsupported[slot] = {};
+        }
+    }
+    void resolve_padstack_geometry() {
+        using Key = std::tuple<bool, std::string, std::string>;
+        const auto key = [](const PadDefinitionGeometry& d) {
+            return Key{d.pin_definition, d.owner, d.pin_definition ? d.pin_name : d.layer};
+        };
+        std::map<Key, std::size_t> definition_counts;
+        std::map<Key, std::vector<std::size_t>> instances;
+        for (const auto& d : pad_geometry_definitions)
+            ++definition_counts[key(d)];
+        for (std::size_t i = 0; i < pending.size(); ++i) {
+            const auto& p = pending[i];
+            instances[{false, p.via.padstack, p.layer}].push_back(i);
+            if (p.pin_refs == 1)
+                for (const auto& component : model.components)
+                    if (component.id == p.component_ref)
+                        instances[{true, component.package, p.pin_ref}].push_back(i);
+        }
+        for (const auto& d : pad_geometry_definitions) {
+            if (!d.valid || d.references != 1 ||
+                (d.pin_definition
+                     ? package_counts[d.owner] != 1 || pin_counts[{d.owner, d.pin_name}] != 1
+                     : padstack_counts[d.owner] != 1) ||
+                !d.local.oval_transform_supported)
+                continue;
+            if (definition_counts[key(d)] != 1)
+                continue;
+            std::vector<Polygon> shape;
+            if (d.user) {
+                const auto it = user_circles.find(d.primitive);
+                if (it == user_circles.end() || user_counts[d.primitive] != 1)
+                    continue;
+                const auto& u = it->second;
+                double width = u.width;
+                if (!u.line_ref.empty()) {
+                    const auto line = line_widths.find(u.line_ref);
+                    if (line == line_widths.end() || duplicate_ids.count(u.line_ref))
+                        continue;
+                    width = line->second;
+                }
+                if (!u.valid || u.circles != 1 || u.diameter <= 0 || (u.hollow && width <= 0))
+                    continue;
+                const double outer = (u.diameter + width) * scale() / 2;
+                if (!std::isfinite(outer) || outer <= 0 ||
+                    outer >= static_cast<double>(Clipper2Lib::MAX_COORD))
+                    continue;
+                auto outside = circle_polygon({0, 0}, outer);
+                if (u.hollow && u.diameter > width) {
+                    const auto inside = circle_polygon({0, 0}, (u.diameter - width) * scale() / 2);
+                    for (std::size_t i = 0; i < outside.points.size(); ++i) {
+                        const auto j = (i + 1) % outside.points.size();
+                        Polygon piece;
+                        piece.points = {outside.points[i],
+                                        outside.points[j],
+                                        inside.points[j],
+                                        inside.points[i]};
+                        shape.push_back(std::move(piece));
+                    }
+                } else
+                    shape.push_back(std::move(outside));
+            } else {
+                if (standard_id_counts[d.primitive] != 1)
+                    continue;
+                if (circles.count(d.primitive)) {
+                    if (circles.at(d.primitive) >= static_cast<double>(Clipper2Lib::MAX_COORD))
+                        continue;
+                    shape.push_back(circle_polygon({0, 0}, circles.at(d.primitive) / 2));
+                } else if (rectangles.count(d.primitive)) {
+                    const auto r = rectangles.at(d.primitive);
+                    if (std::max(r.width, r.height) >= static_cast<double>(Clipper2Lib::MAX_COORD))
+                        continue;
+                    Polygon polygon;
+                    for (const auto& corner :
+                         std::array<SourcePoint, 4>{{{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}})
+                        polygon.points.push_back({std::llround(corner[0] * r.width / 2),
+                                                  std::llround(corner[1] * r.height / 2)});
+                    shape.push_back(std::move(polygon));
+                } else if (ovals.count(d.primitive)) {
+                    const auto r = ovals.at(d.primitive);
+                    if (std::max(r.width, r.height) >= static_cast<double>(Clipper2Lib::MAX_COORD))
+                        continue;
+                    const double radius = std::min(r.width, r.height) / 2;
+                    const double offset = std::max(r.width, r.height) / 2 - radius;
+                    Polygon polygon;
+                    for (int end = 0; end < 2; ++end)
+                        for (int i = 0; i <= 128; ++i) {
+                            const double angle = -std::numbers::pi / 2 + end * std::numbers::pi +
+                                                 std::numbers::pi * i / 128;
+                            double x = (end == 0 ? offset : -offset) + radius * std::cos(angle);
+                            double y = radius * std::sin(angle);
+                            if (r.width < r.height) {
+                                const double previous = x;
+                                x = -y;
+                                y = previous;
+                            }
+                            polygon.points.push_back({std::llround(x), std::llround(y)});
+                        }
+                    shape.push_back(std::move(polygon));
+                } else
+                    continue;
+            }
+            bool used = false, complete = true;
+            for (const auto i : instances[key(d)]) {
+                auto& p = pending[i];
+                const auto layer = layer_index.find(p.layer);
+                if (layer == layer_index.end() || !model.layers[layer->second].copper)
+                    continue;
+                Pending placement = p;
+                if (d.pin_definition) {
+                    if (p.pin_refs != 1 || p.pin_ref != d.pin_name)
+                        continue;
+                    std::size_t count = 0;
+                    for (std::size_t ci = 0; ci < model.components.size(); ++ci) {
+                        const auto& component = model.components[ci];
+                        if (component.id != p.component_ref)
+                            continue;
+                        ++count;
+                        if (component.package != d.owner || !placed_components.contains(ci)) {
+                            count += 2;
+                            continue;
+                        }
+                        placement.via.position = component.position;
+                        placement.source_center_m = {component_origins[ci][0] * model.dbu_m,
+                                                     component_origins[ci][1] * model.dbu_m};
+                        placement.rotation = component.rotation_degrees;
+                        placement.mirror = component.mirror;
+                    }
+                    if (count != 1)
+                        continue;
+                } else if (p.via.padstack != d.owner || p.layer != d.layer)
+                    continue;
+                used = true;
+                if (!p.oval_transform_supported) {
+                    complete = false;
+                    continue;
+                }
+                auto transformed = shape;
+                bool valid = true;
+                const auto transform = [&](SourcePoint point, const Pending& placement) {
+                    if (placement.mirror)
+                        point[0] = -point[0];
+                    const double angle = placement.rotation * std::numbers::pi / 180;
+                    return SourcePoint{point[0] * std::cos(angle) - point[1] * std::sin(angle) +
+                                           placement.via.position[0],
+                                       point[0] * std::sin(angle) + point[1] * std::cos(angle) +
+                                           placement.via.position[1]};
+                };
+                for (auto& polygon : transformed) {
+                    for (auto& point : polygon.points) {
+                        const auto q = transform(transform({static_cast<double>(point[0]),
+                                                            static_cast<double>(point[1])},
+                                                           d.local),
+                                                 placement);
+                        constexpr double limit = static_cast<double>(Clipper2Lib::MAX_COORD);
+                        if (!std::isfinite(q[0]) || !std::isfinite(q[1]) ||
+                            std::abs(q[0]) >= limit || std::abs(q[1]) >= limit) {
+                            valid = false;
+                            break;
+                        }
+                        point = {std::llround(q[0]), std::llround(q[1])};
+                    }
+                    // Preserve the relative winding of HOLLOW rings after reflection.
+                    if (placement.mirror != d.local.mirror)
+                        std::reverse(polygon.points.begin(), polygon.points.end());
+                }
+                if (!valid) {
+                    complete = false;
+                    continue;
+                }
+                if (d.pin_definition && circles.contains(d.primitive)) {
+                    // A circle is invariant under rotation/reflection. Transform its
+                    // source center before tessellating, rather than rotating already
+                    // rounded vertices (which can create spurious one-DBU XOR slivers).
+                    double x = d.local.source_center_m[0] / model.dbu_m;
+                    const double y = d.local.source_center_m[1] / model.dbu_m;
+                    if (placement.mirror)
+                        x = -x;
+                    const double angle = placement.rotation * std::numbers::pi / 180;
+                    const SourcePoint center{placement.source_center_m[0] / model.dbu_m +
+                                                 x * std::cos(angle) - y * std::sin(angle),
+                                             placement.source_center_m[1] / model.dbu_m +
+                                                 x * std::sin(angle) + y * std::cos(angle)};
+                    bool same_center = true;
+                    for (std::size_t axis = 0; axis < 2; ++axis) {
+                        const double actual = p.source_center_m[axis] / model.dbu_m;
+                        same_center &=
+                            std::isfinite(center[axis]) &&
+                            std::abs(center[axis] - actual) <=
+                                1e-8 + 1e-14 * std::max(std::abs(center[axis]), std::abs(actual));
+                    }
+                    if (!same_center) {
+                        complete = false;
+                        continue;
+                    }
+                    transformed = {circle_polygon({static_cast<double>(p.via.position[0]),
+                                                   static_cast<double>(p.via.position[1])},
+                                                  circles.at(d.primitive) / 2)};
+                }
+                const auto candidate = to_paths(transformed, false);
+                const auto existing = pad_geometry.find(i);
+                if (existing != pad_geometry.end()) {
+                    if (!Clipper2Lib::Xor(candidate,
+                                          to_paths(existing->second, false),
+                                          Clipper2Lib::FillRule::NonZero)
+                             .empty())
+                        complete = false;
+                    else if (d.pin_definition)
+                        proven_pin_geometry.insert(i);
+                } else if (p.artwork || d.pin_definition) {
+                    complete = false; // Explicit but unresolved geometry must still block.
+                } else {
+                    for (auto& polygon : transformed)
+                        emit_pad_geometry(i, std::move(polygon));
+                    p.artwork = true;
+                }
+            }
+            if (used && complete) {
+                if (d.slot != no_slot)
+                    model.report.unsupported[d.slot] = {};
+                if (d.primitive_slot != no_slot)
+                    model.report.unsupported[d.primitive_slot] = {};
+            }
+        }
+    }
 
     // Only slots and reference ownership are retained, not a second XML tree/report.
     struct Bounds {
@@ -674,10 +1084,12 @@ struct Parser {
             !attr(a, "scaleFactor") || finite_number(attr(a, "scaleFactor"), factor);
         const auto mirror = uppercase(value(a, "mirror"));
         const bool unmirrored = !attr(a, "mirror") || mirror == "FALSE" || mirror == "NONE";
+        p.mirror = mirror == "TRUE";
         if (valid_rotation)
             p.rotation = rotation;
         // Only exact identity scaling is supported, including for near-unit factors.
-        p.oval_transform_supported &= valid_rotation && valid_scale && factor == 1 && unmirrored;
+        p.oval_transform_supported &=
+            valid_rotation && valid_scale && factor == 1 && (unmirrored || p.mirror);
     }
     // Record the original diagnostic positions until forward layer references are resolved.
     // Keep this state off Pending: most inputs consist entirely of round holes and pads.
@@ -696,6 +1108,7 @@ struct Parser {
             slots.push_back({pending.size(), report});
             auto& p = pending.emplace_back();
             p.layer = current_layer;
+            p.net = set_net;
             p.via.id = value(a, "name");
             p.plated = value(a, "platingStatus") != "NONPLATED";
             return;
@@ -897,11 +1310,13 @@ struct Parser {
         const auto is = [&](std::initializer_list<std::string_view> names) {
             return std::find(names.begin(), names.end(), name) != names.end();
         };
-        if (name == "PinRef" && pad_path())
+        if (name == "PinRef" && pad_path()) {
             context = kNetlist;
-        else if ((parent == "Content" &&
-                  is({"LayerRef", "StepRef", "FunctionMode", "BomRef", "AvlRef"})) ||
-                 (name == "StepRef" && parent == "Bom"))
+            if (in_pad)
+                pending.back().pin_slots.push_back(slot);
+        } else if ((parent == "Content" &&
+                    is({"LayerRef", "StepRef", "FunctionMode", "BomRef", "AvlRef"})) ||
+                   (name == "StepRef" && parent == "Bom"))
             context = kContent;
         else if ((name == "StepRef" && parent == "BomHeader" && path.size() >= 3 &&
                   path[path.size() - 3] == "Bom") ||
@@ -1347,14 +1762,120 @@ struct Parser {
             pending.back().artwork = true;
         const auto parent = path.size() > 1 ? path[path.size() - 2] : std::string{};
         metadata_start(name, a, parent);
+        if (name == "Set" && parent == "LayerFeature")
+            set_net = value(a, "net");
+        if (name == "Pin" && parent == "Package") {
+            PadDefinitionGeometry definition;
+            definition.owner = package;
+            definition.pin_name = value(a, "number");
+            definition.pin_definition = true;
+            definition.slot = no_slot;
+            pin_geometry_index = pad_geometry_definitions.size();
+            pad_geometry_definitions.push_back(std::move(definition));
+            pin_geometry_depth = path.size();
+        } else if (pin_geometry_depth && path.size() > pin_geometry_depth) {
+            auto& definition = pad_geometry_definitions[pin_geometry_index];
+            if (path.size() != pin_geometry_depth + 1)
+                definition.valid = false;
+            if (name == "Location") {
+                double x = 0, y = 0;
+                definition.valid &=
+                    finite_number(attr(a, "x"), x) && finite_number(attr(a, "y"), y);
+                definition.local.via.position = point(a);
+                definition.local.source_center_m = {x * units_to_m, y * units_to_m};
+            } else if (name == "Xform") {
+                read_transform(a, definition.local);
+                return;
+            } else if (name == "StandardPrimitiveRef") {
+                ++definition.references;
+                definition.primitive = value(a, "id");
+                definition.primitive_slot = model.report.unsupported.size();
+                model.report.unsupported.push_back(
+                    {"IMPORT_UNSUPPORTED_ELEMENT", name, line_number()});
+                annotate_report(definition.primitive_slot, name, a, parent);
+                return;
+            } else
+                definition.valid = false;
+        }
+        if (name == "PadstackPadDef" && parent == "PadStackDef") {
+            const auto slot = model.report.unsupported.size();
+            model.report.unsupported.push_back({"IMPORT_UNSUPPORTED_ELEMENT", name, line_number()});
+            annotate_report(slot, name, a, parent);
+            PadDefinitionGeometry definition;
+            definition.owner = padstack;
+            definition.layer = value(a, "layerRef");
+            definition.slot = slot;
+            const auto use = value(a, "padUse");
+            definition.valid = use.empty() || use == "REGULAR";
+            pad_geometry_definitions.push_back(std::move(definition));
+            pad_geometry_depth = path.size();
+            return;
+        }
+        if (pad_geometry_depth && path.size() > pad_geometry_depth) {
+            auto& definition = pad_geometry_definitions.back();
+            if (path.size() != pad_geometry_depth + 1)
+                definition.valid = false;
+            if (name == "Location") {
+                double x = 0, y = 0;
+                definition.valid &=
+                    finite_number(attr(a, "x"), x) && finite_number(attr(a, "y"), y);
+                definition.local.via.position = point(a);
+                return;
+            }
+            if (name == "Xform") {
+                read_transform(a, definition.local);
+                return;
+            }
+            if ((name == "StandardPrimitiveRef" || name == "UserPrimitiveRef") &&
+                path.size() == pad_geometry_depth + 1) {
+                ++definition.references;
+                definition.primitive = value(a, "id");
+                definition.user = name == "UserPrimitiveRef";
+                if (!definition.user) {
+                    definition.primitive_slot = model.report.unsupported.size();
+                    model.report.unsupported.push_back(
+                        {"IMPORT_UNSUPPORTED_ELEMENT", name, line_number()});
+                }
+                return;
+            }
+            definition.valid = false;
+        }
         // Continue through normal dispatch so unsupported slots keep the exact source reports.
         if (slot_depth || (name == "SlotCavity" && !current_layer.empty() && !in_hole && !in_pad &&
                            !in_component && ancestor("LayerFeature")))
             track_slot(name, a);
         if (name == "DictionaryUser")
             dictionary_user_depth = path.size();
-        if (name == "EntryUser" && dictionary_user_depth)
+        if (name == "EntryLineDesc")
+            line_entry = value(a, "id");
+        if (name == "EntryUser" && dictionary_user_depth) {
             entry_user_depth = path.size();
+            user_id = value(a, "id");
+            ++user_counts[user_id];
+        }
+        if (entry_user_depth && name != "EntryUser") {
+            auto& d = user_circles[user_id];
+            if (name == "Circle") {
+                ++d.circles;
+                d.valid &= finite_number(attr(a, "diameter"), d.diameter) && d.diameter > 0;
+            } else if (name == "LineDesc") {
+                d.valid &= finite_number(attr(a, "lineWidth"), d.width) && d.width >= 0;
+            } else if (name == "LineDescRef") {
+                d.line_ref = value(a, "id");
+                d.valid &= !d.line_ref.empty();
+            } else if (name == "FillDesc") {
+                const auto fill = value(a, "fillProperty");
+                d.hollow = fill == "HOLLOW";
+                d.valid &= d.hollow || fill == "FILL";
+            } else if (name != "UserSpecial")
+                d.valid = false;
+        }
+        if (name == "UserPrimitiveRef" && in_pad) {
+            const auto slot = model.report.unsupported.size();
+            model.report.unsupported.push_back({"IMPORT_UNSUPPORTED_ELEMENT", name, line_number()});
+            user_uses.push_back({value(a, "id"), pending.size() - 1, slot});
+            return;
+        }
         if (name == "UserSpecial") {
             user_specials.push_back(
                 {path.size(), line_number(), entry_user_depth != 0, !current_layer.empty()});
@@ -1419,9 +1940,10 @@ struct Parser {
         } else if (name == "PadstackHoleDef") {
             holes[padstack] = {number(attr(a, "diameter")) * scale(),
                                value(a, "platingStatus") != "NONPLATED"};
-        } else if (name == "Hole" || (name == "Pad" && attr(a, "padstackDefRef"))) {
+        } else if (name == "Hole" || name == "Pad") {
             Pending p;
             p.layer = current_layer;
+            p.net = set_net;
             p.via.id = value(a, "name");
             p.via.padstack = value(a, "padstackDefRef");
             p.via.position = point(a);
@@ -1435,6 +1957,10 @@ struct Parser {
         } else if (name == "Xform" && parent == "Pad" && in_pad) {
             read_transform(a, pending.back());
         } else if (name == "Location" && in_pad) {
+            ++pending.back().locations;
+            double x = 0, y = 0;
+            pending.back().location_valid &=
+                finite_number(attr(a, "x"), x) && finite_number(attr(a, "y"), y);
             pending.back().via.position = point(a);
             pending.back().source_center_m = {number(attr(a, "x")) * units_to_m,
                                               number(attr(a, "y")) * units_to_m};
@@ -1478,6 +2004,9 @@ struct Parser {
             l.copper = l.copper || l.function.find("SIGNAL") != std::string::npos ||
                        l.function.find("PLANE") != std::string::npos;
             const auto index = model.layers.size();
+            double source_thickness = 0;
+            if (finite_number(attr(a, "thickness"), source_thickness) && source_thickness == 0)
+                explicit_zero_thickness[index] = line_number();
             layer_index[l.name] = index;
             model.layers.push_back(std::move(l));
             current_layer.clear();
@@ -1529,10 +2058,19 @@ struct Parser {
                 ++standard_dictionaries.back().entries;
             model.report.unsupported.push_back({"IMPORT_UNSUPPORTED_ELEMENT", name, line_number()});
             standard = value(a, "id");
+            if (++standard_id_counts[standard] > 1)
+                model.report.unsupported.push_back({"IMPORT_UNSUPPORTED_ELEMENT",
+                                                    "StandardPrimitiveDuplicate:" + standard,
+                                                    line_number()});
         } else if (name == "Circle" && !standard.empty()) {
-            circles[standard] = number(attr(a, "diameter")) * scale();
-            circle_diameters_m[standard] = number(attr(a, "diameter")) * units_to_m;
-            standard_entries.back().consumed = true;
+            double diameter = 0;
+            if (finite_number(attr(a, "diameter"), diameter) && diameter > 0 &&
+                std::isfinite(diameter * scale()) && std::isfinite(diameter * units_to_m) &&
+                diameter * scale() > 0 && diameter * units_to_m > 0) {
+                circles[standard] = diameter * scale();
+                circle_diameters_m[standard] = diameter * units_to_m;
+                standard_entries.back().consumed = true;
+            }
         } else if (name == "Oval" && parent == "EntryStandard" && !standard.empty() &&
                    path.size() >= 3 && path[path.size() - 3] == "DictionaryStandard") {
             oval_ids.insert(standard);
@@ -1543,6 +2081,15 @@ struct Parser {
                 return;
             }
             model.report.unsupported.push_back({"IMPORT_UNSUPPORTED_ELEMENT", name, line_number()});
+        } else if (name == "RectCenter" && parent == "EntryStandard" && !standard.empty() &&
+                   path.size() >= 3 && path[path.size() - 3] == "DictionaryStandard") {
+            Oval dimensions{};
+            if (read_oval(a, dimensions)) {
+                rectangles[standard] = dimensions;
+                standard_entries.back().consumed = true;
+            } else
+                model.report.unsupported.push_back(
+                    {"IMPORT_UNSUPPORTED_ELEMENT", name, line_number()});
         } else if (name == "StandardPrimitiveRef") {
             const auto slot = model.report.unsupported.size();
             model.report.unsupported.push_back({"IMPORT_UNSUPPORTED_ELEMENT", name, line_number()});
@@ -1564,7 +2111,15 @@ struct Parser {
                                                 0,
                                                 0,
                                                 circle_diameters_m[id] / 2});
-                else if (in_pad && ovals.count(id)) {
+                else if (in_pad && rectangles.count(id)) {
+                    const auto& rectangle = rectangles.at(id);
+                    deferred_artwork.push_back({pending.size() - 1,
+                                                circle_uses.size() - 1,
+                                                0,
+                                                Artwork::Shape::rectangle,
+                                                rectangle.width,
+                                                rectangle.height});
+                } else if (in_pad && ovals.count(id)) {
                     const auto& oval = ovals.at(id);
                     deferred_artwork.push_back({pending.size() - 1,
                                                 circle_uses.size() - 1,
@@ -1576,6 +2131,8 @@ struct Parser {
             }
         } else if (name == "LineDesc") {
             const char* id = attr(a, "id");
+            if (!id && !line_entry.empty())
+                id = line_entry.c_str();
             const double width = number(attr(a, "lineWidth"));
             if (id && !line_widths.emplace(id, width).second && duplicate_ids.insert(id).second)
                 model.report.unsupported.push_back({"IMPORT_UNSUPPORTED_ELEMENT",
@@ -1683,6 +2240,10 @@ struct Parser {
     void end(const char* raw) {
         auto n = local(raw);
         metadata_end();
+        if (path.size() == pad_geometry_depth)
+            pad_geometry_depth = 0;
+        if (path.size() == pin_geometry_depth)
+            pin_geometry_depth = 0;
         if (path.size() == slot_depth)
             slot_depth = 0;
         if (!user_specials.empty() && path.size() == user_specials.back().depth)
@@ -1691,6 +2252,8 @@ struct Parser {
             entry_user_depth = 0;
         if (path.size() == dictionary_user_depth)
             dictionary_user_depth = 0;
+        if (n == "EntryLineDesc")
+            line_entry.clear();
         if (n == "General" && path.size() == material_general_depth)
             material_general_depth = 0;
         if (n == "Package")
