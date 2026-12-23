@@ -52,6 +52,8 @@ def select(root, expected, step):
             if not artifacts:
                 row['rejected'].append('step.no_artifacts')
             for relative, digest in artifacts.items():
+                if Path(relative).is_absolute() or '..' in Path(relative).parts:
+                    raise ValueError('unsafe artifact path')
                 artifact = (run / 'results' / relative).resolve()
                 artifact.relative_to((run / 'results').resolve())
                 if hashlib.sha256(artifact.read_bytes()).hexdigest() != digest:
