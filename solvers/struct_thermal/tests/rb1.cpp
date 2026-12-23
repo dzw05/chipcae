@@ -177,7 +177,16 @@ int main(int argc, char** argv) {
         check(std::abs(wrong.value().balance.injected_W - 60) < 1e-9);
         auto rejected = detail::audit(receipt, {}, std::move(negative), nullptr);
         check(!rejected);
-        check(rejected.error().reason == "heat balance failed");
+        check(rejected.error().reason.starts_with("heat balance failed; input_W=30;"));
+        for (auto field : {"injected_W=",
+                           "external_W=",
+                           "global_W=",
+                           "max_cell_W=",
+                           "max_robin_error_W=",
+                           "original_relative_residual="})
+            check(rejected.error().reason.find(field) != std::string::npos);
+        const auto injected = rejected.error().reason.find("injected_W=") + 11;
+        check(std::abs(std::stod(rejected.error().reason.substr(injected)) - 60) < 1e-9);
         std::ostringstream out;
         write_field(out, p, r);
         check(out.str().find("cv_id") != std::string::npos);

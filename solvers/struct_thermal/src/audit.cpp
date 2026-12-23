@@ -2,7 +2,9 @@
 #include "source.hpp"
 
 #include <cmath>
+#include <iomanip>
 #include <numeric>
+#include <sstream>
 
 namespace chipcae::solvers::struct_thermal::detail {
 namespace {
@@ -213,8 +215,15 @@ mesh::Expected<Result> audit(const Problem& p, const Options& o, Result&& r, Tim
     a.external_W = double(external);
     a.global_W = a.external_W - a.injected_W;
     if (!(a.max_robin_error_W < 1e-8 && a.max_cell_W < 1e-8 && std::abs(a.global_W) < 1e-9 &&
-          std::abs(a.injected_W - a.input_W) < 1e-9))
-        return mesh::Error{"audit", "heat balance failed"};
+          std::abs(a.injected_W - a.input_W) < 1e-9)) {
+        std::ostringstream message;
+        message << std::setprecision(17) << "heat balance failed; input_W=" << a.input_W
+                << "; injected_W=" << a.injected_W << "; external_W=" << a.external_W
+                << "; global_W=" << a.global_W << "; max_cell_W=" << a.max_cell_W
+                << "; max_robin_error_W=" << a.max_robin_error_W
+                << "; original_relative_residual=" << r.true_relative_residual;
+        return mesh::Error{"audit", message.str()};
+    }
     return std::move(r);
 }
 } // namespace chipcae::solvers::struct_thermal::detail
