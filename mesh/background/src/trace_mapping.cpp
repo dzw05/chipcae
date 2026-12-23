@@ -1,12 +1,15 @@
 #include "chipcae/io/file_sha256.hpp"
 #include "chipcae/material/copper_laminate.hpp"
 #include "chipcae/mesh/background/trace_analysis.hpp"
+#include "chipcae/mesh/background/trace_attribution.hpp"
 #include "copper_clip.hpp"
 
 #include <algorithm>
 #include <bit>
+#include <iomanip>
 #include <limits>
 #include <numeric>
+#include <sstream>
 #include <stdexcept>
 #include <utility>
 
@@ -65,6 +68,7 @@ struct Ring {
     std::size_t group;
     bool oblique = false;
     Point low, high;
+    std::vector<std::size_t> owners{};
 };
 struct LayerData {
     double bottom, top, base, metal;
@@ -72,13 +76,19 @@ struct LayerData {
     std::vector<Ring> rings;
     std::size_t groups = 0;
     bool opening = false;
-    void add(const PolysetLayer& shape, double dbu, bool planar) {
+    void add(const PolysetLayer& shape,
+             double dbu,
+             bool planar,
+             const std::map<std::size_t, std::vector<std::size_t>>& owners = {}) {
         if (shape.coordinates.empty() && shape.ring_offsets == std::vector<std::int64_t>{0})
             return;
         auto paths = copper_detail::native_copper_paths(shape, dbu);
         require(paths.size() + 1 == shape.ring_offsets.size(), "degenerate ring");
+        std::size_t ring_index = 0;
         for (auto& path : paths) {
             Ring r{std::move(path), groups, false, {}, {}};
+            if (auto it = owners.find(ring_index++); it != owners.end())
+                r.owners = it->second;
             auto prev = r.path.back();
             for (const auto& p : r.path) {
                 r.oblique |= planar && prev.x != p.x && prev.y != p.y;
@@ -152,7 +162,8 @@ std::vector<LayerData> prepare(const StackModel& stack,
                                const std::vector<Column>& columns,
                                const std::map<std::string, Real>& conductivity,
                                Digest& layout,
-                               Digest& phases) {
+                               Digest& phases,
+                               const AttributionInput* attribution) {
     require(!stack.layers.empty() && poly.dbu_m > 0 && std::isfinite(poly.dbu_m),
             "invalid stack or DBU");
     layout.add(stack.id);
@@ -169,6 +180,18 @@ std::vector<LayerData> prepare(const StackModel& stack,
     std::map<std::string, const PolysetLayer*> shapes;
     for (const auto& p : poly.layers)
         require(shapes.emplace(p.name, &p).second, "duplicate polygon layer");
+    std::map<std::string, std::map<std::size_t, std::vector<std::size_t>>> ownership;
+    if (attribution)
+        for (const auto& ref : attribution->rings) {
+            auto shape = shapes.find(ref.layer);
+            require(shape != shapes.end() && shape->second->ring_offsets.size() > 1 &&
+                        ref.ring < shape->second->ring_offsets.size() - 1 &&
+                        ref.hole < attribution->holes.size(),
+                    "invalid diagnostic ring ownership");
+            auto& owners = ownership[ref.layer][ref.ring];
+            if (std::find(owners.begin(), owners.end(), ref.hole) == owners.end())
+                owners.push_back(ref.hole);
+        }
     std::vector<LayerData> layers;
     std::map<std::string, size_t> index;
     double top = 0;
@@ -202,7 +225,10 @@ std::vector<LayerData> prepare(const StackModel& stack,
         layout.polygon(*found->second);
         data.metal_id = c.metal;
         data.metal = k(c.metal);
-        data.add(*found->second, poly.dbu_m, !data.opening && c.orientation == "planar");
+        data.add(*found->second,
+                 poly.dbu_m,
+                 !data.opening && c.orientation == "planar",
+                 ownership[found->second->name]);
     }
     layout.word(columns.size());
     for (const auto& c : columns) {
@@ -241,6 +267,8 @@ struct Slice {
     // All interior interfaces of a laminate must share a physical tangent.
     Point tangent{};
     bool planar_oblique = false, incompatible = false;
+    std::map<std::size_t, Wide> owner_fraction{}, shared_fraction{};
+    Wide shared = 0, unowned = 0;
 
     void observe_edge(Point a, Point b, Point span) {
         Point t{};
@@ -261,6 +289,7 @@ struct Slice {
 struct Segment {
     Point a, b;
     size_t slice, group;
+    const std::vector<std::size_t>* owners = nullptr;
     Wide at(size_t axis, Wide u) const { return copper_detail::canonical_at(a, b, axis, u); }
 };
 struct Crossing {
@@ -299,7 +328,8 @@ Wide sweep(const std::vector<Segment>& edges,
            std::vector<Slice>& slices,
            size_t groups,
            size_t axis,
-           bool analyze) {
+           bool analyze,
+           bool attribute) {
     std::vector<Wide> cuts;
     for (const auto& e : edges)
         cuts.push_back(e.a[axis]);
@@ -323,6 +353,11 @@ Wide sweep(const std::vector<Segment>& edges,
     std::vector<State> states(slices.size());
     std::vector<Wide> straight_error(slices.size()), fraction_error(slices.size());
     std::vector<Crossing> events;
+    // Owner winding is independent from the physical winding. Observe only
+    // spans the original sweep actually occupies, retaining shared claims.
+    std::vector<std::map<std::size_t, int>> owner_winding;
+    if (attribute && axis == 0)
+        owner_winding.resize(slices.size());
     Wide common = 0;
     for (size_t i = 1; i < cuts.size(); ++i) {
         const Wide lo = cuts[i - 1], hi = cuts[i], width = hi - lo;
@@ -348,6 +383,27 @@ Wide sweep(const std::vector<Segment>& edges,
                     full = false;
                 }
             }
+            if (attribute && axis == 0) {
+                const Wide area = width * (height - previous);
+                for (std::size_t j = 0; j < states.size(); ++j) {
+                    if (!states[j].active || slices[j].data->opening)
+                        continue;
+                    std::size_t owners = 0;
+                    for (const auto& [owner, winding] : owner_winding[j])
+                        owners += winding != 0;
+                    auto& slice = slices[j];
+                    if (!owners)
+                        slice.unowned += area;
+                    if (owners > 1)
+                        slice.shared += area;
+                    for (const auto& [owner, winding] : owner_winding[j])
+                        if (winding) {
+                            slice.owner_fraction[owner] += area;
+                            if (owners > 1)
+                                slice.shared_fraction[owner] += area;
+                        }
+                }
+            }
             if (full)
                 common += width * (height - previous);
             previous = height;
@@ -359,6 +415,9 @@ Wide sweep(const std::vector<Segment>& edges,
             active -= count != 0;
             count += edge->a[axis] < edge->b[axis] ? 1 : -1;
             active += count != 0;
+            if (attribute && axis == 0 && edge->owners)
+                for (auto owner : *edge->owners)
+                    owner_winding[edge->slice][owner] += edge->a[axis] < edge->b[axis] ? 1 : -1;
         }
         advance(1);
         for (size_t j = 0; j < slices.size(); ++j) {
@@ -408,7 +467,8 @@ Coverage clip(Point low,
               Point high,
               const std::vector<Candidate>& candidates,
               std::vector<Slice>& slices,
-              bool analyze) {
+              bool analyze,
+              bool attribute = false) {
     std::vector<Segment> edges;
     std::map<std::pair<size_t, size_t>, size_t> groups;
     Coverage result;
@@ -425,7 +485,7 @@ Coverage clip(Point low,
         auto prev = path.back();
         Wide twice = 0;
         for (auto p : path) {
-            edges.push_back({prev, p, j, group});
+            edges.push_back({prev, p, j, group, &ring->owners});
             if (analyze)
                 slices[j].observe_edge(prev, p, {high[0] - low[0], high[1] - low[1]});
             twice += prev[0] * p[1] - prev[1] * p[0];
@@ -436,8 +496,8 @@ Coverage clip(Point low,
     }
     if (edges.empty())
         return result;
-    result.vertical = sweep(edges, slices, groups.size(), 0, analyze);
-    sweep(edges, slices, groups.size(), 1, analyze);
+    result.vertical = sweep(edges, slices, groups.size(), 0, analyze, attribute);
+    sweep(edges, slices, groups.size(), 1, analyze, false);
     for (auto& s : slices) {
         const Wide f = std::clamp(s.fraction, 0.L, 1.L);
         result.vertical = std::min(result.vertical, f);
@@ -626,7 +686,8 @@ void project(const std::vector<LayerData>& layers,
              Real dbu,
              Mapping& out,
              Digest& projection,
-             Analysis* analysis) {
+             Analysis* analysis,
+             AttributedMapping* attribution) {
     auto& p = out.projection;
     // Hash and export the original solver grid. Snap only the geometry used for coverage.
     size_t count = 1;
@@ -679,8 +740,12 @@ void project(const std::vector<LayerData>& layers,
             auto slices = active;
             for (size_t x = 1; x < xs.size(); ++x) {
                 slices = active;
-                auto coverage =
-                    clip({xs[x - 1], bottom}, {xs[x], top}, row, slices, analysis != nullptr);
+                auto coverage = clip({xs[x - 1], bottom},
+                                     {xs[x], top},
+                                     row,
+                                     slices,
+                                     analysis != nullptr,
+                                     attribution != nullptr);
                 const auto& grid = p.grid;
                 const Wide volume = (Wide(grid.x[x]) - grid.x[x - 1]) *
                                     (Wide(grid.y[y]) - grid.y[y - 1]) *
@@ -698,6 +763,23 @@ void project(const std::vector<LayerData>& layers,
                     volumes[s.index] += s.weight * s.fraction * volume;
                 }
                 const size_t id = ((x - 1) * (ys.size() - 1) + (y - 1)) * (zs.size() - 1) + z - 1;
+                if (attribution)
+                    for (const auto& slice : slices) {
+                        const Wide scale = slice.weight * volume;
+                        attribution->shared_m3 += static_cast<Real>(slice.shared * scale);
+                        attribution->unowned_m3 += static_cast<Real>(slice.unowned * scale);
+                        for (const auto& [owner, area] : slice.owner_fraction) {
+                            auto& hole = attribution->holes.at(owner);
+                            const Real consumed = static_cast<Real>(area * scale);
+                            if (consumed > 0) {
+                                hole.cells_m3[id] += consumed;
+                                hole.consumed_m3 += consumed;
+                            }
+                        }
+                        for (const auto& [owner, area] : slice.shared_fraction)
+                            attribution->holes.at(owner).shared_m3 +=
+                                static_cast<Real>(area * scale);
+                    }
                 if (analysis)
                     margins.locate(slices, x, y, id, p.grid, analysis->refinement);
                 const auto cell = mix(slices,
@@ -736,7 +818,9 @@ Expected<Mapping> build(const StackModel& stack,
                         const Grid& grid,
                         Kind kind,
                         std::string_view raw_layout,
-                        Analysis* analysis) try {
+                        Analysis* analysis,
+                        const AttributionInput* ownership = nullptr,
+                        AttributedMapping* attribution = nullptr) try {
     require(kind == Kind::scalar || kind == Kind::diag3, "UNSUPPORTED tensor kind");
     require(!analysis || !analysis->strip_correction || kind == Kind::diag3,
             "strip correction requires diag3");
@@ -747,13 +831,13 @@ Expected<Mapping> build(const StackModel& stack,
     out.raw_sha256 = hash_bytes(raw_layout);
     Digest layout("trace-layout/1"), phases("trace-material/1"), projection("cc_struct_tpfa/1");
     layout.add(out.raw_sha256);
-    auto layers = prepare(stack, poly, columns, conductivity, layout, phases);
+    auto layers = prepare(stack, poly, columns, conductivity, layout, phases, ownership);
     out.layout_signature = layout.finish();
     phases.add(out.layout_signature);
     phases.word(static_cast<unsigned>(kind));
     if (analysis && analysis->strip_correction)
         phases.add("strip-resistance/1");
-    project(layers, poly.dbu_m, out, projection, analysis);
+    project(layers, poly.dbu_m, out, projection, analysis, attribution);
     for (const auto& tensor : out.materials)
         for (double value : tensor)
             phases.number(value);
@@ -774,6 +858,85 @@ Expected<Mapping> map_traces(const StackModel& stack,
                              Kind kind,
                              std::string_view raw_layout) {
     return build(stack, poly, columns, conductivity, grid, kind, raw_layout, nullptr);
+}
+Expected<AttributedMapping> map_traces_attributed(const StackModel& stack,
+                                                  const Polyset& poly,
+                                                  const std::vector<Column>& columns,
+                                                  const std::map<std::string, Real>& conductivity,
+                                                  const Grid& grid,
+                                                  Kind kind,
+                                                  std::string_view raw_layout,
+                                                  const AttributionInput& input) {
+    AttributedMapping result{};
+    result.holes.resize(input.holes.size());
+    std::map<std::string, std::size_t> identities;
+    for (const auto& hole : input.holes) {
+        if (hole.id.empty() ||
+            (hole.analytic_union_m3 &&
+             (!std::isfinite(*hole.analytic_union_m3) || *hole.analytic_union_m3 < 0)))
+            return Error{"trace_mapping", "invalid diagnostic identity or analytic volume"};
+        result.repeated_ids += !identities.emplace(hole.id, identities.size()).second;
+    }
+    std::map<std::tuple<std::string, std::size_t, std::size_t>, bool> associations;
+    for (const auto& ring : input.rings)
+        result.repeated_ring_owners +=
+            !associations.emplace(std::tuple{ring.layer, ring.ring, ring.hole}, true).second;
+    auto mapping =
+        build(stack, poly, columns, conductivity, grid, kind, raw_layout, nullptr, &input, &result);
+    if (!mapping)
+        return mapping.error();
+    result.mapping = std::move(mapping.value());
+    for (const auto& hole : result.holes) {
+        result.one_to_many += hole.cells_m3.size() > 1;
+        result.duplicated_holes += hole.shared_m3 > 0;
+        result.unassigned_holes += hole.cells_m3.empty();
+    }
+    return result;
+}
+Expected<bool> write_attribution_csv(std::ostream& output,
+                                     const AttributionInput& input,
+                                     const AttributedMapping& result) {
+    if (input.holes.size() != result.holes.size())
+        return Error{"trace_attribution", "identity/consumption cardinality mismatch"};
+    output << "id,net,padstack,first,last,cell_count,cell_indices,consumed_copper_m3,"
+              "analytic_union_m3,consumed_minus_union_m3,shared_copper_m3,criterion_status\n";
+    for (std::size_t i = 0; i < input.holes.size(); ++i) {
+        const auto& identity = input.holes[i];
+        const auto& hole = result.holes[i];
+        std::ostringstream row;
+        row << std::setprecision(17);
+        const auto quoted = [&](const std::string& value) {
+            row << '"';
+            for (char c : value) {
+                row << c;
+                if (c == '"')
+                    row << '"';
+            }
+            row << "\",";
+        };
+        for (const auto* text :
+             {&identity.id, &identity.net, &identity.padstack, &identity.first, &identity.last})
+            quoted(*text);
+        row << hole.cells_m3.size() << ",\"";
+        bool first = true;
+        for (const auto& [cell, volume] : hole.cells_m3) {
+            if (!first)
+                row << ';';
+            first = false;
+            row << cell;
+        }
+        row << "\"," << hole.consumed_m3 << ',';
+        if (identity.analytic_union_m3)
+            row << *identity.analytic_union_m3 << ','
+                << hole.consumed_m3 - *identity.analytic_union_m3;
+        else
+            row << "UNVERIFIED,UNVERIFIED";
+        row << ',' << hole.shared_m3 << ",UNVERIFIED\n";
+        output << row.str();
+    }
+    if (!output)
+        return Error{"trace_attribution", "CSV write failed"};
+    return true;
 }
 Expected<Analysis> analyze_traces(const StackModel& stack,
                                   const Polyset& poly,
