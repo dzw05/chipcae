@@ -30,9 +30,10 @@ struct Sum {
     void add(double a, double b = 1) {
         const double p = a * b;
         const double e = std::fma(a, b, -p);
-        // Below the normal range even FMA's product error can round to zero.
+        // A product can lose up to 106 significand bits in its FMA remainder.
+        // Require that even its lowest possible bit remains representable.
         // Identity products are exact; otherwise refuse uncertifiable underflow.
-        if (a != 0 && b != 0 && std::abs(p) < std::numeric_limits<double>::min() &&
+        if (a != 0 && b != 0 && std::ilogb(std::abs(a)) + std::ilogb(std::abs(b)) < -970 &&
             std::abs(a) != 1 && std::abs(b) != 1)
             throw std::underflow_error("product underflow prevents reliable certification");
         scalar(e);
@@ -89,7 +90,7 @@ struct Grid {
         std::size_t previous = 0;
         bool first = true;
         for (auto b : in.boundaries) {
-            require(b.cell < size && b.side < 6 && std::isfinite(b.conductance) &&
+            require(b.cell < size && b.side >= 4 && b.side < 6 && std::isfinite(b.conductance) &&
                     b.conductance > 0 && std::isfinite(b.temperature));
             auto pos = coord(b.cell);
             unsigned a = b.side / 2;
@@ -241,10 +242,21 @@ ResultV1 evaluate_balance(const InputV1& in) {
                     }
                     if (side == 5) {
                         const double film = in.top_film_resistance / area;
-                        const double denominator = 1 + film * own;
-                        require(std::isfinite(denominator));
-                        flux.add(own / denominator, in.x[c]);
-                        flux.add(-own / denominator, in.ambient_temperature);
+                        Sum denominator;
+                        denominator.add(film, own);
+                        denominator.add(1);
+                        const double divisor = denominator.value();
+                        Sum remainder;
+                        remainder.add(own);
+                        // Divide as an expansion so a resistance correction smaller
+                        // than one ulp survives subsequent power cancellation.
+                        for (unsigned i = 0; i < 4; ++i) {
+                            const double q = remainder.value() / divisor;
+                            flux.add(q, in.x[c]);
+                            flux.add(-q, in.ambient_temperature);
+                            for (double d : denominator.parts)
+                                remainder.add(-q, d);
+                        }
                     }
                     sides[side].merge(flux);
                     global.merge(flux);
