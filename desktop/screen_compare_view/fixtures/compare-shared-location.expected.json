@@ -1,0 +1,1 @@
+{"coordinate":[1.25,-0.0,3.5],"left":{"result_id":"r-left","cell":3},"right":{"result_id":"r-right","cell":9},"scale":{"unit":"°C","minimum":20.0,"maximum":100.0,"source":"fixed-user-scale"},"baseline":"r-other","selection":{"die_id":"DieA","probe_id":"p1"},"leftResult":"r-left","rightResult":"r-right"}
