@@ -1,3 +1,4 @@
+#include "../../geometry/ecad/src/soldermask_opening_internal.hpp"
 #include "chipcae/geometry/ecad/ipc2581.hpp"
 
 #include <array>
@@ -293,7 +294,9 @@ static ecad::EcadModel geometry_read(const std::filesystem::path& path) {
         throw std::runtime_error("import failed: " + r.error);
     return std::move(r.model);
 }
-static ecad::EcadModel geometry_xml(const std::string& body, const std::string& dictionary = "") {
+static ecad::EcadModel geometry_xml(const std::string& body,
+                                    const std::string& dictionary = "",
+                                    ecad::detail::SoldermaskOpeningContext* context = nullptr) {
     ScopedMap temporary;
     auto path = temporary.directory / "input.xml";
     {
@@ -305,7 +308,12 @@ static ecad::EcadModel geometry_xml(const std::string& body, const std::string& 
             << dictionary << "<Step name='acceptance'><LayerFeature layerRef='F.Cu'><Set>" << body
             << "</Set></LayerFeature></Step></CadData></IPC-2581>";
     }
-    return geometry_read(path);
+    if (!context)
+        return geometry_read(path);
+    auto imported = ecad::detail::read_ipc2581_openings(path, *context);
+    if (!imported)
+        throw std::runtime_error(imported.error);
+    return std::move(imported.model);
 }
 static std::string geometry_line(int y, const std::string& desc) {
     return "<Line startX='1' startY='" + std::to_string(y) + "' endX='11' endY='" +
@@ -379,6 +387,57 @@ static bool geometry_acceptance() {
         }
         std::cout << (before == failures ? "PASS " : "FAIL ") << name << '\n';
     };
+    run("user-circle-stroke", [&] {
+        const auto dictionary = [](const std::string& desc, const std::string& shape = "Circle") {
+            return "<DictionaryLineDesc><EntryLineDesc id='L'><LineDesc lineWidth='0.2'/>"
+                   "</EntryLineDesc></DictionaryLineDesc><DictionaryUser><EntryUser id='U'>"
+                   "<UserSpecial><" +
+                   shape + " diameter='2'>" + desc + "<FillDesc fillProperty='HOLLOW'/></" + shape +
+                   "></UserSpecial></EntryUser></DictionaryUser>";
+        };
+        const std::string body =
+            "<Pad padstackDefRef='P'><Location x='5' y='7'/><UserPrimitiveRef id='U'/></Pad>";
+        const auto a = geometry_xml(body, dictionary("<LineDesc lineWidth='0.2'/>"));
+        const auto b = geometry_xml(body, dictionary("<LineDescRef id='L'/>"));
+        long double twice = 0;
+        for (const auto& l : a.layers)
+            for (const auto& p : l.polygons)
+                for (std::size_t i = 0; i < p.points.size(); ++i) {
+                    const auto u = p.points[i], v = p.points[(i + 1) % p.points.size()];
+                    twice += static_cast<long double>(u[0]) * v[1] -
+                             static_cast<long double>(v[0]) * u[1];
+                }
+        const double ring_area = std::abs(static_cast<double>(twice)) * a.dbu_m * a.dbu_m * 1e6 / 2;
+        check(std::abs(ring_area / (pi * (1.1 * 1.1 - 0.9 * 0.9)) - 1) <= 1e-3,
+              "hollow ring signed area");
+        check(std::abs(geometry_area(a, "F.Cu") - geometry_area(b, "F.Cu")) <= 1e-10,
+              "explicit/reference stroke equivalence");
+        check(a.layers.front().polygons.size() == b.layers.front().polygons.size(),
+              "explicit/reference contour count");
+        for (std::size_t i = 0;
+             i < a.layers.front().polygons.size() && i < b.layers.front().polygons.size();
+             ++i)
+            check(a.layers.front().polygons[i].points == b.layers.front().polygons[i].points,
+                  "explicit/reference vertices");
+        const auto wide = geometry_xml(body, dictionary("<LineDesc lineWidth='3'/>"));
+        area(wide, pi * 2.5 * 2.5);
+        for (const auto& layer : a.layers)
+            for (const auto& polygon : layer.polygons)
+                for (const auto& point : polygon.points) {
+                    const double x = point[0] * a.dbu_m * 1e3;
+                    const double y = point[1] * a.dbu_m * 1e3;
+                    check(x >= 3.899 && x <= 6.101 && y >= 5.899 && y <= 8.101,
+                          "user circle location offset");
+                }
+        for (const auto& desc : {std::string("<LineDescRef id='missing'/>"),
+                                 std::string("<LineDesc lineWidth='0.2'/>")}) {
+            const auto bad = geometry_xml(
+                body,
+                dictionary(desc, desc.find("missing") != std::string::npos ? "Circle" : "Unknown"));
+            check(geometry_area(bad, "F.Cu") <= 1e-10, "invalid user geometry rejected");
+            check(!bad.report.unsupported.empty(), "invalid reference/shape diagnostic retained");
+        }
+    });
     // These cases distinguish supported containers from unmodeled geometry and references.
     auto diagnostic_lines = [](const ecad::EcadModel& m, const std::string& tag) {
         std::vector<std::uint64_t> lines;
@@ -397,6 +456,217 @@ static bool geometry_acceptance() {
         for (const auto& layer : m.layers)
             check(layer.polygons.empty(), layer.name + " has no polygons");
     };
+    run("ipc_pickup_source_evidence", [&] {
+        const auto evidence = [&](const std::string& point, const std::string& extra = "") {
+            const auto m = geometry_xml("",
+                                        "<Package name='P'>" + point + "</Package>" +
+                                            "<Component refDes='U' packageRef='P'>"
+                                            "<Location x='1' y='2'/></Component>" +
+                                            extra);
+            for (const auto& u : m.report.unsupported)
+                if (u.element == "PickupPoint")
+                    return u.context;
+            throw std::runtime_error("pickup source diagnostic was lost");
+        };
+        check(evidence("<PickupPoint x='0' y='0'/>") == "pickup-point",
+              "placed package pickup is documented without creating geometry");
+        for (const auto* bad : {"<PickupPoint x='nan' y='0'/>",
+                                "<PickupPoint x='0'/>",
+                                "<PickupPoint x='0' y='0' z='1'/>",
+                                "<PickupPoint x='0' y='0'><Location x='0' y='0'/></PickupPoint>",
+                                "<PickupPoint x='0' y='0'/><PickupPoint x='1' y='1'/>"})
+            check(evidence(bad) != "pickup-point", "ambiguous pickup must block");
+        check(evidence("<PickupPoint x='0' y='0'/>", "<Package name='P'/>") != "pickup-point",
+              "duplicate package must block pickup evidence");
+    });
+    run("ipc_padstack_conflict_evidence", [&] {
+        const std::string defs =
+            "<DictionaryStandard><EntryStandard id='C'><Circle diameter='0.1'/>"
+            "</EntryStandard></DictionaryStandard>"
+            "<DictionaryUser><EntryUser id='U'><UserSpecial><Circle diameter='0.1'>"
+            "<LineDesc lineWidth='0.1'/><FillDesc fillProperty='HOLLOW'/></Circle>"
+            "</UserSpecial></EntryUser></DictionaryUser><PadStackDef name='P'>"
+            "<PadstackPadDef layerRef='F.Cu'><Location x='0' y='0'/>"
+            "<UserPrimitiveRef id='U'/></PadstackPadDef></PadStackDef>";
+        const auto m = geometry_xml("<Pad padstackDefRef='P'><Location x='5' y='7'/>"
+                                    "<StandardPrimitiveRef id='C'/></Pad>",
+                                    defs);
+        const auto explicit_only =
+            geometry_xml("<Pad><Location x='5' y='7'/><StandardPrimitiveRef id='C'/></Pad>",
+                         "<DictionaryStandard><EntryStandard id='C'><Circle diameter='0.1'/>"
+                         "</EntryStandard></DictionaryStandard>");
+        check(std::abs(geometry_area(m, "F.Cu") - geometry_area(explicit_only, "F.Cu")) < 1e-10,
+              "conflicting definition adds no copper to explicit Pad");
+        absent(m, "PadstackPadDef");
+        // IPC-2581C 8.2.3.10.3: the Pad Feature is its individual image.
+        // The stack definition is linkage, not an additional copper image.
+        const auto unresolved = geometry_xml("<Pad padstackDefRef='P'><Location x='5' y='7'/>"
+                                             "<StandardPrimitiveRef id='UNKNOWN'/></Pad>",
+                                             defs);
+        present(unresolved, "PadstackPadDef");
+        const auto ambiguous =
+            geometry_xml("<Pad padstackDefRef='P'><Location x='5' y='7'/>"
+                         "<StandardPrimitiveRef id='C'/><StandardPrimitiveRef id='C'/></Pad>",
+                         defs);
+        present(ambiguous, "PadstackPadDef");
+        const auto transformed =
+            geometry_xml("<Pad padstackDefRef='P'><Xform rotation='45' mirror='true'/>"
+                         "<Location x='5' y='7'/><StandardPrimitiveRef id='C'/></Pad>",
+                         defs);
+        absent(transformed, "PadstackPadDef");
+        area(transformed, geometry_area(explicit_only, "F.Cu"));
+        auto wrong_layer = defs;
+        wrong_layer.replace(wrong_layer.find("layerRef='F.Cu'"), 15, "layerRef='B.Cu'");
+        const auto missing = geometry_xml("<Pad padstackDefRef='P'><Location x='5' y='7'/>"
+                                          "<StandardPrimitiveRef id='C'/></Pad>",
+                                          wrong_layer);
+        bool no_instance = false;
+        for (const auto& u : missing.report.unsupported)
+            if (u.element == "PadstackPadDef")
+                no_instance = u.context.find("padstack-no-copper-instance") == 0;
+        check(no_instance, "definition on a different layer remains blocked");
+        check(std::abs(geometry_area(missing, "F.Cu") - geometry_area(explicit_only, "F.Cu")) <
+                  1e-10,
+              "unmatched layer definition cannot add phantom copper");
+    });
+    run("ipc_uninstantiated_padstack_layer", [&] {
+        const std::string defs =
+            "<Layer name='B.Cu' layerFunction='CONDUCTOR'/>"
+            "<Stackup><StackupGroup><StackupLayer layerOrGroupRef='B.Cu' thickness='0.035'/>"
+            "</StackupGroup></Stackup>"
+            "<DictionaryStandard><EntryStandard id='C'><Circle diameter='0.1'/>"
+            "</EntryStandard></DictionaryStandard><PadStackDef name='P'>"
+            "<PadstackPadDef layerRef='B.Cu' padUse='REGULAR'><Location x='0' y='0'/>"
+            "<StandardPrimitiveRef id='C'/></PadstackPadDef></PadStackDef>";
+        const std::string pad = "<Pad padstackDefRef='P'><Location x='5' y='7'/>"
+                                "<StandardPrimitiveRef id='C'/></Pad>";
+        const auto evidence = [](const auto& m, const std::string& tag) {
+            for (const auto& u : m.report.unsupported)
+                if (u.element == tag)
+                    return u.context;
+            return std::string{};
+        };
+        const auto m = geometry_xml(pad, defs);
+        check(evidence(m, "PadstackPadDef") == "uninstantiated-padstack-layer",
+              "unused declared layer retains definition evidence");
+        check(evidence(m, "StandardPrimitiveRef") == "uninstantiated-padstack-layer",
+              "unused primitive retains source evidence");
+        const auto baseline = geometry_xml(pad,
+                                           "<DictionaryStandard><EntryStandard id='C'>"
+                                           "<Circle diameter='0.1'/></EntryStandard>"
+                                           "</DictionaryStandard>");
+        check(std::abs(geometry_area(m, "F.Cu") - geometry_area(baseline, "F.Cu")) < 1e-10,
+              "unused definition preserves exact instance area");
+        check(geometry_area(m, "B.Cu") < 1e-10, "template adds no opposite layer copper");
+        const auto unused = geometry_xml("", defs);
+        check(evidence(unused, "PadstackPadDef") != "uninstantiated-padstack-layer",
+              "unreferenced owner remains blocked");
+        auto unsupported_primitive = defs;
+        unsupported_primitive.insert(unsupported_primitive.find("diameter='0.1'"), "mystery='1' ");
+        check(evidence(geometry_xml(pad, unsupported_primitive), "PadstackPadDef") !=
+                  "uninstantiated-padstack-layer",
+              "unknown template primitive attribute blocks");
+        auto mismatched_units = defs;
+        mismatched_units.replace(
+            mismatched_units.find("<DictionaryStandard>"), 20, "<DictionaryStandard units='INCH'>");
+        check(evidence(geometry_xml(pad, mismatched_units), "PadstackPadDef") !=
+                  "uninstantiated-padstack-layer",
+              "template dictionary units must match");
+        auto bad = defs;
+        bad.replace(bad.find("padUse='REGULAR'"), 16, "padUse='OTHER'");
+        check(evidence(geometry_xml(pad, bad), "PadstackPadDef") != "uninstantiated-padstack-layer",
+              "unknown purpose remains blocked");
+        auto unresolved = pad;
+        unresolved.replace(unresolved.find("id='C'"), 6, "id='missing'");
+        check(evidence(geometry_xml(unresolved, defs), "PadstackPadDef") !=
+                  "uninstantiated-padstack-layer",
+              "unresolved instance remains blocked");
+        bad = defs;
+        bad.insert(bad.find("padUse="), "unknown='1' ");
+        check(evidence(geometry_xml(pad, bad), "PadstackPadDef") != "uninstantiated-padstack-layer",
+              "unknown definition attribute remains blocked");
+    });
+    run("ipc_other_side_outline_separate", [&] {
+        const auto make = [&](const std::string& extra = "") {
+            return geometry_xml(
+                "",
+                "<DictionaryLineDesc><EntryLineDesc id='view-line'><LineDesc lineWidth='0.001'/>"
+                "</EntryLineDesc></DictionaryLineDesc><Package name='P'>"
+                "<Outline><Polygon><PolyBegin x='0' y='0'/><PolyStepSegment x='8' y='0'/>"
+                "<PolyStepSegment x='8' y='6'/><PolyStepSegment x='0' y='6'/>"
+                "</Polygon></Outline><OtherSideView " +
+                    extra +
+                    ">"
+                    "<Outline><Polygon><PolyBegin x='1' y='1'/><PolyStepSegment x='3' y='1'/>"
+                    "<PolyStepSegment x='3' y='4'/><PolyStepSegment x='1' y='4'/>"
+                    "<PolyStepSegment x='1' y='1'/></Polygon><LineDescRef id='view-line'/>"
+                    "</Outline></OtherSideView></Package><Component refDes='J' packageRef='P'>"
+                    "<Xform rotation='90' mirror='true'/><Location x='10' y='20'/></Component>");
+        };
+        const auto m = make();
+        check(m.components.size() == 1, "placed view component");
+        check(m.components.front().outline.points.size() == 4,
+              "opposite view must not be concatenated into primary outline");
+        bool registered = false;
+        for (const auto& u : m.report.unsupported)
+            if (u.element == "OtherSideView")
+                registered = u.context == "modeled-other-side-outline";
+        check(registered, "distinct physical view retained with geometry evidence");
+        const auto& side = m.components.front().other_side_outline;
+        check(side.points.size() == 5, "closed opposite view saved separately");
+        check(side.points.front() == std::array<std::int64_t, 2>{9000, 19000},
+              "pre-mirrored view receives component mirror and rotation exactly once");
+        check(std::abs(m.components.front().other_side_outline_width_m - 1e-6) < 1e-15,
+              "opposite outline stroke retains source units");
+        const auto bad = make("mystery='1'");
+        for (const auto& u : bad.report.unsupported)
+            if (u.element == "OtherSideView")
+                check(u.context != "modeled-other-side-outline", "unknown view attribute blocks");
+        no_copper(m);
+    });
+    run("ipc_outline_line_catalog_evidence", [&] {
+        const auto catalog = [&](const std::string& description,
+                                 const std::string& extra = "",
+                                 const std::string& attributes = "") {
+            return geometry_xml("",
+                                "<DictionaryLineDesc" + attributes + "><EntryLineDesc id='L'>" +
+                                    description + "</EntryLineDesc>" + extra +
+                                    "</DictionaryLineDesc>"
+                                    "<Package name='P'><Outline><Polygon><PolyBegin x='0' y='0'/>"
+                                    "<PolyStepSegment x='2' y='0'/><PolyStepSegment x='2' y='2'/>"
+                                    "<PolyStepSegment x='0' y='2'/></Polygon><LineDescRef id='L'/>"
+                                    "</Outline></Package>");
+        };
+        const auto context = [](const auto& m, const std::string& name) {
+            for (const auto& u : m.report.unsupported)
+                if (u.element == name)
+                    return u.context;
+            return std::string{};
+        };
+        for (const auto* width : {"0", "0.001"}) {
+            const auto m =
+                catalog(std::string("<LineDesc lineWidth='") + width + "' lineEnd='ROUND'/>");
+            check(context(m, "EntryLineDesc") == "outline-line-catalog" &&
+                      context(m, "DictionaryLineDesc") == "outline-line-catalog",
+                  "unique drawing-only line catalog keeps source evidence");
+            no_copper(m);
+        }
+        for (const auto* bad : {"<LineDesc lineWidth='nan'/>",
+                                "<LineDesc lineWidth='-1'/>",
+                                "<LineDesc lineWidth='0.1' thermal='400'/>",
+                                "<LineDesc lineWidth='0.1'><Location x='0' y='0'/></LineDesc>",
+                                "<LineDesc lineWidth='0.1'/><LineDesc lineWidth='0.1'/>"})
+            check(context(catalog(bad), "EntryLineDesc") != "outline-line-catalog",
+                  "unknown or invalid line description blocks");
+        check(context(catalog("<LineDesc lineWidth='0.1'/>",
+                              "<EntryLineDesc id='L'><LineDesc lineWidth='0.1'/></EntryLineDesc>"),
+                      "DictionaryLineDesc") != "outline-line-catalog",
+              "duplicate line catalog key blocks");
+        for (const auto* attributes : {" units='UNKNOWN'", " units='INCH'", " thermal='400'"})
+            check(context(catalog("<LineDesc lineWidth='0.1'/>", "", attributes),
+                          "DictionaryLineDesc") != "outline-line-catalog",
+                  "unknown or conflicting dictionary units/attributes block");
+    });
     const std::string square =
         "<Polygon><PolyBegin x='20' y='20'/><PolyStepSegment x='30' y='20'/>"
         "<PolyStepSegment x='30' y='30'/><PolyStepSegment x='20' y='30'/></Polygon>";
@@ -427,6 +697,204 @@ static bool geometry_acceptance() {
                               "<PolyStepSegment x='24' y='22'/><PolyStepSegment x='23' y='24'/>"
                               "</Polygon></Cutout></Contour></UserSpecial></Features>");
         present(m, "Cutout");
+    });
+    run("ipc_pin_primitive_requires_placed_copper", [&] {
+        const std::string defs =
+            "<DictionaryStandard><EntryStandard id='D'><Circle diameter='2'/></EntryStandard>"
+            "</DictionaryStandard><Package name='K'><Pin number='1'><Location x='1' y='2'/>"
+            "<StandardPrimitiveRef id='D'/></Pin></Package>"
+            "<Component refDes='U1' packageRef='K'><Location x='10' y='20'/></Component>";
+        const std::string pad = "<Pad><Location x='11' y='22'/><StandardPrimitiveRef id='D'/>";
+        const auto good = geometry_xml(pad + "<PinRef componentRef='U1' pin='1'/></Pad>", defs);
+        absent(good, "StandardPrimitiveRef");
+        area(good, pi);
+        for (const auto* ref : {"<PinRef componentRef='U1' pin='wrong'/>",
+                                "<PinRef componentRef='wrong' pin='1'/>",
+                                ""}) {
+            const auto bad = geometry_xml(pad + ref + "</Pad>", defs);
+            present(bad, "StandardPrimitiveRef");
+        }
+        const auto shifted =
+            geometry_xml("<Pad><Location x='12' y='22'/><StandardPrimitiveRef id='D'/>"
+                         "<PinRef componentRef='U1' pin='1'/></Pad>",
+                         defs);
+        present(shifted, "StandardPrimitiveRef");
+    });
+    run("ipc_pin_circle_rotation_equivalence", [&] {
+        const std::string defs =
+            "<DictionaryStandard><EntryStandard id='D'><Circle diameter='2'/></EntryStandard>"
+            "</DictionaryStandard><Package name='K'><Pin number='1'><Location x='0' y='0'/>"
+            "<Xform rotation='45'/><StandardPrimitiveRef id='D'/></Pin></Package>"
+            "<Component refDes='U1' packageRef='K'><Location x='11' y='22'/></Component>";
+        const auto good =
+            geometry_xml("<Pad><Location x='11' y='22'/><StandardPrimitiveRef id='D'/>"
+                         "<PinRef componentRef='U1' pin='1'/></Pad>",
+                         defs);
+        absent(good, "StandardPrimitiveRef");
+        area(good, pi);
+        present(geometry_xml("<Pad><Location x='11.001' y='22'/><StandardPrimitiveRef id='D'/>"
+                             "<PinRef componentRef='U1' pin='1'/></Pad>",
+                             defs),
+                "StandardPrimitiveRef");
+    });
+    run("ipc_pinref_copper_mask_pair", [&] {
+        const std::string defs =
+            "<DictionaryStandard><EntryStandard id='D'><Circle diameter='2'/></EntryStandard>"
+            "</DictionaryStandard><PadStackDef name='P'/><Layer name='F.Mask' "
+            "layerFunction='SOLDERMASK'/>"
+            "<Package name='K'><Pin number='1'><Location x='1' y='2'/>"
+            "<StandardPrimitiveRef id='D'/></Pin></Package>"
+            "<Component refDes='U1' packageRef='K'><Location x='10' y='20'/></Component>";
+        const auto pad = [](const std::string& location, const std::string& extra = "") {
+            return "<Pad padstackDefRef='P'><Location x='" + location +
+                   "' y='22'/><StandardPrimitiveRef id='D'/>" + extra +
+                   "<PinRef componentRef='U1' pin='1'/></Pad>";
+        };
+        const auto body = [&](const std::string& copper,
+                              const std::string& mask,
+                              const std::string& mask_net = "") {
+            return "</Set><Set net='GND'>" + copper +
+                   "</Set></LayerFeature><LayerFeature layerRef='F.Mask'><Set" + mask_net + ">" +
+                   mask + "</Set></LayerFeature><LayerFeature layerRef='F.Cu'><Set>";
+        };
+        const auto good = geometry_xml(body(pad("11"), pad("11")), defs);
+        absent(good, "PinRef");
+        area(good, pi);
+        absent(geometry_xml(body(pad("11", "<Xform rotation='90' mirror='true'/>"),
+                                 pad("11", "<Xform rotation='90' mirror='true'/>")),
+                            defs),
+               "PinRef");
+        present(geometry_xml(body(pad("11"), pad("11")), defs + "<PadStackDef name='P'/>"),
+                "PinRef");
+        ecad::detail::SoldermaskOpeningContext context;
+        const auto with_context = geometry_xml(body(pad("11"), pad("11")), defs, &context);
+        absent(with_context, "PinRef");
+        check(context.pin_copper.size() == 1 && context.pin_copper[0].net == "GND" &&
+                  context.pin_copper[0].component == "U1" && context.pin_copper[0].pin == "1" &&
+                  context.pin_copper[0].layer == "F.Cu" && !context.pin_copper[0].polygons.empty(),
+              "source net bound to proven pin copper, mask creates no copper binding");
+        ecad::detail::SoldermaskOpeningContext exported;
+        const auto profile =
+            "<Profile><Polygon><PolyBegin x='0' y='0'/><PolyStepSegment x='40' y='0'/>"
+            "<PolyStepSegment x='40' y='40'/><PolyStepSegment x='0' y='40'/></Polygon></Profile>";
+        auto restored =
+            geometry_xml(body(pad("11"), pad("11")),
+                         defs +
+                             "<Stackup><StackupGroup><StackupLayer layerOrGroupRef='F.Mask' "
+                             "thickness='0.01'/></StackupGroup></Stackup>" +
+                             profile,
+                         &exported);
+        ScopedMap mapping;
+        {
+            std::ofstream out(mapping.path());
+            out << R"({"layer:F.Mask":"mask_eq","soldermask_opening":"air_opening_reg"})";
+        }
+        std::string error;
+        check(
+            ecad::detail::restore_solder_masks_openings(restored, mapping.path(), exported, &error),
+            error);
+        check(ecad::detail::enabled_opening(&exported, "F.Mask") != nullptr,
+              "paired mask enabled for subtraction");
+        absent(restored, "StandardPrimitiveRef");
+        area(restored, pi);
+        check(exported.layers.at("F.Mask").openings.size() == 1,
+              "one opening, independent of copper geometry");
+        ecad::detail::SoldermaskOpeningContext conflict;
+        auto conflicted =
+            geometry_xml(body(pad("11"), pad("12")),
+                         defs +
+                             "<Stackup><StackupGroup><StackupLayer layerOrGroupRef='F.Mask' "
+                             "thickness='0.01'/></StackupGroup></Stackup>" +
+                             profile,
+                         &conflict);
+        check(ecad::detail::restore_solder_masks_openings(
+                  conflicted, mapping.path(), conflict, &error),
+              error);
+        present(conflicted, "PinRef");
+        present(conflicted, "StandardPrimitiveRef");
+        check(conflict.pin_copper.empty(), "conflicted pair cannot create a net binding");
+        const auto duplicate = geometry_xml(body(pad("11") + pad("11"), pad("11")), defs);
+        present(duplicate, "PinRef");
+        area(duplicate, pi);
+        for (const auto& bad : {body(pad("11"), pad("12")),
+                                body(pad("11"), ""),
+                                body(pad("11"), pad("11"), " net='OTHER'"),
+                                body(pad("11"), pad("11", "<Xform scaleFactor='2'/>")),
+                                body(pad("11"), pad("11") + pad("11"))})
+            present(geometry_xml(bad, defs), "PinRef");
+    });
+    run("ipc_padstack_layer_geometry", [&] {
+        const std::string defs =
+            "<DictionaryStandard><EntryStandard id='R'><RectCenter width='2' height='4'/>"
+            "</EntryStandard></DictionaryStandard><PadStackDef name='P'>"
+            "<PadstackPadDef layerRef='F.Cu'><Location x='1' y='0'/>"
+            "<StandardPrimitiveRef id='R'/></PadstackPadDef></PadStackDef>";
+        auto m = geometry_xml("<Pad padstackDefRef='P'><Location x='10' y='20'/>"
+                              "<Xform rotation='90' mirror='true'/></Pad>",
+                              defs);
+        area(m, 8);
+        absent(m, "PadstackPadDef");
+        absent(m, "StandardPrimitiveRef");
+        check(m.vias.empty(), "padstack artwork creates no drill");
+        for (const auto& poly : m.layers.front().polygons)
+            for (const auto& p : poly.points) {
+                check(p[0] >= 8000 && p[0] <= 12000 && p[1] >= 18000 && p[1] <= 20000,
+                      "definition offset is mirrored before instance rotation");
+            }
+        const auto wrong_layer =
+            geometry_xml("<Pad padstackDefRef='P'><Location x='10' y='20'/></Pad>",
+                         "<PadStackDef name='P'><PadstackPadDef layerRef='B.Cu'>"
+                         "<StandardPrimitiveRef id='R'/></PadstackPadDef></PadStackDef>");
+        no_copper(wrong_layer);
+        present(wrong_layer, "PadstackPadDef");
+        for (const auto* ref : {"missing", "R"}) {
+            const auto bad =
+                geometry_xml("<Pad padstackDefRef='P'><Location x='10' y='20'/></Pad>",
+                             std::string("<PadStackDef name='P'><PadstackPadDef layerRef='F.Cu'>") +
+                                 "<StandardPrimitiveRef id='" + ref +
+                                 "'/><UnknownShape/>"
+                                 "</PadstackPadDef></PadStackDef>");
+            no_copper(bad);
+            present(bad, "UnknownShape");
+            present(bad, "StandardPrimitiveRef");
+        }
+    });
+    run("ipc_padstack_user_hollow_and_equivalence", [&] {
+        const std::string defs =
+            "<DictionaryUser><EntryUser id='U'><UserSpecial><Circle diameter='2'>"
+            "<LineDesc lineWidth='0.2'/><FillDesc fillProperty='HOLLOW'/></Circle>"
+            "</UserSpecial></EntryUser></DictionaryUser><PadStackDef name='P'>"
+            "<PadstackPadDef layerRef='F.Cu'><Location x='0' y='0'/>"
+            "<UserPrimitiveRef id='U'/></PadstackPadDef></PadStackDef>";
+        const std::string instance = "<Pad padstackDefRef='P'><Location x='5' y='7'/>";
+        const auto implicit = geometry_xml(instance + "</Pad>", defs);
+        const auto explicit_pad = geometry_xml(instance + "<UserPrimitiveRef id='U'/></Pad>", defs);
+        long double twice = 0;
+        for (const auto& polygon : implicit.layers.front().polygons)
+            for (std::size_t i = 0; i < polygon.points.size(); ++i) {
+                const auto a = polygon.points[i];
+                const auto b = polygon.points[(i + 1) % polygon.points.size()];
+                twice +=
+                    static_cast<long double>(a[0]) * b[1] - static_cast<long double>(b[0]) * a[1];
+            }
+        const double signed_area =
+            std::abs(static_cast<double>(twice)) * implicit.dbu_m * implicit.dbu_m * 1e6 / 2;
+        check(std::abs(signed_area / (pi * (1.1 * 1.1 - .9 * .9)) - 1) <= 1e-3,
+              "padstack HOLLOW signed copper area");
+        check(std::abs(geometry_area(implicit, "F.Cu") - geometry_area(explicit_pad, "F.Cu")) <
+                  1e-10,
+              "equivalent explicit geometry is counted once");
+        absent(implicit, "PadstackPadDef");
+        absent(explicit_pad, "PadstackPadDef");
+        auto displaced = defs;
+        displaced.replace(displaced.find("x='0' y='0'"), 11, "x='1' y='0'");
+        const auto mismatch =
+            geometry_xml(instance + "<UserPrimitiveRef id='U'/></Pad>", displaced);
+        present(mismatch, "PadstackPadDef");
+        area(mismatch, geometry_area(explicit_pad, "F.Cu"));
+        const auto duplicate = geometry_xml(instance + "</Pad>", defs + defs);
+        present(duplicate, "PadstackPadDef");
+        no_copper(duplicate);
     });
     run("ipc_padstackdef_user_primitive_silent", [&] {
         auto m =
@@ -715,6 +1183,34 @@ static bool geometry_acceptance() {
               "identical lines merge into one polygon");
         area(model, round_area(10, .4));
         reports(model, {});
+    });
+    run("ipc_explicit_pad_without_padstack", [&] {
+        const std::string dictionary =
+            "<EntryStandard id='disk'><Circle diameter='1'/></EntryStandard>";
+        const std::string pad = "<Pad><Location x='2' y='3'/>"
+                                "<StandardPrimitiveRef id='disk'/></Pad>";
+        const auto model = geometry_xml(pad + pad, dictionary);
+        area(model, pi / 4);
+        absent(model, "StandardPrimitiveRef");
+        check(model.vias.empty(), "explicit artwork without padstack is not a drilled via");
+        const auto unknown = geometry_xml(
+            "<Pad><Location x='2' y='3'/><StandardPrimitiveRef id='unknown'/></Pad>", dictionary);
+        present(unknown, "StandardPrimitiveRef");
+        no_copper(unknown);
+    });
+    run("ipc_circle_pad_unknown_transform_rejected", [&] {
+        const std::string dictionary =
+            "<EntryStandard id='disk'><Circle diameter='1'/></EntryStandard>";
+        for (const auto* transform : {"<Xform scaleFactor='2'/>",
+                                      "<Xform rotation='invalid'/>",
+                                      "<Xform mirror='UNKNOWN'/>"}) {
+            const auto model =
+                geometry_xml(std::string("<Pad padstackDefRef='artwork'><Location x='2' y='3'/>") +
+                                 transform + "<StandardPrimitiveRef id='disk'/></Pad>",
+                             dictionary);
+            present(model, "StandardPrimitiveRef");
+            no_copper(model);
+        }
     });
     run("ipc_pad_artwork_before_stackup", [&] {
         ScopedMap temporary;

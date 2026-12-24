@@ -26,6 +26,12 @@ struct SoldermaskOpeningLayer {
     std::string fill_material;
 };
 struct SoldermaskOpeningContext {
+    struct PinCopper {
+        std::string component, pin, net, layer;
+        // Copper geometry on the model DBU, bound only after a unique mask pair proof.
+        std::vector<Polygon> polygons;
+    };
+    std::vector<PinCopper> pin_copper;
     double dbu_m = 1e-7;
     std::map<std::string, SoldermaskOpeningLayer> layers;
     struct Reference {

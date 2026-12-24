@@ -19,6 +19,7 @@
 #include <BRep_Tool.hxx>
 #include <GProp_GProps.hxx>
 #include <Interface_Static.hxx>
+#include <NCollection_DataMap.hxx>
 #include <STEPCAFControl_Reader.hxx>
 #include <ShapeAnalysis_ShapeTolerance.hxx>
 #include <ShapeBuild_ReShape.hxx>
@@ -34,8 +35,14 @@
 #include <TopExp_Explorer.hxx>
 #include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
+#if OCC_VERSION_HEX < 0x070800
+#include <TopTools_OrientedShapeMapHasher.hxx>
+#endif
+#include <TopTools_ShapeMapHasher.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Compound.hxx>
+#include <TransferBRep.hxx>
+#include <Transfer_TransientProcess.hxx>
 #include <XCAFDoc_DocumentTool.hxx>
 #include <XCAFDoc_ShapeTool.hxx>
 #include <XSAlgo.hxx>
@@ -727,11 +734,44 @@ detail::import_step_with_inspection(const std::filesystem::path& path,
     source->names.resize(source->entities.size());
     const auto transfer = source->session->TransferReader();
     const auto model = reader.Reader().StepModel();
+    // Build the inverse once instead of scanning every transfer for every face.
+    // Match OCCT mode 1: first orientation-exact match, otherwise last IsSame match.
+#if OCC_VERSION_HEX < 0x070800
+    NCollection_DataMap<TopoDS_Shape, Handle(Standard_Transient), TopTools_OrientedShapeMapHasher>
+        exact_entities;
+#else
+    NCollection_DataMap<TopoDS_Shape, Handle(Standard_Transient)> exact_entities;
+#endif
+    NCollection_DataMap<TopoDS_Shape, Handle(Standard_Transient), TopTools_ShapeMapHasher>
+        same_entities;
+    const auto process = transfer->TransientProcess();
+    if (!process.IsNull()) {
+        for (int i = 1; i <= process->NbMapped(); ++i) {
+            const auto entity = process->Mapped(i);
+            const auto shape = TransferBRep::ShapeResult(process, entity);
+            if (shape.IsNull() || shape.ShapeType() != TopAbs_FACE)
+                continue;
+            if (!exact_entities.IsBound(shape))
+                exact_entities.Bind(shape, entity);
+            if (same_entities.IsBound(shape))
+                same_entities.ChangeFind(shape) = entity;
+            else
+                same_entities.Bind(shape, entity);
+        }
+    }
+    const auto entity_from_face = [&](const TopoDS_Shape& face) {
+        if (exact_entities.IsBound(face))
+            return exact_entities.Find(face);
+        if (same_entities.IsBound(face))
+            return same_entities.Find(face);
+        return Handle(Standard_Transient){};
+    };
+
     for (int i = 1; i <= source->faces.Extent(); ++i) {
         const auto& face = source->faces(i);
-        auto entity = transfer->EntityFromShapeResult(face, 1);
+        auto entity = entity_from_face(face);
         if (entity.IsNull())
-            entity = transfer->EntityFromShapeResult(face.Located(TopLoc_Location()), 1);
+            entity = entity_from_face(face.Located(TopLoc_Location()));
         if (entity.IsNull())
             entity = transfer->EntityFromShapeResult(face, 3);
         if (!entity.IsNull()) {

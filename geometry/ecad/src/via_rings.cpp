@@ -163,7 +163,33 @@ void normalize_via_ring(Polygon& polygon, bool hole) {
     if ((area < 0) != hole)
         std::reverse(polygon.points.begin(), polygon.points.end());
 }
-std::vector<ViaRingLayer> build_via_rings(const EcadModel& model) {
+double via_ring_dbu(const EcadModel& model) {
+    // Refine by decades until center quantization is bounded by binary64 conversion
+    // roundoff. This is a representation check, independent of any contact tolerance.
+    double grid = dbu;
+    for (int refinement = 0; refinement <= 8; ++refinement, grid /= 10) {
+        bool exact = true;
+        for (const auto& via : model.vias)
+            for (const auto coordinate : via.position) {
+                const long double scaled =
+                    static_cast<long double>(coordinate) * model.dbu_m / grid;
+                if (!std::isfinite(scaled) || std::abs(scaled) >= 0x1p60L)
+                    throw std::invalid_argument("via center exceeds representable polyset range");
+                const long double roundoff = std::min(1e-6L,
+                                                      16 * std::numeric_limits<double>::epsilon() *
+                                                          std::max(1.L, std::abs(scaled)));
+                exact &= std::abs(scaled - std::round(scaled)) <= roundoff;
+            }
+        if (exact)
+            return grid;
+    }
+    throw std::invalid_argument("via center precision exceeds supported polyset grid");
+}
+std::vector<ViaRingLayer> build_via_rings(const EcadModel& model, double output_dbu) {
+    const long double factor = std::round(static_cast<long double>(dbu) / output_dbu);
+    if (!(output_dbu > 0) || !std::isfinite(output_dbu) || factor < 1 || factor > 1e8L ||
+        std::abs(factor * output_dbu / dbu - 1) > 1e-12L)
+        throw std::invalid_argument("invalid via output grid");
     std::vector<ViaRingLayer> result(model.layers.size());
     std::map<RingKey, RingTemplate> templates;
     using DeviationKey = std::pair<double, int>;
@@ -179,7 +205,8 @@ std::vector<ViaRingLayer> build_via_rings(const EcadModel& model) {
                          [&](const auto& l) { return l.name == name; }) -
             model.layers.begin());
     };
-    for (const auto& via : model.vias) {
+    for (std::size_t owner = 0; owner < model.vias.size(); ++owner) {
+        const auto& via = model.vias[owner];
         const auto start = layer_index(via.start_layer), end = layer_index(via.end_layer);
         if (start == model.layers.size() || end == model.layers.size())
             continue;
@@ -224,16 +251,22 @@ std::vector<ViaRingLayer> build_via_rings(const EcadModel& model) {
                 auto polygon = shape.polygon;
                 for (std::size_t axis = 0; axis < 2; ++axis) {
                     const long double center = std::round(
-                        static_cast<long double>(via.position[axis]) * model.dbu_m / dbu);
+                        static_cast<long double>(via.position[axis]) * model.dbu_m / output_dbu);
                     if (!std::isfinite(center) || std::abs(center) >= 0x1p60L)
                         throw std::invalid_argument(
                             "via center exceeds representable polyset range");
                     // Template offsets stay below 2^51, leaving headroom for translation.
-                    for (auto& p : polygon.points)
-                        p[axis] += static_cast<std::int64_t>(center);
+                    for (auto& p : polygon.points) {
+                        const long double value = p[axis] * factor + center;
+                        if (std::abs(value) >= 0x1p60L)
+                            throw std::invalid_argument(
+                                "via translated coordinate exceeds polyset range");
+                        p[axis] = static_cast<std::int64_t>(value);
+                    }
                 }
                 normalize_via_ring(polygon, hole);
                 layer.polygons.push_back(std::move(polygon));
+                layer.owners.push_back(owner);
                 if (shape.exceeded) {
                     auto& maximum = deviations[i][{radius, n}];
                     maximum = std::max(maximum, shape.deviation.max_deviation_m);
@@ -293,7 +326,8 @@ bool rebuild_via_fractions(EcadModel& model, std::string* error, ViaFractionPoli
     // The automatic cell encloses every via. For slot-bearing layers use the same
     // NonZero copper as the sidecar, including round vias and coincident walls.
     try {
-        const auto layers = build_via_rings(model);
+        const double output_dbu = via_ring_dbu(model);
+        const auto layers = build_via_rings(model, output_dbu);
         for (auto& cell : cells) {
             if (!cell.via_count || !has_slot[cell.layer])
                 continue;
@@ -312,7 +346,7 @@ bool rebuild_via_fractions(EcadModel& model, std::string* error, ViaFractionPoli
                     throw std::invalid_argument("via layer area exceeds representable range");
             }
             const double box = (cell.upper[0] - cell.lower[0]) * (cell.upper[1] - cell.lower[1]);
-            const double scale = dbu / model.dbu_m;
+            const double scale = output_dbu / model.dbu_m;
             cell.fraction =
                 std::clamp(static_cast<double>(area) * .5 * scale * scale / box, 0., 1.);
             fractions.push_back(cell);
