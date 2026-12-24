@@ -350,7 +350,14 @@ Json Ledger::command(const Json& c) {
                             text(c, "attempt_id"),
                             "/attempt_id",
                             "unknown attempt binding");
-        return attempt_reply(c, state_["attempt"]);
+        const auto reply = attempt_reply(c, state_["attempt"]);
+        auto next = state_;
+        Json record = Json::object();
+        record["command"] = binding;
+        record["reply"] = reply;
+        next["requests"][key] = record;
+        commit(next, "request-decision");
+        return reply;
     }
     if (op == "reopen") {
         auto r = envelope(c, "completed");

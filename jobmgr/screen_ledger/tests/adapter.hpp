@@ -397,9 +397,9 @@ public:
             return original;
         };
         a.preview_lookup = [this](const Json& c) -> Json {
-            const auto snapshot = vectors.at("preview_snapshot");
-            return digest("preview", snapshot) == text(c, "preview_sha256") ? snapshot
-                                                                            : Json(Json::object());
+            const auto planned = snapshot(c);
+            return digest("preview", planned) == text(c, "preview_sha256") ? planned
+                                                                           : Json(Json::object());
         };
         a.limits = [this](const Json&) {
             Json limits = Json::object();
