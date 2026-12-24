@@ -207,3 +207,5 @@ vectors/P2/readback/settings.process.ranks
 vectors/P2/readback/settings.process.threads
 vectors/P2/readback/settings.tolerances.rtol
 vectors/P2/readback/settings.transfer
+requests/status-first-reply-durable
+vectors/uncached-nondefault-preview

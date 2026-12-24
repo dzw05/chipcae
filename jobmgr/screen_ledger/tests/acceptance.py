@@ -139,6 +139,36 @@ def request_identity(s):
     s.observe(dispatches=1, real_entries=1, reserved=1, published=0)
 
 
+@case("requests/status-first-reply-durable")
+def status_first_reply(s):
+    s.setup()
+    s.cmd(fixtures.command())
+    command = target("status", "S1")
+    first = s.cmd(command)
+    subset(first, {"status": "accepted"}, "initial status")
+    s.cmd(target("cancel", "C1"))
+    equal(s.cmd(command), first, "status replay after cancellation")
+    s.reopen()
+    equal(s.cmd(command), first, "status replay after reopen")
+    changed = dict(command, generation="G2")
+    error(s.cmd(changed), "REQUEST_CONFLICT", "request", "S1", "/request_id")
+    s.observe(dispatches=1, real_entries=1, stop_requests=1)
+
+
+@case("vectors/uncached-nondefault-preview")
+def uncached_preview(s):
+    s.setup()
+    s.rpc("set_selection", selection_pc="GMG-z-B")
+    command = fixtures.command()
+    snapshot = copy.deepcopy(json.loads((HERE.parent / "fixtures/vectors.json").read_text())["preview_snapshot"])
+    snapshot["selection"]["settings"]["pc"] = "GMG-z-B"
+    raw = (HERE.parent / "fixtures/case-v3.json").read_text()
+    hashes = s.rpc("canonical", case_bytes=raw, snapshot=snapshot, command=command)
+    command["preview_sha256"] = hashes["preview_sha256"]
+    subset(s.cmd(command), {"status": "accepted"}, "valid uncached nondefault preview")
+    s.observe(dispatches=1, real_entries=1, reserved=1)
+
+
 @case("requests/concurrent-durable-busy")
 def concurrent(s):
     s.setup()
