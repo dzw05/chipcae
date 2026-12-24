@@ -1,0 +1,93 @@
+{
+  "preview_snapshot": {
+    "context": {
+      "schema": "screen/1",
+      "project_id": "P",
+      "task_id": "T",
+      "design_id": "V1",
+      "design_parent_id": null,
+      "source_hash": "d962902d4b04ecd1b182a165d296cddc836e88a73c8681355de5fdebea016b28",
+      "input_hash": "6fc9816d3f0f12e393dadac3295f09d575149585f2e522d78309bcd67993aa23",
+      "physics_hash": "49949033fe3f5167d094e7fa8a8a20d39bff2f297eeda2cc6cb563a4bd729453",
+      "budget": {
+        "mesh_cells": 5120,
+        "total_heat_cells": 10240,
+        "heat_solves": 1
+      },
+      "probes": [],
+      "purpose": "hypothesis",
+      "capability_version": "C1",
+      "method": "cc_struct_tpfa/1",
+      "object_map_version": "O1",
+      "checker_lock_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "selection": {
+      "method": "cc_struct_tpfa/1",
+      "method_version": "1",
+      "axes_m": {
+        "x": [
+          0,
+          8e-05,
+          0.00016,
+          0.00024,
+          0.00032
+        ],
+        "y": [
+          0,
+          8e-05,
+          0.00016,
+          0.00024
+        ],
+        "z": [
+          0,
+          4e-05,
+          8e-05
+        ]
+      },
+      "partitions": [],
+      "refinements": [],
+      "selection_constraints": {
+        "resolution_mode": "global_structured"
+      },
+      "settings": {
+        "solver": "CG",
+        "pc": "GMG-z-A",
+        "tolerances": {
+          "rtol": "fixture-R",
+          "atol": "fixture-A"
+        },
+        "iteration_limit": "fixture-I",
+        "transfer": "fixture-T",
+        "process": {
+          "ranks": 1,
+          "threads": 1
+        }
+      }
+    },
+    "planned_cells": 24
+  },
+  "submit_without_case": {
+    "schema": "screen/1",
+    "project_id": "P",
+    "request_id": "Q1",
+    "op": "submit",
+    "task_id": "T",
+    "design_id": "V1",
+    "design_parent_id": null,
+    "source_hash": "d962902d4b04ecd1b182a165d296cddc836e88a73c8681355de5fdebea016b28",
+    "input_hash": "6fc9816d3f0f12e393dadac3295f09d575149585f2e522d78309bcd67993aa23",
+    "physics_hash": "49949033fe3f5167d094e7fa8a8a20d39bff2f297eeda2cc6cb563a4bd729453",
+    "budget": {
+      "mesh_cells": 5120,
+      "total_heat_cells": 10240,
+      "heat_solves": 1
+    },
+    "probes": [],
+    "purpose": "hypothesis",
+    "capability_version": "C1",
+    "method": "cc_struct_tpfa/1",
+    "object_map_version": "O1",
+    "checker_lock_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "preview_sha256": "4176eb1f5d4f2eb1e181c05f333b90fe2336da7d0a1ddeee617689f73eb4dcc1"
+  }
+}
