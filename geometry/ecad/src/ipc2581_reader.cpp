@@ -567,6 +567,12 @@ struct Parser {
                     {"IMPORT_UNSUPPORTED_ELEMENT", "ViaGeometry:" + p.via.id, 0});
                 continue;
             }
+            // Preserve identity after validating the original Hole geometry,
+            // before either the file-plating or material-map restoration path.
+            // A stack need not define a drill: the Hole supplies its own diameter.
+            if (p.via.padstack.empty() && !p.source_geometry.empty() &&
+                padstack_counts[p.source_geometry] == 1)
+                p.via.padstack = p.source_geometry;
             if (thickness == plating.end()) {
                 ++missing_plating[{a->second, b->second}];
                 model.vias_missing_plating.push_back({p.via.id,
@@ -576,7 +582,10 @@ struct Parser {
                                                       p.diameter,
                                                       p.via.parse_index,
                                                       p.via.slot_length_dbu,
-                                                      p.via.slot_angle_rad});
+                                                      p.via.slot_angle_rad,
+                                                      p.via.padstack,
+                                                      p.via.net,
+                                                      p.via.source_line});
                 continue;
             }
             p.via.plating_source = "file";
@@ -589,12 +598,6 @@ struct Parser {
                  ++i)
                 if (!model.layers[i].copper)
                     p.via.dielectric_layers.push_back(i);
-            // Set geometry is the export's source identity link. Attach it only
-            // after resolving the original Hole geometry: it must not replace an
-            // explicit drill diameter or alter fractions/materials.
-            if (p.via.padstack.empty() && !p.source_geometry.empty() &&
-                padstack_counts[p.source_geometry] == 1 && holes.contains(p.source_geometry))
-                p.via.padstack = p.source_geometry;
             model.vias.push_back(std::move(p.via));
         }
         for (const auto& [pair, count] : missing_plating)

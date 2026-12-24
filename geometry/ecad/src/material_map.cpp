@@ -379,6 +379,9 @@ bool apply_via_map(EcadModel& model,
         }
         Via via;
         via.id = pending.id;
+        via.padstack = pending.padstack;
+        via.net = pending.net;
+        via.source_line = pending.source_line;
         via.start_layer = pending.start_layer;
         via.end_layer = pending.end_layer;
         via.position = pending.position;

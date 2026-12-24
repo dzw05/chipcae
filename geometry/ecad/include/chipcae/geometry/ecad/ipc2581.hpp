@@ -63,6 +63,8 @@ struct PendingVia {
     std::size_t parse_index = 0;
     double slot_length_dbu = 0;
     double slot_angle_rad = 0;
+    std::string padstack{}, net{};
+    std::uint64_t source_line = 0;
 };
 struct ComponentPad {
     std::string id;
