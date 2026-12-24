@@ -9,12 +9,12 @@
 #include <cmath>
 #include <expat.h>
 #include <fstream>
-#include <iostream>
 #include <limits>
 #include <map>
 #include <memory>
 #include <numbers>
 #include <set>
+#include <sstream>
 #include <string_view>
 
 namespace chipcae::geometry::ecad {
@@ -1087,13 +1087,17 @@ struct Parser {
                 continue;
             }
             if (used && complete) {
-                if (!d.pin_definition && d.slot != no_slot)
-                    std::clog << "IMPORT_GEOMETRY_CHECK line="
-                              << model.report.unsupported[d.slot].line
-                              << " padstack-instance-image; owner=" << d.owner
-                              << "; layer=" << d.layer << "; compared=" << compared
-                              << "; conflicts=" << conflicts << "; overrides=" << overrides
-                              << "; evidence=IPC-2581C-8.2.3.10.3\n";
+                if (!d.pin_definition && d.slot != no_slot) {
+                    auto evidence = model.report.unsupported[d.slot];
+                    evidence.code = "IMPORT_GEOMETRY_CHECK";
+                    evidence.context = "padstack-instance-image; owner=" + d.owner +
+                                       "; layer=" + d.layer +
+                                       "; compared=" + std::to_string(compared) +
+                                       "; conflicts=" + std::to_string(conflicts) +
+                                       "; overrides=" + std::to_string(overrides) +
+                                       "; evidence=IPC-2581C-8.2.3.10.3";
+                    model.report.geometry_checks.push_back(std::move(evidence));
+                }
                 if (d.slot != no_slot)
                     model.report.unsupported[d.slot] = {};
                 if (d.primitive_slot != no_slot)
@@ -2049,10 +2053,14 @@ struct Parser {
             }
             if (side.valid) {
                 mark(side.slot, "modeled-other-side-outline");
-                std::clog << "IMPORT_COMPONENT_VIEW line=" << reports[side.slot].line
-                          << " owner=" << side.owner << " points=" << side.points.size()
-                          << " width_m=" << line_widths.at(side.line) * units_to_m
-                          << " evidence=IPC-2581C-8.2.3.6.6; placement-transform-once\n";
+                auto evidence = reports[side.slot];
+                evidence.code = "IMPORT_COMPONENT_VIEW";
+                std::ostringstream context;
+                context << "owner=" << side.owner << "; points=" << side.points.size()
+                        << "; width_m=" << line_widths.at(side.line) * units_to_m
+                        << "; evidence=IPC-2581C-8.2.3.6.6; placement-transform-once";
+                evidence.context = context.str();
+                model.report.geometry_checks.push_back(std::move(evidence));
             }
         }
         using EntryKey = std::pair<bool, std::string>;

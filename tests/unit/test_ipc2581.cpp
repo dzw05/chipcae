@@ -498,6 +498,10 @@ static bool geometry_acceptance() {
         check(std::abs(geometry_area(m, "F.Cu") - geometry_area(explicit_only, "F.Cu")) < 1e-10,
               "conflicting definition adds no copper to explicit Pad");
         absent(m, "PadstackPadDef");
+        check(!m.report.geometry_checks.empty() &&
+                  m.report.geometry_checks.front().code == "IMPORT_GEOMETRY_CHECK" &&
+                  m.report.geometry_checks.front().context.find("compared=1") != std::string::npos,
+              "successful padstack comparison evidence returned to caller");
         // IPC-2581C 8.2.3.10.3: the Pad Feature is its individual image.
         // The stack definition is linkage, not an additional copper image.
         const auto unresolved = geometry_xml("<Pad padstackDefRef='P'><Location x='5' y='7'/>"
@@ -612,6 +616,10 @@ static bool geometry_acceptance() {
             if (u.element == "OtherSideView")
                 registered = u.context == "modeled-other-side-outline";
         check(registered, "distinct physical view retained with geometry evidence");
+        check(!m.report.geometry_checks.empty() &&
+                  m.report.geometry_checks.back().code == "IMPORT_COMPONENT_VIEW" &&
+                  m.report.geometry_checks.back().line > 0,
+              "successful view evidence returned to caller");
         const auto& side = m.components.front().other_side_outline;
         check(side.points.size() == 5, "closed opposite view saved separately");
         check(side.points.front() == std::array<std::int64_t, 2>{9000, 19000},
@@ -1403,6 +1411,11 @@ static bool geometry_acceptance() {
 }
 
 int main() {
+    std::ostringstream parser_log;
+    struct RestoreLog {
+        std::streambuf* previous;
+        ~RestoreLog() { std::clog.rdbuf(previous); }
+    } restore_log{std::clog.rdbuf(parser_log.rdbuf())};
     if (!golden_regression())
         return 11;
     std::cout << "PASS ipc_linedesc_ref_unchanged\n";
@@ -1523,6 +1536,10 @@ int main() {
         return 12;
     if (!geometry_acceptance())
         return 13;
+    if (!parser_log.str().empty()) {
+        std::cerr << "parser wrote process-global diagnostics: " << parser_log.str();
+        return 16;
+    }
     std::cout << "IPC-2581 SAX reader checks passed\n";
     return 0;
 }

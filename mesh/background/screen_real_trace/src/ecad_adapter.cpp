@@ -141,6 +141,8 @@ Expected<PreparedInputV1> prepare_inputs(const ManifestV1& m, const fs::path& st
                                                      "uninstantiated-padstack-layer",
                                                      "modeled-other-side-outline",
                                                      "content"};
+    for (const auto& entry : model.report.geometry_checks)
+        std::clog << entry.code << " line=" << entry.line << " " << entry.context << '\n';
     for (const auto& entry : model.report.unsupported) {
         const auto& element = entry.element;
         std::clog << "IMPORT_UNRESOLVED line=" << entry.line << " element=" << element << '\n';

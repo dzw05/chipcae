@@ -33,6 +33,8 @@ struct UnsupportedElement {
 };
 struct ImportReport {
     std::vector<UnsupportedElement> unsupported;
+    // Successful geometry checks; callers choose where to render this evidence.
+    std::vector<UnsupportedElement> geometry_checks;
 };
 // Circular drill diameter is the outer conductor diameter. A referenced material
 // Spec/General/Property named PLATING_THICKNESS supplies radial thickness (with unit).
