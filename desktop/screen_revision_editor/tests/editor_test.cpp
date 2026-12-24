@@ -1,4 +1,5 @@
 #include <QApplication>
+#include <QCryptographicHash>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -141,6 +142,75 @@ int main(int argc, char** argv) {
         }
     } catch (const std::exception& e) {
         check(false, QString::fromUtf8(e.what()));
+    }
+    // Explicit ports exercise integrity without the fixture translator replacing hashes.
+    {
+        ++cases;
+        const auto before = failures;
+        const auto assertions_before = assertions;
+        const auto initial =
+            read(QString(argv[1]) + "/editor-reject-and-fail.json")["initial"].toObject();
+        auto bound = initial;
+        bound["checker_lock_sha256"] =
+            "a1f6495a5c1ad82958959a2f1c665573ea34f5655435116532a2e0baefe73769";
+        QJsonObject request, submitted;
+        chipcae::desktop::editor_v1::PortsV1 ports;
+        ports.canonical_preview = [](const QJsonObject& snapshot) {
+            return QJsonDocument(QJsonArray{"preview", "screen-c14n/1", snapshot})
+                .toJson(QJsonDocument::Compact);
+        };
+        ports.preview = [&](const QJsonObject& value) { request = value; };
+        ports.submit = [&](const QJsonObject& value) { submitted = value; };
+        RevisionEditorWidget widget(bound, ports);
+        widget.dispatch({{"action", "preview"}, {"request_id", "sealed-preview"}});
+        check(!request.isEmpty(), "sealed-preview/dispatched");
+        auto reply = [&](const QString& version) {
+            QJsonObject snapshot{{"design_id", version}};
+            return QJsonObject{
+                {"action", "preview_reply"},
+                {"request_id", "sealed-preview"},
+                {"generation", request["generation"]},
+                {"snapshot", snapshot},
+                {"preview_sha256",
+                 QString::fromLatin1(QCryptographicHash::hash(ports.canonical_preview(snapshot),
+                                                              QCryptographicHash::Sha256)
+                                         .toHex())}};
+        };
+        auto corrupted = reply("new-version");
+        corrupted["preview_sha256"] = "invalid";
+        widget.dispatch(corrupted);
+        widget.dispatch({{"action", "confirm"}});
+        check(!widget.observe()["confirmed"].toBool(), "sealed-preview/corruption rejected");
+        const auto verified = reply("new-version");
+        widget.dispatch(verified);
+        widget.dispatch({{"action", "confirm"}});
+        check(widget.observe()["confirmed"].toBool(), "sealed-preview/confirmed");
+        widget.dispatch(reply("replacement-version"));
+        widget.dispatch({{"action", "submit"}, {"request_id", "sealed-submit"}});
+        check(exact(submitted["snapshot"], verified["snapshot"]), "sealed-preview/snapshot pinned");
+        check(exact(submitted["preview_sha256"], verified["preview_sha256"]),
+              "sealed-preview/digest pinned");
+        widget.dispatch({{"action", "change_candidate"}});
+        widget.dispatch({{"action", "accepted"},
+                         {"request_id", "sealed-submit"},
+                         {"generation", request["generation"].toInt() + 1},
+                         {"design_id", "new-version"}});
+        check(exact(widget.observe()["active_field"], initial["active_field"]),
+              "sealed-preview/wrong generation ignored");
+        widget.dispatch({{"action", "accepted"},
+                         {"request_id", "sealed-submit"},
+                         {"generation", request["generation"]},
+                         {"design_id", "new-version"}});
+        check(widget.observe()["current_version"] == "new-version",
+              "sealed-preview/accepted after edit");
+        check(widget.observe()["active_field"].isNull() &&
+                  !widget.observe()["old_field_current"].toBool(),
+              "sealed-preview/old field revoked");
+        evidence.append(QJsonObject{{"name", "sealed-preview"},
+                                    {"category", "tierA"},
+                                    {"executed", true},
+                                    {"failures", failures - before},
+                                    {"assertions", assertions - assertions_before}});
     }
     check(cases >= 41 && assertions > cases, "coverage/nonempty aggregate");
     struct rusage usage{};

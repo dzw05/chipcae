@@ -27,6 +27,7 @@ private:
     QString raw_, preview_request_, submit_request_;
     QString checker_lock_;
     QMap<QString, QJsonObject> submissions_;
+    QMap<QString, int> submission_generations_;
     int generation_ = 1;
     bool valid_ = true;
     void invalidate();

@@ -191,8 +191,11 @@ void RevisionEditorWidget::dispatch(const QJsonObject& incoming) {
             const auto bytes = ports_.canonical_preview(event["snapshot"].toObject());
             const auto digest = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex();
             if (!bytes.isEmpty() &&
-                QString::fromLatin1(digest) == event["preview_sha256"].toString())
+                QString::fromLatin1(digest) == event["preview_sha256"].toString()) {
                 preview_ = event;
+                // The first verified reply seals this request, including after confirmation.
+                preview_request_.clear();
+            }
         }
     } else if (action == "confirm") {
         state_["confirmed"] = !preview_.isEmpty();
@@ -213,13 +216,15 @@ void RevisionEditorWidget::dispatch(const QJsonObject& incoming) {
             return;
         }
         submissions_.insert(submit_request_, command);
+        submission_generations_.insert(submit_request_, generation_);
         ports_.submit(command);
         state_["submit_calls"] = state_["submit_calls"].toInt() + 1;
         state_["confirmed"] = false;
     } else if (action == "accepted") {
         if (submit_request_.isEmpty() || event["request_id"] != submit_request_ ||
-            event["generation"].toInt() != generation_ ||
-            event["design_id"] != preview_["snapshot"].toObject()["design_id"])
+            event["generation"].toInt() != submission_generations_.value(submit_request_) ||
+            event["design_id"] !=
+                submissions_.value(submit_request_)["snapshot"].toObject()["design_id"])
             return;
         state_["current_version"] = event["design_id"];
         state_["old_field_current"] = false;
