@@ -1,7 +1,7 @@
 {
   "schema": "screen-tolerance-lock/1",
-  "record_revision": "2",
-  "created_at": "2026-12-20T00:30:59Z",
+  "record_revision": "3",
+  "created_at": "2026-12-24T23:29:59Z",
   "status": "UNVERIFIED",
   "reason": "Document preparation only; no engineering thresholds, approved method checker, signatures or observation chronology supplied.",
   "contract": {
@@ -218,7 +218,6 @@
           "local-temperature-drop",
           "peak-temperature",
           "principal-thermal-resistance",
-          "reference-stability",
           "transverse-heat-flow"
         ],
         "discernibility_values": null,
@@ -327,8 +326,8 @@
       "id": "reference-stability",
       "quantity": "reference refinement change",
       "unit": "per target metric unit",
-      "signed_formula": "s_m,k = m(reference_k)-m(reference_(k-1))",
-      "norm_reduction": "Maximum of parent-metric norms of adjacent changes over at least three consecutive refinement levels, separately per metric.",
+      "signed_formula": "For scalar metrics: s_m,k = m(reference_k)-m(reference_(k-1)); for hotspot-location sets: d_H(X_k, X_(k-1)), using the same Hausdorff distance defined by hotspot-location.norm_reduction; no signed set subtraction.",
+      "norm_reduction": "Maximum over adjacent changes across at least three consecutive refinement levels, separately per metric: parent-metric norms for scalar changes and d_H(X_k, X_(k-1)) for hotspot-location sets.",
       "comparison_operator": "<=",
       "absolute_relative_rule": "Proposed absolute error only; relative mode requires a new approved revision with its own denominator and zero rule. Signed values are retained before reduction.",
       "threshold": {
@@ -366,7 +365,7 @@
         "sequence_rule": "Freeze ordered grid/representation sequence, at least three levels, refinement ratios and identical physical inputs; do not reorder by observed error.",
         "stability_limits": null,
         "independent_evidence": "Validation supplies independent implementation/analytic basis, input and executable hashes, precision, grid/support records, raw outputs, uncertainty rationale and refinement logs. Product self-comparison alone is insufficient.",
-        "decision_rule": "If evidence shows instability, report 证据不足 and prohibit ranking. Missing limits or independent evidence is UNVERIFIED."
+        "decision_rule": "Independent required per-metric reference-convergence prerequisite, with separate dimensional limits; not a version-ranking target of minimum-discernible-change. If evidence shows instability, report 证据不足 and prohibit ranking. Missing limits or independent evidence is UNVERIFIED."
       },
       "status": "UNVERIFIED",
       "reason": "Proposed definition; numerical limits, domain, independent reference and dual preapproval absent."

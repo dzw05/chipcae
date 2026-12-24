@@ -129,12 +129,22 @@ separate cross-discretization comparison, not proof of structured original rows.
 
 Reference-stability evidence needs at least three consecutive preselected refinements,
 raw per-metric changes, independent implementation/analytic justification and
-uncertainty bounds. Product self-agreement is insufficient. Proven instability
+uncertainty bounds. For scalar metrics retain s_m,k = m(reference_k) -
+m(reference_(k-1)). For hotspot-location retain all tied hotspot sets X_k and use
+d_H(X_k, X_(k-1)), the same Hausdorff distance defined in the location metric;
+sets have no signed subtraction. Take the maximum adjacent change across those
+levels separately per metric, using the parent norm for scalar changes and the
+Hausdorff distance for location sets. Reference-stability is an independent required
+reference-convergence prerequisite with metric-specific dimensional limits, not a
+version-ranking target; exclude it from minimum-discernible-change targets.
+Product self-agreement is insufficient. Proven instability
 or a change below discernibility means **证据不足**, with ranking prohibited.
 Missing stability limits/reference evidence is UNVERIFIED. Known direction or
 mandatory-gate violations remain FAIL even when other evidence is absent.
 For discernibility, freeze D_m and uncertainty u_m per metric: ranking requires
 abs(reference change)-u_m > D_m and the parent error gate; equality is insufficient.
+Hotspot-location ranking remains prohibited: Hausdorff distance provides neither
+a signed change nor direction reversal; report **证据不足** for location ranking.
 These are proposed decision definitions requiring both parties' approval.
 
 Only one screening heat solve per physical version is allowed. Extra reference,
