@@ -165,6 +165,18 @@ if(CHIPCAE_ENABLE_MFEM AND MFEM_USE_PETSC AND CHIPCAE_BUILD_TESTS)
     add_test(NAME solve_product_thermoelastic COMMAND chipcae_test_product_thermoelastic)
     set_tests_properties(solve_product_thermoelastic PROPERTIES TIMEOUT 120 LABELS "solve;numerical;tierA;module;owner:M3" ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1")
 
+    add_executable(chipcae_test_product_reference_temperature
+        ${PROJECT_SOURCE_DIR}/tests/solve/product/test_reference_temperature.cpp)
+    target_include_directories(chipcae_test_product_reference_temperature PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${PROJECT_SOURCE_DIR}/solvers/fvm/tests ${PROJECT_SOURCE_DIR}/solvers/fvm/src)
+    target_link_libraries(chipcae_test_product_reference_temperature PRIVATE chipcae::fem chipcae::fvm)
+    chipcae_set_warnings(chipcae_test_product_reference_temperature)
+    add_test(NAME solve_product_reference_temperature COMMAND chipcae_test_product_reference_temperature)
+    set_tests_properties(solve_product_reference_temperature PROPERTIES
+        TIMEOUT 120 LABELS "solve;numerical;tierA;module;owner:M3"
+        ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1")
+
     add_executable(chipcae_test_product_vem_k1_cut_rate
         ${PROJECT_SOURCE_DIR}/tests/solve/product/test_vem_k1_cut_rate.cpp)
     target_include_directories(chipcae_test_product_vem_k1_cut_rate PRIVATE
