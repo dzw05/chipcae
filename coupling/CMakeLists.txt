@@ -31,3 +31,7 @@ endif()
 if(CHIPCAE_ENABLE_JSONCONS)
     add_subdirectory(external_field)
 endif()
+
+if(CHIPCAE_ENABLE_JSONCONS)
+    add_subdirectory(rb1_binding)
+endif()
