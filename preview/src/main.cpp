@@ -565,7 +565,9 @@ int main(int argc, char** argv) {
             code = chipcae::ErrorCode::INTERNAL;
         } else {
 #ifdef CHIPCAE_ENABLE_KOKKOS
-            Kokkos::ScopeGuard guard;
+            // stderr is part of the CLI protocol. Runtime tuning hints must not
+            // precede the command's exact diagnostics or legacy output.
+            Kokkos::ScopeGuard guard(Kokkos::InitializationSettings{}.set_disable_warnings(true));
 #endif
             code = run(argc, argv, events, rank);
         }
