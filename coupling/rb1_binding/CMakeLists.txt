@@ -1,0 +1,11 @@
+add_executable(rb1_external_field_e2e driver.cpp)
+target_compile_features(rb1_external_field_e2e PRIVATE cxx_std_20)
+target_include_directories(rb1_external_field_e2e PRIVATE ../../jobmgr/include)
+target_link_libraries(rb1_external_field_e2e PRIVATE chipcae::external_field jsoncons)
+chipcae_set_warnings(rb1_external_field_e2e)
+if(CHIPCAE_BUILD_TESTS)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME coupling_rb1_binding COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/test_driver.py $<TARGET_FILE:rb1_external_field_e2e>)
+    set_tests_properties(coupling_rb1_binding PROPERTIES LABELS "unit;tierA" TIMEOUT 60)
+endif()
