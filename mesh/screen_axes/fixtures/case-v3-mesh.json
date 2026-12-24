@@ -1,0 +1,20 @@
+{
+  "footprint_um": [320, 240],
+  "layers": [
+    {"layer_id": "L1", "thickness_um": 40, "material_id": "M1"},
+    {"layer_id": "L2", "thickness_um": 40, "material_id": "M2"}
+  ],
+  "materials": [
+    {"material_id": "M1", "k_W_mK": 12},
+    {"material_id": "M2", "k_W_mK": 8},
+    {"material_id": "M3", "k_W_mK": 45}
+  ],
+  "dies": [
+    {"die_id": "D1", "layer_id": "L2", "material_id": "M3", "rect_um": [0, 0, 160, 160], "power_W": 0.08, "spots": [{"spot_id": "S1", "rect_um": [21, 33, 61, 73], "power_W": 0.03}]},
+    {"die_id": "D2", "layer_id": "L2", "material_id": "M3", "rect_um": [160, 0, 320, 160], "power_W": 0, "spots": []}
+  ],
+  "material_blocks": [
+    {"block_id": 2, "layer_id": "L1", "rect_um": [0, 0, 160, 80], "material_id": "M2"},
+    {"block_id": 10, "layer_id": "L1", "rect_um": [160, 0, 320, 80], "material_id": "M2"}
+  ]
+}
