@@ -12,6 +12,7 @@ struct HoleIdentity {
     // An independent source diagnostic may supply this value. The mapper never
     // substitutes polygon area or its own consumed volume for a missing analytic value.
     std::optional<Real> analytic_union_m3;
+    std::string unverified_reason{}; // Empty only when an independent volume is available.
 };
 struct RingOwnership {
     std::string layer; // Polyset layer name, not stack index.

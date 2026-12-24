@@ -921,7 +921,8 @@ Expected<bool> write_attribution_csv(std::ostream& output,
     if (input.holes.size() != result.holes.size())
         return Error{"trace_attribution", "identity/consumption cardinality mismatch"};
     output << "id,net,padstack,first,last,cell_count,cell_indices,consumed_copper_m3,"
-              "analytic_union_m3,consumed_minus_union_m3,shared_copper_m3,criterion_status\n";
+              "analytic_union_m3,consumed_minus_union_m3,shared_copper_m3,criterion_status,"
+              "unverified_reason\n";
     for (std::size_t i = 0; i < input.holes.size(); ++i) {
         const auto& identity = input.holes[i];
         const auto& hole = result.holes[i];
@@ -953,7 +954,13 @@ Expected<bool> write_attribution_csv(std::ostream& output,
                 << hole.consumed_m3 - *identity.analytic_union_m3;
         else
             row << "UNVERIFIED,UNVERIFIED";
-        row << ',' << hole.shared_m3 << ",UNVERIFIED\n";
+        row << ',' << hole.shared_m3 << ",UNVERIFIED,";
+        const std::string reason = identity.analytic_union_m3 ? ""
+                                   : identity.unverified_reason.empty()
+                                       ? "other"
+                                       : identity.unverified_reason;
+        // Reasons are diagnostic codes, independent of acceptance tolerance.
+        row << reason << '\n';
         output << row.str();
     }
     if (!output)

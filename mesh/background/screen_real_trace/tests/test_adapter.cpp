@@ -43,7 +43,8 @@ void check_import(const fs::path& root, const std::string& name) {
         check(std::holds_alternative<DrillV1>(m.connections.at(0).section), "via ownership");
         check(products.attribution.holes.size() == 1 && products.attribution.rings.size() == 2 &&
                   products.attribution.holes[0].id == "V1" &&
-                  !products.attribution.holes[0].analytic_union_m3,
+                  !products.attribution.holes[0].analytic_union_m3 &&
+                  products.attribution.holes[0].unverified_reason == "no_padstack",
               "import ownership or missing source lost");
         auto mapped = take(map_native_projection(m, products));
         check(mapped.attribution_counts.at("holes").as<std::size_t>() == 1 &&
@@ -110,7 +111,7 @@ int main(int argc, char** argv) try {
         return 0;
     for (auto name : {"ring", "odb", "via", "span", "gap", "order", "million"})
         check_import(root, name);
-    for (int variant = 0; variant < 4; ++variant) {
+    for (int variant = 0; variant < 5; ++variant) {
         auto m = take(load_manifest(root / "via" / "manifest.json"));
         const auto diameter = std::get<DrillV1>(m.connections[0].section).diameter_um;
         std::ostringstream declarations;
@@ -135,6 +136,13 @@ int main(int argc, char** argv) try {
         }
         const auto hole_set = xml.rfind("<Set>", xml.find("<Hole "));
         xml.replace(hole_set, 5, "<Set net='N'>");
+        if (variant == 4) {
+            // Real exports bind drill identity through Set geometry, not Hole attributes.
+            const auto ref = xml.find("padstackDefRef='P' ", xml.find("<Hole "));
+            xml.erase(ref, std::string("padstackDefRef='P' ").size());
+            const auto set = xml.rfind("<Set net='N'>", xml.find("<Hole "));
+            xml.replace(set, 13, "<Set net='N' geometry='P'>");
+        }
         if (variant == 2) {
             const auto circle = xml.find("<Circle diameter='4'/>");
             check(circle != std::string::npos, "source primitive insertion point");
@@ -147,20 +155,33 @@ int main(int argc, char** argv) try {
         auto products = take(prepare_inputs(m, stage));
         const auto& a = products.attribution;
         check(a.holes.size() == 1 && a.holes[0].net == "N" && a.holes[0].padstack == "P" &&
-                  a.holes[0].analytic_union_m3.has_value() == (variant < 2) &&
+                  a.holes[0].analytic_union_m3.has_value() == (variant < 2 || variant == 4) &&
                   a.sources.size() == (variant == 3 ? 1 : 2),
               "pre-union pad source propagation");
+        check(a.holes[0].unverified_reason == (variant == 2   ? "non_circular_pad"
+                                               : variant == 3 ? "missing_endpoint_pad"
+                                                              : ""),
+              "source failure reason classification");
         const double outer = diameter * 1e-6 / 2;
         const double wall = std::get<DrillV1>(m.connections[0].section).wall_um * 1e-6;
         const double expected =
             std::numbers::pi * (2 * 4e-12 * 10e-6 + (2 * outer * wall - wall * wall) * 10e-6);
-        if (variant < 2)
+        if (variant < 2 || variant == 4)
             check(std::abs(*a.holes[0].analytic_union_m3 - expected) <= expected * 1e-12,
                   "independent source disk union plus barrel volume");
         auto mapped = take(map_native_projection(m, products));
         check(mapped.attribution_counts.at("holes").as<std::size_t>() == 1 &&
                   mapped.attribution_counts.at("unassigned_holes").as<std::size_t>() == 0,
               "source-backed positive must reach formal attribution");
+        if (variant == 4) {
+            products.attribution = {};
+            const auto plain = take(map_native_projection(m, products));
+            check(canonical(mapped.mapper) == canonical(plain.mapper) &&
+                      mapped.fraction == plain.fraction && mapped.material == plain.material &&
+                      mapped.materials == plain.materials &&
+                      mapped.layer_volume_m3 == plain.layer_volume_m3,
+                  "Set geometry source diagnostics changed the formal mapping");
+        }
     }
     // Exercise the production importer with synthetic XML, including rejection paths.
     const std::vector<std::pair<std::string, bool>> metadata_cases{

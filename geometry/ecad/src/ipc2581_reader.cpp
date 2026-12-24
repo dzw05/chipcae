@@ -67,7 +67,7 @@ struct Parser {
     struct Pending {
         Via via;
         SourcePoint source_center_m{};
-        std::string layer, spec;
+        std::string layer, spec, source_geometry;
         double diameter = 0, rotation = 0;
         bool oval_transform_supported = true;
         bool plated = true, artwork = false, mirror = false;
@@ -87,7 +87,7 @@ struct Parser {
     std::vector<SideView> side_views;
     std::size_t side_depth = 0;
     std::vector<Pending> pending;
-    std::string set_net;
+    std::string set_net, set_geometry;
     std::set<std::size_t> proven_pin_geometry, paired_pads;
     struct PadDefinitionGeometry {
         std::string owner, layer, primitive;
@@ -589,6 +589,12 @@ struct Parser {
                  ++i)
                 if (!model.layers[i].copper)
                     p.via.dielectric_layers.push_back(i);
+            // Set geometry is the export's source identity link. Attach it only
+            // after resolving the original Hole geometry: it must not replace an
+            // explicit drill diameter or alter fractions/materials.
+            if (p.via.padstack.empty() && !p.source_geometry.empty() &&
+                padstack_counts[p.source_geometry] == 1 && holes.contains(p.source_geometry))
+                p.via.padstack = p.source_geometry;
             model.vias.push_back(std::move(p.via));
         }
         for (const auto& [pair, count] : missing_plating)
@@ -1268,6 +1274,7 @@ struct Parser {
             auto& p = pending.emplace_back();
             p.layer = current_layer;
             p.net = set_net;
+            p.source_geometry = set_geometry;
             p.via.id = value(a, "name");
             p.via.net = p.net;
             p.via.source_line = line_number();
@@ -2190,8 +2197,10 @@ struct Parser {
             pending.back().artwork = true;
         const auto parent = path.size() > 1 ? path[path.size() - 2] : std::string{};
         metadata_start(name, a, parent);
-        if (name == "Set" && parent == "LayerFeature")
+        if (name == "Set" && parent == "LayerFeature") {
             set_net = value(a, "net");
+            set_geometry = value(a, "geometry");
+        }
         if (name == "Pin" && parent == "Package") {
             PadDefinitionGeometry definition;
             definition.owner = package;
@@ -2405,6 +2414,7 @@ struct Parser {
             Pending p;
             p.layer = current_layer;
             p.net = set_net;
+            p.source_geometry = set_geometry;
             p.via.id = value(a, "name");
             p.via.net = p.net;
             p.via.source_line = line_number();
@@ -2725,6 +2735,10 @@ struct Parser {
             package.clear();
         if (n == "Component")
             in_component = false;
+        if (n == "Set") {
+            set_net.clear();
+            set_geometry.clear();
+        }
         if (n == "Hole")
             in_hole = false;
         if (n == "Pad")

@@ -307,17 +307,22 @@ Expected<PreparedInputV1> prepare_inputs(const ManifestV1& m, const fs::path& st
                             2 * via.slot_length_dbu * model.dbu_m * (outer - inner);
         for (auto i : via.dielectric_layers)
             volume += area * model.layers.at(i).thickness_m;
-        bool complete = true;
+        bool missing_endpoint = via.start_layer.empty() || via.end_layer.empty();
+        bool non_circular = false;
+        bool complete = !via.padstack.empty() && !missing_endpoint;
         for (const auto& layer : model.layers) {
             const auto found = pad_sources.find({layer.name, via.padstack, via.net, via.position});
             const Clipper2Lib::Paths64 empty;
             const auto& pads = found == pad_sources.end() ? empty : found->second;
-            if ((layer.name == via.start_layer || layer.name == via.end_layer) && pads.empty())
+            if ((layer.name == via.start_layer || layer.name == via.end_layer) && pads.empty()) {
+                missing_endpoint = true;
                 complete = false;
+            }
             if (pads.empty())
                 continue;
             const auto united = Clipper2Lib::Union(pads, Clipper2Lib::FillRule::NonZero);
             const PadKey key{layer.name, via.padstack, via.net, via.position};
+            non_circular |= unsupported_analytic.contains(key);
             complete &= !unsupported_analytic.contains(key) && pad_radius.contains(key);
             const double radius = pad_radius.contains(key) ? pad_radius.at(key) : 0;
             // Matched source disks are concentric; union counts the largest once.
@@ -343,6 +348,11 @@ Expected<PreparedInputV1> prepare_inputs(const ManifestV1& m, const fs::path& st
         }
         if (complete)
             identity.analytic_union_m3 = volume;
+        else
+            identity.unverified_reason = via.padstack.empty() ? "no_padstack"
+                                         : non_circular       ? "non_circular_pad"
+                                         : missing_endpoint   ? "missing_endpoint_pad"
+                                                              : "other";
         attribution.holes.push_back(std::move(identity));
         std::clog << "VIA_ATTRIBUTION_SOURCE id=" << via.id << " line=" << via.source_line
                   << " complete=" << complete << '\n';
