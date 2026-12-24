@@ -23,3 +23,7 @@ target_sources(chipcae_coupling PRIVATE src/control_channel.cpp)
 target_link_libraries(chipcae_coupling PUBLIC chipcae::io)
 target_sources(chipcae_coupling PRIVATE src/run_control.cpp)
 target_sources(chipcae_coupling PRIVATE src/residual_decimator.cpp)
+
+if(CHIPCAE_ENABLE_JSONCONS AND NOT TARGET chipcae_trace_reader)
+    add_subdirectory(trace_reader)
+endif()
