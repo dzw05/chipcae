@@ -753,13 +753,6 @@ Json Ledger::accept(const Json& c) {
     }
     const auto case_bytes = canonical(c.at("case"));
     store_.install("objects/" + text(a, "run_id") + "/case.json", case_bytes, "input-snapshot");
-    if (c.contains("input.native")) {
-        const auto native = native_entry_bytes(c);
-        const auto native_ref = "objects/" + text(a, "run_id") + "/input.native";
-        store_.install(native_ref, native, "native-input");
-        next["attempt"]["native_input_ref"] = native_ref;
-        next["attempt"]["native_input_sha256"] = jobmgr::sha256_hex(native);
-    }
     Json intent_record = Json::object();
     for (const auto* k : {"schema",
                           "project_id",
@@ -779,6 +772,13 @@ Json Ledger::accept(const Json& c) {
     const auto intent_hash = jobmgr::sha256_hex(intent);
     store_.install("objects/" + text(a, "run_id") + "/intent.json", intent, "intent");
     next = state_;
+    if (c.contains("input.native")) {
+        const auto native = native_entry_bytes(c);
+        const auto native_ref = "objects/" + text(a, "run_id") + "/input.native";
+        store_.install(native_ref, native, "native-input");
+        next["attempt"]["native_input_ref"] = native_ref;
+        next["attempt"]["native_input_sha256"] = jobmgr::sha256_hex(native);
+    }
     next["attempt"]["intent_sha256"] = intent_hash;
     next["attempt"]["case_sha256"] = jobmgr::sha256_hex(case_bytes);
     Json execute = envelope(c, "reserved");
