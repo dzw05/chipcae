@@ -1,4 +1,5 @@
 """Run the production CLI with deterministic STEP and empty-slice seams."""
+import json
 import shutil
 import subprocess
 import sys
@@ -67,3 +68,22 @@ with tempfile.TemporaryDirectory() as tmp:
     # Assembly alone translates report publication failure to INTERNAL.
     check(run('--accept-b-tier', '--report', str(a.root)), 1)
     assert not a.output.exists()
+
+    # Synthetic IPC mask must survive assembly export and resolve as an attach target.
+    a.document['parts'] = []
+    board = a.root / 'board.xml'
+    xml = board.read_text().replace('<Stackup>', '<Layer name="B.Mask" layerFunction="SOLDERMASK"/><Stackup>')
+    xml = xml.replace('</StackupGroup>', '<StackupLayer layerOrGroupRef="B.Mask" thickness="0.010" sequence="3"/></StackupGroup>')
+    board.write_text(xml)
+    (a.root / 'map.json').write_text(json.dumps({
+        'FR4': 'fr4_eq', 'copper': 'copper', 'layer:B.Mask': 'fr4_eq'}))
+    a.save()
+    check(run("--accept-b-tier"), 0)
+    assert [layer['name'] for layer in a.stack()['layers']] == ['F.Cu', 'Core', 'B.Cu', 'B.Mask']
+    a.output.unlink()
+    part = a.part('mask-attached', step='empty.step', body='empty-body')
+    part['placement']['attach'] = 'layer:B.Mask@top'
+    a.save()
+    check(run(), 7)
+    # The empty-slice failure proves attach lookup passed without manufacturing geometry.
+    assert any(d['defect_id'] == 'mask-attached/no_slabs' for d in a.defects()['defects'])
