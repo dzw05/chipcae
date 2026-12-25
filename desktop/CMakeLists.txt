@@ -258,3 +258,7 @@ if(CHIPCAE_BUILD_TESTS)
     set_tests_properties(desktop_assembly_import PROPERTIES TIMEOUT 30
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
+
+if(CHIPCAE_BUILD_TESTS)
+    add_subdirectory(screen_revision_editor)
+endif()

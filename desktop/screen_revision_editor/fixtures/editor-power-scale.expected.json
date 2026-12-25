@@ -1,0 +1,146 @@
+{
+  "scale": {
+    "ok": true,
+    "rows": [
+      {
+        "die_id": "D1",
+        "power_W": 0.16,
+        "background_W": 0.1,
+        "spots": [
+          {
+            "spot_id": "S1",
+            "power_W": 0.06
+          }
+        ]
+      },
+      {
+        "die_id": "D2",
+        "power_W": 0,
+        "background_W": 0,
+        "spots": []
+      }
+    ],
+    "total_W": 0.16
+  },
+  "clear": {
+    "ok": true,
+    "rows": [
+      {
+        "die_id": "D1",
+        "power_W": 0,
+        "background_W": 0,
+        "spots": []
+      },
+      {
+        "die_id": "D2",
+        "power_W": 0,
+        "background_W": 0,
+        "spots": []
+      }
+    ],
+    "total_W": 0
+  },
+  "repower_unspecified": {
+    "ok": false,
+    "rows": null,
+    "total_W": null,
+    "case": null
+  },
+  "repower_uniform": {
+    "ok": true,
+    "rows": [
+      {
+        "die_id": "D1",
+        "power_W": 0.08,
+        "background_W": 0.08,
+        "spots": []
+      },
+      {
+        "die_id": "D2",
+        "power_W": 0,
+        "background_W": 0,
+        "spots": []
+      }
+    ],
+    "total_W": 0.08
+  },
+  "repower_spots": {
+    "ok": true,
+    "rows": [
+      {
+        "die_id": "D1",
+        "power_W": 0.08,
+        "background_W": 0.06,
+        "spots": [
+          {
+            "spot_id": "S2",
+            "power_W": 0.02
+          }
+        ]
+      },
+      {
+        "die_id": "D2",
+        "power_W": 0,
+        "background_W": 0,
+        "spots": []
+      }
+    ],
+    "total_W": 0.08
+  },
+  "move_valid": {
+    "ok": true,
+    "rows": [
+      {
+        "die_id": "D1",
+        "power_W": 0.08,
+        "background_W": 0.05,
+        "spots": [
+          {
+            "spot_id": "S1",
+            "power_W": 0.03
+          }
+        ]
+      },
+      {
+        "die_id": "D2",
+        "power_W": 0,
+        "background_W": 0,
+        "spots": []
+      }
+    ],
+    "active_spot": {
+      "die_id": "D1",
+      "spot_id": "S1",
+      "rect_um": [
+        22,
+        32,
+        62,
+        72
+      ],
+      "power_W": 0.03
+    }
+  },
+  "transfer_uniform": {
+    "ok": true,
+    "rows": [
+      {
+        "die_id": "D1",
+        "power_W": 0.04,
+        "background_W": 0.025,
+        "spots": [
+          {
+            "spot_id": "S1",
+            "power_W": 0.015
+          }
+        ]
+      },
+      {
+        "die_id": "D2",
+        "power_W": 0.04,
+        "background_W": 0.04,
+        "spots": []
+      }
+    ],
+    "total_W": 0.08
+  }
+}
