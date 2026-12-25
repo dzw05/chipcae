@@ -7,7 +7,7 @@ function(register_assembly_tests)
     list(SORT assembly_cpp_tests)
     list(SORT assembly_python_tests)
     set(assembly_test_sources ${assembly_cpp_tests} ${assembly_python_tests})
-    set(json_writer_tests stack_writer_empty_body stack_writer_outline_polyset stack_writer_roundtrip)
+    set(json_writer_tests stack_writer_empty_body stack_writer_outline_polyset stack_writer_roundtrip stack_writer_source_side_roundtrip)
     foreach(source IN LISTS assembly_test_sources)
         get_filename_component(stem "${source}" NAME_WE)
         get_filename_component(extension "${source}" LAST_EXT)
@@ -57,7 +57,7 @@ endif()
 
 # Match the production writer's configured JSON support in its test translation units.
 if(CHIPCAE_ENABLE_JSONCONS)
-    foreach(test assembly_parts_summary stack_writer_empty_body stack_writer_outline_polyset stack_writer_roundtrip step_defect_mapping import_assembly_error_mapping assembly_placement_policy)
+    foreach(test assembly_parts_summary stack_writer_empty_body stack_writer_outline_polyset stack_writer_roundtrip stack_writer_source_side_roundtrip step_defect_mapping import_assembly_error_mapping assembly_placement_policy)
         target_compile_definitions(chipcae_autotest_tests_integration_import_assembly_${test}
             PRIVATE CHIPCAE_ENABLE_JSONCONS=1)
         target_link_libraries(chipcae_autotest_tests_integration_import_assembly_${test}
