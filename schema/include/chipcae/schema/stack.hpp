@@ -51,6 +51,7 @@ struct Layer {
     std::vector<Inclusion> regions;
     std::optional<CopperSpec> copper;
     GradingMode grading_mode = GradingMode::Monotone;
+    std::string source_side{}; // Source layer provenance, independent of numeric attach faces.
 };
 struct StackModel {
     std::string id, unit = "m", symmetry, package_type;

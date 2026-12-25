@@ -211,6 +211,8 @@ struct Parser {
         layer_index.clear();
         for (std::size_t i = 0; i < model.layers.size(); ++i) {
             auto& layer = model.layers[i];
+            if (auto side = layer_sides.find(layer.name); side != layer_sides.end())
+                layer.source_side = side->second;
             auto d = layer_defs.find(layer.name);
             if (d != layer_defs.end()) {
                 if (layer.function.empty())
@@ -496,6 +498,7 @@ struct Parser {
     std::vector<std::string> path;
     std::map<std::string, std::size_t> layer_index;
     std::map<std::string, std::pair<std::string, bool>> layer_defs;
+    std::map<std::string, std::string> layer_sides;
     double units_to_m = 1e-3;
     std::string current_layer;
     struct Trace {
@@ -1483,6 +1486,12 @@ struct Parser {
             current_layer.clear();
         } else if (name == "Layer") {
             definition_layer = value(a, "name");
+            const auto side = value(a, "side");
+            if (side == "TOP" || side == "BOTTOM" || side == "INTERNAL" || side == "ALL" ||
+                side == "NONE" || side == "BOTH")
+                layer_sides[definition_layer] = side;
+            else
+                layer_sides.erase(definition_layer);
             const char* n = attr(a, "name");
             const char* f = attr(a, "layerFunction");
             if (n && f)

@@ -461,7 +461,19 @@ int main() {
         cell.fraction = 0.25;
         cell.via_count = 1;
         model.via_fractions.push_back(cell);
+        auto emit_indices = [&](const char* stage) {
+            std::cout << "VIA_REMAP {\"stage\":\"" << stage << "\",\"dielectric_layers\":[";
+            const auto& indices = model.vias.front().dielectric_layers;
+            for (std::size_t i = 0; i < indices.size(); ++i)
+                std::cout << (i ? "," : "") << indices[i];
+            std::cout << "],\"via_fraction_layers\":[";
+            for (std::size_t i = 0; i < model.via_fractions.size(); ++i)
+                std::cout << (i ? "," : "") << model.via_fractions[i].layer;
+            std::cout << "]}\n";
+        };
+        emit_indices("before");
         restore(model, tmp.write("first.json", mapping(R"("layer:Second":"mask_eq")")));
+        emit_indices("partial");
         require(names(model) == std::vector<std::string>{"Second", "F.Cu", "Core", "B.Cu"},
                 "partial equal-position restoration");
         require(model.vias.front().dielectric_layers == std::vector<std::size_t>{2} &&
@@ -473,6 +485,7 @@ int main() {
         require(names(model) == expected, "later restoration must use original capture slots");
         restore(model, full);
         require(names(model) == expected, "repeat restoration must preserve order and count");
+        emit_indices("full_and_repeated");
         const auto& after = model.vias.front();
         require(after.dielectric_layers == std::vector<std::size_t>{3} &&
                     model.via_fractions.front().layer == 3,

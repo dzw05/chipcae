@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<!-- Synthetic reader fixture; not a complete manufacturing exchange file. -->
+<IPC-2581 revision="C"><Ecad><CadHeader units="MILLIMETER"/><CadData>
+  <Layer name="top_mask" layerFunction="SOLDERMASK" side="TOP"/>
+  <Layer name="core" layerFunction="DIELECTRIC" side="INTERNAL"/>
+  <Layer name="bottom_mask" layerFunction="SOLDERMASK" side="BOTTOM"/>
+  <Layer name="both_mask" layerFunction="SOLDERMASK" side="BOTH"/>
+  <Stackup><StackupGroup name="synthetic">
+    <StackupLayer layerOrGroupRef="top_mask" thickness="0.010"/>
+    <StackupLayer layerOrGroupRef="core" thickness="0.100" matDes="FR4"/>
+    <StackupLayer layerOrGroupRef="bottom_mask" thickness="0.010"/>
+    <StackupLayer layerOrGroupRef="both_mask" thickness="0.010"/>
+  </StackupGroup></Stackup>
+  <Step name="synthetic"><Profile><Polygon><PolyBegin x="0" y="0"/>
+    <PolyStepSegment x="10" y="0"/><PolyStepSegment x="10" y="10"/>
+    <PolyStepSegment x="0" y="10"/>
+  </Polygon></Profile></Step>
+</CadData></Ecad></IPC-2581>
