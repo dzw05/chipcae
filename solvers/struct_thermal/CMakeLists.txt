@@ -32,7 +32,7 @@ if(CHIPCAE_BUILD_TESTS)
             LABELS "struct_thermal;numerical;module;owner:M3" TIMEOUT 120
             ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
     endfunction()
-    foreach(name operators limits mapping rb1)
+    foreach(name operators limits mapping rb1 assemble_defaults)
         add_executable(test_struct_${name} tests/${name}.cpp)
         target_link_libraries(test_struct_${name} PRIVATE chipcae::struct_thermal)
         chipcae_set_warnings(test_struct_${name})

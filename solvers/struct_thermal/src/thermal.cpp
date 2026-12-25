@@ -8,6 +8,7 @@
 #include <limits>
 #include <optional>
 #include <sstream>
+#include <stdexcept>
 
 namespace chipcae::solvers::struct_thermal {
 namespace detail {
@@ -104,7 +105,28 @@ void collect(const Level& a, V source, V rhs, V x, GlobalReduction& red, Result&
 }
 } // namespace
 
+std::optional<mesh::Error> normalize_boundaries(Problem& p) {
+    if (p.boundaries.empty() && !p.surface_sources.empty())
+        return mesh::Error{"boundary", "surface sources require six explicit declarations"};
+    if (p.boundaries.empty()) {
+        p.boundaries.resize(6, {BoundaryKind::adiabatic, 0, 0});
+        p.boundaries[4] = {BoundaryKind::fixed, p.bottom_K, 0};
+        p.boundaries[5] = {BoundaryKind::convective, p.ambient_K, p.h};
+    }
+    return validate_boundaries(p);
+}
+
 void assemble(const Problem& p, Level& a, V source, V rhs, Operator op) {
+    // Legacy direct callers use the same six-face defaults as solve_impl.
+    if (p.boundaries.empty()) {
+        Problem normalized = p;
+        if (auto e = normalize_boundaries(normalized))
+            throw std::invalid_argument(e->path + ": " + e->reason);
+        assemble(normalized, a, source, rhs, op);
+        return;
+    }
+    if (auto e = validate_boundaries(p))
+        throw std::invalid_argument(e->path + ": " + e->reason);
     const auto& g = a.grid;
     Timer stage(detailed(g.timing), "axes");
     auto x = upload(p.x), y = upload(p.y), z = upload(p.z);
@@ -279,13 +301,8 @@ mesh::Expected<Result> solve(const Problem& input, const Options& o) {
 
 mesh::Expected<Result> detail::solve_impl(const Problem& input, const Options& o, Timing* timing) {
     Problem p = input;
-    if (p.boundaries.empty() && !p.surface_sources.empty())
-        return mesh::Error{"boundary", "surface sources require six explicit declarations"};
-    if (p.boundaries.empty()) {
-        p.boundaries.resize(6, {BoundaryKind::adiabatic, 0, 0});
-        p.boundaries[4] = {BoundaryKind::fixed, p.bottom_K, 0};
-        p.boundaries[5] = {BoundaryKind::convective, p.ambient_K, p.h};
-    }
+    if (auto e = detail::normalize_boundaries(p))
+        return *e;
     if (auto e = validate(p, o))
         return *e;
     bool anchored = std::any_of(p.boundaries.begin(), p.boundaries.end(), [](auto bc) {
