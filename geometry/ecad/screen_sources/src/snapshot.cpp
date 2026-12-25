@@ -159,6 +159,11 @@ Object snapshot(Object& state, const Object& r, const Rules& rules) {
     Object out = reply;
     out["history_unchanged"] = history_unchanged;
     out["eligible"] = false;
+    // A bound digest describes this preparatory input, never a formal lock or evidence.
+    out["lock_digest_semantics"] = Object::parse(
+        R"({"scope":"current-preparatory-input-only","formal_lock":false,"formal_evidence":false})");
+    out["lock_digest_semantics"]["origin"] =
+        r.contains("checker_lock_sha256") ? "caller-supplied" : "defaulted";
     if (r.contains("upstream_mW"))
         out["upstream_mW"] = r.at("upstream_mW");
     if (reply.contains("background_W")) {
