@@ -8,7 +8,7 @@ int main(int argc, char** argv) {
     std::ifstream input(argv[1]);
     std::string text{std::istreambuf_iterator<char>(input), {}};
     auto vectors = Object::parse(text);
-    Object request;
+    Object request = Object::null();
     for (const auto& test : vectors.array_range()) {
         for (const auto& step : test.at("steps").array_range()) {
             if (step.at("request").at("op") == "build_snapshot") {
