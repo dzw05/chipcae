@@ -43,3 +43,8 @@ PID 实例与已领取句柄（本轮隔离增量）：
 - iso_claimed_superseded：A receive 保存句柄，A 完成发布后正式提交 B，旧句柄 authorize_start 拒收；无 Store 对照放行。
 - iso_claimed_ok：同一正式后继路径当前 B 领取并获准开始。
 - iso_claim_race：BLOCKED，尚未实现持久开始许可与正式取代互斥，不注册伪绿竞争测试。上述顺序拒收不代表原子性保证。
+
+Atomic start contract regressions (1226, RED / BLOCKED):
+- iso_start_channel_missing: real fork/exec with material/Store FDs only must reject start.
+- iso_start_authorized_persisted: a successful start must survive Store reopen as start_authorized.
+These are failing contract probes, not delivered atomic authorization or iso_claim_race.
