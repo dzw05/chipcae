@@ -402,6 +402,7 @@ def main():
         spacing = min(layer['thickness'] for layer in mesh_stack['layers'])
         for layer in mesh_stack['layers']:
             layer['n_elem_min'] = math.ceil(layer['thickness'] / spacing)
+            layer['grading'] = 1.0
         mesh_path = root / 'odb/mesh.stack.json'
         write(mesh_path, mesh_stack)
         result = run_step('odb/preview', [previewer, mesh_path, '-o', root / 'preview',
