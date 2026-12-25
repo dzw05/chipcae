@@ -19,7 +19,7 @@ int main() {
     try {
         expect(fs::create_directory(root), "fresh root");
         Preparation p{
-            R"({"schema":"screen/1","project_id":"P","task_id":"T","design_id":"D","request_id":"R","attempt_id":"A","attempt_no":1,"generation":"G","run_id":"run","input_hash":"synthetic","command_hash":"synthetic"})",
+            R"({"schema":"screen/1","project_id":"P","task_id":"T","design_id":"D","request_id":"R","attempt_id":"A","attempt_no":1,"generation":"G","run_id":"run","input_hash":"synthetic","command_hash":"synthetic","process_instance":"ledger-instance","intent_sha256":"ledger-intent"})",
             {}};
         auto input = [&](const char* name) {
             auto d = root / name;
@@ -41,6 +41,26 @@ int main() {
                "analytic peak A");
         expect(read(good / "artifacts/dies.csv").find("B,300.25") != std::string::npos,
                "analytic peak B");
+        expect(read(good / "native-start.json").find("ledger-instance") != std::string::npos,
+               "ledger instance preserved");
+        expect(read(good / "native-start.synced").find("ledger-intent") != std::string::npos,
+               "ledger intent preserved");
+        for (const char* invalid : {"truncated", "trailing", "duplicate-die"}) {
+            auto d = input(invalid);
+            if (std::string(invalid) == "truncated")
+                std::ofstream(d / "input.native") << "3 1";
+            else if (std::string(invalid) == "trailing")
+                std::ofstream(d / "input.native", std::ios::app) << " garbage";
+            else {
+                auto bytes = read(d / "input.native");
+                bytes.replace(bytes.find("B 2"), 1, "A");
+                std::ofstream(d / "input.native") << bytes;
+            }
+            expect(!execute_preparation(d, p), "Reader rejects invalid input");
+            expect(!fs::exists(d / "native-start.json") && !fs::exists(d / "native-start.synced"),
+                   "no start before Reader validation");
+            expect(fs::exists(d / "failure.json"), "structured rejection");
+        }
         expect(!execute_preparation(good, p), "duplicate claim");
         for (const char* file : {"native-start.json", "native-start.synced", "receipt.json"}) {
             auto d = input(file);
@@ -61,7 +81,7 @@ int main() {
             expect(!fs::exists(d / "artifacts/field.native"),
                    "no numerical solve after sync failure");
         }
-        std::cout << "preparation checks passed; 位置待裁：需改 struct_thermal 内部钩子，白名单外; "
+        std::cout << "preparation checks passed; "
                      "formal acceptance UNVERIFIED\n";
         fs::remove_all(root);
     } catch (const std::exception& e) {

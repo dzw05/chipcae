@@ -6,6 +6,13 @@
 #include <mutex>
 #include <sstream>
 namespace chipcae::screen::native_v1 {
+void validate_product(const std::filesystem::path& input) {
+    Options options;
+    options.max_cells = 1000000;
+    Reader in(input.c_str());
+    auto frame = grid(in, options.max_cells);
+    (void)problem(in, frame, options.max_cells);
+}
 std::string solve_product(const std::filesystem::path& input, const std::filesystem::path& output) {
     static std::mutex stream_mutex;
     std::lock_guard lock(stream_mutex);

@@ -12,6 +12,7 @@
 
 namespace chipcae::screen::native_v1 {
 using json = jsoncons::json;
+void validate_product(const std::filesystem::path&);
 std::string solve_product(const std::filesystem::path&, const std::filesystem::path&);
 namespace {
 void check(bool ok, const char* what) {
@@ -69,7 +70,9 @@ json claim_binding(const Preparation& p) {
                             "generation",
                             "run_id",
                             "input_hash",
-                            "command_hash"})
+                            "command_hash",
+                            "process_instance",
+                            "intent_sha256"})
         if (!b.contains(key) || !b[key].is_string() || b[key].as<std::string>().empty())
             throw std::invalid_argument("missing string identity");
     if (!b.contains("attempt_no") || !b["attempt_no"].is_uint64() ||
@@ -104,14 +107,10 @@ bool execute_preparation(const std::filesystem::path& attempt, const Preparation
                 check(errno == ENOENT, "output preflight");
             }
             auto b = claim_binding(p);
+            validate_product(attempt / "input.native");
             auto start = b;
             start["event"] = "native_solve_started";
             start["pid"] = static_cast<int64_t>(::getpid());
-            timespec ts{};
-            check(::clock_gettime(CLOCK_MONOTONIC, &ts) == 0, "process clock");
-            start["process_instance"] = std::to_string(::getpid()) + ":" +
-                                        std::to_string(ts.tv_sec) + ":" +
-                                        std::to_string(ts.tv_nsec);
             start["solver_version"] = "struct_thermal-main-product/1";
             const auto now = std::time(nullptr);
             std::tm utc{};
@@ -126,7 +125,6 @@ bool execute_preparation(const std::filesystem::path& attempt, const Preparation
             synced["process_instance"] = start["process_instance"];
             synced["start_sha256"] = hash(bytes);
             install(dir.value, "native-start.synced", synced.to_string(), p);
-            // 待裁：位置需移进 struct_thermal 内部钩子，白名单外；不计正式通过。
             check(::mkdirat(dir.value, "artifacts", 0700) == 0, "artifacts mkdir");
             const auto csv =
                 solve_product(attempt / "input.native", attempt / "artifacts/field.native");
