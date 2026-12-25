@@ -1,0 +1,6 @@
+add_library(chipcae_trace_reader ../src/trace_reader.cpp)
+add_library(chipcae::trace_reader ALIAS chipcae_trace_reader)
+target_compile_features(chipcae_trace_reader PUBLIC cxx_std_20)
+target_include_directories(chipcae_trace_reader PUBLIC ../include)
+target_link_libraries(chipcae_trace_reader PRIVATE jsoncons)
+chipcae_set_warnings(chipcae_trace_reader)
