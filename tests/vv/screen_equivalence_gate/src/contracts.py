@@ -72,7 +72,7 @@ def validate_case(request):
         return dict(status='REJECTED', reason=str(error))
 
 
-def load_locks(request):
+def load_locks(request, trust=None):
     """A label alone is never a signed method lock."""
     result = dict(dispatch=False, eligible=False, status='UNVERIFIED')
     try:
@@ -91,6 +91,39 @@ def load_locks(request):
             raise ValueError('capability')
         # Signature validation is supplied by a controlled trust adapter, never a JSON boolean.
         result['reason'] = 'independent signature verification adapter unavailable'
+        if trust is not None:
+            return _verify_lock(request, trust, digest, result)
     except (ValueError, KeyError, TypeError) as error:
         result['reason'] = str(error)
+        if trust is not None:
+            result['code'] = ('INPUT_INVALID' if isinstance(error, (KeyError, TypeError))
+                              else 'INTEGRITY_FAILED')
+    return result
+
+
+def _verify_lock(request, trust, digest, result):
+    from trust import TrustError, signed_message
+    try:
+        entries = request.get('signatures', [])
+        selected = [entry for entry in entries
+                    if (entry['method'], entry['capability_version']) ==
+                    (request['method'], request['capability_version'])]
+        if not selected:
+            raise TrustError('UNSUPPORTED', 'missing signature index')
+        if len(selected) != 1:
+            raise TrustError('INTEGRITY_FAILED', 'duplicate signature index')
+        entry = selected[0]
+        if entry['sha256'] != digest:
+            raise TrustError('INTEGRITY_FAILED', 'signature index digest')
+        identities = trust.verify(signed_message(request['method'], request['capability_version'], digest),
+                                  entry['signatures'])
+        if len(identities) != 2 or {i['role'] for i in identities} != {'solver', 'verifier'}:
+            raise TrustError('UNSUPPORTED', 'missing independent roles')
+        if len({i['identity'] for i in identities}) != 2 or len({i['key'] for i in identities}) != 2:
+            raise TrustError('UNSUPPORTED', 'non-independent signers')
+        result.update(status='SIGNED', reason='independent signatures verified')
+    except KeyError as error:
+        result.update(code='INPUT_INVALID', reason=str(error))
+    except Exception as error:
+        result.update(code=getattr(error, 'code', 'INTEGRITY_FAILED'), reason=str(error))
     return result
