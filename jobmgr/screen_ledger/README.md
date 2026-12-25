@@ -108,3 +108,27 @@ joins workers, releasing blocked reads. No timeout or independent ledger lock is
 
 The 200-round supersede race and broken-control validation remain unimplemented;
 this implementation must not be treated as completed atomicity acceptance.
+
+### Authenticated raw native input
+
+Preview and submit may carry the optional top-level `input.native` object:
+`{"encoding":"hex","bytes":"3320312031..."}`. `bytes` is the complete file as
+lowercase hexadecimal pairs, including whitespace, NULs and any trailing bytes.
+Hex has a simple strict decoder and does not interpret input as Unicode or trust
+caller-selected filesystem paths. It costs twice the raw size on the wire.
+
+Compute `input_hash` with `submission_identity(command)`: its existing `input`
+domain payload contains the canonical case and a files array. For native input,
+that array has exactly `{"name":"input.native","sha256":SHA256(decoded bytes)}`.
+Without the entry it remains the original empty array; physics identity is unchanged.
+Preview and submit must carry the same entry and identity. Legacy launch remains
+supported; verified/start launches reject absent entries rather than manufacture
+native input from JSON. The installed raw object and its digest are authenticated
+by the attempt record and material digest. Decoded native size is limited to 512 MiB.
+The pre-existing handoff transport also has an 8 MiB material limit; this change
+does not certify acceptance of every input below the raw size ceiling.
+
+Real Reader tests can be enabled with `SCREEN_READER_ROOT` pointing at a read-only
+solver checkout and `Kokkos_DIR` at its dependency. They include that checkout's
+unmodified `solvers/struct_thermal/src/product.cpp`, renaming only the CLI symbol
+in the test translation unit, as the solver's native adapter already does.

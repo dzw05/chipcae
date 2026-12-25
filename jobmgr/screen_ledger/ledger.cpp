@@ -514,7 +514,7 @@ void Ledger::validate_input(const Json& c) const {
         canonical_case(checked.at("case")) != canonical_case(c.at("case")))
         throw Rejection(
             "INTEGRITY_FAILED", "case", "", "/case", "validate operation changed submitted case");
-    const auto actual = input_identity(c.at("case"));
+    const auto actual = submission_identity(c);
     for (const auto* k : {"input_hash", "physics_hash"})
         if (actual.at(k) != c.at(k))
             throw Rejection("INTEGRITY_FAILED",
@@ -670,6 +670,12 @@ Json Ledger::accept(const Json& c) {
                         "preview context differs from sealed plan");
     if (!adapters_.launch && !(adapters_.launch_verified || adapters_.launch_start))
         throw Rejection("UNSUPPORTED", "task", task, "/method", "execution adapter unavailable");
+    if ((adapters_.launch_verified || adapters_.launch_start) && !c.contains("input.native"))
+        throw Rejection("INPUT_INVALID",
+                        "file",
+                        "input.native",
+                        "/input.native",
+                        "native launch requires authenticated raw input");
     Json a = c;
     a["snapshot"] = snapshot;
     a["case_definition"] = c.at("case");
@@ -747,6 +753,13 @@ Json Ledger::accept(const Json& c) {
     }
     const auto case_bytes = canonical(c.at("case"));
     store_.install("objects/" + text(a, "run_id") + "/case.json", case_bytes, "input-snapshot");
+    if (c.contains("input.native")) {
+        const auto native = native_entry_bytes(c);
+        const auto native_ref = "objects/" + text(a, "run_id") + "/input.native";
+        store_.install(native_ref, native, "native-input");
+        next["attempt"]["native_input_ref"] = native_ref;
+        next["attempt"]["native_input_sha256"] = jobmgr::sha256_hex(native);
+    }
     Json intent_record = Json::object();
     for (const auto* k : {"schema",
                           "project_id",
@@ -799,11 +812,8 @@ Json Ledger::accept(const Json& c) {
     if ((adapters_.launch_verified || adapters_.launch_start)) {
         next["attempt"]["start_channel_required"] = static_cast<bool>(adapters_.launch_start);
         Json m = next.at("attempt");
-        // Isolation converter v1: canonical verified case, no new identity algorithm.
-        const auto native = canonical(canonical_case(c.at("case")));
-        next["attempt"]["native_input_sha256"] = jobmgr::sha256_hex(native);
         m["native_input_sha256"] = next["attempt"].at("native_input_sha256");
-        m["native_bytes"] = native;
+        m["native_entry"] = c.at("input.native");
         m["intent_bytes"] = store_.read("objects/" + text(a, "run_id") + "/intent.json");
         m["request_bytes"] = store_.read(execution_ref);
         if (jobmgr::sha256_hex(text(m, "intent_bytes")) != intent_hash ||

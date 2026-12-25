@@ -202,7 +202,8 @@ void validate_envelope(const Json& c) {
              "capability_version",
              "object_map_version",
              "method",
-             "checker_lock_sha256"});
+             "checker_lock_sha256",
+             "input.native"});
         if (op == "submit")
             add({"preview_sha256"});
     } else if (op == "cancel" || op == "status")
@@ -231,7 +232,8 @@ void validate_envelope(const Json& c) {
         if (!allowed.contains(std::string(p.key())))
             fail("INPUT_INVALID", "/" + std::string(p.key()), "unknown key");
     for (const auto& k : allowed)
-        if (k != "field" && !(op == "capabilities" && k == "generation") && !c.contains(k))
+        if (k != "input.native" && k != "field" && !(op == "capabilities" && k == "generation") &&
+            !c.contains(k))
             fail("INPUT_INVALID", "/" + k, "required key absent");
     for (const auto* k : {"task_id",
                           "attempt_id",

@@ -205,3 +205,30 @@ if(CHIPCAE_BUILD_TESTS)
     add_test(NAME iso_export_leaf_configure COMMAND cmake -P "${CMAKE_CURRENT_BINARY_DIR}/export_leaf.cmake")
     set_tests_properties(iso_export_leaf_configure PROPERTIES LABELS "screen;M6;tierA" TIMEOUT 900)
 endif()
+
+if(CHIPCAE_BUILD_TESTS)
+    set(SCREEN_READER_ROOT "" CACHE PATH "Read-only struct_thermal repository for native entry tests")
+    if(SCREEN_READER_ROOT)
+    find_package(Kokkos 4.3 REQUIRED)
+    include("${SCREEN_READER_ROOT}/cmake/ChipcaeWarnings.cmake")
+    add_library(screen_native_reader_model STATIC
+        "${SCREEN_READER_ROOT}/solvers/struct_thermal/src/thermal.cpp"
+        "${SCREEN_READER_ROOT}/solvers/struct_thermal/src/multigrid.cpp"
+        "${SCREEN_READER_ROOT}/solvers/struct_thermal/src/audit.cpp")
+    target_compile_features(screen_native_reader_model PUBLIC cxx_std_20)
+    target_include_directories(screen_native_reader_model PUBLIC
+        "${SCREEN_READER_ROOT}/solvers/struct_thermal/include"
+        "${SCREEN_READER_ROOT}/core/include" "${SCREEN_READER_ROOT}/schema/include")
+    target_link_libraries(screen_native_reader_model PUBLIC Kokkos::kokkos)
+    add_executable(screen_ledger_iso_native_entry tests/iso_native_entry.cpp)
+    target_link_libraries(screen_ledger_iso_native_entry PRIVATE screen_ledger screen_native_reader_model)
+    target_compile_definitions(screen_ledger_iso_native_entry PRIVATE
+        SCREEN_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+        SCREEN_TEST_EXECUTOR="$<TARGET_FILE:screen_ledger_test_executor>")
+    target_compile_definitions(screen_ledger_iso_native_entry PRIVATE SCREEN_READER_SOURCE="${SCREEN_READER_ROOT}/solvers/struct_thermal/src/product.cpp")
+    foreach(mode reader_ok byte_flip missing oversize legacy_hash)
+        add_test(NAME iso_native_entry_${mode} COMMAND screen_ledger_iso_native_entry ${mode})
+        set_tests_properties(iso_native_entry_${mode} PROPERTIES LABELS "screen;M6;tierA" TIMEOUT 60)
+    endforeach()
+    endif()
+endif()

@@ -83,7 +83,9 @@ VerifiedSubmission receive(int material_fd, int trusted_store_fd) {
     require(text(m, "schema") == "screen/1");
     require(jobmgr::sha256_hex(text(m, "intent_bytes")) == text(m, "intent_sha256"));
     require(jobmgr::sha256_hex(text(m, "request_bytes")) == text(m, "request_sha256"));
-    auto native = text(m, "native_bytes");
+    Json command = Json::object();
+    command["input.native"] = m.at("native_entry");
+    auto native = native_entry_bytes(command);
     if (jobmgr::sha256_hex(native) != text(m, "native_input_sha256"))
         throw Rejection("INTEGRITY_FAILED",
                         "file",

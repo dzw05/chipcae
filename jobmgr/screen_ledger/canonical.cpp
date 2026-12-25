@@ -190,6 +190,48 @@ Json canonical_command(Json value) {
     }
     return value;
 }
+void check_native_size(std::uint64_t bytes) {
+    if (bytes > 512ULL * 1024 * 1024)
+        throw Rejection("INPUT_INVALID",
+                        "file",
+                        "input.native",
+                        "/input.native",
+                        "native input exceeds 512 MiB");
+}
+std::string native_entry_bytes(const Json& command) {
+    const auto& entry = command.at("input.native");
+    if (!entry.is_object() || entry.size() != 2 || text(entry, "encoding") != "hex" ||
+        !entry.contains("bytes") || !entry.at("bytes").is_string())
+        throw Rejection("INPUT_INVALID",
+                        "file",
+                        "input.native",
+                        "/input.native",
+                        "expected encoding hex and bytes string");
+    const auto hex = entry.at("bytes").as<std::string_view>();
+    check_native_size(hex.size() / 2);
+    if (hex.size() % 2 || hex.find_first_not_of("0123456789abcdef") != std::string_view::npos)
+        throw Rejection("INPUT_INVALID",
+                        "file",
+                        "input.native",
+                        "/input.native/bytes",
+                        "expected lowercase hex pairs");
+    std::string raw;
+    raw.reserve(hex.size() / 2);
+    const std::string_view digits = "0123456789abcdef";
+    for (std::size_t i = 0; i < hex.size(); i += 2)
+        raw += static_cast<char>((digits.find(hex[i]) << 4) | digits.find(hex[i + 1]));
+    return raw;
+}
+Json submission_identity(const Json& command) {
+    Json files = Json::array();
+    if (command.contains("input.native")) {
+        Json entry = Json::object();
+        entry["name"] = "input.native";
+        entry["sha256"] = jobmgr::sha256_hex(native_entry_bytes(command));
+        files.push_back(entry);
+    }
+    return input_identity(command.at("case"), files);
+}
 Json input_identity(Json c, Json files) {
     c = canonical_case(std::move(c));
     Json payload = Json::object();
