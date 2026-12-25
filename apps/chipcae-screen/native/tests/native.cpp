@@ -1,8 +1,10 @@
 #include "native.hpp"
 
+#include <chipcae/io/file_sha256.hpp>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <sys/wait.h>
 #include <unistd.h>
 using namespace chipcae::screen::native_v1;
 namespace fs = std::filesystem;
@@ -13,6 +15,26 @@ void expect(bool b, const char* message) {
 std::string read(const fs::path& p) {
     std::ifstream f(p);
     return {std::istreambuf_iterator<char>(f), {}};
+}
+bool isolated_execute(const fs::path& attempt, const Preparation& p) {
+    // Product owns a per-call Kokkos ScopeGuard; isolate each invocation so a
+    // finalized Kokkos runtime is never initialized again in the same process.
+    auto child = ::fork();
+    expect(child >= 0, "fork solve");
+    if (child == 0)
+        ::_exit(execute_preparation(attempt, p) ? 0 : 1);
+    int status = 0;
+    expect(::waitpid(child, &status, 0) == child, "wait solve");
+    expect(WIFEXITED(status), "solve process terminated abnormally");
+    return WEXITSTATUS(status) == 0;
+}
+std::string binding(const std::string& original, const fs::path& input) {
+    auto result = original;
+    auto bytes = read(input);
+    chipcae::io::file_sha256_detail::Sha256 digest;
+    digest.update(bytes.data(), bytes.size());
+    result.replace(result.find("synthetic"), 9, digest.hex_final());
+    return result;
 }
 int main() {
     const auto root = fs::temp_directory_path() / ("native-prep-" + std::to_string(getpid()));
@@ -33,8 +55,10 @@ int main() {
         expect(capabilities().find("\"dispatchable\":false") != std::string::npos,
                "no lock dispatch");
         expect(!execute(root), "production must reject");
+        const auto original_binding = p.binding_json;
         auto good = input("good");
-        expect(execute_preparation(good, p), "real product solve");
+        p.binding_json = binding(original_binding, good / "input.native");
+        expect(isolated_execute(good, p), "real product solve");
         expect(read(good / "receipt.json").find("\"native_calls\":1") != std::string::npos,
                "single call");
         expect(read(good / "artifacts/dies.csv").find("A,304.75") != std::string::npos,
@@ -56,16 +80,65 @@ int main() {
                 bytes.replace(bytes.find("B 2"), 1, "A");
                 std::ofstream(d / "input.native") << bytes;
             }
-            expect(!execute_preparation(d, p), "Reader rejects invalid input");
+            p.binding_json = binding(original_binding, d / "input.native");
+            expect(!isolated_execute(d, p), "Reader rejects invalid input");
             expect(!fs::exists(d / "native-start.json") && !fs::exists(d / "native-start.synced"),
                    "no start before Reader validation");
             expect(fs::exists(d / "failure.json"), "structured rejection");
         }
-        expect(!execute_preparation(good, p), "duplicate claim");
+        for (const char* mutation : {"in-place", "replace-path"}) {
+            auto d = input(mutation);
+            p.binding_json = binding(original_binding, d / "input.native");
+            const auto before = read(d / "input.native");
+            p.persistence_checkpoint = [&](const std::string& stage) {
+                if (stage != "native-start.json:file_fsync")
+                    return;
+                auto bytes = read(d / "input.native");
+                bytes.replace(bytes.find("1 18"), 4, "1 36");
+                if (std::string(mutation) == "in-place") {
+                    std::fstream file(d / "input.native", std::ios::in | std::ios::out);
+                    file << bytes;
+                    file.flush();
+                } else {
+                    std::ofstream(d / "replacement") << bytes;
+                    fs::rename(d / "replacement", d / "input.native");
+                }
+            };
+            expect(isolated_execute(d, p), "snapshot solve after mutation");
+            expect(read(d / "input.native") != before, "mutation checkpoint reached");
+            expect(read(d / "artifacts/dies.csv") == read(good / "artifacts/dies.csv"),
+                   "snapshot preserves original CSV");
+            expect(read(d / "artifacts/field.native") == read(good / "artifacts/field.native"),
+                   "snapshot preserves original field");
+        }
+        p.persistence_checkpoint = {};
+        auto mismatch = input("hash-mismatch");
+        p.binding_json = original_binding;
+        expect(!isolated_execute(mismatch, p), "hash mismatch rejects");
+        expect(!fs::exists(mismatch / "native-start.json") &&
+                   !fs::exists(mismatch / "native-start.synced"),
+               "no dual evidence on hash mismatch");
+        for (const char* kind : {"symlink", "directory", "oversized"}) {
+            auto d = input(kind);
+            p.binding_json = binding(original_binding, d / "input.native");
+            if (std::string(kind) == "symlink") {
+                fs::rename(d / "input.native", d / "target");
+                fs::create_symlink("target", d / "input.native");
+            } else if (std::string(kind) == "directory") {
+                fs::remove(d / "input.native");
+                fs::create_directory(d / "input.native");
+            } else {
+                fs::resize_file(d / "input.native", 512ULL * 1024 * 1024 + 1);
+            }
+            expect(!isolated_execute(d, p), "unsafe input rejects");
+            expect(!fs::exists(d / "native-start.json") && !fs::exists(d / "native-start.synced"),
+                   "no dual evidence on unsafe input");
+        }
+        expect(!isolated_execute(good, p), "duplicate claim");
         for (const char* file : {"native-start.json", "native-start.synced", "receipt.json"}) {
             auto d = input(file);
             std::ofstream(d / file) << "preserve";
-            expect(!execute_preparation(d, p), "existing file rejects");
+            expect(!isolated_execute(d, p), "existing file rejects");
             expect(read(d / file) == "preserve", "no overwrite");
         }
         for (const char* point : {"native-start.json:file_fsync",
@@ -73,11 +146,12 @@ int main() {
                                   "native-start.synced:file_fsync",
                                   "native-start.synced:directory_fsync"}) {
             auto d = input(point);
+            p.binding_json = binding(original_binding, d / "input.native");
             p.persistence_checkpoint = [point](const std::string& stage) {
                 if (stage == point)
                     throw std::runtime_error("injected sync failure");
             };
-            expect(!execute_preparation(d, p), "sync must fail closed");
+            expect(!isolated_execute(d, p), "sync must fail closed");
             expect(!fs::exists(d / "artifacts/field.native"),
                    "no numerical solve after sync failure");
         }

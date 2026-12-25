@@ -1,5 +1,7 @@
 #include "native.hpp"
 
+#include "product_adapter.hpp"
+
 #include <cerrno>
 #include <chipcae/io/file_sha256.hpp>
 #include <ctime>
@@ -12,8 +14,6 @@
 
 namespace chipcae::screen::native_v1 {
 using json = jsoncons::json;
-void validate_product(const std::filesystem::path&);
-std::string solve_product(const std::filesystem::path&, const std::filesystem::path&);
 namespace {
 void check(bool ok, const char* what) {
     if (!ok)
@@ -32,6 +32,33 @@ struct Fd {
         check(::close(v) == 0, "close");
     }
 };
+std::string read_input(int dir) {
+    // NONBLOCK prevents a substituted FIFO from hanging before the fstat check.
+    Fd input(::openat(dir, "input.native", O_RDONLY | O_NOFOLLOW | O_NONBLOCK));
+    struct stat st{};
+    check(::fstat(input.value, &st) == 0, "input fstat");
+    if (!S_ISREG(st.st_mode) || st.st_size < 0 ||
+        static_cast<std::uintmax_t>(st.st_size) > max_input_bytes)
+        throw std::invalid_argument("expected bounded regular input");
+    std::string bytes(static_cast<std::size_t>(st.st_size), '\0');
+    std::size_t offset = 0;
+    while (offset < bytes.size()) {
+        const auto n = ::read(input.value, bytes.data() + offset, bytes.size() - offset);
+        if (n < 0 && errno == EINTR)
+            continue;
+        check(n > 0, "input short read");
+        offset += static_cast<std::size_t>(n);
+    }
+    char extra;
+    ssize_t n;
+    do {
+        n = ::read(input.value, &extra, 1);
+    } while (n < 0 && errno == EINTR);
+    check(n >= 0, "input read");
+    if (n != 0)
+        throw std::invalid_argument("input grew while reading");
+    return bytes;
+}
 std::string hash(const std::string& s) {
     chipcae::io::file_sha256_detail::Sha256 digest;
     digest.update(s.data(), s.size());
@@ -107,7 +134,10 @@ bool execute_preparation(const std::filesystem::path& attempt, const Preparation
                 check(errno == ENOENT, "output preflight");
             }
             auto b = claim_binding(p);
-            validate_product(attempt / "input.native");
+            auto input = read_input(dir.value);
+            if (hash(input) != b["input_hash"].as<std::string>())
+                throw std::invalid_argument("input_hash mismatch");
+            auto product = parse_product(std::move(input));
             auto start = b;
             start["event"] = "native_solve_started";
             start["pid"] = static_cast<int64_t>(::getpid());
@@ -126,8 +156,7 @@ bool execute_preparation(const std::filesystem::path& attempt, const Preparation
             synced["start_sha256"] = hash(bytes);
             install(dir.value, "native-start.synced", synced.to_string(), p);
             check(::mkdirat(dir.value, "artifacts", 0700) == 0, "artifacts mkdir");
-            const auto csv =
-                solve_product(attempt / "input.native", attempt / "artifacts/field.native");
+            const auto csv = product->solve(attempt / "artifacts/field.native");
             Fd artifacts(::openat(dir.value, "artifacts", O_RDONLY | O_DIRECTORY | O_NOFOLLOW));
             Fd field(::openat(artifacts.value, "field.native", O_RDONLY | O_NOFOLLOW));
             check(::fsync(field.value) == 0, "field fsync");

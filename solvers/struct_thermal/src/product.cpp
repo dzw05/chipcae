@@ -12,6 +12,7 @@
 #include <map>
 #include <numeric>
 #include <optional>
+#include <sstream>
 
 namespace {
 constexpr std::uintmax_t max_field_bytes = 512ULL * 1024 * 1024;
@@ -26,16 +27,18 @@ void require(bool ok, const char* message) {
 // Keep even malformed tokens bounded. Check counts against both the storage
 // budget and bytes remaining in the file before allocating a table.
 class Reader {
-    std::ifstream in;
+    std::ifstream file;
+    std::istringstream memory;
+    std::istream* in = &file;
     std::uintmax_t remaining;
     char buffer[96];
     int get() {
-        int c = in.get();
+        int c = in->get();
         if (c != EOF) {
             require(remaining > 0, "file grew while reading");
             --remaining;
         } else
-            require(in.eof() && !in.bad() && !remaining, "short read");
+            require(in->eof() && !in->bad() && !remaining, "short read");
         return c;
     }
     int first() {
@@ -50,8 +53,12 @@ public:
         require(std::filesystem::is_regular_file(path), "expected regular input file");
         remaining = std::filesystem::file_size(path);
         require(remaining <= max_field_bytes, "file too large");
-        in.open(path, std::ios::binary);
-        require(bool(in), "cannot open input");
+        file.open(path, std::ios::binary);
+        require(bool(file), "cannot open input");
+    }
+    explicit Reader(std::string bytes) : memory(std::move(bytes)), in(&memory) {
+        remaining = memory.view().size();
+        require(remaining <= max_field_bytes, "file too large");
     }
     std::string_view token() {
         std::size_t n = 0;
@@ -288,15 +295,7 @@ void coordinates(Triple t) {
     for (double x : t)
         std::cout << ',' << x;
 }
-void run(const char* input, const char* output, const Options& o) {
-    Reader in(input);
-    auto f = grid(in, o.max_cells);
-    auto p = problem(in, f, o.max_cells);
-    if (std::filesystem::exists(output)) {
-        require(std::filesystem::is_regular_file(output) &&
-                    !std::filesystem::equivalent(input, output),
-                "invalid output file");
-    }
+void run(Frame& f, const Problem& p, const char* output, const Options& o) {
     Kokkos::ScopeGuard guard;
     auto solution = solve(p, o);
     if (!solution)
@@ -319,6 +318,18 @@ void run(const char* input, const char* output, const Options& o) {
         coordinates(f.center(c));
         std::cout << ',' << die.report << ',' << f.temperature[die.report] << ",cell_max\n";
     }
+}
+
+void run(const char* input, const char* output, const Options& o) {
+    Reader in(input);
+    auto f = grid(in, o.max_cells);
+    auto p = problem(in, f, o.max_cells);
+    if (std::filesystem::exists(output)) {
+        require(std::filesystem::is_regular_file(output) &&
+                    !std::filesystem::equivalent(input, output),
+                "invalid output file");
+    }
+    run(f, p, output, o);
 }
 
 void compare(const Frame& a,
