@@ -188,7 +188,7 @@
           },
           "source_side": {
             "description": "Optional source Layer.side provenance; independent of world z and attach faces.",
-            "enum": ["TOP", "BOTTOM", "INTERNAL", "ALL", "NONE"]
+            "enum": ["TOP", "BOTTOM", "INTERNAL", "ALL", "NONE", "BOTH"]
           },
           "body": {
             "type": "string",

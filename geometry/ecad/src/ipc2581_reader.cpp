@@ -1488,7 +1488,7 @@ struct Parser {
             definition_layer = value(a, "name");
             const auto side = value(a, "side");
             if (side == "TOP" || side == "BOTTOM" || side == "INTERNAL" || side == "ALL" ||
-                side == "NONE")
+                side == "NONE" || side == "BOTH")
                 layer_sides[definition_layer] = side;
             else
                 layer_sides.erase(definition_layer);

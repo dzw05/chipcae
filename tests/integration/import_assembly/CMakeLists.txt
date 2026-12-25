@@ -75,3 +75,8 @@ else()
     # Follow-up infra-ci-ecad-jsoncons must land before SP7b.
     set_tests_properties(assembly_confirmation_cli PROPERTIES SKIP_RETURN_CODE 77)
 endif()
+
+if(CHIPCAE_ENABLE_JSONCONS AND CHIPCAE_ENABLE_ECAD)
+    target_compile_definitions(chipcae_autotest_tests_integration_import_assembly_stack_writer_source_side_roundtrip PRIVATE CHIPCAE_TEST_ECAD_SIDE=1)
+    target_link_libraries(chipcae_autotest_tests_integration_import_assembly_stack_writer_source_side_roundtrip PRIVATE chipcae::geometry_ecad)
+endif()
