@@ -150,7 +150,7 @@ if(CHIPCAE_BUILD_TESTS)
     target_compile_definitions(screen_ledger_iso_start_contract PRIVATE
         SCREEN_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
         SCREEN_TEST_EXECUTOR="$<TARGET_FILE:screen_ledger_test_executor>")
-    foreach(mode start_channel_missing start_authorized_persisted)
+    foreach(mode start_channel_missing start_authorized_persisted start_authorized_ok start_channel_forged)
         add_test(NAME iso_${mode} COMMAND screen_ledger_iso_start_contract ${mode})
         set_tests_properties(iso_${mode} PROPERTIES LABELS "screen;M6;tierA" TIMEOUT 60)
     endforeach()

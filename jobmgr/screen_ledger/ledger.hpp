@@ -2,6 +2,8 @@
 #include "store.hpp"
 
 #include <mutex>
+#include <thread>
+#include <vector>
 namespace chipcae::screen {
 // All adapters are trusted internal integrations, never selected by a wire key.
 // Missing authority or independent evidence is always a closed execution gate.
@@ -20,6 +22,7 @@ struct Adapters {
     std::function<long(const Json&)> launch;
     // Borrowed descriptors valid during callback; launcher inherits them across exec.
     std::function<long(int, int)> launch_verified;
+    std::function<long(int, int, int)> launch_start;
     std::function<void(const Json&)> terminate;
     std::function<Json(const Json&)> limits;
     std::function<std::string(const Json&)> original_task;
@@ -30,6 +33,7 @@ struct Adapters {
 class Ledger {
 public:
     Ledger(std::filesystem::path root, Adapters adapters = {}, FaultHook fault = {});
+    ~Ledger();
     Json handle(std::string_view raw);
     Json observe() const;
     Json poll(const Json& evidence);
@@ -40,6 +44,8 @@ private:
     Adapters adapters_;
     Json state_;
     bool blocked_ = false;
+    std::vector<std::pair<int, std::thread>> start_workers_;
+    void serve_start(int fd, const std::string& attempt);
     void commit(Json next, std::string_view boundary);
     Json command(const Json& c);
     Json attempt_reply(const Json& c, const Json& attempt) const;

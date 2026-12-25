@@ -6,6 +6,7 @@
 
 #include <cerrno>
 #include <fcntl.h>
+#include <sys/socket.h>
 #include <unistd.h>
 namespace chipcae::screen::verified_submission_v1 {
 namespace {
@@ -91,7 +92,7 @@ VerifiedSubmission receive(int material_fd, int trusted_store_fd) {
                         "native input digest mismatch");
     return VerifiedSubmission(m, std::move(native));
 }
-void authorize_start(const VerifiedSubmission& submission, int trusted_store_fd) {
+static void validate_start(const VerifiedSubmission& submission, int trusted_store_fd) {
     const auto state = read_state(trusted_store_fd);
     require(state.contains("attempt"));
     const auto& a = state.at("attempt");
@@ -102,5 +103,23 @@ void authorize_start(const VerifiedSubmission& submission, int trusted_store_fd)
     require(a.contains("pid_boot_id") && text(a, "pid_boot_id") == identity.boot_id);
     for (const auto* key : {"attempt_id", "attempt_no", "process_instance", "native_input_sha256"})
         require(a.at(key) == submission.fields().at(key));
+}
+void authorize_start(const VerifiedSubmission& submission, int trusted_store_fd) {
+    const auto state = read_state(trusted_store_fd);
+    const auto& a = state.at("attempt");
+    require(!a.contains("start_channel_required") || !a.at("start_channel_required").as<bool>());
+    validate_start(submission, trusted_store_fd);
+}
+void authorize_start(const VerifiedSubmission& submission, int trusted_store_fd, int start_fd) {
+    require(start_fd >= 0);
+    validate_start(submission, trusted_store_fd);
+    const char request = 'S';
+    require(send(start_fd, &request, 1, MSG_NOSIGNAL) == 1);
+    char response = 0;
+    require(recv(start_fd, &response, 1, 0) == 1 && response == 'Y');
+    validate_start(submission, trusted_store_fd);
+    const auto state = read_state(trusted_store_fd);
+    require(state.at("attempt").contains("start_authorized") &&
+            state.at("attempt").at("start_authorized").as<bool>());
 }
 } // namespace chipcae::screen::verified_submission_v1

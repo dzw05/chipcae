@@ -12,6 +12,7 @@
 #include <limits>
 #include <set>
 #include <sys/mman.h>
+#include <sys/socket.h>
 #include <unistd.h>
 namespace chipcae::screen {
 namespace {
@@ -185,6 +186,51 @@ Ledger::Ledger(std::filesystem::path root, Adapters adapters, FaultHook fault)
     state_["assessments"] = Json::object();
     state_["assessment_no"] = 0;
     state_["executable_capabilities"] = Json::array();
+}
+Ledger::~Ledger() {
+    for (auto& worker : start_workers_)
+        shutdown(worker.first, SHUT_RDWR);
+    for (auto& worker : start_workers_) {
+        worker.second.join();
+        close(worker.first);
+    }
+}
+void Ledger::serve_start(int fd, const std::string& attempt) {
+    char request = 0;
+    iovec io{&request, 1};
+    alignas(cmsghdr) char control[CMSG_SPACE(sizeof(ucred))]{};
+    msghdr message{};
+    message.msg_iov = &io;
+    message.msg_iovlen = 1;
+    message.msg_control = control;
+    message.msg_controllen = sizeof(control);
+    if (recvmsg(fd, &message, 0) != 1)
+        return;
+    char reply = 'N';
+    try {
+        auto* header = CMSG_FIRSTHDR(&message);
+        if (!header || header->cmsg_level != SOL_SOCKET || header->cmsg_type != SCM_CREDENTIALS ||
+            header->cmsg_len != CMSG_LEN(sizeof(ucred)))
+            throw std::runtime_error("missing credentials");
+        const auto pid = reinterpret_cast<const ucred*>(CMSG_DATA(header))->pid;
+        // A callback can wait for its child while handle owns mutex_. Reject rather than deadlock.
+        std::unique_lock guard(mutex_, std::try_to_lock);
+        if (!guard || request != 'S' || blocked_ || !state_.contains("attempt"))
+            throw std::runtime_error("start not ready");
+        const auto& a = state_.at("attempt");
+        const auto identity = process_identity(pid);
+        if (text(a, "attempt_id") != attempt || !a.contains("pid") ||
+            a.at("pid").as<long>() != pid || text(a, "pid_starttime") != identity.starttime ||
+            text(a, "pid_boot_id") != identity.boot_id ||
+            (a.contains("start_authorized") && a.at("start_authorized").as<bool>()))
+            throw std::runtime_error("start instance mismatch or duplicate");
+        auto next = state_;
+        next["attempt"]["start_authorized"] = true;
+        commit(next, "start-authorized");
+        reply = 'Y';
+    } catch (const std::exception&) {
+    }
+    send(fd, &reply, 1, MSG_NOSIGNAL);
 }
 void Ledger::commit(Json next, std::string_view boundary) {
     if (blocked_)
@@ -622,7 +668,7 @@ Json Ledger::accept(const Json& c) {
                         "preview",
                         "/preview_sha256",
                         "preview context differs from sealed plan");
-    if (!adapters_.launch && !adapters_.launch_verified)
+    if (!adapters_.launch && !(adapters_.launch_verified || adapters_.launch_start))
         throw Rejection("UNSUPPORTED", "task", task, "/method", "execution adapter unavailable");
     Json a = c;
     a["snapshot"] = snapshot;
@@ -643,6 +689,13 @@ Json Ledger::accept(const Json& c) {
     cmd.erase("case");
     a["command_hash"] = digest("command", cmd);
     next = state_;
+    if (next.contains("attempt") && next["attempt"].contains("start_authorized") &&
+        next["attempt"]["start_authorized"].as<bool>())
+        throw Rejection("BUSY",
+                        "attempt",
+                        text(next["attempt"], "attempt_id"),
+                        "/op",
+                        "durable start permission prevents replacement");
     archive(next);
     account["cells"] = used + planned;
     account["versions"] = versions + static_cast<unsigned>(new_version);
@@ -743,7 +796,8 @@ Json Ledger::accept(const Json& c) {
     commit(next, "intent");
     next = state_;
     std::string material;
-    if (adapters_.launch_verified) {
+    if ((adapters_.launch_verified || adapters_.launch_start)) {
+        next["attempt"]["start_channel_required"] = static_cast<bool>(adapters_.launch_start);
         Json m = next.at("attempt");
         // Isolation converter v1: canonical verified case, no new identity algorithm.
         const auto native = canonical(canonical_case(c.at("case")));
@@ -764,7 +818,7 @@ Json Ledger::accept(const Json& c) {
     next["dispatches"] = next["dispatches"].as<std::uint64_t>() + 1;
     commit(next, "handoff");
     long pid;
-    if (adapters_.launch_verified) {
+    if ((adapters_.launch_verified || adapters_.launch_start)) {
 #ifdef __linux__
         const int fd = memfd_create("verified_submission_v1", 0);
         const int authority = open(store_.root().c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
@@ -787,7 +841,33 @@ Json Ledger::accept(const Json& c) {
             }
             if (lseek(fd, 0, SEEK_SET) < 0)
                 throw std::runtime_error("handoff rewind");
-            pid = adapters_.launch_verified(fd, authority);
+            if (adapters_.launch_start) {
+                int channel[2];
+                if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, channel))
+                    throw std::runtime_error("start socketpair");
+                int enabled = 1;
+                if (setsockopt(channel[0], SOL_SOCKET, SO_PASSCRED, &enabled, sizeof(enabled))) {
+                    close(channel[0]);
+                    close(channel[1]);
+                    throw std::runtime_error("start credentials");
+                }
+                start_workers_.emplace_back(channel[0], std::thread{});
+                start_workers_.back().second =
+                    std::thread([this,
+                                 server = channel[0],
+                                 attempt = text(state_.at("attempt"), "attempt_id")] {
+                        serve_start(server, attempt);
+                    });
+                try {
+                    pid = adapters_.launch_start(fd, authority, channel[1]);
+                } catch (...) {
+                    close(channel[1]);
+                    throw;
+                }
+                close(channel[1]);
+            } else {
+                pid = adapters_.launch_verified(fd, authority);
+            }
         } catch (...) {
             close(fd);
             close(authority);
@@ -803,7 +883,7 @@ Json Ledger::accept(const Json& c) {
     }
     next = state_;
     next["attempt"]["pid"] = pid;
-    if (adapters_.launch_verified) {
+    if ((adapters_.launch_verified || adapters_.launch_start)) {
         try {
             const auto identity = process_identity(pid);
             next["attempt"]["pid_starttime"] = identity.starttime;

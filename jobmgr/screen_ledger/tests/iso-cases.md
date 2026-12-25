@@ -48,3 +48,15 @@ Atomic start contract regressions (1226, RED / BLOCKED):
 - iso_start_channel_missing: real fork/exec with material/Store FDs only must reject start.
 - iso_start_authorized_persisted: a successful start must survive Store reopen as start_authorized.
 These are failing contract probes, not delivered atomic authorization or iso_claim_race.
+
+## Parent permission channel (implementation, partial)
+
+`iso_start_authorized_persisted` now inherits an explicit start descriptor and requests
+while Ledger is alive; the old probe could not exercise a parent service.
+`iso_start_channel_missing` still requires rejection without a channel.
+`iso_start_authorized_ok` exercises fork/exec and durable parent permission.
+`iso_start_channel_forged` supplies a socket with a forged positive response and must
+fail because no parent start transaction exists.
+
+BLOCKED: `iso_claim_race` (200 supersede races) and a deliberately broken concurrency
+control copy have not been implemented. These tests do not prove that requirement.

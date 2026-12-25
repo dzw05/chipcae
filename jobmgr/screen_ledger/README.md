@@ -87,3 +87,24 @@ compatibility, whole-chain paired performance and tree RSS/PSS remain unverified
 Harness time/bytes/native child RSS describe only the synthetic harness. Full-state
 transactions have not demonstrated bounded scale across long production histories.
 No engineering, throughput, or memory acceptance is claimed by a functional test pass.
+
+### Explicit parent start permission (partial integration)
+
+`Adapters::launch_start(material_fd, store_fd, start_fd)` borrows an explicit
+SOCK_SEQPACKET socketpair endpoint for inheritance across exec. The child calls
+`authorize_start(submission, store_fd, start_fd)`. Kernel SCM_CREDENTIALS and the
+committed PID/starttime/boot ID bind the request to the launched process instance.
+The parent commits `start_authorized` in its existing Store sequence before replying.
+The client also checks the durable record, so a forged socket reply alone is insufficient.
+A prior durable permission prevents replacement with BUSY, including after recovery.
+Duplicate starts are rejected. No expiration is attached to permission.
+
+The two-descriptor launcher and two-argument authorization remain legacy integrations;
+new explicit-channel material cannot use that authorization overload. Legacy callers
+have not been migrated to the durable start contract. Service contention is fail-closed:
+requests arriving while the Ledger mutex is occupied are denied, including callbacks
+that wait for a child before returning the PID. Destruction shuts down endpoints and
+joins workers, releasing blocked reads. No timeout or independent ledger lock is used.
+
+The 200-round supersede race and broken-control validation remain unimplemented;
+this implementation must not be treated as completed atomicity acceptance.
