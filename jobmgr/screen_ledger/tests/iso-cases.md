@@ -26,3 +26,12 @@ Store 根目录 FD 是受信父端独立交付的权限，材料不能选择 Sto
 - iso_reopen_replay：Store.reopen 后撤销授权，旧材料拒绝。
 - iso_reopen_superseded：Store.reopen 后持久化替代身份夹具，旧材料拒绝；尚非真实新提交生命周期。
 - iso_reopen_ok：Store.reopen 当前授权材料通过。
+
+真实生命周期与恢复对照（tests/iso_lifecycle.cpp、iso_recovery_control.cpp）：
+- iso_life_superseded：A 正式提交、真实 executor 完成并正式发布；B 以新 request/design 提交，归档 A；旧 FD 对照放行、正式 receive/start 路径拒绝。
+- iso_life_successor：同一生命周期中当前 B 的真实 fork 子进程 receive 和 authorize_start 通过。
+- iso_control_noledger_life_superseded：同上输入，无 Store 对照错误放行断言与正式拒绝断言同时成立。
+- iso_control_noledger_reopen_replay：复用 reopen_replay 的撤销夹具输入；同一 FD 对照放行、正式拒绝。
+- iso_control_noledger_reopen_superseded：复用 reopen_superseded 的替代夹具输入；同一 FD 对照放行、正式拒绝。
+对照仅编译进以上新增测试目标，iso_control_noledger.cpp 故意只核材料内部摘要，不读取 Store。
+授权自然过期：BLOCKED。现有授权只有 handoff_authorized，无期限和过期判断；不注册虚假过期通过测试，也不新增契约。
