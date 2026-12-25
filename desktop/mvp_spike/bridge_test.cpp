@@ -142,23 +142,28 @@ int main(int argc, char** argv) {
             if (mode == "double-missing") {
                 rejected(variant, geometry(true), true);
             } else {
-                auto baseline =
-                    spike::readback(raw, "diagnostic-A", "diagnostic-B", geometry(true));
-                auto reversed =
-                    spike::readback(variant, "diagnostic-A", "diagnostic-B", geometry(true));
-                const auto originalRows = baseline["readbackDies"].toArray();
-                const auto reversedRows = reversed["readbackDies"].toArray();
-                require(reversedRows.size() == originalRows.size(), "row count changed");
-                for (const auto& row : originalRows) {
-                    bool found = false;
-                    for (const auto& candidate : reversedRows) {
-                        if (candidate.toObject()["die_id"] == row.toObject()["die_id"]) {
-                            require(candidate == row, "per-ID readback fields changed");
-                            found = true;
-                        }
-                    }
-                    require(found, "stable die ID missing");
+                // 诊断，非真实未知输入验收。Ruling:
+                // /workspace/handoff/rulings/desktop-ab-reverse-order-1225-2115.md
+                QJsonObject returned;
+                bool succeeded = false;
+                bool caught = false;
+                try {
+                    returned =
+                        spike::readback(variant, "diagnostic-A", "diagnostic-B", geometry(true));
+                    succeeded = true;
+                } catch (const Diagnostic& e) {
+                    require(e.code == "INPUT_INVALID", "wrong rejection code");
+                    require(std::string(e.what()) == "die union must be UTF-8 sorted",
+                            "wrong codec rejection reason");
+                    require(e.pointer == "/dies/1/die_id", "wrong codec rejection location");
+                    caught = true;
+                    std::cout << "REJECTED: " << e.code << ": " << e.what() << '\n';
                 }
+                require(!succeeded, "reversed envelope unexpectedly returned readback");
+                require(caught, "expected sorted-die codec rejection");
+                require(returned.isEmpty() && !returned.contains("readbackDies") &&
+                            !returned.contains("oldPoint") && !returned.contains("newPeak"),
+                        "rejected envelope returned readback values");
             }
         } else if (mode.endsWith("positive")) {
             positive(raw, multi);
