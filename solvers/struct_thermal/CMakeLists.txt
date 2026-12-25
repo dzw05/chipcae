@@ -72,6 +72,12 @@ if(CHIPCAE_BUILD_TESTS)
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/repro_modes.cmake")
     find_package(Python3 QUIET COMPONENTS Interpreter)
     if(Python3_Interpreter_FOUND)
+        add_executable(test_struct_product_mem_reader tests/product_mem_reader.cpp)
+        target_link_libraries(test_struct_product_mem_reader PRIVATE chipcae::struct_thermal)
+        chipcae_set_warnings(test_struct_product_mem_reader)
+        struct_test(product_mem_reader "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/product_mem_reader.py"
+            $<TARGET_FILE:test_struct_product_mem_reader>)
         struct_test(timing "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/timing.py"
             $<TARGET_FILE:struct_thermal_bench>)
         struct_test(product "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/product.py"
