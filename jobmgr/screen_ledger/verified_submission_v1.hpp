@@ -16,4 +16,7 @@ private:
     friend VerifiedSubmission receive(int, int);
 };
 VerifiedSubmission receive(int material_fd, int trusted_store_fd);
+// Material receipt alone is not permission to write. Call immediately before native start.
+// Missing PID fails closed; caller may retry after the parent commits process-identity.
+void authorize_start(const VerifiedSubmission& submission, int trusted_store_fd);
 } // namespace chipcae::screen::verified_submission_v1

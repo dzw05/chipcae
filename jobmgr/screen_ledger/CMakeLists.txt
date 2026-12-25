@@ -87,3 +87,15 @@ if(CHIPCAE_BUILD_TESTS)
         set_tests_properties(iso_${mode} PROPERTIES LABELS "screen;M6;tierA" TIMEOUT 60)
     endforeach()
 endif()
+
+if(CHIPCAE_BUILD_TESTS)
+    add_executable(screen_ledger_iso_gaps tests/iso_gaps.cpp)
+    target_link_libraries(screen_ledger_iso_gaps PRIVATE screen_ledger)
+    target_compile_definitions(screen_ledger_iso_gaps PRIVATE
+        SCREEN_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+        SCREEN_TEST_EXECUTOR="$<TARGET_FILE:screen_ledger_test_executor>")
+    foreach(mode native_digest_inner pid_barrier_early pid_mismatch pid_barrier_ok reopen_replay reopen_superseded reopen_ok)
+        add_test(NAME iso_${mode} COMMAND screen_ledger_iso_gaps ${mode})
+        set_tests_properties(iso_${mode} PROPERTIES LABELS "screen;M6;tierA" TIMEOUT 60)
+    endforeach()
+endif()
