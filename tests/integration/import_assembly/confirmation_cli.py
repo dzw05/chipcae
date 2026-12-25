@@ -72,7 +72,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # Synthetic IPC mask must survive assembly export and resolve as an attach target.
     a.document['parts'] = []
     board = a.root / 'board.xml'
-    xml = board.read_text().replace('<Stackup>', '<Layer name="B.Mask" layerFunction="SOLDERMASK"/><Stackup>')
+    xml = board.read_text().replace('<Stackup>', '<Layer name="B.Mask" layerFunction="SOLDERMASK" side="BOTTOM"/><Stackup>')
     xml = xml.replace('</StackupGroup>', '<StackupLayer layerOrGroupRef="B.Mask" thickness="0.010" sequence="3"/></StackupGroup>')
     board.write_text(xml)
     (a.root / 'map.json').write_text(json.dumps({
@@ -80,6 +80,19 @@ with tempfile.TemporaryDirectory() as tmp:
     a.save()
     check(run("--accept-b-tier"), 0)
     assert [layer['name'] for layer in a.stack()['layers']] == ['F.Cu', 'Core', 'B.Cu', 'B.Mask']
+    assert a.stack()['layers'][3]['source_side'] == 'BOTTOM'
+    assert a.stack()['layers'][0]['source_side'] == 'INTERNAL'
+    before_side_change = a.stack()
+    # Change only source metadata: layer order and numeric placement stay fixed.
+    board.write_text(board.read_text().replace('side="BOTTOM"', 'side="TOP"'))
+    check(run('--accept-b-tier'), 0)
+    assert a.stack()['layers'][3]['source_side'] == 'TOP'
+    after_side_change = a.stack()
+    after_side_change['layers'][3]['source_side'] = 'BOTTOM'
+    assert after_side_change == before_side_change
+    board.write_text(board.read_text().replace(' side="TOP"', ''))
+    check(run('--accept-b-tier'), 0)
+    assert 'source_side' not in a.stack()['layers'][3]
     a.output.unlink()
     part = a.part('mask-attached', step='empty.step', body='empty-body')
     part['placement']['attach'] = 'layer:B.Mask@top'

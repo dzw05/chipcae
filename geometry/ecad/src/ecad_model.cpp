@@ -330,6 +330,8 @@ bool to_stack_impl(const EcadModel& model,
         else
             out << ",\"grading\":1";
         out << ",\"material\":\"" << (l.material.empty() ? "dielectric" : l.material) << '"';
+        if (!l.source_side.empty())
+            out << ",\"source_side\":\"" << l.source_side << '"';
         if (l.copper || opening || rings[i].count) {
             out << ",\"copper\":{\"metal\":\""
                 << (opening          ? opening->fill_material
