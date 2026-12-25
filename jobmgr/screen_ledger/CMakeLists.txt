@@ -40,6 +40,15 @@ else()
 endif()
 target_compile_options(screen_ledger PRIVATE
     $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall;-Wextra;-Wpedantic;-Werror>)
+# Native consumers depend on this leaf; implementation dependencies stay private.
+add_library(screen_verified_submission_v1 INTERFACE)
+target_sources(screen_verified_submission_v1 INTERFACE
+    FILE_SET HEADERS BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}"
+    FILES "${CMAKE_CURRENT_SOURCE_DIR}/verified_submission_v1.hpp")
+target_compile_features(screen_verified_submission_v1 INTERFACE cxx_std_20)
+target_link_libraries(screen_verified_submission_v1 INTERFACE
+    "$<LINK_ONLY:screen_ledger>" jsoncons::jsoncons)
+
 option(CHIPCAE_BUILD_TESTS "Build ledger acceptance tests" ON)
 if(CHIPCAE_BUILD_TESTS)
     enable_testing()
@@ -189,4 +198,10 @@ if(CHIPCAE_BUILD_TESTS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_test(NAME iso_claim_${mode} COMMAND screen_ledger_claim_race_production ${mode})
     endforeach()
     set_tests_properties(iso_claim_race_control iso_claim_race iso_claim_early iso_claim_destructor iso_claim_try_lock PROPERTIES LABELS "screen;M6;tierA" TIMEOUT 300)
+endif()
+
+if(CHIPCAE_BUILD_TESTS)
+    configure_file(tests/export_leaf.cmake.in export_leaf.cmake @ONLY)
+    add_test(NAME iso_export_leaf_configure COMMAND cmake -P "${CMAKE_CURRENT_BINARY_DIR}/export_leaf.cmake")
+    set_tests_properties(iso_export_leaf_configure PROPERTIES LABELS "screen;M6;tierA" TIMEOUT 900)
 endif()
