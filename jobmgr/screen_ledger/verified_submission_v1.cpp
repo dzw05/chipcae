@@ -77,15 +77,23 @@ VerifiedSubmission receive(int material_fd, int trusted_store_fd) {
                             "process_instance",
                             "intent_sha256",
                             "attempt_no",
+                            "native_input_kind",
                             "native_input_sha256",
                             "request_sha256"})
         require(m.at(key) == a.at(key));
     require(text(m, "schema") == "screen/1");
     require(jobmgr::sha256_hex(text(m, "intent_bytes")) == text(m, "intent_sha256"));
     require(jobmgr::sha256_hex(text(m, "request_bytes")) == text(m, "request_sha256"));
-    Json command = Json::object();
-    command["input.native"] = m.at("native_entry");
-    auto native = native_entry_bytes(command);
+    std::string native;
+    const auto kind = text(m, "native_input_kind");
+    require(kind == "input.native" || kind == "canonical_case_json_legacy");
+    if (kind == "input.native") {
+        Json command = Json::object();
+        command["input.native"] = m.at("native_entry");
+        native = native_entry_bytes(command);
+    } else {
+        native = text(m, "native_bytes");
+    }
     if (jobmgr::sha256_hex(native) != text(m, "native_input_sha256"))
         throw Rejection("INTEGRITY_FAILED",
                         "file",
@@ -93,6 +101,12 @@ VerifiedSubmission receive(int material_fd, int trusted_store_fd) {
                         "/native_input_sha256",
                         "native input digest mismatch");
     return VerifiedSubmission(m, std::move(native));
+}
+const std::string& require_native_input(const VerifiedSubmission& submission) {
+    require(text(submission.fields(), "native_input_kind") == "input.native");
+    require(jobmgr::sha256_hex(submission.native_bytes()) ==
+            text(submission.fields(), "native_input_sha256"));
+    return submission.native_bytes();
 }
 static void validate_start(const VerifiedSubmission& submission, int trusted_store_fd) {
     const auto state = read_state(trusted_store_fd);
@@ -103,7 +117,11 @@ static void validate_start(const VerifiedSubmission& submission, int trusted_sto
     const auto identity = process_identity(static_cast<long>(getpid()));
     require(a.contains("pid_starttime") && text(a, "pid_starttime") == identity.starttime);
     require(a.contains("pid_boot_id") && text(a, "pid_boot_id") == identity.boot_id);
-    for (const auto* key : {"attempt_id", "attempt_no", "process_instance", "native_input_sha256"})
+    for (const auto* key : {"attempt_id",
+                            "attempt_no",
+                            "process_instance",
+                            "native_input_kind",
+                            "native_input_sha256"})
         require(a.at(key) == submission.fields().at(key));
 }
 void authorize_start(const VerifiedSubmission& submission, int trusted_store_fd) {

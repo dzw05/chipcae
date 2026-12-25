@@ -670,12 +670,6 @@ Json Ledger::accept(const Json& c) {
                         "preview context differs from sealed plan");
     if (!adapters_.launch && !(adapters_.launch_verified || adapters_.launch_start))
         throw Rejection("UNSUPPORTED", "task", task, "/method", "execution adapter unavailable");
-    if ((adapters_.launch_verified || adapters_.launch_start) && !c.contains("input.native"))
-        throw Rejection("INPUT_INVALID",
-                        "file",
-                        "input.native",
-                        "/input.native",
-                        "native launch requires authenticated raw input");
     Json a = c;
     a["snapshot"] = snapshot;
     a["case_definition"] = c.at("case");
@@ -779,6 +773,10 @@ Json Ledger::accept(const Json& c) {
         next["attempt"]["native_input_ref"] = native_ref;
         next["attempt"]["native_input_sha256"] = jobmgr::sha256_hex(native);
     }
+    next["attempt"]["native_input_kind"] =
+        c.contains("input.native") ? "input.native" : "canonical_case_json_legacy";
+    if (!c.contains("input.native"))
+        next["attempt"]["native_input_sha256"] = jobmgr::sha256_hex(case_bytes);
     next["attempt"]["intent_sha256"] = intent_hash;
     next["attempt"]["case_sha256"] = jobmgr::sha256_hex(case_bytes);
     Json execute = envelope(c, "reserved");
@@ -813,7 +811,10 @@ Json Ledger::accept(const Json& c) {
         next["attempt"]["start_channel_required"] = static_cast<bool>(adapters_.launch_start);
         Json m = next.at("attempt");
         m["native_input_sha256"] = next["attempt"].at("native_input_sha256");
-        m["native_entry"] = c.at("input.native");
+        if (c.contains("input.native"))
+            m["native_entry"] = c.at("input.native");
+        else
+            m["native_bytes"] = case_bytes;
         m["intent_bytes"] = store_.read("objects/" + text(a, "run_id") + "/intent.json");
         m["request_bytes"] = store_.read(execution_ref);
         if (jobmgr::sha256_hex(text(m, "intent_bytes")) != intent_hash ||

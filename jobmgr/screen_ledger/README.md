@@ -122,8 +122,12 @@ domain payload contains the canonical case and a files array. For native input,
 that array has exactly `{"name":"input.native","sha256":SHA256(decoded bytes)}`.
 Without the entry it remains the original empty array; physics identity is unchanged.
 Preview and submit must carry the same entry and identity. Legacy launch remains
-supported; verified/start launches reject absent entries rather than manufacture
-native input from JSON. The installed raw object and its digest are authenticated
+supported, including verified/start launches: absent entries carry canonical case
+JSON and authenticated `native_input_kind="canonical_case_json_legacy"`; entries
+carry `native_input_kind="input.native"`. Native consumers must call
+`verified_submission_v1::require_native_input(handle)` before constructing their
+Reader. It rejects legacy kind and verifies the byte digest. `native_bytes()` is
+retained for legacy clients, and is not the native consumption gate. The installed raw object and its digest are authenticated
 by the attempt record and material digest. Decoded native size is limited to 512 MiB.
 The pre-existing handoff transport also has an 8 MiB material limit; this change
 does not certify acceptance of every input below the raw size ceiling.

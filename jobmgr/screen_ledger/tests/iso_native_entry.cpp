@@ -19,11 +19,49 @@ int main(int argc, char** argv) try {
     const auto raw =
         test::bytes(std::filesystem::path(SCREEN_FIXTURE_DIR) / "native-three-cell.input.native");
     adapters.launch_verified = [&](int fd, int authority) -> long {
+        if (mode == "kind_tampered") {
+            std::string material;
+            char block[4096];
+            for (ssize_t n; (n = read(fd, block, sizeof(block))) > 0;)
+                material.append(block, static_cast<std::size_t>(n));
+            auto forged = parse_strict(material);
+            forged["native_input_kind"] = "canonical_case_json_legacy";
+            forged["native_bytes"] = raw;
+            material = canonical(forged);
+            if (ftruncate(fd, 0) || lseek(fd, 0, SEEK_SET) < 0 ||
+                write(fd, material.data(), material.size()) !=
+                    static_cast<ssize_t>(material.size()) ||
+                lseek(fd, 0, SEEK_SET) < 0)
+                throw std::runtime_error("test material write");
+            try {
+                (void)verified_submission_v1::receive(fd, authority);
+            } catch (const Rejection&) {
+                launched = true;
+                return getpid();
+            }
+            throw std::runtime_error("forged kind accepted");
+        }
         auto h = verified_submission_v1::receive(fd, authority);
+        if (mode == "missing") {
+            if (text(h.fields(), "native_input_kind") != "canonical_case_json_legacy" ||
+                h.native_bytes() !=
+                    canonical(canonical_case(parse_strict(
+                        test::bytes(std::filesystem::path(SCREEN_FIXTURE_DIR) / "case-v3.json")))))
+                throw std::runtime_error("legacy kind or bytes mismatch");
+            try {
+                (void)verified_submission_v1::require_native_input(h);
+            } catch (const Rejection&) {
+                launched = true;
+                return getpid();
+            }
+            throw std::runtime_error("legacy native consumption accepted");
+        }
+        if (text(h.fields(), "native_input_kind") != "input.native")
+            throw std::runtime_error("native kind missing");
         if (h.native_bytes() != raw ||
             text(h.fields(), "native_input_sha256") != chipcae::jobmgr::sha256_hex(raw))
             throw std::runtime_error("native identity mismatch");
-        Reader reader(h.native_bytes());
+        Reader reader(verified_submission_v1::require_native_input(h));
         auto frame = grid(reader, 1000000);
         auto model = problem(reader, frame, 1000000);
         if ((frame.size[0] != 3 || frame.size[1] != 1 || frame.size[2] != 1) ||
@@ -82,15 +120,12 @@ int main(int argc, char** argv) try {
             c["preview_sha256"] = plan.at("preview_sha256");
             reply = ledger.handle(c.to_string());
         }
-        if (mode == "missing" &&
-            (text(reply, "field") != "/input.native" ||
-             text(reply, "reason") != "native launch requires authenticated raw input"))
-            throw std::runtime_error("wrong missing rejection: " + reply.to_string());
         if (mode == "byte_flip" &&
             (text(reply, "field") != "/input_hash" || text(reply, "code") != "INTEGRITY_FAILED"))
             throw std::runtime_error("wrong byte flip rejection: " + reply.to_string());
-        if (mode == "reader_ok" ? !launched || text(reply, "status") != "accepted"
-                                : text(reply, "status") != "rejected")
+        if ((mode == "reader_ok" || mode == "missing" || mode == "kind_tampered")
+                ? !launched || text(reply, "status") != "accepted"
+                : text(reply, "status") != "rejected")
             throw std::runtime_error(reply.to_string());
     }
     if (received) {

@@ -226,7 +226,7 @@ if(CHIPCAE_BUILD_TESTS)
         SCREEN_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
         SCREEN_TEST_EXECUTOR="$<TARGET_FILE:screen_ledger_test_executor>")
     target_compile_definitions(screen_ledger_iso_native_entry PRIVATE SCREEN_READER_SOURCE="${SCREEN_READER_ROOT}/solvers/struct_thermal/src/product.cpp")
-    foreach(mode reader_ok byte_flip missing oversize legacy_hash)
+    foreach(mode reader_ok byte_flip missing oversize legacy_hash kind_tampered)
         add_test(NAME iso_native_entry_${mode} COMMAND screen_ledger_iso_native_entry ${mode})
         set_tests_properties(iso_native_entry_${mode} PROPERTIES LABELS "screen;M6;tierA" TIMEOUT 60)
     endforeach()
