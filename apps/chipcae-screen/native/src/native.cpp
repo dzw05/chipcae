@@ -1,12 +1,10 @@
 #include "native.hpp"
 
 #include <cerrno>
+#include <chipcae/io/file_sha256.hpp>
 #include <ctime>
 #include <fcntl.h>
-#include <iomanip>
 #include <jsoncons/json.hpp>
-#include <openssl/evp.h>
-#include <sstream>
 #include <stdexcept>
 #include <sys/stat.h>
 #include <system_error>
@@ -34,14 +32,9 @@ struct Fd {
     }
 };
 std::string hash(const std::string& s) {
-    unsigned char digest[EVP_MAX_MD_SIZE];
-    unsigned int size = 0;
-    if (EVP_Digest(s.data(), s.size(), digest, &size, EVP_sha256(), nullptr) != 1)
-        throw std::runtime_error("SHA256 failed");
-    std::ostringstream out;
-    for (unsigned int i = 0; i < size; ++i)
-        out << std::hex << std::setw(2) << std::setfill('0') << unsigned(digest[i]);
-    return out.str();
+    chipcae::io::file_sha256_detail::Sha256 digest;
+    digest.update(s.data(), s.size());
+    return digest.hex_final();
 }
 void install(int dir, const std::string& name, const std::string& bytes, const Preparation& p) {
     // O_EXCL also preserves temporary files from an interrupted operation.
