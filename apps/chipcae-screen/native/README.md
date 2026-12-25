@@ -2,8 +2,9 @@
 
 This leaf builds independently or through `add_subdirectory`. Set
 `CHIPCAE_NATIVE_ROOT` to a main source checkout containing struct_thermal and
-jsoncons; provide `Kokkos_DIR`. OpenSSL Crypto is required for SHA-256. An existing
-`chipcae::struct_thermal` target is reused. Missing dependencies are fatal.
+jsoncons; provide `Kokkos_DIR`. SHA-256 uses the repository implementation in
+`chipcae/io/file_sha256.hpp` through `chipcae::io`. Existing `chipcae::io` and
+`chipcae::struct_thermal` targets are reused. Missing dependencies are fatal.
 
 `native.hpp` exposes the versioned library API. `capabilities()` reports only
 cc_struct_tpfa/1, with no signed lock and dispatchable=false. `execute(attempt)`
