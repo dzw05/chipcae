@@ -101,8 +101,16 @@ Object snapshot(Object& state, const Object& r, const Rules& rules) {
     }
     const auto history_bytes = state.to_string();
     const auto history_copy = state;
-    Object request = r;
+    // Internal session operations are not fields of the screen-power/1 envelope.
+    Object request;
+    request["schema"] = "screen-power/1";
+    // Bind to the same existing N1 lock; this is not numerical eligibility evidence.
+    request["checker_lock_sha256"] =
+        r.contains("checker_lock_sha256")
+            ? r.at("checker_lock_sha256")
+            : Object("a1f6495a5c1ad82958959a2f1c665573ea34f5655435116532a2e0baefe73769");
     request["case"] = input;
+    request["edit"] = building ? Object::parse(R"({"op":"validate"})") : r.at("edit");
     auto reply = Object::parse(rules(request.to_string()));
     if (!reply.contains("ok") || !reply.at("ok").is_bool())
         return failure("INVALID_INPUT", "/", "malformed rule result");
