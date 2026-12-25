@@ -119,3 +119,27 @@ if(CHIPCAE_BUILD_TESTS)
     endforeach()
     set_tests_properties(iso_control_noledger_life_superseded PROPERTIES LABELS "screen;M6;tierA" TIMEOUT 60)
 endif()
+
+if(CHIPCAE_BUILD_TESTS)
+    add_executable(screen_ledger_iso_pid_instance tests/iso_pid_instance.cpp)
+    target_link_libraries(screen_ledger_iso_pid_instance PRIVATE screen_ledger)
+    target_compile_definitions(screen_ledger_iso_pid_instance PRIVATE
+        SCREEN_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+        SCREEN_TEST_EXECUTOR="$<TARGET_FILE:screen_ledger_test_executor>")
+    foreach(mode pid_reused pid_boot_changed pid_instance_ok)
+        add_test(NAME iso_${mode} COMMAND screen_ledger_iso_pid_instance ${mode})
+        set_tests_properties(iso_${mode} PROPERTIES LABELS "screen;M6;tierA" TIMEOUT 60)
+    endforeach()
+endif()
+
+if(CHIPCAE_BUILD_TESTS)
+    add_executable(screen_ledger_iso_claimed tests/iso_claimed.cpp tests/iso_control_noledger.cpp)
+    target_link_libraries(screen_ledger_iso_claimed PRIVATE screen_ledger)
+    target_compile_definitions(screen_ledger_iso_claimed PRIVATE
+        SCREEN_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+        SCREEN_TEST_EXECUTOR="$<TARGET_FILE:screen_ledger_test_executor>")
+    foreach(mode claimed_superseded claimed_ok)
+        add_test(NAME iso_${mode} COMMAND screen_ledger_iso_claimed ${mode})
+        set_tests_properties(iso_${mode} PROPERTIES LABELS "screen;M6;tierA" TIMEOUT 60)
+    endforeach()
+endif()

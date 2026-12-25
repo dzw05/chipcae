@@ -35,3 +35,11 @@ Store 根目录 FD 是受信父端独立交付的权限，材料不能选择 Sto
 - iso_control_noledger_reopen_superseded：复用 reopen_superseded 的替代夹具输入；同一 FD 对照放行、正式拒绝。
 对照仅编译进以上新增测试目标，iso_control_noledger.cpp 故意只核材料内部摘要，不读取 Store。
 授权自然过期：BLOCKED。现有授权只有 handoff_authorized，无期限和过期判断；不注册虚假过期通过测试，也不新增契约。
+
+PID 实例与已领取句柄（本轮隔离增量）：
+- iso_pid_reused：正式 fork/exec 身份提交后，Store 故障注入保持 PID、替换 starttime，开始拒收。
+- iso_pid_boot_changed：正式身份提交后替换 boot_id，开始拒收。
+- iso_pid_instance_ok：真实 fork/exec 当前 pid/starttime/boot_id 通过。
+- iso_claimed_superseded：A receive 保存句柄，A 完成发布后正式提交 B，旧句柄 authorize_start 拒收；无 Store 对照放行。
+- iso_claimed_ok：同一正式后继路径当前 B 领取并获准开始。
+- iso_claim_race：BLOCKED，尚未实现持久开始许可与正式取代互斥，不注册伪绿竞争测试。上述顺序拒收不代表原子性保证。

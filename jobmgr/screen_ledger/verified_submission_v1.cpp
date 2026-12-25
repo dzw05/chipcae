@@ -2,6 +2,7 @@
 
 #include "canonical.hpp"
 #include "chipcae/jobmgr/local_paths.hpp"
+#include "process_identity.hpp"
 
 #include <cerrno>
 #include <fcntl.h>
@@ -96,6 +97,9 @@ void authorize_start(const VerifiedSubmission& submission, int trusted_store_fd)
     const auto& a = state.at("attempt");
     require(a.contains("handoff_authorized") && a.at("handoff_authorized").as<bool>());
     require(a.contains("pid") && a.at("pid").as<long>() == static_cast<long>(getpid()));
+    const auto identity = process_identity(static_cast<long>(getpid()));
+    require(a.contains("pid_starttime") && text(a, "pid_starttime") == identity.starttime);
+    require(a.contains("pid_boot_id") && text(a, "pid_boot_id") == identity.boot_id);
     for (const auto* key : {"attempt_id", "attempt_no", "process_instance", "native_input_sha256"})
         require(a.at(key) == submission.fields().at(key));
 }

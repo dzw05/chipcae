@@ -3,6 +3,7 @@
 #include "canonical.hpp"
 #include "chipcae/jobmgr/local_paths.hpp"
 #include "evidence.hpp"
+#include "process_identity.hpp"
 #include "publication.hpp"
 
 #include <chrono>
@@ -802,6 +803,17 @@ Json Ledger::accept(const Json& c) {
     }
     next = state_;
     next["attempt"]["pid"] = pid;
+    if (adapters_.launch_verified) {
+        try {
+            const auto identity = process_identity(pid);
+            next["attempt"]["pid_starttime"] = identity.starttime;
+            next["attempt"]["pid_boot_id"] = identity.boot_id;
+        } catch (const std::runtime_error&) {
+            // A launcher may already have reaped its child. Preserve the accepted
+            // attempt, but never grant start permission without instance evidence.
+            next["attempt"]["pid_identity_unavailable"] = true;
+        }
+    }
     commit(next, "process-identity");
     return reply;
 }
