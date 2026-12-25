@@ -104,7 +104,7 @@ int main(int argc, char** argv) {
         const bool multi = mode.startsWith("double");
         const auto raw = load(argv[2]);
         if (multi) {
-            require(argc == 4, "sealed field directory required");
+            require(argc >= 4, "sealed field directory required");
             const QStringList expected{
                 "6b3a5933c9bb67127e67a7d21c565dfb4d9d50fc3ab4f5c2552f9acf1f922d5e",
                 "1e618da52192f9a19ca4c982ca206f65e61091ec3175185b9a5052f8ee312ab5"};
@@ -119,7 +119,48 @@ int main(int argc, char** argv) {
                           << '\n';
             }
         }
-        if (mode.endsWith("positive")) {
+        if (mode == "double-reversed" || mode == "double-missing") {
+            // 诊断，非真实未知输入验收。Only offline envelope copies are mutated.
+            require(argc == 5, "diagnostic run directory required");
+            auto altered = read_comparison(raw);
+            if (mode == "double-reversed") {
+                auto first = altered["dies"][0];
+                altered["dies"][0] = altered["dies"][1];
+                altered["dies"][1] = first;
+            } else {
+                altered["dies"].erase(altered["dies"].array_range().begin() + 1);
+            }
+            const auto path = QString(argv[4]) + "/" + mode + ".comparison.json";
+            QFile copy(path);
+            require(copy.open(QIODevice::WriteOnly), "cannot write diagnostic copy");
+            const auto encoded = write_comparison(altered);
+            require(copy.write(QByteArray::fromStdString(encoded)) ==
+                        static_cast<qint64>(encoded.size()),
+                    "copy write failed");
+            copy.close();
+            const auto variant = load(path);
+            if (mode == "double-missing") {
+                rejected(variant, geometry(true), true);
+            } else {
+                auto baseline =
+                    spike::readback(raw, "diagnostic-A", "diagnostic-B", geometry(true));
+                auto reversed =
+                    spike::readback(variant, "diagnostic-A", "diagnostic-B", geometry(true));
+                const auto originalRows = baseline["readbackDies"].toArray();
+                const auto reversedRows = reversed["readbackDies"].toArray();
+                require(reversedRows.size() == originalRows.size(), "row count changed");
+                for (const auto& row : originalRows) {
+                    bool found = false;
+                    for (const auto& candidate : reversedRows) {
+                        if (candidate.toObject()["die_id"] == row.toObject()["die_id"]) {
+                            require(candidate == row, "per-ID readback fields changed");
+                            found = true;
+                        }
+                    }
+                    require(found, "stable die ID missing");
+                }
+            }
+        } else if (mode.endsWith("positive")) {
             positive(raw, multi);
         } else {
             auto g = geometry(multi);

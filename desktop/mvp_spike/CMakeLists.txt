@@ -38,3 +38,15 @@ if(MVP_SEALED_COMPARISON AND MVP_SEALED_FIELDS)
             LABELS "screen;M7;tierA" ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endforeach()
 endif()
+
+# 诊断，非真实未知输入验收。Derived offline copies stay in the run directory.
+set(MVP_DIAGNOSTIC_RUN_DIR "" CACHE PATH "Directory for diagnostic envelope copies")
+if(MVP_SEALED_COMPARISON AND MVP_SEALED_FIELDS AND MVP_DIAGNOSTIC_RUN_DIR)
+    foreach(kind reversed missing)
+        add_test(NAME mvp_spike_double_${kind}
+            COMMAND mvp_spike_bridge_test double-${kind}
+            "${MVP_SEALED_COMPARISON}" "${MVP_SEALED_FIELDS}" "${MVP_DIAGNOSTIC_RUN_DIR}")
+        set_tests_properties(mvp_spike_double_${kind} PROPERTIES TIMEOUT 120
+            LABELS "screen;M7;tierA" ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endforeach()
+endif()
