@@ -706,10 +706,11 @@ def z_monomial(lo, hi, degree):
 
 
 def cell_truth(axes, ring, cell_ijk, *, snap):
-    axes = [tuple(map(F, axis)) for axis in axes]
     planes = _planes(_ring_key(ring))
-    lo = tuple(axes[d][cell_ijk[d]] for d in range(3))
-    hi = tuple(axes[d][cell_ijk[d]+1] for d in range(3))
+    # Only the six endpoints enter this cell's exact calculation. Converting
+    # entire coordinate axes here repeats work for every cell and z slice.
+    lo = tuple(F(axes[d][cell_ijk[d]]) for d in range(3))
+    hi = tuple(F(axes[d][cell_ijk[d]+1]) for d in range(3))
     h = tuple(hi[d]-lo[d] for d in range(3))
     hx, hy, hz = h
     parent_faces = [hy*hz]*2+[hx*hz]*2+[hx*hy]*2

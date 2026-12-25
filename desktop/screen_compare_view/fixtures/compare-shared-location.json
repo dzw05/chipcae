@@ -1,0 +1,67 @@
+{
+  "schema": "screen_compare_view/1",
+  "left": {
+    "result_id": "r-left",
+    "version": "7",
+    "purpose": "baseline",
+    "source": "synthetic"
+  },
+  "right": {
+    "result_id": "r-right",
+    "version": "8",
+    "purpose": "candidate",
+    "source": "synthetic"
+  },
+  "dies": [
+    {
+      "die_id": "DieA",
+      "block_id": 1,
+      "layer": "L1",
+      "material": "Si",
+      "volume": 1.0,
+      "power": 0.0,
+      "sources": []
+    }
+  ],
+  "layers": [
+    "L1"
+  ],
+  "materials": [
+    "Si"
+  ],
+  "eligible": false,
+  "probe": {
+    "object_id": "DieA",
+    "material_side": "Si",
+    "read_method": "cell",
+    "coordinate": [
+      1.25,
+      -0.0,
+      3.5
+    ],
+    "left": {
+      "result_id": "r-left",
+      "cell": 3
+    },
+    "right": {
+      "result_id": "r-right",
+      "cell": 9
+    }
+  },
+  "scale": {
+    "unit": "°C",
+    "minimum": 20.0,
+    "maximum": 100.0,
+    "source": "fixed-user-scale"
+  },
+  "baseline": "r-left",
+  "switchTo": "r-other",
+  "baselines": [
+    "r-left",
+    "r-other"
+  ],
+  "selection": {
+    "die_id": "DieA",
+    "probe_id": "p1"
+  }
+}

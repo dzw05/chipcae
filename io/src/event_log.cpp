@@ -122,8 +122,8 @@ std::uint32_t crc32(const Bytes& b) {
         crc = (crc >> 8) ^ crc32_tables[0][(crc ^ b[i]) & 255u];
     return crc ^ 0xFFFFFFFFu;
 }
-Bytes encode(const Event& e) {
-    Bytes b;
+void encode(const Event& e, Bytes& b) {
+    b.clear();
     put(b, e.seq);
     put(b, e.wall_time_unix_ns);
     std::visit(
@@ -212,7 +212,6 @@ Bytes encode(const Event& e) {
             }
         },
         e.payload);
-    return b;
 }
 Event decode(const Bytes& b) {
     std::size_t p = 0;
@@ -416,6 +415,9 @@ public:
             throw std::runtime_error("cannot open event log for append");
     }
     std::ofstream stream;
+    // Retain serialization capacity between records; framing and per-record flush stay unchanged.
+    Bytes body;
+    Bytes framing;
     std::uint64_t last{};
     bool has_last{};
 };
@@ -431,11 +433,13 @@ void EventLogWriter::append(const Event& event) {
         throw std::runtime_error("event log is closed");
     if (impl_->has_last && event.seq <= impl_->last)
         throw std::invalid_argument("event seq must increase");
-    const auto b = encode(event);
+    auto& b = impl_->body;
+    encode(event, b);
     if (b.size() > kMaxRecordBytes)
         throw std::length_error("event record too large");
     impl_->stream.write(magic.data(), magic.size());
-    Bytes n;
+    auto& n = impl_->framing;
+    n.clear();
     put(n, static_cast<std::uint32_t>(b.size()));
     put(n, crc32(b));
     impl_->stream.write(reinterpret_cast<const char*>(n.data()), n.size());
