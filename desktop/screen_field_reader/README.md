@@ -10,7 +10,14 @@ are joined by explicit CV identity. Returned axes, cells and dies own their memo
 `ReaderWidget::display` is a read-only preview and does not commit selection. Consumers
 call `SelectionModel::trySelect` after their own confirmation. Every `queryActive` call
 asks the injected B port to revalidate the complete selected binding and session. No submit
-operation is exposed by the reader or widget. Stale live evidence changes the display to
+operation is exposed by the reader or widget.
+
+`LiveQueryPort::validate` 在 widget 的 GUI 线程同步调用，必须迅速返回，
+不得在该调用内执行阻塞 I/O，也不得等待 worker、远端请求或锁而冻结 GUI。
+远端证据应由 worker 预先刷新；GUI 与 worker 共享的状态须正确同步，
+读取方应使用可立即取得的一致状态。本模块没有实现异步 B 口验证。
+
+Stale live evidence changes the display to
 不可用 while separately validated historical arrays remain available. Stored Celsius and
 rise summaries are displayed directly, in the C locale with fixed precision; formatting
 does not mutate raw doubles, and preserves negative zero.
@@ -31,7 +38,7 @@ object aliases, external storage and virtual datasets are refused. Arrays requir
 endian f8/i8 types, checked dimensions and finite values. Whole field geometry is only
 materialized when the VTK adapter is explicitly requested.
 
-The single CTest `screen_desktop_reader` executes 42 cases: non-square, 38 independently
+The CTest aggregate `screen_desktop_reader` executes 44 cases: non-square, 38 independently
 specified rejections, history/live revalidation, stored temperature formatting and million-cell
 streaming. A failed prerequisite is a failing assertion, never a skipped case. Validity of
 initial selection is required before every transaction test. Release builds retain assertions
@@ -101,3 +108,15 @@ The test-first generator used a variable-length Python string, which the unchang
 ResultSession correctly rejects. This encoding correction does not change any independent
 axis, cell, identity, diagnostic, temperature or chunk expectation; the aggregate additionally
 asserts successful legacy VTK consumption in the existing non-square case.
+
+VTK 适配器在入口复制并冻结 caller context；内部校验对象只持有该副本。
+`Reader::open` 与第二次 VTK 快照的摘要检查复用同一份不可变发布证据，
+不重新读取可变 caller context；VTK 加载前后检查源文件 stamp。
+校验后替换源文件会被拒绝，即使 caller 同时提交新的 publication 摘要。
+`screen_field_reader` CTest 用合成输入覆盖正常加载、caller 变更、字节相同替换、
+字节不同且 caller 更新摘要四种情形；不提供数值验收或独立评审凭据。
+`screen_reader_harness_error` 保留原 harness 错误路径自测。
+
+Apple 时间戳分支使用 `st_mtimespec` / `st_ctimespec`，Linux 分支使用
+`st_mtim` / `st_ctim`，均比较秒与纳秒。Mac/AppleClang 当前无实测环境，
+编译与测试结论为 UNVERIFIED；Linux 通过不替代该项。

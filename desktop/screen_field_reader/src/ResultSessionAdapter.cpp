@@ -1,6 +1,7 @@
 #include "screen_field_reader/v1/ResultSessionAdapter.hpp"
 
 #include "ResultSession.hpp"
+#include "ValidatedVtk.hpp"
 
 #include <QCryptographicHash>
 #include <QFile>
@@ -10,14 +11,21 @@
 
 namespace screen_field_reader::v1 {
 VtkResult loadStoredVtk(const PublishedResultContext& context) {
-    auto validated = Reader{}.open(context);
-    if (!validated.field)
-        return {nullptr, validated.error};
-    // Give legacy IO an isolated immutable snapshot rather than the caller's mutable path.
-    QTemporaryFile snapshot(context.directory + "/.reader-vtk-XXXXXX.vtkhdf");
+    return detail::ValidatedVtk(context).load();
+}
+
+detail::ValidatedVtk::ValidatedVtk(const PublishedResultContext& context)
+    : frozen_(context), validated_(Reader{}.open(frozen_)) {}
+
+VtkResult detail::ValidatedVtk::load() const {
+    if (!validated_.field)
+        return {nullptr, validated_.error};
+    // Bind this second snapshot to exactly the immutable evidence checked by Reader::open.
+    // Source stamps reject even a byte-identical replacement after validation.
+    QTemporaryFile snapshot(frozen_.directory + "/.reader-vtk-XXXXXX.vtkhdf");
     if (!snapshot.open())
         return {nullptr, {"INTEGRITY_FAILED", "cannot create VTK snapshot"}};
-    QFile source(context.directory + "/artifacts/field.vtkhdf");
+    QFile source(frozen_.directory + "/artifacts/field.vtkhdf");
     if (!source.open(QIODevice::ReadOnly))
         return {nullptr, {"INTEGRITY_FAILED", "cannot open VTK attachment"}};
     QCryptographicHash digest(QCryptographicHash::Sha256);
@@ -32,14 +40,14 @@ VtkResult loadStoredVtk(const PublishedResultContext& context) {
     if (!snapshot.flush())
         return {nullptr, {"INTEGRITY_FAILED", "VTK snapshot flush failed"}};
     QString expected;
-    for (const auto& value : context.publication["files"].toArray()) {
+    for (const auto& value : frozen_.publication["files"].toArray()) {
         auto file = value.toObject();
         if (file["name"] == "artifacts/field.vtkhdf")
             expected = file["sha256"].toString();
     }
     if (QString::fromLatin1(digest.result().toHex()) != expected)
         return {nullptr, {"INTEGRITY_FAILED", "VTK snapshot digest mismatch"}};
-    if (auto error = validated.field->diagnostic(); !error.code.isEmpty())
+    if (auto error = validated_.field->diagnostic(); !error.code.isEmpty())
         return {nullptr, error};
     chipcae::desktop::ResultSession session;
     if (!session.open(snapshot.fileName()))
@@ -47,7 +55,7 @@ VtkResult loadStoredVtk(const PublishedResultContext& context) {
     auto object = session.loadStep(0, "T_cell_K");
     if (!object)
         return {nullptr, {"INTEGRITY_FAILED", session.error()}};
-    if (auto error = validated.field->diagnostic(); !error.code.isEmpty())
+    if (auto error = validated_.field->diagnostic(); !error.code.isEmpty())
         return {nullptr, error};
     return {object, {}};
 }

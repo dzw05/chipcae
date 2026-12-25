@@ -45,6 +45,16 @@ target_compile_options(screen_field_reader PRIVATE
     $<$<AND:$<BOOL:${CHIPCAE_WARNINGS_AS_ERRORS}>,$<CXX_COMPILER_ID:GNU,Clang,AppleClang>>:-Werror>)
 if(CHIPCAE_BUILD_TESTS)
     enable_testing()
+    add_executable(screen_reader_vtk_snapshot tests/vtk_snapshot_tests.cpp)
+    target_link_libraries(screen_reader_vtk_snapshot PRIVATE screen_field_reader VTK::CommonDataModel)
+    target_compile_options(screen_reader_vtk_snapshot PRIVATE
+        $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall;-Wextra;-Wpedantic>
+        $<$<AND:$<BOOL:${CHIPCAE_WARNINGS_AS_ERRORS}>,$<CXX_COMPILER_ID:GNU,Clang,AppleClang>>:-Werror>)
+    add_test(NAME screen_field_reader COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_vtk_snapshot.py"
+        --fixtures "${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+        --reader "$<TARGET_FILE:screen_reader_vtk_snapshot>")
+    set_tests_properties(screen_field_reader PROPERTIES TIMEOUT 60 LABELS "screen;M7;tierA")
     add_executable(screen_reader_acceptance tests/reader_tests.cpp)
     target_link_libraries(screen_reader_acceptance PRIVATE screen_field_reader
         HDF5::HDF5 VTK::CommonDataModel VTK::IOHDF)

@@ -76,6 +76,10 @@ public:
 private:
     SelectionSnapshot selection_;
 };
+// ReaderWidget invokes validate synchronously on its GUI thread. Implementations must
+// return promptly without blocking IO or waiting for a worker/remote request. Refresh
+// remote evidence on a worker beforehand; asynchronous validation is not implemented here.
+// Calls are serialized on the GUI thread; shared worker state must be synchronized.
 class LiveQueryPort {
 public:
     virtual ~LiveQueryPort() = default;

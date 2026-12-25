@@ -30,12 +30,27 @@ struct Stamp {
     struct stat value{};
     bool unchanged() const {
         struct stat now{};
-        return ::lstat(path.toUtf8().constData(), &now) == 0 && now.st_dev == value.st_dev &&
-               now.st_ino == value.st_ino && now.st_size == value.st_size && now.st_nlink == 1 &&
-               now.st_mtim.tv_sec == value.st_mtim.tv_sec &&
-               now.st_mtim.tv_nsec == value.st_mtim.tv_nsec &&
-               now.st_ctim.tv_sec == value.st_ctim.tv_sec &&
-               now.st_ctim.tv_nsec == value.st_ctim.tv_nsec;
+        if (::lstat(path.toUtf8().constData(), &now) != 0)
+            return false;
+#if defined(__APPLE__)
+        const auto& modified = now.st_mtimespec;
+        const auto& previousModified = value.st_mtimespec;
+        const auto& changed = now.st_ctimespec;
+        const auto& previousChanged = value.st_ctimespec;
+#elif defined(__linux__)
+        const auto& modified = now.st_mtim;
+        const auto& previousModified = value.st_mtim;
+        const auto& changed = now.st_ctim;
+        const auto& previousChanged = value.st_ctim;
+#else
+#error "Reader source stamps require Apple or Linux nanosecond stat timestamps"
+#endif
+        return now.st_dev == value.st_dev && now.st_ino == value.st_ino &&
+               now.st_size == value.st_size && now.st_nlink == 1 &&
+               modified.tv_sec == previousModified.tv_sec &&
+               modified.tv_nsec == previousModified.tv_nsec &&
+               changed.tv_sec == previousChanged.tv_sec &&
+               changed.tv_nsec == previousChanged.tv_nsec;
     }
 };
 // Parse the JSON grammar before Qt constructs objects, retaining duplicate-key evidence.
@@ -393,7 +408,7 @@ OpenResult Reader::open(const PublishedResultContext& ctx) const {
             if (std::filesystem::is_symlink(parent))
                 fail("forbidden symbolic link: " + name);
             Stamp stamp{ctx.directory + "/" + rel, name, {}};
-            if (::lstat(stamp.path.toUtf8(), &stamp.value) != 0)
+            if (::lstat(stamp.path.toUtf8().constData(), &stamp.value) != 0)
                 fail("missing attachment: " + name);
             if (S_ISLNK(stamp.value.st_mode))
                 fail("forbidden symbolic link: " + name);
