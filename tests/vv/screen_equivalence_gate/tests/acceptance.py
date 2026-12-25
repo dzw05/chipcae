@@ -45,9 +45,11 @@ def main():
             actual = function(v["request"])
             assert_subset(self, v["expected"], actual)
         setattr(Acceptance, f"test_{index:03d}_{vector['name']}", run)
+    from test_trust import TrustTests
     from test_rework import Rework
     suite = unittest.TestSuite([unittest.defaultTestLoader.loadTestsFromTestCase(Acceptance),
-                                unittest.defaultTestLoader.loadTestsFromTestCase(Rework)])
+                                unittest.defaultTestLoader.loadTestsFromTestCase(Rework),
+                                unittest.defaultTestLoader.loadTestsFromTestCase(TrustTests)])
     expected_count = suite.countTestCases()
     start = time.monotonic()
     result = unittest.TextTestRunner(verbosity=2).run(
