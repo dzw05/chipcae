@@ -7,8 +7,11 @@
 
 #include <chrono>
 #include <ctime>
+#include <fcntl.h>
 #include <limits>
 #include <set>
+#include <sys/mman.h>
+#include <unistd.h>
 namespace chipcae::screen {
 namespace {
 std::string utc_now() {
@@ -618,7 +621,7 @@ Json Ledger::accept(const Json& c) {
                         "preview",
                         "/preview_sha256",
                         "preview context differs from sealed plan");
-    if (!adapters_.launch)
+    if (!adapters_.launch && !adapters_.launch_verified)
         throw Rejection("UNSUPPORTED", "task", task, "/method", "execution adapter unavailable");
     Json a = c;
     a["snapshot"] = snapshot;
@@ -738,10 +741,65 @@ Json Ledger::accept(const Json& c) {
     next["attempt"]["execution_request"] = execution_ref;
     commit(next, "intent");
     next = state_;
+    std::string material;
+    if (adapters_.launch_verified) {
+        Json m = next.at("attempt");
+        // Isolation converter v1: canonical verified case, no new identity algorithm.
+        const auto native = canonical(canonical_case(c.at("case")));
+        next["attempt"]["native_input_sha256"] = jobmgr::sha256_hex(native);
+        m["native_input_sha256"] = next["attempt"].at("native_input_sha256");
+        m["native_bytes"] = native;
+        m["intent_bytes"] = store_.read("objects/" + text(a, "run_id") + "/intent.json");
+        m["request_bytes"] = store_.read(execution_ref);
+        if (jobmgr::sha256_hex(text(m, "intent_bytes")) != intent_hash ||
+            jobmgr::sha256_hex(text(m, "request_bytes")) != text(m, "request_sha256"))
+            throw Rejection(
+                "INTEGRITY_FAILED", "file", "handoff", "/handoff", "installed originals differ");
+        m["interface_version"] = "verified_submission_v1";
+        material = canonical(m);
+        next["attempt"]["verified_submission_sha256"] = jobmgr::sha256_hex(material);
+    }
     next["attempt"]["handoff_authorized"] = true;
     next["dispatches"] = next["dispatches"].as<std::uint64_t>() + 1;
     commit(next, "handoff");
-    const auto pid = adapters_.launch(state_.at("attempt"));
+    long pid;
+    if (adapters_.launch_verified) {
+#ifdef __linux__
+        const int fd = memfd_create("verified_submission_v1", 0);
+        const int authority = open(store_.root().c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+        if (fd < 0 || authority < 0) {
+            if (fd >= 0)
+                close(fd);
+            if (authority >= 0)
+                close(authority);
+            throw std::runtime_error("handoff descriptors");
+        }
+        try {
+            std::string_view remaining(material);
+            while (!remaining.empty()) {
+                const auto count = write(fd, remaining.data(), remaining.size());
+                if (count < 0 && errno == EINTR)
+                    continue;
+                if (count <= 0)
+                    throw std::runtime_error("handoff write");
+                remaining.remove_prefix(static_cast<std::size_t>(count));
+            }
+            if (lseek(fd, 0, SEEK_SET) < 0)
+                throw std::runtime_error("handoff rewind");
+            pid = adapters_.launch_verified(fd, authority);
+        } catch (...) {
+            close(fd);
+            close(authority);
+            throw;
+        }
+        close(fd);
+        close(authority);
+#else
+        throw Rejection("UNSUPPORTED", "file", "handoff", "/handoff", "Linux isolation only");
+#endif
+    } else {
+        pid = adapters_.launch(state_.at("attempt"));
+    }
     next = state_;
     next["attempt"]["pid"] = pid;
     commit(next, "process-identity");

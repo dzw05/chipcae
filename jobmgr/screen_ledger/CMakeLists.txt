@@ -16,7 +16,7 @@ endif()
 if(NOT UNIX)
     message(FATAL_ERROR "screen ledger requires Linux or macOS POSIX durability")
 endif()
-add_library(screen_ledger ledger.cpp protocol.cpp canonical.cpp store.cpp evidence.cpp
+add_library(screen_ledger verified_submission_v1.cpp ledger.cpp protocol.cpp canonical.cpp store.cpp evidence.cpp
     process.cpp publication.cpp history.cpp)
 target_compile_features(screen_ledger PUBLIC cxx_std_20)
 target_include_directories(screen_ledger PUBLIC "${CMAKE_CURRENT_LIST_DIR}"
@@ -74,4 +74,16 @@ if(CHIPCAE_BUILD_TESTS)
     set_tests_properties(screen_coupling_ledger PROPERTIES
         LABELS "screen;M6;tierA" TIMEOUT "${screen_timeout}"
         ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1;OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1;PYTHONOPTIMIZE=")
+endif()
+
+if(CHIPCAE_BUILD_TESTS)
+    add_executable(screen_ledger_iso tests/iso.cpp)
+    target_link_libraries(screen_ledger_iso PRIVATE screen_ledger)
+    target_compile_definitions(screen_ledger_iso PRIVATE
+        SCREEN_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+        SCREEN_TEST_EXECUTOR="$<TARGET_FILE:screen_ledger_test_executor>")
+    foreach(mode roundtrip forged tampered process_instance attempt_no native_bytes)
+        add_test(NAME iso_${mode} COMMAND screen_ledger_iso ${mode})
+        set_tests_properties(iso_${mode} PROPERTIES LABELS "screen;M6;tierA" TIMEOUT 60)
+    endforeach()
 endif()

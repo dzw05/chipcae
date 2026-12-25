@@ -18,6 +18,8 @@ struct Adapters {
     std::function<Json(const Json&, const Json&)> verify_exit;
     std::function<std::string()> utc_now;
     std::function<long(const Json&)> launch;
+    // Borrowed descriptors valid during callback; launcher inherits them across exec.
+    std::function<long(int, int)> launch_verified;
     std::function<void(const Json&)> terminate;
     std::function<Json(const Json&)> limits;
     std::function<std::string(const Json&)> original_task;
