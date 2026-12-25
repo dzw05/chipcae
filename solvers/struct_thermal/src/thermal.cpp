@@ -1,11 +1,14 @@
+#include "boundary.hpp"
 #include "limits.hpp"
 #include "source.hpp"
+#include "surface.hpp"
 
 #include <cmath>
 #include <exception>
 #include <limits>
 #include <optional>
 #include <sstream>
+#include <stdexcept>
 
 namespace chipcae::solvers::struct_thermal {
 namespace detail {
@@ -43,6 +46,8 @@ std::optional<mesh::Error> validate(const Problem& p, const Options& o) {
     for (auto id : p.material)
         if (id >= p.materials.size())
             return mesh::Error{"material", "unknown index"};
+    if (auto e = validate_boundaries(p))
+        return e;
     if (!fits_levels(p, o))
         return mesh::Error{"grid", "multigrid storage limit exceeded"};
     std::size_t remaining = 25000000;
@@ -100,7 +105,28 @@ void collect(const Level& a, V source, V rhs, V x, GlobalReduction& red, Result&
 }
 } // namespace
 
+std::optional<mesh::Error> normalize_boundaries(Problem& p) {
+    if (p.boundaries.empty() && !p.surface_sources.empty())
+        return mesh::Error{"boundary", "surface sources require six explicit declarations"};
+    if (p.boundaries.empty()) {
+        p.boundaries.resize(6, {BoundaryKind::adiabatic, 0, 0});
+        p.boundaries[4] = {BoundaryKind::fixed, p.bottom_K, 0};
+        p.boundaries[5] = {BoundaryKind::convective, p.ambient_K, p.h};
+    }
+    return validate_boundaries(p);
+}
+
 void assemble(const Problem& p, Level& a, V source, V rhs, Operator op) {
+    // Legacy direct callers use the same six-face defaults as solve_impl.
+    if (p.boundaries.empty()) {
+        Problem normalized = p;
+        if (auto e = normalize_boundaries(normalized))
+            throw std::invalid_argument(e->path + ": " + e->reason);
+        assemble(normalized, a, source, rhs, op);
+        return;
+    }
+    if (auto e = validate_boundaries(p))
+        throw std::invalid_argument(e->path + ": " + e->reason);
     const auto& g = a.grid;
     Timer stage(detailed(g.timing), "axes");
     auto x = upload(p.x), y = upload(p.y), z = upload(p.z);
@@ -150,10 +176,13 @@ void assemble(const Problem& p, Level& a, V source, V rhs, Operator op) {
     }
     Timer tpfa(detailed(g.timing), "tpfa");
     auto gx = a.gx, gy = a.gy, gz = a.gz;
-    Flux flux{{x, y, z}, ids, materials, p.h};
+    Flux flux{{x, y, z}, ids, materials, p.h, {}};
+    for (int side = 0; side < 6; ++side)
+        flux.boundary[side] = p.boundaries[side];
     if (op == Operator::matrix_free)
         a.flux = flux;
-    double ambient = p.ambient_K - p.bottom_K;
+    double reference = p.bottom_K;
+    int nx = g.nx, ny = g.ny, nz = g.nz;
     for (auto b : g.blocks)
         Kokkos::parallel_for(
             "assemble TPFA", b.columns(), KOKKOS_LAMBDA(int c) {
@@ -169,8 +198,22 @@ void assemble(const Problem& p, Level& a, V source, V rhs, Operator op) {
                         gz(t - 1) = flux.g(2, k, t, 1, dx * dy, false);
                     gz(t) = flux.g(2, k, t, 1, dx * dy, true);
                     rhs(t) = source(t);
-                    if (k + 1 == b.nz)
-                        rhs(t) += ambient * gz(t);
+                    int pos[3] = {i, j, k};
+                    int count[3] = {nx, ny, nz};
+                    double areas[3] = {dy * dz, dx * dz, dx * dy};
+                    int strides[3] = {b.stride(), b.nz + 2, 1};
+                    if (i == 0)
+                        gx(t - b.stride()) = flux.g(0, i, t, b.stride(), dy * dz, false);
+                    if (j == 0)
+                        gy(t - b.nz - 2) = flux.g(1, j, t, b.nz + 2, dx * dz, false);
+                    for (int d = 0; d < 3; ++d)
+                        for (int plus = 0; plus < 2; ++plus)
+                            if (pos[d] == (plus ? count[d] - 1 : 0)) {
+                                auto bc = flux.boundary[2 * d + plus];
+                                if (bc.kind != BoundaryKind::adiabatic)
+                                    rhs(t) += flux.g(d, pos[d], t, strides[d], areas[d], plus) *
+                                              (bc.temperature_K - reference);
+                            }
                 }
             });
 }
@@ -188,12 +231,12 @@ bool representable(const Level& a, V rhs, GlobalReduction& red) {
             b.columns(),
             KOKKOS_LAMBDA(int c, int& bad) {
                 auto q = b.base(c);
-                bool ok = z(q - 1) > 0 && Kokkos::isfinite(z(q - 1));
+                bool ok = z(q - 1) >= 0 && Kokkos::isfinite(z(q - 1));
                 for (int k = 0; k < b.nz; ++k) {
                     auto t = q + k;
                     ok = ok && (b.x(c) + 1 == nx || x(t) > 0) && (b.y(c) + 1 == ny || y(t) > 0) &&
-                         z(t) > 0 && Kokkos::isfinite(x(t) + y(t) + z(t)) &&
-                         Kokkos::isfinite(rhs(t));
+                         (k + 1 == b.nz ? z(t) >= 0 : z(t) > 0) &&
+                         Kokkos::isfinite(x(t) + y(t) + z(t)) && Kokkos::isfinite(rhs(t));
                 }
                 if (!ok)
                     ++bad;
@@ -252,11 +295,34 @@ mesh::Expected<Problem> mapped_problem(Tensor kind,
     return p;
 }
 
-mesh::Expected<Result> solve(const Problem& p, const Options& o) {
-    return detail::solve_impl(p, o, nullptr);
+mesh::Expected<Result> solve(const Problem& input, const Options& o) {
+    return detail::solve_impl(input, o, nullptr);
 }
 
-mesh::Expected<Result> detail::solve_impl(const Problem& p, const Options& o, Timing* timing) {
+mesh::Expected<Result> detail::solve_impl(const Problem& input, const Options& o, Timing* timing) {
+    Problem p = input;
+    if (auto e = detail::normalize_boundaries(p))
+        return *e;
+    if (auto e = validate(p, o))
+        return *e;
+    bool anchored = std::any_of(p.boundaries.begin(), p.boundaries.end(), [](auto bc) {
+        return bc.kind != BoundaryKind::adiabatic;
+    });
+    if (!anchored)
+        return mesh::Error{"boundary",
+                           p.sources.empty() && p.surface_sources.empty()
+                               ? "singular all-adiabatic problem"
+                               : "all-adiabatic problem with source rejected"};
+    for (std::size_t n = 0; n < p.surface_sources.size(); ++n) {
+        const auto& s = p.surface_sources[n];
+        for (std::size_t m = 0; m < n; ++m)
+            if (s.lo == p.surface_sources[m].lo && s.hi == p.surface_sources[m].hi)
+                return mesh::Error{"surface_source", "duplicate rectangle"};
+        auto volume = detail::surface_volume(p, s);
+        if (!volume)
+            return volume.error();
+        p.sources.push_back(volume.value()); // inject exactly once
+    }
     Timer stage(timing, "validate");
     if (auto e = validate(p, o))
         return *e;
