@@ -1,0 +1,247 @@
+{
+  "project_id": "P",
+  "results": {
+    "R01": {
+      "raw": "{\"result_id\":\"R01\",\"design_id\":\"V01\",\"method\":\"cc_struct_tpfa/1\",\"native_mesh_sig\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_method\":\"cv-cell/1\",\"temperature_reference\":{\"kind\":\"absolute_C\",\"ambient_C\":35},\"dies\":[{\"die_id\":\"D1\",\"native_region_id\":\"D1\",\"peak_C\":60,\"peak_xyz_um\":[10,20,30],\"power_W\":0.08,\"volume_m3\":1e-12,\"material_side\":\"silicon\",\"read_method\":\"cv-cell/1\",\"candidates\":[{\"temperature_C\":60,\"xyz_um\":[10,20,30],\"material_side\":\"silicon\",\"support_key\":\"cv:1\"}]},{\"die_id\":\"D2\",\"native_region_id\":\"D2\",\"peak_C\":40,\"peak_xyz_um\":[1,2,3],\"power_W\":0,\"volume_m3\":1e-12,\"material_side\":\"silicon\",\"read_method\":\"cv-cell/1\",\"candidates\":[{\"temperature_C\":40,\"xyz_um\":[1,2,3],\"material_side\":\"silicon\",\"support_key\":\"cv:1\"}]}],\"probes\":[{\"key\":{\"source_result_id\":\"R01\",\"die_id\":\"D1\",\"frame\":\"design\",\"xyz_um\":[10,20,30],\"material_side\":\"silicon\",\"read_method\":\"cv-cell/1\"},\"temperature_C\":60,\"origins\":[\"previous_peak\"],\"valid\":true}],\"files\":[{\"name\":\"field\",\"path\":\"R01.bin\",\"bytes\":3,\"sha256\":\"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"}]}",
+      "result_hash": "7243eb96d2e0c7c4d618877d30c1409d7f2a1bc65af7d41b60af06623175585d",
+      "binding": {
+        "result_id": "R01",
+        "design_id": "V01",
+        "method": "cc_struct_tpfa/1",
+        "native_mesh_sig": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "read_method": "cv-cell/1"
+      },
+      "payload": {
+        "result_id": "R01",
+        "design_id": "V01",
+        "method": "cc_struct_tpfa/1",
+        "native_mesh_sig": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "read_method": "cv-cell/1",
+        "temperature_reference": {
+          "kind": "absolute_C",
+          "ambient_C": 35
+        },
+        "dies": [
+          {
+            "die_id": "D1",
+            "native_region_id": "D1",
+            "peak_C": 60,
+            "peak_xyz_um": [
+              10,
+              20,
+              30
+            ],
+            "power_W": 0.08,
+            "volume_m3": 1e-12,
+            "material_side": "silicon",
+            "read_method": "cv-cell/1",
+            "candidates": [
+              {
+                "temperature_C": 60,
+                "xyz_um": [
+                  10,
+                  20,
+                  30
+                ],
+                "material_side": "silicon",
+                "support_key": "cv:1"
+              }
+            ]
+          },
+          {
+            "die_id": "D2",
+            "native_region_id": "D2",
+            "peak_C": 40,
+            "peak_xyz_um": [
+              1,
+              2,
+              3
+            ],
+            "power_W": 0,
+            "volume_m3": 1e-12,
+            "material_side": "silicon",
+            "read_method": "cv-cell/1",
+            "candidates": [
+              {
+                "temperature_C": 40,
+                "xyz_um": [
+                  1,
+                  2,
+                  3
+                ],
+                "material_side": "silicon",
+                "support_key": "cv:1"
+              }
+            ]
+          }
+        ],
+        "probes": [
+          {
+            "key": {
+              "source_result_id": "R01",
+              "die_id": "D1",
+              "frame": "design",
+              "xyz_um": [
+                10,
+                20,
+                30
+              ],
+              "material_side": "silicon",
+              "read_method": "cv-cell/1"
+            },
+            "temperature_C": 60,
+            "origins": [
+              "previous_peak"
+            ],
+            "valid": true
+          }
+        ],
+        "files": [
+          {
+            "name": "field",
+            "path": "R01.bin",
+            "bytes": 3,
+            "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+          }
+        ]
+      }
+    },
+    "R02": {
+      "raw": "{\"result_id\":\"R02\",\"design_id\":\"V02\",\"method\":\"cc_struct_tpfa/1\",\"native_mesh_sig\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"read_method\":\"cv-cell/1\",\"temperature_reference\":{\"kind\":\"absolute_C\",\"ambient_C\":35},\"dies\":[{\"die_id\":\"D1\",\"native_region_id\":\"D1\",\"peak_C\":62,\"peak_xyz_um\":[13,18,35],\"power_W\":0.08,\"volume_m3\":1e-12,\"material_side\":\"silicon\",\"read_method\":\"cv-cell/1\",\"candidates\":[{\"temperature_C\":62,\"xyz_um\":[13,18,35],\"material_side\":\"silicon\",\"support_key\":\"cv:1\"}]},{\"die_id\":\"D2\",\"native_region_id\":\"D2\",\"peak_C\":41,\"peak_xyz_um\":[1,2,3],\"power_W\":0,\"volume_m3\":1e-12,\"material_side\":\"silicon\",\"read_method\":\"cv-cell/1\",\"candidates\":[{\"temperature_C\":41,\"xyz_um\":[1,2,3],\"material_side\":\"silicon\",\"support_key\":\"cv:1\"}]}],\"probes\":[{\"key\":{\"source_result_id\":\"R01\",\"die_id\":\"D1\",\"frame\":\"design\",\"xyz_um\":[10,20,30],\"material_side\":\"silicon\",\"read_method\":\"cv-cell/1\"},\"temperature_C\":58,\"origins\":[\"previous_peak\"],\"valid\":true}],\"files\":[{\"name\":\"field\",\"path\":\"R02.bin\",\"bytes\":3,\"sha256\":\"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"}]}",
+      "result_hash": "68d8216d40e5719eb8b286b4335c013bc323f99e00b6f982ce6a06742c02bd7f",
+      "binding": {
+        "result_id": "R02",
+        "design_id": "V02",
+        "method": "cc_struct_tpfa/1",
+        "native_mesh_sig": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "read_method": "cv-cell/1"
+      },
+      "payload": {
+        "result_id": "R02",
+        "design_id": "V02",
+        "method": "cc_struct_tpfa/1",
+        "native_mesh_sig": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "read_method": "cv-cell/1",
+        "temperature_reference": {
+          "kind": "absolute_C",
+          "ambient_C": 35
+        },
+        "dies": [
+          {
+            "die_id": "D1",
+            "native_region_id": "D1",
+            "peak_C": 62,
+            "peak_xyz_um": [
+              13,
+              18,
+              35
+            ],
+            "power_W": 0.08,
+            "volume_m3": 1e-12,
+            "material_side": "silicon",
+            "read_method": "cv-cell/1",
+            "candidates": [
+              {
+                "temperature_C": 62,
+                "xyz_um": [
+                  13,
+                  18,
+                  35
+                ],
+                "material_side": "silicon",
+                "support_key": "cv:1"
+              }
+            ]
+          },
+          {
+            "die_id": "D2",
+            "native_region_id": "D2",
+            "peak_C": 41,
+            "peak_xyz_um": [
+              1,
+              2,
+              3
+            ],
+            "power_W": 0,
+            "volume_m3": 1e-12,
+            "material_side": "silicon",
+            "read_method": "cv-cell/1",
+            "candidates": [
+              {
+                "temperature_C": 41,
+                "xyz_um": [
+                  1,
+                  2,
+                  3
+                ],
+                "material_side": "silicon",
+                "support_key": "cv:1"
+              }
+            ]
+          }
+        ],
+        "probes": [
+          {
+            "key": {
+              "source_result_id": "R01",
+              "die_id": "D1",
+              "frame": "design",
+              "xyz_um": [
+                10,
+                20,
+                30
+              ],
+              "material_side": "silicon",
+              "read_method": "cv-cell/1"
+            },
+            "temperature_C": 58,
+            "origins": [
+              "previous_peak"
+            ],
+            "valid": true
+          }
+        ],
+        "files": [
+          {
+            "name": "field",
+            "path": "R02.bin",
+            "bytes": 3,
+            "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+          }
+        ]
+      }
+    }
+  },
+  "relations": {
+    "design_parent_id": "V00",
+    "reuse_sources": [
+      "reuse:actual-branch"
+    ]
+  },
+  "rules": {
+    "rule:60": {
+      "version": "rules/1",
+      "limit_C": 60
+    }
+  },
+  "validation": {
+    "validation:unsigned": {
+      "signed": false,
+      "source": "synthetic-only"
+    }
+  },
+  "costs": {
+    "cost:R01": {
+      "result_id": "R01"
+    },
+    "cost:R02": {
+      "result_id": "R02"
+    }
+  },
+  "reuse": {
+    "reuse:actual-branch": {
+      "source_result_id": "R00",
+      "object_id": "K"
+    }
+  }
+}
