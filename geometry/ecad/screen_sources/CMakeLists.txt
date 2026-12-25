@@ -69,3 +69,12 @@ add_test(NAME screen_import_sources COMMAND Python3::Interpreter
     "$<TARGET_FILE:screen_sources_test_bridge>"
     "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/vectors/acceptance.json")
 set_tests_properties(screen_import_sources PROPERTIES LABELS "screen;ecad;tierA" TIMEOUT 90)
+
+if(NOT SCREEN_SOURCES_ADAPTER_SELFTEST)
+    add_executable(screen_sources_power_envelope tests/power_envelope.cpp)
+    target_link_libraries(screen_sources_power_envelope PRIVATE screen_sources_v1)
+    add_test(NAME screen_sources_power_envelope COMMAND screen_sources_power_envelope
+        "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/vectors/acceptance.json"
+        "${CMAKE_CURRENT_BINARY_DIR}/power-envelope-evidence")
+    set_tests_properties(screen_sources_power_envelope PROPERTIES LABELS "screen;ecad;tierA" TIMEOUT 90)
+endif()
