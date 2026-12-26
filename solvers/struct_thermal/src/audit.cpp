@@ -48,7 +48,8 @@ Load load(const Problem& p, const Options& o, std::size_t id) {
 }
 } // namespace
 
-mesh::Expected<Result> audit(const Problem& p, const Options& o, Result&& r, Timing* timing) {
+mesh::Expected<Result>
+audit(const Problem& p, const Options& o, Result&& r, Timing* timing, const BoundarySet* boundary) {
     Timer stage(detailed(timing), "intersections");
     auto& a = r.balance;
     long double input = 0;
@@ -86,6 +87,21 @@ mesh::Expected<Result> audit(const Problem& p, const Options& o, Result&& r, Tim
         o.face ? 1 : std::min<std::size_t>(nx, Kokkos::DefaultHostExecutionSpace().concurrency());
     std::vector<Balance> partial(slabs);
     Field lower(nx * ny), upper(nx * ny);
+    auto exterior =
+        [&](std::size_t c, std::size_t d, int side, double area, double g, Balance& local) {
+            const auto bc = boundary->face[2 * d + std::size_t(side)];
+            double v = r.rise[c], q = 0;
+            if (bc.kind) {
+                double target = bc.temperature - boundary->reference;
+                double conductance = bc.kind == 1 ? g : 1 / (1 / g + 1 / (bc.h * area));
+                q = conductance * (v - target);
+                v -= q / g;
+                if (bc.kind == 2)
+                    local.max_robin_error_W =
+                        std::max(local.max_robin_error_W, std::abs(q - bc.h * area * (v - target)));
+            }
+            return std::array<double, 2>{v, q};
+        };
     auto sweep = [&](std::size_t slab) {
         Balance local;
         const auto first = slab * nx / slabs;
@@ -115,11 +131,18 @@ mesh::Expected<Result> audit(const Problem& p, const Options& o, Result&& r, Tim
                 const double g = area / (.5 * width[d] / conductivity(c, d));
                 if (i == 0) {
                     double q = d == 2 ? g * u : 0;
+                    double v = d == 2 ? 0 : u;
+                    if (boundary) {
+                        auto out = exterior(c, d, 0, area, g, local);
+                        v = out[0];
+                        q = out[1];
+                        local.side_W[2 * d] += q;
+                    }
                     if (d == 2)
                         lower[c / nz] = q;
                     a.cell_W[c] += q;
                     if (o.face)
-                        o.face({c, d, int(2 * d + 1), d == 2 ? 0 : u, q, 0});
+                        o.face({c, d, int(2 * d + 1), v, q, 0});
                 }
                 if (i + 2 < axis.size()) {
                     const auto t = c + step[d];
@@ -134,13 +157,20 @@ mesh::Expected<Result> audit(const Problem& p, const Options& o, Result&& r, Tim
                     const long double convection = static_cast<long double>(p.h) * area;
                     const long double delta =
                         d == 2 ? (static_cast<long double>(u) - ambient) * g / (g + convection) : 0;
-                    const long double v = d == 2 ? static_cast<long double>(ambient) + delta : u;
+                    long double v = d == 2 ? static_cast<long double>(ambient) + delta : u;
                     double q = d == 2 ? double(convection * delta) : 0;
+                    if (boundary) {
+                        auto out = exterior(c, d, 1, area, g, local);
+                        v = out[0];
+                        q = out[1];
+                        local.side_W[2 * d + 1] += q;
+                    }
                     a.cell_W[c] += q;
                     if (d == 2) {
                         upper[c / nz] = q;
-                        local.max_robin_error_W =
-                            std::max(local.max_robin_error_W, std::abs(q - double(g * (u - v))));
+                        if (!boundary)
+                            local.max_robin_error_W = std::max(local.max_robin_error_W,
+                                                               std::abs(q - double(g * (u - v))));
                     }
                     if (o.face)
                         o.face({c, d, int(2 * d + 2), double(v), q, 0});
@@ -181,6 +211,14 @@ mesh::Expected<Result> audit(const Problem& p, const Options& o, Result&& r, Tim
     a.side_W[5] = double(top);
     a.external_W = double(bottom + top);
     a.global_W = double(bottom + top - a.injected_W);
+    if (boundary) {
+        a.side_W.fill(0);
+        for (const auto& local : partial)
+            for (int side = 0; side < 6; ++side)
+                a.side_W[std::size_t(side)] += local.side_W[std::size_t(side)];
+        a.external_W = std::accumulate(a.side_W.begin(), a.side_W.end(), 0.0);
+        a.global_W = a.external_W - a.injected_W;
+    }
     if (!(a.max_robin_error_W < 1e-8 && a.max_cell_W < 1e-8 && std::abs(a.global_W) < 1e-9 &&
           std::abs(a.injected_W - a.input_W) < 1e-9))
         return mesh::Error{"audit", "heat balance failed"};

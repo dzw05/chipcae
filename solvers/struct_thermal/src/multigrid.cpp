@@ -144,7 +144,7 @@ namespace {
 // each adjacent internal resistance. Singleton end cells have no internal leg.
 KOKKOS_INLINE_FUNCTION double series(V g, std::size_t p, int i, int n, int step, int scale) {
     if (i + 1 == n)
-        return 0;
+        return g(p);
     if (scale == 1)
         return g(p);
     if (i % 2 == 0)
@@ -189,6 +189,10 @@ void aggregate(Level& f, Level& a, int sx, int sy) {
                             x(q + k) += rx(t + k);
                             y(q + k) += ry(t + k);
                             z(q + k) += gz(t + k);
+                            if (i == 0 && di == 0)
+                                x(q + k - c.stride()) += gx(t + k - b.stride());
+                            if (j == 0 && dj == 0)
+                                y(q + k - (c.nz + 2)) += gy(t + k - (b.nz + 2));
                         }
                     }
             });

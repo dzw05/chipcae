@@ -1,5 +1,6 @@
 #include "limits.hpp"
 #include "mode.hpp"
+#include "native_boundary.hpp"
 
 #include <Kokkos_Core.hpp>
 #include <algorithm>
@@ -332,10 +333,17 @@ void coordinates(Triple t) {
         std::cout << ',' << x;
 }
 void run(Frame& f, const Problem& p, const char* output, const Options& o) {
-    require(!(f.native.v2 && (f.native.explicit6 || !f.native.surfaces.empty())),
+    require(!(f.native.v2 && !f.native.surfaces.empty()),
             "v2 boundary/surface solve not implemented");
     Kokkos::ScopeGuard guard;
-    auto solution = solve(p, o);
+    detail::BoundarySet boundaries{};
+    boundaries.reference = f.boundary[0];
+    for (int side = 0; side < 6; ++side) {
+        const auto& b = f.native.boundaries[std::size_t(side)];
+        boundaries.face[side] = {
+            b.kind == "adiabatic" ? 0 : (b.kind == "fixed" ? 1 : 2), b.temperature_K, b.h};
+    }
+    auto solution = f.native.explicit6 ? detail::solve_native(p, o, boundaries) : solve(p, o);
     if (!solution)
         throw std::runtime_error(solution.error().path + " " + solution.error().reason);
     auto& r = solution.value();

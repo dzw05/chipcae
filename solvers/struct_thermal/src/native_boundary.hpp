@@ -1,0 +1,14 @@
+#pragma once
+#include "chipcae/solvers/struct_thermal/thermal.hpp"
+namespace chipcae::solvers::struct_thermal::detail {
+// Private isolated prototype; public Problem and Options remain frozen.
+struct Boundary {
+    int kind = 0; // 0 adiabatic, 1 fixed, 2 convection
+    double temperature = 0, h = 0;
+};
+struct BoundarySet {
+    Boundary face[6];
+    double reference = 0;
+};
+mesh::Expected<Result> solve_native(const Problem&, const Options&, const BoundarySet&);
+} // namespace chipcae::solvers::struct_thermal::detail
