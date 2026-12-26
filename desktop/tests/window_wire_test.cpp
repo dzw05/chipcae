@@ -1241,8 +1241,11 @@ int main(int argc, char** argv) {
     int failures = 0;
     try {
         require(argc > 1, "result samples argument required");
+        {
+            MainWindow newProjectWindow;
+            newProjectAcceptance(newProjectWindow);
+        }
         MainWindow w;
-        newProjectAcceptance(w);
         QStringList actions;
         for (auto* action : w.findChildren<QAction*>())
             actions << action->text();
