@@ -53,6 +53,4 @@ if(TARGET chipcae::jobmgr_local)
     target_compile_definitions(chipcae-jobmgr PRIVATE CHIPCAE_JOBMGR_LOCAL=1)
 endif()
 
-if(CHIPCAE_BUILD_TESTS)
-    add_subdirectory(screen_ledger)
-endif()
+add_subdirectory(screen_ledger)
