@@ -51,6 +51,17 @@ int main(int argc, char** argv) {
         parent.reaped = true;
     }
     const auto observed = parent.observe(root, a);
+    if (mode == "abnormal") {
+        const auto persisted = parse_strict(original(root, "objects/run/process-cost.json"));
+        if (persisted.to_string() != observed.to_string() ||
+            parent.observe(root, a).to_string() != observed.to_string() ||
+            !persisted.contains("user_cpu_s") || !persisted.contains("system_cpu_s"))
+            return 1;
+        Json wrong = a;
+        wrong["pid"] = -1;
+        if (!parent.observe(root, wrong).empty())
+            return 1;
+    }
     std::cout << observed.to_string() << '\n';
     const bool rejected = mode == "abnormal" ? !observed.at("normal_exit").as<bool>()
                                              : !observed.at("tree_clean").as<bool>();

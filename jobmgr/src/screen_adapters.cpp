@@ -56,11 +56,11 @@ struct ParentObservation {
     std::chrono::steady_clock::time_point start;
     Json final_observation = Json::object();
     Json observe(const std::filesystem::path& root, const Json& a) {
-        if (!final_observation.empty())
-            return final_observation;
         Json out = Json::object();
         if (pid <= 0 || !a.contains("pid") || a.at("pid").as<long>() != pid)
             return out;
+        if (!final_observation.empty())
+            return final_observation;
         if (!reaped) {
             const auto rc = waitpid(pid, &status, WNOHANG);
             if (rc == pid)
