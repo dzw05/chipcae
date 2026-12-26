@@ -162,7 +162,8 @@ for name, mats, ids, status in [
 case('PARSE.duplicate_key', 'parse', {'raw': '{"k_W_mK":1,"k_W_mK":4}'}, {'status': 'INPUT_INVALID'})
 
 # A5: evaluate both versions; compare independent observable bindings, not fixed hashes.
-case('A5.M3', 'provenance_pair', dict(before=valid(), after_source='other-supplier'),
+case('A5.M3', 'provenance_pair', dict(before=valid(), after_source='other-supplier',
+     model={'ambient_K': 300.0, 'bottom_K': 300.0, 'h': 20.0, 'id': 'synthetic', 'layers': [{'material': 'FR4', 'name': 'L1', 'thickness_m': 3.9999999999999996e-05}, {'material': 'FR4', 'name': 'L2', 'thickness_m': 3.9999999999999996e-05}], 'outline_um': [[0, 0], [320, 0], [320, 240], [0, 240]], 'sources': [{'hi': [7.999999999999999e-05, 7.999999999999999e-05, 3.9999999999999996e-05], 'lo': [0.0, 0.0, 0.0], 'watts': 0.0}], 'x_m': [0.0, 7.999999999999999e-05, 0.00015999999999999999, 0.00023999999999999998, 0.00031999999999999997], 'y_m': [0.0, 7.999999999999999e-05, 0.00015999999999999999, 0.00023999999999999998], 'z_m': [0.0, 3.9999999999999996e-05, 7.999999999999999e-05]}),
      dict(status='PASS', changed=['input_hash', 'preview_sha256', 'command_hash', 'model_hash'],
           unchanged=['physics_hash'], projection_rechecked=True, recovery_rechecked=True,
           old_dependency_reusable=False))

@@ -1,6 +1,7 @@
 #include "recheck.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <chipcae/jobmgr/local_paths.hpp>
 #include <chipcae/material/screen_diag3/v1.hpp>
 #include <chipcae/solvers/struct_thermal/trace_adapter.hpp>
@@ -156,6 +157,109 @@ J produce(const Request& q, bool recovery) {
     }
     return r;
 }
+std::string canonical(const J& x) {
+    if (x.is_number()) {
+        double v = x.as<double>();
+        if (!std::isfinite(v))
+            throw std::invalid_argument("nonfinite canonical number");
+        if (v == 0)
+            return "0";
+        char buffer[64];
+        auto result = std::to_chars(buffer, buffer + 64, v, std::chars_format::scientific);
+        if (result.ec != std::errc{})
+            throw std::invalid_argument("number encoding");
+        std::string n(buffer, result.ptr);
+        auto e = n.find_first_of("eE");
+        if (e == std::string::npos)
+            return n;
+        int exponent = std::stoi(n.substr(e + 1));
+        std::string mantissa = n.substr(0, e), sign;
+        if (mantissa[0] == '-') {
+            sign = "-";
+            mantissa.erase(0, 1);
+        }
+        auto dot = mantissa.find('.');
+        int decimal =
+            dot == std::string::npos ? static_cast<int>(mantissa.size()) : static_cast<int>(dot);
+        if (dot != std::string::npos)
+            mantissa.erase(dot, 1);
+        decimal += exponent;
+        if (v < 0)
+            v = -v;
+        if (v >= 1e-6 && v < 1e21) {
+            if (decimal <= 0)
+                return sign + "0." + std::string(static_cast<std::size_t>(-decimal), '0') +
+                       mantissa;
+            if (decimal >= static_cast<int>(mantissa.size()))
+                return sign + mantissa +
+                       std::string(static_cast<std::size_t>(decimal) - mantissa.size(), '0');
+            mantissa.insert(static_cast<std::size_t>(decimal), ".");
+            return sign + mantissa;
+        }
+        return n.substr(0, e) + "e" + (exponent >= 0 ? "+" : "-") +
+               std::to_string(std::abs(exponent));
+    }
+    if (x.is_array()) {
+        std::string out = "[";
+        bool first = true;
+        for (const auto& a : x.array_range()) {
+            if (!first)
+                out += ",";
+            first = false;
+            out += canonical(a);
+        }
+        return out + "]";
+    }
+    if (x.is_object()) {
+        std::vector<std::pair<std::u16string, std::string>> keys;
+        for (const auto& a : x.object_range()) {
+            std::u16string utf16;
+            jsoncons::unicode_traits::convert(a.key().data(), a.key().size(), utf16);
+            keys.emplace_back(std::move(utf16), std::string(a.key()));
+        }
+        std::sort(keys.begin(), keys.end());
+        std::string out = "{";
+        bool first = true;
+        for (const auto& key : keys) {
+            if (!first)
+                out += ",";
+            first = false;
+            out += J(key.second).to_string() + ":" + canonical(x.at(key.second));
+        }
+        return out + "}";
+    }
+    return x.to_string();
+}
+std::string hash(const std::string& type, const J& payload) {
+    J preimage = J::array();
+    preimage.push_back(type);
+    preimage.push_back("screen-c14n/1");
+    preimage.push_back(payload);
+    auto bytes = canonical(preimage);
+    return chipcae::jobmgr::sha256_hex(bytes);
+}
+J model_input(const Request& q) {
+    J m = J::object();
+    m["id"] = q.model.id;
+    m["outline_um"] = J::parse("[[0,0],[320,0],[320,240],[0,240]]");
+    // Existing rectangular fixture, including all grid/layer/source inputs.
+    m["x_m"] = q.grid.x; m["y_m"] = q.grid.y; m["z_m"] = q.grid.z;
+    m["layers"] = J::array();
+    for (const auto& l : q.model.layers) {
+        J v = J::object(); v["name"] = l.name; v["material"] = l.material;
+        v["thickness_m"] = l.thickness_m; m["layers"].push_back(v);
+    }
+    m["sources"] = J::array();
+    for (const auto& s : q.sources) { J v = J::object(); v["lo"] = s.lo; v["hi"] = s.hi; v["watts"] = s.watts; m["sources"].push_back(v); }
+    m["bottom_K"] = q.bottom_K; m["ambient_K"] = q.ambient_K; m["h"] = q.h;
+    return m;
+}
+bool valid_model(const chipcae::material::screen_diag3::v1::RecheckRequest& r, const Request& q) {
+    const auto& c = r.after_context;
+    return c.at("model") == model_input(q) &&
+           c.at("model_sha256").as<std::string>() == hash("model", model_input(q)) &&
+           r.after_binding_sha256 == hash("recheck-binding", c);
+}
 J seal(const chipcae::material::screen_diag3::v1::RecheckRequest& request,
        const std::string& version,
        const J& output) {
@@ -176,7 +280,7 @@ J recheck(const Request& q) {
     leaf::RecheckServices services;
     services.projection =
         [&](const leaf::RecheckRequest& request) -> std::optional<leaf::RecheckEvidence> {
-        if (request.stage != "projection")
+        if (!valid_model(request, q) || request.stage != "projection")
             return {};
         auto out = produce(q, false);
         if (!out.contains("projection")) {
@@ -192,7 +296,7 @@ J recheck(const Request& q) {
     };
     services.recovery =
         [&](const leaf::RecheckRequest& request) -> std::optional<leaf::RecheckEvidence> {
-        if (request.stage != "recovery" || request.upstream_result_sha256 != digest(pe))
+        if (!valid_model(request, q) || request.stage != "recovery" || request.upstream_result_sha256 != digest(pe))
             return {};
         auto out = produce(q, true);
         if (!out.contains("result")) {
@@ -210,7 +314,9 @@ J recheck(const Request& q) {
                                      digest(re),
                                      digest(out.at("field"))};
     };
-    auto r = leaf::evaluate(initial.at("pair"), {}, services);
+    auto pair = initial.at("pair");
+    pair["model"] = model_input(q);
+    auto r = leaf::evaluate(pair, {}, services);
     if (r.at("recovery_rechecked").as<bool>()) {
         r["projection"] = projection;
         r["field"] = recovered.at("field");
@@ -222,7 +328,20 @@ J recheck(const Request& q) {
         r["reason"] = "executed map_traces -> adapt_v1 -> solve/audit";
     } else if (!failure.empty())
         r["reason"] = failure;
-    r["pair"] = initial.at("pair");
+    r["pair"] = pair;
     return r;
+}
+chipcae::material::screen_diag3::v1::RecheckServices services_for(const Request& q) {
+    namespace leaf = chipcae::material::screen_diag3::v1;
+    auto callback = [q](const leaf::RecheckRequest& req) -> std::optional<leaf::RecheckEvidence> {
+        if (!valid_model(req, q)) return {};
+        auto out = produce(q, req.stage == "recovery");
+        const auto key = req.stage == "projection" ? "projection" : "result";
+        if (!out.contains(key)) return {};
+        auto e = seal(req, q.after_version, out.at(key));
+        return leaf::RecheckEvidence{req.stage, req.after_binding_sha256, digest(e),
+            req.stage == "recovery" ? digest(out.at("field")) : ""};
+    };
+    return {callback, callback};
 }
 } // namespace material_recheck

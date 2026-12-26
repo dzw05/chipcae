@@ -28,3 +28,10 @@ J recheck(const Request&);
 J produce(const Request&, bool recovery);
 std::string digest(const J&);
 } // namespace material_recheck
+
+#include <chipcae/material/screen_diag3/v1.hpp>
+namespace material_recheck {
+Request fixture_request(const std::filesystem::path&);
+J model_input(const Request&);
+chipcae::material::screen_diag3::v1::RecheckServices services_for(const Request&);
+}

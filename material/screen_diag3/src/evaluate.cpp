@@ -558,6 +558,9 @@ evaluate(const J& q, std::span<const MaterialParams> materials, const RecheckSer
         J context = J::object();
         context["input"] = after;
         context["bindings"] = r.at("after");
+        require(q.contains("model"), "missing recheck model");
+        context["model"] = q.at("model");
+        context["model_sha256"] = hash("model", q.at("model"));
         auto binding = hash("recheck-binding", context);
         RecheckRequest request{"projection", context, binding, ""};
         auto projection = services.projection(request);

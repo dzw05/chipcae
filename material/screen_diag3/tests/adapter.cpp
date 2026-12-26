@@ -1,6 +1,9 @@
 #include <Kokkos_Core.hpp>
 #include <chipcae/material/screen_diag3/v1.hpp>
 #include <iostream>
+#ifdef CHIPCAE_DIAG3_RECHECK
+#include "recheck.hpp"
+#endif
 #include <string>
 #include <vector>
 int main() {
@@ -18,6 +21,17 @@ int main() {
                 materials.push_back(material);
             }
         }
-        std::cout << chipcae::material::screen_diag3::v1::evaluate(request, materials) << '\n';
+        namespace leaf = chipcae::material::screen_diag3::v1;
+        if (!request.contains("model")) {
+            std::cout << leaf::evaluate(request, materials) << '\n';
+        } else {
+            leaf::RecheckServices services;
+#ifdef CHIPCAE_DIAG3_RECHECK
+            auto q = material_recheck::fixture_request(FIXTURES);
+            q.after_source = request.at("after_source").as<std::string>();
+            services = material_recheck::services_for(q);
+#endif
+            std::cout << leaf::evaluate(request, materials, services) << '\n';
+        }
     }
 }
