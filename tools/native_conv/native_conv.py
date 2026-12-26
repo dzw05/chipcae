@@ -353,6 +353,11 @@ def main():
     parser.add_argument('--assembly', type=Path,
                         help='synthetic conditions only: chipcae.synthetic-assembly/1 JSON; '
                              'rb1_first_run keeps this argument deferred and unopened')
+    for name in ('assembly-sha256','conditions-sha256','stable-ids-sha256','registration-sha256', 'signoff-sha256'):
+        parser.add_argument('--'+name)
+    for name in ('stable-ids','registration','signoff-file'):
+        parser.add_argument('--'+name,type=Path)
+    parser.add_argument('--report-signoff',choices=('pending','signed'),default='pending')
     parser.add_argument('--out', type=Path, required=True)
     args = parser.parse_args()
     try:
@@ -364,6 +369,19 @@ def main():
             from v2_conversion import convert_v2
             j = json.loads(read_file(args.conditions), object_pairs_hook=reject_duplicate_keys)
             require(j.get('schema') == 'chipcae.thermal-conditions/1', 'conditions.schema')
+            if j.get('profile') == 'rb1_first_run':
+                from real_conversion import convert_rb1, verified
+                for name in ('assembly','stable_ids','registration'):
+                    require(getattr(args,name) is not None, 'rb1 profile: '+name+' required')
+                a = json.loads(verified(args.assembly,args.assembly_sha256))
+                require(hashlib.sha256(mapped).hexdigest() == a.get('mapped_sha256'), 'mapped sha256 mismatch')
+                tokens, report = convert_rb1(tokens, fields, **{name:getattr(args,name) for name in (
+                    'assembly','conditions','stable_ids','registration','assembly_sha256','conditions_sha256',
+                    'stable_ids_sha256','registration_sha256','report_signoff','signoff_file','signoff_sha256')})
+                args.out.write_text(tokens,encoding='ascii')
+                report_path.write_text(json.dumps(report,ensure_ascii=False,indent=2)+'\n')
+                print(report['status']+': '+str(args.out))
+                return 0
             require(not args.assembly, 'v2 assembly: supply explicit synthetic final bodies in conditions')
             tokens = convert_v2(tokens, fields, j)
             args.out.write_text(tokens, encoding='ascii')

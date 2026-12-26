@@ -6,6 +6,12 @@ FACES = ('xmin','xmax','ymin','ymax','zmin','zmax')
 
 
 def convert_v2(prefix, fields, data):
+    if data.get("profile") != "synthetic":
+        raise ValueError("$.profile (only synthetic fixtures authorized)")
+    return _serialize_v2(prefix, fields, data)
+
+
+def _serialize_v2(prefix, fields, data):
     def check(ok, path):
         if not ok:
             raise ValueError(f'{path}: missing, UNKNOWN, invalid or conflicting value')
@@ -32,7 +38,6 @@ def convert_v2(prefix, fields, data):
         check(isinstance(v,list), '$.'+key)
         check(all(isinstance(x,dict) for x in v),'$.'+key)
         return v
-    check(data.get('profile')=='synthetic','$.profile (only synthetic fixtures authorized)')
     dims=[fields[a]['value'] for a in ('nx','ny','nz')]
     axes=[[fields[f'{a}[{i}]']['value'] for i in range(n+1)] for a,n in zip('xyz',dims)]
     bodies={}
