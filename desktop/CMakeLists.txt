@@ -292,3 +292,12 @@ if(CHIPCAE_BUILD_TESTS)
  set_tests_properties(identity_binding_${mode} PROPERTIES TIMEOUT 30 LABELS "desktop;tierA")
  endforeach()
 endif()
+
+# Regression: the original source must remain readable.
+if(CHIPCAE_BUILD_TESTS)
+add_executable(identity_unread_source_test document/identity_tests/unread_source_test.cpp)
+target_link_libraries(identity_unread_source_test PRIVATE desktop_identity_binding)
+target_compile_features(identity_unread_source_test PRIVATE cxx_std_20)
+add_test(NAME identity_binding_unread_source COMMAND identity_unread_source_test)
+set_tests_properties(identity_binding_unread_source PROPERTIES TIMEOUT 30 LABELS "desktop;tierA")
+endif()

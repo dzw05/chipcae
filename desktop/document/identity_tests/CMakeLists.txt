@@ -15,3 +15,10 @@ foreach(mode selection source snapshot)
     add_test(NAME identity_binding_${mode} COMMAND identity_binding_test ${mode})
     set_tests_properties(identity_binding_${mode} PROPERTIES TIMEOUT 30 LABELS "desktop;tierA")
 endforeach()
+
+# Regression: the original source must remain readable.
+add_executable(identity_unread_source_test unread_source_test.cpp ../IdentityBinding.cpp ../ProjectIdentityContext.cpp)
+target_link_libraries(identity_unread_source_test PRIVATE Qt6::Core chipcae_project_identity)
+target_compile_features(identity_unread_source_test PRIVATE cxx_std_20)
+add_test(NAME identity_binding_unread_source COMMAND identity_unread_source_test)
+set_tests_properties(identity_binding_unread_source PROPERTIES TIMEOUT 30 LABELS "desktop;tierA")
