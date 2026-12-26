@@ -238,3 +238,16 @@ if(CHIPCAE_BUILD_TESTS)
     endforeach()
     endif()
 endif()
+
+if(CHIPCAE_BUILD_TESTS)
+    add_executable(screen_ledger_i25_registration tests/i25_registration.cpp)
+    target_link_libraries(screen_ledger_i25_registration PRIVATE screen_ledger)
+    target_compile_definitions(screen_ledger_i25_registration PRIVATE
+        SCREEN_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+        SCREEN_TEST_EXECUTOR="$<TARGET_FILE:screen_ledger_test_executor>")
+    add_dependencies(screen_ledger_i25_registration screen_ledger_test_executor)
+    foreach(mode cumulative replay wrong_preview intent rejected reopen)
+        add_test(NAME i25_registration_${mode} COMMAND screen_ledger_i25_registration ${mode})
+        set_tests_properties(i25_registration_${mode} PROPERTIES LABELS "screen;M6;tierA" TIMEOUT 60)
+    endforeach()
+endif()

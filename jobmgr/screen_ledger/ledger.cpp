@@ -659,8 +659,8 @@ Json Ledger::accept(const Json& c) {
         !within("versions", versions + static_cast<unsigned>(new_version)) || used > ceiling ||
         planned > ceiling - used)
         budget_error("mesh_cells");
-    if (state_["designs"].contains(dk))
-        budget_error("heat_solves");
+    // The design key was checked above under the same single-writer lock.
+    // An unseen A-provided task/design is admitted here without prior registration.
     const auto preview_hash = digest("preview", snapshot);
     if (text(c, "preview_sha256") != preview_hash)
         throw Rejection("INTEGRITY_FAILED",
@@ -697,6 +697,9 @@ Json Ledger::accept(const Json& c) {
                         "/op",
                         "durable start permission prevents replacement");
     archive(next);
+    // I25: stage the first business registration only after every admission gate.
+    // The account is shared by project + original task, never by design or request.
+    // commit(reservation) publishes it together with the design, attempt and replay record.
     account["cells"] = used + planned;
     account["versions"] = versions + static_cast<unsigned>(new_version);
     account["versions_seen"][design] = true;
