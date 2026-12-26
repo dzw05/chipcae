@@ -41,6 +41,10 @@ editor_v1::PortsV1 IdentityBinding::ports(std::shared_ptr<const Snapshot> snapsh
         return [snapshot, current, sink](const QJsonObject& request) {
             if (!snapshot || !sink || !current)
                 return;
+            const auto selected = current();
+            if (selected.generation != snapshot->generation ||
+                selected.parent != snapshot->identity.value("design_parent_id"))
+                return;
             const auto reread = read(snapshot->directory,
                                      snapshot->identity.value("task_id").toString(),
                                      snapshot->identity.value("design_id").toString(),
