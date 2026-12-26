@@ -45,8 +45,11 @@ changes only DIELECTRIC_2 `.layer_dielectric` to 1.07 mm.
 ASCII case alone is folded for comparisons; duplicate folded names and missing
 layers fail. Geometry expectations are hand derived: fractions 1/12, 1/4, 1/2,
 3/4; F.CU area 1e-4 m²; outline 1.2e-3 m². `tools.stack.polyset` decodes the copper
-sidecars. The copper thickness exception is pinned to 30 µm ODB and 35 µm IPC,
-with relative tolerance 1e-12, and printed as “已知偏差，待裁定” (M1). Dielectrics
+sidecars. All four copper layers must be 35 µm (3.5e-5 m) in both formats, with
+relative tolerance 1e-12. ODB++ stores `.layer_dielectric=0.03` (MM, two decimals)
+and `.copper_weight=35.0` (µm); since #520 the importer restores 0.035 mm, so the
+earlier 30 µm ODB / 35 µm IPC exception no longer applies. IPC stores 0.0350 mm.
+The result is printed as “铜厚两侧一致，M1 历史偏差已更正”. Dielectrics
 must agree to 1e-6 relative. No absolute slack is added to relative comparisons.
 
 The original imported and averaged stacks are preserved. Only `mesh.stack.json`
