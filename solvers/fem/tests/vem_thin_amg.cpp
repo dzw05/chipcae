@@ -900,10 +900,7 @@ void boundary(const std::string& mode) {
         std::fill(f.heat.T_face.begin(), f.heat.T_face.end(), 0.);
     }
     // Same default tolerances, PC, norm and initial guess as the product.
-    auto solved =
-        mode == "restart_budget_exhausted"
-            ? pf::internal::solve_with_restart_budget(f.grid, f.heat, f.problem, 1, &std::cout)
-            : pf::solve(f.grid, f.heat, f.problem);
+    auto solved = pf::solve(f.grid, f.heat, f.problem);
     auto r = take(std::move(solved), "boundary real solve");
     std::cout << std::setprecision(17) << "BOUNDARY {\"reason\":" << r.reason
               << ",\"rhs_norm\":" << r.rhs_norm << ",\"iterations\":" << r.iterations
@@ -916,9 +913,6 @@ void boundary(const std::string& mode) {
         const double ratio = r.residual_norm / r.rhs_norm;
         require(r.reason > 0, "positive KSP reason");
         require(ratio > 1e-12 && ratio <= 1e-7, "actual between-gates residual required");
-        if (mode == "restart_budget_exhausted")
-            require(ratio > f.problem.rtol.value_or(1e-11),
-                    "positive restart budget exhausted while true tolerance unmet");
     }
 }
 void vem_rtol() {
@@ -1013,8 +1007,7 @@ int main(int argc, char** argv) {
     suite.run("vem_thin_amg_" + mode, [&] {
         if (mode == "restart_premise_probe")
             restart_premise_probe();
-        else if (mode == "between_gates_rejected" || mode == "restart_budget_exhausted" ||
-                 mode == "zero_rhs_named")
+        else if (mode == "between_gates_rejected" || mode == "zero_rhs_named")
             boundary(mode);
         else if (mode == "vem_rtol")
             vem_rtol();

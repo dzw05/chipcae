@@ -172,9 +172,14 @@ if(CHIPCAE_ENABLE_MFEM AND MFEM_USE_PETSC AND CHIPCAE_BUILD_TESTS)
         else()
             set(_boundary_name vem_true_residual_${_boundary}_thermal_synthetic)
         endif()
+        if(_boundary STREQUAL "restart_budget_exhausted")
+            set(_boundary_target chipcae_test_vem_restart_boundary)
+        else()
+            set(_boundary_target chipcae_test_vem_thin_amg)
+        endif()
         add_test(NAME ${_boundary_name} COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/vem_boundary_gate.py
-            $<TARGET_FILE:chipcae_test_vem_thin_amg> ${_boundary})
+            $<TARGET_FILE:${_boundary_target}> ${_boundary})
         set_tests_properties(${_boundary_name} PROPERTIES
             LABELS "solve;numerical;module;owner:M3" TIMEOUT 600
             ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1")
@@ -271,6 +276,20 @@ if(CHIPCAE_ENABLE_MFEM AND MFEM_USE_PETSC AND CHIPCAE_BUILD_TESTS)
             TIMEOUT 600 LABELS "solve;vem;numerical;module;owner:M3"
             ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1")
     endforeach()
+    # The exhausted-budget boundary reuses copper-44 with a test-only restart restriction.
+    # Neither the product library nor the unrestricted proof targets use this adapter.
+    add_executable(chipcae_test_vem_restart_boundary
+        ${PROJECT_SOURCE_DIR}/tests/solve/product/test_vem_copper.cpp
+        ${PROJECT_SOURCE_DIR}/tests/solve/product/restart_boundary_solver.cpp)
+    target_compile_definitions(chipcae_test_vem_restart_boundary PRIVATE
+        CHIPCAE_FEM_TEST_HOOKS=1 CHIPCAE_RESTART_BOUNDARY_TEST=1)
+    target_include_directories(chipcae_test_vem_restart_boundary PRIVATE ${_includes})
+    target_link_libraries(chipcae_test_vem_restart_boundary PRIVATE
+        chipcae::fem chipcae::fvm chipcae::adapt)
+    if(OpenMP_CXX_FOUND)
+        target_link_libraries(chipcae_test_vem_restart_boundary PRIVATE OpenMP::OpenMP_CXX)
+    endif()
+    chipcae_set_warnings(chipcae_test_vem_restart_boundary)
     add_test(NAME solve_product_vem_copper COMMAND chipcae_test_product_vem_copper)
     set_tests_properties(solve_product_vem_copper PROPERTIES TIMEOUT 120 LABELS "solve;vem;numerical;tierA;module;owner:M3" ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1")
 endif()

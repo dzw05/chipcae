@@ -1,3 +1,6 @@
+#ifdef CHIPCAE_RESTART_BOUNDARY_TEST
+#include "restart_boundary.hpp"
+#endif
 #ifdef CHIPCAE_FEM_TEST_HOOKS
 #include "restart_proof.hpp"
 #endif
@@ -1379,6 +1382,11 @@ void laminate_comparison(pf::Kind kind, double fraction) {
     in.stack.layers[1].copper.reset();
     const auto grid = take(fv::build_grid(arrays), "three-layer laminate grid");
     const auto fem = app::product::problem(in, arrays, nullptr, grid);
+#ifdef CHIPCAE_RESTART_BOUNDARY_TEST
+    // copper-44 is this laminate's Hex27 reference, before the VEM column mutation.
+    restart_boundary::paired(grid, heat(grid), fem);
+    return;
+#endif
     const auto q2 =
         take(restart_regression_solve(grid, heat(grid), fem), "laminate FEM Q2 reference");
     residual(q2);
@@ -1643,6 +1651,13 @@ void prechange_source_acceptance(Suite& suite) {
 int main(int argc, char** argv) {
     PetscSession petsc(argc, argv);
     Suite suite;
+#ifdef CHIPCAE_RESTART_BOUNDARY_TEST
+    timed(suite, "copper real-system restart boundary", [&] {
+        require(argc == 2 && std::string(argv[1]) == "restart_budget_exhausted", "boundary mode");
+        laminate_comparison(pf::Kind::Prism1, .3);
+    });
+    return suite.finish();
+#endif
     if (const auto* path = std::getenv("CHIPCAE_VEM_COPPER_BASELINE")) {
         const auto* requested_mode = std::getenv("CHIPCAE_VEM_COPPER_BASELINE_MODE");
         const std::string mode = requested_mode ? requested_mode : "check";
