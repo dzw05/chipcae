@@ -53,6 +53,12 @@ Result solution(const Frame& f, const Problem& p, Operator op) {
     o.op = op;
     BoundarySet b{};
     b.reference = f.boundary[0];
+    if (f.native.explicit6)
+        for (const auto& face : f.native.boundaries)
+            if (face.kind != "adiabatic") {
+                b.reference = face.temperature_K;
+                break;
+            }
     for (int s = 0; s < 6; ++s) {
         const auto& v = f.native.boundaries[std::size_t(s)];
         b.face[s] = {v.kind == "adiabatic" ? 0 : (v.kind == "fixed" ? 1 : 2), v.temperature_K, v.h};
@@ -79,6 +85,12 @@ int main() try {
         validate_native_sources(f);
         BoundarySet b{};
         b.reference = f.boundary[0];
+        if (f.native.explicit6)
+            for (const auto& face : f.native.boundaries)
+                if (face.kind != "adiabatic") {
+                    b.reference = face.temperature_K;
+                    break;
+                }
         b.face[5] = {2, 298.15, 1000};
         std::ostringstream ledger;
         auto loads = surface_loads(f, b.surface_watts, ledger);

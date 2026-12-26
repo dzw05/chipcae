@@ -477,6 +477,12 @@ void run(Frame& f, const Problem& p, const char* output, const Options& o) {
         guard.emplace();
     detail::BoundarySet boundaries{};
     boundaries.reference = f.boundary[0];
+    if (f.native.explicit6)
+        for (const auto& face : f.native.boundaries)
+            if (face.kind != "adiabatic") {
+                boundaries.reference = face.temperature_K;
+                break;
+            }
     for (int side = 0; side < 6; ++side) {
         const auto& b = f.native.boundaries[std::size_t(side)];
         boundaries.face[side] = {
