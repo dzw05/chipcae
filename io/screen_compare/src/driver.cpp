@@ -211,7 +211,7 @@ Value run_request(const Value& req, const ResultSource& source) {
                                 req.get_value_or<std::string>("output_dir", "comparison"))
             .value;
     }
-    return run_request(req);
+    fail("UNSUPPORTED", "/op", "production entry requires comparison operation");
 }
 Value dispatch(std::string_view raw, const std::function<void(std::string_view)>& stage) {
     Value out;
