@@ -25,6 +25,22 @@
 
 namespace chipcae::solvers::fem::product {
 namespace internal {
+#if defined(CHIPCAE_FEM_TEST_HOOKS)
+// Use the production formatter; the hook copy must not define it again.
+std::string format_solver_diag(int reason,
+                               int iterations,
+                               double ksp_residual,
+                               double true_residual,
+                               const std::string& pc,
+                               int levels,
+                               double operator_complexity,
+                               double setup_s,
+                               double solve_s,
+                               double rss_assembly,
+                               double rss_setup,
+                               double rss_solve,
+                               double rhs_norm);
+#else
 std::string format_solver_diag(int reason,
                                int iterations,
                                double ksp_residual,
@@ -54,6 +70,7 @@ std::string format_solver_diag(int reason,
         << " rss_after_setup_mib=" << rss_setup << " rss_after_solve_mib=" << rss_solve;
     return out.str();
 }
+#endif
 } // namespace internal
 namespace {
 namespace vk = chipcae::fem::detail;
@@ -1382,17 +1399,22 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
     }
 }
 } // namespace
+#if !defined(CHIPCAE_FEM_TEST_HOOKS)
 mesh::Expected<Result>
 solve(const fvm::FvGrid& grid, const fvm::ThermalResult& thermal, const Problem& p) {
     return solve_impl(grid, thermal, p, {});
 }
+#endif
 namespace internal {
+#if !defined(CHIPCAE_FEM_TEST_HOOKS)
 mesh::Expected<Result> solve_observed(const fvm::FvGrid& grid,
                                       const fvm::ThermalResult& thermal,
                                       const Problem& p,
                                       const Observer& observe) {
     return solve_impl(grid, thermal, p, observe);
 }
+#endif
+#if defined(CHIPCAE_FEM_TEST_HOOKS)
 // Test-only entry: the public solve and solve_observed retain the default budget.
 mesh::Expected<Result> solve_with_restart_budget(const fvm::FvGrid& grid,
                                                  const fvm::ThermalResult& thermal,
@@ -1401,6 +1423,7 @@ mesh::Expected<Result> solve_with_restart_budget(const fvm::FvGrid& grid,
                                                  std::ostream* diagnostics) {
     return solve_impl(grid, thermal, p, {}, budget, diagnostics);
 }
+#else
 mesh::Expected<std::vector<K2ProjectedGradient>> k2_projected_gradients(const Problem& p,
                                                                         const Result& r) {
     try {
@@ -1486,5 +1509,6 @@ mesh::Expected<std::vector<K2ProjectedGradient>> k2_projected_gradients(const Pr
         return Error{"vem/k2/accessor", error.what()};
     }
 }
+#endif
 } // namespace internal
 } // namespace chipcae::solvers::fem::product
