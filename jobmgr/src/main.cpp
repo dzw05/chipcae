@@ -1,9 +1,9 @@
 #include "chipcae/core/version.hpp"
 #include "screen_adapters.hpp"
-#include <fstream>
 
 #include <charconv>
 #include <chrono>
+#include <fstream>
 #include <iostream>
 #include <map>
 #include <stdexcept>
@@ -138,9 +138,14 @@ void dispatch_screen(const Arguments& arguments) {
     }
     if (!input.eof())
         throw std::runtime_error("Cannot read screen envelope");
-    chipcae::screen::Ledger ledger(std::string(arguments.root),
-                                   chipcae::screen::production_adapters(std::string(arguments.root)));
-    std::cout << ledger.handle(raw).to_string() << '\n';
+    chipcae::screen::Ledger ledger(
+        std::string(arguments.root),
+        chipcae::screen::production_adapters(std::string(arguments.root)));
+    auto reply = ledger.handle(raw);
+    const auto observation = ledger.observe();
+    if (observation.contains("exited") && observation.at("exited").as<bool>())
+        reply = ledger.poll(observation);
+    std::cout << reply.to_string() << '\n';
 }
 
 #if CHIPCAE_JOBMGR_LOCAL

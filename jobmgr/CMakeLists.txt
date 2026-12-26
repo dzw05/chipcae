@@ -54,3 +54,15 @@ if(TARGET chipcae::jobmgr_local)
 endif()
 
 add_subdirectory(screen_ledger)
+
+if(CHIPCAE_BUILD_TESTS)
+    add_executable(screen_adapters_negative src/screen_adapters_negative.cpp)
+    target_link_libraries(screen_adapters_negative PRIVATE screen_ledger
+        chipcae::screen_receipt chipcae_screen_native)
+    foreach(scenario digest authorization abnormal tree)
+        add_test(NAME screen_adapters_negative_${scenario}
+            COMMAND screen_adapters_negative ${scenario})
+        set_tests_properties(screen_adapters_negative_${scenario} PROPERTIES
+            LABELS "screen;tierA" TIMEOUT 15)
+    endforeach()
+endif()
