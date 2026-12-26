@@ -207,6 +207,7 @@ int main(int argc, char** argv) {
         if (name == "A5.M3_missing_model" || name == "A5.M3_other_model" ||
             name == "A5.M3_stale_binding" || name == "A5.M3_old_dependency") {
             namespace leaf = chipcae::material::screen_diag3::v1;
+            if (name == "A5.M3_old_dependency") q.after_source = "other-supplier.txt";
             auto real = recheck(q); verify(real);
             auto pair = real.at("pair");
             if (name == "A5.M3_other_model") {
@@ -239,11 +240,28 @@ int main(int argc, char** argv) {
             if (name == "A5.M3_stale_binding" || name == "A5.M3_old_dependency") {
                 auto cb = [name, pair](const leaf::RecheckRequest& req) -> std::optional<leaf::RecheckEvidence> {
                     return leaf::RecheckEvidence{"negative", name == "A5.M3_stale_binding" ? std::string(64,'0') : req.after_binding_sha256,
-                        pair.at("before").at("material_evidence").at("projection").at("sha256").as<std::string>(), ""};
+                        pair.at("before").at("material_evidence").at(req.stage).at("sha256").as<std::string>(),
+                        req.stage == "recovery" ? std::string(64, 'd') : ""};
                 }; services = {cb, cb};
             }
             auto r = leaf::evaluate(pair, {}, services);
             require(!r.at("projection_rechecked").as<bool>() && !r.at("recovery_rechecked").as<bool>(), "negative accepted");
+            if (name == "A5.M3_old_dependency") {
+                require(r.at("projection_invalidated").as<bool>(), "old dependency fixture not invalidated");
+                require(r.at("reason").as<std::string>() == "未核: old dependency reused",
+                        "wrong old dependency rejection gate");
+                auto unchanged = pair;
+                unchanged["after_source"] = pair.at("before").at("material_evidence").at("equivalent").at("source");
+                auto control = leaf::evaluate(unchanged, {}, services);
+                require(!control.at("projection_invalidated").as<bool>(), "control still invalidated");
+                require(!control.contains("reason") ||
+                            control.at("reason").as<std::string>() != "未核: old dependency reused",
+                        "old dependency gate fired without invalidation");
+                require(control.at("projection_rechecked").as<bool>() &&
+                            control.at("recovery_rechecked").as<bool>(), "complete control rejected");
+                std::cout << "old dependency gate evaluate.cpp:572 invalidated=true reason="
+                          << r.at("reason") << "; control invalidated=false rechecked=true\n";
+            }
             bool reversed_failed = false;
             try { require(r.at("recovery_rechecked").as<bool>(), "reversed assertion"); }
             catch (const std::exception&) { reversed_failed = true; }
@@ -306,7 +324,10 @@ int main(int argc, char** argv) {
                         "old stage evidence reused");
         }
         std::cout << "PASS " << name
-                  << " map_traces -> adapt_v1 -> solve/audit cells=24 exact zero-power field and "
+                  << " map_traces -> adapt_v1 -> solve/audit cells="
+                  << r.at("projection").at("adapted_cells")
+                  << " field_cells=" << r.at("field").at("rise").size()
+                  << " exact zero-power field and "
                      "balance; evidence="
                   << r.at("evidence_sha256") << '\n';
         return 0;
