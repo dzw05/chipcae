@@ -75,8 +75,9 @@ void close(double a, double b) {
 } // namespace
 int main(int argc, char** argv) try {
     if (argc > 1 && std::string_view(argv[1]) == "PENDING") {
-        std::ifstream inventory(RB1_STABLE_IDS_FILE);
-        require(bool(inventory), "PENDING: signed RB1 inventory missing");
+        std::ifstream inventory(argc > 2 ? argv[2] : RB1_STABLE_IDS_FILE);
+        require(bool(inventory) && inventory.peek() != std::ifstream::traits_type::eof(),
+                "signed RB1 inventory missing");
         std::string line, die, source;
         while (std::getline(inventory, line)) {
             auto value = [&](const std::string& key, std::string& id) {

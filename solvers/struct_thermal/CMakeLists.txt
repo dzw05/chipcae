@@ -74,6 +74,14 @@ if(CHIPCAE_BUILD_TESTS)
     target_link_libraries(struct_thermal_native_v2_surface_rhs PRIVATE chipcae::struct_thermal)
     chipcae_set_warnings(struct_thermal_native_v2_surface_rhs)
     struct_test(native_v2_surface_rhs struct_thermal_native_v2_surface_rhs)
+    add_executable(struct_thermal_native_v2_srcgeom tests/native_v2_srcgeom.cpp)
+    target_link_libraries(struct_thermal_native_v2_srcgeom PRIVATE chipcae::struct_thermal)
+    chipcae_set_warnings(struct_thermal_native_v2_srcgeom)
+    foreach(case moved power remap missing codec legacy mixed gating)
+        struct_test(native_v2_srcgeom_${case} struct_thermal_native_v2_srcgeom ${case}
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+        set_tests_properties(struct_thermal_native_v2_srcgeom_${case} PROPERTIES RUN_SERIAL TRUE)
+    endforeach()
     add_executable(struct_thermal_native_v2_envelope tests/native_v2_envelope.cpp)
     target_link_libraries(struct_thermal_native_v2_envelope PRIVATE chipcae::struct_thermal)
     chipcae_set_warnings(struct_thermal_native_v2_envelope)
@@ -96,7 +104,7 @@ if(CHIPCAE_BUILD_TESTS)
         endif()
         configure_file("${CHIPCAE_RB1_STABLE_IDS_FILE}" "rb1-stable-ids.md" COPYONLY)
     else()
-        file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/rb1-stable-ids.md" "")
+        file(REMOVE "${CMAKE_CURRENT_BINARY_DIR}/rb1-stable-ids.md")
     endif()
     set(CHIPCAE_RB1_NATIVE_FILE "" CACHE FILEPATH "External RB1 native input (Reader only)")
     set(CHIPCAE_RB1_NATIVE_SHA256 "" CACHE STRING "External RB1 native input SHA256")
@@ -112,7 +120,15 @@ if(CHIPCAE_BUILD_TESTS)
     target_compile_definitions(struct_thermal_native_v2_explicit6 PRIVATE
         RB1_STABLE_IDS_FILE="${CMAKE_CURRENT_BINARY_DIR}/rb1-stable-ids.md"
         RB1_NATIVE_FILE="${CHIPCAE_RB1_NATIVE_FILE}")
-    struct_test(native_v2_RB1_source_ID_PENDING struct_thermal_native_v2_explicit6 PENDING)
+    if(CHIPCAE_RB1_STABLE_IDS_FILE)
+        struct_test(native_v2_RB1_source_ID_PENDING struct_thermal_native_v2_explicit6 PENDING)
+    else()
+        struct_test(native_v2_RB1_inventory_missing cmake
+            -Dprogram=$<TARGET_FILE:struct_thermal_native_v2_explicit6>
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/rb1_inventory_missing.cmake")
+        set_tests_properties(struct_thermal_native_v2_RB1_inventory_missing PROPERTIES
+            PASS_REGULAR_EXPRESSION "^-- signed RB1 inventory missing\n$")
+    endif()
     add_executable(struct_thermal_native_v2_parse tests/native_v2_parse.cpp)
     target_link_libraries(struct_thermal_native_v2_parse PRIVATE chipcae::struct_thermal)
     chipcae_set_warnings(struct_thermal_native_v2_parse)
@@ -122,6 +138,9 @@ if(CHIPCAE_BUILD_TESTS)
     chipcae_set_warnings(struct_thermal_native_v2_legacy_fixture)
     find_package(Python3 QUIET COMPONENTS Interpreter)
     if(Python3_Interpreter_FOUND)
+        struct_test(native_v2_srcgeom_cli "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_v2_srcgeom_cli.py"
+            $<TARGET_FILE:struct_thermal> "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
         struct_test(native_v2_legacy_fixture "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_v2_legacy_fixture.py"
             $<TARGET_FILE:struct_thermal_native_v2_legacy_fixture>
