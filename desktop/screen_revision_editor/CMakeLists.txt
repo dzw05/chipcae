@@ -29,3 +29,10 @@ if(CHIPCAE_BUILD_TESTS)
     set_tests_properties(screen_desktop_editor PROPERTIES TIMEOUT 120
         LABELS "screen;M7;tierA;numerical" ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
+if(CHIPCAE_BUILD_TESTS)
+    add_executable(screen_identity_test tests/identity_test.cpp)
+    target_link_libraries(screen_identity_test PRIVATE screen_revision_editor)
+    add_test(NAME screen_identity COMMAND screen_identity_test)
+    set_tests_properties(screen_identity PROPERTIES TIMEOUT 120 LABELS "screen;M7;tierA"
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
