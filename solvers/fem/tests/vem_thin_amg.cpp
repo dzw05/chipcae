@@ -43,6 +43,8 @@ solve_observed(const fvm::FvGrid&,
                const fvm::ThermalResult&,
                const Problem&,
                const std::function<void(bool assembled, Mat, Vec rhs, Vec solution, KSP)>&);
+mesh::Expected<Result>
+solve_without_restarts(const fvm::FvGrid&, const fvm::ThermalResult&, const Problem&);
 } // namespace chipcae::solvers::fem::product::internal
 
 namespace {
@@ -852,6 +854,32 @@ void numerical(const std::string& mode) {
     if (mode == "sym_spd")
         unpinned_counterexample();
 }
+void boundary(const std::string& mode) {
+    Fixture f(2, 10, 4, 3, 2);
+    if (mode == "zero_rhs_named") {
+        std::fill(f.heat.T_cell.begin(), f.heat.T_cell.end(), 0.);
+        std::fill(f.heat.T_face.begin(), f.heat.T_face.end(), 0.);
+    }
+    // Same default tolerances, PC, norm and initial guess as the product.
+    auto solved = mode == "restart_budget_exhausted"
+                      ? pf::internal::solve_without_restarts(f.grid, f.heat, f.problem)
+                      : pf::solve(f.grid, f.heat, f.problem);
+    auto r = take(std::move(solved), "boundary real solve");
+    std::cout << "BOUNDARY {\"reason\":" << r.reason << ",\"rhs_norm\":" << r.rhs_norm
+              << ",\"residual_norm\":" << r.residual_norm
+              << ",\"pc_requested\":\"gamg\",\"pc_used\":\"" << r.pc_used << "\"}\n";
+    if (mode == "zero_rhs_named") {
+        require(r.zero_rhs && r.reason == 0 && r.iterations == 0, "explicit zero RHS bypass");
+        require(r.rhs_norm == 0 && r.residual_norm == 0, "zero norms");
+    } else {
+        const double ratio = r.residual_norm / r.rhs_norm;
+        require(r.reason > 0, "positive KSP reason");
+        require(ratio > 1e-12 && ratio <= 1e-7, "actual between-gates residual required");
+        if (mode == "restart_budget_exhausted")
+            require(ratio > f.problem.rtol.value_or(1e-11),
+                    "zero restart budget exhausted while true tolerance unmet");
+    }
+}
 void vem_rtol() {
     // Real path: RunInputs -> product::problem -> solve_observed. For each case rtol the
     // returned field's true residual/rhs must meet that rtol (the realcase gate measures the
@@ -882,18 +910,19 @@ void vem_rtol() {
         bool observed = false;
         PetscReal ksp_rtol{};
         KSPNormType norm{};
-        auto result = take(pf::internal::solve_observed(
-                               f.grid,
-                               f.heat,
-                               f.problem,
-                               [&](bool assembled, Mat, Vec, Vec, KSP ksp) {
-                                   if (assembled)
-                                       return;
-                                   check(KSPGetTolerances(ksp, &ksp_rtol, nullptr, nullptr, nullptr));
-                                   check(KSPGetNormType(ksp, &norm));
-                                   observed = true;
-                               }),
-                           "configured VEM solve");
+        auto result =
+            take(pf::internal::solve_observed(f.grid,
+                                              f.heat,
+                                              f.problem,
+                                              [&](bool assembled, Mat, Vec, Vec, KSP ksp) {
+                                                  if (assembled)
+                                                      return;
+                                                  check(KSPGetTolerances(
+                                                      ksp, &ksp_rtol, nullptr, nullptr, nullptr));
+                                                  check(KSPGetNormType(ksp, &norm));
+                                                  observed = true;
+                                              }),
+                 "configured VEM solve");
         require(observed, "observed actual KSP");
         near(ksp_rtol, case_rtol, 0, case_rtol * 1e-2, "configured rtol reaches KSP");
         const double ratio = result.residual_norm / result.rhs_norm;
@@ -911,9 +940,9 @@ void vem_rtol() {
     std::fill(f.heat.T_cell.begin(), f.heat.T_cell.end(), 0.);
     std::fill(f.heat.T_face.begin(), f.heat.T_face.end(), 0.);
     f.problem.rtol = 1e-12;
-    auto zero = take(pf::internal::solve_observed(f.grid, f.heat, f.problem,
-                                                  [](bool, Mat, Vec, Vec, KSP) {}),
-                     "zero-rhs VEM solve");
+    auto zero = take(
+        pf::internal::solve_observed(f.grid, f.heat, f.problem, [](bool, Mat, Vec, Vec, KSP) {}),
+        "zero-rhs VEM solve");
     double max_abs = 0;
     bool finite = std::isfinite(zero.residual_norm) && std::isfinite(zero.rhs_norm);
     for (const double u : zero.displacement) {
@@ -924,7 +953,8 @@ void vem_rtol() {
               << " iterations=" << zero.iterations << " residual_norm=" << zero.residual_norm
               << " rhs_norm=" << zero.rhs_norm << " max|u|=" << max_abs << '\n';
     require(finite, "zero rhs: every reported value finite (no NaN)");
-    require(zero.rhs_norm == 0 && zero.residual_norm == 0, "zero rhs: residual and rhs exactly zero");
+    require(zero.rhs_norm == 0 && zero.residual_norm == 0,
+            "zero rhs: residual and rhs exactly zero");
     // Product contract (product_thermoelastic.cpp:988 `if (!result.zero_rhs)`, test at :383):
     // an entry-wise zero RHS bypasses KSP entirely, so reason stays 0 (never set by PETSc).
     require(zero.zero_rhs && zero.pc_used == "none" && zero.iterations == 0 && zero.reason == 0,
@@ -940,7 +970,10 @@ int main(int argc, char** argv) {
     fvm_test::Suite suite;
     const std::string mode = argc == 2 ? argv[1] : "";
     suite.run("vem_thin_amg_" + mode, [&] {
-        if (mode == "vem_rtol")
+        if (mode == "between_gates_rejected" || mode == "restart_budget_exhausted" ||
+            mode == "zero_rhs_named")
+            boundary(mode);
+        else if (mode == "vem_rtol")
             vem_rtol();
         else if (mode == "diag")
             diag();

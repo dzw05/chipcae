@@ -153,6 +153,20 @@ if(CHIPCAE_ENABLE_MFEM AND MFEM_USE_PETSC AND CHIPCAE_BUILD_TESTS)
     target_link_libraries(chipcae_test_vem_thin_amg PRIVATE
         chipcae::fem chipcae::fvm chipcae::adapt)
     chipcae_set_warnings(chipcae_test_vem_thin_amg)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    foreach(_boundary between_gates_rejected restart_budget_exhausted zero_rhs_named)
+        if(_boundary STREQUAL "zero_rhs_named")
+            set(_boundary_name vem_zero_rhs_named)
+        else()
+            set(_boundary_name vem_true_residual_${_boundary})
+        endif()
+        add_test(NAME ${_boundary_name} COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/vem_boundary_gate.py
+            $<TARGET_FILE:chipcae_test_vem_thin_amg> ${_boundary})
+        set_tests_properties(${_boundary_name} PROPERTIES
+            LABELS "solve;numerical;module;owner:M3" TIMEOUT 600
+            ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1")
+    endforeach()
     foreach(_mode diag options sym_spd lu_ref amg_record vem_rtol)
         add_test(NAME solve_vem_thin_amg_${_mode} COMMAND chipcae_test_vem_thin_amg ${_mode})
         set_tests_properties(solve_vem_thin_amg_${_mode} PROPERTIES

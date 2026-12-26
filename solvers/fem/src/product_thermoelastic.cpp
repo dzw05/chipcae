@@ -623,7 +623,8 @@ struct ReturnPetscErrors {
 mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
                                   const fvm::ThermalResult& thermal,
                                   const Problem& p,
-                                  const Observer& observe) {
+                                  const Observer& observe,
+                                  int restart_budget = kTrueResidualRestarts) {
     try {
         if (!p.preconditioner)
             return Error{"vem/solver",
@@ -1263,7 +1264,7 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
                                 return static_cast<double>(n) / result.rhs_norm;
                             };
                             int restarts = 0;
-                            while (segment > 0 && restarts < kTrueResidualRestarts &&
+                            while (segment > 0 && restarts < restart_budget &&
                                    total < max_iter_eff && true_ratio() > rtol_eff) {
                                 ++restarts;
                                 check(KSPSetTolerances(
@@ -1303,8 +1304,8 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
                 result.reason = static_cast<int>(reason);
                 PetscInt iterations{};
                 check(KSPGetIterationNumber(petsc.ksp, &iterations));
-                result.iterations = static_cast<int>(
-                    continued_iterations >= 0 ? continued_iterations : iterations);
+                result.iterations =
+                    static_cast<int>(continued_iterations >= 0 ? continued_iterations : iterations);
                 const char* actual{};
                 check(PCGetType(pc, &actual));
                 result.pc_used = actual ? actual : "";
@@ -1386,6 +1387,12 @@ mesh::Expected<Result> solve_observed(const fvm::FvGrid& grid,
                                       const Problem& p,
                                       const Observer& observe) {
     return solve_impl(grid, thermal, p, observe);
+}
+// Test-only entry: the public solve and solve_observed retain the default budget.
+mesh::Expected<Result> solve_without_restarts(const fvm::FvGrid& grid,
+                                              const fvm::ThermalResult& thermal,
+                                              const Problem& p) {
+    return solve_impl(grid, thermal, p, {}, 0);
 }
 mesh::Expected<std::vector<K2ProjectedGradient>> k2_projected_gradients(const Problem& p,
                                                                         const Result& r) {
