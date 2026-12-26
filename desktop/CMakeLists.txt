@@ -279,6 +279,16 @@ if(CHIPCAE_BUILD_TESTS)
     foreach(mode same failclosed stale reopen)
         add_test(NAME identity_binding_${mode} COMMAND identity_binding_test
             $<TARGET_FILE:chipcae-project-identity> ${mode})
+
         set_tests_properties(identity_binding_${mode} PROPERTIES TIMEOUT 30 LABELS "desktop;tierA")
     endforeach()
+endif()
+
+if(CHIPCAE_BUILD_TESTS)
+ add_executable(selection_binding_test document/identity_tests/selection_binding_test.cpp)
+ target_link_libraries(selection_binding_test PRIVATE desktop_identity_binding)
+ foreach(mode selection source snapshot)
+ add_test(NAME identity_binding_${mode} COMMAND selection_binding_test ${mode})
+ set_tests_properties(identity_binding_${mode} PROPERTIES TIMEOUT 30 LABELS "desktop;tierA")
+ endforeach()
 endif()
