@@ -58,6 +58,11 @@ add_subdirectory(kernel)
 add_subdirectory(material)
 add_subdirectory(apps/chipcae-solve)
 
+# Developer tool, default OFF: not installed, not wired into chipcae-solve.
+if(CHIPCAE_BUILD_SCREEN_TOOLS)
+    add_subdirectory(tools/screen_native_process)
+endif()
+
 if(CHIPCAE_BUILD_GUI)
     add_subdirectory(gui)
 endif()
