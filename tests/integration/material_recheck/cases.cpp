@@ -214,6 +214,22 @@ int main(int argc, char** argv) {
                               die.power_W};
             q.sources.push_back(source);
         }
+        if (name == "A5.M3_legacy_two_arg_unrechecked") {
+            namespace leaf = chipcae::material::screen_diag3::v1;
+            q.after_source = "other-supplier.txt";
+            auto real = recheck(q);
+            verify(real);
+            auto legacy = leaf::evaluate(real.at("pair"), {});
+            require(legacy.at("status").as<std::string>() == "PASS", "legacy input invalid");
+            require(legacy.at("projection_invalidated").as<bool>(), "fixture did not invalidate");
+            require(!legacy.at("projection_rechecked").as<bool>(),
+                    "legacy projection_rechecked expected false; got true");
+            require(!legacy.at("recovery_rechecked").as<bool>(), "legacy recovery rechecked");
+            // The legacy provenance_pair branch emits no reason field.
+            require(!legacy.contains("reason"), "legacy unexpectedly emitted reason");
+            std::cout << "PASS " << name << " projection_rechecked=false; reason absent\n";
+            return 0;
+        }
         if (name == "A5.M3_recheck_failure") {
             q.grid.x = {0, 0};
             auto r = recheck(q);

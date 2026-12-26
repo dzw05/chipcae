@@ -21,7 +21,7 @@ target_link_libraries(material_recheck PUBLIC chipcae_mesh_background chipcae_sc
 add_executable(material_recheck_test cases.cpp)
 target_link_libraries(material_recheck_test PRIVATE material_recheck)
 target_compile_definitions(material_recheck_test PRIVATE FIXTURES="${PROJECT_SOURCE_DIR}/geometry/ecad/screen_layers/fixtures")
-foreach(name IN ITEMS A5.M3 A5.M3_same_source_no_invalidate A5.M3_source_only_change A5.M3_recheck_failure A5.M3_fixed_digest_rejected)
+foreach(name IN ITEMS A5.M3 A5.M3_same_source_no_invalidate A5.M3_source_only_change A5.M3_recheck_failure A5.M3_fixed_digest_rejected A5.M3_legacy_two_arg_unrechecked)
   add_test(NAME ${name} COMMAND material_recheck_test ${name} "${CMAKE_CURRENT_BINARY_DIR}/${name}")
   set_tests_properties(${name} PROPERTIES LABELS "screen;material;tierA;numerical;owner:M4" TIMEOUT 120 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
 endforeach()
