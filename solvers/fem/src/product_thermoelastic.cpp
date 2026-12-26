@@ -624,7 +624,8 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
                                   const fvm::ThermalResult& thermal,
                                   const Problem& p,
                                   const Observer& observe,
-                                  int restart_budget = kTrueResidualRestarts) {
+                                  int restart_budget = kTrueResidualRestarts,
+                                  std::ostream* test_restart_diag = nullptr) {
     try {
         if (!p.preconditioner)
             return Error{"vem/solver",
@@ -1277,6 +1278,10 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
                                 check(KSPGetIterationNumber(petsc.ksp, &used));
                                 total += used;
                             }
+                            if (test_restart_diag)
+                                *test_restart_diag << "RESTART_DIAG budget=" << restart_budget
+                                                   << " restarts=" << restarts
+                                                   << " iterations=" << total << "\n";
                             check(VecDestroy(&r));
                             if (restarts) {
                                 check(KSPSetTolerances(
@@ -1389,10 +1394,10 @@ mesh::Expected<Result> solve_observed(const fvm::FvGrid& grid,
     return solve_impl(grid, thermal, p, observe);
 }
 // Test-only entry: the public solve and solve_observed retain the default budget.
-mesh::Expected<Result> solve_without_restarts(const fvm::FvGrid& grid,
+mesh::Expected<Result> solve_with_one_restart(const fvm::FvGrid& grid,
                                               const fvm::ThermalResult& thermal,
                                               const Problem& p) {
-    return solve_impl(grid, thermal, p, {}, 0);
+    return solve_impl(grid, thermal, p, {}, 1, &std::cout);
 }
 mesh::Expected<std::vector<K2ProjectedGradient>> k2_projected_gradients(const Problem& p,
                                                                         const Result& r) {
