@@ -23,8 +23,15 @@ std::size_t writer_lock_fds(pid_t pid, const std::filesystem::path& lock) {
     std::size_t held = 0;
     for (const auto& entry : it) {
         struct stat got{};
-        if (stat(entry.path().c_str(), &got) == 0 && got.st_dev == want.st_dev &&
-            got.st_ino == want.st_ino)
+        if (stat(entry.path().c_str(), &got) != 0) {
+            // ENOENT: the descriptor was closed between readdir and stat, so it holds nothing.
+            // Any other error means the entry cannot be verified; never count it as absent.
+            if (errno == ENOENT)
+                continue;
+            throw std::runtime_error("stat " + entry.path().string() + ": " +
+                                     std::string(std::strerror(errno)));
+        }
+        if (got.st_dev == want.st_dev && got.st_ino == want.st_ino)
             ++held;
     }
     return held;
