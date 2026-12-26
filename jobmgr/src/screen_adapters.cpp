@@ -1,27 +1,30 @@
 #include "screen_adapters.hpp"
+
 #include "native.hpp"
 #include "verified_submission_v1.hpp"
-#include <spawn.h>
-#include <fcntl.h>
-#include <unistd.h>
+
 #include <chrono>
-#include <thread>
+#include <fcntl.h>
+#include <spawn.h>
 #include <system_error>
+#include <thread>
+#include <unistd.h>
 
 extern char** environ;
 
 namespace chipcae::screen {
 Adapters production_adapters(const std::filesystem::path& root) {
     Adapters adapters;
-    adapters.capability = [](const Json& command) -> Json {
-        // Native preparation currently declares dispatchable=false and has no
-        // independently verified dual signatures. Do not promote it to a lock.
-        const auto native = parse_strict(native_v1::capabilities());
-        throw Rejection("UNSUPPORTED", "envelope", text(command, "request_id"),
-                        "/method", "native preparation is not dispatchable: " + native.to_string());
+    adapters.capability = [](const Json&) -> Json {
+        // Report the product declaration verbatim. Ledger still requires a complete,
+        // independently verified capability lock before admitting a submission.
+        return parse_strict(native_v1::capabilities());
     };
     adapters.source = [](const Json&) -> Json {
-        throw Rejection("UNSUPPORTED", "file", "source", "/source_hash",
+        throw Rejection("UNSUPPORTED",
+                        "file",
+                        "source",
+                        "/source_hash",
                         "trusted upstream original lookup unavailable");
     };
     // Validator, planner, preview authority and result/exit observers are absent.
@@ -104,4 +107,4 @@ int native_worker(const std::filesystem::path& root) {
         return 1;
     }
 }
-}
+} // namespace chipcae::screen
