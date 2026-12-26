@@ -38,16 +38,11 @@ void parse(const std::string& text, bool reject_solve = false) {
                     std::abs(f.native.boundaries[5].h - p.h) < 1e-12,
                 "lost legacy boundaries");
     }
-    if (reject_solve) {
-        try {
-            run(f, p, "must-not-be-created.field", Options{});
-        } catch (const std::invalid_argument& e) {
-            require(std::string_view(e.what()) == "v2 boundary/surface solve not implemented",
-                    "wrong solve rejection");
-            require(!std::filesystem::exists("must-not-be-created.field"), "created output");
-            return;
-        }
-        throw std::runtime_error("unsupported solve accepted");
+    if (reject_solve) { // seg3 now supports the previously deferred surface solve.
+        run(f, p, "surface-parse.field", Options{});
+        require(std::abs(f.power_W - 30) < 1e-12, "surface power counted more than once");
+        require(std::filesystem::is_regular_file("surface-parse.field"), "missing surface field");
+        std::filesystem::remove("surface-parse.field");
     }
 }
 void bad(const std::string& name, const std::string& text, const std::string& reason = "") {
@@ -64,6 +59,7 @@ void bad(const std::string& name, const std::string& text, const std::string& re
 } // namespace
 
 int main() try {
+    Kokkos::ScopeGuard guard;
     {
         Reader in(input(faces, "1 V D 0 0 0 1 1 1 18 ", "1 " + surface));
         auto f = grid(in, default_max_cells);

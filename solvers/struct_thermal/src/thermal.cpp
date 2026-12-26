@@ -164,6 +164,17 @@ void assemble(
                 });
         }
     }
+    if (boundary && boundary->surface_load) {
+        auto loads = upload(*boundary->surface_load);
+        int ny = g.ny, nz = g.nz;
+        for (auto b : g.blocks)
+            Kokkos::parallel_for(
+                "inject face loads", b.columns(), KOKKOS_LAMBDA(int c) {
+                    auto global = (b.x(c) * ny + b.y(c)) * nz;
+                    for (int k = 0; k < b.nz; ++k)
+                        source(b.base(c) + k) += loads(global + k);
+                });
+    }
     Timer tpfa(detailed(g.timing), "tpfa");
     auto gx = a.gx, gy = a.gy, gz = a.gz;
     Flux flux{{x, y, z}, ids, materials, p.h};

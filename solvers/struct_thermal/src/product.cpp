@@ -332,10 +332,65 @@ void coordinates(Triple t) {
     for (double x : t)
         std::cout << ',' << x;
 }
+// Direct face quadrature on the specified receiving side. No thickness is introduced.
+Field surface_loads(const Frame& f, double& watts, std::ostream& audit) {
+    Field loads(f.cells(), 0);
+    std::map<std::string, double> die_watts;
+    for (const auto& v : f.native.volumes) {
+        die_watts[v.target_die_id] += v.region.watts;
+        audit << "source_id=" << v.id << " target_die_id=" << v.target_die_id
+              << " kind=volume input_W=" << v.region.watts << '\n';
+    }
+    for (const auto& v : f.native.surfaces) {
+        const auto& die = f.dies.at(v.target_die_id);
+        const auto& s = v.region;
+        const int d = v.face / 2;
+        std::size_t lo[3], hi[3];
+        double area = 1;
+        for (int a = 0; a < 3; ++a) {
+            lo[a] = die.lo[a];
+            hi[a] = die.hi[a];
+            if (a == d) {
+                lo[a] = v.face % 2 ? die.hi[a] - 1 : die.lo[a];
+                hi[a] = lo[a] + 1;
+            } else {
+                area *= s.hi[a] - s.lo[a];
+                lo[a] = std::size_t(std::upper_bound(f.axis[a].begin(), f.axis[a].end(), s.lo[a]) -
+                                    f.axis[a].begin() - 1);
+                hi[a] = std::size_t(std::lower_bound(f.axis[a].begin(), f.axis[a].end(), s.hi[a]) -
+                                    f.axis[a].begin());
+            }
+        }
+        long double injected = 0;
+        for (auto i = lo[0]; i < hi[0]; ++i)
+            for (auto j = lo[1]; j < hi[1]; ++j)
+                for (auto k = lo[2]; k < hi[2]; ++k) {
+                    std::size_t c[3] = {i, j, k};
+                    double overlap = 1;
+                    for (int a = 0; a < 3; ++a)
+                        if (a != d)
+                            overlap *= std::max(0.0,
+                                                std::min(s.hi[a], f.axis[a][c[a] + 1]) -
+                                                    std::max(s.lo[a], f.axis[a][c[a]]));
+                    double w = s.watts * (overlap / area);
+                    loads[(i * (f.axis[1].size() - 1) + j) * (f.axis[2].size() - 1) + k] += w;
+                    injected += w;
+                }
+        require(std::abs(double(injected) - s.watts) < 1e-9, "surface injection balance failed");
+        watts += s.watts;
+        die_watts[v.target_die_id] += s.watts;
+        audit << "source_id=" << v.id << " target_die_id=" << v.target_die_id
+              << " kind=surface face=" << native_faces[std::size_t(v.face)]
+              << " input_W=" << s.watts << " injected_W=" << double(injected) << '\n';
+    }
+    for (const auto& [id, w] : die_watts)
+        audit << "die_id=" << id << " input_W=" << w << '\n';
+    return loads;
+}
 void run(Frame& f, const Problem& p, const char* output, const Options& o) {
-    require(!(f.native.v2 && !f.native.surfaces.empty()),
-            "v2 boundary/surface solve not implemented");
-    Kokkos::ScopeGuard guard;
+    std::optional<Kokkos::ScopeGuard> guard;
+    if (!Kokkos::is_initialized())
+        guard.emplace();
     detail::BoundarySet boundaries{};
     boundaries.reference = f.boundary[0];
     for (int side = 0; side < 6; ++side) {
@@ -343,10 +398,35 @@ void run(Frame& f, const Problem& p, const char* output, const Options& o) {
         boundaries.face[side] = {
             b.kind == "adiabatic" ? 0 : (b.kind == "fixed" ? 1 : 2), b.temperature_K, b.h};
     }
-    auto solution = f.native.explicit6 ? detail::solve_native(p, o, boundaries) : solve(p, o);
+    auto loads = surface_loads(f, boundaries.surface_watts, std::cerr);
+    boundaries.surface_load = &loads;
+    auto solution = f.native.v2 ? detail::solve_native(p, o, boundaries) : solve(p, o);
     if (!solution)
         throw std::runtime_error(solution.error().path + " " + solution.error().reason);
     auto& r = solution.value();
+    if (f.native.v2) {
+        for (std::size_t i = 0; i < f.native.volumes.size(); ++i)
+            std::cerr << "source_id=" << f.native.volumes[i].id
+                      << " injected_W=" << r.loads[i].watts << '\n';
+        for (const auto& [id, die] : f.dies) {
+            long double received = 0, defect = 0;
+            for (auto i = die.lo[0]; i < die.hi[0]; ++i)
+                for (auto j = die.lo[1]; j < die.hi[1]; ++j)
+                    for (auto k = die.lo[2]; k < die.hi[2]; ++k) {
+                        auto c = (i * (f.axis[1].size() - 1) + j) * (f.axis[2].size() - 1) + k;
+                        received += r.source_W[c];
+                        defect += r.balance.cell_W[c];
+                    }
+            std::cerr << "die_id=" << id << " received_W=" << double(received)
+                      << " net_out_W=" << double(received + defect)
+                      << " defect_W=" << double(defect) << '\n';
+        }
+        std::cerr << "input_W=" << r.balance.input_W << " injected_W=" << r.balance.injected_W
+                  << " external_W=" << r.balance.external_W;
+        for (std::size_t side = 0; side < 6; ++side)
+            std::cerr << ' ' << native_faces[side] << "_out_W=" << r.balance.side_W[side];
+        std::cerr << '\n';
+    }
     f.power_W = r.balance.input_W;
     std::cerr << std::setprecision(17) << "residual=" << r.true_relative_residual
               << " iterations=" << r.iterations << " global_W=" << r.balance.global_W
