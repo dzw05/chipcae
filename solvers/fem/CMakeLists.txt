@@ -276,11 +276,10 @@ if(CHIPCAE_ENABLE_MFEM AND MFEM_USE_PETSC AND CHIPCAE_BUILD_TESTS)
             TIMEOUT 600 LABELS "solve;vem;numerical;module;owner:M3"
             ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1")
     endforeach()
-    # The exhausted-budget boundary reuses copper-44 with a test-only restart restriction.
-    # Neither the product library nor the unrestricted proof targets use this adapter.
+    # The exhausted-budget boundary uses a thin real laminate and the unmodified solver.
     add_executable(chipcae_test_vem_restart_boundary
         ${PROJECT_SOURCE_DIR}/tests/solve/product/test_vem_copper.cpp
-        ${PROJECT_SOURCE_DIR}/tests/solve/product/restart_boundary_solver.cpp)
+        src/product_thermoelastic.cpp)
     target_compile_definitions(chipcae_test_vem_restart_boundary PRIVATE
         CHIPCAE_FEM_TEST_HOOKS=1 CHIPCAE_RESTART_BOUNDARY_TEST=1)
     target_include_directories(chipcae_test_vem_restart_boundary PRIVATE ${_includes})

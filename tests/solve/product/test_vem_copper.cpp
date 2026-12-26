@@ -1369,7 +1369,15 @@ LaminateObservables laminate_observables(const pf::Result& r) {
 }
 void laminate_comparison(pf::Kind kind, double fraction) {
     constexpr int n = 8;
-    auto arrays = boxes({uniform(n), uniform(n), {0, .05, .1, .15, .2, .25, .3}}, true);
+#ifdef CHIPCAE_RESTART_BOUNDARY_TEST
+    // Same synthetic laminate construction, with thickness/width = 1/100.
+    // Thin bending amplifies roundoff in the true residual; the diagnostic
+    // assertions in paired() verify the premise instead of assuming it.
+    const std::vector<double> z{0, 1. / 600, 2. / 600, 3. / 600, 4. / 600, 5. / 600, .01};
+#else
+    const std::vector<double> z{0, .05, .1, .15, .2, .25, .3};
+#endif
+    auto arrays = boxes({uniform(n), uniform(n), z}, true);
     // Two cells through each of three physical layers; only the top layer
     // contains copper, so uniform temperature produces a bending laminate.
     for (std::size_t i = 0; i < arrays.attr_table.entries.size(); ++i)
@@ -1383,7 +1391,7 @@ void laminate_comparison(pf::Kind kind, double fraction) {
     const auto grid = take(fv::build_grid(arrays), "three-layer laminate grid");
     const auto fem = app::product::problem(in, arrays, nullptr, grid);
 #ifdef CHIPCAE_RESTART_BOUNDARY_TEST
-    // copper-44 is this laminate's Hex27 reference, before the VEM column mutation.
+    // Use the real Hex27 reference, before the VEM column mutation.
     restart_boundary::paired(grid, heat(grid), fem);
     return;
 #endif
