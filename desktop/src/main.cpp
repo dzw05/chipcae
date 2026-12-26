@@ -27,9 +27,16 @@ int main(int argc, char** argv) {
     MainWindow window;
     window.show();
     // Automation invokes the same path as File > Open Results, then the actual query button.
-    if (!qEnvironmentVariableIsEmpty("CHIPCAE_OPEN_RESULTS")) {
-        QTimer::singleShot(0, &window, [&] {
-            if (!window.openResultsPath(qEnvironmentVariable("CHIPCAE_OPEN_RESULTS"))) {
+    if (!qEnvironmentVariableIsEmpty("CHIPCAE_OPEN_RESULTS") ||
+        !qEnvironmentVariableIsEmpty("CHIPCAE_WAIT_MENU")) {
+        auto* automation = new QTimer(&window);
+        QObject::connect(automation, &QTimer::timeout, &window, [&, automation] {
+            if (!qEnvironmentVariableIsEmpty("CHIPCAE_WAIT_MENU") &&
+                !window.findChild<QWidget*>("nativeControls"))
+                return;
+            automation->stop();
+            if (qEnvironmentVariableIsEmpty("CHIPCAE_WAIT_MENU") &&
+                !window.openResultsPath(qEnvironmentVariable("CHIPCAE_OPEN_RESULTS"))) {
                 std::cerr << window.property("openResultsErrorText").toString().toStdString();
                 app.exit(2);
                 return;
@@ -76,6 +83,7 @@ int main(int argc, char** argv) {
                 }
             });
         });
+        automation->start(100);
     }
     return app.exec();
 }

@@ -1,0 +1,83 @@
+#include "MainWindow.hpp"
+
+#include <QAction>
+#include <QApplication>
+#include <QCryptographicHash>
+#include <QFile>
+#include <QLabel>
+#include <QSurfaceFormat>
+#include <QVTKOpenGLNativeWidget.h>
+#include <iostream>
+int main(int argc, char** argv) {
+    QSurfaceFormat::setDefaultFormat(QVTKOpenGLNativeWidget::defaultFormat());
+    QApplication app(argc, argv);
+    for (const auto* name : {"CHIPCAE_EXPECT_FIELD_SHA",
+                             "CHIPCAE_EXPECT_INPUT_SHA",
+                             "CHIPCAE_EXPECT_PRODUCER_HEAD",
+                             "CHIPCAE_PRODUCER_HEAD",
+                             "CHIPCAE_NATIVE_INPUT",
+                             "CHIPCAE_NATIVE_LABEL"})
+        qunsetenv(name);
+    MainWindow window;
+    if (!window.openResultsPath(QStringLiteral(NATIVE_FIXTURE)))
+        return 2;
+    auto* label = window.findChild<QLabel*>("sourceLabel");
+    if (!label || !label->text().contains(QStringLiteral("原生温场")) ||
+        !label->text().contains(QStringLiteral("synthetic-legacy.field")) ||
+        !label->text().contains(QStringLiteral("未标注")) ||
+        !label->text().contains(QStringLiteral("未比对输入 SHA")) ||
+        !label->text().contains(QStringLiteral("生产者头"))) {
+        std::cerr << "native source panel missing provenance\n";
+        return 1;
+    }
+    if (!label->text().contains(QStringLiteral("诊断查看，非已签认工程结果，不可进入正式比较")) ||
+        !label->text().contains(QStringLiteral("生产者 SHA：未验")) ||
+        !label->text().contains(QStringLiteral("输入 SHA：未验")) ||
+        !label->text().contains(QStringLiteral("程序调用")))
+        return 6;
+    if (label->text().contains(QStringLiteral("MOCK")) ||
+        label->text().contains(QStringLiteral("叠层为手写模板")))
+        return 12;
+    // Exercise the actual desktop entry action, including its visible rejection.
+    auto* formal = window.findChild<QAction*>("formalResultEntry");
+    if (!formal)
+        return 7;
+    formal->trigger();
+    if (!window.property("formalResultRejected").toBool())
+        return 8;
+    QFile fixture(QStringLiteral(NATIVE_FIXTURE));
+    if (!fixture.open(QIODevice::ReadOnly))
+        return 3;
+    const auto sha =
+        QCryptographicHash::hash(fixture.readAll(), QCryptographicHash::Sha256).toHex();
+    if (!label->text().contains(QString::fromLatin1(sha)))
+        return 4;
+    qputenv("CHIPCAE_EXPECT_FIELD_SHA", sha);
+    qputenv("CHIPCAE_NATIVE_LABEL", "synthetic caller label");
+    qputenv("CHIPCAE_PRODUCER_HEAD", "synthetic producer");
+    qputenv("CHIPCAE_EXPECT_PRODUCER_HEAD", "synthetic producer");
+    qputenv("CHIPCAE_NATIVE_INPUT", NATIVE_FIXTURE);
+    qputenv("CHIPCAE_EXPECT_INPUT_SHA", sha);
+    if (!window.openResultsPath(QStringLiteral(NATIVE_FIXTURE)) ||
+        !label->text().contains(QStringLiteral("输入 SHA：已验")) ||
+        !label->text().contains("synthetic caller label") ||
+        !label->text().contains("synthetic producer"))
+        return 5;
+    formal->trigger();
+    if (window.property("formalResultRejected").toBool())
+        return 9;
+    qputenv("CHIPCAE_EXPECT_INPUT_SHA", "wrong input hash");
+    if (window.openResultsPath(QStringLiteral(NATIVE_FIXTURE)) ||
+        !window.property("openResultsErrorText")
+             .toString()
+             .contains(QStringLiteral("输入 SHA：不符")))
+        return 10;
+    qputenv("CHIPCAE_EXPECT_INPUT_SHA", sha);
+    qputenv("CHIPCAE_EXPECT_PRODUCER_HEAD", "wrong producer");
+    if (window.openResultsPath(QStringLiteral(NATIVE_FIXTURE)) ||
+        !window.property("openResultsErrorText")
+             .toString()
+             .contains(QStringLiteral("生产者 SHA：不符")))
+        return 11;
+    return 0;
+}

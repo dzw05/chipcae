@@ -18,6 +18,7 @@
 
 #include <QComboBox>
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDebug>
 #include <QDir>
 #include <QDockWidget>
@@ -168,12 +169,25 @@ MainWindow::MainWindow(const QStringList& args,
         if (chipcae::desktop::isAssemblyPath(path) && !importAssemblyPath(path))
             statusBar()->showMessage(tr("Cannot start import"));
     });
+    auto* formalEntry = menu->addAction(QStringLiteral("正式比较/签认资格检查"), this, [this] {
+        const bool rejected = provenance_.source == "native" && nativeDiagnosticOnly_;
+        setProperty("formalResultRejected", rejected);
+        const auto message =
+            rejected ? QStringLiteral("拒绝：诊断查看，非已签认工程结果，不可进入正式比较")
+                     : QStringLiteral("身份校验门控通过；比较/签认仍需独立工程审核");
+        statusBar()->showMessage(message);
+        setProperty("formalResultEntryMessage", message);
+        qInfo().noquote() << message;
+    });
+    formalEntry->setObjectName("formalResultEntry");
     menu->addAction(tr("Open Results…"), this, [this] {
         const auto path = QFileDialog::getOpenFileName(
             this,
             tr("Open Results"),
             {},
             "Results (*.json *.field);;Native temperature (*.field);;Manifest (*.json)");
+        openingFromMenu_ = true;
+        const auto resetTrigger = qScopeGuard([this] { openingFromMenu_ = false; });
         if (!path.isEmpty() && !openResultsPath(path) && !lastOpenCancelledForMeshDigest())
             QMessageBox::warning(
                 this, tr("Open Results"), property("openResultsErrorText").toString());
@@ -311,6 +325,7 @@ MainWindow::MainWindow(const QStringList& args,
     auto* sourceDock = new QDockWidget(tr("Result source"), this);
     sourceDock->setFeatures(QDockWidget::NoDockWidgetFeatures);
     sourceLabel_ = new QLabel(sourceDock);
+    sourceLabel_->setObjectName("sourceLabel");
     sourceLabel_->setWordWrap(true);
     sourceDock->setWidget(sourceLabel_);
     addDockWidget(Qt::TopDockWidgetArea, sourceDock);
@@ -650,6 +665,28 @@ bool MainWindow::openResultsPath(const QString& manifestPath) {
             statusBar()->showMessage(QStringLiteral("无法打开结果：") + native->error);
             return false;
         }
+        const auto producer = qEnvironmentVariable("CHIPCAE_PRODUCER_HEAD");
+        const auto expectedProducer = qEnvironmentVariable("CHIPCAE_EXPECT_PRODUCER_HEAD");
+        const auto expectedInput = qEnvironmentVariable("CHIPCAE_EXPECT_INPUT_SHA");
+        QString inputHash;
+        QFile input(qEnvironmentVariable("CHIPCAE_NATIVE_INPUT"));
+        if (!input.fileName().isEmpty() && input.open(QIODevice::ReadOnly))
+            inputHash = QString::fromLatin1(
+                QCryptographicHash::hash(input.readAll(), QCryptographicHash::Sha256).toHex());
+        auto state = [](const QString& actual, const QString& expected) {
+            return expected.isEmpty()                                   ? QStringLiteral("未验")
+                   : actual.compare(expected, Qt::CaseInsensitive) == 0 ? QStringLiteral("已验")
+                                                                        : QStringLiteral("不符");
+        };
+        const auto producerState = state(producer, expectedProducer);
+        const auto inputState = state(inputHash, expectedInput);
+        if (producerState == QStringLiteral("不符") || inputState == QStringLiteral("不符")) {
+            const auto error = QStringLiteral("生产者 SHA：") + producerState +
+                               QStringLiteral("；输入 SHA：") + inputState;
+            setProperty("openResultsErrorText", error);
+            statusBar()->showMessage(error);
+            return false;
+        }
         delete resultDock_;
         resultDock_ = nullptr;
         resultView_ = nullptr;
@@ -664,6 +701,27 @@ bool MainWindow::openResultsPath(const QString& manifestPath) {
         controls->setObjectName("nativeControls");
         resultDock_->setWidget(controls);
         addDockWidget(Qt::BottomDockWidgetArea, resultDock_);
+        provenance_ = {};
+        provenance_.source = "native";
+        nativeDiagnosticOnly_ = qEnvironmentVariableIsEmpty("CHIPCAE_EXPECT_FIELD_SHA") ||
+                                producerState != QStringLiteral("已验") ||
+                                inputState != QStringLiteral("已验");
+        nativeSourceText_ =
+            QFileInfo(manifestPath).fileName() + "\n实际文件 SHA256：" + native->sha +
+            "\n生产者头（证据声明）：" +
+            (producer.isEmpty() ? QStringLiteral("未标注") : producer) + "\n生产者 SHA：" +
+            producerState + "；输入 SHA：" + inputState + "\ninput sha256：" +
+            (inputHash.isEmpty() ? QStringLiteral("未提供") : inputHash) + "\n触发来源：" +
+            (openingFromMenu_ ? QStringLiteral("菜单 File→Open") : QStringLiteral("程序调用")) +
+            "\n" + qEnvironmentVariable("CHIPCAE_NATIVE_LABEL", "未标注") + "\n" +
+            (qEnvironmentVariableIsEmpty("CHIPCAE_EXPECT_FIELD_SHA")
+                 ? QStringLiteral("未比对场文件 SHA；未比对输入 SHA")
+                 : QStringLiteral("已比对场文件 SHA：一致")) +
+            "\n" +
+            (nativeDiagnosticOnly_ ? QStringLiteral("诊断查看，非已签认工程结果，不可进入正式比较")
+                                   : QStringLiteral("身份 SHA 已比对；工况真实性仍需独立审核"));
+        refreshSourceUi();
+        qInfo().noquote() << "openResultsPath native:" << manifestPath << "\n" << nativeSourceText_;
         return true;
     }
     QElapsedTimer timer;
@@ -902,11 +960,13 @@ bool MainWindow::submitCurrentCase() {
 }
 QString MainWindow::sourceBadgeText() const {
     auto text = provenance_.label();
-    if (manualStack_ || provenance_.degraded == "manual_stack")
+    if (provenance_.source != "native" && (manualStack_ || provenance_.degraded == "manual_stack"))
         text += " | 叠层为手写模板";
     return text;
 }
 QString MainWindow::sourceBannerText() const {
+    if (provenance_.source == "native")
+        return nativeSourceText_;
     QString text;
     if (provenance_.source != "real")
         text = provenance_.label();
@@ -937,7 +997,7 @@ bool MainWindow::captureResults(const QString& path) {
 void MainWindow::refreshSourceUi() {
     if (sourceLabel_) {
         QString text = sourceBadgeText() + "\n" + sourceBannerText();
-        if (resultView_)
+        if (resultView_ && provenance_.source != "native")
             for (auto name : {"warpage_pv", "U_mag_max", "T_max"})
                 text += "\n" + summaryWithSource(name);
         sourceLabel_->setText(text);

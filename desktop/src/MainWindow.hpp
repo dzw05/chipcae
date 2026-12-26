@@ -118,6 +118,9 @@ private:
     bool manualStack_ = false, fallback_ = false;
     int meshNx_ = 4;
     chipcae::desktop::Provenance provenance_;
+    QString nativeSourceText_;
+    bool nativeDiagnosticOnly_ = false;
+    bool openingFromMenu_ = false;
     chipcae::desktop::LocalJobService* service_ = nullptr;
     chipcae::desktop::PreviewController* preview_ = nullptr;
     chipcae::desktop::PreviewOptionsPanel* previewOptionsPanel_ = nullptr;

@@ -24,11 +24,12 @@ QWidget* nativeResultControls(std::shared_ptr<NativeFieldSession> session, QWidg
             inputHash = QStringLiteral("输入无法读取");
     }
     auto* metadata = new QLabel(
-        QStringLiteral("原生温场 · 真实几何、假设工况，仅验证流程，不能认定实际温度\n") +
-            QStringLiteral("读取器头：") + QStringLiteral(CHIPCAE_READER_HEAD) +
+        QStringLiteral("原生温场 · ") + qEnvironmentVariable("CHIPCAE_NATIVE_LABEL", "未标注") +
+            "\n" + QStringLiteral("读取器头：") + QStringLiteral(CHIPCAE_READER_HEAD) +
             QStringLiteral("\n生产者头（证据声明）：") +
-            qEnvironmentVariable("CHIPCAE_PRODUCER_HEAD") + QStringLiteral("\nfield sha256：") +
-            session->sha + QStringLiteral("\ninput sha256：") + inputHash,
+            qEnvironmentVariable("CHIPCAE_PRODUCER_HEAD", "未标注") +
+            QStringLiteral("\nfield sha256：") + session->sha + QStringLiteral("\ninput sha256：") +
+            inputHash,
         panel);
     metadata->setTextInteractionFlags(Qt::TextSelectableByMouse);
     layout->addWidget(metadata);
