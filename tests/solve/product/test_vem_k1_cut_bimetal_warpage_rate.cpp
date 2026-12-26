@@ -1,3 +1,6 @@
+#ifdef CHIPCAE_FEM_TEST_HOOKS
+#include "restart_proof.hpp"
+#endif
 #include "chipcae/solvers/fem/product_thermoelastic.hpp"
 #include "fvm_test_util.hpp"
 
@@ -631,18 +634,24 @@ void solve_level(Level& level) {
     }
     gates.check(level.cell_temperature_error <= 1e-11, "FVM max cell temperature error <= 1e-11");
     const auto start = Clock::now();
+#ifdef CHIPCAE_FEM_TEST_HOOKS
+    // Use the positive member of the pair for all existing product assertions.
+    // This avoids adding a redundant third solve to the unchanged resource gate.
+    const auto result = level.n == 16 ? restart_proof::paired(grid, thermal, problem, "bimetal-N16")
+                                      : take(pf::solve(grid, thermal, problem),
+                                             "product free-surface thermal warpage solve");
+#else
     auto solved = pf::solve(grid, thermal, problem);
-    level.seconds = std::chrono::duration<double>(Clock::now() - start).count();
     const auto result = take(std::move(solved), "product free-surface thermal warpage solve");
+#endif
+    level.seconds = std::chrono::duration<double>(Clock::now() - start).count();
     if (level.n == 16) {
-        // Box capture: GCC 14.2 / PETSc 3.24.3, Release, one BLAS thread.
-        // pf::Result has no restart count/flag field; first=73 is a box capture.
+        // Continuation evidence comes from the paired budget 0/3 test target.
         const double ratio = result.residual_norm / result.rhs_norm;
         std::cout << std::setprecision(17) << "RESTART_RESULT n=" << level.n
-                  << " first=73 iterations=" << result.iterations << " true_ratio=" << ratio
+                  << " iterations=" << result.iterations << " true_ratio=" << ratio
                   << " reason=" << result.reason << '\n';
         require(result.reason > 0, "restart regression positive reason");
-        require(result.iterations > 73, "restart regression adds iterations");
         require(std::isfinite(ratio) && ratio <= *problem.rtol,
                 "restart true residual <= rtol_eff");
     }
