@@ -1,7 +1,9 @@
 #include "chipcae/core/version.hpp"
+#include "screen_adapters.hpp"
 
 #include <charconv>
 #include <chrono>
+#include <fstream>
 #include <iostream>
 #include <map>
 #include <stdexcept>
@@ -33,7 +35,8 @@ constexpr std::string_view usage =
     "  chipcae-jobmgr --root <dir> get --run-id <uuid>\n"
     "  chipcae-jobmgr --root <dir> wait --run-id <uuid> [--timeout-ms <n>]\n"
     "  chipcae-jobmgr --root <dir> cancel --run-id <uuid> [--grace-ms <n>]\n"
-    "  chipcae-jobmgr --root <dir> poll\n";
+    "  chipcae-jobmgr --root <dir> poll\n"
+    "  chipcae-jobmgr --root <dir> screen --envelope <request.json>\n";
 
 class UsageError : public std::runtime_error {
 public:
@@ -49,6 +52,8 @@ struct Arguments {
 };
 
 bool allowed(std::string_view command, std::string_view option) {
+    if (command == "screen")
+        return option == "--envelope";
     if (command == "submit")
         return option == "--case" || option == "--profile" || option == "--request-id" ||
                option == "--solver" || option == "--mpi" || option == "--wait" ||
@@ -80,7 +85,7 @@ Arguments parse(int argc, char** argv) {
     result.command = argv[3];
     const auto command = result.command;
     if (command != "submit" && command != "list" && command != "get" && command != "wait" &&
-        command != "cancel" && command != "poll")
+        command != "cancel" && command != "poll" && command != "screen")
         throw UsageError("Unknown command: " + std::string(command));
     for (int i = 4; i < argc; ++i) {
         const std::string_view option(argv[i]);
@@ -102,7 +107,9 @@ Arguments parse(int argc, char** argv) {
         if (!result.options.contains(option))
             throw UsageError("Missing required option: " + std::string(option));
     };
-    if (command == "submit") {
+    if (command == "screen") {
+        require("--envelope");
+    } else if (command == "submit") {
         require("--case");
         require("--profile");
         require("--request-id");
@@ -116,6 +123,29 @@ Arguments parse(int argc, char** argv) {
     if (result.options.contains("--grace-ms"))
         result.grace = milliseconds(result.options.at("--grace-ms"));
     return result;
+}
+
+void dispatch_screen(const Arguments& arguments) {
+    std::ifstream input(std::string(arguments.options.at("--envelope")), std::ios::binary);
+    if (!input)
+        throw std::runtime_error("Cannot open screen envelope");
+    std::string raw;
+    char block[4096];
+    while (input.read(block, sizeof(block)) || input.gcount()) {
+        raw.append(block, static_cast<std::size_t>(input.gcount()));
+        if (raw.size() > 8 * 1048576)
+            throw std::runtime_error("Screen envelope exceeds handoff budget");
+    }
+    if (!input.eof())
+        throw std::runtime_error("Cannot read screen envelope");
+    chipcae::screen::Ledger ledger(
+        std::string(arguments.root),
+        chipcae::screen::production_adapters(std::string(arguments.root)));
+    auto reply = ledger.handle(raw);
+    const auto observation = ledger.observe();
+    if (observation.contains("exited") && observation.at("exited").as<bool>())
+        reply = ledger.poll(observation);
+    std::cout << reply.to_string() << '\n';
 }
 
 #if CHIPCAE_JOBMGR_LOCAL
@@ -224,6 +254,8 @@ void dispatch(const Arguments& arguments) {
 
 int main(int argc, char** argv) {
     try {
+        if (argc == 3 && std::string_view(argv[1]) == "--screen-native-worker")
+            return chipcae::screen::native_worker(argv[2]);
         if (argc == 2) {
             const std::string_view option(argv[1]);
             if (option == "--help" || option == "-h") {
@@ -236,6 +268,13 @@ int main(int argc, char** argv) {
             }
         }
         const auto arguments = parse(argc, argv);
+        if (arguments.command == "screen") {
+            dispatch_screen(arguments);
+            std::cout.flush();
+            if (!std::cout)
+                throw std::runtime_error("Write stdout failed");
+            return 0;
+        }
 #if CHIPCAE_JOBMGR_LOCAL
         dispatch(arguments);
         std::cout.flush();
