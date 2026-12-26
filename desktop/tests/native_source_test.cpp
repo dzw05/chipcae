@@ -1,4 +1,5 @@
 #include "MainWindow.hpp"
+#include "ResultView.hpp"
 
 #include <QAction>
 #include <QApplication>
@@ -7,7 +8,16 @@
 #include <QLabel>
 #include <QSurfaceFormat>
 #include <QVTKOpenGLNativeWidget.h>
+#include <algorithm>
+#include <bit>
+#include <cstdint>
 #include <iostream>
+#include <vtkPropCollection.h>
+#include <vtkRenderWindow.h>
+#include <vtkRenderer.h>
+#include <vtkRendererCollection.h>
+#include <vtkScalarBarActor.h>
+#include <vtkScalarsToColors.h>
 int main(int argc, char** argv) {
     QSurfaceFormat::setDefaultFormat(QVTKOpenGLNativeWidget::defaultFormat());
     QApplication app(argc, argv);
@@ -21,6 +31,43 @@ int main(int argc, char** argv) {
     MainWindow window;
     if (!window.openResultsPath(QStringLiteral(NATIVE_FIXTURE)))
         return 2;
+    auto* view = window.findChild<chipcae::desktop::ResultView*>();
+    if (!view)
+        return 13;
+    chipcae::desktop::NativeFieldSession native;
+    if (!native.open(QStringLiteral(NATIVE_FIXTURE)))
+        return 14;
+    auto checkColorbar = [&] {
+        auto* props = view->renderWindow()->GetRenderers()->GetFirstRenderer()->GetViewProps();
+        props->InitTraversal();
+        vtkScalarBarActor* bar = nullptr;
+        while (auto* prop = props->GetNextProp())
+            if (auto* candidate = vtkScalarBarActor::SafeDownCast(prop))
+                bar = candidate;
+        if (!bar || QString::fromUtf8(bar->GetTitle()) != "T (K)" || !bar->GetDrawTickLabels())
+            return false;
+        const auto bounds =
+            std::minmax_element(native.field.temperatures.begin(), native.field.temperatures.end());
+        const auto* range = bar->GetLookupTable()->GetRange();
+        return std::bit_cast<std::uint64_t>(range[0]) ==
+                   std::bit_cast<std::uint64_t>(*bounds.first) &&
+               std::bit_cast<std::uint64_t>(range[1]) ==
+                   std::bit_cast<std::uint64_t>(*bounds.second);
+    };
+    if (!checkColorbar()) {
+        std::cerr << "colorbar must match loaded field bounds bitwise\n";
+        return 15;
+    }
+    // A second synthetic field exercises replacement of the displayed range.
+    for (auto& temperature : native.field.temperatures)
+        temperature += 17.125;
+    view->loadNative(native);
+    if (!checkColorbar()) {
+        std::cerr << "colorbar must update with replacement field\n";
+        return 16;
+    }
+    if (!window.openResultsPath(QStringLiteral(NATIVE_FIXTURE)))
+        return 17;
     auto* label = window.findChild<QLabel*>("sourceLabel");
     if (!label || !label->text().contains(QStringLiteral("原生温场")) ||
         !label->text().contains(QStringLiteral("synthetic-legacy.field")) ||
