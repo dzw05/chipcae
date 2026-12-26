@@ -1,6 +1,8 @@
 #include "adapter.hpp"
 #include "verified_submission_v1.hpp"
 
+#include <cerrno>
+#include <cstring>
 #include <fcntl.h>
 #include <iostream>
 #include <sys/mman.h>
@@ -50,10 +52,18 @@ int main(int argc, char** argv) try {
     adapters.launch_verified = [&](int fd, int authority) -> long {
         material = dup(fd);
         authority_fd = dup(authority);
+        // fork() shares every open file description, including the Store writer lock, until the
+        // child execs (the lock fd is O_CLOEXEC). Do not return to the ledger, and therefore do not
+        // let the parent reopen the Store, until exec has succeeded: the write end is O_CLOEXEC, so
+        // EOF means exec happened; on exec failure the child sends errno instead.
+        int exec_done[2];
+        if (pipe2(exec_done, O_CLOEXEC))
+            throw std::runtime_error("exec pipe");
         child = fork();
         if (child < 0)
             throw std::runtime_error("fork");
         if (!child) {
+            close(exec_done[0]);
             close(barrier[1]);
             const auto a = std::to_string(material), b = std::to_string(authority_fd);
             const auto gate = std::to_string(barrier[0]);
@@ -65,7 +75,24 @@ int main(int argc, char** argv) try {
                   mode.c_str(),
                   gate.c_str(),
                   nullptr);
+            const int exec_errno = errno;
+            ssize_t ignored = write(exec_done[1], &exec_errno, sizeof exec_errno);
+            (void)ignored;
             _exit(127);
+        }
+        close(exec_done[1]);
+        int exec_errno = 0;
+        ssize_t got;
+        do {
+            got = read(exec_done[0], &exec_errno, sizeof exec_errno);
+        } while (got < 0 && errno == EINTR);
+        const int read_errno = errno;
+        close(exec_done[0]);
+        if (got != 0) {
+            waitpid(child, nullptr, 0);
+            throw std::runtime_error(
+                got > 0 ? "exec verifier failed: " + std::string(std::strerror(exec_errno))
+                        : "exec pipe read: " + std::string(std::strerror(read_errno)));
         }
         launched = true;
         if (mode == "pid_barrier_early") {
