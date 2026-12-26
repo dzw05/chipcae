@@ -43,8 +43,8 @@ solve_observed(const fvm::FvGrid&,
                const fvm::ThermalResult&,
                const Problem&,
                const std::function<void(bool assembled, Mat, Vec rhs, Vec solution, KSP)>&);
-mesh::Expected<Result>
-solve_with_one_restart(const fvm::FvGrid&, const fvm::ThermalResult&, const Problem&);
+mesh::Expected<Result> solve_with_restart_budget(
+    const fvm::FvGrid&, const fvm::ThermalResult&, const Problem&, int, std::ostream*);
 } // namespace chipcae::solvers::fem::product::internal
 
 namespace {
@@ -854,6 +854,45 @@ void numerical(const std::string& mode) {
     if (mode == "sym_spd")
         unpinned_counterexample();
 }
+// Exploratory only: record outcomes without asserting a numerical premise.
+void restart_premise_probe() {
+    Fixture f(2, 10, 4, 3, 2);
+    auto run = [&](int budget) {
+        std::ostringstream diagnostics;
+        auto solved = pf::internal::solve_with_restart_budget(
+            f.grid, f.heat, f.problem, budget, &diagnostics);
+        std::cout << diagnostics.str();
+        if (!solved) {
+            std::cout << "PROBE solve error\n";
+            return 0;
+        }
+        const auto& r = solved.value();
+        // Copy the real production diagnostic field; never infer restarts from iterations.
+        const auto diag = diagnostics.str();
+        const auto start = diag.find(" restarts=");
+        const auto end = start == std::string::npos ? start : diag.find(' ', start + 1);
+        const auto restarts =
+            start == std::string::npos ? "unavailable" : diag.substr(start + 10, end - start - 10);
+        std::cout << std::setprecision(17) << "PROBE rtol=" << f.problem.rtol.value_or(1e-11)
+                  << " budget=" << budget << " max_iter=" << f.problem.max_iter.value_or(1000)
+                  << " reason=" << r.reason << " iterations=" << r.iterations
+                  << " restarts=" << restarts << " ratio=" << r.residual_norm / r.rhs_norm
+                  << " rhs_norm=" << r.rhs_norm << " residual_norm=" << r.residual_norm << '\n';
+        return r.iterations;
+    };
+    // No restart means the returned iteration count is exactly that of the first segment.
+    const int first_segment_iterations = run(0);
+    for (double rtol : {1e-11, 1e-12, 3e-13, 1e-13, 3e-14}) {
+        f.problem.rtol = rtol;
+        for (int budget : {1, 3})
+            run(budget);
+    }
+    f.problem.rtol.reset();
+    f.problem.max_iter = first_segment_iterations + 2;
+    run(3);
+    f.problem.max_iter.reset();
+    run(3);
+}
 void boundary(const std::string& mode) {
     Fixture f(2, 10, 4, 3, 2);
     if (mode == "zero_rhs_named") {
@@ -861,12 +900,13 @@ void boundary(const std::string& mode) {
         std::fill(f.heat.T_face.begin(), f.heat.T_face.end(), 0.);
     }
     // Same default tolerances, PC, norm and initial guess as the product.
-    auto solved = mode == "restart_budget_exhausted"
-                      ? pf::internal::solve_with_one_restart(f.grid, f.heat, f.problem)
-                      : pf::solve(f.grid, f.heat, f.problem);
+    auto solved =
+        mode == "restart_budget_exhausted"
+            ? pf::internal::solve_with_restart_budget(f.grid, f.heat, f.problem, 1, &std::cout)
+            : pf::solve(f.grid, f.heat, f.problem);
     auto r = take(std::move(solved), "boundary real solve");
-    std::cout << "BOUNDARY {\"reason\":" << r.reason << ",\"rhs_norm\":" << r.rhs_norm
-              << ",\"iterations\":" << r.iterations
+    std::cout << std::setprecision(17) << "BOUNDARY {\"reason\":" << r.reason
+              << ",\"rhs_norm\":" << r.rhs_norm << ",\"iterations\":" << r.iterations
               << ",\"residual_norm\":" << r.residual_norm
               << ",\"pc_requested\":\"gamg\",\"pc_used\":\"" << r.pc_used << "\"}\n";
     if (mode == "zero_rhs_named") {
@@ -971,8 +1011,10 @@ int main(int argc, char** argv) {
     fvm_test::Suite suite;
     const std::string mode = argc == 2 ? argv[1] : "";
     suite.run("vem_thin_amg_" + mode, [&] {
-        if (mode == "between_gates_rejected" || mode == "restart_budget_exhausted" ||
-            mode == "zero_rhs_named")
+        if (mode == "restart_premise_probe")
+            restart_premise_probe();
+        else if (mode == "between_gates_rejected" || mode == "restart_budget_exhausted" ||
+                 mode == "zero_rhs_named")
             boundary(mode);
         else if (mode == "vem_rtol")
             vem_rtol();

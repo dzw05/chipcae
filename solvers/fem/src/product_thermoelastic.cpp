@@ -1394,10 +1394,12 @@ mesh::Expected<Result> solve_observed(const fvm::FvGrid& grid,
     return solve_impl(grid, thermal, p, observe);
 }
 // Test-only entry: the public solve and solve_observed retain the default budget.
-mesh::Expected<Result> solve_with_one_restart(const fvm::FvGrid& grid,
-                                              const fvm::ThermalResult& thermal,
-                                              const Problem& p) {
-    return solve_impl(grid, thermal, p, {}, 1, &std::cout);
+mesh::Expected<Result> solve_with_restart_budget(const fvm::FvGrid& grid,
+                                                 const fvm::ThermalResult& thermal,
+                                                 const Problem& p,
+                                                 int budget,
+                                                 std::ostream* diagnostics) {
+    return solve_impl(grid, thermal, p, {}, budget, diagnostics);
 }
 mesh::Expected<std::vector<K2ProjectedGradient>> k2_projected_gradients(const Problem& p,
                                                                         const Result& r) {
