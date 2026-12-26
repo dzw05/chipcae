@@ -252,6 +252,25 @@ if(CHIPCAE_ENABLE_MFEM AND MFEM_USE_PETSC AND CHIPCAE_BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_link_libraries(chipcae_test_product_vem_copper PRIVATE chipcae::fem chipcae::fvm)
     chipcae_set_warnings(chipcae_test_product_vem_copper)
+    # Reuse the complete product fixtures with private restart diagnostics only in tests.
+    foreach(_fixture vem_copper vem_k1_cut_bimetal_warpage_rate)
+        set(_proof chipcae_test_restart_proof_${_fixture})
+        add_executable(${_proof}
+            ${PROJECT_SOURCE_DIR}/tests/solve/product/test_${_fixture}.cpp
+            src/product_thermoelastic.cpp)
+        target_compile_definitions(${_proof} PRIVATE CHIPCAE_FEM_TEST_HOOKS=1)
+        get_target_property(_includes chipcae_test_product_vem_copper INCLUDE_DIRECTORIES)
+        target_include_directories(${_proof} PRIVATE ${_includes})
+        target_link_libraries(${_proof} PRIVATE chipcae::fem chipcae::fvm chipcae::adapt)
+        if(OpenMP_CXX_FOUND)
+            target_link_libraries(${_proof} PRIVATE OpenMP::OpenMP_CXX)
+        endif()
+        chipcae_set_warnings(${_proof})
+        add_test(NAME solve_restart_proof_${_fixture} COMMAND ${_proof})
+        set_tests_properties(solve_restart_proof_${_fixture} PROPERTIES
+            TIMEOUT 600 LABELS "solve;vem;numerical;module;owner:M3"
+            ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1")
+    endforeach()
     add_test(NAME solve_product_vem_copper COMMAND chipcae_test_product_vem_copper)
     set_tests_properties(solve_product_vem_copper PROPERTIES TIMEOUT 120 LABELS "solve;vem;numerical;tierA;module;owner:M3" ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1")
 endif()
