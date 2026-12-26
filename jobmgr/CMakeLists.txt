@@ -12,7 +12,7 @@ target_include_directories(chipcae_jobmgr
 target_link_libraries(chipcae_jobmgr PUBLIC chipcae::core)
 chipcae_set_warnings(chipcae_jobmgr)
 
-add_executable(chipcae-jobmgr src/main.cpp)
+add_executable(chipcae-jobmgr src/main.cpp src/screen_adapters.cpp)
 target_link_libraries(chipcae-jobmgr PRIVATE chipcae::jobmgr)
 chipcae_set_warnings(chipcae-jobmgr)
 
