@@ -2,12 +2,19 @@
 #include "chipcae/mesh/background/copper_map.hpp"
 #include "chipcae/mesh/background/tensor_grid.hpp"
 
+#ifdef CHIPCAE_ENABLE_KOKKOS
+#include <Kokkos_Core.hpp>
+#endif
+
 #include <cmath>
 #include <iostream>
 
 using namespace chipcae::mesh;
 using chipcae::Real;
 int main() {
+#ifdef CHIPCAE_ENABLE_KOKKOS
+    Kokkos::ScopeGuard guard;
+#endif
     StackModel stack;
     stack.outline.box = {0, 0, 1, 1};
     Layer copper_layer;
