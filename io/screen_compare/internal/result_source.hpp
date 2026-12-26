@@ -8,6 +8,9 @@ public:
     virtual const Json& snapshot() const = 0;
     virtual Json resolve(std::string_view result_id, std::string_view side) const = 0;
 };
+// Caller retains source, immutable snapshot, resolved views and attachments until
+// comparison and storage complete. Async callers must capture shared ownership.
+Value run_request(const Value& request, const ResultSource& source);
 class SyntheticSource final : public ResultSource {
     const Json& source_;
     std::filesystem::path workspace_;

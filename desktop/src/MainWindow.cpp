@@ -4,6 +4,7 @@
 #include "CaseTreeView.hpp"
 #include "DefectsDialog.hpp"
 #include "DesktopConfig.hpp"
+#include "FormalComparison.hpp"
 #include "ImportController.hpp"
 #include "ImportSourceDialog.hpp"
 #include "MaterialMapMissingDialog.hpp"
@@ -170,11 +171,26 @@ MainWindow::MainWindow(const QStringList& args,
             statusBar()->showMessage(tr("Cannot start import"));
     });
     auto* formalEntry = menu->addAction(QStringLiteral("正式比较/签认资格检查"), this, [this] {
-        const bool rejected = provenance_.source == "native" && nativeDiagnosticOnly_;
+        bool rejected = true;
+        QString message;
+        try {
+            auto task = property("formalComparisonTask")
+                            .value<chipcae::desktop::internal::FormalComparisonPtr>();
+            if (!task)
+                throw std::runtime_error("no published comparison results");
+            if (!task->source)
+                throw std::runtime_error("published result source missing");
+            if (nativeDiagnosticOnly_ && provenance_.source == "native")
+                throw std::runtime_error("diagnostic result is not published");
+            if (task->request.at("op") != "compare")
+                throw std::runtime_error("formal entry requires comparison");
+            chipcae::screen_compare::internal::run_request(task->request, *task->source);
+            rejected = false;
+            message = QStringLiteral("比较已保存；签认仍需独立工程审核");
+        } catch (const std::exception& error) {
+            message = QStringLiteral("拒绝正式比较：") + QString::fromUtf8(error.what());
+        }
         setProperty("formalResultRejected", rejected);
-        const auto message =
-            rejected ? QStringLiteral("拒绝：诊断查看，非已签认工程结果，不可进入正式比较")
-                     : QStringLiteral("身份校验门控通过；比较/签认仍需独立工程审核");
         statusBar()->showMessage(message);
         setProperty("formalResultEntryMessage", message);
         qInfo().noquote() << message;

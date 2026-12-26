@@ -291,3 +291,11 @@ if(CHIPCAE_BUILD_TESTS)
     set_tests_properties(desktop_formal_missing_pair PROPERTIES TIMEOUT 30
         LABELS "desktop;tierA" ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
+
+if(NOT TARGET screen_compare)
+    add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../io/screen_compare" "${CMAKE_CURRENT_BINARY_DIR}/screen_compare")
+endif()
+target_link_libraries(chipcae_desktop_ui PRIVATE screen_compare)
+if(TARGET desktop_native_source)
+    target_link_libraries(desktop_native_source PRIVATE screen_compare)
+endif()

@@ -1,3 +1,4 @@
+#include "FormalComparison.hpp"
 #include "MainWindow.hpp"
 #include "ResultView.hpp"
 
@@ -30,16 +31,48 @@ int main(int argc, char** argv) {
         qunsetenv(name);
     MainWindow window;
     if (argc > 1 && QString::fromLocal8Bit(argv[1]) == "--missing-pair") {
-        auto* entry = window.findChild<QAction*>("formalResultEntry");
-        if (!entry)
-            return 20;
-        entry->trigger();
-        if (!window.property("formalResultRejected").toBool()) {
-            std::cerr << "FAIL: formal entry accepted missing left/right provenance\n";
-            return 21;
+        using namespace chipcae::screen_compare::internal;
+        using namespace chipcae::desktop::internal;
+        class Source final : public ResultSource {
+            Json snapshot_{object({})};
+            bool missing_;
+
+        public:
+            explicit Source(bool missing) : missing_(missing) {}
+            const Json& snapshot() const override { return snapshot_; }
+            Json resolve(std::string_view, std::string_view) const override {
+                return missing_ ? object({})
+                                : object({{"result_id", "wrong"},
+                                          {"design_id", "D"},
+                                          {"native_mesh_sig", std::string(64, 'a')},
+                                          {"method", "M"},
+                                          {"read_method", "R"}});
+            }
+        };
+        int failures = 0;
+        for (const auto* category :
+             {"no-result", "missing-side", "wrong-source", "missing-identity", "missing-source"}) {
+            Value request = object({{"op", "compare"}, {"left", "L"}, {"right", "R"}});
+            std::shared_ptr<const ResultSource> source =
+                std::make_shared<Source>(std::string(category) == "missing-identity");
+            if (std::string(category) == "missing-source")
+                source.reset();
+            if (std::string(category) == "no-result")
+                bindFormalComparison(window, {});
+            else {
+                if (std::string(category) == "missing-side")
+                    request.erase("right");
+                bindFormalComparison(
+                    window, std::make_shared<FormalComparison>(FormalComparison{request, source}));
+            }
+            window.findChild<QAction*>("formalResultEntry")->trigger();
+            bool rejected = window.property("formalResultRejected").toBool();
+            std::cout << (rejected ? "PASS: " : "FAIL: ") << category << " product action "
+                      << window.property("formalResultEntryMessage").toString().toStdString()
+                      << '\n';
+            failures += !rejected;
         }
-        std::cout << "PASS: missing comparison pair rejected by product action\n";
-        return 0;
+        return failures ? 21 : 0;
     }
     if (!window.openResultsPath(QStringLiteral(NATIVE_FIXTURE)))
         return 2;
@@ -123,7 +156,7 @@ int main(int argc, char** argv) {
         !label->text().contains("synthetic producer"))
         return 5;
     formal->trigger();
-    if (window.property("formalResultRejected").toBool())
+    if (!window.property("formalResultRejected").toBool())
         return 9;
     qputenv("CHIPCAE_EXPECT_INPUT_SHA", "wrong input hash");
     if (window.openResultsPath(QStringLiteral(NATIVE_FIXTURE)) ||
