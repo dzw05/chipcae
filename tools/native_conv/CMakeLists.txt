@@ -1,0 +1,15 @@
+cmake_minimum_required(VERSION 3.24)
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    project(chipcae_native_conv LANGUAGES NONE)
+    enable_testing()
+endif()
+option(CHIPCAE_BUILD_TESTS "Build acceptance tests" ON)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+if(CHIPCAE_BUILD_TESTS)
+    foreach(suite native_conv assembly v2)
+        add_test(NAME native_conv_${suite}
+            COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_${suite}.py")
+        set_tests_properties(native_conv_${suite} PROPERTIES
+            LABELS "native_conv;tierA;owner:import" TIMEOUT 120)
+    endforeach()
+endif()
