@@ -225,7 +225,10 @@ int main(int argc, char** argv) {
             require(!legacy.at("projection_rechecked").as<bool>(),
                     "legacy projection_rechecked expected false; got true");
             require(!legacy.at("recovery_rechecked").as<bool>(), "legacy recovery rechecked");
-            // The legacy provenance_pair branch emits no reason field.
+            // Observation of current behaviour, NOT a contract: the legacy provenance_pair
+            // branch emits no reason field today. Rejection is established by the three
+            // flags above. If the leaf later emits a rejection reason, update this check;
+            // it must not be used to block the producer from doing so.
             require(!legacy.contains("reason"), "legacy unexpectedly emitted reason");
             std::cout << "PASS " << name << " projection_rechecked=false; reason absent\n";
             return 0;
