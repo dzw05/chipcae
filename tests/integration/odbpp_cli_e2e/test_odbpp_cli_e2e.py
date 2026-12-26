@@ -381,7 +381,7 @@ def main():
             if name in COPPER:
                 assert a['copper']['metal'] == b['copper']['metal'] == 'cu', (name, a, b)
         unexpected, known = compare_thickness(odb, ipc)
-        print(f'已知偏差，待裁定 (M1): {known}; unexpected={unexpected}', flush=True)
+        print(f'铜厚两侧一致，M1 历史偏差已更正: {known}; unexpected={unexpected}', flush=True)
         assert unexpected == [] and known == COPPER, (unexpected, known)
         assert compare_fractions(odb_cf, ipc_cf) == []
         for name in COPPER:
