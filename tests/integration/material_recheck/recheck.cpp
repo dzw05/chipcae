@@ -105,6 +105,8 @@ J produce(const Request& q, bool recovery) {
         need(bindings.at("status").as<std::string>() == "PASS", "leaf validation failed");
         stage = "serialize projection";
         J projection = J::object();
+        projection["adapted_cells"] = (p.x_m.size()-1) * (p.y_m.size()-1) *
+                                       (p.z_m.size()-1);
         projection["mapping"] = mapped.value().signature;
         projection["adapted_sha256"] = chipcae::jobmgr::sha256_hex(sl::serialize_v1(p));
         r["pair"] = pair;

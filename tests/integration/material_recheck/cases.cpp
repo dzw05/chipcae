@@ -15,6 +15,18 @@ void require(bool ok, const std::string& why) {
         throw std::runtime_error(why);
 }
 
+void require_reversed_rejection(const J& r, const std::string& name) {
+    bool rejected = false;
+    try {
+        require(r.at("projection_rechecked").as<bool>() &&
+                    r.at("recovery_rechecked").as<bool>(), "reversed acceptance: " + name);
+    } catch (const std::runtime_error& e) {
+        rejected = true;
+        std::cout << "EXPECTED ASSERTION FAILURE " << e.what() << '\n';
+    }
+    require(rejected, "reversed assertion unexpectedly accepted " + name);
+}
+
 J independent(const Request& q) {
     auto m = tr::map_traces(
         q.stack, q.poly, q.columns, q.conductivity, q.grid, tr::Kind::diag3, q.raw_layout);
@@ -56,6 +68,8 @@ J independent(const Request& q) {
     result["cell_W"] = solved.value().balance.cell_W;
     result["residual"] = solved.value().true_relative_residual;
     J projection = J::object();
+    projection["adapted_cells"] = (a.projection->x_m.size()-1) *
+        (a.projection->y_m.size()-1) * (a.projection->z_m.size()-1);
     projection["mapping"] = m.value().signature;
     projection["adapted_sha256"] = chipcae::jobmgr::sha256_hex(sl::serialize_v1(*a.projection));
     J r = J::object();
@@ -101,6 +115,8 @@ void verify(const J& r) {
             "projection digest");
     require(digest(r.at("field")) == e.at("field_sha256").as<std::string>(), "field digest");
     require(digest(r.at("result")) == e.at("result_hash").as<std::string>(), "result digest");
+    require(r.at("projection").at("adapted_cells").as<std::size_t>() == 24,
+            "service adapt_v1 cell count");
     require(r.at("field").at("rise").size() == 24, "actual cell count");
     for (const auto& v : r.at("field").at("rise").array_range())
         require(v.as<double>() == 0, "independent zero-power exact field");
@@ -138,6 +154,7 @@ int main(int argc, char** argv) {
             require(!legacy.at("projection_rechecked").as<bool>(),
                     "legacy projection_rechecked expected false; got true");
             require(!legacy.at("recovery_rechecked").as<bool>(), "legacy recovery rechecked");
+            require_reversed_rejection(legacy, name);
             // Observation of current behaviour, NOT a contract: the legacy provenance_pair
             // branch emits no reason field today. Rejection is established by the three
             // flags above. If the leaf later emits a rejection reason, update this check;
@@ -155,6 +172,7 @@ int main(int argc, char** argv) {
             require(r.at("reason").as<std::string>().find("map_traces") != std::string::npos,
                     "producer failure stage");
             require(!r.contains("evidence"), "failure published evidence");
+            require_reversed_rejection(r, name);
             std::cout << "PASS " << name << " " << r.at("reason") << '\n';
             return 0;
         }
@@ -191,6 +209,30 @@ int main(int argc, char** argv) {
             namespace leaf = chipcae::material::screen_diag3::v1;
             auto real = recheck(q); verify(real);
             auto pair = real.at("pair");
+            if (name == "A5.M3_other_model") {
+                auto other = q;
+                other.model.id = "previous-model";
+                auto sealed = recheck(other);
+                verify(sealed);
+                require(sealed.at("pair").at("model") != real.at("pair").at("model"),
+                        "replay fixture models must differ");
+                auto replay = [sealed](const leaf::RecheckRequest& req)
+                    -> std::optional<leaf::RecheckEvidence> {
+                    const auto& e = sealed.at("recheck_evidence").at(req.stage);
+                    return leaf::RecheckEvidence{e.at("producer").as<std::string>(),
+                        e.at("input_binding_sha256").as<std::string>(),
+                        e.at("result_sha256").as<std::string>(),
+                        e.at("field_sha256").as<std::string>()};
+                };
+                auto r = leaf::evaluate(pair, {}, leaf::RecheckServices{replay, replay});
+                require(!r.at("projection_rechecked").as<bool>() &&
+                        !r.at("recovery_rechecked").as<bool>(), "other model replay accepted");
+                require(r.at("reason").as<std::string>() == "未核: stale input binding",
+                        "unexpected replay rejection reason");
+                require_reversed_rejection(r, "sealed other model replay");
+                std::cout << "sealed other model replay rejected: " << r.at("reason") << '\n';
+            }
+
             auto services = services_for(q);
             if (name == "A5.M3_missing_model") pair.erase("model");
             if (name == "A5.M3_other_model") pair["model"]["id"] = "another-model";
