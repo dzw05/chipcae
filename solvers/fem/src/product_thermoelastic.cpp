@@ -1281,10 +1281,32 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
                                 check(VecNorm(r, NORM_2, &n));
                                 return static_cast<double>(n) / result.rhs_norm;
                             };
+                            KSPNormType original_norm{};
+                            PetscReal original_rtol{}, original_atol{}, original_dtol{};
+                            PetscInt original_max_it{};
+                            PetscBool original_guess{};
+                            auto record_segment = [&](int index) {
+                                if (test_restart_diag)
+                                    *test_restart_diag
+                                        << std::setprecision(17) << "RESTART_DIAG segment=" << index
+                                        << " used=" << used << " true_ratio=" << true_ratio()
+                                        << "\n";
+                            };
+                            record_segment(0);
                             int restarts = 0;
                             while (segment > 0 && restarts < restart_budget &&
                                    total < max_iter_eff && true_ratio() > rtol_eff) {
+                                if (!restarts) {
+                                    check(KSPGetNormType(petsc.ksp, &original_norm));
+                                    check(KSPGetTolerances(petsc.ksp,
+                                                           &original_rtol,
+                                                           &original_atol,
+                                                           &original_dtol,
+                                                           &original_max_it));
+                                    check(KSPGetInitialGuessNonzero(petsc.ksp, &original_guess));
+                                }
                                 ++restarts;
+                                check(KSPSetNormType(petsc.ksp, KSP_NORM_UNPRECONDITIONED));
                                 check(KSPSetTolerances(
                                     petsc.ksp, rtol_eff, 0, PETSC_DEFAULT, max_iter_eff - total));
                                 check(KSPSetInitialGuessNonzero(petsc.ksp, PETSC_TRUE));
@@ -1294,6 +1316,7 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
                                 check(KSPGetConvergedReason(petsc.ksp, &segment));
                                 check(KSPGetIterationNumber(petsc.ksp, &used));
                                 total += used;
+                                record_segment(restarts);
                             }
                             if (test_restart_diag)
                                 *test_restart_diag << "RESTART_DIAG budget=" << restart_budget
@@ -1301,9 +1324,13 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
                                                    << " iterations=" << total << "\n";
                             check(VecDestroy(&r));
                             if (restarts) {
-                                check(KSPSetTolerances(
-                                    petsc.ksp, rtol_eff, 0, PETSC_DEFAULT, max_iter_eff));
-                                check(KSPSetInitialGuessNonzero(petsc.ksp, PETSC_FALSE));
+                                check(KSPSetTolerances(petsc.ksp,
+                                                       original_rtol,
+                                                       original_atol,
+                                                       original_dtol,
+                                                       original_max_it));
+                                check(KSPSetNormType(petsc.ksp, original_norm));
+                                check(KSPSetInitialGuessNonzero(petsc.ksp, original_guess));
                                 continued_iterations = total;
                             }
                         }

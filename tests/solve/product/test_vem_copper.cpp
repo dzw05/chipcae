@@ -20,6 +20,41 @@ using namespace fvm_test;
 namespace pf = chipcae::solvers::fem::product;
 namespace app = chipcae::solve;
 namespace {
+// Exercise the public solve path; sequence follows this test's fixed fixture order.
+auto restart_regression_solve(const fv::FvGrid& grid,
+                              const fv::ThermalResult& thermal,
+                              const pf::Problem& problem) {
+    static int solve_index = 0;
+    const int index = ++solve_index;
+    auto solved = pf::solve(grid, thermal, problem);
+    // Captured on box, GCC 14.2 / PETSc 3.24.3, Release, one BLAS thread.
+    // Entries are {public solve index, first segment iterations, total iterations}.
+    constexpr std::array<std::array<int, 3>, 10> restarts{{{44, 74, 76},
+                                                           {45, 71, 74},
+                                                           {46, 84, 86},
+                                                           {47, 79, 84},
+                                                           {48, 74, 76},
+                                                           {49, 78, 79},
+                                                           {50, 84, 86},
+                                                           {51, 85, 89},
+                                                           {52, 10, 11},
+                                                           {57, 10, 11}}};
+    for (const auto& expected : restarts) {
+        if (index != expected[0])
+            continue;
+        require(static_cast<bool>(solved), "restart regression public solve succeeds");
+        const auto& r = solved.value();
+        const double ratio = r.residual_norm / r.rhs_norm;
+        std::cout << std::setprecision(17) << "RESTART_RESULT index=" << index
+                  << " first=" << expected[1] << " iterations=" << r.iterations
+                  << " true_ratio=" << ratio << " reason=" << r.reason << '\n';
+        require(r.reason > 0, "restart regression positive reason");
+        require(r.iterations == expected[2], "restart regression measured total iterations");
+        require(r.iterations > expected[1], "restart regression adds iterations");
+        require(std::isfinite(ratio) && ratio <= 1e-11, "restart true residual <= rtol_eff");
+    }
+    return solved;
+}
 // tests/solve/product/test_thermoelastic.cpp:9, unchanged acceptance gates.
 constexpr double kPatchDoor = 2e-8, kResidualDoor = 1e-7;
 constexpr double kRelativeDoor = 1e-12, kRise = 3;
@@ -102,7 +137,7 @@ std::vector<std::uint64_t> no_c_bits(pf::Kind kind) {
     const auto p = block(arrays, grid, kind);
     for (const auto& c : p.cells)
         require(!c.material.C, "baseline exercises the absent-C path");
-    return bits(take(pf::solve(grid, heat(grid), p), "no-C baseline solve"));
+    return bits(take(restart_regression_solve(grid, heat(grid), p), "no-C baseline solve"));
 }
 // Captured no-C result artifact from scalar commit 396d7464, cube(2), inputs/heat above.
 // GCC 14.2.0, Linux x86_64, Release (-O3 -DNDEBUG), single-threaded BLAS/PETSc.
@@ -555,7 +590,8 @@ void expansion(pf::Kind kind) {
         supply(c.material, m);
     // Exactly six rigid-mode constraints from product::problem(), all compatible
     // with u_i=alpha_i*DeltaT*x_i; no exterior Dirichlet shell masks the load.
-    const auto r = take(pf::solve(grid, heat(grid), p), "anisotropic free expansion");
+    const auto r =
+        take(restart_regression_solve(grid, heat(grid), p), "anisotropic free expansion");
     residual(r);
     double error = 0;
     for (std::size_t n = 0; n < r.nodes.size(); ++n)
@@ -597,8 +633,9 @@ void product_equivalence(pf::Kind kind, bool alternate_scalar = false) {
             c.material.alpha = .004;
         }
     }
-    const auto want = take(pf::solve(grid, heat(grid), p), "scalar isotropic solve");
-    const auto got = take(pf::solve(grid, heat(grid), supplied), "tensor isotropic solve");
+    const auto want = take(restart_regression_solve(grid, heat(grid), p), "scalar isotropic solve");
+    const auto got =
+        take(restart_regression_solve(grid, heat(grid), supplied), "tensor isotropic solve");
     residual(want);
     residual(got);
     relative(got.displacement, want.displacement, "isotropic C displacement equivalence");
@@ -815,7 +852,8 @@ void hex_shear(std::size_t component, std::size_t derivative, int slot, bool ani
             return d == component ? x[derivative] * x[derivative] : 0.;
         return std::nullopt;
     };
-    const auto r = take(pf::solve(grid, heat(grid), p), "Hex27 anisotropic shear solve");
+    const auto r =
+        take(restart_regression_solve(grid, heat(grid), p), "Hex27 anisotropic shear solve");
     residual(r);
     double error = 0;
     for (std::size_t n = 0; n < r.nodes.size(); ++n)
@@ -902,7 +940,8 @@ void hex_coupling() {
             return d == 0 ? x[0] * x[1] : 0.;
         return std::nullopt;
     };
-    const auto r = take(pf::solve(grid, heat(grid), p), "Hex27 normal coupling solve");
+    const auto r =
+        take(restart_regression_solve(grid, heat(grid), p), "Hex27 normal coupling solve");
     residual(r);
     for (std::size_t n = 0; n < r.nodes.size(); ++n)
         for (std::size_t d = 0; d < 3; ++d)
@@ -1090,7 +1129,7 @@ void endpoint(pf::Kind kind, double fraction) {
     auto p = app::product::problem(in, arrays, nullptr, grid);
     for (auto& c : p.cells)
         c.kind = kind;
-    const auto got = take(pf::solve(grid, heat(grid), p), "copper endpoint solve");
+    const auto got = take(restart_regression_solve(grid, heat(grid), p), "copper endpoint solve");
     auto plain_arrays = arrays;
     plain_arrays.copper_layer_of_layer = {-1};
     plain_arrays.copper_phi.clear();
@@ -1098,7 +1137,8 @@ void endpoint(pf::Kind kind, double fraction) {
     const auto material = fraction == 0 ? base_material() : metal_material();
     for (auto& c : plain.cells)
         c.material = {material.E, material.nu, material.alpha};
-    const auto want = take(pf::solve(grid, heat(grid), plain), "pure endpoint solve");
+    const auto want =
+        take(restart_regression_solve(grid, heat(grid), plain), "pure endpoint solve");
     residual(got);
     residual(want);
     relative(got.displacement, want.displacement, "copper endpoint displacement");
@@ -1255,7 +1295,8 @@ void manufactured_convergence(pf::Kind kind) {
                 return manufactured_value(x, d, m);
             return std::nullopt;
         };
-        const auto r = take(pf::solve(grid, heat(grid), p), "anisotropic manufactured solve");
+        const auto r =
+            take(restart_regression_solve(grid, heat(grid), p), "anisotropic manufactured solve");
         residual(r);
         require(r.free_dofs > 0, "MMS solves free interior DOFs");
         errors[level] = energy_error(p, r, m);
@@ -1334,7 +1375,8 @@ void laminate_comparison(pf::Kind kind, double fraction) {
     in.stack.layers[1].copper.reset();
     const auto grid = take(fv::build_grid(arrays), "three-layer laminate grid");
     const auto fem = app::product::problem(in, arrays, nullptr, grid);
-    const auto q2 = take(pf::solve(grid, heat(grid), fem), "laminate FEM Q2 reference");
+    const auto q2 =
+        take(restart_regression_solve(grid, heat(grid), fem), "laminate FEM Q2 reference");
     residual(q2);
     const auto want = laminate_observables(q2);
     auto vem = fem;
@@ -1351,7 +1393,7 @@ void laminate_comparison(pf::Kind kind, double fraction) {
         }
     require(prism_count == 6 && copper_prism_count == 2,
             "hybrid laminate exercises VEM in each layer and copper cells");
-    const auto r = take(pf::solve(grid, heat(grid), vem), "laminate VEM solve");
+    const auto r = take(restart_regression_solve(grid, heat(grid), vem), "laminate VEM solve");
     residual(r);
     const auto got = laminate_observables(r);
     std::cout << "laminate f=" << fraction << " kind=" << static_cast<int>(kind)
