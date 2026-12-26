@@ -15,8 +15,10 @@ All fixtures are synthetic and prevalidation only (不可发布). Editor/preview
 New-project initialization reserves `.chipcae` exclusively. An existing `.chipcae` is never initialized again, including when the entire identity subdirectory was deleted. An interrupted initialization requires operator investigation; this library does not repair it. Deleting the entire `.chipcae` tree removes all local evidence of prior identity and is outside recoverability guarantees.
 
 A 侧库本身是独立库。CTest 1 项内部 12 个合成场景不能当产品真实身份证据。
-本轮增加 Qt 只读工程上下文包装，在真实窗口 Open 成功后 show 回读；
-缺失或损坏身份时通过状态栏报错并阻断网格 preview，Open 不自动 init。
+Qt 只读工程上下文包装可通过 show 回读身份；缺失或损坏时清空快照并返回失败。
+普通窗口 Open、网格 Preview 和旧作业保持身份库接入前的行为，不自动 init。
+正式 I25 比较入口必须另行绑定工程/任务/版本身份，不能把普通网格 Preview
+当作正式比较入口，也不能以 project-only 的 show 结果代替完整三 ID 快照。
 仍缺：真实新建工程显式 init 入口、RevisionEditorWidget 的生产服务组装、
 规范任务解析、新任务/新设计分配、实际源 SHA 与父版封存、preview/submit 同快照接线。
 本轮不是完整产品身份验收。Mac 编译与运行结果一律 UNVERIFIED。

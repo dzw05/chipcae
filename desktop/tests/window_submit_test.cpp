@@ -1208,6 +1208,38 @@ int main(int argc, char** argv) {
         check(w.centralWidget() == w.resultView() && w.resultView()->error().isEmpty(),
               "completed assembly results support warpage scaling");
     });
+    test("legacy project previews without creating identity", [&] {
+        Fixture f(argv[1]);
+        MainWindow w;
+        f.openCase(w);
+        const auto legacyCase = f.temp.filePath("legacy.case.json");
+        check(w.saveCase(legacyCase), "save independent legacy project bundle");
+        const auto identityPath = f.temp.filePath(".chipcae");
+        check(!QFileInfo::exists(identityPath), "legacy project has no identity store");
+        check(w.openCase(legacyCase), "open legacy project without identity");
+        QAction* preview = nullptr;
+        for (auto* action : w.menuBar()->actions())
+            if (action->menu())
+                for (auto* entry : action->menu()->actions())
+                    if (entry->text() == "Preview")
+                        preview = entry;
+        check(preview && preview->isEnabled(), "legacy Preview menu stays enabled");
+        auto* controller = previewController(w);
+        QObject receiver;
+        int completions = 0;
+        bool success = false;
+        QObject::connect(controller, &PreviewController::finished, &receiver, [&](bool ok) {
+            ++completions;
+            success = ok;
+        });
+        const auto script = f.previewScript();
+        for (int attempt = 1; attempt <= 2; ++attempt) {
+            check(w.previewMesh(PYTHON_EXECUTABLE, {script}), "legacy preview starts");
+            check(waitFor([&] { return completions == attempt; }) && success,
+                  "legacy preview finishes successfully");
+            check(!QFileInfo::exists(identityPath), "legacy preview never initializes identity");
+        }
+    });
     test("preview options panel belongs to window and has valid defaults", [&] {
         MainWindow w;
         auto* panel = w.previewOptionsPanel();

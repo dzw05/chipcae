@@ -2,7 +2,6 @@
 #include "CaseDocument.hpp"
 #include "EventCodec.hpp"
 #include "PreviewOptions.hpp"
-#include "ProjectIdentityContext.hpp"
 #include "Provenance.hpp"
 #include "ResultSession.hpp"
 
@@ -134,8 +133,6 @@ private:
     bool previewDisplayStale_ = false;
     std::optional<chipcae::desktop::MeshOptions> previewMeshOptions_;
     std::optional<chipcae::desktop::Json> previewWrittenMesh_;
-    chipcae::desktop::ProjectIdentityContext identityContext_;
-    QAction* previewAction_ = nullptr;
     QAction* writePreviewToCaseAction_ = nullptr;
     bool previewMeshLocked() const;
     void clearPreviewMeshOptions();
