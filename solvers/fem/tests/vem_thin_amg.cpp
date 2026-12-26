@@ -44,7 +44,7 @@ solve_observed(const fvm::FvGrid&,
                const Problem&,
                const std::function<void(bool assembled, Mat, Vec rhs, Vec solution, KSP)>&);
 mesh::Expected<Result>
-solve_without_restarts(const fvm::FvGrid&, const fvm::ThermalResult&, const Problem&);
+solve_with_one_restart(const fvm::FvGrid&, const fvm::ThermalResult&, const Problem&);
 } // namespace chipcae::solvers::fem::product::internal
 
 namespace {
@@ -862,10 +862,11 @@ void boundary(const std::string& mode) {
     }
     // Same default tolerances, PC, norm and initial guess as the product.
     auto solved = mode == "restart_budget_exhausted"
-                      ? pf::internal::solve_without_restarts(f.grid, f.heat, f.problem)
+                      ? pf::internal::solve_with_one_restart(f.grid, f.heat, f.problem)
                       : pf::solve(f.grid, f.heat, f.problem);
     auto r = take(std::move(solved), "boundary real solve");
     std::cout << "BOUNDARY {\"reason\":" << r.reason << ",\"rhs_norm\":" << r.rhs_norm
+              << ",\"iterations\":" << r.iterations
               << ",\"residual_norm\":" << r.residual_norm
               << ",\"pc_requested\":\"gamg\",\"pc_used\":\"" << r.pc_used << "\"}\n";
     if (mode == "zero_rhs_named") {
@@ -877,7 +878,7 @@ void boundary(const std::string& mode) {
         require(ratio > 1e-12 && ratio <= 1e-7, "actual between-gates residual required");
         if (mode == "restart_budget_exhausted")
             require(ratio > f.problem.rtol.value_or(1e-11),
-                    "zero restart budget exhausted while true tolerance unmet");
+                    "positive restart budget exhausted while true tolerance unmet");
     }
 }
 void vem_rtol() {
