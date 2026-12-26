@@ -54,6 +54,7 @@ Input fixture(const std::filesystem::path& dir, int count = 3) {
     e.risks = std::vector<std::string>{
         "Numerical acceptance lacks approved evidence and dual signatures"};
     f.context.material_evidence = e;
+    // Synthetic marker and model are test fixtures, not supplier authenticity evidence.
     f.context.x_um = {0, 80, 160, 240, 320};
     f.context.y_um = {0, 80, 160, 240};
     f.context.dies = {{"fixture-die", "L1", "cu", {0, 0, 80, 80}, 0, {}}};

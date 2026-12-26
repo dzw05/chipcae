@@ -27,6 +27,15 @@ void require_reversed_rejection(const J& r, const std::string& name) {
     require(rejected, "reversed assertion unexpectedly accepted " + name);
 }
 
+std::size_t sealed_cells(const char* key) {
+    std::ifstream input(std::filesystem::path(__FILE__).parent_path() / "sealed-service.json");
+    require(bool(input), "sealed service output missing");
+    auto sealed = J::parse(input);
+    return std::string(key) == "projection"
+        ? sealed.at("projection").at("adapted_cells").as<std::size_t>()
+        : sealed.at("field").at("rise").size();
+}
+
 J independent(const Request& q) {
     auto m = tr::map_traces(
         q.stack, q.poly, q.columns, q.conductivity, q.grid, tr::Kind::diag3, q.raw_layout);
@@ -37,7 +46,7 @@ J independent(const Request& q) {
             e->source = q.after_source;
     auto a = sl::adapt_v1(q.model, c);
     require(bool(a.projection), "independent adapt_v1");
-    require((a.projection->x_m.size()-1)*(a.projection->y_m.size()-1)*(a.projection->z_m.size()-1) == 24, "adapted fixture cells");
+    require((a.projection->x_m.size()-1)*(a.projection->y_m.size()-1)*(a.projection->z_m.size()-1) == sealed_cells("projection"), "adapted fixture cells");
     auto p = th::mapped_problem(m.value());
     require(bool(p), "independent mapped_problem");
     p.value().sources = q.sources;
@@ -115,9 +124,9 @@ void verify(const J& r) {
             "projection digest");
     require(digest(r.at("field")) == e.at("field_sha256").as<std::string>(), "field digest");
     require(digest(r.at("result")) == e.at("result_hash").as<std::string>(), "result digest");
-    require(r.at("projection").at("adapted_cells").as<std::size_t>() == 24,
+    require(r.at("projection").at("adapted_cells").as<std::size_t>() == sealed_cells("projection"),
             "service adapt_v1 cell count");
-    require(r.at("field").at("rise").size() == 24, "actual cell count");
+    require(r.at("field").at("rise").size() == sealed_cells("field"), "actual cell count");
     for (const auto& v : r.at("field").at("rise").array_range())
         require(v.as<double>() == 0, "independent zero-power exact field");
     for (const auto& v : r.at("result").at("cell_W").array_range())
@@ -142,6 +151,7 @@ int main(int argc, char** argv) {
                                    dir / "other-supplier.txt",
                                    std::filesystem::copy_options::overwrite_existing);
         auto q = fixture_request(dir);
+        if (name == "dump-service") { std::cout << recheck(q); return 0; }
         if (name == "dump-model") { std::cout << model_input(q); return 0; }
         if (name == "A5.M3_legacy_two_arg_unrechecked") {
             namespace leaf = chipcae::material::screen_diag3::v1;
@@ -294,10 +304,36 @@ int main(int argc, char** argv) {
                         result.at("recovery_invalidated").as<bool>(), "source change invalidation");
                 require(!result.at("old_dependency_reusable").as<bool>(), "source change reusable");
             }
-            std::cout << "PASS " << name << " service_calls=" << calls
+            std::cout << "PASS " << name << " auxiliary_test_cache_calls=" << calls
                       << " sealed_bytes_equal=" << (result.to_string() == original_bytes)
                       << " bytes=" << result.to_string().size() << '\n';
             return 0;
+        }
+        if (name == "A5.M3_same_source_no_invalidate") {
+            namespace leaf = chipcae::material::screen_diag3::v1;
+            auto baseline = recheck(q);
+            auto real_services = services_for(q);
+            std::size_t calls = 0;
+            auto observed = [&](const leaf::RecheckRequest& req) {
+                ++calls;
+                auto out = req.stage == "projection" ? real_services.projection(req)
+                                                      : real_services.recovery(req);
+                require(out.has_value(), "real service failed");
+                std::cout << "REAL SERVICE completed stage=" << req.stage
+                          << " binding=" << req.after_binding_sha256 << '\n';
+                return out;
+            };
+            for (int run = 0; run != 2; ++run) {
+                const auto before = calls;
+                auto result = leaf::evaluate(baseline.at("pair"), {}, {observed, observed});
+                require(!result.at("projection_invalidated").as<bool>(), "same source invalidated");
+                require(result.at("projection_rechecked").as<bool>() &&
+                            result.at("recovery_rechecked").as<bool>(), "real service not rechecked");
+                require(calls - before == 2, "real service invocation delta");
+                std::cout << "NO TEST CACHE run=" << run << " before=" << before
+                          << " after=" << calls << " delta=" << calls-before
+                          << " production non-recomputation UNPROVEN\n";
+            }
         }
         SourceSession session(q);
         auto first = session.run(q.after_source);

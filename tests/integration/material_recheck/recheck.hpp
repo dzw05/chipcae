@@ -27,6 +27,9 @@ struct Request {
 };
 // Failure publishes no reusable output evidence. Kokkos must be initialized.
 J recheck(const Request&);
+// Auxiliary TEST cache only: bypasses production validation on a hit.
+// Its counter is not a production counter and proves no product reuse.
+// The synthetic marker identifies a fixture, not supplier authenticity or product evidence.
 // A source-edit session owns a fixed snapshot of all other inputs. A new
 // model/version/physics/context requires a new session. Only successful sealed
 // results are reusable; returning by value keeps callers from editing the seal.
