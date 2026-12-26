@@ -77,24 +77,50 @@ int main(int argc, char** argv) try {
     if (argc > 1 && std::string_view(argv[1]) == "PENDING") {
         std::ifstream inventory(RB1_STABLE_IDS_FILE);
         require(bool(inventory), "PENDING: signed RB1 inventory missing");
-        std::string line, id;
+        std::string line, die, source;
         while (std::getline(inventory, line)) {
-            if (line.find("| 显式源 ID |") == std::string::npos)
-                continue;
-            auto begin = line.find('|', 1) + 1;
-            auto end = line.find('|', begin);
-            id = line.substr(begin, end - begin);
-            auto first = id.find_first_not_of(" *`\t");
-            auto last = id.find_last_not_of(" *`\t");
-            id = first == std::string::npos ? "" : id.substr(first, last - first + 1);
-            break;
+            auto value = [&](const std::string& key, std::string& id) {
+                if (line.find(key) == std::string::npos)
+                    return;
+                auto begin = line.find('|', 1) + 1;
+                auto end = line.find('|', begin);
+                id = line.substr(begin, end - begin);
+                auto first = id.find_first_not_of(" *`\t");
+                auto last = id.find_last_not_of(" *`\t");
+                id = first == std::string::npos ? "" : id.substr(first, last - first + 1);
+            };
+            value("| 稳定 die ID |", die);
+            value("| 显式源 ID |", source);
         }
-        require(!id.empty(), "PENDING: signed RB1 source ID missing");
-        require(id.find("UNKNOWN") == std::string::npos,
-                "PENDING: signed RB1 source ID is UNKNOWN; signed identity required");
-        Reader input(id);
-        require(native_id(input) == id, "signed RB1 source ID mismatch");
+        auto identity = [](const std::string& d, const std::string& s) {
+            require(d == "host_si", "RB1 die ID mismatch");
+            require(s == "host_si.src.-z.1", "RB1 source ID mismatch");
+            for (const auto& id : {d, s}) {
+                Reader token(id);
+                require(native_id(token) == id, "RB1 native ID mismatch");
+                token.finish();
+            }
+        };
+        identity(die, source);
+        for (const auto& ids :
+             {std::pair{std::string("wrong"), source}, std::pair{die, std::string("wrong")}}) {
+            bool rejected = false;
+            try {
+                identity(ids.first, ids.second);
+            } catch (const std::invalid_argument&) {
+                rejected = true;
+            }
+            require(rejected, "accepted wrong RB1 identity");
+        }
+        Reader input(RB1_NATIVE_FILE);
+        auto f = grid(input, default_max_cells);
+        (void)problem(input, f, default_max_cells);
         input.finish();
+        require(f.dies.size() == 1 && f.dies.contains(die), "real RB1 die mismatch");
+        require(f.native.surfaces.size() == 1, "real RB1 source count mismatch");
+        identity(f.dies.begin()->first, f.native.surfaces.front().id);
+        require(f.native.surfaces.front().target_die_id == die, "real RB1 target mismatch");
+        std::cout << "Reader rc=0 die=" << die << " source=" << source << '\n';
         return 0;
     }
     if (argc > 1 && std::string_view(argv[1]) == "entry") {
