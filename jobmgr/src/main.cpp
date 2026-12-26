@@ -139,7 +139,7 @@ void dispatch_screen(const Arguments& arguments) {
     if (!input.eof())
         throw std::runtime_error("Cannot read screen envelope");
     chipcae::screen::Ledger ledger(std::string(arguments.root),
-                                   chipcae::screen::production_adapters());
+                                   chipcae::screen::production_adapters(std::string(arguments.root)));
     std::cout << ledger.handle(raw).to_string() << '\n';
 }
 
@@ -249,6 +249,8 @@ void dispatch(const Arguments& arguments) {
 
 int main(int argc, char** argv) {
     try {
+        if (argc == 3 && std::string_view(argv[1]) == "--screen-native-worker")
+            return chipcae::screen::native_worker(argv[2]);
         if (argc == 2) {
             const std::string_view option(argv[1]);
             if (option == "--help" || option == "-h") {
