@@ -144,7 +144,14 @@ if(CHIPCAE_ENABLE_MFEM AND MFEM_USE_PETSC AND CHIPCAE_BUILD_TESTS)
         LABELS "solve;numerical;module;owner:M3" TIMEOUT 600
         ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1")
 
-    add_executable(chipcae_test_vem_thin_amg tests/vem_thin_amg.cpp)
+    # The hook copy emits only the test entry and TU-local implementation. Normal
+    # external entries remain in chipcae_fem, so both static and shared links are safe.
+    add_executable(chipcae_test_vem_thin_amg
+        tests/vem_thin_amg.cpp src/product_thermoelastic.cpp)
+    target_compile_definitions(chipcae_test_vem_thin_amg PRIVATE CHIPCAE_FEM_TEST_HOOKS=1)
+    if(OpenMP_CXX_FOUND)
+        target_link_libraries(chipcae_test_vem_thin_amg PRIVATE OpenMP::OpenMP_CXX)
+    endif()
     target_include_directories(chipcae_test_vem_thin_amg PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/schema/include
         ${PROJECT_SOURCE_DIR}/apps/chipcae-solve/include ${PROJECT_SOURCE_DIR}/apps/chipcae-solve/src
