@@ -333,6 +333,19 @@ J recheck(const Request& q) {
     r["pair"] = pair;
     return r;
 }
+J SourceSession::run(const std::string& source) {
+    if (sealed_ && source == sealed_source_)
+        return *sealed_;
+    request_.after_source = source;
+    ++service_calls_;
+    auto result = recheck(request_);
+    if (result.at("projection_rechecked").as<bool>() &&
+        result.at("recovery_rechecked").as<bool>() && result.contains("evidence_sha256")) {
+        sealed_ = result;
+        sealed_source_ = source;
+    }
+    return result;
+}
 chipcae::material::screen_diag3::v1::RecheckServices services_for(const Request& q) {
     namespace leaf = chipcae::material::screen_diag3::v1;
     auto callback = [q](const leaf::RecheckRequest& req) -> std::optional<leaf::RecheckEvidence> {

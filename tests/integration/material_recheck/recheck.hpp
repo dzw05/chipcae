@@ -4,6 +4,8 @@
 #include <chipcae/solvers/struct_thermal/thermal.hpp>
 #include <jsoncons/json.hpp>
 #include <limits>
+#include <optional>
+#include <utility>
 namespace material_recheck {
 namespace sl = chipcae::geometry::ecad::screen_layers;
 namespace tr = chipcae::mesh::trace;
@@ -25,6 +27,20 @@ struct Request {
 };
 // Failure publishes no reusable output evidence. Kokkos must be initialized.
 J recheck(const Request&);
+// A source-edit session owns a fixed snapshot of all other inputs. A new
+// model/version/physics/context requires a new session. Only successful sealed
+// results are reusable; returning by value keeps callers from editing the seal.
+class SourceSession {
+public:
+    explicit SourceSession(Request request) : request_(std::move(request)) {}
+    J run(const std::string& source);
+    std::size_t service_calls() const { return service_calls_; }
+private:
+    Request request_;
+    std::optional<J> sealed_;
+    std::string sealed_source_;
+    std::size_t service_calls_ = 0;
+};
 J produce(const Request&, bool recovery);
 std::string digest(const J&);
 } // namespace material_recheck

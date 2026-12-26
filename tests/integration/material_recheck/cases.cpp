@@ -250,12 +250,44 @@ int main(int argc, char** argv) {
             require(reversed_failed, "reversal failed to detect rejection");
             std::cout << "PASS " << name << " " << r.at("reason") << '\n'; return 0;
         }
-        auto first = recheck(q);
+        if (name == "A5.M3_same_source_reuses_sealed" ||
+            name == "A5.M3_changed_source_recomputes") {
+            SourceSession session(q);
+            auto first = session.run(q.after_source);
+            verify(first);
+            independent_evidence(first, q);
+            require(session.service_calls() == 1, "initial service call");
+            const auto original_bytes = first.to_string();
+            const auto calls_before = session.service_calls();
+            const bool changed = name == "A5.M3_changed_source_recomputes";
+            if (changed) q.after_source = "other-supplier.txt";
+            // Mutating a caller's copy must not mutate the stored seal.
+            first["reason"] = "caller mutation";
+            auto result = session.run(q.after_source);
+            auto calls = session.service_calls() - calls_before;
+            require(calls == (changed ? 1u : 0u), "source edit service call count");
+            verify(result);
+            independent_evidence(result, q);
+            if (!changed) {
+                require(result.to_string() == original_bytes, "sealed bytes changed on reuse");
+            } else {
+                require(result.to_string() != original_bytes, "source change reused sealed bytes");
+                require(result.at("projection_invalidated").as<bool>() &&
+                        result.at("recovery_invalidated").as<bool>(), "source change invalidation");
+                require(!result.at("old_dependency_reusable").as<bool>(), "source change reusable");
+            }
+            std::cout << "PASS " << name << " service_calls=" << calls
+                      << " sealed_bytes_equal=" << (result.to_string() == original_bytes)
+                      << " bytes=" << result.to_string().size() << '\n';
+            return 0;
+        }
+        SourceSession session(q);
+        auto first = session.run(q.after_source);
         verify(first);
         independent_evidence(first, q);
         if (name != "A5.M3_same_source_no_invalidate")
             q.after_source = "other-supplier.txt";
-        auto r = recheck(q);
+        auto r = session.run(q.after_source);
         verify(r);
         independent_evidence(r, q);
         bool changed = name != "A5.M3_same_source_no_invalidate";
