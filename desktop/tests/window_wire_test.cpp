@@ -1197,6 +1197,44 @@ int resultsStackAcceptance(const QString& samples) {
 }
 } // namespace
 
+void newProjectAcceptance(MainWindow& window) {
+    QAction* create = nullptr;
+    for (auto* action : window.findChildren<QAction*>())
+        if (action->objectName() == "newProjectAction")
+            create = action;
+    require(create, "missing New Project action");
+    QTemporaryDir project;
+    require(project.isValid(), "new project directory");
+    auto choose = [&] {
+        QTimer::singleShot(0, [&] {
+            auto* dialog = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+            require(dialog, "project directory chooser");
+            dialog->setDirectory(project.path());
+            QMetaObject::invokeMethod(dialog, "accept", Qt::DirectConnection);
+        });
+        create->trigger();
+    };
+    choose();
+    QFile identity(project.filePath(".chipcae/identity/project.json"));
+    require(identity.open(QIODevice::ReadOnly), "new project identity written");
+    const auto original = identity.readAll();
+    identity.close();
+    require(!QJsonDocument::fromJson(original).object().value("project_id").toString().isEmpty(),
+            "real project identity readable");
+    choose();
+    require(identity.open(QIODevice::ReadOnly), "existing identity readable");
+    require(identity.readAll() == original, "existing identity not overwritten");
+    QTemporaryDir legacy;
+    require(legacy.isValid(), "legacy project directory");
+    require(window.openCase(QString(CHIPCAE_REPOSITORY) + "/schema/examples/fcbga_demo.case.json"),
+            "legacy document ready");
+    require(window.saveCase(legacy.filePath("case.json")), "legacy save");
+    require(window.openCase(legacy.filePath("case.json")), "legacy reopen");
+    require(window.saveCase(legacy.filePath("another.json")), "legacy save as");
+    require(!QFileInfo::exists(legacy.filePath(".chipcae/identity")),
+            "open/save/save as do not initialize legacy project");
+}
+
 int main(int argc, char** argv) {
     QSurfaceFormat::setDefaultFormat(QVTKOpenGLNativeWidget::defaultFormat());
     QApplication app(argc, argv);
@@ -1204,6 +1242,7 @@ int main(int argc, char** argv) {
     try {
         require(argc > 1, "result samples argument required");
         MainWindow w;
+        newProjectAcceptance(w);
         QStringList actions;
         for (auto* action : w.findChildren<QAction*>())
             actions << action->text();

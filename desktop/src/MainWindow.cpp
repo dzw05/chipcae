@@ -1,5 +1,6 @@
 #include "MainWindow.hpp"
 
+#include "../identity/src/identity.hpp"
 #include "AssemblyImport.hpp"
 #include "CaseTreeView.hpp"
 #include "DefectsDialog.hpp"
@@ -132,6 +133,21 @@ MainWindow::MainWindow(const QStringList& args,
         if (!ok && !document_.errors().empty())
             QMessageBox::warning(this, tr("Case document"), document_.errors().front().message);
     };
+    auto* newProjectAction = menu->addAction(tr("新建工程"), this, [this] {
+        const auto directory = QFileDialog::getExistingDirectory(
+            this, tr("新建工程"), {}, QFileDialog::ShowDirsOnly | QFileDialog::DontUseNativeDialog);
+        if (directory.isEmpty())
+            return;
+        try {
+            const auto identity = chipcae::identity::run({"init", directory.toStdString()});
+            statusBar()->showMessage(
+                tr("工程身份已创建：%1").arg(QString::fromStdString(identity)));
+        } catch (const std::exception& error) {
+            statusBar()->showMessage(
+                tr("无法创建工程身份：%1").arg(QString::fromUtf8(error.what())));
+        }
+    });
+    newProjectAction->setObjectName("newProjectAction");
     auto* openCaseAction = menu->addAction(tr("Open"), this, [this, report] {
         const auto path = QFileDialog::getOpenFileName(this, tr("Open case"), {}, "JSON (*.json)");
         if (!path.isEmpty())
