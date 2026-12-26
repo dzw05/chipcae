@@ -147,11 +147,13 @@ if(CHIPCAE_ENABLE_MFEM AND MFEM_USE_PETSC AND CHIPCAE_BUILD_TESTS)
     add_executable(chipcae_test_vem_thin_amg tests/vem_thin_amg.cpp)
     target_include_directories(chipcae_test_vem_thin_amg PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/schema/include
+        ${PROJECT_SOURCE_DIR}/apps/chipcae-solve/include ${PROJECT_SOURCE_DIR}/apps/chipcae-solve/src
+        ${PROJECT_SOURCE_DIR}/io/include ${PROJECT_SOURCE_DIR}/material/include
         ${PROJECT_SOURCE_DIR}/solvers/fvm/tests ${PROJECT_SOURCE_DIR}/solvers/fvm/src)
     target_link_libraries(chipcae_test_vem_thin_amg PRIVATE
         chipcae::fem chipcae::fvm chipcae::adapt)
     chipcae_set_warnings(chipcae_test_vem_thin_amg)
-    foreach(_mode diag options sym_spd lu_ref amg_record)
+    foreach(_mode diag options sym_spd lu_ref amg_record vem_rtol)
         add_test(NAME solve_vem_thin_amg_${_mode} COMMAND chipcae_test_vem_thin_amg ${_mode})
         set_tests_properties(solve_vem_thin_amg_${_mode} PROPERTIES
             LABELS "solve;numerical;module;owner:M3" TIMEOUT 600
