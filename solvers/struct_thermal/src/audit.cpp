@@ -57,6 +57,8 @@ audit(const Problem& p, const Options& o, Result&& r, Timing* timing, const Boun
         r.loads.push_back(load(p, o, s));
         input += p.sources[s].watts;
     }
+    if (boundary)
+        input += boundary->surface_watts;
     a.input_W = double(input);
     stage.next("injected_sum");
     a.injected_W = double(std::accumulate(r.source_W.begin(), r.source_W.end(), 0.L));

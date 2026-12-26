@@ -9,6 +9,8 @@ struct Boundary {
 struct BoundarySet {
     Boundary face[6];
     double reference = 0;
+    const Field* surface_load = nullptr; // Host input, uploaded before device assembly.
+    double surface_watts = 0;
 };
 mesh::Expected<Result> solve_native(const Problem&, const Options&, const BoundarySet&);
 } // namespace chipcae::solvers::struct_thermal::detail

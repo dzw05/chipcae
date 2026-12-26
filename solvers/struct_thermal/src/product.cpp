@@ -98,7 +98,15 @@ public:
         require(count <= remaining / 2 + remaining % 2, "truncated array");
     }
     Triple triple() { return {number<double>(), number<double>(), number<double>()}; }
-    void finish() { require(first() == EOF, "trailing data"); }
+    bool eof() {
+        int c = first();
+        if (c == EOF)
+            return true;
+        in->putback(char(c));
+        ++remaining;
+        return false;
+    }
+    void finish() { require(eof(), "trailing data"); }
 };
 
 using Index = std::array<std::size_t, 3>;
@@ -290,7 +298,7 @@ void save(const Frame& f, const char* path) {
     line(f.size);
     for (auto& v : f.axis)
         line(v);
-    line(f.boundary);
+    line(f.native.explicit6 ? Triple{0, 0, 0} : f.boundary);
     out << f.power_W << ' ' << f.direction_count << '\n';
     out << f.dies.size() << '\n';
     for (auto& [name, die] : f.dies) {
@@ -301,6 +309,32 @@ void save(const Frame& f, const char* path) {
     }
     for (double t : f.temperature)
         out << t << '\n';
+    if (f.native.explicit6) {
+        out << "bc6/1\n";
+        for (std::size_t side = 0; side < 6; ++side) {
+            const auto& b = f.native.boundaries[side];
+            out << native_faces[side] << ' ' << b.kind;
+            if (b.kind != "adiabatic")
+                out << ' ' << b.temperature_K;
+            if (b.kind == "convective")
+                out << ' ' << b.h;
+            out << '\n';
+        }
+        out << "sources " << f.native.volumes.size() + f.native.surfaces.size() << '\n';
+        auto sources = [&](const auto& inventory) {
+            for (const auto& source : inventory) {
+                out << source.id << ' ' << source.target_die_id << ' ';
+                if (source.face < 0)
+                    out << "volume -";
+                else
+                    out << "surface " << native_faces[std::size_t(source.face)];
+                out << ' ' << source.region.watts << '\n';
+            }
+        };
+        sources(f.native.volumes);
+        sources(f.native.surfaces);
+        out << "end\n";
+    }
     require(out.tellp() >= 0 && std::uintmax_t(out.tellp()) <= max_field_bytes,
             "saved field exceeds reader size limit");
     out.close();
@@ -312,8 +346,9 @@ Frame load(const char* path, std::size_t max_cells) {
             "expected v2 field with conditions, rerun solve");
     Frame f = grid(in, max_cells);
     f.boundary = in.triple();
+    const bool zero_boundary = f.boundary == Triple{0, 0, 0};
     for (double v : f.boundary)
-        require(v > 0, "invalid boundary");
+        require(zero_boundary || v > 0, "invalid boundary");
     f.power_W = in.number<double>();
     f.direction_count = in.index();
     require(f.power_W >= 0 && f.direction_count <= f.cells(), "invalid power or direction count");
@@ -324,6 +359,55 @@ Frame load(const char* path, std::size_t max_cells) {
         t = in.number<double>();
         require(t > 0, "invalid Kelvin");
     }
+    if (!in.eof()) {
+        require(in.token() == "bc6/1", "unknown field segment");
+        require(zero_boundary, "bc6 requires zero legacy boundary");
+        f.native.explicit6 = true;
+        for (int side = 0; side < 6; ++side) {
+            require(native_face(in) == side, "invalid boundary face order");
+            auto& b = f.native.boundaries[std::size_t(side)];
+            b.kind = in.token();
+            require(b.kind == "adiabatic" || b.kind == "fixed" || b.kind == "convective",
+                    "invalid boundary kind");
+            if (b.kind != "adiabatic") {
+                b.temperature_K = in.number<double>();
+                require(b.temperature_K > 0, "invalid boundary temperature");
+            }
+            if (b.kind == "convective") {
+                b.h = in.number<double>();
+                require(b.h > 0, "invalid boundary h");
+            }
+        }
+        require(in.token() == "sources", "missing source inventory");
+        auto count = in.index();
+        require(count <= max_sources, "too many sources");
+        in.available(5 * count);
+        std::set<std::string> ids;
+        double total = 0;
+        while (count--) {
+            NativeSource source;
+            source.id = native_id(in);
+            require(ids.insert(source.id).second, "duplicate source id");
+            source.target_die_id = native_id(in);
+            require(f.dies.contains(source.target_die_id), "unknown source host");
+            const std::string kind(in.token());
+            require(kind == "volume" || kind == "surface", "invalid source kind");
+            if (kind == "volume")
+                require(in.token() == "-", "invalid volume face");
+            else
+                source.face = native_face(in);
+            source.region.watts = in.number<double>();
+            require(source.region.watts >= 0 && (kind == "volume" || source.region.watts > 0),
+                    "invalid source power");
+            total += source.region.watts;
+            (kind == "volume" ? f.native.volumes : f.native.surfaces).push_back(source);
+        }
+        // Same absolute conservation tolerance as audit.cpp's injected/input balance.
+        require(std::isfinite(total) && std::abs(total - f.power_W) < 1e-9,
+                "source total differs from power_W");
+        require(in.token() == "end", "missing segment end");
+    } else
+        require(!zero_boundary, "zero boundary requires bc6/1");
     in.finish();
     return f;
 }
@@ -332,21 +416,107 @@ void coordinates(Triple t) {
     for (double x : t)
         std::cout << ',' << x;
 }
+// Direct face quadrature on the specified receiving side. No thickness is introduced.
+Field surface_loads(const Frame& f, double& watts, std::ostream& audit) {
+    Field loads(f.cells(), 0);
+    std::map<std::string, double> die_watts;
+    for (const auto& v : f.native.volumes) {
+        die_watts[v.target_die_id] += v.region.watts;
+        audit << "source_id=" << v.id << " target_die_id=" << v.target_die_id
+              << " kind=volume input_W=" << v.region.watts << '\n';
+    }
+    for (const auto& v : f.native.surfaces) {
+        const auto& die = f.dies.at(v.target_die_id);
+        const auto& s = v.region;
+        const int d = v.face / 2;
+        std::size_t lo[3], hi[3];
+        double area = 1;
+        for (int a = 0; a < 3; ++a) {
+            lo[a] = die.lo[a];
+            hi[a] = die.hi[a];
+            if (a == d) {
+                lo[a] = v.face % 2 ? die.hi[a] - 1 : die.lo[a];
+                hi[a] = lo[a] + 1;
+            } else {
+                area *= s.hi[a] - s.lo[a];
+                lo[a] = std::size_t(std::upper_bound(f.axis[a].begin(), f.axis[a].end(), s.lo[a]) -
+                                    f.axis[a].begin() - 1);
+                hi[a] = std::size_t(std::lower_bound(f.axis[a].begin(), f.axis[a].end(), s.hi[a]) -
+                                    f.axis[a].begin());
+            }
+        }
+        long double injected = 0;
+        for (auto i = lo[0]; i < hi[0]; ++i)
+            for (auto j = lo[1]; j < hi[1]; ++j)
+                for (auto k = lo[2]; k < hi[2]; ++k) {
+                    std::size_t c[3] = {i, j, k};
+                    double overlap = 1;
+                    for (int a = 0; a < 3; ++a)
+                        if (a != d)
+                            overlap *= std::max(0.0,
+                                                std::min(s.hi[a], f.axis[a][c[a] + 1]) -
+                                                    std::max(s.lo[a], f.axis[a][c[a]]));
+                    double w = s.watts * (overlap / area);
+                    loads[(i * (f.axis[1].size() - 1) + j) * (f.axis[2].size() - 1) + k] += w;
+                    injected += w;
+                }
+        require(std::abs(double(injected) - s.watts) < 1e-9, "surface injection balance failed");
+        watts += s.watts;
+        die_watts[v.target_die_id] += s.watts;
+        audit << "source_id=" << v.id << " target_die_id=" << v.target_die_id
+              << " kind=surface face=" << native_faces[std::size_t(v.face)]
+              << " input_W=" << s.watts << " injected_W=" << double(injected) << '\n';
+    }
+    for (const auto& [id, w] : die_watts)
+        audit << "die_id=" << id << " input_W=" << w << '\n';
+    return loads;
+}
 void run(Frame& f, const Problem& p, const char* output, const Options& o) {
-    require(!(f.native.v2 && !f.native.surfaces.empty()),
-            "v2 boundary/surface solve not implemented");
-    Kokkos::ScopeGuard guard;
+    std::optional<Kokkos::ScopeGuard> guard;
+    if (!Kokkos::is_initialized())
+        guard.emplace();
     detail::BoundarySet boundaries{};
     boundaries.reference = f.boundary[0];
+    if (f.native.explicit6)
+        for (const auto& face : f.native.boundaries)
+            if (face.kind != "adiabatic") {
+                boundaries.reference = face.temperature_K;
+                break;
+            }
     for (int side = 0; side < 6; ++side) {
         const auto& b = f.native.boundaries[std::size_t(side)];
         boundaries.face[side] = {
             b.kind == "adiabatic" ? 0 : (b.kind == "fixed" ? 1 : 2), b.temperature_K, b.h};
     }
-    auto solution = f.native.explicit6 ? detail::solve_native(p, o, boundaries) : solve(p, o);
+    auto loads = surface_loads(f, boundaries.surface_watts, std::cerr);
+    boundaries.surface_load = &loads;
+    auto solution = f.native.v2 ? detail::solve_native(p, o, boundaries) : solve(p, o);
     if (!solution)
         throw std::runtime_error(solution.error().path + " " + solution.error().reason);
     auto& r = solution.value();
+    if (f.native.v2) {
+        for (std::size_t i = 0; i < f.native.volumes.size(); ++i)
+            std::cerr << "source_id=" << f.native.volumes[i].id
+                      << " injected_W=" << r.loads[i].watts << '\n';
+        for (const auto& [id, die] : f.dies) {
+            long double received = 0, defect = 0;
+            for (auto i = die.lo[0]; i < die.hi[0]; ++i)
+                for (auto j = die.lo[1]; j < die.hi[1]; ++j)
+                    for (auto k = die.lo[2]; k < die.hi[2]; ++k) {
+                        auto c = (i * (f.axis[1].size() - 1) + j) * (f.axis[2].size() - 1) + k;
+                        received += r.source_W[c];
+                        defect += r.balance.cell_W[c];
+                    }
+            std::cerr << "die_id=" << id << " received_W=" << double(received)
+                      << " net_out_W=" << double(received + defect)
+                      << " defect_W=" << double(defect) << '\n';
+        }
+        std::cerr << "input_W=" << r.balance.input_W << " injected_W=" << r.balance.injected_W
+                  << " external_W=" << r.balance.external_W;
+        for (std::size_t side = 0; side < 6; ++side)
+            std::cerr << ' ' << native_faces[side] << "_out_W=" << r.balance.side_W[side];
+        std::cerr << '\n';
+    }
     f.power_W = r.balance.input_W;
     std::cerr << std::setprecision(17) << "residual=" << r.true_relative_residual
               << " iterations=" << r.iterations << " global_W=" << r.balance.global_W
@@ -378,6 +548,41 @@ void run(const char* input, const char* output, const Options& o) {
     run(f, p, output, o);
 }
 
+// Exact comparisons are intentional: these are losslessly serialized input settings.
+const char* revision(const Frame& a, const Frame& b) {
+    if (!a.native.explicit6 || !b.native.explicit6)
+        return "LEGACY_INSUFFICIENT";
+    for (std::size_t side = 0; side < 6; ++side) {
+        const auto& x = a.native.boundaries[side];
+        const auto& y = b.native.boundaries[side];
+        if (x.kind != y.kind || x.temperature_K != y.temperature_K || x.h != y.h)
+            return "BOUNDARY_CHANGED";
+    }
+    using Identity = std::tuple<std::string, int>;
+    auto inventory = [](const Frame& f) {
+        std::map<std::string, std::pair<Identity, double>> result;
+        auto add = [&](const auto& sources) {
+            for (const auto& s : sources)
+                result.emplace(s.id,
+                               std::make_pair(Identity{s.target_die_id, s.face}, s.region.watts));
+        };
+        add(f.native.volumes);
+        add(f.native.surfaces);
+        return result;
+    };
+    auto x = inventory(a), y = inventory(b);
+    if (x.size() != y.size())
+        return "SOURCE_SET_CHANGED";
+    bool power = false;
+    for (const auto& [id, source] : x) {
+        auto it = y.find(id);
+        if (it == y.end() || it->second.first != source.first)
+            return "SOURCE_SET_CHANGED";
+        power |= it->second.second != source.second;
+    }
+    return power ? "POWER_REVISION" : "UNCHANGED";
+}
+
 void compare(const Frame& a,
              const Frame& b,
              const std::string& focus,
@@ -387,7 +592,7 @@ void compare(const Frame& a,
         std::cerr << "WARNING: 方向性未表达、需局部精算或升级 old_direction_count="
                   << a.direction_count << " new_direction_count=" << b.direction_count << '\n';
     // These are input settings serialized losslessly, not computed temperatures.
-    if (a.boundary != b.boundary) {
+    if (!a.native.explicit6 && !b.native.explicit6 && a.boundary != b.boundary) {
         std::cerr << std::setprecision(17) << (allow_mismatch ? "WARNING: " : "ERROR: ")
                   << "boundary mismatch (bottom_K ambient_K h) old";
         for (double v : a.boundary)
@@ -405,7 +610,7 @@ void compare(const Frame& a,
     std::cout << "die_id,old_peak_K,old_x_m,old_y_m,old_z_m,old_hot_now_K,old_hot_delta_K,"
                  "new_peak_K,new_x_m,new_y_m,new_z_m,peak_delta_K,old_report_K,report_now_K,"
                  "report_delta_K,affected_neighbor,threshold_K,old_power_W,new_power_W,"
-                 "old_direction_count,new_direction_count\n";
+                 "old_direction_count,new_direction_count,revision_class\n";
     const bool same_grid =
         a.axis[0] == b.axis[0] && a.axis[1] == b.axis[1] && a.axis[2] == b.axis[2];
     for (auto& [name, old] : a.dies) {
@@ -446,7 +651,8 @@ void compare(const Frame& a,
         point(old.report);
         const char* affected = name == focus ? "0" : missing ? "UNKNOWN" : changed ? "1" : "0";
         std::cout << ',' << affected << ',' << threshold << ',' << a.power_W << ',' << b.power_W
-                  << ',' << old.direction_count << ',' << current.direction_count << '\n';
+                  << ',' << old.direction_count << ',' << current.direction_count << ','
+                  << revision(a, b) << '\n';
     }
 }
 } // namespace

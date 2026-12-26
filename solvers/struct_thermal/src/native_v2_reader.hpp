@@ -41,9 +41,6 @@ void native_boundaries(Reader& in, Frame& f, Problem& p) {
         if (b.kind != "adiabatic") {
             b.temperature_K = in.number<double>();
             require(b.temperature_K > 0, "invalid boundary temperature");
-            if (!anchored)
-                f.boundary[0] =
-                    b.temperature_K; // Numerical reference only; no physical bottom boundary.
             anchored = true;
         }
         if (b.kind == "convective") {

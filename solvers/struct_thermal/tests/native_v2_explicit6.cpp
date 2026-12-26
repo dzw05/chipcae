@@ -53,6 +53,12 @@ Result solution(const Frame& f, const Problem& p, Operator op) {
     o.op = op;
     BoundarySet b{};
     b.reference = f.boundary[0];
+    if (f.native.explicit6)
+        for (const auto& face : f.native.boundaries)
+            if (face.kind != "adiabatic") {
+                b.reference = face.temperature_K;
+                break;
+            }
     for (int s = 0; s < 6; ++s) {
         const auto& v = f.native.boundaries[std::size_t(s)];
         b.face[s] = {v.kind == "adiabatic" ? 0 : (v.kind == "fixed" ? 1 : 2), v.temperature_K, v.h};
@@ -69,15 +75,51 @@ void close(double a, double b) {
 } // namespace
 int main(int argc, char** argv) try {
     if (argc > 1 && std::string_view(argv[1]) == "PENDING") {
-        std::cerr << "PENDING: real RB1 source ID UNKNOWN in stable ID inventory; signed identity "
-                     "required\n";
-        return 1;
+        std::ifstream inventory(RB1_STABLE_IDS_FILE);
+        require(bool(inventory), "PENDING: signed RB1 inventory missing");
+        std::string line, id;
+        while (std::getline(inventory, line)) {
+            if (line.find("| 显式源 ID |") == std::string::npos)
+                continue;
+            auto begin = line.find('|', 1) + 1;
+            auto end = line.find('|', begin);
+            id = line.substr(begin, end - begin);
+            auto first = id.find_first_not_of(" *`\t");
+            auto last = id.find_last_not_of(" *`\t");
+            id = first == std::string::npos ? "" : id.substr(first, last - first + 1);
+            break;
+        }
+        require(!id.empty(), "PENDING: signed RB1 source ID missing");
+        require(id.find("UNKNOWN") == std::string::npos,
+                "PENDING: signed RB1 source ID is UNKNOWN; signed identity required");
+        Reader input(id);
+        require(native_id(input) == id, "signed RB1 source ID mismatch");
+        input.finish();
+        return 0;
     }
     if (argc > 1 && std::string_view(argv[1]) == "entry") {
         auto [f, p] = fixture(false, 2, 16, 0);
         run(f, p, "explicit6-entry.field", Options{});
         close(f.temperature[0],
               298.15 + 30.0 / 1000 + 30.0 / 4 * (1 - .5 / 16 * (.5 / 16)) + 30.0 / 4096);
+        auto loaded = load("explicit6-entry.field", default_max_cells);
+        require(loaded.native.explicit6, "lost explicit6 mode");
+        for (std::size_t side = 0; side < 6; ++side) {
+            const auto& a = f.native.boundaries[side];
+            const auto& b = loaded.native.boundaries[side];
+            require(a.kind == b.kind, "boundary kind mismatch");
+            close(a.temperature_K, b.temperature_K);
+            close(a.h, b.h);
+        }
+        require(loaded.dies.size() == f.dies.size() && loaded.dies.contains("D"),
+                "die ID mismatch");
+        require(loaded.native.volumes.size() == f.native.volumes.size(), "source count mismatch");
+        for (std::size_t i = 0; i < f.native.volumes.size(); ++i) {
+            const auto& a = f.native.volumes[i];
+            const auto& b = loaded.native.volumes[i];
+            require(a.id == b.id && a.target_die_id == b.target_die_id, "source ID mismatch");
+            close(a.region.watts, b.region.watts);
+        }
         std::filesystem::remove("explicit6-entry.field");
         return 0;
     }
