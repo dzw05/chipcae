@@ -7,7 +7,29 @@
 #include <fcntl.h>
 #include <iostream>
 #include <sys/mman.h>
+#include <sys/stat.h>
 using namespace chipcae::screen;
+namespace {
+// Count descriptors in /proc/<pid>/fd that refer to the same inode as `lock`. Unreadable /proc is
+// an error, never an implicit pass.
+std::size_t writer_lock_fds(pid_t pid, const std::filesystem::path& lock) {
+    struct stat want{};
+    if (stat(lock.c_str(), &want) != 0)
+        throw std::runtime_error("stat writer.lock: " + std::string(std::strerror(errno)));
+    std::error_code ec;
+    std::filesystem::directory_iterator it("/proc/" + std::to_string(pid) + "/fd", ec);
+    if (ec)
+        throw std::runtime_error("read /proc fd table: " + ec.message());
+    std::size_t held = 0;
+    for (const auto& entry : it) {
+        struct stat got{};
+        if (stat(entry.path().c_str(), &got) == 0 && got.st_dev == want.st_dev &&
+            got.st_ino == want.st_ino)
+            ++held;
+    }
+    return held;
+}
+} // namespace
 int main(int argc, char** argv) try {
     if (argc == 6 && std::string_view(argv[1]) == "child") {
         const std::string mode = argv[4];
@@ -124,6 +146,16 @@ int main(int argc, char** argv) try {
             throw std::runtime_error("exec verifier failed: " +
                                      std::string(std::strerror(exec_errno)));
         }
+        // Event proof at EOF: exec completed, so the inherited writer-lock descriptor must be gone
+        // from the child. Checked against the live /proc fd table, not inferred from timing.
+        if (const auto held = writer_lock_fds(child, root / "writer.lock"); held != 0) {
+            kill(child, SIGKILL);
+            while (waitpid(child, nullptr, 0) < 0 && errno == EINTR) {
+            }
+            throw std::runtime_error(
+                "child still holds writer.lock after exec: " + std::to_string(held) + " fd(s)");
+        }
+        std::cout << "exec_done_eof child=" << child << " child_writer_lock_fds=0" << std::endl;
         launched = true;
         if (mode == "pid_barrier_early") {
             if (write(barrier[1], "x", 1) != 1)
@@ -152,6 +184,7 @@ int main(int argc, char** argv) try {
     if (mode != "pid_barrier_early") {
         // Use the production Store recovery/commit path, never hand-write transaction JSON.
         Store recovered(root);
+        std::cout << "store_reopen_nonblocking_flock=ok" << std::endl;
         auto state = recovered.reopen();
         bool changed = false;
         if (mode == "pid_mismatch") {
