@@ -56,6 +56,30 @@ void require_reversed_cell_rejection(std::size_t derived, std::size_t actual, co
     require(rejected, std::string(key) + " fixture+1 unexpectedly accepted");
 }
 
+// Unique Cartesian faces, including both boundaries; input grid only.
+std::size_t fixture_faces(const Request& q) {
+    const auto nx = q.grid.x.size() - 1;
+    const auto ny = q.grid.y.size() - 1;
+    const auto nz = q.grid.z.size() - 1;
+    return (nx + 1) * ny * nz + nx * (ny + 1) * nz + nx * ny * (nz + 1);
+}
+
+void require_fixture_faces(std::size_t derived, std::size_t actual) {
+    require(derived == actual, "fixture/actual face count");
+    std::cout << "FACE COUNTS fixture=" << derived << " actual=" << actual << '\n';
+}
+
+void require_reversed_face_rejection(std::size_t derived, std::size_t actual) {
+    bool rejected = false;
+    try {
+        require_fixture_faces(derived + 1, actual);
+    } catch (const std::runtime_error& e) {
+        rejected = true;
+        std::cout << "EXPECTED ASSERTION FAILURE faces fixture+1 " << e.what() << '\n';
+    }
+    require(rejected, "faces fixture+1 unexpectedly accepted");
+}
+
 J independent(const Request& q) {
     auto m = tr::map_traces(
         q.stack, q.poly, q.columns, q.conductivity, q.grid, tr::Kind::diag3, q.raw_layout);
@@ -94,7 +118,8 @@ J independent(const Request& q) {
     };
     auto solved = th::solve(p.value(), opts);
     require(bool(solved), "independent solve/audit");
-    require(!faces.empty(), "solve audit executed");
+    require_fixture_faces(fixture_faces(q), faces.size());
+    require_reversed_face_rejection(fixture_faces(q), faces.size());
     J field = J::object();
     field["rise"] = solved.value().rise;
     field["reference_K"] = solved.value().reference_K;
@@ -154,6 +179,8 @@ void verify(const J& r, const Request& q) {
     require(r.at("projection").at("adapted_cells").as<std::size_t>() == sealed_cells("projection"),
             "service adapt_v1 cell count");
     require(r.at("field").at("rise").size() == sealed_cells("field"), "actual cell count");
+    require_fixture_faces(fixture_faces(q), r.at("result").at("faces").size());
+    require_reversed_face_rejection(fixture_faces(q), r.at("result").at("faces").size());
     const auto projection = r.at("projection").at("adapted_cells").as<std::size_t>();
     const auto field = r.at("field").at("rise").size();
     require_fixture_cells(fixture_cells(q, true), projection, "projection");
