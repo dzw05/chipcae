@@ -68,6 +68,13 @@ if(CHIPCAE_BUILD_TESTS)
             --driver $<TARGET_FILE:screen_compare_acceptance_adapter>
             --fixtures "${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
             --output "${CMAKE_CURRENT_BINARY_DIR}/acceptance")
+    add_test(NAME screen_compare_origins_policy
+        COMMAND Python3::Interpreter -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/origins_policy.py"
+            --driver $<TARGET_FILE:screen_compare_acceptance_adapter>
+            --fixtures "${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+            --output "${CMAKE_CURRENT_BINARY_DIR}/origins-policy")
+    set_tests_properties(screen_compare_origins_policy PROPERTIES
+        LABELS "screen;M5;numerical" TIMEOUT 60)
     set_tests_properties(screen_coupling_compare PROPERTIES
         LABELS "screen;M5;numerical" TIMEOUT "${screen_timeout}")
 endif()
