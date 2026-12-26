@@ -299,3 +299,10 @@ target_link_libraries(chipcae_desktop_ui PRIVATE screen_compare)
 if(TARGET desktop_native_source)
     target_link_libraries(desktop_native_source PRIVATE screen_compare)
 endif()
+
+if(CHIPCAE_BUILD_TESTS)
+    add_test(NAME desktop_formal_conflict COMMAND desktop_native_source --conflict
+        "${CMAKE_CURRENT_SOURCE_DIR}/../io/screen_compare/fixtures/acceptance.json")
+    set_tests_properties(desktop_formal_conflict PROPERTIES TIMEOUT 30 LABELS "desktop;tierA"
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()

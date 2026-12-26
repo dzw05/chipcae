@@ -184,9 +184,15 @@ MainWindow::MainWindow(const QStringList& args,
                 throw std::runtime_error("diagnostic result is not published");
             if (task->request.at("op") != "compare")
                 throw std::runtime_error("formal entry requires comparison");
-            chipcae::screen_compare::internal::run_request(task->request, *task->source);
-            rejected = false;
-            message = QStringLiteral("比较已保存；签认仍需独立工程审核");
+            const auto result =
+                chipcae::screen_compare::internal::run_request(task->request, *task->source);
+            if (result.contains("diagnostics") && !result.at("diagnostics").empty()) {
+                message = QStringLiteral("拒绝正式比较：") +
+                          QString::fromStdString(result.at("diagnostics").to_string());
+            } else {
+                rejected = false;
+                message = QStringLiteral("比较已保存；签认仍需独立工程审核");
+            }
         } catch (const std::exception& error) {
             message = QStringLiteral("拒绝正式比较：") + QString::fromUtf8(error.what());
         }

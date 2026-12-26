@@ -158,7 +158,22 @@ Value run_request(const Value& req) {
         return contract_vectors(req);
     fail("UNSUPPORTED", "/op", "unknown offline operation");
 }
+namespace {
+void require_comparison_steps(const Value& req) {
+    const auto op = req.at("op").as<std::string>();
+    if (op == "compare")
+        return;
+    if (op == "scenario") {
+        for (const auto& step : req.at("steps").array_range())
+            require_comparison_steps(step);
+        return;
+    }
+    fail("UNSUPPORTED", "/op", "production entry requires comparison operation");
+}
+} // namespace
 Value run_request(const Value& req, const ResultSource& source) {
+    // Validate the entire operation tree before resolving or persisting any step.
+    require_comparison_steps(req);
     const auto op = req.at("op").as<std::string>();
     if (op == "scenario") {
         Value steps = array();

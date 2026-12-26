@@ -8,10 +8,12 @@
 #include <QFile>
 #include <QLabel>
 #include <QSurfaceFormat>
+#include <QTemporaryDir>
 #include <QVTKOpenGLNativeWidget.h>
 #include <algorithm>
 #include <bit>
 #include <cstdint>
+#include <fstream>
 #include <iostream>
 #include <vtkPropCollection.h>
 #include <vtkRenderWindow.h>
@@ -30,6 +32,37 @@ int main(int argc, char** argv) {
                              "CHIPCAE_NATIVE_LABEL"})
         qunsetenv(name);
     MainWindow window;
+    if (argc > 2 && QString::fromLocal8Bit(argv[1]) == "--conflict") {
+        using namespace chipcae::screen_compare::internal;
+        using namespace chipcae::desktop::internal;
+        std::ifstream fixture(argv[2]);
+        const std::string raw{std::istreambuf_iterator<char>(fixture), {}};
+        auto request = parse(raw).at(0).at("request");
+        QTemporaryDir temp;
+        if (!temp.isValid())
+            return 22;
+        const auto work = temp.path().toStdString();
+        for (auto id : {"R01", "R02"})
+            std::ofstream(std::filesystem::path(work) / (std::string(id) + ".bin")) << "abc";
+        Json snapshot(request.at("source"));
+        auto source = std::make_shared<SyntheticSource>(snapshot, work);
+        request["output_dir"] = work + "/store";
+        const auto first = run_request(request, *source);
+        if (first.contains("diagnostics"))
+            return 23;
+        request["cost_refs"] = array({"conflict-probe"});
+        bindFormalComparison(window,
+                             std::make_shared<FormalComparison>(FormalComparison{request, source}));
+        window.findChild<QAction*>("formalResultEntry")->trigger();
+        const auto message = window.property("formalResultEntryMessage").toString();
+        const bool rejected = window.property("formalResultRejected").toBool();
+        std::cout << "formalResultRejected=" << rejected << " message=" << message.toStdString()
+                  << '\n';
+        return rejected && !message.contains(QStringLiteral("已保存")) &&
+                       message.contains(QStringLiteral("拒绝"))
+                   ? 0
+                   : 24;
+    }
     if (argc > 1 && QString::fromLocal8Bit(argv[1]) == "--missing-pair") {
         using namespace chipcae::screen_compare::internal;
         using namespace chipcae::desktop::internal;
