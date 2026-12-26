@@ -16,7 +16,7 @@ this library. Do not rename, modify or replace an attempt while it is running.
 Preparation opens `input.native` relative to the open attempt directory with
 O_NOFOLLOW, checks the opened descriptor is a regular file, and reads a private
 snapshot bounded by the product Reader's 512 MiB budget. It checks SHA-256 against
-the caller-supplied binding's input_hash before parsing. The product Reader parses
+the caller-supplied binding's existing native_input_sha256 before parsing. The product Reader parses
 that snapshot once into Frame/Problem; the adapter keeps those same objects alive
 through solve. No external input path is reopened after validation. It produces `artifacts/field.native` and per-die
 `artifacts/dies.csv`, followed by an ineligible preparation receipt, or failure.
@@ -25,7 +25,7 @@ no solver code is copied. It serializes product stdout capture. Future upstream
 library extraction can replace this adapter without changing the leaf API.
 
 The binding JSON is supplied by the preparation caller. This does **not** verify
-ledger request/intent, command_hash or preview authorization. The input_hash
+ledger request/intent, command_hash or preview authorization. The raw-byte digest
 comparison assumes the caller supplies a trusted binding; it is not authentication. Identity fields follow
 N0 3.3; process identity and PID are supplied locally. The synchronization receipt
 hashes the exact installed start bytes. Temporary files and partial evidence are

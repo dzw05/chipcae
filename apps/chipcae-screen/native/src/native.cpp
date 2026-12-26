@@ -135,8 +135,11 @@ bool execute_preparation(const std::filesystem::path& attempt, const Preparation
             }
             auto b = claim_binding(p);
             auto input = read_input(dir.value);
-            if (hash(input) != b["input_hash"].as<std::string>())
-                throw std::invalid_argument("input_hash mismatch");
+            // input_hash is the typed input identity, not a digest of raw bytes.
+            // The trusted handoff already carries the separate raw-byte digest.
+            if (!b.contains("native_input_sha256") || !b["native_input_sha256"].is_string() ||
+                hash(input) != b["native_input_sha256"].as<std::string>())
+                throw std::invalid_argument("native_input_sha256 mismatch");
             auto product = parse_product(std::move(input));
             auto start = b;
             start["event"] = "native_solve_started";
