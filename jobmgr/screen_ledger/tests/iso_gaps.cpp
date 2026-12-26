@@ -2,6 +2,7 @@
 #include "verified_submission_v1.hpp"
 
 #include <cerrno>
+#include <csignal>
 #include <cstring>
 #include <fcntl.h>
 #include <iostream>
@@ -60,8 +61,12 @@ int main(int argc, char** argv) try {
         if (pipe2(exec_done, O_CLOEXEC))
             throw std::runtime_error("exec pipe");
         child = fork();
-        if (child < 0)
-            throw std::runtime_error("fork");
+        if (child < 0) {
+            const int fork_errno = errno;
+            close(exec_done[0]);
+            close(exec_done[1]);
+            throw std::runtime_error("fork: " + std::string(std::strerror(fork_errno)));
+        }
         if (!child) {
             close(exec_done[0]);
             close(barrier[1]);
@@ -76,23 +81,48 @@ int main(int argc, char** argv) try {
                   gate.c_str(),
                   nullptr);
             const int exec_errno = errno;
-            ssize_t ignored = write(exec_done[1], &exec_errno, sizeof exec_errno);
-            (void)ignored;
+            const char* out = reinterpret_cast<const char*>(&exec_errno);
+            std::size_t sent = 0;
+            while (sent < sizeof exec_errno) {
+                const ssize_t n = write(exec_done[1], out + sent, sizeof exec_errno - sent);
+                if (n > 0)
+                    sent += static_cast<std::size_t>(n);
+                else if (n < 0 && errno == EINTR)
+                    continue;
+                else
+                    break;
+            }
             _exit(127);
         }
         close(exec_done[1]);
         int exec_errno = 0;
-        ssize_t got;
-        do {
-            got = read(exec_done[0], &exec_errno, sizeof exec_errno);
-        } while (got < 0 && errno == EINTR);
-        const int read_errno = errno;
+        char* in = reinterpret_cast<char*>(&exec_errno);
+        std::size_t got = 0;
+        int read_errno = 0;
+        while (got < sizeof exec_errno) {
+            const ssize_t n = read(exec_done[0], in + got, sizeof exec_errno - got);
+            if (n > 0)
+                got += static_cast<std::size_t>(n);
+            else if (n == 0)
+                break;
+            else if (errno != EINTR) {
+                read_errno = errno;
+                break;
+            }
+        }
         close(exec_done[0]);
-        if (got != 0) {
-            waitpid(child, nullptr, 0);
-            throw std::runtime_error(
-                got > 0 ? "exec verifier failed: " + std::string(std::strerror(exec_errno))
-                        : "exec pipe read: " + std::string(std::strerror(read_errno)));
+        if (got != 0 || read_errno != 0) {
+            // Never block on a child that may have exec'd and now waits for the barrier token.
+            kill(child, SIGKILL);
+            while (waitpid(child, nullptr, 0) < 0 && errno == EINTR) {
+            }
+            if (read_errno != 0)
+                throw std::runtime_error("exec pipe read: " +
+                                         std::string(std::strerror(read_errno)));
+            if (got != sizeof exec_errno)
+                throw std::runtime_error("exec pipe: truncated exec errno");
+            throw std::runtime_error("exec verifier failed: " +
+                                     std::string(std::strerror(exec_errno)));
         }
         launched = true;
         if (mode == "pid_barrier_early") {
