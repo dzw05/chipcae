@@ -359,7 +359,8 @@ jsoncons::json evaluate(const J& q, std::span<const MaterialParams> materials) {
                 return status("INPUT_INVALID");
             J after = before;
             after["material_evidence"]["equivalent"]["source"] = q.at("after_source");
-            if (validate(after).at("status").as<std::string>() != "PASS")
+            const auto rechecked = validate(after);
+            if (rechecked.at("status").as<std::string>() != "PASS")
                 return status("INPUT_INVALID");
             auto a = bindings(before), b = bindings(after), r = status("PASS");
             r["before"] = a;
@@ -373,8 +374,12 @@ jsoncons::json evaluate(const J& q, std::span<const MaterialParams> materials) {
             bool changed = before.at("material_evidence") != after.at("material_evidence");
             r["projection_invalidated"] = changed;
             r["recovery_invalidated"] = changed;
-            r["projection_rechecked"] = false;
-            r["recovery_rechecked"] = false;
+            // Report only evidence actually checked in the updated context.
+            const auto& evidence = rechecked.at("material_evidence");
+            r["projection_rechecked"] =
+                evidence.is_object() && !evidence.at("projection").is_null();
+            r["recovery_rechecked"] =
+                evidence.is_object() && !evidence.at("recovery").is_null();
             r["old_dependency_reusable"] = !changed;
             return r;
         }
