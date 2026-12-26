@@ -54,7 +54,10 @@ struct ParentObservation {
     bool reaped = false;
     int status = 0;
     std::chrono::steady_clock::time_point start;
+    Json final_observation = Json::object();
     Json observe(const std::filesystem::path& root, const Json& a) {
+        if (!final_observation.empty())
+            return final_observation;
         Json out = Json::object();
         if (pid <= 0 || !a.contains("pid") || a.at("pid").as<long>() != pid)
             return out;
@@ -94,6 +97,33 @@ struct ParentObservation {
         out["wall_s"] =
             std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
         out["children_peak_rss_bytes"] = static_cast<long long>(usage.ru_maxrss) * 1024;
+        out["user_cpu_s"] = usage.ru_utime.tv_sec + usage.ru_utime.tv_usec / 1000000.0;
+        out["system_cpu_s"] = usage.ru_stime.tv_sec + usage.ru_stime.tv_usec / 1000000.0;
+        if (reaped && clean) {
+            const auto run = text(a, "run_id");
+            if (run.empty() || run == "." || run == ".." || run.find('/') != std::string::npos)
+                throw std::runtime_error("invalid cost attempt path");
+            const auto path = root / "objects" / run / "process-cost.json";
+            const auto bytes = out.to_string();
+            const int fd =
+                open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0400);
+            if (fd < 0)
+                throw std::runtime_error("cost record installation failed");
+            std::size_t offset = 0;
+            while (offset < bytes.size()) {
+                const auto n = write(fd, bytes.data() + offset, bytes.size() - offset);
+                if (n <= 0) {
+                    close(fd);
+                    throw std::runtime_error("cost record write failed");
+                }
+                offset += static_cast<std::size_t>(n);
+            }
+            const int rc = fsync(fd);
+            close(fd);
+            if (rc != 0)
+                throw std::runtime_error("cost record sync failed");
+            final_observation = out;
+        }
         return out;
     }
 };
@@ -128,6 +158,31 @@ Adapters production_adapters(const std::filesystem::path& root) {
         const auto native = original(root, text(a, "native_input_ref"));
         if (jobmgr::sha256_hex(native) != text(a, "native_input_sha256"))
             throw std::runtime_error("native digest differs");
+        // Ledger installs exactly one verified start original per attempt (settle).
+        const auto start_record = parse_strict(text(origin, "start"));
+        if (text(start_record, "event") != "native_solve_started")
+            throw std::runtime_error("verified native start missing");
+        origin["native_calls"] = 1;
+        const auto model = receipt::parse_json(original(root, prefix + "/artifacts/model.json"));
+        const auto model_hash = receipt::typed_hash("model", model.at("definition"));
+        if (model.at("binding").at("model_hash").as<std::string>() != model_hash)
+            throw std::runtime_error("model definition digest differs");
+        // model_id is an attachment identity, never a trusted input to the hash.
+        origin["model_id"] = model.at("binding").at("model_id").as<std::string>();
+        std::ifstream executable("/proc/self/exe", std::ios::binary);
+        if (!executable)
+            throw std::runtime_error("solver executable unavailable");
+        std::ostringstream executable_bytes;
+        executable_bytes << executable.rdbuf();
+        if (executable.bad())
+            throw std::runtime_error("solver executable read failed");
+        const auto executable_hash = jobmgr::sha256_hex(executable_bytes.str());
+        // The current start producer only supplies a string, not full provenance.
+        if (!start_record.contains("solver_version") ||
+            !start_record.at("solver_version").is_object() ||
+            text(start_record.at("solver_version"), "exe_sha256") != executable_hash)
+            throw std::runtime_error("independent solver provenance unavailable or differs");
+        // Do not manufacture kernel/commit/method metadata from worker assertions.
         context["origin"] = origin;
         const auto request = parse_strict(text(origin, "request"));
         context["preview_snapshot"] = request.at("preview_snapshot");
@@ -206,6 +261,7 @@ Adapters production_adapters(const std::filesystem::path& root) {
             posix_spawn_file_actions_destroy(&actions);
             parent->pid = pid;
             parent->reaped = false;
+            parent->final_observation = Json::object();
             parent->start = std::chrono::steady_clock::now();
             return pid;
         } catch (...) {
