@@ -25,6 +25,7 @@
 #include <jsoncons/json_cursor.hpp>
 #include <map>
 #include <set>
+#include <sstream>
 
 namespace {
 using J = jsoncons::json;
@@ -41,12 +42,23 @@ void keys(const J& j, std::initializer_list<std::string_view> names) {
     for (auto n : names)
         need(j.contains(n), "missing field: " + std::string(n));
 }
-J read(const std::filesystem::path& path) {
-    need(std::filesystem::file_size(path) <= 1024 * 1024, "oversized JSON");
-    std::ifstream in(path);
-    need(bool(in), "cannot open JSON");
-    std::string bytes{std::istreambuf_iterator<char>(in), {}};
+std::string bounded_bytes(std::istream& in, std::uintmax_t expected, std::size_t cap) {
+    need(expected <= cap, "oversized JSON");
+    std::string bytes(cap + 1, '\0');
+    in.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    const auto count = static_cast<std::size_t>(in.gcount());
     need(!in.bad(), "cannot read JSON");
+    need(count <= cap, "oversized JSON");
+    need(count == expected, "JSON size changed during read");
+    bytes.resize(count);
+    return bytes;
+}
+J read(const std::filesystem::path& path, std::size_t cap = 1024 * 1024) {
+    const auto expected = std::filesystem::file_size(path);
+    need(expected <= cap, "oversized JSON");
+    std::ifstream in(path, std::ios::binary);
+    need(bool(in), "cannot open JSON");
+    const auto bytes = bounded_bytes(in, expected, cap);
     jsoncons::json_string_cursor c(bytes);
     std::vector<std::set<std::string>> seen;
     for (; !c.done(); c.next()) {
@@ -218,6 +230,56 @@ void roundtrip_test() {
         }
     } cleanup{dir};
     const auto root = cleanup.path;
+    auto named = [&](const char* name, auto action, bool reject = false) {
+        bool threw = false;
+        try {
+            action();
+        } catch (const std::exception& e) {
+            threw = true;
+            std::cout << "DETAIL " << name << ": " << e.what() << '\n';
+        }
+        need(threw == reject, name);
+        std::cout << "PASS " << name << '\n';
+    };
+    constexpr std::size_t evidence_cap = 8 * 1024 * 1024;
+    auto padded = [&](const char* name, std::size_t size) {
+        const auto file = root / name;
+        std::ofstream f(file, std::ios::binary);
+        f << "{}" << std::string(size - 2, ' ');
+        f.close();
+        return file;
+    };
+    auto near = padded("near.json", evidence_cap - 1);
+    auto exact = padded("exact.json", evidence_cap);
+    auto over = padded("over.json", evidence_cap + 1);
+    named("native near 8 MiB parses", [&] { read(near, evidence_cap); });
+    named("native exact 8 MiB parses", [&] { read(exact, evidence_cap); });
+    named("native 8 MiB plus one rejected", [&] { read(over, evidence_cap); }, true);
+    auto ordinary = padded("ordinary.json", 1024 * 1024 + 1);
+    named("ordinary config above 1 MiB rejected", [&] { read(ordinary); }, true);
+    named("ordinary library above 1 MiB rejected", [&] { read(ordinary); }, true);
+    named(
+        "growth after file_size rejected",
+        [&] {
+            std::istringstream in("{} ");
+            bounded_bytes(in, 2, evidence_cap);
+        },
+        true);
+    named(
+        "truncation after file_size rejected",
+        [&] {
+            std::istringstream in("{}");
+            bounded_bytes(in, 3, evidence_cap);
+        },
+        true);
+    // Optional real input stays external; no case path or data is committed.
+    if (const auto real = std::getenv("RB1_TEST_NATIVE_EVIDENCE")) {
+        named("real evidence 1665475 bytes parses", [&] {
+            need(std::filesystem::file_size(real) == 1665475, "real evidence size");
+            read(real, evidence_cap);
+        });
+    }
+
     Handle(TDocStd_Document) doc = new TDocStd_Document("BinXCAF");
     auto tool = XCAFDoc_DocumentTool::ShapeTool(doc->Main());
     auto add = [&](const char* id, gp_Pnt p, double x, double y, double z) {
@@ -291,6 +353,33 @@ void roundtrip_test() {
     need(output.at("mapped_sha256") == source(root / "mapped").at("sha256"),
          "mapped binding disk readback");
     const auto valid_config = cfg;
+    named(
+        "bad config field rejected",
+        [&] {
+            auto bad = cfg;
+            bad["unexpected"] = 1;
+            write(root / "bad-field.json", bad);
+            args[1] = (root / "bad-field.json").string();
+            for (std::size_t i = 0; i < args.size(); ++i)
+                argv[i] = args[i].data();
+            run(4, argv.data());
+        },
+        true);
+    named(
+        "wrong native SHA rejected",
+        [&] {
+            auto bad = native;
+            bad["mapped_problem"]["sha256"] = std::string(64, '0');
+            write(root / "bad-sha.json", bad);
+            auto config = cfg;
+            config["native_evidence"] = "bad-sha.json";
+            write(root / "bad-sha-config.json", config);
+            args[1] = (root / "bad-sha-config.json").string();
+            for (std::size_t i = 0; i < args.size(); ++i)
+                argv[i] = args[i].data();
+            run(4, argv.data());
+        },
+        true);
     cfg["bindings"][0]["k_W_mK"] = 2;
     write(root / "material-mismatch.json", cfg);
     args[1] = (root / "material-mismatch.json").string();
@@ -350,6 +439,7 @@ void roundtrip_test() {
         rejected = true;
     }
     need(rejected, "duplicate disk keys accepted");
+    std::cout << "PASS duplicate disk keys rejected\n";
 }
 void self_test() {
     const auto a = measure(BRepPrimAPI_MakeBox(1, 1, 1).Shape());
@@ -438,7 +528,7 @@ int run(int argc, char** argv) {
     if (!measurement_only) {
         out["mapped_sha256"] = source(path("mapped_problem")).at("sha256");
         out["native_evidence"] = source(path("native_evidence"));
-        const auto native = read(path("native_evidence"));
+        const auto native = read(path("native_evidence"), 8 * 1024 * 1024);
         need(native.at("schema").as<std::string>() == "chipcae.screen-trace-evidence/1" &&
                  native.at("source").at("kind").as<std::string>() == "board" &&
                  native.at("mapped_problem").at("sha256") == out.at("mapped_sha256") &&
