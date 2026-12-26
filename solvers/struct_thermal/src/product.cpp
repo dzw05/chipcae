@@ -12,6 +12,7 @@
 #include <map>
 #include <numeric>
 #include <optional>
+#include <set>
 #include <sstream>
 
 namespace {
@@ -32,6 +33,8 @@ class Reader {
     std::istream* in = &file;
     std::uintmax_t remaining;
     char buffer[96];
+    std::string saved;
+    bool replay = false;
     int get() {
         int c = in->get();
         if (c != EOF) {
@@ -61,6 +64,10 @@ public:
         require(remaining <= max_field_bytes, "file too large");
     }
     std::string_view token() {
+        if (replay) {
+            replay = false;
+            return saved;
+        }
         std::size_t n = 0;
         for (int c = first(); c != EOF && !std::isspace(c); c = get()) {
             require(n < sizeof buffer, "oversized token");
@@ -68,6 +75,13 @@ public:
         }
         require(n > 0, "unexpected end of input");
         return {buffer, n};
+    }
+    bool native_v2() {
+        saved = token();
+        if (saved == "chipcae.native-input/2")
+            return true;
+        replay = true;
+        return false;
     }
     template <class T>
     T number() {
@@ -101,7 +115,22 @@ struct Die {
         return true;
     }
 };
+struct NativeBoundary {
+    std::string kind = "adiabatic";
+    double temperature_K = 0, h = 0;
+};
+struct NativeSource {
+    std::string id, target_die_id;
+    Source region;
+    int face = -1; // -1: volume; otherwise -x,+x,-y,+y,-z,+z.
+};
+struct NativeInput {
+    bool v2 = false, explicit6 = false;
+    std::array<NativeBoundary, 6> boundaries;
+    std::vector<NativeSource> volumes, surfaces;
+};
 struct Frame {
+    NativeInput native;
     Index size;
     Triple boundary{}; // bottom_K, ambient_K, h
     double power_W = 0;
@@ -147,6 +176,7 @@ struct Frame {
 
 Frame grid(Reader& in, std::size_t max_cells) {
     Frame f;
+    f.native.v2 = in.native_v2();
     f.size = indices(in);
     require(dimensions(f.size[0], f.size[1], f.size[2], max_cells),
             "invalid grid or storage limit exceeded");
@@ -200,7 +230,7 @@ void read_dies(Reader& in, Frame& f, std::span<const std::uint8_t> flags = {}) {
     require(remaining_flags <= remaining_cells, "inconsistent direction counts");
 }
 
-Problem problem(Reader& in, Frame& f, std::size_t max_cells) {
+Problem problem_v1(Reader& in, Frame& f, std::size_t max_cells) {
     auto kind = in.token();
     require(kind == "diag3" || kind == "scalar", "UNSUPPORTED mapping kind");
     Tensor tensor = kind == "scalar" ? Tensor::scalar : Tensor::diag3;
@@ -238,6 +268,12 @@ Problem problem(Reader& in, Frame& f, std::size_t max_cells) {
     read_dies(in, f, p.direction);
     in.finish();
     return p;
+}
+
+#include "native_v2_reader.hpp"
+
+Problem problem(Reader& in, Frame& f, std::size_t max_cells) {
+    return f.native.v2 ? problem_v2(in, f, max_cells) : problem_v1(in, f, max_cells);
 }
 
 void save(const Frame& f, const char* path) {
@@ -296,6 +332,8 @@ void coordinates(Triple t) {
         std::cout << ',' << x;
 }
 void run(Frame& f, const Problem& p, const char* output, const Options& o) {
+    require(!(f.native.v2 && (f.native.explicit6 || !f.native.surfaces.empty())),
+            "v2 boundary/surface solve not implemented");
     Kokkos::ScopeGuard guard;
     auto solution = solve(p, o);
     if (!solution)

@@ -70,8 +70,20 @@ if(CHIPCAE_BUILD_TESTS)
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/reproduce.cmake")
     struct_test(modes cmake -Dsolver=$<TARGET_FILE:struct_thermal_bench>
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/repro_modes.cmake")
+    add_executable(struct_thermal_native_v2_parse tests/native_v2_parse.cpp)
+    target_link_libraries(struct_thermal_native_v2_parse PRIVATE chipcae::struct_thermal)
+    chipcae_set_warnings(struct_thermal_native_v2_parse)
+    struct_test(native_v2_parse struct_thermal_native_v2_parse)
+    add_executable(struct_thermal_native_v2_legacy_fixture tests/native_v2_legacy_fixture.cpp)
+    target_link_libraries(struct_thermal_native_v2_legacy_fixture PRIVATE chipcae::struct_thermal)
+    chipcae_set_warnings(struct_thermal_native_v2_legacy_fixture)
     find_package(Python3 QUIET COMPONENTS Interpreter)
     if(Python3_Interpreter_FOUND)
+        struct_test(native_v2_legacy_fixture "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_v2_legacy_fixture.py"
+            $<TARGET_FILE:struct_thermal_native_v2_legacy_fixture>
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/native-three-cell.input.native"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/native-three-cell.v2.input.native")
         add_executable(test_struct_product_mem_reader tests/product_mem_reader.cpp)
         target_link_libraries(test_struct_product_mem_reader PRIVATE chipcae::struct_thermal)
         chipcae_set_warnings(test_struct_product_mem_reader)
