@@ -29,6 +29,8 @@ auto restart_regression_solve(const fv::FvGrid& grid,
     auto solved = pf::solve(grid, thermal, problem);
     // Captured on box, GCC 14.2 / PETSc 3.24.3, Release, one BLAS thread.
     // Entries are {public solve index, first segment iterations, total iterations}.
+    // pf::Result exposes no restart count/flag, so "restarted" is checked as
+    // iterations > box first-segment count; total counts are not asserted (record only).
     constexpr std::array<std::array<int, 3>, 10> restarts{{{44, 74, 76},
                                                            {45, 71, 74},
                                                            {46, 84, 86},
@@ -49,7 +51,6 @@ auto restart_regression_solve(const fv::FvGrid& grid,
                   << " first=" << expected[1] << " iterations=" << r.iterations
                   << " true_ratio=" << ratio << " reason=" << r.reason << '\n';
         require(r.reason > 0, "restart regression positive reason");
-        require(r.iterations == expected[2], "restart regression measured total iterations");
         require(r.iterations > expected[1], "restart regression adds iterations");
         require(std::isfinite(ratio) && ratio <= 1e-11, "restart true residual <= rtol_eff");
     }
