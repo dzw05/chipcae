@@ -2,15 +2,21 @@
 #include "../src/product.cpp"
 #undef main
 
-std::pair<Frame, Problem> fixture(
-    bool split, double lo, double hi, double watts, bool signed_point = false, bool compat = true) {
+std::pair<Frame, Problem> fixture(bool split,
+                                  double lo,
+                                  double hi,
+                                  double watts,
+                                  bool signed_point = false,
+                                  bool compat = true,
+                                  bool surface = false) {
     std::ostringstream text;
     text << "chipcae.native-input/2 " << (split ? "2 1 1 0 .3 1 " : "1 1 1 0 1 ")
          << "0 1 0 1 scalar 1 1 1 1 " << (split ? "0 0 0 0 0 " : "0 0 0 ")
          << "explicit6 xmin adiabatic xmax adiabatic ymin adiabatic ymax adiabatic "
             "zmin fixed 300 zmax convective 300 2 "
-         << "1 S D " << lo << " 0 0 " << hi << " 1 1 " << watts << " 0 1 D 0 0 0 "
-         << (split ? 2 : 1) << " 1 1 0 ";
+         << (surface ? "0 1 S D zmax " : "1 S D ") << lo << (surface ? " 0 1 " : " 0 0 ") << hi
+         << " 1 1 " << watts << (surface ? " 1 D 0 0 0 " : " 0 1 D 0 0 0 ") << (split ? 2 : 1)
+         << " 1 1 0 ";
     if (signed_point)
         text << "srcgeom/1 report_points 1 D .2 .2 .2 synthetic-receipt end ";
     Reader in(text.str());
@@ -19,8 +25,9 @@ std::pair<Frame, Problem> fixture(
     auto p = problem(in, f, default_max_cells);
     return {f, p};
 }
-Frame solved(bool split, double lo, double hi, double watts, bool point = false) {
-    auto [f, p] = fixture(split, lo, hi, watts, point);
+Frame solved(
+    bool split, double lo, double hi, double watts, bool point = false, bool surface = false) {
+    auto [f, p] = fixture(split, lo, hi, watts, point, true, surface);
     run(f, p, "srcgeom.field", Options{});
     return load("srcgeom.field", default_max_cells);
 }
@@ -101,6 +108,10 @@ int main(int argc, char** argv) try {
         require(row(a, b).back() == (mode == "power" ? "POWER_REVISION" : "SOURCE_MOVED"),
                 "incorrect source revision after solve/save/reload");
         if (mode == "moved") {
+            auto surface_a = solved(true, 0, .3, 30, false, true);
+            auto surface_b = solved(true, .3, .6, 30, false, true);
+            require(row(surface_a, surface_b).back() == "SOURCE_MOVED",
+                    "same ID, same face, same 30 W surface translation");
             b = solved(true, .3, 1, 31);
             require(row(a, b).back() == "SOURCE_MOVED", "move must take priority over power");
         }
@@ -110,7 +121,7 @@ int main(int argc, char** argv) try {
             std::ifstream in("srcgeom.field");
             return std::string(std::istreambuf_iterator<char>(in), {});
         };
-        const auto original = content();
+        auto original = content();
         save(a, "srcgeom.field");
         require(content() == original, "lossy source geometry or point roundtrip");
         auto reject = [&](std::string from, std::string to) {
@@ -148,13 +159,41 @@ int main(int argc, char** argv) try {
             }
             require(rejected, "accepted report point order/duplicate");
         }
-        reject("srcgeom/1\nS", "srcgeom/1\nS nan");
-        reject("srcgeom/1\nS", "srcgeom/1\nS -1");
+        const auto geometry_at = original.find("srcgeom/1\nS ");
+        require(geometry_at != std::string::npos, "missing source geometry");
+        const auto value_at = geometry_at + std::string("srcgeom/1\nS ").size();
+        const auto first_value = original.substr(value_at, original.find(' ', value_at) - value_at);
+        reject("srcgeom/1\nS " + first_value, "srcgeom/1\nS nan");
+        reject("srcgeom/1\nS " + first_value, "srcgeom/1\nS -1");
         reject("report_points 1", "report_points 2");
         reject("D 0.20000000000000001", "E 0.20000000000000001");
         reject("D 0.20000000000000001", "D 0");
-        reject("synthetic-receipt", "bad/receipt");
+        auto receipt = original;
+        receipt.replace(receipt.find("synthetic-receipt"),
+                        std::string("synthetic-receipt").size(),
+                        "bad/receipt");
+        {
+            std::ofstream out("srcgeom.field");
+            out << receipt;
+        }
+        auto receipt_frame = load("srcgeom.field", default_max_cells);
+        save(receipt_frame, "srcgeom.field");
+        require(content() == receipt, "receipt token was not preserved");
         reject("end", "end trailing");
+        auto multi = a;
+        auto second = multi.native.volumes.front();
+        second.id = "T";
+        multi.native.volumes.push_back(second);
+        multi.power_W += second.region.watts;
+        save(multi, "srcgeom.field");
+        original = content();
+        (void)load("srcgeom.field", default_max_cells);
+        const auto start = original.find("srcgeom/1\n") + std::string("srcgeom/1\n").size();
+        const auto middle = original.find('\n', start) + 1;
+        const auto end = original.find('\n', middle) + 1;
+        const auto first = original.substr(start, middle - start);
+        const auto second_line = original.substr(middle, end - middle);
+        reject(first + second_line, second_line + first);
         // Older bc6/1 fields remain readable and byte stable. Their geometry is unknown.
         a.report_points.clear();
         a.native.source_geometry = false;

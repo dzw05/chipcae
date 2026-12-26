@@ -129,7 +129,8 @@ void read_report_points(Reader& in,
         require(previous.empty() || previous < id, "report points must be ordered and unique");
         previous = id;
         require(f.dies.contains(id), "unknown report point die");
-        ReportPoint point{in.triple(), native_id(in)};
+        ReportPoint point{in.triple(), std::string(in.token())};
+        require(!point.provenance.empty(), "empty receipt id");
         auto cell = f.cell_at(f.dies.at(id), point.physical, true);
         require(cell && *cell == f.dies.at(id).report, "report point/cell mismatch or grid face");
         require(f.report_points.emplace(id, std::move(point)).second, "duplicate report point");
