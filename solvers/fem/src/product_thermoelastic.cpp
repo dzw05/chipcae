@@ -61,6 +61,7 @@ using mesh::Error;
 constexpr double kTraceTolerance = 1e-14;
 constexpr double kGeometryTolerance = 2e-11;
 constexpr double kRtol = 1e-11, kResidualDoor = 1e-7;
+constexpr int kTrueResidualRestarts = 3; // #583 bounded true-residual continuation
 constexpr int kMaxIterations = 1000;
 using Ring = std::vector<Point>;
 using Key = std::vector<double>;
@@ -1073,6 +1074,7 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
             double setup_s{}, solve_s{}, rss_setup{}, rss_solve{};
             PetscErrorCode setup_error{}, solve_error{};
             KSPConvergedReason reason{};
+            PetscInt continued_iterations = -1; // #583: total over bounded restarts, if any
             PetscReal ksp_residual{}, true_residual{};
             std::optional<vk::ColgmgHighArRecord> colagg;
             std::string column_diag;
@@ -1239,6 +1241,49 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
                         }
                         start = Clock::now();
                         solve_error = KSPSolve(petsc.ksp, petsc.rhs, petsc.solution);
+                        // #583: the first solve is unchanged (norm type, zero guess, PC side,
+                        // rtol, max_it). Only if it converged but the true residual
+                        // ||b-Ax||/||b|| misses the same rtol, continue with the existing
+                        // bounded restart pattern (colgmg_highar.cpp:474-489): nonzero guess,
+                        // at most kTrueResidualRestarts, total iterations <= max_it. The KSP
+                        // configuration is restored afterwards. Not kResidualDoor/R5.
+                        if (!solve_error && result.rhs_norm > 0) {
+                            KSPConvergedReason segment{};
+                            PetscInt used{};
+                            check(KSPGetConvergedReason(petsc.ksp, &segment));
+                            check(KSPGetIterationNumber(petsc.ksp, &used));
+                            PetscInt total = used;
+                            Vec r{};
+                            check(VecDuplicate(petsc.rhs, &r));
+                            auto true_ratio = [&] {
+                                PetscReal n{};
+                                check(MatMult(petsc.matrix, petsc.solution, r));
+                                check(VecAYPX(r, -1, petsc.rhs));
+                                check(VecNorm(r, NORM_2, &n));
+                                return static_cast<double>(n) / result.rhs_norm;
+                            };
+                            int restarts = 0;
+                            while (segment > 0 && restarts < kTrueResidualRestarts &&
+                                   total < max_iter_eff && true_ratio() > rtol_eff) {
+                                ++restarts;
+                                check(KSPSetTolerances(
+                                    petsc.ksp, rtol_eff, 0, PETSC_DEFAULT, max_iter_eff - total));
+                                check(KSPSetInitialGuessNonzero(petsc.ksp, PETSC_TRUE));
+                                solve_error = KSPSolve(petsc.ksp, petsc.rhs, petsc.solution);
+                                if (solve_error)
+                                    break;
+                                check(KSPGetConvergedReason(petsc.ksp, &segment));
+                                check(KSPGetIterationNumber(petsc.ksp, &used));
+                                total += used;
+                            }
+                            check(VecDestroy(&r));
+                            if (restarts) {
+                                check(KSPSetTolerances(
+                                    petsc.ksp, rtol_eff, 0, PETSC_DEFAULT, max_iter_eff));
+                                check(KSPSetInitialGuessNonzero(petsc.ksp, PETSC_FALSE));
+                                continued_iterations = total;
+                            }
+                        }
                         solve_s = elapsed(start);
                         if (columns && columns->failure) {
                             if (!solve_error)
@@ -1258,7 +1303,8 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
                 result.reason = static_cast<int>(reason);
                 PetscInt iterations{};
                 check(KSPGetIterationNumber(petsc.ksp, &iterations));
-                result.iterations = static_cast<int>(iterations);
+                result.iterations = static_cast<int>(
+                    continued_iterations >= 0 ? continued_iterations : iterations);
                 const char* actual{};
                 check(PCGetType(pc, &actual));
                 result.pc_used = actual ? actual : "";
