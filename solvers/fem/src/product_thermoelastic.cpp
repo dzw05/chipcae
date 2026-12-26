@@ -1120,6 +1120,19 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
                     check(KSPSetType(petsc.ksp, KSPCG));
                     check(KSPSetSkipPCSetFromOptions(petsc.ksp, PETSC_TRUE));
                     check(KSPSetFromOptions(petsc.ksp));
+                check(KSPMonitorSet(petsc.ksp, [](KSP ksp, PetscInt it, PetscReal norm, void*) -> PetscErrorCode {
+                    Vec residual = nullptr, rhs = nullptr;
+                    PetscReal rn = 0, bn = 0;
+                    PetscCall(KSPBuildResidual(ksp, nullptr, nullptr, &residual));
+                    PetscCall(VecNorm(residual, NORM_2, &rn));
+                    PetscCall(KSPGetRhs(ksp, &rhs));
+                    PetscCall(VecNorm(rhs, NORM_2, &bn));
+                    std::clog << std::setprecision(17) << "KSP_MONITOR iteration=" << it
+                              << " ksp_norm=" << norm << " true_norm=" << rn
+                              << " true_ratio=" << rn / bn << '\n';
+                    PetscCall(VecDestroy(&residual));
+                    return PETSC_SUCCESS;
+                }, nullptr, nullptr));
                     // Contract (colgmg_highar.cpp:303-305): leave two-level PCMG on this KSP.
                     colagg = vk::solve_colgmg_highar(petsc.ksp, petsc.rhs, petsc.solution, input);
                     if (observe)
@@ -1196,6 +1209,19 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
                 // order; only the KSP's approved observational options are parsed.
                 check(KSPSetSkipPCSetFromOptions(petsc.ksp, PETSC_TRUE));
                 check(KSPSetFromOptions(petsc.ksp));
+                check(KSPMonitorSet(petsc.ksp, [](KSP ksp, PetscInt it, PetscReal norm, void*) -> PetscErrorCode {
+                    Vec residual = nullptr, rhs = nullptr;
+                    PetscReal rn = 0, bn = 0;
+                    PetscCall(KSPBuildResidual(ksp, nullptr, nullptr, &residual));
+                    PetscCall(VecNorm(residual, NORM_2, &rn));
+                    PetscCall(KSPGetRhs(ksp, &rhs));
+                    PetscCall(VecNorm(rhs, NORM_2, &bn));
+                    std::clog << std::setprecision(17) << "KSP_MONITOR iteration=" << it
+                              << " ksp_norm=" << norm << " true_norm=" << rn
+                              << " true_ratio=" << rn / bn << '\n';
+                    PetscCall(VecDestroy(&residual));
+                    return PETSC_SUCCESS;
+                }, nullptr, nullptr));
                 {
                     ReturnPetscErrors errors;
                     auto start = Clock::now();
@@ -1268,11 +1294,30 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
                     result.pc_used = subtype ? subtype : "";
                 }
                 check(KSPGetResidualNorm(petsc.ksp, &ksp_residual));
+                PCType diag_pc_type{};
+                check(PCGetType(pc, &diag_pc_type));
+                KSPNormType diag_norm{};
+                PetscReal diag_bnorm{}, diag_pbnorm{};
+                check(KSPGetNormType(petsc.ksp, &diag_norm));
+                check(VecNorm(petsc.rhs, NORM_2, &diag_bnorm));
+                check(VecDuplicate(petsc.rhs, &petsc.residual));
+                check(PCApply(pc, petsc.rhs, petsc.residual));
+                check(VecNorm(petsc.residual, NORM_2, &diag_pbnorm));
+                check(VecDestroy(&petsc.residual));
+                std::clog << std::setprecision(17) << "KSP_DIAG reason=" << result.reason
+                          << " pc_type=" << diag_pc_type << " iterations=" << result.iterations << " norm_type=" << static_cast<int>(diag_norm)
+                          << " norm_name=" << (diag_norm == KSP_NORM_PRECONDITIONED ? "PRECONDITIONED" :
+                              diag_norm == KSP_NORM_UNPRECONDITIONED ? "UNPRECONDITIONED" :
+                              diag_norm == KSP_NORM_NATURAL ? "NATURAL" : "OTHER")
+                          << " rnorm=" << ksp_residual << " bnorm=" << diag_bnorm
+                          << " pc_bnorm=" << diag_pbnorm << " rnorm/bnorm=" << ksp_residual / diag_bnorm
+                          << " rnorm/pc_bnorm=" << ksp_residual / diag_pbnorm << '\n';
             }
             check(VecDuplicate(petsc.rhs, &petsc.residual));
             check(MatMult(petsc.matrix, petsc.solution, petsc.residual));
             check(VecAXPY(petsc.residual, -1, petsc.rhs));
             check(VecNorm(petsc.residual, NORM_2, &true_residual));
+            std::clog << std::setprecision(17) << "KSP_PETSC_TRUE_DIAG ratio=" << true_residual / result.rhs_norm << '\n';
             solver_diag = internal::format_solver_diag(result.reason,
                                                        result.iterations,
                                                        ksp_residual,
@@ -1312,6 +1357,8 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
         for (auto i : free)
             residual.push_back(applied[i] - reduced_rhs[static_cast<std::size_t>(i)]);
         result.residual_norm = norm(residual);
+        std::clog << std::setprecision(17) << "KSP_TRUE_DIAG residual_norm=" << result.residual_norm << " rhs_norm=" << result.rhs_norm
+                  << " true_ratio=" << result.residual_norm / result.rhs_norm << '\n';
         if (!std::isfinite(result.residual_norm) || !std::isfinite(result.rhs_norm) ||
             !(result.residual_norm <= kResidualDoor * result.rhs_norm))
             return Error{"vem/solver", "true residual failed multiplicative R5 gate"};
