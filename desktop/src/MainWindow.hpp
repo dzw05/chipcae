@@ -135,6 +135,7 @@ private:
     std::optional<chipcae::desktop::MeshOptions> previewMeshOptions_;
     std::optional<chipcae::desktop::Json> previewWrittenMesh_;
     chipcae::desktop::ProjectIdentityContext identityContext_;
+    QAction* previewAction_ = nullptr;
     QAction* writePreviewToCaseAction_ = nullptr;
     bool previewMeshLocked() const;
     void clearPreviewMeshOptions();

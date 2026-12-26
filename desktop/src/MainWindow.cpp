@@ -75,7 +75,8 @@ MainWindow::MainWindow(const QStringList& args,
     chipcae::desktop::SubmitDialog defaults;
     profile_ = defaults.profile();
     auto* menu = menuBar()->addMenu(tr("File"));
-    menu->addAction(tr("Preview"), this, [this] { previewMesh(); });
+    previewAction_ = menu->addAction(tr("Preview"), this, [this] { previewMesh(); });
+    previewAction_->setEnabled(false);
     writePreviewToCaseAction_ =
         menu->addAction(QStringLiteral("写入 case"), this, &MainWindow::writePreviewToCase);
     writePreviewToCaseAction_->setEnabled(false);
@@ -496,7 +497,9 @@ bool MainWindow::openCase(const QString& path) {
     clearPreviewMeshOptions();
     previewWrittenMesh_.reset();
     casePath_ = path;
-    if (!identityContext_.open(QFileInfo(path).absolutePath()))
+    const bool identityReady = identityContext_.open(QFileInfo(path).absolutePath());
+    previewAction_->setEnabled(identityReady);
+    if (!identityReady)
         statusBar()->showMessage(identityContext_.error());
     manualStack_ = false;
     refreshSourceUi();
@@ -799,6 +802,7 @@ bool MainWindow::previewMesh(const QString& program,
                              const QStringList& prefix,
                              const chipcae::desktop::PreviewOptions& options) {
     if (!identityContext_.open(QFileInfo(casePath_).absolutePath())) {
+        previewAction_->setEnabled(false);
         statusBar()->showMessage(identityContext_.error());
         return false;
     }
