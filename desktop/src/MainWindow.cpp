@@ -7,6 +7,7 @@
 #include "ImportController.hpp"
 #include "ImportSourceDialog.hpp"
 #include "MaterialMapMissingDialog.hpp"
+#include "NativeFieldSession.hpp"
 #include "PreviewController.hpp"
 #include "ProfileMapper.hpp"
 #include "ResidualChart.hpp"
@@ -168,8 +169,11 @@ MainWindow::MainWindow(const QStringList& args,
             statusBar()->showMessage(tr("Cannot start import"));
     });
     menu->addAction(tr("Open Results…"), this, [this] {
-        const auto path =
-            QFileDialog::getOpenFileName(this, tr("Open Results"), {}, "Manifest (*.json)");
+        const auto path = QFileDialog::getOpenFileName(
+            this,
+            tr("Open Results"),
+            {},
+            "Results (*.json *.field);;Native temperature (*.field);;Manifest (*.json)");
         if (!path.isEmpty() && !openResultsPath(path) && !lastOpenCancelledForMeshDigest())
             QMessageBox::warning(
                 this, tr("Open Results"), property("openResultsErrorText").toString());
@@ -639,6 +643,29 @@ void MainWindow::clearPreviewMeshOptions() {
 
 bool MainWindow::openResultsPath(const QString& manifestPath) {
     setProperty("openResultsErrorText", QString());
+    if (QFileInfo(manifestPath).suffix().compare("field", Qt::CaseInsensitive) == 0) {
+        auto native = std::make_shared<chipcae::desktop::NativeFieldSession>();
+        if (!native->open(manifestPath, qgetenv("CHIPCAE_EXPECT_FIELD_SHA"))) {
+            setProperty("openResultsErrorText", native->error);
+            statusBar()->showMessage(QStringLiteral("无法打开结果：") + native->error);
+            return false;
+        }
+        delete resultDock_;
+        resultDock_ = nullptr;
+        resultView_ = nullptr;
+        session_.reset();
+        watermarkLabel_ = nullptr;
+        delete takeCentralWidget();
+        resultView_ = new chipcae::desktop::ResultView(this);
+        resultView_->loadNative(*native);
+        setCentralWidget(resultView_);
+        resultDock_ = new QDockWidget(QStringLiteral("原生温场查询"), this);
+        auto* controls = chipcae::desktop::nativeResultControls(native, resultDock_);
+        controls->setObjectName("nativeControls");
+        resultDock_->setWidget(controls);
+        addDockWidget(Qt::BottomDockWidgetArea, resultDock_);
+        return true;
+    }
     QElapsedTimer timer;
     timer.start();
     const auto recordStackFill = qScopeGuard([this, &timer] {

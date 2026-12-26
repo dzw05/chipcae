@@ -1,5 +1,6 @@
 #pragma once
 
+#include "NativeFieldSession.hpp"
 #include "ResultSession.hpp"
 
 #include <QWidget>
@@ -29,6 +30,7 @@ class ResultView : public QWidget {
 public:
     explicit ResultView(QWidget* parent = nullptr);
     ~ResultView() override;
+    void loadNative(const NativeFieldSession& session);
     bool loadStep(ResultSession& session, qint64 step);
     void setColorField(ResultColorField field);
     ResultColorField colorField() const;

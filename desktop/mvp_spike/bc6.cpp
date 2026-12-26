@@ -101,6 +101,7 @@ struct Source {
     }
 };
 struct Field {
+    NativeField native;
     bool segment = false;
     double power = 0;
     std::array<Face, 6> faces;
@@ -127,12 +128,16 @@ Field decode(std::string_view bytes) {
         need(n > 0 && n <= bytes.size() / 2 && cells <= bytes.size() / 2 / n, "invalid grid");
         cells *= n;
     }
-    for (auto n : size) {
+    Field field;
+    for (std::size_t d = 0; d < 3; ++d) {
+        auto n = size[d];
         double first = in.number<double>(), previous = first;
+        field.native.axes[d].push_back(first);
         for (std::size_t i = 0; i < n; ++i) {
             auto next = in.number<double>();
             need(next > previous, "invalid axis");
             previous = next;
+            field.native.axes[d].push_back(next);
         }
         need(std::isfinite(previous - first), "axis overflow");
     }
@@ -142,7 +147,6 @@ Field decode(std::string_view bytes) {
     const bool zero = triple == std::array<double, 3>{0, 0, 0};
     need(zero || std::all_of(triple.begin(), triple.end(), [](double x) { return x > 0; }),
          "invalid legacy boundary");
-    Field field;
     field.power = in.number<double>();
     auto directions = in.count();
     need(field.power >= 0 && directions <= cells, "invalid total or directions");
@@ -180,12 +184,25 @@ Field decode(std::string_view bytes) {
             need(!overlap, "overlapping dies");
         }
         need(hosts.emplace(key, box).second, "duplicate die ID");
+        QJsonArray lo, hi;
+        for (int d = 0; d < 3; ++d) {
+            lo.append(qint64(box.lo[d]));
+            hi.append(qint64(box.hi[d]));
+        }
+        field.native.dies.append(QJsonObject{{"id", text(key)},
+                                             {"lo", lo},
+                                             {"hi", hi},
+                                             {"report_cell", qint64(report)},
+                                             {"directions", qint64(count)}});
         directions -= count;
         remainingCells -= volume;
     }
     need(directions <= remainingCells, "inconsistent directions");
-    for (std::size_t i = 0; i < cells; ++i)
-        need(in.number<double>() > 0, "invalid Kelvin");
+    for (std::size_t i = 0; i < cells; ++i) {
+        auto temperature = in.number<double>();
+        need(temperature > 0, "invalid Kelvin");
+        field.native.temperatures.push_back(temperature);
+    }
     if (in.eof()) {
         need(!zero, "zero triple without bc6");
         return field;
@@ -253,6 +270,38 @@ Field decode(std::string_view bytes) {
     return field;
 }
 } // namespace
+NativeField decode_native(std::string_view bytes) {
+    auto field = decode(bytes);
+    field.native.boundary = field.json();
+    field.native.original = bytes;
+    return std::move(field.native);
+}
+std::optional<std::size_t> NativeField::locate(const std::array<double, 3>& point) const {
+    std::size_t cell = 0;
+    for (std::size_t d = 0; d < 3; ++d) {
+        const auto& axis = axes[d];
+        auto upper = std::upper_bound(axis.begin(), axis.end(), point[d]);
+        if (!std::isfinite(point[d]) || upper == axis.begin() || upper == axis.end() ||
+            *(upper - 1) == point[d])
+            return {};
+        cell = cell * (axis.size() - 1) + std::size_t(upper - axis.begin() - 1);
+    }
+    return cell;
+}
+std::size_t NativeField::peak() const {
+    return std::size_t(std::max_element(temperatures.begin(), temperatures.end()) -
+                       temperatures.begin());
+}
+std::array<double, 3> NativeField::center(std::size_t cell) const {
+    std::array<double, 3> result{};
+    for (int d = 2; d >= 0; --d) {
+        auto n = axes[d].size() - 1;
+        auto index = cell % n;
+        cell /= n;
+        result[d] = axes[d][index] + (axes[d][index + 1] - axes[d][index]) / 2;
+    }
+    return result;
+}
 QJsonObject classify_fields(std::string_view left, std::string_view right) {
     auto a = decode(left), b = decode(right);
     QJsonArray classes, labels, boundary, sourceChanges, power;
