@@ -84,6 +84,24 @@ class Identity(unittest.TestCase):
         root.rename(self.p/"moved")
         root.symlink_to(self.p/"moved",target_is_directory=True)
         self.call("show",self.p,ok=False)
+    def test_deleted_version_cannot_be_allocated_again(self):
+        _,t,d=self.setup_ids()
+        f=self.p/".chipcae/identity/designs"/(d+".json")
+        f.unlink()
+        self.call("new-design",self.p,t,"a"*64,ok=False)
+        self.assertFalse(f.exists())
+    def test_valid_json_tamper_is_rejected(self):
+        _,t,d=self.setup_ids()
+        f=self.p/".chipcae/identity/designs"/(d+".json")
+        j=json.loads(f.read_text()); j["source_hash"]="f"*64; f.write_text(json.dumps(j))
+        self.call("show",self.p,t,d,ok=False)
+    def test_deleted_identity_directory_is_not_reinitialized(self):
+        import shutil
+        self.setup_ids()
+        root=self.p/".chipcae/identity"
+        shutil.rmtree(root)
+        self.call("init",self.p,ok=False)
+        self.assertFalse(root.exists())
     def test_invalid_inputs(self):
         _,t,_=self.setup_ids()
         self.call("new-task",self.p,"{}",ok=False)
