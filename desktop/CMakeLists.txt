@@ -285,3 +285,9 @@ if(CHIPCAE_BUILD_TESTS)
     add_test(NAME desktop_native_source COMMAND desktop_native_source)
     set_tests_properties(desktop_native_source PROPERTIES TIMEOUT 30 LABELS "desktop;tierA" ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
+
+if(CHIPCAE_BUILD_TESTS)
+    add_test(NAME desktop_formal_missing_pair COMMAND desktop_native_source --missing-pair)
+    set_tests_properties(desktop_formal_missing_pair PROPERTIES TIMEOUT 30
+        LABELS "desktop;tierA" ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()

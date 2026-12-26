@@ -29,6 +29,18 @@ int main(int argc, char** argv) {
                              "CHIPCAE_NATIVE_LABEL"})
         qunsetenv(name);
     MainWindow window;
+    if (argc > 1 && QString::fromLocal8Bit(argv[1]) == "--missing-pair") {
+        auto* entry = window.findChild<QAction*>("formalResultEntry");
+        if (!entry)
+            return 20;
+        entry->trigger();
+        if (!window.property("formalResultRejected").toBool()) {
+            std::cerr << "FAIL: formal entry accepted missing left/right provenance\n";
+            return 21;
+        }
+        std::cout << "PASS: missing comparison pair rejected by product action\n";
+        return 0;
+    }
     if (!window.openResultsPath(QStringLiteral(NATIVE_FIXTURE)))
         return 2;
     auto* view = window.findChild<chipcae::desktop::ResultView*>();
