@@ -30,6 +30,19 @@ static QByteArray tree(const QString& root) {
 }
 int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
+    if (argc > 1 && QString::fromLocal8Bit(argv[1]) == "--binding-reopen") {
+        if (argc != 6)
+            return 1;
+        const auto reopened = IdentityBinding::read(QString::fromLocal8Bit(argv[2]),
+                                                    QString::fromLocal8Bit(argv[3]),
+                                                    QString::fromLocal8Bit(argv[4]),
+                                                    QString::fromLocal8Bit(argv[5]),
+                                                    7);
+        if (!reopened)
+            return 1;
+        std::cout << QJsonDocument(reopened->identity).toJson(QJsonDocument::Compact).constData();
+        return 0;
+    }
     try {
         auto invoke = [&](QStringList args) {
             QProcess p;
@@ -90,10 +103,18 @@ int main(int argc, char** argv) {
             send();
             require(previews.size() == 2 && submits.size() == 2);
             require(previews[0] == submits[0] && previews[0] == previews[1]);
+            const auto bytes = QJsonDocument(previews[0]).toJson(QJsonDocument::Compact);
+            require(bytes == QJsonDocument(submits[0]).toJson(QJsonDocument::Compact));
+            require(bytes == QJsonDocument(previews[1]).toJson(QJsonDocument::Compact));
             for (auto k : {"project_id", "task_id", "design_id", "source_hash"})
                 require(previews[0][k] == identity[k]);
             if (mode == "reopen") {
-                const auto reopened = invoke({"show", root, task, design});
+                QProcess child;
+                child.start(QCoreApplication::applicationFilePath(),
+                            {"--binding-reopen", root, task, design, source.fileName()});
+                require(child.waitForFinished() && child.exitCode() == 0);
+                const auto reopened =
+                    QJsonDocument::fromJson(child.readAllStandardOutput()).object();
                 require(reopened == identity);
             }
         } else if (mode == "failclosed") {
