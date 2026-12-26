@@ -18,8 +18,8 @@ void require(bool ok, const std::string& why) {
 void require_reversed_rejection(const J& r, const std::string& name) {
     bool rejected = false;
     try {
-        require(r.at("projection_rechecked").as<bool>() &&
-                    r.at("recovery_rechecked").as<bool>(), "reversed acceptance: " + name);
+        require(r.at("projection_rechecked").as<bool>() && r.at("recovery_rechecked").as<bool>(),
+                "reversed acceptance: " + name);
     } catch (const std::runtime_error& e) {
         rejected = true;
         std::cout << "EXPECTED ASSERTION FAILURE " << e.what() << '\n';
@@ -32,8 +32,28 @@ std::size_t sealed_cells(const char* key) {
     require(bool(input), "sealed service output missing");
     auto sealed = J::parse(input);
     return std::string(key) == "projection"
-        ? sealed.at("projection").at("adapted_cells").as<std::size_t>()
-        : sealed.at("field").at("rise").size();
+               ? sealed.at("projection").at("adapted_cells").as<std::size_t>()
+               : sealed.at("field").at("rise").size();
+}
+
+void require_fixture_cells(std::size_t derived, std::size_t actual, const char* key) {
+    const auto sealed = sealed_cells(key);
+    require(derived == sealed, std::string(key) + " fixture/sealed cell count");
+    require(derived == actual, std::string(key) + " fixture/actual cell count");
+    require(sealed == actual, std::string(key) + " sealed/actual cell count");
+    std::cout << "CELL COUNTS " << key << " fixture=" << derived << " sealed=" << sealed
+              << " actual=" << actual << '\n';
+}
+
+void require_reversed_cell_rejection(std::size_t derived, std::size_t actual, const char* key) {
+    bool rejected = false;
+    try {
+        require_fixture_cells(derived + 1, actual, key);
+    } catch (const std::runtime_error& e) {
+        rejected = true;
+        std::cout << "EXPECTED ASSERTION FAILURE fixture+1 " << e.what() << '\n';
+    }
+    require(rejected, std::string(key) + " fixture+1 unexpectedly accepted");
 }
 
 J independent(const Request& q) {
@@ -46,7 +66,14 @@ J independent(const Request& q) {
             e->source = q.after_source;
     auto a = sl::adapt_v1(q.model, c);
     require(bool(a.projection), "independent adapt_v1");
-    require((a.projection->x_m.size()-1)*(a.projection->y_m.size()-1)*(a.projection->z_m.size()-1) == sealed_cells("projection"), "adapted fixture cells");
+    require((a.projection->x_m.size() - 1) * (a.projection->y_m.size() - 1) *
+                    (a.projection->z_m.size() - 1) ==
+                sealed_cells("projection"),
+            "adapted fixture cells");
+    require_fixture_cells(fixture_cells(q, true),
+                          (a.projection->x_m.size() - 1) * (a.projection->y_m.size() - 1) *
+                              (a.projection->z_m.size() - 1),
+                          "projection");
     auto p = th::mapped_problem(m.value());
     require(bool(p), "independent mapped_problem");
     p.value().sources = q.sources;
@@ -77,8 +104,8 @@ J independent(const Request& q) {
     result["cell_W"] = solved.value().balance.cell_W;
     result["residual"] = solved.value().true_relative_residual;
     J projection = J::object();
-    projection["adapted_cells"] = (a.projection->x_m.size()-1) *
-        (a.projection->y_m.size()-1) * (a.projection->z_m.size()-1);
+    projection["adapted_cells"] = (a.projection->x_m.size() - 1) * (a.projection->y_m.size() - 1) *
+                                  (a.projection->z_m.size() - 1);
     projection["mapping"] = m.value().signature;
     projection["adapted_sha256"] = chipcae::jobmgr::sha256_hex(sl::serialize_v1(*a.projection));
     J r = J::object();
@@ -114,7 +141,7 @@ void independent_evidence(const J& r, const Request& q) {
                 own_hash(expected.at("field")),
             "independent field digest");
 }
-void verify(const J& r) {
+void verify(const J& r, const Request& q) {
     require(r.at("projection_rechecked").as<bool>() && r.at("recovery_rechecked").as<bool>(),
             r.at("reason").as<std::string>());
     const auto& e = r.at("evidence");
@@ -127,6 +154,12 @@ void verify(const J& r) {
     require(r.at("projection").at("adapted_cells").as<std::size_t>() == sealed_cells("projection"),
             "service adapt_v1 cell count");
     require(r.at("field").at("rise").size() == sealed_cells("field"), "actual cell count");
+    const auto projection = r.at("projection").at("adapted_cells").as<std::size_t>();
+    const auto field = r.at("field").at("rise").size();
+    require_fixture_cells(fixture_cells(q, true), projection, "projection");
+    require_fixture_cells(fixture_cells(q, false), field, "field");
+    require_reversed_cell_rejection(fixture_cells(q, true), projection, "projection");
+    require_reversed_cell_rejection(fixture_cells(q, false), field, "field");
     for (const auto& v : r.at("field").at("rise").array_range())
         require(v.as<double>() == 0, "independent zero-power exact field");
     for (const auto& v : r.at("result").at("cell_W").array_range())
@@ -151,13 +184,19 @@ int main(int argc, char** argv) {
                                    dir / "other-supplier.txt",
                                    std::filesystem::copy_options::overwrite_existing);
         auto q = fixture_request(dir);
-        if (name == "dump-service") { std::cout << recheck(q); return 0; }
-        if (name == "dump-model") { std::cout << model_input(q); return 0; }
+        if (name == "dump-service") {
+            std::cout << recheck(q);
+            return 0;
+        }
+        if (name == "dump-model") {
+            std::cout << model_input(q);
+            return 0;
+        }
         if (name == "A5.M3_legacy_two_arg_unrechecked") {
             namespace leaf = chipcae::material::screen_diag3::v1;
             q.after_source = "other-supplier.txt";
             auto real = recheck(q);
-            verify(real);
+            verify(real, q);
             auto legacy = leaf::evaluate(real.at("pair"), {});
             require(legacy.at("status").as<std::string>() == "PASS", "legacy input invalid");
             require(legacy.at("projection_invalidated").as<bool>(), "fixture did not invalidate");
@@ -189,7 +228,7 @@ int main(int argc, char** argv) {
         if (name == "A5.M3_fixed_digest_rejected") {
             namespace leaf = chipcae::material::screen_diag3::v1;
             auto real = recheck(q);
-            verify(real);
+            verify(real, q);
             independent_evidence(real, q);
             auto fixed = [](const leaf::RecheckRequest& r) -> std::optional<leaf::RecheckEvidence> {
                 return leaf::RecheckEvidence{"fixed-no-computation",
@@ -217,27 +256,31 @@ int main(int argc, char** argv) {
         if (name == "A5.M3_missing_model" || name == "A5.M3_other_model" ||
             name == "A5.M3_stale_binding" || name == "A5.M3_old_dependency") {
             namespace leaf = chipcae::material::screen_diag3::v1;
-            if (name == "A5.M3_old_dependency") q.after_source = "other-supplier.txt";
-            auto real = recheck(q); verify(real);
+            if (name == "A5.M3_old_dependency")
+                q.after_source = "other-supplier.txt";
+            auto real = recheck(q);
+            verify(real, q);
             auto pair = real.at("pair");
             if (name == "A5.M3_other_model") {
                 auto other = q;
                 other.model.id = "previous-model";
                 auto sealed = recheck(other);
-                verify(sealed);
+                verify(sealed, other);
                 require(sealed.at("pair").at("model") != real.at("pair").at("model"),
                         "replay fixture models must differ");
-                auto replay = [sealed](const leaf::RecheckRequest& req)
-                    -> std::optional<leaf::RecheckEvidence> {
+                auto replay =
+                    [sealed](
+                        const leaf::RecheckRequest& req) -> std::optional<leaf::RecheckEvidence> {
                     const auto& e = sealed.at("recheck_evidence").at(req.stage);
                     return leaf::RecheckEvidence{e.at("producer").as<std::string>(),
-                        e.at("input_binding_sha256").as<std::string>(),
-                        e.at("result_sha256").as<std::string>(),
-                        e.at("field_sha256").as<std::string>()};
+                                                 e.at("input_binding_sha256").as<std::string>(),
+                                                 e.at("result_sha256").as<std::string>(),
+                                                 e.at("field_sha256").as<std::string>()};
                 };
                 auto r = leaf::evaluate(pair, {}, leaf::RecheckServices{replay, replay});
                 require(!r.at("projection_rechecked").as<bool>() &&
-                        !r.at("recovery_rechecked").as<bool>(), "other model replay accepted");
+                            !r.at("recovery_rechecked").as<bool>(),
+                        "other model replay accepted");
                 require(r.at("reason").as<std::string>() == "未核: stale input binding",
                         "unexpected replay rejection reason");
                 require_reversed_rejection(r, "sealed other model replay");
@@ -245,63 +288,87 @@ int main(int argc, char** argv) {
             }
 
             auto services = services_for(q);
-            if (name == "A5.M3_missing_model") pair.erase("model");
-            if (name == "A5.M3_other_model") pair["model"]["id"] = "another-model";
+            if (name == "A5.M3_missing_model")
+                pair.erase("model");
+            if (name == "A5.M3_other_model")
+                pair["model"]["id"] = "another-model";
             if (name == "A5.M3_stale_binding" || name == "A5.M3_old_dependency") {
-                auto cb = [name, pair](const leaf::RecheckRequest& req) -> std::optional<leaf::RecheckEvidence> {
-                    return leaf::RecheckEvidence{"negative", name == "A5.M3_stale_binding" ? std::string(64,'0') : req.after_binding_sha256,
-                        pair.at("before").at("material_evidence").at(req.stage).at("sha256").as<std::string>(),
+                auto cb =
+                    [name, pair](
+                        const leaf::RecheckRequest& req) -> std::optional<leaf::RecheckEvidence> {
+                    return leaf::RecheckEvidence{
+                        "negative",
+                        name == "A5.M3_stale_binding" ? std::string(64, '0')
+                                                      : req.after_binding_sha256,
+                        pair.at("before")
+                            .at("material_evidence")
+                            .at(req.stage)
+                            .at("sha256")
+                            .as<std::string>(),
                         req.stage == "recovery" ? std::string(64, 'd') : ""};
-                }; services = {cb, cb};
+                };
+                services = {cb, cb};
             }
             auto r = leaf::evaluate(pair, {}, services);
-            require(!r.at("projection_rechecked").as<bool>() && !r.at("recovery_rechecked").as<bool>(), "negative accepted");
+            require(!r.at("projection_rechecked").as<bool>() &&
+                        !r.at("recovery_rechecked").as<bool>(),
+                    "negative accepted");
             if (name == "A5.M3_old_dependency") {
-                require(r.at("projection_invalidated").as<bool>(), "old dependency fixture not invalidated");
+                require(r.at("projection_invalidated").as<bool>(),
+                        "old dependency fixture not invalidated");
                 require(r.at("reason").as<std::string>() == "未核: old dependency reused",
                         "wrong old dependency rejection gate");
                 auto unchanged = pair;
-                unchanged["after_source"] = pair.at("before").at("material_evidence").at("equivalent").at("source");
+                unchanged["after_source"] =
+                    pair.at("before").at("material_evidence").at("equivalent").at("source");
                 auto control = leaf::evaluate(unchanged, {}, services);
-                require(!control.at("projection_invalidated").as<bool>(), "control still invalidated");
+                require(!control.at("projection_invalidated").as<bool>(),
+                        "control still invalidated");
                 require(!control.contains("reason") ||
                             control.at("reason").as<std::string>() != "未核: old dependency reused",
                         "old dependency gate fired without invalidation");
                 require(control.at("projection_rechecked").as<bool>() &&
-                            control.at("recovery_rechecked").as<bool>(), "complete control rejected");
+                            control.at("recovery_rechecked").as<bool>(),
+                        "complete control rejected");
                 std::cout << "old dependency gate evaluate.cpp:572 invalidated=true reason="
                           << r.at("reason") << "; control invalidated=false rechecked=true\n";
             }
             bool reversed_failed = false;
-            try { require(r.at("recovery_rechecked").as<bool>(), "reversed assertion"); }
-            catch (const std::exception&) { reversed_failed = true; }
+            try {
+                require(r.at("recovery_rechecked").as<bool>(), "reversed assertion");
+            } catch (const std::exception&) {
+                reversed_failed = true;
+            }
             require(reversed_failed, "reversal failed to detect rejection");
-            std::cout << "PASS " << name << " " << r.at("reason") << '\n'; return 0;
+            std::cout << "PASS " << name << " " << r.at("reason") << '\n';
+            return 0;
         }
         if (name == "A5.M3_same_source_reuses_sealed" ||
             name == "A5.M3_changed_source_recomputes") {
             SourceSession session(q);
             auto first = session.run(q.after_source);
-            verify(first);
+            verify(first, q);
             independent_evidence(first, q);
             require(session.service_calls() == 1, "initial service call");
             const auto original_bytes = first.to_string();
             const auto calls_before = session.service_calls();
             const bool changed = name == "A5.M3_changed_source_recomputes";
-            if (changed) q.after_source = "other-supplier.txt";
+            if (changed)
+                q.after_source = "other-supplier.txt";
             // Mutating a caller's copy must not mutate the stored seal.
             first["reason"] = "caller mutation";
             auto result = session.run(q.after_source);
             auto calls = session.service_calls() - calls_before;
             require(calls == (changed ? 1u : 0u), "source edit service call count");
-            verify(result);
+            verify(result, q);
             independent_evidence(result, q);
             if (!changed) {
                 require(result.to_string() == original_bytes, "sealed bytes changed on reuse");
             } else {
                 require(result.to_string() != original_bytes, "source change reused sealed bytes");
                 require(result.at("projection_invalidated").as<bool>() &&
-                        result.at("recovery_invalidated").as<bool>(), "source change invalidation");
+                            result.at("recovery_invalidated").as<bool>(),
+                        "source change invalidation");
                 require(!result.at("old_dependency_reusable").as<bool>(), "source change reusable");
             }
             std::cout << "PASS " << name << " auxiliary_test_cache_calls=" << calls
@@ -317,7 +384,7 @@ int main(int argc, char** argv) {
             auto observed = [&](const leaf::RecheckRequest& req) {
                 ++calls;
                 auto out = req.stage == "projection" ? real_services.projection(req)
-                                                      : real_services.recovery(req);
+                                                     : real_services.recovery(req);
                 require(out.has_value(), "real service failed");
                 std::cout << "REAL SERVICE completed stage=" << req.stage
                           << " binding=" << req.after_binding_sha256 << '\n';
@@ -328,21 +395,22 @@ int main(int argc, char** argv) {
                 auto result = leaf::evaluate(baseline.at("pair"), {}, {observed, observed});
                 require(!result.at("projection_invalidated").as<bool>(), "same source invalidated");
                 require(result.at("projection_rechecked").as<bool>() &&
-                            result.at("recovery_rechecked").as<bool>(), "real service not rechecked");
+                            result.at("recovery_rechecked").as<bool>(),
+                        "real service not rechecked");
                 require(calls - before == 2, "real service invocation delta");
                 std::cout << "NO TEST CACHE run=" << run << " before=" << before
-                          << " after=" << calls << " delta=" << calls-before
+                          << " after=" << calls << " delta=" << calls - before
                           << " production non-recomputation UNPROVEN\n";
             }
         }
         SourceSession session(q);
         auto first = session.run(q.after_source);
-        verify(first);
+        verify(first, q);
         independent_evidence(first, q);
         if (name != "A5.M3_same_source_no_invalidate")
             q.after_source = "other-supplier.txt";
         auto r = session.run(q.after_source);
-        verify(r);
+        verify(r, q);
         independent_evidence(r, q);
         bool changed = name != "A5.M3_same_source_no_invalidate";
         require(r.at("projection_invalidated").as<bool>() == changed, "invalidation");
@@ -359,8 +427,7 @@ int main(int argc, char** argv) {
                             r.at("recheck_evidence").at(stage).at("result_sha256"),
                         "old stage evidence reused");
         }
-        std::cout << "PASS " << name
-                  << " map_traces -> adapt_v1 -> solve/audit cells="
+        std::cout << "PASS " << name << " map_traces -> adapt_v1 -> solve/audit cells="
                   << r.at("projection").at("adapted_cells")
                   << " field_cells=" << r.at("field").at("rise").size()
                   << " exact zero-power field and "

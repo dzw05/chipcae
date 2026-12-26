@@ -1,4 +1,5 @@
 #include "recheck.hpp"
+
 #include <fstream>
 namespace material_recheck {
 namespace ec = chipcae::geometry::ecad;
@@ -62,40 +63,51 @@ Input fixture(const std::filesystem::path& dir, int count = 3) {
 }
 
 Request fixture_request(const std::filesystem::path& dir) {
-        auto f = fixture(dir, 2);
-        Request q;
-        q.model = f.model;
-        q.context = f.context;
-        q.after_source = "equivalent-evidence.txt";
-        q.after_version = "revision-2";
-        const th::Problem defaults;
-        q.bottom_K = defaults.bottom_K;
-        q.ambient_K = defaults.ambient_K;
-        q.h = defaults.h;
-        q.poly.dbu_m = 1e-6;
-        for (auto x : f.context.x_um)
-            q.grid.x.push_back(static_cast<double>(x) * 1e-6);
-        for (auto y : f.context.y_um)
-            q.grid.y.push_back(static_cast<double>(y) * 1e-6);
-        q.grid.z.push_back(0);
-        std::ifstream raw(dir / "source.txt");
-        q.raw_layout.assign(std::istreambuf_iterator<char>(raw), {});
-        for (const auto& m : f.context.materials)
-            q.conductivity.emplace(m.id, m.conductivity[0]);
-        for (const auto& layer : f.model.layers) {
-            auto& l = q.stack.layers.emplace_back();
-            l.name = layer.name;
-            l.thickness = layer.thickness_m;
-            l.material = "fr4_eq";
-            q.grid.z.push_back(q.grid.z.back() + layer.thickness_m);
-        }
-        // Preserve the existing fixture's zero-power die and its physical support.
-        for (const auto& die : f.context.dies) {
-            th::Source source{{die.rect_um[0] * 1e-6, die.rect_um[1] * 1e-6, 0},
-                              {die.rect_um[2] * 1e-6, die.rect_um[3] * 1e-6, q.grid.z[1]},
-                              die.power_W};
-            q.sources.push_back(source);
-        }
-return q;
+    auto f = fixture(dir, 2);
+    Request q;
+    q.model = f.model;
+    q.context = f.context;
+    q.after_source = "equivalent-evidence.txt";
+    q.after_version = "revision-2";
+    const th::Problem defaults;
+    q.bottom_K = defaults.bottom_K;
+    q.ambient_K = defaults.ambient_K;
+    q.h = defaults.h;
+    q.poly.dbu_m = 1e-6;
+    for (auto x : f.context.x_um)
+        q.grid.x.push_back(static_cast<double>(x) * 1e-6);
+    for (auto y : f.context.y_um)
+        q.grid.y.push_back(static_cast<double>(y) * 1e-6);
+    q.grid.z.push_back(0);
+    std::ifstream raw(dir / "source.txt");
+    q.raw_layout.assign(std::istreambuf_iterator<char>(raw), {});
+    for (const auto& m : f.context.materials)
+        q.conductivity.emplace(m.id, m.conductivity[0]);
+    for (const auto& layer : f.model.layers) {
+        auto& l = q.stack.layers.emplace_back();
+        l.name = layer.name;
+        l.thickness = layer.thickness_m;
+        l.material = "fr4_eq";
+        q.grid.z.push_back(q.grid.z.back() + layer.thickness_m);
+    }
+    // Preserve the existing fixture's zero-power die and its physical support.
+    for (const auto& die : f.context.dies) {
+        th::Source source{{die.rect_um[0] * 1e-6, die.rect_um[1] * 1e-6, 0},
+                          {die.rect_um[2] * 1e-6, die.rect_um[3] * 1e-6, q.grid.z[1]},
+                          die.power_W};
+        q.sources.push_back(source);
+    }
+    return q;
 }
+// Count only input coordinates: projection uses the ECAD context and layer boundaries;
+// the thermal field uses the independently constructed trace grid in the request.
+std::size_t fixture_cells(const Request& q, bool projection) {
+    if (!projection)
+        return (q.grid.x.size() - 1) * (q.grid.y.size() - 1) * (q.grid.z.size() - 1);
+    std::vector<double> z{0};
+    for (const auto& layer : q.model.layers)
+        z.push_back(z.back() + layer.thickness_m);
+    return (q.context.x_um.size() - 1) * (q.context.y_um.size() - 1) * (z.size() - 1);
 }
+
+} // namespace material_recheck

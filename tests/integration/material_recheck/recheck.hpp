@@ -38,6 +38,7 @@ public:
     explicit SourceSession(Request request) : request_(std::move(request)) {}
     J run(const std::string& source);
     std::size_t service_calls() const { return service_calls_; }
+
 private:
     Request request_;
     std::optional<J> sealed_;
@@ -51,6 +52,7 @@ std::string digest(const J&);
 #include <chipcae/material/screen_diag3/v1.hpp>
 namespace material_recheck {
 Request fixture_request(const std::filesystem::path&);
+std::size_t fixture_cells(const Request&, bool projection);
 J model_input(const Request&);
 chipcae::material::screen_diag3::v1::RecheckServices services_for(const Request&);
-}
+} // namespace material_recheck
