@@ -541,4 +541,62 @@ jsoncons::json evaluate(const J& q, std::span<const MaterialParams> materials) {
         return r;
     }
 }
+jsoncons::json
+evaluate(const J& q, std::span<const MaterialParams> materials, const RecheckServices& services) {
+    auto r = evaluate(q, materials);
+    if (r.at("status").as<std::string>() != "PASS" ||
+        q.at("op").as<std::string>() != "provenance_pair")
+        return r;
+    try {
+        auto require = [](bool ok, const char* why) {
+            if (!ok)
+                throw std::invalid_argument(why);
+        };
+        require(bool(services.projection) && bool(services.recovery), "missing recheck service");
+        J after = q.at("before");
+        after["material_evidence"]["equivalent"]["source"] = q.at("after_source");
+        J context = J::object();
+        context["input"] = after;
+        context["bindings"] = r.at("after");
+        auto binding = hash("recheck-binding", context);
+        RecheckRequest request{"projection", context, binding, ""};
+        auto projection = services.projection(request);
+        auto check = [&](const std::optional<RecheckEvidence>& evidence, const char* stage) {
+            require(evidence.has_value(), "producer returned no evidence");
+            require(!evidence->producer.empty(), "missing producer");
+            require(evidence->input_binding_sha256 == binding, "stale input binding");
+            require(digest(J(evidence->result_sha256)), "invalid result digest");
+            if (r.at("projection_invalidated").as<bool>())
+                require(evidence->result_sha256 != q.at("before")
+                                                       .at("material_evidence")
+                                                       .at(stage)
+                                                       .at("sha256")
+                                                       .as<std::string>(),
+                        "old dependency reused");
+        };
+        check(projection, "projection");
+        require(projection->field_sha256.empty(), "projection returned field digest");
+        request.stage = "recovery";
+        request.upstream_result_sha256 = projection->result_sha256;
+        auto recovery = services.recovery(request);
+        check(recovery, "recovery");
+        require(digest(J(recovery->field_sha256)), "missing recovery field digest");
+        r["projection_rechecked"] = true;
+        r["recovery_rechecked"] = true;
+        r["recheck_evidence"] = J::object();
+        for (const auto& item :
+             {std::pair{"projection", *projection}, std::pair{"recovery", *recovery}}) {
+            J e = J::object();
+            e["producer"] = item.second.producer;
+            e["input_binding_sha256"] = item.second.input_binding_sha256;
+            e["result_sha256"] = item.second.result_sha256;
+            e["field_sha256"] = item.second.field_sha256;
+            r["recheck_evidence"][item.first] = e;
+        }
+        r["after_context"] = context;
+    } catch (const std::exception& e) {
+        r["reason"] = std::string("未核: ") + e.what();
+    }
+    return r;
+}
 } // namespace chipcae::material::screen_diag3::v1
