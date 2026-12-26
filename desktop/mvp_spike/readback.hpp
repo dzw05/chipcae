@@ -11,4 +11,11 @@ QJsonObject readback(std::string_view bytes,
                      const QString& leftDesign,
                      const QString& rightDesign,
                      const QJsonObject& geometry);
+// 隔离读回入口：field 字节须由调用方绑定到 comparison 两侧的不可变结果。
+QJsonObject readback(std::string_view bytes,
+                     const QString& leftDesign,
+                     const QString& rightDesign,
+                     const QJsonObject& geometry,
+                     std::string_view leftField,
+                     std::string_view rightField);
 } // namespace spike

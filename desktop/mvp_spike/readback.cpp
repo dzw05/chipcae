@@ -1,6 +1,7 @@
 #include "readback.hpp"
 
 #include "../../io/screen_compare/internal/types.hpp"
+#include "bc6.hpp"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -90,8 +91,27 @@ QJsonObject readback(std::string_view bytes,
     out["oldPoint"] = oldLines.join("\n");
     out["newPeak"] = peakLines.join("\n");
     out["comparisonEvidence"] = input; // retain numeric types, units, purpose and missing reasons
+    out["fieldChangeEvidence"] =
+        QJsonObject{{"classes", QJsonArray{"LEGACY_INSUFFICIENT"}},
+                    {"labels", QJsonArray{QString::fromUtf8("旧格式、六面证据不足")}}};
+    out["fieldChangeLabels"] = QString::fromUtf8("旧格式、六面证据不足");
     out["eligible"] = false;
     out["missing"] = QJsonObject{{"insufficientEvidence", true}};
     return out;
+}
+QJsonObject readback(std::string_view bytes,
+                     const QString& leftDesign,
+                     const QString& rightDesign,
+                     const QJsonObject& geometry,
+                     std::string_view leftField,
+                     std::string_view rightField) {
+    auto model = readback(bytes, leftDesign, rightDesign, geometry);
+    const auto changes = classify_fields(leftField, rightField);
+    model["fieldChangeEvidence"] = changes;
+    QStringList labels;
+    for (const auto& label : changes["labels"].toArray())
+        labels.append(label.toString());
+    model["fieldChangeLabels"] = labels.join('\n');
+    return model;
 }
 } // namespace spike
