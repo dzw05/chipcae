@@ -67,6 +67,11 @@ def run_synthetic(kind, source, make_params=thermal_params, inspect=None):
         mpi = os.environ.get("CHIPCAE_MPIEXEC") or shutil.which("mpiexec") or shutil.which("mpirun")
         nps = [1, 2] if mpi else [1]
         record = driver.run_item(kind, params, root / "outputs", nps, 2, source)
+        # Echo child solver diagnostics verbatim (stderr goes to temp logs that are removed on exit).
+        for log in sorted((root / "outputs").rglob("logs/*.stderr.log")):
+            for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
+                if line.startswith(("vem/solver: diag", "KSP_")):
+                    print(f"SOLVER_DIAG {log.relative_to(root)}: {line}", flush=True)
         assert isinstance(record, dict), "run_item must return its finalized record"
         rc = record["exit_code"]
         if rc:
