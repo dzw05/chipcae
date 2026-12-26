@@ -319,6 +319,68 @@ ResultView::ResultView(QWidget* parent) : QWidget(parent), d(std::make_unique<St
     d->window->GetInteractor()->AddObserver(vtkCommand::LeftButtonPressEvent, click);
 }
 ResultView::~ResultView() = default;
+void ResultView::loadNative(const NativeFieldSession& session) {
+    // Preserve original cell ordering and binary64 coordinates; no resampling.
+    const auto& field = session.field;
+    vtkNew<vtkUnstructuredGrid> grid;
+    vtkNew<vtkPoints> points;
+    points->SetDataTypeToDouble();
+    const auto nx = field.axes[0].size(), ny = field.axes[1].size(), nz = field.axes[2].size();
+    for (double x : field.axes[0])
+        for (double y : field.axes[1])
+            for (double z : field.axes[2])
+                points->InsertNextPoint(x, y, z);
+    grid->SetPoints(points);
+    auto id = [ny, nz](std::size_t x, std::size_t y, std::size_t z) {
+        return vtkIdType((x * ny + y) * nz + z);
+    };
+    for (std::size_t x = 0; x + 1 < nx; ++x)
+        for (std::size_t y = 0; y + 1 < ny; ++y)
+            for (std::size_t z = 0; z + 1 < nz; ++z) {
+                vtkIdType ids[8]{id(x, y, z),
+                                 id(x + 1, y, z),
+                                 id(x + 1, y + 1, z),
+                                 id(x, y + 1, z),
+                                 id(x, y, z + 1),
+                                 id(x + 1, y, z + 1),
+                                 id(x + 1, y + 1, z + 1),
+                                 id(x, y + 1, z + 1)};
+                grid->InsertNextCell(VTK_HEXAHEDRON, 8, ids);
+            }
+    vtkNew<vtkDoubleArray> temperatures;
+    temperatures->SetName("T");
+    for (double temperature : field.temperatures)
+        temperatures->InsertNextValue(temperature);
+    grid->GetCellData()->SetScalars(temperatures);
+    vtkNew<vtkDataSetMapper> mapper;
+    mapper->SetInputData(grid);
+    mapper->SetScalarModeToUseCellData();
+    mapper->SetScalarRange(temperatures->GetRange());
+    vtkNew<vtkLookupTable> lut;
+    lut->SetRange(temperatures->GetRange());
+    lut->Build();
+    mapper->SetLookupTable(lut);
+    vtkNew<vtkActor> actor;
+    actor->SetMapper(mapper);
+    d->renderer->RemoveAllViewProps();
+    d->renderer->AddActor(actor);
+    vtkNew<vtkScalarBarActor> bar;
+    bar->SetLookupTable(lut);
+    bar->SetTitle("T (K)");
+    bar->SetLabelFormat("%.6g");
+    bar->DrawTickLabelsOn();
+    d->renderer->AddViewProp(bar);
+    d->field = ResultColorField::Temperature;
+    d->renderer->ResetCamera();
+    d->renderer->GetActiveCamera()->Azimuth(30);
+    d->renderer->GetActiveCamera()->Elevation(30);
+    d->renderer->ResetCameraClippingRange();
+    d->blocks.clear();
+    d->blocks.push_back({"hex", grid, grid, actor});
+    d->session = nullptr;
+    d->loaded = false;
+    d->range = {temperatures->GetRange()[0], temperatures->GetRange()[1], true, "K"};
+}
 bool ResultView::loadStep(ResultSession& session, qint64 step) {
     auto object = session.loadStep(step);
     if (!object) {

@@ -158,6 +158,76 @@ Value run_request(const Value& req) {
         return contract_vectors(req);
     fail("UNSUPPORTED", "/op", "unknown offline operation");
 }
+namespace {
+void require_comparison_steps(const Value& req) {
+    const auto op = req.at("op").as<std::string>();
+    if (op == "compare")
+        return;
+    if (op == "scenario") {
+        for (const auto& step : req.at("steps").array_range())
+            require_comparison_steps(step);
+        return;
+    }
+    fail("UNSUPPORTED", "/op", "production entry requires comparison operation");
+}
+} // namespace
+Value run_request(const Value& req, const ResultSource& source) {
+    // Validate the entire operation tree before resolving or persisting any step.
+    require_comparison_steps(req);
+    const auto op = req.at("op").as<std::string>();
+    if (op == "scenario") {
+        Value steps = array();
+        for (auto step : req.at("steps").array_range()) {
+            step["workspace"] = req.get_value_or<std::string>("workspace", ".");
+            step["output_dir"] = req.get_value_or<std::string>("output_dir", "comparison");
+            steps.push_back(run_request(step, source));
+        }
+        return object({{"steps", steps}});
+    }
+    if (op == "compare") {
+        for (auto side : {"left", "right"}) {
+            if (!req.contains(side))
+                fail("RESULT_UNAVAILABLE", "/" + std::string(side), "comparison side missing");
+            text(req.at(side), "/" + std::string(side));
+        }
+        // Validate the resolved production identities before comparing or writing.
+        // No request-contained adapter is consulted, including on failure.
+        for (auto side : {"left", "right"}) {
+            const auto path = "/" + std::string(side);
+            if (!req.contains(side))
+                fail("RESULT_UNAVAILABLE", path, "comparison side missing");
+            text(req.at(side), path);
+            auto result = source.resolve(req.at(side).as<std::string>(), side);
+            for (auto key :
+                 {"result_id", "design_id", "native_mesh_sig", "method", "read_method"}) {
+                if (!result.value.contains(key))
+                    fail("INPUT_INVALID", path + "/" + key, "published identity missing");
+                text(result.value.at(key), path + "/" + key);
+            }
+            if (result.value.at("result_id") != req.at(side))
+                fail("INTEGRITY_FAILED", path + "/result_id", "source identity mismatch");
+            validate_result(result.value);
+            const auto& snapshot = source.snapshot().value;
+            const auto id = req.at(side).as<std::string>();
+            if (!snapshot.contains("results") || !snapshot.at("results").contains(id))
+                fail("RESULT_UNAVAILABLE", path, "published binding missing");
+            const auto& entry = snapshot.at("results").at(id);
+            if (!entry.contains("binding"))
+                fail("INPUT_INVALID", path + "/binding", "published binding missing");
+            for (auto key :
+                 {"result_id", "design_id", "native_mesh_sig", "method", "read_method"}) {
+                if (!entry.at("binding").contains(key) ||
+                    entry.at("binding").at(key) != result.value.at(key))
+                    fail("INTEGRITY_FAILED", path + "/" + key, "published binding mismatch");
+            }
+        }
+        return store_comparison(Value(jsoncons::json_const_pointer_arg, &req),
+                                source,
+                                req.get_value_or<std::string>("output_dir", "comparison"))
+            .value;
+    }
+    fail("UNSUPPORTED", "/op", "production entry requires comparison operation");
+}
 Value dispatch(std::string_view raw, const std::function<void(std::string_view)>& stage) {
     Value out;
     try {

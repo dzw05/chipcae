@@ -25,7 +25,8 @@ Provenance Provenance::read(const QString& directory) {
             p["degraded"].toString()};
 }
 QString Provenance::label() const {
-    return source == "real"          ? "真实计算"
+    return source == "native"        ? "原生温场"
+           : source == "real"        ? "真实计算"
            : source == "mock"        ? "MOCK 模拟数据"
            : source == "precomputed" ? "预计算结果"
                                      : "来源未知";

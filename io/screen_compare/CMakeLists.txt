@@ -78,3 +78,12 @@ if(CHIPCAE_BUILD_TESTS)
     set_tests_properties(screen_coupling_compare PROPERTIES
         LABELS "screen;M5;numerical" TIMEOUT "${screen_timeout}")
 endif()
+
+if(CHIPCAE_BUILD_TESTS)
+    add_executable(screen_compare_production_entry tests/production_entry.cpp)
+    target_link_libraries(screen_compare_production_entry PRIVATE screen_compare)
+    chipcae_set_warnings(screen_compare_production_entry)
+    add_test(NAME screen_compare_production_entry COMMAND screen_compare_production_entry
+        "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/acceptance.json")
+    set_tests_properties(screen_compare_production_entry PROPERTIES LABELS "screen;M5;numerical" TIMEOUT 60)
+endif()

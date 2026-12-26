@@ -1,0 +1,27 @@
+cc_struct_tpfa/1-K-v2
+2 1 1
+0 1 2
+0 1
+0 1
+0 0 0
+3 0
+2
+synthetic_d1 0 0 0
+1 1 1
+0 0
+synthetic_d2 1 0 0
+2 1 1
+1 0
+301
+302
+bc6/1
+xmin adiabatic
+xmax fixed 300
+ymin convective 298.14999999999998 10
+ymax adiabatic
+zmin fixed 300
+zmax adiabatic
+sources 2
+synthetic_s1 synthetic_d1 volume - 1
+synthetic_s2 synthetic_d2 surface xmax 2
+end

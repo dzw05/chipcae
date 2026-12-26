@@ -258,3 +258,51 @@ if(CHIPCAE_BUILD_TESTS)
     set_tests_properties(desktop_assembly_import PROPERTIES TIMEOUT 30
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
+
+if(CHIPCAE_BUILD_TESTS)
+    add_subdirectory(screen_revision_editor)
+endif()
+
+execute_process(COMMAND git rev-parse HEAD WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" OUTPUT_VARIABLE NATIVE_READER_HEAD OUTPUT_STRIP_TRAILING_WHITESPACE)
+target_sources(chipcae_desktop_results PRIVATE io/NativeFieldSession.cpp mvp_spike/bc6.cpp)
+target_sources(chipcae_desktop_viewer PRIVATE viewer/NativeResultControls.cpp)
+target_compile_definitions(chipcae_desktop_viewer PRIVATE CHIPCAE_READER_HEAD="${NATIVE_READER_HEAD}")
+if(CHIPCAE_BUILD_TESTS)
+    add_executable(desktop_native tests/native_test.cpp)
+    target_link_libraries(desktop_native PRIVATE chipcae_desktop_results)
+    target_compile_definitions(desktop_native PRIVATE NATIVE_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/mvp_spike/tests/fixtures/synthetic-legacy.field")
+    foreach(kind positive face outside truncated trailing sha)
+        add_test(NAME desktop_native_${kind} COMMAND desktop_native ${kind})
+        set_tests_properties(desktop_native_${kind} PROPERTIES TIMEOUT 30 LABELS "desktop;tierA")
+    endforeach()
+endif()
+
+if(CHIPCAE_BUILD_TESTS)
+    add_executable(desktop_native_source tests/native_source_test.cpp)
+    target_link_libraries(desktop_native_source PRIVATE chipcae_desktop_ui)
+    target_compile_definitions(desktop_native_source PRIVATE NATIVE_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/mvp_spike/tests/fixtures/synthetic-legacy.field")
+    vtk_module_autoinit(TARGETS desktop_native_source MODULES ${VTK_LIBRARIES})
+    add_test(NAME desktop_native_source COMMAND desktop_native_source)
+    set_tests_properties(desktop_native_source PROPERTIES TIMEOUT 30 LABELS "desktop;tierA" ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
+
+if(CHIPCAE_BUILD_TESTS)
+    add_test(NAME desktop_formal_missing_pair COMMAND desktop_native_source --missing-pair)
+    set_tests_properties(desktop_formal_missing_pair PROPERTIES TIMEOUT 30
+        LABELS "desktop;tierA" ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
+
+if(NOT TARGET screen_compare)
+    add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../io/screen_compare" "${CMAKE_CURRENT_BINARY_DIR}/screen_compare")
+endif()
+target_link_libraries(chipcae_desktop_ui PRIVATE screen_compare)
+if(TARGET desktop_native_source)
+    target_link_libraries(desktop_native_source PRIVATE screen_compare)
+endif()
+
+if(CHIPCAE_BUILD_TESTS)
+    add_test(NAME desktop_formal_conflict COMMAND desktop_native_source --conflict
+        "${CMAKE_CURRENT_SOURCE_DIR}/../io/screen_compare/fixtures/acceptance.json")
+    set_tests_properties(desktop_formal_conflict PROPERTIES TIMEOUT 30 LABELS "desktop;tierA"
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
