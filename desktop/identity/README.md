@@ -13,3 +13,10 @@ All fixtures are synthetic and prevalidation only (不可发布). Editor/preview
 `allocations/` contains immutable write-ahead copies of project/task/design allocations. Every reopen compares the complete allocation set and record contents; deleting a design cannot make its version available for reallocation. Interrupted writes leave the store unusable rather than silently repairing it. This detects accidental corruption/deletion, not hostile coordinated modification of both copies. There is no recovery command and no ID reclamation. Temporary files are synced before exclusive link installation and directories are synced afterwards; failures are retained as missing/invalid storage. UUID collision installation is rejected, never retried.
 
 New-project initialization reserves `.chipcae` exclusively. An existing `.chipcae` is never initialized again, including when the entire identity subdirectory was deleted. An interrupted initialization requires operator investigation; this library does not repair it. Deleting the entire `.chipcae` tree removes all local evidence of prior identity and is outside recoverability guarantees.
+
+A 侧库本身是独立库。CTest 1 项内部 12 个合成场景不能当产品真实身份证据。
+本轮增加 Qt 只读工程上下文包装，在真实窗口 Open 成功后 show 回读；
+缺失或损坏身份时通过状态栏报错并阻断网格 preview，Open 不自动 init。
+仍缺：真实新建工程显式 init 入口、RevisionEditorWidget 的生产服务组装、
+规范任务解析、新任务/新设计分配、实际源 SHA 与父版封存、preview/submit 同快照接线。
+本轮不是完整产品身份验收。Mac 编译与运行结果一律 UNVERIFIED。

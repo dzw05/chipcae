@@ -12,10 +12,12 @@ foreach(schema case-1.0 parameters run-profile-1.0 stack-0.2)
     configure_file("../schema/${schema}.schema.json"
         "document-schema/${schema}.schema.json" COPYONLY)
 endforeach()
-add_library(chipcae_document document/CaseDocument.cpp document/CaseDocument.hpp
+add_subdirectory(identity)
+add_library(chipcae_document document/ProjectIdentityContext.cpp document/ProjectIdentityContext.hpp
+    document/CaseDocument.cpp document/CaseDocument.hpp
     forms/SchemaValidator.cpp forms/SchemaValidator.hpp)
 target_include_directories(chipcae_document PUBLIC document forms)
-target_link_libraries(chipcae_document PUBLIC Qt6::Core jsoncons::jsoncons)
+target_link_libraries(chipcae_document PUBLIC Qt6::Core jsoncons::jsoncons chipcae_project_identity)
 target_compile_definitions(chipcae_document PRIVATE
     CHIPCAE_SCHEMA_DIR="${CMAKE_CURRENT_BINARY_DIR}/document-schema")
 add_library(chipcae_desktop_ui src/MainWindow.cpp src/MainWindow.hpp
@@ -259,6 +261,12 @@ if(CHIPCAE_BUILD_TESTS)
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
 
+add_subdirectory(screen_revision_editor)
+target_link_libraries(chipcae_desktop_ui PUBLIC screen_revision_editor)
 if(CHIPCAE_BUILD_TESTS)
-    add_subdirectory(screen_revision_editor)
+    add_executable(project_identity_context_test document/identity_tests/context_test.cpp)
+    target_link_libraries(project_identity_context_test PRIVATE chipcae_document)
+    add_test(NAME project_identity_context COMMAND project_identity_context_test
+        $<TARGET_FILE:chipcae-project-identity>)
+    set_tests_properties(project_identity_context PROPERTIES TIMEOUT 30 LABELS "desktop;tierA")
 endif()

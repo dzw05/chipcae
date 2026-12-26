@@ -496,6 +496,8 @@ bool MainWindow::openCase(const QString& path) {
     clearPreviewMeshOptions();
     previewWrittenMesh_.reset();
     casePath_ = path;
+    if (!identityContext_.open(QFileInfo(path).absolutePath()))
+        statusBar()->showMessage(identityContext_.error());
     manualStack_ = false;
     refreshSourceUi();
     return true;
@@ -796,6 +798,10 @@ bool MainWindow::previewMesh(const QString& program, const QStringList& prefix) 
 bool MainWindow::previewMesh(const QString& program,
                              const QStringList& prefix,
                              const chipcae::desktop::PreviewOptions& options) {
+    if (!identityContext_.open(QFileInfo(casePath_).absolutePath())) {
+        statusBar()->showMessage(identityContext_.error());
+        return false;
+    }
     if (workBusy() || !caseIsOpen())
         return false;
     clearPreviewMeshOptions();
