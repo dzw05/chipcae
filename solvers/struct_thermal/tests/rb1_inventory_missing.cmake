@@ -1,0 +1,16 @@
+# Both absent and empty inventories must refuse to run with the exact diagnostic.
+set(empty_inventory "${CMAKE_CURRENT_BINARY_DIR}/rb1-empty-inventory.md")
+file(WRITE "${empty_inventory}" "")
+foreach(kind missing empty)
+    set(args PENDING)
+    if(kind STREQUAL "empty")
+        list(APPEND args "${empty_inventory}")
+    endif()
+    execute_process(COMMAND "${program}" ${args}
+        RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+    if(NOT result STREQUAL "1" OR NOT "${output}${error}" STREQUAL "signed RB1 inventory missing\n")
+        message(FATAL_ERROR "${kind} inventory: exit=${result}, output=${output}${error}")
+    endif()
+endforeach()
+file(REMOVE "${empty_inventory}")
+message(STATUS "signed RB1 inventory missing")

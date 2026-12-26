@@ -96,7 +96,7 @@ if(CHIPCAE_BUILD_TESTS)
         endif()
         configure_file("${CHIPCAE_RB1_STABLE_IDS_FILE}" "rb1-stable-ids.md" COPYONLY)
     else()
-        file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/rb1-stable-ids.md" "")
+        file(REMOVE "${CMAKE_CURRENT_BINARY_DIR}/rb1-stable-ids.md")
     endif()
     set(CHIPCAE_RB1_NATIVE_FILE "" CACHE FILEPATH "External RB1 native input (Reader only)")
     set(CHIPCAE_RB1_NATIVE_SHA256 "" CACHE STRING "External RB1 native input SHA256")
@@ -112,7 +112,15 @@ if(CHIPCAE_BUILD_TESTS)
     target_compile_definitions(struct_thermal_native_v2_explicit6 PRIVATE
         RB1_STABLE_IDS_FILE="${CMAKE_CURRENT_BINARY_DIR}/rb1-stable-ids.md"
         RB1_NATIVE_FILE="${CHIPCAE_RB1_NATIVE_FILE}")
-    struct_test(native_v2_RB1_source_ID_PENDING struct_thermal_native_v2_explicit6 PENDING)
+    if(CHIPCAE_RB1_STABLE_IDS_FILE)
+        struct_test(native_v2_RB1_source_ID_PENDING struct_thermal_native_v2_explicit6 PENDING)
+    else()
+        struct_test(native_v2_RB1_inventory_missing cmake
+            -Dprogram=$<TARGET_FILE:struct_thermal_native_v2_explicit6>
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/rb1_inventory_missing.cmake")
+        set_tests_properties(struct_thermal_native_v2_RB1_inventory_missing PROPERTIES
+            PASS_REGULAR_EXPRESSION "^-- signed RB1 inventory missing\n$")
+    endif()
     add_executable(struct_thermal_native_v2_parse tests/native_v2_parse.cpp)
     target_link_libraries(struct_thermal_native_v2_parse PRIVATE chipcae::struct_thermal)
     chipcae_set_warnings(struct_thermal_native_v2_parse)
