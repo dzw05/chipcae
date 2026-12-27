@@ -33,8 +33,10 @@ Source intersections retain both geometric and cell-center load moments.
 
 Deviations and limits: partitioning uses original-cell tiles rather than maximal
 merged patch blocks; axes are stored per background block, not flattened offsets.
-Face and byte preflight uses conservative bounds (six face incidences per cell)
-and may skip requests that an exact count would admit. Budget applies to refined
+Face and byte preflight uses a conservative face bound of six boundary faces per
+cell plus one face per distinct cell pair (6n + n(n-1)/2, quadratic in n) and may
+skip requests that an exact count would admit. A bound that overflows size_t is
+rejected as an overflow error, not skipped. Budget applies to refined
 candidate storage; baseline preservation still needs memory. Face plane grouping
 uses sorted interval scans and can have quadratic cost on large planes. Source
 planning scans source/cell pairs. No million-cell scaling or complete process

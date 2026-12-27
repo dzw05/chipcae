@@ -18,7 +18,9 @@ TransitionsV1 build_transitions(const PatchMeshV1& m) {
         const auto u = (d + 1) % 3, v = (d + 2) % 3;
         for (auto& [x, sides] : planes) {
             (void)x;
-            // Sweep tangential intervals; only active overlapping strips are compared.
+            // The inner side is sorted by lo[u] so its scan stops at the first cell past
+            // a.hi[u]. The outer side is sorted only to keep face order deterministic;
+            // its order does not bound the scan.
             auto order = [&](std::size_t a, std::size_t b) {
                 return m.cells[a].box.lo[u] < m.cells[b].box.lo[u];
             };

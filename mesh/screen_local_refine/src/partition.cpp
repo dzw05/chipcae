@@ -202,9 +202,12 @@ PatchMeshV1 build_patch(const PatchInputV1& in) {
         auto faces = saturated_add(saturated_mul(count, 6), pairs);
         auto bytes = saturated_add(saturated_mul(count, sizeof(Cell)),
                                    saturated_mul(faces, sizeof(Face) + 2 * sizeof(std::size_t)));
+        // A saturated bound is not representable, so it is an overflow rejection
+        // rather than a budget skip, whatever the budgets are.
         if (faces == std::numeric_limits<std::size_t>::max() ||
-            bytes == std::numeric_limits<std::size_t>::max() || count > in.cell_budget ||
-            faces > in.face_budget || bytes > in.byte_budget) {
+            bytes == std::numeric_limits<std::size_t>::max())
+            throw std::overflow_error("preflight face/byte bound overflow");
+        if (count > in.cell_budget || faces > in.face_budget || bytes > in.byte_budget) {
             base.skipped = true;
             base.reason = "preflight cell/face/byte budget exceeded (conservative face bound)";
             return base;

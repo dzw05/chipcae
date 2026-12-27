@@ -32,11 +32,18 @@ ProjectionV1 project_sources(const PatchMeshV1& mesh, const std::vector<Source>&
                 double lo = std::max(sources[s].box.lo[d], mesh.cells[c].box.lo[d]),
                        hi = std::min(sources[s].box.hi[d], mesh.cells[c].box.hi[d]);
                 e.volume *= std::max(0.0, hi - lo);
-                e.center[d] = lo + (hi - lo) / 2;
             }
             if (!std::isfinite(e.volume))
                 return {};
             if (e.volume > 0) {
+                // The intersection centroid exists only for a kept, positive overlap.
+                for (std::size_t d = 0; d < 3; ++d) {
+                    double lo = std::max(sources[s].box.lo[d], mesh.cells[c].box.lo[d]),
+                           hi = std::min(sources[s].box.hi[d], mesh.cells[c].box.hi[d]);
+                    e.center[d] = lo + (hi - lo) / 2;
+                    if (!std::isfinite(e.center[d]))
+                        return {};
+                }
                 out.entries.push_back(e);
                 density.push_back(sources[s].density);
                 Vec center;
@@ -66,8 +73,11 @@ ProjectionV1 project_sources(const PatchMeshV1& mesh, const std::vector<Source>&
                 double p = data(i, 0) * data(i, 1);
                 data(i, 1) = p;
                 for (int d = 0; d < 3; ++d) {
-                    data(i, 8 + d) = p * data(i, 5 + d);
-                    data(i, 5 + d) = p * data(i, 2 + d);
+                    // Read both centers before writing either moment back.
+                    const double cell_center = data(i, 5 + d);
+                    const double overlap_center = data(i, 2 + d);
+                    data(i, 8 + d) = p * cell_center;
+                    data(i, 5 + d) = p * overlap_center;
                 }
             });
         Kokkos::deep_copy(h, data);

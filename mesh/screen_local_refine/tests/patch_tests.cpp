@@ -1,14 +1,18 @@
 #include <Kokkos_Core.hpp>
 #include <algorithm>
 #include <bit>
+#include <cctype>
 #include <chipcae/mesh/screen_local_refine/v1.hpp>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <fstream>
 #include <iostream>
 #include <limits>
 #include <set>
+#include <string>
 #include <sys/resource.h>
+#include <vector>
 using namespace chipcae::mesh::screen_local_refine;
 namespace {
 int failures = 0, cases = 0;
@@ -68,6 +72,38 @@ void coverage(const PatchMeshV1& m) {
                     ++count;
             check(count == 1, "each atomic region covered once");
         }
+}
+// Reads the integer quadruples of one key in fixtures/rational-vectors.json.
+std::vector<std::array<std::size_t, 4>> fixture_quads(const std::string& key) {
+    std::ifstream f(std::string(SCREEN_LOCAL_REFINE_FIXTURE_DIR) + "/rational-vectors.json");
+    const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    std::vector<std::array<std::size_t, 4>> out;
+    auto at = text.find("\"" + key + "\"");
+    if (at == std::string::npos || (at = text.find('[', at)) == std::string::npos)
+        return out;
+    std::vector<std::size_t> values;
+    int depth = 0;
+    for (std::size_t p = at; p < text.size(); ++p) {
+        const char ch = text[p];
+        if (ch == '[')
+            ++depth;
+        else if (ch == ']') {
+            if (--depth == 0)
+                break;
+        } else if (std::isdigit(static_cast<unsigned char>(ch))) {
+            std::size_t v = 0;
+            while (p < text.size() && std::isdigit(static_cast<unsigned char>(text[p])))
+                v = v * 10 + static_cast<std::size_t>(text[p++] - '0');
+            --p;
+            values.push_back(v);
+        } else if (ch != ',' && !std::isspace(static_cast<unsigned char>(ch)))
+            return {};
+    }
+    if (depth != 0 || values.size() % 4)
+        return {};
+    for (std::size_t n = 0; n < values.size(); n += 4)
+        out.push_back({values[n], values[n + 1], values[n + 2], values[n + 3]});
+    return out;
 }
 void reject(const PatchInputV1& in, const std::string& why) {
     const auto m = build_patch(in);
@@ -174,6 +210,22 @@ void run() {
         r.face_budget = std::numeric_limits<std::size_t>::max();
         r.byte_budget = 32 * sizeof(Cell) + 192 * (sizeof(Face) + 2 * sizeof(std::size_t));
         check(build_patch(r).skipped, "perpendicular strips exceed byte budget");
+        // A face bound that saturates size_t is an overflow, not a budget skip,
+        // even when every budget is unlimited.
+        r = input();
+        r.blocks = {{2, 0, 7, "a", {{{0, 1}, {0, 1}, {0, 1}}}}};
+        r.selections = {{{0, 0, 0}, {1, 1, 1}}};
+        r.step = {1e-4, 1e-4, 1e-4};
+        reject(r, "saturated preflight bound");
+        check(!build_patch(r).skipped, "saturated preflight bound is not a skip");
+        // A failure after earlier tiles were already emitted returns no partial mesh:
+        // block a yields eight cells before block b's axis cannot advance.
+        r = input();
+        r.blocks = {{2, 0, 7, "a", {{{0, 8}, {0, 1}, {0, 1}}}},
+                    {3, 0, 7, "b", {{{1e16, 1e16 + 8}, {0, 1}, {0, 1}}}}};
+        r.selections = {{{0, 0, 0}, {8, 1, 1}}, {{1e16, 0, 0}, {1e16 + 8, 1, 1}}};
+        r.step = {1, 1, 1};
+        reject(r, "failure after partial tile output");
         PatchMeshV1 target;
         target.ok = true;
         target.cells = {{{{0, 0, 0}, {2, 2, 2}}, 0, 0, 0, false}};
@@ -356,17 +408,18 @@ void run() {
     in.blocks[0].axes = {{{0, 1, 2}, {0, 1, 2, 3}, {0, 1, 2, 3, 4}}};
     m = build_patch(in);
     check(m.ok && m.cells.size() == 24, "non-square grid retains all 24 cells");
-    for (std::size_t j = 0; j < 3; ++j)
-        for (std::size_t i = 0; i < 2; ++i)
-            for (std::size_t k = 0; k < 4; ++k) {
-                const auto c = (j * 2 + i) * 4 + k;
-                auto it = std::find_if(
-                    m.cells.begin(), m.cells.end(), [&](const Cell& v) { return v.local == c; });
-                check(it != m.cells.end() && exact(it->box.lo[0], static_cast<double>(i)) &&
-                          exact(it->box.lo[1], static_cast<double>(j)) &&
-                          exact(it->box.lo[2], static_cast<double>(k)) && it->original == c,
-                      "c=(j*nx+i)*nz+k forward/backward including 4 and 8");
-            }
+    // Expected [i, j, k, c] come from the generated rational fixture, not this file.
+    const auto expected = fixture_quads("non_square");
+    check(expected.size() == 24, "fixture provides 24 non-square indices");
+    for (const auto& q : expected) {
+        const std::size_t i = q[0], j = q[1], k = q[2], c = q[3];
+        auto it = std::find_if(
+            m.cells.begin(), m.cells.end(), [&](const Cell& v) { return v.local == c; });
+        check(it != m.cells.end() && exact(it->box.lo[0], static_cast<double>(i)) &&
+                  exact(it->box.lo[1], static_cast<double>(j)) &&
+                  exact(it->box.lo[2], static_cast<double>(k)) && it->original == c,
+              "c=(j*nx+i)*nz+k forward/backward including 4 and 8");
+    }
     start("invalid_inputs");
     for (double bad : {0.0,
                        -1.0,
