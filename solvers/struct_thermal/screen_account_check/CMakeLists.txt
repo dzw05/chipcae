@@ -39,4 +39,8 @@ if(CHIPCAE_BUILD_TESTS)
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/review_r3.py
       $<TARGET_FILE:screen_account_check_cli>)
   set_tests_properties(screen_account_check_review_r3 PROPERTIES TIMEOUT 120 LABELS "screen;M3;tierA;numerical")
+  add_test(NAME screen_account_check_review_r4
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/review_r4.py
+      $<TARGET_FILE:screen_account_check_cli>)
+  set_tests_properties(screen_account_check_review_r4 PROPERTIES TIMEOUT 120 LABELS "screen;M3;tierA;numerical")
 endif()

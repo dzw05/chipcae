@@ -49,7 +49,13 @@ def assert_nonempty_mutation(f):
 def checked_run(runner, exe, required):
     from harness_integrity import inventory
     completed = []
-    failures = runner(exe, completed)
+    try:
+        failures = runner(exe, completed)
+    except Exception as error:  # a crashing suite must still yield a summary and count as failed
+        print(json.dumps(dict(suite=getattr(runner, '__module__', '?'),
+                              suite_error=f'{type(error).__name__}: {error}',
+                              completed=len(completed), required=len(required))), flush=True)
+        return max(1, len(set(required) - set(completed)))
     inventory(required, completed)
     assert type(failures) is int and failures >= 0
     return failures
