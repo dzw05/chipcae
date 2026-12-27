@@ -61,7 +61,7 @@ add_subdirectory(apps/chipcae-solve)
 # Product libraries; each leaf keeps its test registration behind BUILD_TESTS.
 add_subdirectory(apps/chipcae-screen/native)
 target_link_libraries(chipcae-jobmgr PRIVATE
-    screen_ledger chipcae::screen_receipt chipcae_screen_native)
+    screen_ledger chipcae::screen_receipt chipcae_screen_native screen_power_rules_v1)
 
 if(CHIPCAE_BUILD_GUI)
     add_subdirectory(gui)

@@ -1,11 +1,16 @@
 #include "screen_adapters.hpp"
 
 #include "native.hpp"
+#include "power_rules.hpp"
+#include "sha256_stream.hpp"
 #include "verified_submission_v1.hpp"
 
+#include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <fcntl.h>
 #include <spawn.h>
+#include <sys/stat.h>
 #include <system_error>
 #include <thread>
 #include <unistd.h>
@@ -13,22 +18,131 @@
 extern char** environ;
 
 namespace chipcae::screen {
-Adapters production_adapters(const std::filesystem::path& root) {
-    Adapters adapters;
-    adapters.capability = [](const Json&) -> Json {
-        // Report the product declaration verbatim. Ledger still requires a complete,
-        // independently verified capability lock before admitting a submission.
-        return parse_strict(native_v1::capabilities());
-    };
-    adapters.source = [](const Json&) -> Json {
+namespace {
+constexpr std::size_t source_budget = 1048576;
+
+bool lower_hex64(const std::string& value) {
+    return value.size() == 64 && std::all_of(value.begin(), value.end(), [](char ch) {
+               return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
+           });
+}
+
+[[noreturn]] void original_unreadable() {
+    throw Rejection("INTEGRITY_FAILED",
+                    "file",
+                    "source",
+                    "/source_hash",
+                    "upstream original missing or unreadable");
+}
+
+struct Fd {
+    int fd = -1;
+    ~Fd() {
+        if (fd >= 0)
+            ::close(fd);
+    }
+};
+
+// Read-only lookup of an upstream original by content hash (request 36f2479e §2/§5).
+// No writes, no Store, no writer.lock; the path is the configured root plus a
+// format-checked digest only.
+Json read_original(const std::filesystem::path& original_root, const Json& c) {
+    if (original_root.empty())
         throw Rejection("UNSUPPORTED",
                         "file",
                         "source",
                         "/source_hash",
                         "trusted upstream original lookup unavailable");
+    const auto hash = c.contains("source_hash") && c.at("source_hash").is_string()
+                          ? c.at("source_hash").as<std::string>()
+                          : std::string{};
+    if (!lower_hex64(hash))
+        throw Rejection(
+            "INPUT_INVALID", "file", "source", "/source_hash", "source_hash is not 64 lower hex");
+    Fd base, area, file;
+    base.fd = ::open(original_root.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (base.fd < 0)
+        original_unreadable();
+    area.fd = ::openat(base.fd, "sha256", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (area.fd < 0)
+        original_unreadable();
+    file.fd = ::openat(area.fd, hash.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (file.fd < 0)
+        original_unreadable();
+    struct stat info {};
+    if (::fstat(file.fd, &info) != 0 || !S_ISREG(info.st_mode))
+        original_unreadable();
+    jobmgr::detail::Sha256 digest;
+    std::size_t total = 0;
+    char block[65536];
+    for (;;) {
+        const auto got = ::read(file.fd, block, sizeof block);
+        if (got < 0) {
+            if (errno == EINTR)
+                continue;
+            original_unreadable();
+        }
+        if (got == 0)
+            break;
+        total += static_cast<std::size_t>(got);
+        if (total > source_budget)
+            throw Rejection("BUDGET_EXCEEDED",
+                            "file",
+                            "source",
+                            "/source_hash",
+                            "upstream original exceeds 1 MiB input budget");
+        digest.update(block, static_cast<std::size_t>(got));
+    }
+    if (digest.hex_final() != hash)
+        throw Rejection("INTEGRITY_FAILED",
+                        "file",
+                        "source",
+                        "/source_hash",
+                        "upstream original digest differs");
+    Json out = Json::object();
+    out["source_hash"] = hash;
+    out["input_bytes"] = total;
+    return out;
+}
+} // namespace
+
+Adapters production_adapters(const std::filesystem::path& root,
+                             const std::filesystem::path& original_root) {
+    Adapters adapters;
+    adapters.capability = [](const Json& c) -> Json {
+        // Gate 1: only the structured Cartesian method may be described; every other
+        // method stays closed here. The declaration is reported verbatim (unsigned),
+        // so Ledger still rejects it until a real dual-signed lock exists.
+        const auto method = c.contains("method") && c.at("method").is_string()
+                                ? c.at("method").as<std::string>()
+                                : std::string{};
+        if (method != "cc_struct_tpfa/1")
+            throw Rejection("UNSUPPORTED",
+                            "method",
+                            method,
+                            "/method",
+                            "only cc_struct_tpfa/1 is admitted to production preview");
+        return parse_strict(native_v1::capabilities());
     };
-    // Validator, planner, preview authority and result/exit observers are absent.
-    // Ledger's existing missing-adapter gates reject rather than trust wire data.
+    adapters.validate = [](const Json& c) -> Json {
+        // Gate 2: the separate small screen-power/1 library, validate operation only.
+        Json request = Json::object();
+        request["schema"] = "screen-power/1";
+        request["checker_lock_sha256"] = c.at("checker_lock_sha256");
+        request["case"] = c.at("case");
+        Json edit = Json::object();
+        edit["op"] = "validate";
+        request["edit"] = std::move(edit);
+        std::string wire;
+        request.dump(wire);
+        return parse_strict(power_rules_v1(wire));
+    };
+    adapters.source = [original_root](const Json& c) -> Json {
+        // Gate 3: content-checked read-only upstream original.
+        return read_original(original_root, c);
+    };
+    // Planner, preview authority and result/exit observers stay absent (planner waits
+    // for #566); Ledger's existing missing-adapter gates reject rather than trust wire data.
 #ifdef __linux__
     adapters.launch_start = [root](int material, int authority, int start) -> long {
         // Move sources above the child descriptor range before any dup actions.
