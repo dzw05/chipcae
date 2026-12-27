@@ -293,6 +293,17 @@ if(CHIPCAE_BUILD_TESTS)
  endforeach()
 endif()
 
+add_library(desktop_preview_sink document/PreviewSinkV1.cpp)
+target_link_libraries(desktop_preview_sink PUBLIC Qt6::Core)
+if(CHIPCAE_BUILD_TESTS)
+    add_executable(preview_sink_test document/identity_tests/preview_sink_test.cpp)
+    target_link_libraries(preview_sink_test PRIVATE desktop_preview_sink)
+    foreach(mode preview reply submit failclosed)
+        add_test(NAME preview_sink_${mode} COMMAND preview_sink_test ${mode})
+        set_tests_properties(preview_sink_${mode} PROPERTIES TIMEOUT 30 LABELS "desktop;tierA")
+    endforeach()
+endif()
+
 # Regression: the original source must remain readable.
 if(CHIPCAE_BUILD_TESTS)
 add_executable(identity_unread_source_test document/identity_tests/unread_source_test.cpp)
