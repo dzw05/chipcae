@@ -2245,7 +2245,7 @@ struct Parser {
             } else
                 definition.valid = false;
         }
-        if (name == "PadstackPadDef" && parent == "PadStackDef") {
+        if (name == "PadstackPadDef" && parent == "PadStackDef" && !padstack.empty()) {
             const auto slot = model.report.unsupported.size();
             model.report.unsupported.push_back({"IMPORT_UNSUPPORTED_ELEMENT", name, line_number()});
             annotate_report(slot, name, a, parent);

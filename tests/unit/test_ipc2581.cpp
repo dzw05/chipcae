@@ -479,6 +479,27 @@ static bool geometry_acceptance() {
         check(evidence("<PickupPoint x='0' y='0'/>", "<Package name='P'/>") != "pickup-point",
               "duplicate package must block pickup evidence");
     });
+    run("ipc_padstack_empty_owner_geometry", [&] {
+        // A PadStackDef without a name must not lend an empty owner to its
+        // PadstackPadDef geometry; otherwise Pads lacking padstackDefRef match it.
+        const std::string defs =
+            "<DictionaryStandard><EntryStandard id='C'><Circle diameter='0.1'/>"
+            "</EntryStandard></DictionaryStandard><PadStackDef>"
+            "<PadstackPadDef layerRef='F.Cu'><Location x='0' y='0'/>"
+            "<StandardPrimitiveRef id='C'/></PadstackPadDef></PadStackDef>";
+        const auto m =
+            geometry_xml("<Pad><Location x='5' y='7'/><StandardPrimitiveRef id='C'/></Pad>", defs);
+        bool compared = false;
+        for (const auto& g : m.report.geometry_checks)
+            compared |= g.context.find("compared=") != std::string::npos &&
+                        g.context.find("compared=0") == std::string::npos;
+        check(!compared, "empty-owner padstack geometry is never compared with a Pad");
+        present(m, "PadstackPadDef");
+        std::size_t refs = 0;
+        for (const auto& u : m.report.unsupported)
+            refs += u.element == "StandardPrimitiveRef";
+        check(refs == 1, "one StandardPrimitiveRef diagnostic per definition reference");
+    });
     run("ipc_padstack_conflict_evidence", [&] {
         const std::string defs =
             "<DictionaryStandard><EntryStandard id='C'><Circle diameter='0.1'/>"
