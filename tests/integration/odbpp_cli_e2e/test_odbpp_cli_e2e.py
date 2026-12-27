@@ -402,9 +402,23 @@ def main():
         spacing = min(layer['thickness'] for layer in mesh_stack['layers'])
         for layer in mesh_stack['layers']:
             layer['n_elem_min'] = math.ceil(layer['thickness'] / spacing)
-            layer['grading'] = 1.0
+            layer['grading'] = 1  # required by schema/src/stack.cpp; 1 = uniform, as in examples/*.json
         mesh_path = root / 'odb/mesh.stack.json'
         write(mesh_path, mesh_stack)
+        no_grading = copy.deepcopy(mesh_stack)
+        for layer in no_grading['layers']:
+            del layer['grading']
+        no_grading_path = root / 'odb/mesh.no-grading.stack.json'
+        write(no_grading_path, no_grading)
+        rejected = subprocess.run(
+            [str(previewer), str(no_grading_path), '-o', str(root / 'preview-no-grading'),
+             '--nx', '4', '--ny', '4', '--levels', '0', '--max-ratio', '100'],
+            cwd=root, capture_output=True, text=True, timeout=600)
+        assert rejected.returncode != 0, ('preview accepted a stack without grading',
+                                          rejected.stdout, rejected.stderr)
+        assert 'grading' in rejected.stdout + rejected.stderr, (rejected.stdout, rejected.stderr)
+        assert not list(root.glob('preview-no-grading*.vtkhdf')), 'rejected stack wrote output'
+        print(f'negative preview without grading: exit={rejected.returncode}', flush=True)
         result = run_step('odb/preview', [previewer, mesh_path, '-o', root / 'preview',
                           '--nx', '4', '--ny', '4', '--levels', '0', '--max-ratio', '100'], root)
         meshes = list(root.glob('preview*.vtkhdf'))
