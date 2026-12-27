@@ -22,6 +22,8 @@ if(CHIPCAE_BUILD_TESTS)
   endif()
   add_executable(screen_audit_review_regression tests/review_regression.cpp)
   target_link_libraries(screen_audit_review_regression PRIVATE screen_audit_v1)
+  target_include_directories(screen_audit_review_regression PRIVATE ${HDF5_INCLUDE_DIRS})
+  target_link_libraries(screen_audit_review_regression PRIVATE ${HDF5_LIBRARIES})
   add_test(NAME screen_audit_review_regression COMMAND screen_audit_review_regression)
   set_tests_properties(screen_audit_review_regression PROPERTIES TIMEOUT 30
     LABELS "screen;struct_thermal;tierA;numerical")

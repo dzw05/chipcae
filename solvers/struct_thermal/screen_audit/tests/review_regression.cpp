@@ -1,6 +1,7 @@
 #include "chipcae/solvers/struct_thermal/screen_audit/structured_v1.hpp"
 
 #include <algorithm>
+#include <hdf5.h>
 #include <bit>
 #include <chrono>
 #include <cmath>
@@ -90,6 +91,89 @@ bool finish_atomicity_regression() {
         std::cout << "PASS finish preserves empty and existing arrays on failure\n";
     return passed;
 }
+
+bool review_61828d4d_regressions() {
+    // Review 61828d4d follow-ups: lock the behaviour each MUST questioned.
+    bool passed = true;
+    auto fail = [&](const char* what) {
+        std::cerr << "FAIL review 61828d4d: " << what << "\n";
+        passed = false;
+    };
+    // MUST-1: exact alias rejected; abutting (disjoint) buffers accepted.
+    std::array<double, 8> buf{0, 1, 2, 3, 4, 5, 6, 7};
+    for (bool forward : {false, true}) {
+        if (!permute({2, 2, 1}, std::span<const double>(buf.data(), 4), forward,
+                     std::span<double>(buf.data(), 4)))
+            fail("permute accepted in == out");
+        if (permute({2, 2, 1}, std::span<const double>(buf.data(), 4), forward,
+                    std::span<double>(buf.data() + 4, 4)) ||
+            permute({2, 2, 1}, std::span<const double>(buf.data() + 4, 4), forward,
+                    std::span<double>(buf.data(), 4)))
+            fail("permute rejected abutting disjoint buffers");
+    }
+    // MUST-2: exact mirrors are the long double side fluxes, not rounded doubles.
+    for (auto [a, b, u, v] : {std::array<double, 4>{3, 7, .1, .7},
+                              std::array<double, 4>{1e-3, 5e2, 1. / 3, 2. / 3}}) {
+        const auto r = recover_internal(a, b, u, v);
+        if (r.exact_lo != static_cast<long double>(a) * (static_cast<long double>(u) - r.exact_xf) ||
+            r.exact_hi != static_cast<long double>(b) * (static_cast<long double>(v) - r.exact_xf) ||
+            r.out_lo_W != static_cast<double>(r.exact_lo) ||
+            r.out_hi_W != static_cast<double>(r.exact_hi))
+            fail("recover_internal exact mirrors");
+    }
+    // MUST-5: overlong four-byte UTF-8 key rejected.
+    std::string digest;
+    if (!canonical_digest("test", "{\"\xf0\x80\x80\x80\":1}", digest) ||
+        !canonical_digest("test", "{\"\xf0\x8f\xbf\xbf\":1}", digest))
+        fail("overlong four-byte UTF-8 accepted");
+    // MUST-4: a finished sink holds no open dataset handles.
+    const auto file =
+        std::filesystem::temp_directory_path() /
+        ("audit-handles-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".h5");
+    {
+        Error error;
+        auto sink = make_hdf5_sink(file.string(), 7, error);
+        const std::array<std::size_t, 1> shape{2};
+        const std::array<std::byte, 2> bytes{std::byte{1}, std::byte{2}};
+        std::vector<LogicalArrayV1> arrays;
+        if (error || !sink || sink->begin("/a", "u1", shape) || sink->begin("/b", "u1", shape) ||
+            sink->write("/a", 0, bytes) || sink->write("/b", 0, bytes) || sink->finish(arrays))
+            fail("sink handle regression setup");
+        else if (H5Fget_obj_count(H5F_OBJ_ALL, H5F_OBJ_DATASET) != 0)
+            fail("finished sink still holds open dataset handles");
+        else if (!sink->begin("/c", "u1", shape))
+            fail("finished sink accepted a new dataset");
+    }
+    std::filesystem::remove(file);
+    // MUST-7: each overflow scenario reaches its specific guard.
+    const std::array<double, 2> unit{0, 1}, large{0, 1e200};
+    const std::array<SourceBoxV1, 1> one{{{{0, 0, 0}, {2e200, 2e200, 2e200}, 1}}};
+    const std::array<SourceInjectionV1, 1> none{{{0, 0, 0}}};
+    struct Case {
+        std::array<std::span<const double>, 3> axes;
+        double density;
+        const char* reason;
+    };
+    for (const auto& c : {Case{{large, large, unit}, 1, "nonfinite derived volume"},
+                          Case{{large, unit, unit}, 1e200, "nonfinite derived power or moment"}}) {
+        auto box = one;
+        box[0].density_W_m3 = c.density;
+        unsigned callbacks = 0;
+        const auto e = source_intersections(c.axes, box, none, [&](const SourceIntersectionV1&) -> Error {
+            ++callbacks;
+            return {};
+        });
+        if (e.reason != c.reason || callbacks) {
+            std::cerr << "  got stage=" << e.stage << " reason=" << e.reason << "\n";
+            fail(c.reason);
+        }
+    }
+    if (passed)
+        std::cout << "PASS review 61828d4d: alias/abut, exact mirrors, overlong UTF-8, "
+                     "sink handles, overflow guards\n";
+    return passed;
+}
 } // namespace
 
 int main() {
@@ -97,6 +181,8 @@ int main() {
     const bool finish_passed = finish_atomicity_regression();
     if (!key_order_passed || !finish_passed)
         return 45;
+    if (!review_61828d4d_regressions())
+        return 46;
     for (bool reverse : {false, true}) {
         const auto face =
             reverse ? recover_internal(1e40, 1, 0, 1e40) : recover_internal(1, 1e40, 1e40, 0);

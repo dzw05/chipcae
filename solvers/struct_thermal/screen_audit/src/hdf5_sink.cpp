@@ -248,6 +248,7 @@ public:
             return fail("file flush failed");
         arrays = std::move(collected);
         finished = true;
+        datasets.clear(); // release dataset handles; digests are already collected
         return {};
     }
 };

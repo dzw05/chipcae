@@ -248,6 +248,8 @@ Error replay_and_recover(const StructuredProductionViewV1& v,
                 v.boundary.end(),
                 std::pair{f.lo, static_cast<unsigned char>(f.side)},
                 [](const auto& x, const auto& key) { return std::pair{x.cv, x.side} < key; });
+            if (b == v.boundary.end() || b->cv != f.lo || b->side != f.side)
+                return Error{"replay", "missing boundary"};
             e.boundary_diag_difference = b->diag - value.diag;
             e.boundary_rhs_difference = b->rhs - value.rhs;
             add(r.side_W[f.side - 1], side_correction[f.side - 1], e.out_lo_W);
