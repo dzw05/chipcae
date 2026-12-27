@@ -903,9 +903,40 @@ Expected<AttributedMapping> map_traces_attributed(const StackModel& stack,
     if (!mapping)
         return mapping.error();
     if (!input.sources.empty()) {
-        mapping = map_traces(stack, poly, columns, conductivity, grid, kind, raw_layout);
-        if (!mapping)
-            return mapping.error();
+        // Observer rings split sweep intervals, so the observation pass is not the formal
+        // product. Keep the plain pass as formal and prove the observed copper agrees
+        // with it under the mapping gate (acceptance.md:118) before using ownership.
+        auto formal = map_traces(stack, poly, columns, conductivity, grid, kind, raw_layout);
+        if (!formal)
+            return formal.error();
+        const auto& seen = mapping.value();
+        const auto& kept = formal.value();
+        if (seen.projection.fraction.size() != kept.projection.fraction.size() ||
+            seen.layer_volume.size() != kept.layer_volume.size())
+            return Error{"trace_mapping", "observation pass changed mapping cardinality"};
+        constexpr Real gate = 1e-12;
+        const auto relative = [](Real a, Real b) -> Real {
+            if (!std::isfinite(a) || !std::isfinite(b))
+                return std::numeric_limits<Real>::infinity();
+            if (a == b)
+                return 0;
+            if (a == 0 || b == 0)
+                return std::numeric_limits<Real>::infinity(); // zero copper must stay zero
+            return std::abs(a - b) / std::max(std::abs(a), std::abs(b));
+        };
+        Real worst = 0;
+        for (std::size_t c = 0; c < kept.projection.fraction.size(); ++c)
+            worst =
+                std::max(worst, relative(seen.projection.fraction[c], kept.projection.fraction[c]));
+        for (std::size_t l = 0; l < kept.layer_volume.size(); ++l)
+            worst = std::max(worst, relative(seen.layer_volume[l], kept.layer_volume[l]));
+        if (!(worst <= gate))
+            return Error{"trace_mapping",
+                         "observation pass copper differs from formal mapping beyond 1e-12"};
+        result.observer_cells_checked = kept.projection.fraction.size();
+        result.observer_layers_checked = kept.layer_volume.size();
+        result.observer_max_relative = worst;
+        mapping = std::move(formal);
     }
     result.mapping = std::move(mapping.value());
     for (const auto& hole : result.holes) {

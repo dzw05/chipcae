@@ -91,6 +91,33 @@ int main() try {
           "source observers changed formal mapping");
     for (const auto& hole : sources.value().holes)
         close(hole.consumed_m3, .75);
+    // The observation pass is checked against the formal pass with the mapping gate
+    // (docs/product/screen_revision_criteria/acceptance.md:118), never just overwritten.
+    check(sources.value().observer_cells_checked == plain.value().projection.fraction.size() &&
+              sources.value().observer_layers_checked == plain.value().layer_volume.size() &&
+              std::isfinite(sources.value().observer_max_relative) &&
+              sources.value().observer_max_relative <= 1e-12,
+          "observation pass not checked against formal mapping");
+    check(result.observer_cells_checked == 0 && result.observer_layers_checked == 0,
+          "single pass reported an observation comparison");
+    {
+        // A pre-union source whose edges cross the formal rings on a non-dyadic grid.
+        auto skew = observed;
+        PolysetLayer shape{"L1", {0}, {}};
+        shape.coordinates = {1, 0, 3, 1, 1, 3};
+        shape.ring_offsets.push_back(3);
+        skew.sources[0] = {std::move(shape), 0};
+        const Grid odd{{0, .1, .3, .7, 1.1, 1.3, 16}, {0, .3, .7, 1}, {0, 1}};
+        const auto formal = map_traces(stack, poly, {}, k, odd, Kind::diag3, "synthetic");
+        const auto skewed =
+            map_traces_attributed(stack, poly, {}, k, odd, Kind::diag3, "synthetic", skew);
+        check(bool(formal) && bool(skewed) &&
+                  skewed.value().mapping.signature == formal.value().signature &&
+                  skewed.value().observer_cells_checked ==
+                      formal.value().projection.fraction.size() &&
+                  skewed.value().observer_max_relative <= 1e-12,
+              "skewed observer changed or skipped formal mapping check");
+    }
     observed.sources[0].hole = 8;
     check(!map_traces_attributed(stack, poly, {}, k, grid, Kind::diag3, "synthetic", observed),
           "invalid observer owner accepted");

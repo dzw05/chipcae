@@ -38,6 +38,13 @@ struct AttributedMapping {
     std::size_t repeated_ids = 0, repeated_ring_owners = 0;
     std::size_t one_to_many = 0, duplicated_holes = 0, unassigned_holes = 0;
     Real shared_m3 = 0, unowned_m3 = 0;
+    // With pre-union sources, ownership is integrated in an observation pass whose
+    // observer rings add sweep events. The formal mapping always comes from the plain
+    // pass; the observation pass must match it per cell and per layer within the
+    // mapping gate (relative copper volume <= 1e-12, zero copper exactly zero) or the
+    // attribution fails. Counts stay zero when no observation pass was needed.
+    std::size_t observer_cells_checked = 0, observer_layers_checked = 0;
+    Real observer_max_relative = 0;
 };
 // Observe the existing clipping sweep. Owner volumes intersect actual occupied
 // copper; shared copper is reported, never silently divided between identities.
