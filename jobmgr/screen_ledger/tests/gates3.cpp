@@ -4,6 +4,7 @@
 
 #include <fstream>
 #include <iostream>
+#include <sys/stat.h>
 #include <unistd.h>
 using namespace chipcae::screen;
 // Test-only link substitutes: no solver, signatures or production authority.
@@ -39,6 +40,13 @@ int main(int argc, char** argv) {
             std::ofstream out(file);
             out << (mode == "mismatch" ? "changed" : bytes);
         }
+        if (mode == "fifo") {
+            // Review MUST-1: a FIFO at the original's path must be rejected, not block open().
+            std::filesystem::remove(file);
+            if (::mkfifo(file.c_str(), 0600) != 0)
+                throw std::runtime_error("mkfifo failed");
+            ::alarm(5); // a blocking open never returns; SIGALRM turns the hang into a red failure
+        }
         if (mode == "symlink") {
             std::filesystem::rename(file, root / "original");
             std::filesystem::create_symlink(root / "original", file);
@@ -48,7 +56,7 @@ int main(int argc, char** argv) {
         Json command = Json::object();
         command["source_hash"] = mode == "invalid" ? "../escape" : hash;
         std::string expected;
-        if (mode == "mismatch" || mode == "symlink")
+        if (mode == "mismatch" || mode == "symlink" || mode == "fifo")
             expected = "INTEGRITY_FAILED";
         if (mode == "oversize")
             expected = "BUDGET_EXCEEDED";

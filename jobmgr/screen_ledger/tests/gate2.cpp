@@ -23,6 +23,26 @@ int main(int argc, char** argv) {
         std::cerr << mode << ": validator missing or planner installed\n";
         return 1;
     }
+    if (mode == "missing_lock") {
+        // Review SHOULD: a request without checker_lock_sha256 is INPUT_INVALID, not a json error.
+        Json bare = Json::object();
+        bare["case"] = Json::object();
+        try {
+            adapters.validate(bare);
+        } catch (const Rejection& error) {
+            if (error.code == "INPUT_INVALID") {
+                std::cout << mode << " PASS\n";
+                return 0;
+            }
+            std::cerr << mode << ": code " << error.code << '\n';
+            return 1;
+        } catch (const std::exception& error) {
+            std::cerr << mode << ": non-Rejection " << error.what() << '\n';
+            return 1;
+        }
+        std::cerr << mode << ": accepted\n";
+        return 1;
+    }
     Json c = Json::object();
     c["checker_lock_sha256"] = mode == "wrong_lock" ? std::string(64, 'b') : locked;
     c["case"] = Json::object();
