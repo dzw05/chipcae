@@ -317,6 +317,7 @@ ResultV1 execute(const J& request) {
         a["outward_W"] = array();
         a["balance_W"] = array();
         std::vector<double> flows;
+        double balance_sum = 0;
         for (std::size_t i = 0; i < rs.size(); ++i) {
             const double layer_flow = (ts[i].as<double>() - ts[i + 1].as<double>()) / rs[i];
             if (!std::isfinite(layer_flow))
@@ -331,14 +332,20 @@ ResultV1 execute(const J& request) {
             pair.push_back(lo);
             pair.push_back(hi);
             a["outward_W"].push_back(pair);
+            // Heat left at layer i's upper face: what enters from layer i minus what
+            // leaves into layer i+1. The top face is the stack boundary, where the
+            // flux leaves through outward_W, so nothing is left there.
             const double balance = i + 1 < flows.size() ? flows[i] - flows[i + 1] : 0.;
             if (!std::isfinite(t0 - t1) || !std::isfinite(balance))
                 return bad("temperatures");
             a["balance_W"].push_back(balance);
+            balance_sum += balance;
         }
-        if (!std::isfinite(flows.back() - flows.front()))
+        // The global balance is the sum of the per-layer balances (q_0 - q_last), so
+        // boundary outward flux plus heat left inside is zero.
+        if (!std::isfinite(balance_sum))
             return bad("temperatures");
-        a["global_balance_W"] = flows.back() - flows.front();
+        a["global_balance_W"] = balance_sum;
     } else if (op == "affine" || op == "sweep") {
         for (const auto* key : {"gradient", "tensor_diag"}) {
             if (!d.at(key).is_array() || d.at(key).size() != 3)

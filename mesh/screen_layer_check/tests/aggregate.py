@@ -91,8 +91,18 @@ def main():
         row['expected']=expected
         row['reject']=reject
         rows.append(row)
+    # balance_W[i] is the heat left at layer i's upper face, q_i - q_{i+1}; the top face
+    # is the stack boundary, so it keeps nothing. global_balance_W is their sum, q_0 - q_last.
+    # z=[0,1,3], k=[2,4], A=1: R=[0.5,0.5], q=[(304-301)/0.5,(301-300)/0.5]=[6,2],
+    # balance=[6-2,0]=[4,0], global=4=6-2; boundary outward -6+2=-4 plus 4 left inside is 0.
     regression('review.series.discontinuous','series.1',dict(temperatures=[304,301,300]),
-        dict(outward_W=[[-6,6],[-2,2]],balance_W=[4,0],global_balance_W=-4))
+        dict(outward_W=[[-6,6],[-2,2]],balance_W=[4,0],global_balance_W=4))
+    # z=[0,1,3,4], k=[2,4,1], A=1: R=[0.5,0.5,1], q=[6/0.5,2/0.5,1/1]=[12,4,1],
+    # balance=[8,3,0], global=11=12-1; boundary outward -12+1=-11 plus 11 inside is 0.
+    regression('review.series.three_layer','series.1',
+        dict(z=[0,1,3,4],k=[2,4,1],material=['a','b','c'],cell_id=[10,20,30],
+             temperatures=[310,304,302,301]),
+        dict(outward_W=[[-12,12],[-4,4],[-1,1]],balance_W=[8,3,0],global_balance_W=11))
     regression('review.layer.wrap','subfaces',dict(left_layer=2**64-1,right_layer=0),
         dict(error_object='right_layer'),True)
     sweep=next(r['case_id'] for r in rows if r['case_id'].startswith('sweep.'))
