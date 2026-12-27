@@ -111,7 +111,10 @@ struct Result {
     Stencil op;
     Field rise, rhs, source_W;
     double reference_K = 0;
-    std::vector<Load> loads; // one per source, in input order
+    // One per source: Problem::sources in input order, then one per surface source in
+    // input order (index sources.size() + m). Overlapping, non-identical surface
+    // rectangles add like overlapping volume sources; identical ones are rejected.
+    std::vector<Load> loads;
     Balance balance;
     int iterations = 0;
     std::size_t levels = 0;

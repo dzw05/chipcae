@@ -18,6 +18,9 @@ mesh::Expected<Problem> assembly_problem(const Problem& input, std::string_view 
         auto boxes = jsoncons::json::parse(text);
         if (!boxes.is_array())
             return mesh::Error{"assembly", "expected array"};
+        // Each box is checked against every cell; bound the array by the existing source limit.
+        if (boxes.size() > detail::max_sources)
+            return mesh::Error{"assembly", "too many boxes"};
         Problem p = input;
         if (!detail::valid_axis(p.x) || !detail::valid_axis(p.y) || !detail::valid_axis(p.z) ||
             p.material.size() != (p.x.size() - 1) * (p.y.size() - 1) * (p.z.size() - 1))

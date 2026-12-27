@@ -17,7 +17,31 @@ bool positive(double x) {
     return x > 0 && std::isfinite(x);
 }
 
-std::optional<mesh::Error> validate(const Problem& p, const Options& o) {
+// Source checks share one intersection budget across user and surface-converted sources.
+std::optional<mesh::Error>
+validate_sources(const Problem& p, std::size_t first, std::size_t& remaining) {
+    const Field* axes[] = {&p.x, &p.y, &p.z};
+    for (std::size_t n = first; n < p.sources.size(); ++n) {
+        const auto& s = p.sources[n];
+        for (int d = 0; d < 3; ++d)
+            if (!(s.lo[d] >= axes[d]->front() && s.hi[d] <= axes[d]->back() && s.lo[d] < s.hi[d]))
+                return mesh::Error{"sources", "source must have positive volume inside the domain"};
+        Patch patch(p, s);
+        auto count = std::size_t(patch.x.end - patch.x.begin) * (patch.y.end - patch.y.begin) *
+                     (patch.z.end - patch.z.begin);
+        if (count > remaining)
+            return mesh::Error{"sources", "too many source intersections"};
+        remaining -= count;
+        const auto density = patch.density;
+        if (!(s.watts >= 0 && std::isfinite(s.watts) && std::isfinite(density)) ||
+            (s.watts > 0 && !(density > 0)))
+            return mesh::Error{"sources", "invalid power or volume"};
+    }
+    return {};
+}
+
+// Everything except the sources; validate_sources() checks those.
+std::optional<mesh::Error> validate_problem(const Problem& p, const Options& o) {
     if (!Kokkos::is_initialized() || Kokkos::is_finalized())
         return mesh::Error{"runtime", "Kokkos must be active"};
     const Field* axes[] = {&p.x, &p.y, &p.z};
@@ -50,24 +74,10 @@ std::optional<mesh::Error> validate(const Problem& p, const Options& o) {
         return e;
     if (!fits_levels(p, o))
         return mesh::Error{"grid", "multigrid storage limit exceeded"};
-    std::size_t remaining = 25000000;
-    for (const auto& s : p.sources) {
-        for (int d = 0; d < 3; ++d)
-            if (!(s.lo[d] >= axes[d]->front() && s.hi[d] <= axes[d]->back() && s.lo[d] < s.hi[d]))
-                return mesh::Error{"sources", "source must have positive volume inside the domain"};
-        Patch patch(p, s);
-        auto count = std::size_t(patch.x.end - patch.x.begin) * (patch.y.end - patch.y.begin) *
-                     (patch.z.end - patch.z.begin);
-        if (count > remaining)
-            return mesh::Error{"sources", "too many source intersections"};
-        remaining -= count;
-        const auto density = patch.density;
-        if (!(s.watts >= 0 && std::isfinite(s.watts) && std::isfinite(density)) ||
-            (s.watts > 0 && !(density > 0)))
-            return mesh::Error{"sources", "invalid power or volume"};
-    }
     return {};
 }
+
+constexpr std::size_t max_source_intersections = 25000000;
 
 void collect(const Level& a, V source, V rhs, V x, GlobalReduction& red, Result& r) {
     const auto& grid = a.grid;
@@ -303,8 +313,15 @@ mesh::Expected<Result> detail::solve_impl(const Problem& input, const Options& o
     Problem p = input;
     if (auto e = detail::normalize_boundaries(p))
         return *e;
-    if (auto e = validate(p, o))
+    // One validation pass: the problem and user sources first (original error
+    // precedence), then only the surface-converted sources appended below.
+    Timer stage(timing, "validate");
+    if (auto e = validate_problem(p, o))
         return *e;
+    std::size_t remaining = max_source_intersections;
+    if (auto e = validate_sources(p, 0, remaining))
+        return *e;
+    const std::size_t user_sources = p.sources.size();
     bool anchored = std::any_of(p.boundaries.begin(), p.boundaries.end(), [](auto bc) {
         return bc.kind != BoundaryKind::adiabatic;
     });
@@ -323,8 +340,9 @@ mesh::Expected<Result> detail::solve_impl(const Problem& input, const Options& o
             return volume.error();
         p.sources.push_back(volume.value()); // inject exactly once
     }
-    Timer stage(timing, "validate");
-    if (auto e = validate(p, o))
+    if (p.sources.size() > max_sources)
+        return mesh::Error{"solve", "invalid operator or count limit exceeded"};
+    if (auto e = validate_sources(p, user_sources, remaining))
         return *e;
     stage.stop();
     LocalHalo local(detailed(timing));
