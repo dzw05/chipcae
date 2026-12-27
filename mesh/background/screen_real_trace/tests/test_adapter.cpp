@@ -111,7 +111,7 @@ int main(int argc, char** argv) try {
         return 0;
     for (auto name : {"ring", "odb", "via", "span", "gap", "order", "million"})
         check_import(root, name);
-    for (const int variant : {0, 1, 2, 3, 4, 6, 5}) {
+    for (const int variant : {0, 1, 2, 3, 4, 6, 5, 7}) {
         auto m = take(load_manifest(root / "via" / "manifest.json"));
         const auto diameter = std::get<DrillV1>(m.connections[0].section).diameter_um;
         std::ostringstream declarations;
@@ -133,7 +133,17 @@ int main(int argc, char** argv) try {
             xml.insert(xml.find("</Step>"), feature);
             if (variant == 1)
                 xml.insert(xml.find("</Step>"), feature);
+            if (variant == 7) {
+                // A smaller disk at the same pad position nests inside the larger one;
+                // the certified union is still the largest disk.
+                auto inner = feature;
+                inner.replace(inner.find("id='pad'"), 8, "id='pad_inner'");
+                xml.insert(xml.find("</Step>"), inner);
+            }
         }
+        if (variant == 7)
+            xml.insert(xml.find("</DictionaryStandard>"),
+                       "<EntryStandard id='pad_inner'><Circle diameter='2'/></EntryStandard>");
         const auto hole_set = xml.rfind("<Set>", xml.find("<Hole "));
         xml.replace(hole_set, 5, "<Set net='N'>");
         if (variant >= 4) {

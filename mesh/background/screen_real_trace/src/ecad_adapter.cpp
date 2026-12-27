@@ -310,7 +310,7 @@ Expected<PreparedInputV1> prepare_inputs(const ManifestV1& m, const fs::path& st
         for (auto i : via.dielectric_layers)
             volume += area * model.layers.at(i).thickness_m;
         bool missing_endpoint = via.start_layer.empty() || via.end_layer.empty();
-        bool non_circular = false;
+        bool non_circular = false, non_concentric = false;
         bool complete = !via.padstack.empty() && !missing_endpoint;
         for (const auto& layer : model.layers) {
             const auto found = pad_sources.find({layer.name, via.padstack, via.net, via.position});
@@ -326,8 +326,21 @@ Expected<PreparedInputV1> prepare_inputs(const ManifestV1& m, const fs::path& st
             const PadKey key{layer.name, via.padstack, via.net, via.position};
             non_circular |= unsupported_analytic.contains(key);
             complete &= !unsupported_analytic.contains(key) && pad_radius.contains(key);
+            // The key carries the pad position and standard circles are centred on it,
+            // so matched disks should nest and their union is the largest disk. Verify
+            // that on the integer source polygons instead of assuming it: the union must
+            // be one ring with exactly the largest contributor's area. Otherwise the
+            // analytic volume is not certified (fail closed, UNVERIFIED).
+            if (!unsupported_analytic.contains(key) && pad_radius.contains(key)) {
+                double largest = 0;
+                for (const auto& path : pads)
+                    largest = std::max(largest, std::abs(Clipper2Lib::Area(path)));
+                if (united.size() != 1 || std::abs(Clipper2Lib::Area(united)) != largest) {
+                    non_concentric = true;
+                    complete = false;
+                }
+            }
             const double radius = pad_radius.contains(key) ? pad_radius.at(key) : 0;
-            // Matched source disks are concentric; union counts the largest once.
             volume += std::numbers::pi * radius * radius * layer.thickness_m;
             PolysetLayer shape{layer.name, {0}, {}};
             const double ratio = model.dbu_m / poly.value().dbu_m;
@@ -353,6 +366,7 @@ Expected<PreparedInputV1> prepare_inputs(const ManifestV1& m, const fs::path& st
         else
             identity.unverified_reason = via.padstack.empty() ? "no_padstack"
                                          : non_circular       ? "non_circular_pad"
+                                         : non_concentric     ? "non_concentric_pad"
                                          : missing_endpoint   ? "missing_endpoint_pad"
                                                               : "other";
         attribution.holes.push_back(std::move(identity));
