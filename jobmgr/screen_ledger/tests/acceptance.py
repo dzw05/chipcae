@@ -305,7 +305,10 @@ for boundary in BOUNDARIES:
         @case(f"durability/{boundary}/{failure}")
         def persistence(s, boundary=boundary, failure=failure):
             s.setup(fault={"boundary": boundary, "failure": failure})
-            s.cmd(fixtures.command())
+            reply = s.cmd(fixtures.command())
+            if reply.get("status") == "rejected":
+                # A rejected first reply must not leave an active reservation behind.
+                s.observe(reserved=0, busy=False)
             s.event("drive-to-injection")
             before = s.rpc("observe")
             subset(before, {"published": 0, "result_id": None}, "no partial publication")
@@ -317,6 +320,86 @@ for boundary in BOUNDARIES:
             after = s.rpc("observe")
             if after.get("spent") == 1:
                 subset(after, {"debit_transactions": 1}, "exactly once debit")
+
+
+def _decision(reply):
+    return (reply.get("status"), reply.get("attempt_id"), reply.get("code"))
+
+
+# Failures after the reservation is durable but before handoff is authorised: the attempt
+# provably never reached the executor, so the reservation is returned in the same
+# transaction that records the rejected reply.
+for boundary in ("input-snapshot", "intent", "execution-request"):
+    for failure in ("short-write", "file-sync", "exclusive-install"):
+        @case(f"reply-consistency/pre-handoff/{boundary}/{failure}")
+        def pre_handoff(s, boundary=boundary, failure=failure):
+            s.setup(fault={"boundary": boundary, "failure": failure})
+            first = s.cmd(fixtures.command())
+            subset(first, {"status": "rejected", "code": "PERSISTENCE_FAILED"}, "first reply")
+            empty = dict(reserved=0, reserved_cells=0, busy=False, call_state="NOT_CALLED",
+                         dispatches=0, real_entries=0, spent_total=0, debit_transactions=0)
+            s.observe(**empty)
+            equal(_decision(s.cmd(fixtures.command())), _decision(first), "same request replay")
+            s.reopen()
+            s.observe(**empty)
+            equal(_decision(s.cmd(fixtures.command())), _decision(first),
+                  "same request replay after restart")
+            s.observe(**empty)
+            later = s.cmd(fixtures.command(request_id="Q2"))
+            subset(later, {"status": "accepted"}, "later legal request")
+            s.observe(reserved=1, busy=True, dispatches=1)
+
+
+# An installation that linked but could not sync its directory leaves the store uncertain
+# until reopen, so the return transaction cannot be written. The durable reservation then
+# stays frozen as CALL_UNKNOWN (README durability rule) and every answer must say so.
+for boundary in ("input-snapshot", "intent", "execution-request"):
+    @case(f"reply-consistency/pre-handoff-uncertain/{boundary}/directory-sync")
+    def pre_handoff_uncertain(s, boundary=boundary):
+        s.setup(fault={"boundary": boundary, "failure": "directory-sync"})
+        first = s.cmd(fixtures.command())
+        if first.get("status") == "rejected" or not first.get("attempt_id"):
+            raise AssertionError("durable reservation answered as rejected: %r" % (first,))
+        frozen = dict(reserved=1, busy=True, call_state="CALL_UNKNOWN", dispatches=0,
+                      real_entries=0, spent_total=0, debit_transactions=0)
+        s.observe(**frozen)
+        equal(_decision(s.cmd(fixtures.command())), _decision(first), "same request replay")
+        s.reopen()
+        s.observe(**frozen)
+        equal(_decision(s.cmd(fixtures.command())), _decision(first),
+              "same request replay after restart")
+        subset(s.cmd(fixtures.command(request_id="Q2")), {"status": "rejected", "code": "BUSY"},
+               "later request while frozen")
+        s.observe(**frozen)
+
+
+# Failures once handoff may have reached the executor: execution is uncertain, so the
+# reservation stays frozen and no reply may claim rejection or release it.
+for boundary in ("handoff", "process-identity"):
+    for failure in ("short-write", "directory-sync"):
+        @case(f"reply-consistency/post-handoff/{boundary}/{failure}")
+        def post_handoff(s, boundary=boundary, failure=failure):
+            s.setup(fault={"boundary": boundary, "failure": failure})
+            first = s.cmd(fixtures.command())
+            if first.get("status") == "rejected" or not first.get("attempt_id"):
+                raise AssertionError("uncertain execution answered as rejected: %r" % (first,))
+            s.observe(reserved=1, busy=True, call_state="CALL_UNKNOWN")
+            equal(_decision(s.cmd(fixtures.command())), _decision(first), "same request replay")
+            before = s.rpc("observe")
+            # A handoff record that linked before its directory sync failed is durable, so a
+            # restart may see it; it must never add a launch or release the reservation.
+            s.rpc("close")
+            s.rpc("open", root=str(s.root / "ledger"), recover_only=True)
+            after = s.rpc("observe")
+            if after["dispatches"] > 1 or after["real_entries"] != before["real_entries"]:
+                raise AssertionError("restart added execution: %r -> %r" % (before, after))
+            subset(after, {"reserved": 1, "busy": True, "call_state": "CALL_UNKNOWN"},
+                   "frozen after restart")
+            equal(_decision(s.cmd(fixtures.command())), _decision(first),
+                  "same request replay after restart")
+            subset(s.cmd(fixtures.command(request_id="Q2")), {"status": "rejected", "code": "BUSY"},
+                   "later request while frozen")
+            s.observe(reserved=1, dispatches=after["dispatches"])
 
 
 for winner in ("cancel", "publish"):

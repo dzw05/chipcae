@@ -418,7 +418,12 @@ Json Ledger::command(const Json& c) {
     } catch (const Rejection& e) {
         reply = reject(c, e);
     }
-    if (write) {
+    const auto& decided = state_.at("requests");
+    const bool recorded = decided.contains(key) && text(decided.at(key), "command") == binding &&
+                          decided.at(key).at("reply") == reply;
+    // A blocked writer cannot add a transaction; a reply already durable for this request
+    // is still the truthful answer.
+    if (write && !(blocked_ && recorded)) {
         auto next = state_;
         Json record = Json::object();
         record["command"] = binding;
@@ -688,63 +693,109 @@ Json Ledger::accept(const Json& c) {
         commit(next, "dispatch-closure");
         return attempt_reply(c, state_["attempt"]);
     }
-    const auto case_bytes = canonical(c.at("case"));
-    store_.install("objects/" + text(a, "run_id") + "/case.json", case_bytes, "input-snapshot");
-    Json intent_record = Json::object();
-    for (const auto* k : {"schema",
-                          "project_id",
-                          "task_id",
-                          "design_id",
-                          "request_id",
-                          "attempt_id",
-                          "attempt_no",
-                          "generation",
-                          "run_id",
-                          "input_hash",
-                          "command_hash"})
-        intent_record[k] = a.at(k);
-    intent_record["event"] = "call_intent";
-    intent_record["time_utc"] = adapters_.utc_now ? adapters_.utc_now() : utc_now();
-    const auto intent = canonical(intent_record);
-    const auto intent_hash = jobmgr::sha256_hex(intent);
-    store_.install("objects/" + text(a, "run_id") + "/intent.json", intent, "intent");
-    next = state_;
-    next["attempt"]["intent_sha256"] = intent_hash;
-    next["attempt"]["case_sha256"] = jobmgr::sha256_hex(case_bytes);
-    Json execute = envelope(c, "reserved");
-    execute.erase("status");
-    execute["op"] = "execute";
-    execute["binding"] = intent_record;
-    execute["binding"].erase("event");
-    execute["binding"].erase("time_utc");
-    execute["binding"]["source_hash"] = c.at("source_hash");
-    execute["binding"]["physics_hash"] = c.at("physics_hash");
-    for (const auto* k : {"case_sha256", "intent_sha256", "process_instance"})
-        execute[k] = next["attempt"].at(k);
-    for (const auto* k :
-         {"budget", "capability_version", "checker_lock_sha256", "preview_sha256", "probes"})
-        execute[k] = c.at(k);
-    execute["preview_snapshot"] = snapshot;
-    execute["requirements"] = Json::object();
-    execute["requirements"]["method"] = c.at("method");
-    execute["requirements"]["method_version"] = snapshot.at("selection").at("method_version");
-    execute["requirements"]["selection_constraints"] =
-        snapshot.at("selection").at("selection_constraints");
-    execute["requirements"]["metrics"] = c.at("case").at("metrics");
-    const auto execution_bytes = canonical(execute);
-    const auto execution_ref = "objects/" + text(a, "run_id") + "/request.json";
-    store_.install(execution_ref, execution_bytes, "execution-request");
-    next["attempt"]["request_sha256"] = jobmgr::sha256_hex(execution_bytes);
-    next["attempt"]["execution_request"] = execution_ref;
-    commit(next, "intent");
-    next = state_;
-    next["attempt"]["handoff_authorized"] = true;
-    next["dispatches"] = next["dispatches"].as<std::uint64_t>() + 1;
-    commit(next, "handoff");
-    const auto pid = adapters_.launch(state_.at("attempt"));
-    next = state_;
-    next["attempt"]["pid"] = pid;
-    commit(next, "process-identity");
+    // Until the handoff transaction is durable the executor cannot have seen this attempt:
+    // a failure here returns the reservation in the same transaction that records the
+    // rejected reply, so the reply, a same-request replay and a restart all agree.
+    const auto release = [&](const std::exception& failure) -> Json {
+        const auto rejected = reject(c,
+                                     Rejection("PERSISTENCE_FAILED",
+                                               "attempt",
+                                               text(a, "attempt_id"),
+                                               "/binding/attempt_id",
+                                               failure.what()));
+        auto back = state_;
+        back["reserved"] = 0;
+        back["spent"] = 0;
+        back["reserved_cells"] = 0;
+        back["spent_cells"] = 0;
+        back["call_state"] = "NOT_CALLED";
+        back["attempt"]["status"] = "rejected";
+        back["attempt"]["dispatch_closed"] = true;
+        back["busy"] = false;
+        back["publication_barrier"] = true;
+        back["accounts"][account_key]["cells"] = used;
+        back["designs"].erase(dk);
+        Json rejected_record = Json::object();
+        rejected_record["command"] = canonical(canonical_command(c));
+        rejected_record["reply"] = rejected;
+        back["requests"][request_key(c)] = rejected_record;
+        commit(back, "dispatch-closure");
+        return rejected;
+    };
+    try {
+        const auto case_bytes = canonical(c.at("case"));
+        store_.install("objects/" + text(a, "run_id") + "/case.json", case_bytes, "input-snapshot");
+        Json intent_record = Json::object();
+        for (const auto* k : {"schema",
+                              "project_id",
+                              "task_id",
+                              "design_id",
+                              "request_id",
+                              "attempt_id",
+                              "attempt_no",
+                              "generation",
+                              "run_id",
+                              "input_hash",
+                              "command_hash"})
+            intent_record[k] = a.at(k);
+        intent_record["event"] = "call_intent";
+        intent_record["time_utc"] = adapters_.utc_now ? adapters_.utc_now() : utc_now();
+        const auto intent = canonical(intent_record);
+        const auto intent_hash = jobmgr::sha256_hex(intent);
+        store_.install("objects/" + text(a, "run_id") + "/intent.json", intent, "intent");
+        next = state_;
+        next["attempt"]["intent_sha256"] = intent_hash;
+        next["attempt"]["case_sha256"] = jobmgr::sha256_hex(case_bytes);
+        Json execute = envelope(c, "reserved");
+        execute.erase("status");
+        execute["op"] = "execute";
+        execute["binding"] = intent_record;
+        execute["binding"].erase("event");
+        execute["binding"].erase("time_utc");
+        execute["binding"]["source_hash"] = c.at("source_hash");
+        execute["binding"]["physics_hash"] = c.at("physics_hash");
+        for (const auto* k : {"case_sha256", "intent_sha256", "process_instance"})
+            execute[k] = next["attempt"].at(k);
+        for (const auto* k :
+             {"budget", "capability_version", "checker_lock_sha256", "preview_sha256", "probes"})
+            execute[k] = c.at(k);
+        execute["preview_snapshot"] = snapshot;
+        execute["requirements"] = Json::object();
+        execute["requirements"]["method"] = c.at("method");
+        execute["requirements"]["method_version"] = snapshot.at("selection").at("method_version");
+        execute["requirements"]["selection_constraints"] =
+            snapshot.at("selection").at("selection_constraints");
+        execute["requirements"]["metrics"] = c.at("case").at("metrics");
+        const auto execution_bytes = canonical(execute);
+        const auto execution_ref = "objects/" + text(a, "run_id") + "/request.json";
+        store_.install(execution_ref, execution_bytes, "execution-request");
+        next["attempt"]["request_sha256"] = jobmgr::sha256_hex(execution_bytes);
+        next["attempt"]["execution_request"] = execution_ref;
+        commit(next, "intent");
+    } catch (const std::exception& failure) {
+        // A failed intent commit blocks the writer; the durable reservation then stays
+        // frozen as CALL_UNKNOWN and the reply must say so rather than claim rejection.
+        if (blocked_)
+            return reply;
+        try {
+            return release(failure);
+        } catch (const std::exception&) {
+            return reply;
+        }
+    }
+    // From here the executor may have received the attempt. Execution is uncertain, so the
+    // reservation is never released or re-sent and the reply keeps the accepted attempt.
+    try {
+        next = state_;
+        next["attempt"]["handoff_authorized"] = true;
+        next["dispatches"] = next["dispatches"].as<std::uint64_t>() + 1;
+        commit(next, "handoff");
+        const auto pid = adapters_.launch(state_.at("attempt"));
+        next = state_;
+        next["attempt"]["pid"] = pid;
+        commit(next, "process-identity");
+    } catch (const std::exception&) {
+    }
     return reply;
 }
 void Ledger::settle(const Json& e) {
