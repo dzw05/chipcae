@@ -66,7 +66,9 @@ Json read_original(const std::filesystem::path& original_root, const Json& c) {
     area.fd = ::openat(base.fd, "sha256", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (area.fd < 0)
         original_unreadable();
-    file.fd = ::openat(area.fd, hash.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    // O_NONBLOCK: a FIFO or device planted at the path must not block open(); fstat below
+    // then rejects anything that is not a regular file (regular-file reads ignore the flag).
+    file.fd = ::openat(area.fd, hash.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
     if (file.fd < 0)
         original_unreadable();
     struct stat info {};
@@ -126,6 +128,12 @@ Adapters production_adapters(const std::filesystem::path& root,
     };
     adapters.validate = [](const Json& c) -> Json {
         // Gate 2: the separate small screen-power/1 library, validate operation only.
+        if (!c.contains("checker_lock_sha256") || !c.contains("case"))
+            throw Rejection("INPUT_INVALID",
+                            "case",
+                            "validate",
+                            c.contains("checker_lock_sha256") ? "/case" : "/checker_lock_sha256",
+                            "validate request lacks checker_lock_sha256 or case");
         Json request = Json::object();
         request["schema"] = "screen-power/1";
         request["checker_lock_sha256"] = c.at("checker_lock_sha256");
