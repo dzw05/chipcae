@@ -73,6 +73,7 @@ int main(int argc, char** argv) {
             if (error.code != expected)
                 throw;
         }
+        ::alarm(0); // cancel the fifo watchdog once source() has returned
         if (adapters.plan)
             throw std::runtime_error("planner unexpectedly installed");
         if (!adapters.validate)
