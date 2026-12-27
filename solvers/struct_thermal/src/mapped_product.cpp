@@ -135,10 +135,8 @@ J real_assembly(const J& ref,
     verified_file(file, a.at("source_step"));
     verified_file(file, a.at("source_board"));
     verified_file(file, a.at("source_materials"));
-    require(a.at("source_board").at("sha256").as<std::string>() ==
-                    "b133bc36c6b008b078b86be7293394e2e3bc0601663e942b5716a3bab4c678f3" &&
-                a.at("source_materials").at("sha256").as<std::string>() ==
-                    "1b3e7941cfe6a801162182615468cf94896d419b25a265f67f735c637595eea5",
+    require(rb1::is_original_identity(a.at("source_board").at("sha256").as<std::string>(),
+                                      a.at("source_materials").at("sha256").as<std::string>()),
             "RB1 original board/material identity mismatch");
     const auto native_file = verified_file(file, a.at("native_evidence"));
     const auto native = read_json(native_file, 64 * 1024 * 1024);

@@ -4,6 +4,8 @@
 #undef main
 
 #include <chrono>
+#include <fstream>
+#include <unistd.h>
 
 namespace {
 void check(bool ok, const char* why) {
@@ -48,9 +50,46 @@ void reject(const J& a) {
     check(rejected && p.material == original && p.z == board().z,
           "invalid geometry accepted or partially changed input");
 }
+// The production reader rejects a correctly hashed assembly whose board and
+// material files are not the RB1 originals, before reading native evidence.
+void reject_foreign_identity() {
+    const auto dir =
+        std::filesystem::temp_directory_path() / ("rb1-identity-" + std::to_string(::getpid()));
+    std::filesystem::create_directories(dir);
+    auto write = [&](const std::string& name, const std::string& text) {
+        std::ofstream(dir / name) << text;
+        J ref;
+        ref["path"] = name;
+        ref["sha256"] = chipcae::io::file_sha256(dir / name)->hex;
+        return ref;
+    };
+    J a = fixture();
+    a["schema"] = "chipcae.rb1-assembly/1";
+    a["units"] = "m";
+    a["mapped_sha256"] = "synthetic-mapped";
+    a["source_step"] = write("step.stp", "synthetic step");
+    a["source_board"] = write("board.xml", "synthetic board");
+    a["source_materials"] = write("materials.json", "{}");
+    a["native_evidence"] = write("native.json", "{}");
+    std::string text;
+    a.dump(text);
+    const auto ref = write("assembly.json", text);
+    auto p = board();
+    std::string why;
+    try {
+        real_assembly(ref, dir / "condition.json", "synthetic-mapped", p);
+    } catch (const std::invalid_argument& error) {
+        why = error.what();
+    }
+    std::filesystem::remove_all(dir);
+    check(why == "RB1 original board/material identity mismatch" &&
+              p.material == board().material && p.z == board().z,
+          "foreign board/material identity accepted or input changed");
+}
 } // namespace
 int main() try {
     Kokkos::ScopeGuard runtime;
+    reject_foreign_identity();
     auto a = fixture();
     auto p = board();
     assemble_geometry(a, p);

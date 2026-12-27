@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <iostream>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 
 namespace rb1 = chipcae::solvers::struct_thermal::rb1;
@@ -28,6 +29,23 @@ int main() try {
     check(rb1::qualification ==
               std::string_view("真实几何、假设工况，仅验证流程，不能认定实际温度"),
           "RB1 qualification label");
+    // RB1 first run accepts only the original board and material files.
+    constexpr std::string_view board =
+        "b133bc36c6b008b078b86be7293394e2e3bc0601663e942b5716a3bab4c678f3";
+    constexpr std::string_view materials =
+        "1b3e7941cfe6a801162182615468cf94896d419b25a265f67f735c637595eea5";
+    check(rb1::original_board_sha256 == board && rb1::original_materials_sha256 == materials,
+          "RB1 original identity digests");
+    check(rb1::is_original_identity(board, materials), "RB1 original identity accepted");
+    std::string other_board(board), other_materials(materials);
+    other_board.back() = '4';
+    other_materials.back() = '6';
+    check(!rb1::is_original_identity(other_board, materials) &&
+              !rb1::is_original_identity(board, other_materials) &&
+              !rb1::is_original_identity(materials, board) && !rb1::is_original_identity("", "") &&
+              !rb1::is_original_identity(
+                  "B133BC36C6B008B078B86BE7293394E2E3BC0601663E942B5716A3BAB4C678F3", materials),
+          "RB1 identity mismatch rejected");
     std::cout << "RB1 case constants pinned\n";
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

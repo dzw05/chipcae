@@ -24,6 +24,16 @@ inline constexpr double top_h_W_m2K = 1000;
 // lid output both equal it, and every adiabatic face carries no heat flow.
 inline constexpr double silicon_power_W = 30;
 inline constexpr double balance_abs_W = 3e-11;
+// First-run identity: only the original board and material files, by SHA-256.
+// Generic mapped-product code holds no board; this gate stays exactly as strict.
+inline constexpr std::string_view original_board_sha256 =
+    "b133bc36c6b008b078b86be7293394e2e3bc0601663e942b5716a3bab4c678f3";
+inline constexpr std::string_view original_materials_sha256 =
+    "1b3e7941cfe6a801162182615468cf94896d419b25a265f67f735c637595eea5";
+[[nodiscard]] constexpr bool is_original_identity(std::string_view board_sha256,
+                                                  std::string_view materials_sha256) {
+    return board_sha256 == original_board_sha256 && materials_sha256 == original_materials_sha256;
+}
 inline constexpr std::string_view qualification =
     "真实几何、假设工况，仅验证流程，不能认定实际温度";
 } // namespace chipcae::solvers::struct_thermal::rb1
