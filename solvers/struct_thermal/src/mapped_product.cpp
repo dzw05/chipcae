@@ -1,5 +1,6 @@
 #include "chipcae/io/file_sha256.hpp"
 #include "chipcae/solvers/struct_thermal/mapped_file.hpp"
+#include "rb1_case.hpp"
 
 #include <Kokkos_Core.hpp>
 #include <algorithm>
@@ -162,9 +163,7 @@ void assemble_geometry(const J& a, Problem& p) {
                   0};
         require(!body.id.empty() && ids.insert(body.id).second && roles.insert(body.role).second,
                 "duplicate body id or role");
-        require(body.role == "silicon" || body.role == "tim" || body.role == "lid" ||
-                    body.role == "adhesive",
-                "unknown body role");
+        require(rb1::is_role(body.role), "unknown body role");
         double volume = 1;
         for (std::size_t d = 0; d < 3; ++d) {
             require(body.hi[d] > body.lo[d], "invalid STEP box");
@@ -218,8 +217,8 @@ void assemble_geometry(const J& a, Problem& p) {
     const auto& lower = a.at("lower_path");
     keys(lower, {"kind", "material_ref", "k_W_mK", "gap_m"});
     require(lower.at("kind").as<std::string>() == "air_gap" &&
-                lower.at("material_ref").as<std::string>() == "air_opening_reg" &&
-                near(number(lower.at("k_W_mK")), .02551),
+                lower.at("material_ref").as<std::string>() == rb1::lower_air_material_ref &&
+                near(number(lower.at("k_W_mK")), rb1::air_k_W_mK),
             "unproven lower air material");
     const double gap = silicon.lo[2] - board_hi[2];
     require(gap > 0 && near(gap, number(lower.at("gap_m"))), "lower gap mismatch");
@@ -304,7 +303,7 @@ void assemble_geometry(const J& a, Problem& p) {
         cells *= axis->size() - 1;
     }
     const auto air = static_cast<std::uint32_t>(q.materials.size());
-    q.materials.push_back({Tensor::diag3, {.02551, .02551, .02551}});
+    q.materials.push_back({Tensor::diag3, {rb1::air_k_W_mK, rb1::air_k_W_mK, rb1::air_k_W_mK}});
     q.material.assign(cells, air);
     q.direction.assign(cells, 0);
     auto index = [](const Field& axis, double c) {
@@ -330,9 +329,10 @@ void assemble_geometry(const J& a, Problem& p) {
                         q.material[cell] = b.material;
             }
     q.boundaries.assign(6, {BoundaryKind::adiabatic, 0, 0});
-    q.boundaries[5] = {BoundaryKind::convective, 298.15, 1000};
+    q.boundaries[5] = {BoundaryKind::convective, rb1::top_ambient_K, rb1::top_h_W_m2K};
     q.sources.clear();
-    q.surface_sources = {{silicon.lo, {silicon.hi[0], silicon.hi[1], silicon.lo[2]}, 30}};
+    q.surface_sources = {
+        {silicon.lo, {silicon.hi[0], silicon.hi[1], silicon.lo[2]}, rb1::silicon_power_W}};
     p = std::move(q);
 }
 J conditions(const char* path, Problem& p, std::string_view mapped_sha) {
@@ -424,13 +424,13 @@ int main(int argc, char** argv) try {
                                         ? "synthetic_explicit_surface_source"
                                         : "rb1_first_run";
     if (declared.at("profile").as<std::string>() == "rb1_first_run") {
-        require(std::abs(r.balance.input_W - 30) <= 3e-11 &&
-                    std::abs(r.balance.side_W[5] - 30) <= 3e-11,
+        require(std::abs(r.balance.input_W - rb1::silicon_power_W) <= rb1::balance_abs_W &&
+                    std::abs(r.balance.side_W[5] - rb1::silicon_power_W) <= rb1::balance_abs_W,
                 "RB1 silicon input/lid output must be 30 W");
         for (std::size_t side = 0; side < 5; ++side)
-            require(std::abs(r.balance.side_W[side]) <= 3e-11,
+            require(std::abs(r.balance.side_W[side]) <= rb1::balance_abs_W,
                     "RB1 adiabatic side has nonzero heat flow");
-        receipt["qualification"] = "真实几何、假设工况，仅验证流程，不能认定实际温度";
+        receipt["qualification"] = std::string(rb1::qualification);
         receipt["assembly_sha256"] = declared.at("assembly").at("sha256");
         const auto& index = receipt.at("receipt").at("index_xyz");
         receipt["receipt"]["cv_id"] =
