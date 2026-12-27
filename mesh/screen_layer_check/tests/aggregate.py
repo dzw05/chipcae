@@ -99,10 +99,27 @@ def main():
     regression('review.sweep.gradient',sweep,dict(gradient=[-2,4,-8]),
         dict(q_W_m2=[2,-8,32],peak_K=304,peak_xyz=[[0,1,0]],delta_K=0))
     for name,changes in [('empty_binding',dict(binding={},candidate_binding={})),
-                         ('negative_stage',{}),('missing_binding',dict(binding={},candidate_binding={}))]:
+                         ('negative_stage',{}),('missing_candidate_binding',{}),
+                         ('nonstring_hardware',{})]:
         regression('review.cost.'+name,'cost.matched',changes,
             dict(cost_status='UNVERIFIED',retain_baseline=True))
-        if name=='negative_stage': rows[-1]['request']['data']['candidate']['stages']['solve']=-1
+        data=rows[-1]['request']['data']
+        if name=='negative_stage': data['candidate']['stages']['solve']=-1
+        if name=='missing_candidate_binding': del data['candidate_binding']
+        if name=='nonstring_hardware':
+            data['binding']['hardware']=1
+            data['candidate_binding']['hardware']=1
+    # A malformed stage or total is a stable, named rejection, not a library message.
+    for side in ('baseline','candidate'):
+        regression(f'review.cost.{side}.string_stage','cost.matched',{},
+            dict(error_object=f'{side}.stages'),True)
+        rows[-1]['request']['data'][side]['stages']['solve']='fast'
+        regression(f'review.cost.{side}.string_total','cost.matched',{},
+            dict(error_object=f'{side}.total_wall_s'),True)
+        rows[-1]['request']['data'][side]['total_wall_s']='slow'
+    # Each supplemental regression must exercise a distinct request.
+    extra=[json.dumps(r['request'],sort_keys=True) for r in rows if r['case_id'].startswith('review.')]
+    require(len(extra)==len(set(extra)),'duplicate supplemental regression payloads')
     for key, values in [('area_m2', [0, -1]), ('thickness_m', [0, -1]),
                         ('k', [[0], [-1], []]), ('tensor_diag', [[1, 0, 4], [1, -2, 4]])]:
         for index, value in enumerate(values):

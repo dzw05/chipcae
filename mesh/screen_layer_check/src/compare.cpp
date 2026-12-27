@@ -28,7 +28,10 @@ ResultV1 compare(const ObjectV1& request) try {
         double peak = -std::numeric_limits<double>::infinity();
         a["delta_K"] = J::array();
         a["peak_xyz"] = J::array();
-        std::set<std::tuple<double, double, double, std::string, std::string>> keys;
+        // Samples are identified numerically by position and material side, so -0.0
+        // and 0.0 are the same point. read_method is fixed to analytic/1 and is not
+        // part of the identity.
+        std::set<std::tuple<double, double, double, std::string>> keys;
         for (std::size_t i = 0; i < n; ++i) {
             if (!pts[i].is_array() || pts[i].size() != 3)
                 throw std::runtime_error("points");
@@ -44,8 +47,7 @@ ResultV1 compare(const ObjectV1& request) try {
             auto key = std::make_tuple(pts[i][0].as<double>(),
                                        pts[i][1].as<double>(),
                                        pts[i][2].as<double>(),
-                                       d.at("material_side")[i].as<std::string>(),
-                                       d.at("read_method")[i].as<std::string>());
+                                       d.at("material_side")[i].as<std::string>());
             if (!keys.insert(key).second)
                 throw std::runtime_error("duplicate sample key");
             double b = d.at("baseline_K")[i].as<double>(), c = d.at("candidate_K")[i].as<double>();
@@ -110,6 +112,10 @@ ResultV1 compare(const ObjectV1& request) try {
                 complete = false;
                 continue;
             }
+            if (!b.at("stages").at(stage).is_number())
+                throw std::runtime_error("baseline.stages");
+            if (!c.at("stages").at(stage).is_number())
+                throw std::runtime_error("candidate.stages");
             double bv = b.at("stages").at(stage).as<double>();
             double cv = c.at("stages").at(stage).as<double>();
             if (!std::isfinite(bv) || !std::isfinite(cv) || bv < 0 || cv < 0)
@@ -122,6 +128,10 @@ ResultV1 compare(const ObjectV1& request) try {
                 complete = false;
                 continue;
             }
+            if (!b.at(key).is_number())
+                throw std::runtime_error(std::string("baseline.") + key);
+            if (!c.at(key).is_number())
+                throw std::runtime_error(std::string("candidate.") + key);
             double bv = b.at(key).as<double>(), cv = c.at(key).as<double>();
             if (!std::isfinite(bv) || !std::isfinite(cv) || bv < 0 || cv < 0)
                 complete = false;
