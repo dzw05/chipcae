@@ -1,4 +1,5 @@
 #include "import_common.hpp"
+#include "step_boxes.hpp"
 
 #include <iostream>
 #include <vector>
@@ -26,6 +27,7 @@ int main(int argc, char** argv) {
     auto& material_map = options.material_map;
     auto& accept_b = options.accept_b_tier;
     std::string reserved_argument;
+    std::string step_scales;
     bool has_accept = false;
     std::vector<std::string> reserved_options;
     for (int i = 1; i < argc; ++i) {
@@ -41,6 +43,10 @@ int main(int argc, char** argv) {
                 help();
                 return chipcae::importer::CliExit::usage;
             }
+        } else if (arg == "--step-scales") {
+            if (i + 1 >= argc)
+                return chipcae::importer::CliExit::usage;
+            step_scales = argv[++i];
         } else if (arg == "--polyset") {
             if (!next(polyset)) {
                 help();
@@ -100,6 +106,8 @@ int main(int argc, char** argv) {
         return chipcae::importer::CliExit::usage;
     }
     if (!options.assembly.empty()) {
+        if (!step_scales.empty())
+            return chipcae::importer::CliExit::usage;
         if (output.empty() || !input.empty()) {
             std::cerr << "not implemented yet: --assembly with positional input\n";
             return chipcae::importer::CliExit::usage;
@@ -126,6 +134,11 @@ int main(int argc, char** argv) {
     }
     chipcae::importer::derive_output_paths(options);
     const auto ext = input.extension().string();
+    if (!step_scales.empty()) {
+        if (ext != ".step" && ext != ".stp")
+            return chipcae::importer::CliExit::usage;
+        return chipcae::importer::run_step_boxes(options, step_scales);
+    }
     if (ext == ".step" || ext == ".stp")
         return chipcae::importer::run_step(options);
     return chipcae::importer::run_ecad(options);

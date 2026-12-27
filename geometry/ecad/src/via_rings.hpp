@@ -13,6 +13,7 @@ struct ViaRingDeviation {
 };
 struct ViaRingLayer {
     std::vector<Polygon> polygons;
+    std::vector<std::size_t> owners; // Parallel to polygons; model.vias input order.
     std::string metal;
     bool mixed_metal = false;
     bool file_source = false, map_source = false;
@@ -32,6 +33,9 @@ bool rebuild_via_fractions(EcadModel& model,
 bool apply_material_map_ipc_export(EcadModel& model,
                                    const std::filesystem::path& file,
                                    std::string* error);
-// All coordinates use the file-wide 0.1um DBU. Pure function: pending vias are ignored.
-std::vector<ViaRingLayer> build_via_rings(const EcadModel& model);
+// Select a decimal output grid that preserves every continuous drill center.
+double via_ring_dbu(const EcadModel& model);
+// Templates retain their 0.1um shape grid; translation uses the requested output grid.
+// Pure function: pending vias are ignored.
+std::vector<ViaRingLayer> build_via_rings(const EcadModel& model, double output_dbu = 1e-7);
 } // namespace chipcae::geometry::ecad::detail

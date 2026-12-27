@@ -1,0 +1,132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Complete offline ECAD projection request",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema", "source", "authorization", "originals", "import_products",
+    "layers", "material_map", "materials", "connection_source", "connections",
+    "grid_m", "representation"
+  ],
+  "properties": {
+    "schema": {"const": "chipcae.screen-trace-real/1"},
+    "source": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "kind", "format"],
+      "properties": {
+        "id": {"$ref": "#/$defs/text"},
+        "kind": {"enum": ["synthetic", "board"]},
+        "format": {"enum": ["ipc2581", "odb++"]}
+      }
+    },
+    "authorization": {"$ref": "#/$defs/file"},
+    "originals": {
+      "type": "array", "minItems": 1, "maxItems": 1,
+      "items": {"$ref": "#/$defs/file"}
+    },
+    "import_products": {
+      "type": "object", "additionalProperties": false,
+      "required": ["stack", "polyset"],
+      "properties": {
+        "stack": {"$ref": "#/$defs/product"},
+        "polyset": {"$ref": "#/$defs/product"}
+      }
+    },
+    "material_map": {"$ref": "#/$defs/file"},
+    "recovery": {"$ref": "#/$defs/file"},
+    "materials": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["material_id", "k_W_mK", "source"],
+        "properties": {
+          "material_id": {"$ref": "#/$defs/text"},
+          "source": {"$ref": "#/$defs/text"},
+          "k_W_mK": {"$ref": "#/$defs/positive"}
+        }
+      }
+    },
+    "layers": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["layer_id", "material_id", "thickness_um", "copper_thickness_um"],
+        "properties": {
+          "layer_id": {"$ref": "#/$defs/text"},
+          "material_id": {"$ref": "#/$defs/text"},
+          "thickness_um": {"$ref": "#/$defs/positive"},
+          "copper_thickness_um": {"type": "number", "minimum": 0}
+        }
+      }
+    },
+    "connection_source": {"$ref": "#/$defs/text"},
+    "connections": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["connection_id", "feature", "first", "last", "metal", "ownership", "section"],
+        "properties": {
+          "connection_id": {"$ref": "#/$defs/text"},
+          "feature": {"enum": ["via", "ball", "bump", "tsv"]},
+          "first": {"$ref": "#/$defs/text"},
+          "last": {"$ref": "#/$defs/text"},
+          "metal": {"$ref": "#/$defs/text"},
+          "ownership": {"enum": ["supplemental", "imported"]},
+          "section": {"type": "object"}
+        },
+        "if": {"properties": {"ownership": {"const": "imported"}}},
+        "then": {"properties": {"feature": {"const": "via"}, "section": {"$ref": "#/$defs/drill"}}},
+        "else": {"properties": {"section": {"$ref": "#/$defs/polygon"}}}
+      }
+    },
+    "grid_m": {
+      "type": "object", "additionalProperties": false,
+      "required": ["x", "y", "z"],
+      "properties": {
+        "x": {"$ref": "#/$defs/axis"},
+        "y": {"$ref": "#/$defs/axis"},
+        "z": {"$ref": "#/$defs/axis"}
+      }
+    },
+    "representation": {"enum": ["scalar", "diag3"]}
+  },
+  "$defs": {
+    "text": {"type": "string", "minLength": 1, "pattern": "\\S"},
+    "product": {
+      "type": "string", "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]*$",
+      "not": {"enum": ["arrays", "inputs", "evidence.json", "evidence.sha256"]}
+    },
+    "positive": {"type": "number", "exclusiveMinimum": 0},
+    "file": {
+      "type": "object", "additionalProperties": false,
+      "required": ["logical_name", "path", "length", "sha256"],
+      "properties": {
+        "logical_name": {"$ref": "#/$defs/text"},
+        "path": {"$ref": "#/$defs/text"},
+        "length": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      }
+    },
+    "axis": {"type": "array", "minItems": 2, "items": {"type": "number"}},
+    "point": {"$ref": "#/$defs/axis", "maxItems": 2},
+    "drill": {
+      "type": "object", "additionalProperties": false,
+      "required": ["center_um", "diameter_um", "wall_um"],
+      "properties": {
+        "center_um": {"$ref": "#/$defs/point"},
+        "diameter_um": {"$ref": "#/$defs/positive"},
+        "wall_um": {"$ref": "#/$defs/positive"}
+      }
+    },
+    "polygon": {
+      "type": "object", "additionalProperties": false,
+      "required": ["rings_um"],
+      "properties": {
+        "rings_um": {
+          "type": "array", "minItems": 1,
+          "items": {"type": "array", "minItems": 3, "items": {"$ref": "#/$defs/point"}}
+        }
+      }
+    }
+  }
+}

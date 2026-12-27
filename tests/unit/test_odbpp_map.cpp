@@ -1152,9 +1152,8 @@ void mixed_tools() {
         for (std::size_t i = 0; i < m.vias.size(); ++i) {
             const auto& v = m.vias[i];
             require(v.start_layer == "TOP" && v.end_layer == "BOTTOM", "matrix drill span");
-            require(v.position ==
-                        std::array<int64_t, 2>{i == 0 ? 2000 : 6000, i == 0 ? 3000 : 7000},
-                    "duplicate size via position");
+            near(v.position[0], i == 0 ? 2000 : 6000);
+            near(v.position[1], i == 0 ? 3000 : 7000);
             near(v.outer_radius_dbu, 300);
             near(v.inner_radius_dbu, 275);
         }
@@ -1202,8 +1201,8 @@ void mixed_tools() {
     j.tools["DRILL"] = {{7, "plated", 0.6}, {9, "non-plated", 0.8}};
     for (int order = 0; order < 2; ++order) {
         const auto m = mapped(j);
-        require(m.vias.size() == 1 &&
-                    m.vias.front().position == std::array<int64_t, 2>{2000, 3000} &&
+        require(m.vias.size() == 1 && std::abs(m.vias.front().position[0] - 2000) < 1e-9 &&
+                    std::abs(m.vias.front().position[1] - 3000) < 1e-9 &&
                     m.report.unsupported.empty(),
                 "distinct diameters classify plated and non-plated holes in either tool order");
         near(m.vias.front().inner_radius_dbu, 275);

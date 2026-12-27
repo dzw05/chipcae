@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.20)
+project(step_contact_audit LANGUAGES CXX)
+find_package(OpenCASCADE REQUIRED)
+add_executable(step_contact_audit main.cpp)
+target_compile_features(step_contact_audit PRIVATE cxx_std_20)
+target_include_directories(step_contact_audit SYSTEM PRIVATE ${OpenCASCADE_INCLUDE_DIR})
+target_link_libraries(step_contact_audit PRIVATE TKSTEP TKSTEPBase TKSTEPAttr TKXSBase TKBO TKBool TKPrim TKTopAlgo TKBRep TKGeomBase TKG3d TKG2d TKMath TKernel)

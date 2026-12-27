@@ -1,0 +1,1 @@
+{"schema":"chipcae.thermal-conditions/1","profile":"synthetic","boundaries":[{"kind":"adiabatic"},{"kind":"adiabatic"},{"kind":"adiabatic"},{"kind":"adiabatic"},{"kind":"adiabatic"},{"kind":"convective","ambient_K":298.15,"h_W_m2K":1000}],"surface_sources":[{"id":"synthetic_bottom","lo_m":[0,0,0],"hi_m":[0.001,0.001,0],"watts":30}]}

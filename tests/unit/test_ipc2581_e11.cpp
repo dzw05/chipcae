@@ -142,7 +142,9 @@ void drill_holes() {
               "<Spec name='wall'><General type='MATERIAL'><Property name='PLATING_THICKNESS' "
               "value='25.4' unit='MICRON'/></General></Spec></IPC-2581>");
     check(model.vias.size() == 1 && model.vias[0].id == "H1", "Hole/nonplated import");
-    check(model.vias[0].position == std::array<std::int64_t, 2>{25400, 50800}, "inch location");
+    check(std::abs(model.vias[0].position[0] - 25400) < 1e-9 &&
+              std::abs(model.vias[0].position[1] - 50800) < 1e-9,
+          "inch location");
     check(std::abs(model.vias[0].outer_radius_dbu - 254) < 1e-9 &&
               std::abs(model.vias[0].inner_radius_dbu - 228.6) < 1e-9,
           "inch radii");

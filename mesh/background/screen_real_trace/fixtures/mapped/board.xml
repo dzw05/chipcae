@@ -1,0 +1,24 @@
+<IPC-2581 revision="C"><Ecad><CadHeader units="MICRON"/><CadData>
+<Layer name="B.Mask" layerFunction="SOLDERMASK"/>
+<Layer name="B.Cu" layerFunction="SIGNAL"/>
+<Layer name="Core1" layerFunction="DIELECTRIC"/>
+<Layer name="M.Cu" layerFunction="SIGNAL"/>
+<Layer name="Core2" layerFunction="DIELECTRIC"/>
+<Layer name="F.Cu" layerFunction="SIGNAL"/>
+<Layer name="F.Mask" layerFunction="SOLDERMASK"/>
+<Layer name="holes" layerFunction="DRILL"><Span fromLayer="B.Cu" toLayer="F.Cu"/><SpecRef id="wall"/></Layer>
+<Spec name="wall"><General type="MATERIAL"><Property name="PLATING_THICKNESS" value="10" unit="MICRON"/></General></Spec>
+<Stackup><StackupGroup name="S">
+<StackupLayer layerOrGroupRef="B.Mask" matDes="SOLDERMASK" thickness="10"/>
+<StackupLayer layerOrGroupRef="B.Cu" matDes="Copper" thickness="10"/>
+<StackupLayer layerOrGroupRef="Core1" matDes="Resin" thickness="20"/>
+<StackupLayer layerOrGroupRef="M.Cu" matDes="Copper" thickness="10"/>
+<StackupLayer layerOrGroupRef="Core2" matDes="Resin" thickness="20"/>
+<StackupLayer layerOrGroupRef="F.Cu" matDes="Copper" thickness="10"/>
+<StackupLayer layerOrGroupRef="F.Mask" matDes="SOLDERMASK" thickness="10"/>
+</StackupGroup></Stackup><Step name="board"><Profile><Polygon><PolyBegin x="0" y="0"/><PolyStepSegment x="1000" y="0"/><PolyStepSegment x="1000" y="1000"/><PolyStepSegment x="0" y="1000"/></Polygon></Profile>
+<LayerFeature layerRef="B.Cu"><Set><Polygon><PolyBegin x="0" y="400"/><PolyStepSegment x="1000" y="400"/><PolyStepSegment x="1000" y="600"/><PolyStepSegment x="0" y="600"/></Polygon></Set></LayerFeature>
+<LayerFeature layerRef="M.Cu"><Set><Polygon><PolyBegin x="400" y="0"/><PolyStepSegment x="600" y="0"/><PolyStepSegment x="600" y="1000"/><PolyStepSegment x="400" y="1000"/></Polygon></Set></LayerFeature>
+<LayerFeature layerRef="F.Cu"><Set><Polygon><PolyBegin x="0" y="400"/><PolyStepSegment x="1000" y="400"/><PolyStepSegment x="1000" y="600"/><PolyStepSegment x="0" y="600"/></Polygon></Set></LayerFeature>
+<LayerFeature layerRef="holes"><Set><Hole name="V1" x="500" y="500" diameter="80" platingStatus="VIA"/></Set></LayerFeature>
+</Step></CadData></Ecad></IPC-2581>

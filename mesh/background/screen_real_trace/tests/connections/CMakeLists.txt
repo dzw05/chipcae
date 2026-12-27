@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.20)
+project(ipc_connections NONE)
+enable_testing()
+find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
+add_test(NAME ipc_connections COMMAND Python3::Interpreter -B ${CMAKE_CURRENT_SOURCE_DIR}/test_connections.py)
+set_tests_properties(ipc_connections PROPERTIES TIMEOUT 30 LABELS "screen;mesh;tierA")

@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.28)
+project(assembly_mesh_audit LANGUAGES C CXX)
+add_subdirectory(../.. chipcae)
+add_executable(assembly_mesh_audit main.cpp)
+target_compile_features(assembly_mesh_audit PRIVATE cxx_std_20)
+target_link_libraries(assembly_mesh_audit PRIVATE chipcae_stack chipcae_mesh_background)
