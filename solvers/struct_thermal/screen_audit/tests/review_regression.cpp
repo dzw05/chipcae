@@ -1,11 +1,11 @@
 #include "chipcae/solvers/struct_thermal/screen_audit/structured_v1.hpp"
 
 #include <algorithm>
-#include <hdf5.h>
 #include <bit>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <hdf5.h>
 #include <iostream>
 #include <limits>
 using namespace chipcae::solvers::struct_thermal::screen_audit::v1;
@@ -102,21 +102,29 @@ bool review_61828d4d_regressions() {
     // MUST-1: exact alias rejected; abutting (disjoint) buffers accepted.
     std::array<double, 8> buf{0, 1, 2, 3, 4, 5, 6, 7};
     for (bool forward : {false, true}) {
-        if (!permute({2, 2, 1}, std::span<const double>(buf.data(), 4), forward,
+        if (!permute({2, 2, 1},
+                     std::span<const double>(buf.data(), 4),
+                     forward,
                      std::span<double>(buf.data(), 4)))
             fail("permute accepted in == out");
-        if (permute({2, 2, 1}, std::span<const double>(buf.data(), 4), forward,
+        if (permute({2, 2, 1},
+                    std::span<const double>(buf.data(), 4),
+                    forward,
                     std::span<double>(buf.data() + 4, 4)) ||
-            permute({2, 2, 1}, std::span<const double>(buf.data() + 4, 4), forward,
+            permute({2, 2, 1},
+                    std::span<const double>(buf.data() + 4, 4),
+                    forward,
                     std::span<double>(buf.data(), 4)))
             fail("permute rejected abutting disjoint buffers");
     }
     // MUST-2: exact mirrors are the long double side fluxes, not rounded doubles.
-    for (auto [a, b, u, v] : {std::array<double, 4>{3, 7, .1, .7},
-                              std::array<double, 4>{1e-3, 5e2, 1. / 3, 2. / 3}}) {
+    for (auto [a, b, u, v] :
+         {std::array<double, 4>{3, 7, .1, .7}, std::array<double, 4>{1e-3, 5e2, 1. / 3, 2. / 3}}) {
         const auto r = recover_internal(a, b, u, v);
-        if (r.exact_lo != static_cast<long double>(a) * (static_cast<long double>(u) - r.exact_xf) ||
-            r.exact_hi != static_cast<long double>(b) * (static_cast<long double>(v) - r.exact_xf) ||
+        if (r.exact_lo !=
+                static_cast<long double>(a) * (static_cast<long double>(u) - r.exact_xf) ||
+            r.exact_hi !=
+                static_cast<long double>(b) * (static_cast<long double>(v) - r.exact_xf) ||
             r.out_lo_W != static_cast<double>(r.exact_lo) ||
             r.out_hi_W != static_cast<double>(r.exact_hi))
             fail("recover_internal exact mirrors");
@@ -160,10 +168,11 @@ bool review_61828d4d_regressions() {
         auto box = one;
         box[0].density_W_m3 = c.density;
         unsigned callbacks = 0;
-        const auto e = source_intersections(c.axes, box, none, [&](const SourceIntersectionV1&) -> Error {
-            ++callbacks;
-            return {};
-        });
+        const auto e =
+            source_intersections(c.axes, box, none, [&](const SourceIntersectionV1&) -> Error {
+                ++callbacks;
+                return {};
+            });
         if (e.reason != c.reason || callbacks) {
             std::cerr << "  got stage=" << e.stage << " reason=" << e.reason << "\n";
             fail(c.reason);
