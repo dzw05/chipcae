@@ -1,10 +1,14 @@
 # Runs the RB1 explicit6 binary and requires exit code exactly 1 plus the expected reason.
-set(args "${MODE}")
-if(DEFINED INV)
-    list(APPEND args "${INV}")
+if(EXPECT_EXACT AND DEFINED INV)
+    message(FATAL_ERROR "EXPECT_EXACT requires INV to be omitted")
 endif()
-execute_process(COMMAND "${EXE}" ${args}
-    RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+if(DEFINED INV)
+    execute_process(COMMAND "${EXE}" "${MODE}" "${INV}"
+        RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+else()
+    execute_process(COMMAND "${EXE}" "${MODE}"
+        RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+endif()
 if(NOT rc STREQUAL "1")
     message(FATAL_ERROR "expected exit 1, got '${rc}': ${out}${err}")
 endif()

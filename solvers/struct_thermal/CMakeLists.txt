@@ -127,6 +127,10 @@ if(CHIPCAE_BUILD_TESTS)
             -DEXPECT_EXACT=ON
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/rb1_expect_fail.cmake)
     endif()
+    struct_test(native_v2_RB1_PENDING_empty_arg_rejected ${CMAKE_COMMAND}
+        -DEXE=$<TARGET_FILE:struct_thermal_native_v2_explicit6> -DMODE=PENDING -DINV=
+        "-DEXPECT=PENDING: extra arguments rejected"
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/rb1_expect_fail.cmake)
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/rb1-stable-ids-empty.md" "")
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/rb1-stable-ids-forged.md"
         "| 稳定 die ID | host_si |\n| 显式源 ID | host_si.src.-z.1 |\n")
