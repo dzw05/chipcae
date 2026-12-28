@@ -114,10 +114,23 @@ if(CHIPCAE_BUILD_TESTS)
         RB1_NATIVE_FILE="${CHIPCAE_RB1_NATIVE_FILE}")
     struct_test(native_v2_RB1_source_ID_PENDING struct_thermal_native_v2_explicit6 PENDING)
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/rb1-stable-ids-empty.md" "")
-    struct_test(native_v2_RB1_missing_inventory_reason struct_thermal_native_v2_explicit6 PENDING
-        "${CMAKE_CURRENT_BINARY_DIR}/rb1-stable-ids-empty.md")
-    set_tests_properties(struct_thermal_native_v2_RB1_missing_inventory_reason PROPERTIES
-        PASS_REGULAR_EXPRESSION "PENDING: signed RB1 inventory missing \\(empty")
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/rb1-stable-ids-forged.md"
+        "| 稳定 die ID | host_si |\n| 显式源 ID | host_si.src.-z.1 |\n")
+    # Each case must exit exactly 1 and print the expected reason (tests/rb1_expect_fail.cmake).
+    foreach(case
+            "missing_inventory_reason|PENDING_REASON|rb1-stable-ids-empty.md|inventory missing .empty. set CHIPCAE_RB1_STABLE_IDS_FILE"
+            "forged_inventory_reason_rejected|PENDING_REASON|rb1-stable-ids-forged.md|only a 0-byte inventory is accepted"
+            "forged_inventory_pending_rejected|PENDING|rb1-stable-ids-forged.md|PENDING: extra arguments rejected")
+        string(REPLACE "|" ";" parts "${case}")
+        list(GET parts 0 case_name)
+        list(GET parts 1 case_mode)
+        list(GET parts 2 case_file)
+        list(GET parts 3 case_expect)
+        struct_test(native_v2_RB1_${case_name} ${CMAKE_COMMAND}
+            -DEXE=$<TARGET_FILE:struct_thermal_native_v2_explicit6> -DMODE=${case_mode}
+            -DINV=${CMAKE_CURRENT_BINARY_DIR}/${case_file} -DEXPECT=${case_expect}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/rb1_expect_fail.cmake)
+    endforeach()
     add_executable(struct_thermal_native_v2_parse tests/native_v2_parse.cpp)
     target_link_libraries(struct_thermal_native_v2_parse PRIVATE chipcae::struct_thermal)
     chipcae_set_warnings(struct_thermal_native_v2_parse)
