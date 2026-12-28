@@ -166,10 +166,49 @@ def prepare_bodies(a, board_axes):
     return bodies
 
 
+# Floating-point duplicates from "body coordinate + placement_m" are a few ULP apart
+# (chain1 12-28: y 2 and 4 ULP).  Merge only within this many ULP; a 1e-12 m gap
+# stays a distinct interface (test_assembly_interface_insertion_exact_...).
+NEAR_DUP_ULP = 8
+
+
+def near_duplicate(a, b):
+    return a != b and abs(a - b) <= NEAR_DUP_ULP * math.ulp(max(abs(a), abs(b)))
+
+
+def merge_near_duplicate_edges(board_axes, bodies):
+    """Snap translated body edges onto an existing coordinate within NEAR_DUP_ULP.
+
+    Board (mapped) coordinates are never moved; a body edge snaps to the first
+    existing coordinate (board, then earlier body edges in input order).
+    Returns the list of merges for the mapping report."""
+    merges = []
+    for d, axis in enumerate(board_axes):
+        pool = list(axis)
+        for b in bodies:
+            for side in ('lo', 'hi'):
+                v = b[side][d]
+                target = next((u for u in pool if near_duplicate(u, v)), None)
+                if target is not None:
+                    merges.append(dict(axis='xyz'[d], body=b['id'], side=side,
+                                       before=v, after=target))
+                    b[side][d] = target
+                elif v not in pool:
+                    pool.append(v)
+    for i, b in enumerate(bodies):
+        require(all(b['hi'][d] > b['lo'][d] for d in range(3)), 'merged body box collapsed')
+        for c in bodies[i+1:]:
+            require(not all(min(b['hi'][d], c['hi'][d]) > max(b['lo'][d], c['lo'][d])
+                            for d in range(3)), 'overlapping bodies after merge')
+    return merges
+
+
 def insert_assembly_interfaces(board_axes, bodies):
-    """C++:288–305. Exact sort/unique; bodies are ALREADY translated."""
+    """C++:288–305. Exact sort/unique; bodies are ALREADY translated and merged."""
     axes = [sorted(set(axis + [b[side][d] for b in bodies for side in ('lo', 'hi')]))
             for d, axis in enumerate(board_axes)]
+    require(not any(near_duplicate(a, b) for axis in axes for a, b in zip(axis, axis[1:])),
+            'near-duplicate axis coordinates remain')
     lid = next(b for b in bodies if b['role'] == 'lid')
     require(axes[2][-1] == lid['hi'][2] and
             all(axes[d][0] == lid['lo'][d] and axes[d][-1] == lid['hi'][d] for d in (0, 1)),
@@ -242,6 +281,7 @@ def assemble_synthetic(tokens, fields, a, path):
     materials = [[value(f'materials[{i}].k{d}') for d in 'xyz'] for i in range(nm)]
     nc = math.prod(value(n) for n in ('nx', 'ny', 'nz'))
     bodies = prepare_bodies(a, board_axes)
+    merges = merge_near_duplicate_edges(board_axes, bodies)
     axes = insert_assembly_interfaces(board_axes, bodies)
     materials, air = append_assembly_materials(materials, bodies)
     material, direction, origins = rebuild_assembly_cells(board_axes, axes,
@@ -306,6 +346,7 @@ def assemble_synthetic(tokens, fields, a, path):
         'body_material_ids': {b['id']: b['material'] for b in bodies}, 'air_material_id': air,
         'coordinate_stage': 'mapped PCB unchanged; local body + placement_m once before insertion',
         'world_bodies': bodies,
+        'near_duplicate_merges': merges,
         'unverified': ['UNVERIFIED: formal provenance / contacts / lower_path gates (C++:110–147,218–287) '
                        'are outside this synthetic merge adapter',
                        'UNVERIFIED: extreme/adjacent floating-point midpoint behavior has no C++ differential test',

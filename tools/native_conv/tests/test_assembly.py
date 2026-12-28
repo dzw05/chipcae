@@ -1,6 +1,7 @@
 """Synthetic assembly only; independent axis/material/cell golden values."""
 import copy
 import json
+import math
 from pathlib import Path
 import subprocess
 import sys
@@ -75,6 +76,26 @@ class AssemblyTests(unittest.TestCase):
         self.assertEqual(near['fields']['nx']['value'], 5)
         self.assertLess(near['fields']['x[1]']['value'], 11)
         self.assert_numbers([near['fields']['x[2]']['value']], [11])
+
+    def test_assembly_merges_ulp_near_duplicate_translated_edge(self):
+        # body + placement lands 2 ULP below board node x=12: merge onto 12, never move the board.
+        gap = 2 * math.ulp(12.0)
+        a = assembly()
+        a['bodies'][3].update(hi_m=[2 - gap, .5, 3], volume_m3=(2 - gap) * .5)
+        self.assertNotEqual(2 - gap + 10, 12.0)
+        r, tokens = self.success(a)
+        exact = assembly()
+        exact['bodies'][3].update(hi_m=[2, .5, 3], volume_m3=1.0)
+        e, etokens = self.success(exact)
+        f = r['fields']
+        xs = [f[f'x[{i}]']['value'] for i in range(f['nx']['value'] + 1)]
+        self.assertEqual(xs, [e['fields'][f'x[{i}]']['value'] for i in range(e['fields']['nx']['value'] + 1)])
+        self.assertIn(12.0, xs)
+        self.assertNotIn(2 - gap + 10, xs)
+        self.assertEqual(tokens, etokens)
+        self.assertEqual(r['assembly']['near_duplicate_merges'],
+                         [dict(axis='x', body='adhesive', side='hi', before=2 - gap + 10, after=12.0)])
+        self.assertEqual(e['assembly']['near_duplicate_merges'], [])
 
     def test_assembly_append_body_materials_then_air_zero_based(self):
         r, _ = self.success()
