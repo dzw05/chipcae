@@ -113,6 +113,11 @@ if(CHIPCAE_BUILD_TESTS)
         RB1_STABLE_IDS_FILE="${CMAKE_CURRENT_BINARY_DIR}/rb1-stable-ids.md"
         RB1_NATIVE_FILE="${CHIPCAE_RB1_NATIVE_FILE}")
     struct_test(native_v2_RB1_source_ID_PENDING struct_thermal_native_v2_explicit6 PENDING)
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/rb1-stable-ids-empty.md" "")
+    struct_test(native_v2_RB1_missing_inventory_reason struct_thermal_native_v2_explicit6 PENDING
+        "${CMAKE_CURRENT_BINARY_DIR}/rb1-stable-ids-empty.md")
+    set_tests_properties(struct_thermal_native_v2_RB1_missing_inventory_reason PROPERTIES
+        PASS_REGULAR_EXPRESSION "PENDING: signed RB1 inventory missing \\(empty")
     add_executable(struct_thermal_native_v2_parse tests/native_v2_parse.cpp)
     target_link_libraries(struct_thermal_native_v2_parse PRIVATE chipcae::struct_thermal)
     chipcae_set_warnings(struct_thermal_native_v2_parse)

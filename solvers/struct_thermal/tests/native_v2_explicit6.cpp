@@ -75,8 +75,11 @@ void close(double a, double b) {
 } // namespace
 int main(int argc, char** argv) try {
     if (argc > 1 && std::string_view(argv[1]) == "PENDING") {
-        std::ifstream inventory(RB1_STABLE_IDS_FILE);
+        const char* inventory_path = argc > 2 ? argv[2] : RB1_STABLE_IDS_FILE;
+        std::ifstream inventory(inventory_path);
         require(bool(inventory), "PENDING: signed RB1 inventory missing");
+        require(inventory.peek() != std::ifstream::traits_type::eof(),
+                "PENDING: signed RB1 inventory missing (empty; set CHIPCAE_RB1_STABLE_IDS_FILE)");
         std::string line, die, source;
         while (std::getline(inventory, line)) {
             auto value = [&](const std::string& key, std::string& id) {
