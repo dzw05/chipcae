@@ -95,25 +95,14 @@ QJsonObject exportReviewExcerpt(const QJsonObject& model) {
         missing.insert(QStringLiteral("temperatureLimit"));
     }
 
-    const QJsonValue casesValue = model.value(QStringLiteral("cases"));
-    if (casesValue.isArray()) {
-        const QJsonArray cases = casesValue.toArray();
-        for (qsizetype i = 0; i < cases.size(); ++i) {
-            if (!cases.at(i).isObject()) {
-                continue;
-            }
-            const QJsonObject entry = cases.at(i).toObject();
-            const QString prefix =
-                QStringLiteral("cases[") + QString::number(i) + QStringLiteral("].");
-            const QJsonValue sameSide = entry.value(QStringLiteral("missingSameSide"));
-            if (sameSide.isBool() && sameSide.toBool()) {
-                missing.insert(prefix + QStringLiteral("missingSameSide"));
-            }
-            const QJsonValue insufficient = entry.value(QStringLiteral("insufficientEvidence"));
-            if (insufficient.isBool() && insufficient.toBool()) {
-                missing.insert(prefix + QStringLiteral("insufficientEvidence"));
-            }
-        }
+    // Read the same active top-level "missing" object that CompareView::setModel displays.
+    // Fixture variants under "cases" are inactive and must never be reported as current state.
+    const QJsonObject active = model.value(QStringLiteral("missing")).toObject();
+    if (active.value(QStringLiteral("missingSameSide")).toBool()) {
+        missing.insert(QStringLiteral("missingSameSide"));
+    }
+    if (active.value(QStringLiteral("insufficientEvidence")).toBool()) {
+        missing.insert(QStringLiteral("insufficientEvidence"));
     }
 
     QJsonArray missingOut;

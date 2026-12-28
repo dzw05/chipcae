@@ -97,11 +97,12 @@ int main() {
         {"meshChanged": false, "missingSameSide": false, "insufficientEvidence": true},
         {"meshChanged": true, "missingSameSide": true, "insufficientEvidence": true}
       ],
+      "missing": {"meshChanged": true, "missingSameSide": true, "insufficientEvidence": true},
       "temperatureLimit": null
     })json");
 
     const QByteArray expectedSample =
-        R"json({"accepted":true,"dies":[{"die_id":"DieA","sources":[]}],"eligible":false,"left":{"purpose":"baseline","result_id":"r-left","source":"synthetic","version":"7"},"missing":["cases[1].missingSameSide","cases[2].insufficientEvidence","cases[3].insufficientEvidence","cases[3].missingSameSide","dies[DieA].sources","temperatureLimit"],"qualified":false,"right":{"purpose":"candidate","result_id":"r-right","source":"synthetic","version":"8"},"schema":"screen_compare_excerpt/1"})json";
+        R"json({"accepted":true,"dies":[{"die_id":"DieA","sources":[]}],"eligible":false,"left":{"purpose":"baseline","result_id":"r-left","source":"synthetic","version":"7"},"missing":["dies[DieA].sources","insufficientEvidence","missingSameSide","temperatureLimit"],"qualified":false,"right":{"purpose":"candidate","result_id":"r-right","source":"synthetic","version":"8"},"schema":"screen_compare_excerpt/1"})json";
 
     expectCompact(exportReviewExcerpt(sample), expectedSample, "sample model");
 
@@ -167,21 +168,53 @@ int main() {
         {"meshChanged": true, "missingSameSide": 0, "insufficientEvidence": false},
         {"meshChanged": true, "missingSameSide": false, "insufficientEvidence": true}
       ],
+      "missing": {"meshChanged": true, "missingSameSide": 0, "insufficientEvidence": true},
       "temperatureLimit": 0,
       "eligible": true,
       "qualified": true
     })json");
     expectCompact(
         exportReviewExcerpt(forced),
-        R"json({"accepted":true,"dies":[],"eligible":false,"left":{"purpose":"p","result_id":"a","source":"s","version":"1"},"missing":["cases[1].insufficientEvidence"],"qualified":false,"right":{"purpose":"p","result_id":"b","source":"s","version":"2"},"schema":"screen_compare_excerpt/1"})json",
+        R"json({"accepted":true,"dies":[],"eligible":false,"left":{"purpose":"p","result_id":"a","source":"s","version":"1"},"missing":["insufficientEvidence"],"qualified":false,"right":{"purpose":"p","result_id":"b","source":"s","version":"2"},"schema":"screen_compare_excerpt/1"})json",
         "temperatureLimit 0, eligible/qualified forced false, meshChanged ignored");
 
     QJsonObject noLimit = forced;
     noLimit.remove(QStringLiteral("temperatureLimit"));
     expectCompact(
         exportReviewExcerpt(noLimit),
-        R"json({"accepted":true,"dies":[],"eligible":false,"left":{"purpose":"p","result_id":"a","source":"s","version":"1"},"missing":["cases[1].insufficientEvidence","temperatureLimit"],"qualified":false,"right":{"purpose":"p","result_id":"b","source":"s","version":"2"},"schema":"screen_compare_excerpt/1"})json",
+        R"json({"accepted":true,"dies":[],"eligible":false,"left":{"purpose":"p","result_id":"a","source":"s","version":"1"},"missing":["insufficientEvidence","temperatureLimit"],"qualified":false,"right":{"purpose":"p","result_id":"b","source":"s","version":"2"},"schema":"screen_compare_excerpt/1"})json",
         "temperatureLimit key absent");
+
+    // Counterexample 1: the real active model carries top-level "missing" and no cases[].
+    const QJsonObject activeNoCases = parse(R"json({
+      "schema": "screen_compare_view/1",
+      "left": {"result_id": "a", "version": "1", "purpose": "p", "source": "s"},
+      "right": {"result_id": "b", "version": "2", "purpose": "p", "source": "s"},
+      "dies": [],
+      "missing": {"meshChanged": false, "missingSameSide": true, "insufficientEvidence": true},
+      "temperatureLimit": 0
+    })json");
+    expectCompact(
+        exportReviewExcerpt(activeNoCases),
+        R"json({"accepted":true,"dies":[],"eligible":false,"left":{"purpose":"p","result_id":"a","source":"s","version":"1"},"missing":["insufficientEvidence","missingSameSide"],"qualified":false,"right":{"purpose":"p","result_id":"b","source":"s","version":"2"},"schema":"screen_compare_excerpt/1"})json",
+        "active missing true without cases");
+
+    // Counterexample 2: an inactive fixture variant is true while the active state is false.
+    const QJsonObject inactiveOnly = parse(R"json({
+      "schema": "screen_compare_view/1",
+      "left": {"result_id": "a", "version": "1", "purpose": "p", "source": "s"},
+      "right": {"result_id": "b", "version": "2", "purpose": "p", "source": "s"},
+      "dies": [],
+      "cases": [
+        {"meshChanged": false, "missingSameSide": true, "insufficientEvidence": true}
+      ],
+      "missing": {"meshChanged": false, "missingSameSide": false, "insufficientEvidence": false},
+      "temperatureLimit": 0
+    })json");
+    expectCompact(
+        exportReviewExcerpt(inactiveOnly),
+        R"json({"accepted":true,"dies":[],"eligible":false,"left":{"purpose":"p","result_id":"a","source":"s","version":"1"},"missing":[],"qualified":false,"right":{"purpose":"p","result_id":"b","source":"s","version":"2"},"schema":"screen_compare_excerpt/1"})json",
+        "inactive variant true, active false");
 
     const QByteArray before = compact(sample);
     const QJsonObject first = exportReviewExcerpt(sample);
