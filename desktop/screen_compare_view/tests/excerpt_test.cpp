@@ -7,7 +7,6 @@
 #include <QJsonValue>
 #include <QString>
 #include <QStringList>
-
 #include <cstdio>
 
 namespace {
@@ -18,8 +17,8 @@ QJsonObject parse(const char* json) {
     QJsonParseError error{};
     const QJsonDocument doc = QJsonDocument::fromJson(QByteArray(json), &error);
     if (error.error != QJsonParseError::NoError || !doc.isObject()) {
-        std::fprintf(stderr, "FAIL: invalid test JSON: %s\n",
-                     error.errorString().toUtf8().constData());
+        std::fprintf(
+            stderr, "FAIL: invalid test JSON: %s\n", error.errorString().toUtf8().constData());
         ++g_failures;
         return QJsonObject();
     }
@@ -33,22 +32,27 @@ QByteArray compact(const QJsonObject& obj) {
 void expectCompact(const QJsonObject& actual, const QByteArray& expected, const char* label) {
     const QByteArray got = compact(actual);
     if (got != expected) {
-        std::fprintf(stderr, "FAIL: %s\n  expected: %s\n  actual:   %s\n", label,
-                     expected.constData(), got.constData());
+        std::fprintf(stderr,
+                     "FAIL: %s\n  expected: %s\n  actual:   %s\n",
+                     label,
+                     expected.constData(),
+                     got.constData());
         ++g_failures;
     }
 }
 
 void expectRejected(const QJsonObject& model, const char* label) {
     const QJsonObject out = chipcae::desktop::screen_compare_v1::exportReviewExcerpt(model);
-    const bool ok = out.keys() == QStringList({QStringLiteral("accepted"),
-                                               QStringLiteral("reason")}) &&
-                    out.value(QStringLiteral("accepted")) == QJsonValue(false) &&
-                    out.value(QStringLiteral("reason")).isString() &&
-                    !out.value(QStringLiteral("reason")).toString().isEmpty();
+    const bool ok =
+        out.keys() == QStringList({QStringLiteral("accepted"), QStringLiteral("reason")}) &&
+        out.value(QStringLiteral("accepted")) == QJsonValue(false) &&
+        out.value(QStringLiteral("reason")).isString() &&
+        !out.value(QStringLiteral("reason")).toString().isEmpty();
     if (!ok) {
-        std::fprintf(stderr, "FAIL: %s (expected only accepted=false and non-empty reason): %s\n",
-                     label, compact(out).constData());
+        std::fprintf(stderr,
+                     "FAIL: %s (expected only accepted=false and non-empty reason): %s\n",
+                     label,
+                     compact(out).constData());
         ++g_failures;
     }
 }
@@ -96,7 +100,8 @@ int main() {
       "temperatureLimit": null
     })json");
 
-    const QByteArray expectedSample = R"json({"accepted":true,"dies":[{"die_id":"DieA","sources":[]}],"eligible":false,"left":{"purpose":"baseline","result_id":"r-left","source":"synthetic","version":"7"},"missing":["cases[1].missingSameSide","cases[2].insufficientEvidence","cases[3].insufficientEvidence","cases[3].missingSameSide","dies[DieA].sources","temperatureLimit"],"qualified":false,"right":{"purpose":"candidate","result_id":"r-right","source":"synthetic","version":"8"},"schema":"screen_compare_excerpt/1"})json";
+    const QByteArray expectedSample =
+        R"json({"accepted":true,"dies":[{"die_id":"DieA","sources":[]}],"eligible":false,"left":{"purpose":"baseline","result_id":"r-left","source":"synthetic","version":"7"},"missing":["cases[1].missingSameSide","cases[2].insufficientEvidence","cases[3].insufficientEvidence","cases[3].missingSameSide","dies[DieA].sources","temperatureLimit"],"qualified":false,"right":{"purpose":"candidate","result_id":"r-right","source":"synthetic","version":"8"},"schema":"screen_compare_excerpt/1"})json";
 
     expectCompact(exportReviewExcerpt(sample), expectedSample, "sample model");
 
@@ -131,9 +136,10 @@ int main() {
       "dies": [],
       "temperatureLimit": 80
     })json");
-    expectCompact(exportReviewExcerpt(sideFields),
-                  R"json({"accepted":true,"dies":[],"eligible":false,"left":{"purpose":"baseline","result_id":"r-left","source":"synthetic","version":null},"missing":["left.version","right.source"],"qualified":false,"right":{"purpose":"candidate","result_id":"r-right","source":null,"version":"8"},"schema":"screen_compare_excerpt/1"})json",
-                  "left missing version and right.source numeric");
+    expectCompact(
+        exportReviewExcerpt(sideFields),
+        R"json({"accepted":true,"dies":[],"eligible":false,"left":{"purpose":"baseline","result_id":"r-left","source":"synthetic","version":null},"missing":["left.version","right.source"],"qualified":false,"right":{"purpose":"candidate","result_id":"r-right","source":null,"version":"8"},"schema":"screen_compare_excerpt/1"})json",
+        "left missing version and right.source numeric");
 
     const QJsonObject dieIssues = parse(R"json({
       "schema": "screen_compare_view/1",
@@ -147,9 +153,10 @@ int main() {
       ],
       "temperatureLimit": 0
     })json");
-    expectCompact(exportReviewExcerpt(dieIssues),
-                  R"json({"accepted":true,"dies":[{"die_id":"DieA","sources":[]},{"die_id":"DieB","sources":[]},{"die_id":null,"sources":[]},{"die_id":null,"sources":["s1"]}],"eligible":false,"left":{"purpose":"p","result_id":"a","source":"s","version":"1"},"missing":["dies[2].die_id","dies[2].sources","dies[3].die_id","dies[DieA].sources","dies[DieB].sources"],"qualified":false,"right":{"purpose":"p","result_id":"b","source":"s","version":"2"},"schema":"screen_compare_excerpt/1"})json",
-                  "die sources empty, missing and non-string die_id");
+    expectCompact(
+        exportReviewExcerpt(dieIssues),
+        R"json({"accepted":true,"dies":[{"die_id":"DieA","sources":[]},{"die_id":"DieB","sources":[]},{"die_id":null,"sources":[]},{"die_id":null,"sources":["s1"]}],"eligible":false,"left":{"purpose":"p","result_id":"a","source":"s","version":"1"},"missing":["dies[2].die_id","dies[2].sources","dies[3].die_id","dies[DieA].sources","dies[DieB].sources"],"qualified":false,"right":{"purpose":"p","result_id":"b","source":"s","version":"2"},"schema":"screen_compare_excerpt/1"})json",
+        "die sources empty, missing and non-string die_id");
 
     const QJsonObject forced = parse(R"json({
       "schema": "screen_compare_view/1",
@@ -164,15 +171,17 @@ int main() {
       "eligible": true,
       "qualified": true
     })json");
-    expectCompact(exportReviewExcerpt(forced),
-                  R"json({"accepted":true,"dies":[],"eligible":false,"left":{"purpose":"p","result_id":"a","source":"s","version":"1"},"missing":["cases[1].insufficientEvidence"],"qualified":false,"right":{"purpose":"p","result_id":"b","source":"s","version":"2"},"schema":"screen_compare_excerpt/1"})json",
-                  "temperatureLimit 0, eligible/qualified forced false, meshChanged ignored");
+    expectCompact(
+        exportReviewExcerpt(forced),
+        R"json({"accepted":true,"dies":[],"eligible":false,"left":{"purpose":"p","result_id":"a","source":"s","version":"1"},"missing":["cases[1].insufficientEvidence"],"qualified":false,"right":{"purpose":"p","result_id":"b","source":"s","version":"2"},"schema":"screen_compare_excerpt/1"})json",
+        "temperatureLimit 0, eligible/qualified forced false, meshChanged ignored");
 
     QJsonObject noLimit = forced;
     noLimit.remove(QStringLiteral("temperatureLimit"));
-    expectCompact(exportReviewExcerpt(noLimit),
-                  R"json({"accepted":true,"dies":[],"eligible":false,"left":{"purpose":"p","result_id":"a","source":"s","version":"1"},"missing":["cases[1].insufficientEvidence","temperatureLimit"],"qualified":false,"right":{"purpose":"p","result_id":"b","source":"s","version":"2"},"schema":"screen_compare_excerpt/1"})json",
-                  "temperatureLimit key absent");
+    expectCompact(
+        exportReviewExcerpt(noLimit),
+        R"json({"accepted":true,"dies":[],"eligible":false,"left":{"purpose":"p","result_id":"a","source":"s","version":"1"},"missing":["cases[1].insufficientEvidence","temperatureLimit"],"qualified":false,"right":{"purpose":"p","result_id":"b","source":"s","version":"2"},"schema":"screen_compare_excerpt/1"})json",
+        "temperatureLimit key absent");
 
     const QByteArray before = compact(sample);
     const QJsonObject first = exportReviewExcerpt(sample);

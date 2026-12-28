@@ -3,7 +3,6 @@
 #include <QJsonArray>
 #include <QJsonValue>
 #include <QString>
-
 #include <set>
 
 namespace chipcae::desktop::screen_compare_v1 {
@@ -16,7 +15,9 @@ QJsonObject rejected(const QString& reason) {
     return out;
 }
 
-void copySideFields(const QJsonObject& side, const QString& sideName, QJsonObject& out,
+void copySideFields(const QJsonObject& side,
+                    const QString& sideName,
+                    QJsonObject& out,
                     std::set<QString>& missing) {
     static const char* const kFields[] = {"result_id", "version", "purpose", "source"};
     for (const char* field : kFields) {
@@ -51,18 +52,19 @@ QJsonObject exportReviewExcerpt(const QJsonObject& model) {
     std::set<QString> missing;
 
     QJsonObject leftOut;
-    copySideFields(model.value(QStringLiteral("left")).toObject(), QStringLiteral("left"), leftOut,
-                   missing);
+    copySideFields(
+        model.value(QStringLiteral("left")).toObject(), QStringLiteral("left"), leftOut, missing);
 
     QJsonObject rightOut;
-    copySideFields(model.value(QStringLiteral("right")).toObject(), QStringLiteral("right"),
-                   rightOut, missing);
+    copySideFields(model.value(QStringLiteral("right")).toObject(),
+                   QStringLiteral("right"),
+                   rightOut,
+                   missing);
 
     QJsonArray diesOut;
     const QJsonArray diesIn = model.value(QStringLiteral("dies")).toArray();
     for (qsizetype i = 0; i < diesIn.size(); ++i) {
-        const QJsonObject die =
-            diesIn.at(i).isObject() ? diesIn.at(i).toObject() : QJsonObject();
+        const QJsonObject die = diesIn.at(i).isObject() ? diesIn.at(i).toObject() : QJsonObject();
         const QJsonValue idValue = die.value(QStringLiteral("die_id"));
         const QJsonValue sourcesValue = die.value(QStringLiteral("sources"));
 
