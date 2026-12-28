@@ -65,18 +65,15 @@ ResultV1 validate(const J& d) {
                 }
                 if (seen.size() != n)
                     return bad("cv_dof");
-                bool has_layers = false;
-                for (const auto* key : {"z",
-                                        "material",
-                                        "cell_id",
-                                        "temperatures",
-                                        "k",
-                                        "area",
-                                        "reference_K",
-                                        "block_source_id",
-                                        "input_block_id"})
-                    has_layers = has_layers || d.contains(key);
-                if (!has_layers)
+                // A pure shape/cv_dof contract succeeds alone; any other field
+                // (layer or not) means a mixed request, so keep validating it
+                // as a layer request instead of returning early.
+                bool shape_contract_only = true;
+                for (const auto& member : d.object_range())
+                    shape_contract_only = shape_contract_only &&
+                                          (member.key() == "shape" || member.key() == "cv_dof" ||
+                                           member.key() == "read_method");
+                if (shape_contract_only)
                     return {J(), false, {}};
             }
         } catch (...) {

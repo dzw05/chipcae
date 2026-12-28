@@ -2,6 +2,7 @@
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
+#include <string>
 
 using namespace chipcae::mesh::screen_layer_check;
 
@@ -20,6 +21,18 @@ int main() {
             "left":[[0,1,0,1]],"right":[[0,1,0,1]],"cell_id":[1],"right_cell_id":[2]
         })");
         rejected(validate(ObjectV1::parse(R"({"shape":[1,1,1],"cv_dof":[0],"area":-1})")));
+        // Mixed shape/cv_dof requests must not short-circuit to SUCCESS (rulings/pr565.md:21 item
+        // 1).
+        for (const char* extra :
+             {R"("gradient":[1,2])", R"("tensor_diag":[-1,0,0])", R"("cells":[])", R"("bogus":1)"})
+            rejected(validate(
+                ObjectV1::parse(std::string(R"({"shape":[1,1,1],"cv_dof":[0],)") + extra + "}")));
+        {
+            const auto pure = validate(
+                ObjectV1::parse(R"({"shape":[1,1,1],"cv_dof":[0],"read_method":"analytic/1"})"));
+            if (pure.rejected)
+                throw std::runtime_error("pure shape/cv_dof contract must still validate");
+        }
         {
             auto data = interfaces;
             data["left_K"] = 304;
