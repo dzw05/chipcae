@@ -42,6 +42,10 @@ std::string side_label(const std::string& side) {
         return side;
     return side == "TOP" ? "BOTTOM" : side == "BOTTOM" ? "TOP" : side;
 }
+// Extra <Layer> definitions appended after the regular ones (e.g. a redefinition of a name).
+std::vector<Layer> extra_definitions;
+// Extra <StackupLayer> references appended after the regular stackup (e.g. a repeated name).
+std::vector<Layer> extra_stackup;
 std::string board_xml(const std::vector<Layer>& layers) {
     std::ostringstream o;
     o << "<?xml version=\"1.0\"?>\n<IPC-2581 revision=\"C\"><Ecad><CadData>\n";
@@ -53,6 +57,9 @@ std::string board_xml(const std::vector<Layer>& layers) {
             o << " side=\"" << side_label(l.side) << '"';
         o << " polarity=\"POSITIVE\"/>\n";
     }
+    for (const auto& l : extra_definitions)
+        o << "<Layer name=\"" << l.name << "\" layerFunction=\"" << l.function << "\" side=\""
+          << side_label(l.side) << "\" polarity=\"POSITIVE\"/>\n";
     o << "<Stackup><StackupGroup name=\"S\">\n";
     for (std::size_t i = 0; i < layers.size(); ++i) {
         o << "<StackupLayer layerOrGroupRef=\"" << layers[i].name << "\" thickness=\""
@@ -61,6 +68,10 @@ std::string board_xml(const std::vector<Layer>& layers) {
             o << " matDes=\"" << layers[i].material << '"';
         o << "/>\n";
     }
+    for (std::size_t i = 0; i < extra_stackup.size(); ++i)
+        o << "<StackupLayer layerOrGroupRef=\"" << extra_stackup[i].name << "\" thickness=\""
+          << extra_stackup[i].thickness_mm << "\" tolPlus=\"0\" tolMinus=\"0\" sequence=\""
+          << layers.size() + i << "\" matDes=\"" << extra_stackup[i].material << "\"/>\n";
     o << "</StackupGroup></Stackup>\n<Step name=\"board\"><Profile><Polygon><PolyBegin x=\"0\" "
          "y=\"0\"/><PolyStepSegment x=\"10\" y=\"0\"/><PolyStepSegment x=\"10\" y=\"5\"/>"
          "<PolyStepSegment x=\"0\" y=\"5\"/></Polygon></Profile>\n";
@@ -263,6 +274,46 @@ int main() {
             "legacy_all_internal: import exit 0");
     expect_order("legacy_all_internal", got,
                  {{"F.Cu", 0, 6e-6}, {"Core", 6e-6, 46e-6}, {"B.Cu", 46e-6, 50e-6}});
+
+    // 7. The compatibility path is visibly marked; directed boards carry no mark.
+    const std::string mark = "ORIENTATION_UNVERIFIED";
+    auto report_text = [](const std::string& label) {
+        const char* build = std::getenv("CHIPCAE_BINARY_DIR");
+        std::ifstream in(fs::path(build) / "test-tmp" / "assembly_top_orientation" / label /
+                         "defects.json");
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+    import_board("legacy_all_internal",
+                 with_sides(asym, {"INTERNAL", "INTERNAL", "INTERNAL", "INTERNAL", "INTERNAL"}),
+                 got);
+    require(last_messages.find("Warning: " + mark) != std::string::npos,
+            "legacy_all_internal: stderr warning carries " + mark);
+    require(report_text("legacy_all_internal").find(mark) != std::string::npos,
+            "legacy_all_internal: defects report carries " + mark);
+    require(import_board("legacy_no_side", with_sides(asym, {"", "", "", "", ""}), got) == 0,
+            "legacy_no_side: import exit 0");
+    require(report_text("legacy_no_side").find(mark) != std::string::npos,
+            "legacy_no_side: defects report carries " + mark);
+    import_board("asym_top_first", asym, got);
+    require(last_messages.find(mark) == std::string::npos,
+            "asym_top_first: directed board carries no " + mark);
+
+    // 8. Ambiguous side association is rejected, never guessed.
+    //    a) one layer name defined twice with different sides;
+    extra_definitions = {{"B.Cu", "TOP", "SIGNAL", "", 0}};
+    expect_rejected("ambiguous_redefinition", sym,
+                    "layer name maps to conflicting Layer/@side definitions");
+    //    b) the same definition repeated with an identical side stays unambiguous.
+    extra_definitions = {{"B.Cu", "BOTTOM", "SIGNAL", "", 0}};
+    require(import_board("repeated_same_side", sym, got) == 0, "repeated_same_side: exit 0");
+    expect_order("repeated_same_side", got,
+                 {{"B.Cu", 0, 6e-6}, {"Core", 6e-6, 46e-6}, {"F.Cu", 46e-6, 52e-6}});
+    extra_definitions.clear();
+    //    c) a stackup listing one layer name twice (the import-side multi-match branch) is
+    //       rejected before orientation, so no name can map to two numeric layers.
+    extra_stackup = {{"Core", "", "DIELECTRIC", "FR4", .040}};
+    expect_rejected("repeated_stackup_name", sym, "duplicate name");
+    extra_stackup.clear();
 
     if (failures) {
         std::cerr << failures << " orientation check(s) failed\n";

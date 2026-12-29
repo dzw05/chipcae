@@ -588,10 +588,11 @@ namespace chipcae::importer {
 namespace {
 // Returns an empty string on success (layers possibly reversed to bottom-up) or the reason the
 // source orientation cannot be used. Boards without any TOP/BOTTOM mark keep the legacy order;
-// their orientation is UNVERIFIED.
+// their orientation is UNVERIFIED and *unverified receives the visible marker text.
 std::string orient_ipc_layers(mesh::StackModel& base,
                               const geometry::ecad::EcadModel& model,
-                              const std::filesystem::path& board_path) {
+                              const std::filesystem::path& board_path,
+                              std::string* unverified) {
     std::vector<std::string> sides;
     sides.reserve(base.layers.size());
     for (const auto& layer : base.layers) {
@@ -623,8 +624,13 @@ std::string orient_ipc_layers(mesh::StackModel& base,
             return context("unsupported Layer/@side value '" + side + "'");
         directed = directed || side == "TOP" || side == "BOTTOM";
     }
-    if (!directed)
+    if (!directed) {
+        *unverified = "ORIENTATION_UNVERIFIED: " +
+                      context("no TOP/BOTTOM Layer/@side mark; source order kept, not valid for "
+                              "formal (RB1) acceptance")
+                          .substr(std::string("board orientation: ").size());
         return {};
+    }
     // Outer marks must form one run of the first side followed by one run of the other.
     std::string previous;
     int changes = 0;
@@ -815,11 +821,17 @@ int run_assembly(const ImportOptions& options) {
         // IPC-2581 lists the stackup from one outer side to the other, while the numeric stack
         // grows from z = 0 upward and AttachSide::top means the +z face. Orient the board from
         // the source Layer/@side of the layers that actually entered the numeric stack.
+        std::string orientation_unverified;
         if (b["format"].as<std::string>() == "ipc2581") {
             if (auto reason = orient_ipc_layers(base, board.model,
-                                                root / b["path"].as<std::string>());
+                                                root / b["path"].as<std::string>(),
+                                                &orientation_unverified);
                 !reason.empty())
                 return fail("INPUT_INVALID", reason);
+            if (!orientation_unverified.empty()) {
+                base.warnings.push_back(orientation_unverified);
+                std::cerr << "Warning: " << orientation_unverified << '\n';
+            }
         }
         auto outline = inline_assembly_outline_references(base, temp);
         if (!outline)
@@ -1140,7 +1152,7 @@ int run_assembly(const ImportOptions& options) {
         auto validated = mesh::load_stack(staged, assembly_root() / "schema/stack-0.2.schema.json");
         if (!validated)
             return fail("INPUT_INVALID", validated.error().reason);
-        reports("OK", "");
+        reports("OK", orientation_unverified);
         std::filesystem::rename(staged, options.output);
         output_cleanup.p.clear();
         return 0;
