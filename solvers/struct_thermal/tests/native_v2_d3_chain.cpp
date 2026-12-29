@@ -2,15 +2,16 @@
 #include "../src/product.cpp"
 #undef main
 
-// D3 steady-thermal chain checks. Every fixture here is synthetic (unit cube column,
+// D3 steady-thermal chain checks. Every fixture here is synthetic (rectangular column,
 // k=2, 30 W, h=1000, 298.15 K); none of it is real engineering input.
 namespace {
 namespace fs = std::filesystem;
 
-std::string column(const std::string& sources, int flags = 3) {
+std::string column(const std::string& sources, int flags = 3, double width = 1) {
     std::ostringstream t;
     const int n = 16;
-    t << std::setprecision(17) << "chipcae.native-input/2 1 1 " << n << " 0 1 0 1 ";
+    t << std::setprecision(17) << "chipcae.native-input/2 1 1 " << n << " 0 " << width << " 0 "
+      << width << ' ';
     for (int i = 0; i <= n; ++i)
         t << double(i) / n << ' ';
     t << "scalar 1 2 2 2 ";
@@ -235,6 +236,10 @@ int main(int argc, char** argv) try {
             m.sources = "source X D surface zmin 30\n";
             expected = "source set mismatch";
         }
+        if (test == "die") {
+            m.sources = "source S OTHER surface zmin 30\n";
+            expected = "source mismatch target_die_id";
+        }
         if (test == "face") {
             m.sources = "source S D surface zmax 30\n";
             expected = "source mismatch";
@@ -256,6 +261,26 @@ int main(int argc, char** argv) try {
             m.area = "source_area S 1.000000001\n";
             expected = "source area mismatch";
         }
+        if (test == "small_area_tol") {
+            // Synthetic 24 x 24 mm footprint at the origin; no real-part coordinates.
+            const double width = 0.024;
+            const double area = width * width;
+            write(input, column("0 1 S D zmin 0 0 0 0.024 0.024 0 30", 3, width));
+            m.input_hex = hex(input);
+            std::ostringstream one_ulp;
+            one_ulp << std::setprecision(17) << "source_area S " << std::nextafter(area, 1.0)
+                    << '\n';
+            m.area = one_ulp.str();
+            c = bound(m, input);
+            if (!c.ok)
+                std::cerr << c.what << '\n' << c.err;
+            require(c.ok, "small-area 1 ULP rounding rejected");
+            std::ostringstream relative_error;
+            relative_error << std::setprecision(17) << "source_area S " << area * (1 + 1e-9)
+                           << '\n';
+            m.area = relative_error.str();
+            expected = "source area mismatch";
+        }
         if (test == "kind") {
             m.boundaries.replace(0, 23, "boundary xmin convective 300 2");
             expected = "boundary kind mismatch";
@@ -271,6 +296,10 @@ int main(int argc, char** argv) try {
         if (test == "missing_face") {
             m.boundaries.erase(0, m.boundaries.find('\n') + 1);
             expected = "six boundary faces required";
+        }
+        if (test == "missing_area") {
+            m.area.clear();
+            expected = "all surface source areas required";
         }
         if (test == "missing_conditions") {
             m.conditions.clear();
