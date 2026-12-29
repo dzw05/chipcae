@@ -777,7 +777,27 @@ class OrientationGate(ContractTest):
         write_json(path, {"schema_version": "import-report/1.0", "code": "OK", "message": "",
                           "defects": []})
         self.assertEqual(driver._check_orientation(path), (True, None))
-        self.assertEqual(driver._check_orientation(self.root / "absent.json"), (None, None))
+        for name, content in (("absent.json", None),
+                              ("corrupt.json", '{"schema_version": "import-report/1.0"'),
+                              ("not_object.json", "[]"),
+                              ("schema.json", json.dumps({"schema_version": "import-report/0.9",
+                                                          "code": "OK", "message": "",
+                                                          "defects": []})),
+                              ("code.json", json.dumps({"schema_version": "import-report/1.0",
+                                                        "code": "IMPORT_REJECTED", "message": "",
+                                                        "defects": []})),
+                              ("message.json", json.dumps({"schema_version": "import-report/1.0",
+                                                           "code": "OK", "defects": []})),
+                              ("defects.json2", json.dumps({"schema_version": "import-report/1.0",
+                                                            "code": "OK", "message": "",
+                                                            "defects": {}}))):
+            with self.subTest(name=name):
+                target = self.root / name
+                if content is not None:
+                    target.write_text(content)
+                ok, reason = driver._check_orientation(target)
+                self.assertIs(ok, False)
+                self.assertTrue(reason.startswith("A1: defects report"), reason)
 
 
 class ReadinessAndLeaks(ContractTest):
@@ -1705,7 +1725,19 @@ elif name == 'fake-import':
         del report['welded_interfaces']
     write(arg('-o').parent / 'import_report.json', report)
     if '--report' in args:
-        write(arg('--report'), report)
+        # Same shape as chipcae-import's defects report (write_defects_json).
+        write(arg('--report'), {'schema_version': 'import-report/1.0', 'code': 'OK',
+                                'message': '', 'defects': report['defects']})
+    if mode == 'no_defects_report' and '--report' in args:
+        arg('--report').unlink()
+    if mode == 'bad_defects_json':
+        arg('--report').write_text('{"schema_version": "import-report/1.0", "code": "OK"')
+    if mode == 'wrong_defects_schema':
+        write(arg('--report'), {'schema_version': 'import-report/0.9', 'code': 'OK',
+                                'message': '', 'defects': []})
+    if mode == 'wrong_defects_code':
+        write(arg('--report'), {'schema_version': 'import-report/1.0', 'code': 'INPUT_INVALID',
+                                'message': '', 'defects': []})
     if mode == 'orientation_unverified':
         write(arg('--report'), {'schema_version': 'import-report/1.0', 'code': 'OK',
                                 'message': 'ORIENTATION_UNVERIFIED: no TOP/BOTTOM Layer/@side mark; '
@@ -2905,6 +2937,21 @@ raise SystemExit(driver.main(sys.argv[2:]))
         self.assertIs(record["checks"]["A1"], True)
         self.assertFalse(any("ORIENTATION_UNVERIFIED" in note for note in record["notes"]))
         self.persisted(record)
+
+    def test_formal_assembly_requires_a_valid_ok_defects_report(self):
+        # The run passes --report explicitly; a missing, corrupt, wrong-schema or
+        # non-OK defects report must not let A1 pass.
+        self.prepare_thermal_only()
+        for mode in ("no_defects_report", "bad_defects_json", "wrong_defects_schema",
+                     "wrong_defects_code"):
+            with self.subTest(mode=mode):
+                os.environ["REALCASE_TEST_MODE"] = mode
+                record = self.invoke("assembly", params=self.assembly_params())
+                self.assertIs(record["checks"]["A1"], False, record["notes"])
+                self.assertEqual(record["exit_code"], 1)
+                self.assertTrue(any(note.startswith("A1: defects report") for note in record["notes"]),
+                                record["notes"])
+                self.persisted(record)
 
     def test_missing_weld_count_is_failure_even_if_assembly_w_is_unready(self):
         self.prepare_thermal_only()

@@ -558,28 +558,43 @@ def _check_a1(import_report_path: Path, stack_path: Path, import_rc: int,
 ORIENTATION_UNVERIFIED = "ORIENTATION_UNVERIFIED"
 
 
-def _check_orientation(defects_path: Path) -> tuple[bool | None, str | None]:
-    """Formal acceptance needs a verified board orientation.
+def _check_orientation(defects_path: Path) -> tuple[bool, str | None]:
+    """Formal acceptance needs a real defects report and a verified board orientation.
 
-    chipcae-import keeps the source layer order of an IPC-2581 board without any TOP/BOTTOM
-    Layer/@side mark, exits 0 with code OK, and writes ORIENTATION_UNVERIFIED into its defects
-    report. Such a board is not valid for formal (RB1) acceptance. A missing report gives no
-    verdict here; other checks own that case.
+    The formal assembly run passes --report explicitly, so chipcae-import must leave a
+    defects report in its frozen shape (write_defects_json: schema_version import-report/1.0,
+    code, message, defects). After a successful import its code is OK. A missing, unreadable,
+    corrupt or differently shaped report, or any other code, fails. chipcae-import keeps the
+    source layer order of an IPC-2581 board without any TOP/BOTTOM Layer/@side mark and writes
+    ORIENTATION_UNVERIFIED into the message; such a board is not valid for formal (RB1)
+    acceptance either.
     """
+    def invalid(reason: str) -> tuple[bool, str]:
+        return False, f"A1: defects report {defects_path.name} {reason}; not valid for formal acceptance"
+
     try:
-        text = defects_path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return None, None
-    if ORIENTATION_UNVERIFIED not in text:
-        return True, None
-    try:
-        message = str(json.loads(text).get("message") or "")
-    except (ValueError, AttributeError):
-        message = ""
-    detail = next((line for line in message.splitlines() if ORIENTATION_UNVERIFIED in line),
-                  ORIENTATION_UNVERIFIED + " present in " + defects_path.name)
-    return False, ("A1: board orientation unverified, not valid for formal acceptance: "
-                   + detail)
+        report = json.loads(defects_path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return invalid("is missing")
+    except (OSError, UnicodeDecodeError) as exc:
+        return invalid(f"is unreadable ({exc.__class__.__name__})")
+    except ValueError:
+        return invalid("is not valid JSON")
+    if not isinstance(report, dict):
+        return invalid("is not a JSON object")
+    if report.get("schema_version") != "import-report/1.0":
+        return invalid(f"has schema_version {report.get('schema_version')!r}, expected 'import-report/1.0'")
+    if report.get("code") != "OK":
+        return invalid(f"has code {report.get('code')!r}, expected 'OK' after a successful import")
+    message = report.get("message")
+    if not isinstance(message, str) or not isinstance(report.get("defects"), list):
+        return invalid("lacks a string message or a defects list")
+    if ORIENTATION_UNVERIFIED in json.dumps(report, ensure_ascii=False):
+        detail = next((line for line in message.splitlines() if ORIENTATION_UNVERIFIED in line),
+                      ORIENTATION_UNVERIFIED + " present")
+        return False, ("A1: board orientation unverified, not valid for formal acceptance: "
+                       + detail)
+    return True, None
 
 
 class _UsageError(ValueError):
@@ -1694,10 +1709,11 @@ def _pipeline(record, folder, kind, params, resolved, nps, repeat, source_root, 
                                            imported["exit_code"], [p["id"] for p in parts], params.get("accept_b_tier", False)))
         if record["checks"]["A1"] is False:
             record["notes"].append("A1: required bodies, weld count or accepted defects absent/invalid; report upstream M1")
-        oriented, orientation_note = _check_orientation(inputs / "defects.json")
-        _merge_check(record, "A1", oriented)
-        if orientation_note:
-            record["notes"].append(orientation_note)
+        if imported["exit_code"] == 0:
+            oriented, orientation_note = _check_orientation(inputs / "defects.json")
+            _merge_check(record, "A1", oriented)
+            if orientation_note:
+                record["notes"].append(orientation_note)
         report = _json(inputs / "import_report.json") if (inputs / "import_report.json").is_file() else {}
         record["assembly"] = dict(welded_interfaces=report.get("welded_interfaces"),
                                    bodies=_bodies(_json(inputs / "stack.json")) if (inputs / "stack.json").is_file() else None,
