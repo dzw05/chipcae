@@ -29,6 +29,10 @@ void keys(const J& j, std::initializer_list<const char*> names, const std::strin
 }
 double number(const J& v, const std::string& id, const std::string& p) {
     require(v.is_number() && !v.is_bool(), id, p, "number required");
+    // jsoncons stores out-of-range decimal and integer tokens as tagged strings;
+    // as<double>() can silently turn those representations into zero.
+    require(v.tag() != jsoncons::semantic_tag::bigdec, id, p, "finite number required");
+    require(v.tag() != jsoncons::semantic_tag::bigint, id, p, "finite number required");
     double n = v.as<double>();
     require(std::isfinite(n), id, p, "finite number required");
     return n;
@@ -165,7 +169,7 @@ J validate(const J& c, double& total) {
             }
         }
         double power = number(d["power_W"], id, p + "/power_W");
-        require(power >= 0, id, p + "/power_W", "negative power");
+        require(!std::signbit(power), id, p + "/power_W", "negative power");
         total += power;
         require(d["spots"].is_array(), id, p + "/spots", "array required");
         J spots = J::array();
@@ -224,7 +228,7 @@ J& die(J& c, const J& id) {
 void set(J& d, double w, const J& distribution) {
     auto id = d["die_id"].as<std::string>();
     double old = d["power_W"].as<double>();
-    require(std::isfinite(w) && w >= 0, id, "/edit/power_W", "invalid power");
+    require(std::isfinite(w) && !std::signbit(w), id, "/edit/power_W", "invalid power");
     if (w == 0) {
         require(distribution == J("clear"), id, "/edit/distribution", "clear required");
         d["spots"] = J::array();
