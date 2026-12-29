@@ -247,6 +247,15 @@ int main(int argc, char** argv) try {
             m.area = "source_area S 2\n";
             expected = "source area mismatch";
         }
+        if (test == "area_ulp") {
+            std::ostringstream area;
+            area << std::setprecision(17) << "source_area S " << std::nextafter(1.0, 2.0) << '\n';
+            m.area = area.str();
+        }
+        if (test == "area_tol") {
+            m.area = "source_area S 1.000000001\n";
+            expected = "source area mismatch";
+        }
         if (test == "kind") {
             m.boundaries.replace(0, 23, "boundary xmin convective 300 2");
             expected = "boundary kind mismatch";
@@ -272,7 +281,7 @@ int main(int argc, char** argv) try {
             expected = "file sha256 mismatch";
         }
         c = bound(m, input);
-        if (test == "match")
+        if (test == "match" || test == "area_ulp")
             require(c.ok, "matching G5 manifest rejected");
         else
             rejected(c, expected.c_str());

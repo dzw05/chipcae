@@ -625,8 +625,9 @@ void verify_binding(const std::filesystem::path& manifest,
             for (int axis = 0; axis < 3; ++axis)
                 if (axis != source.face / 2)
                     actual *= source.region.hi[axis] - source.region.lo[axis];
-            // Exact binary64 comparison of the two tangential extents' product (m^2).
-            require(std::isfinite(expected) && expected > 0 && expected == actual,
+            // Relative tolerance absorbs rounding of the tangential extents' product (m^2).
+            require(std::isfinite(expected) && expected > 0 &&
+                        std::abs(actual - expected) <= 1e-12 * std::abs(expected),
                     ("binding: source area mismatch: " + id).c_str());
         } else if (word == "boundary") {
             std::string face, kind;

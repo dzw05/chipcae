@@ -264,7 +264,7 @@ if(CHIPCAE_ENABLE_TRACE_READER)
 endif()
 
 if(CHIPCAE_BUILD_TESTS)
-  foreach(case match id face area power kind h temperature missing_face missing_conditions conditions_sha)
+  foreach(case match id face area area_ulp area_tol power kind h temperature missing_face missing_conditions conditions_sha)
     add_test(NAME native_v2_d3_binding_${case} COMMAND struct_thermal_native_v2_d3_chain ${case})
     set_tests_properties(native_v2_d3_binding_${case} PROPERTIES LABELS "struct_thermal;tierA" TIMEOUT 60)
   endforeach()
