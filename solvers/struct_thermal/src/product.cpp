@@ -2,6 +2,8 @@
 #include "mode.hpp"
 #include "native_boundary.hpp"
 
+#include <chipcae/io/file_sha256.hpp>
+
 #include <Kokkos_Core.hpp>
 #include <algorithm>
 #include <cctype>
@@ -516,6 +518,27 @@ void run(Frame& f, const Problem& p, const char* output, const Options& o) {
         for (std::size_t side = 0; side < 6; ++side)
             std::cerr << ' ' << native_faces[side] << "_out_W=" << r.balance.side_W[side];
         std::cerr << '\n';
+        // Surface-source readback: every declared surface source by id, face and die,
+        // its independently declared power, and the six-face outflow that must carry it.
+        long double surface_W = 0, six_W = 0;
+        for (const auto& v : f.native.surfaces) {
+            surface_W += v.region.watts;
+            std::cerr << "readback source_id=" << v.id << " target_die_id=" << v.target_die_id
+                      << " face=" << native_faces[std::size_t(v.face)]
+                      << " declared_W=" << v.region.watts << '\n';
+        }
+        for (double w : r.balance.side_W)
+            six_W += w;
+        std::cerr << "readback surface_sources=" << f.native.surfaces.size()
+                  << " surface_declared_W=" << double(surface_W)
+                  << " solver_surface_W=" << boundaries.surface_watts
+                  << " six_face_out_W=" << double(six_W)
+                  << " six_face_defect_W=" << double(six_W) - r.balance.input_W << '\n';
+        // Same absolute conservation tolerance as audit.cpp's injected/input balance.
+        require(std::abs(double(surface_W) - boundaries.surface_watts) < 1e-9,
+                "surface source readback mismatch");
+        require(std::abs(double(six_W) - r.balance.input_W) < 1e-9,
+                "six-face outflow balance failed");
     }
     f.power_W = r.balance.input_W;
     std::cerr << std::setprecision(17) << "residual=" << r.true_relative_residual
@@ -536,10 +559,97 @@ void run(Frame& f, const Problem& p, const char* output, const Options& o) {
     }
 }
 
-void run(const char* input, const char* output, const Options& o) {
+std::string file_hex(const std::filesystem::path& path) {
+    auto sha = chipcae::io::file_sha256(path);
+    require(bool(sha), "binding: unreadable file");
+    return sha->hex;
+}
+// Authority binding: one manifest ties this exact input to its sign-off, its conversion
+// report and its material/via sources, and restates the solver-visible content (grid,
+// materials, direction flags, every source) so a spliced or substituted input fails.
+void verify_binding(const std::filesystem::path& manifest,
+                    const char* input,
+                    const Frame& f,
+                    const Problem& p) {
+    std::ifstream file(manifest);
+    require(bool(file), "binding: unreadable manifest");
+    std::string word;
+    require(file >> word && word == "chipcae.solve-binding/1", "binding: header");
+    std::map<std::string, std::string> files;
+    std::set<std::string> seen;
+    std::string input_hex;
+    std::size_t sources = 0;
+    auto once = [&](const std::string& key) {
+        require(seen.insert(key).second, "binding: repeated field");
+    };
+    std::map<std::string, const NativeSource*> declared;
+    for (const auto* list : {&f.native.volumes, &f.native.surfaces})
+        for (const auto& s : *list)
+            declared.emplace(s.id, &s);
+    std::set<std::string> matched;
+    while (file >> word && word != "end") {
+        if (word == "input") {
+            once(word);
+            require(bool(file >> input_hex), "binding: input");
+        } else if (word == "file") {
+            std::string role, rel, hex;
+            require(bool(file >> role >> rel >> hex), "binding: file");
+            std::filesystem::path path(rel);
+            require(!path.is_absolute() && rel.find("..") == std::string::npos,
+                    "binding: file path must stay beside the manifest");
+            require(files.emplace(role, hex).second, "binding: repeated file role");
+            require(file_hex(manifest.parent_path() / path) == hex, "binding: file sha256 mismatch");
+        } else if (word == "grid") {
+            once(word);
+            Index n{};
+            require(bool(file >> n[0] >> n[1] >> n[2]) && n == f.size, "binding: grid mismatch");
+        } else if (word == "materials") {
+            once(word);
+            std::size_t count = 0;
+            require(bool(file >> count) && count == p.materials.size(), "binding: materials mismatch");
+        } else if (word == "direction_count") {
+            once(word);
+            std::size_t count = 0;
+            require(bool(file >> count) && count == f.direction_count,
+                    "binding: direction_count mismatch");
+        } else if (word == "source") {
+            std::string id, die, kind, face;
+            double watts = 0;
+            require(bool(file >> id >> die >> kind >> face >> watts), "binding: source");
+            auto it = declared.find(id);
+            require(it != declared.end() && matched.insert(id).second, "binding: source set mismatch");
+            const auto& s = *it->second;
+            const bool volume = s.face < 0;
+            require(s.target_die_id == die && kind == (volume ? "volume" : "surface") &&
+                        face == (volume ? "-" : std::string(native_faces[std::size_t(s.face)])) &&
+                        watts == s.region.watts,
+                    "binding: source mismatch");
+            ++sources;
+        } else
+            require(false, "binding: unknown field");
+    }
+    require(word == "end" && !(file >> word), "binding: missing end");
+    for (const char* key : {"input", "grid", "materials", "direction_count"})
+        require(seen.contains(key), "binding: missing field");
+    require(files.contains("authority") && files.contains("conversion"),
+            "binding: authority and conversion files required");
+    require(sources == declared.size(), "binding: source set mismatch");
+    const auto actual = file_hex(input);
+    require(actual == input_hex, "binding: input sha256 mismatch");
+    std::cerr << "binding=OK input_sha256=" << actual << " authority_sha256=" << files["authority"]
+              << " conversion_sha256=" << files["conversion"] << " direction_count="
+              << f.direction_count << " materials=" << p.materials.size() << " files="
+              << files.size() << '\n';
+}
+
+void run(const char* input, const char* output, const Options& o, const char* binding = nullptr) {
     Reader in(input);
     auto f = grid(in, o.max_cells);
     auto p = problem(in, f, o.max_cells);
+    if (binding) {
+        require(f.native.v2, "binding requires chipcae.native-input/2");
+        verify_binding(binding, input, f, p);
+    }
     if (std::filesystem::exists(output)) {
         require(std::filesystem::is_regular_file(output) &&
                     !std::filesystem::equivalent(input, output),
@@ -661,15 +771,19 @@ int main(int argc, char** argv) try {
     std::cout << std::setprecision(17);
     Options o;
     if (argc >= 4 && std::string_view(argv[1]) == "solve") {
+        const char* binding = nullptr;
         for (int i = 4; i < argc; ++i) {
             if (std::string_view(argv[i]) == "--max-cells")
                 o.max_cells = argument<std::size_t>(i, argc, argv);
-            else if (i == 4)
+            else if (std::string_view(argv[i]) == "--binding") {
+                require(!binding && i + 1 < argc, "invalid --binding");
+                binding = argv[++i];
+            } else if (i == 4)
                 o.op = parse_operator(argv[i]);
             else
                 throw std::invalid_argument("unknown solve option");
         }
-        run(argv[2], argv[3], o);
+        run(argv[2], argv[3], o, binding);
     } else if (argc >= 5 && std::string_view(argv[1]) == "compare") {
         bool allow = false;
         double threshold = 1e-6;
@@ -688,7 +802,8 @@ int main(int argc, char** argv) try {
         compare(load(argv[2], o.max_cells), load(argv[3], o.max_cells), argv[4], threshold, allow);
     } else
         throw std::invalid_argument(
-            "usage: struct_thermal solve input field [stencil|sparse|matrix-free] [--max-cells N]\n"
+            "usage: struct_thermal solve input field [stencil|sparse|matrix-free] [--max-cells N] "
+            "[--binding manifest]\n"
             "       struct_thermal compare old_field new_field focus_die [--threshold-K K] "
             "[--allow-boundary-mismatch] [--max-cells N]");
     std::cout.flush();

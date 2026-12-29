@@ -112,6 +112,24 @@ void validate_native_sources(const Frame& f) {
                 "duplicate surface rectangle");
         intersections(s, source.face);
     }
+    // One physical heat source must be counted once. The same power declared for the
+    // same die both as a volume source and as a surface source over an overlapping
+    // footprint is one heat source entered twice: fail closed. Different powers stay
+    // legal (e.g. die volume heating plus a separate face flux).
+    for (const auto& surface : f.native.surfaces) {
+        const auto& s = surface.region;
+        const int normal = surface.face / 2;
+        for (const auto& volume : f.native.volumes) {
+            const auto& v = volume.region;
+            if (volume.target_die_id != surface.target_die_id || v.watts != s.watts)
+                continue;
+            bool overlap = true;
+            for (int d = 0; d < 3; ++d)
+                if (d != normal)
+                    overlap = overlap && std::min(v.hi[d], s.hi[d]) > std::max(v.lo[d], s.lo[d]);
+            require(!overlap, "heat source counted as both volume and surface");
+        }
+    }
 }
 
 Problem problem_v2(Reader& in, Frame& f, std::size_t max_cells) {

@@ -1,0 +1,195 @@
+#define main struct_thermal_product_main
+#include "../src/product.cpp"
+#undef main
+
+// D3 steady-thermal chain checks. Every fixture here is synthetic (unit cube column,
+// k=2, 30 W, h=1000, 298.15 K); none of it is real engineering input.
+namespace {
+namespace fs = std::filesystem;
+
+std::string column(const std::string& sources, int flags = 3) {
+    std::ostringstream t;
+    const int n = 16;
+    t << std::setprecision(17) << "chipcae.native-input/2 1 1 " << n << " 0 1 0 1 ";
+    for (int i = 0; i <= n; ++i)
+        t << double(i) / n << ' ';
+    t << "scalar 1 2 2 2 ";
+    for (int i = 0; i < n; ++i)
+        t << "0 ";
+    t << flags << ' ';
+    for (int i = 0; i < n; ++i)
+        t << (i < flags ? "1 " : "0 ");
+    t << "explicit6 xmin adiabatic xmax adiabatic ymin adiabatic ymax adiabatic "
+         "zmin adiabatic zmax convective 298.15 1000 "
+      << sources << " 1 D 0 0 0 1 1 " << n << " 0";
+    return t.str();
+}
+const std::string surface_only = "0 1 S D zmin 0 0 0 1 1 0 30";
+
+void write(const fs::path& path, const std::string& text) {
+    std::ofstream(path, std::ios::binary | std::ios::trunc) << text;
+}
+std::string hex(const fs::path& path) {
+    return chipcae::io::file_sha256(path)->hex;
+}
+struct Captured {
+    std::string err;
+    bool ok = true;
+    std::string what;
+};
+Captured solve_cli(const fs::path& input, const fs::path& field, const char* binding) {
+    std::ostringstream err, out;
+    auto* e = std::cerr.rdbuf(err.rdbuf());
+    auto* o = std::cout.rdbuf(out.rdbuf());
+    Captured c;
+    try {
+        Options opt;
+        opt.op = Operator::sparse;
+        run(input.c_str(), field.c_str(), opt, binding);
+    } catch (const std::exception& x) {
+        c.ok = false;
+        c.what = x.what();
+    }
+    std::cerr.rdbuf(e);
+    std::cout.rdbuf(o);
+    c.err = err.str();
+    return c;
+}
+double value_after(const std::string& text, const std::string& key) {
+    auto at = text.find(key);
+    require(at != std::string::npos, "missing readback field");
+    return std::stod(text.substr(at + key.size()));
+}
+void close(double a, double b) {
+    require(std::abs(a - b) <= 1e-10 + 1e-12 * std::max(std::abs(a), std::abs(b)),
+            "numeric mismatch");
+}
+void rejected(const Captured& c, const char* expect) {
+    if (c.ok || c.what.find(expect) == std::string::npos) {
+        std::cerr << "expected rejection '" << expect << "', got '" << c.what << "'\n";
+        require(false, "mutation accepted");
+    }
+}
+struct Manifest {
+    std::string input_hex, authority_hex, conversion_hex;
+    std::string grid = "1 1 16", materials = "1", direction = "3";
+    std::string sources = "source S D surface zmin 30\n";
+    std::string extra;
+    bool end = true;
+    std::string text() const {
+        std::ostringstream m;
+        m << "chipcae.solve-binding/1\ninput " << input_hex << "\nfile authority authority.txt "
+          << authority_hex << "\nfile conversion conversion.json " << conversion_hex
+          << "\ngrid " << grid << "\nmaterials " << materials << "\ndirection_count "
+          << direction << '\n'
+          << sources << extra << (end ? "end\n" : "");
+        return m.str();
+    }
+};
+} // namespace
+
+int main() try {
+    Kokkos::ScopeGuard guard;
+    const auto dir = fs::temp_directory_path() / ("d3_chain_" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const auto input = dir / "input.native", field = dir / "field.bin";
+    write(input, column(surface_only));
+
+    // (2) Surface-source readback, six-face conservation and analytic temperature.
+    auto c = solve_cli(input, field, nullptr);
+    if (!c.ok)
+        std::cerr << c.what << '\n' << c.err;
+    require(c.ok, "surface solve failed");
+    require(c.err.find("readback source_id=S target_die_id=D face=zmin declared_W=30") !=
+                std::string::npos,
+            "missing per-source readback");
+    close(value_after(c.err, "surface_declared_W="), 30);
+    close(value_after(c.err, "solver_surface_W="), 30);
+    close(value_after(c.err, "six_face_out_W="), 30);
+    close(value_after(c.err, "zmax_out_W="), 30);
+    for (const char* side : {"xmin", "xmax", "ymin", "ymax", "zmin"})
+        close(value_after(c.err, std::string(side) + "_out_W="), 0);
+    auto solved = load(field.c_str(), default_max_cells);
+    for (std::size_t i = 0; i < 16; ++i) {
+        const double z = (double(i) + .5) / 16;
+        // Bottom-face flux q=30 W/m^2 through k=2 to a 1000 W/(m^2 K) film at 298.15 K.
+        close(solved.temperature[i], 298.15 + 30.0 / 1000 + 30.0 / 2 * (1 - z));
+    }
+
+    // (3) Double counting: the same heat as a volume source and a surface source fails.
+    write(dir / "double.native",
+          column("1 V D 0 0 0 1 1 0.0625 30 1 S D zmin 0 0 0 1 1 0 30"));
+    rejected(solve_cli(dir / "double.native", field, nullptr),
+             "heat source counted as both volume and surface");
+    write(dir / "double_same.native",
+          column("1 V D 0 0 0.5 1 1 1 30 1 S D zmin 0 0 0 1 1 0 30"));
+    rejected(solve_cli(dir / "double_same.native", field, nullptr),
+             "heat source counted as both volume and surface");
+    // A distinct interior volume source beside a surface source stays legal and is
+    // carried by the six-face outflow.
+    write(dir / "both.native", column("1 V D 0 0 0.5 0.5 1 1 10 1 S D zmin 0 0 0 1 1 0 30"));
+    c = solve_cli(dir / "both.native", field, nullptr);
+    require(c.ok, "distinct volume plus surface rejected");
+    close(value_after(c.err, "six_face_out_W="), 40);
+
+    // (1) Authority binding: one manifest binds input, sign-off, conversion and content.
+    write(dir / "authority.txt", "synthetic sign-off\n");
+    write(dir / "conversion.json", "{\"synthetic\":true}\n");
+    Manifest good;
+    good.input_hex = hex(input);
+    good.authority_hex = hex(dir / "authority.txt");
+    good.conversion_hex = hex(dir / "conversion.json");
+    const auto manifest = dir / "binding.txt";
+    auto bound = [&](const Manifest& m, const fs::path& in) {
+        write(manifest, m.text());
+        return solve_cli(in, field, manifest.c_str());
+    };
+    c = bound(good, input);
+    require(c.ok && c.err.find("binding=OK input_sha256=" + good.input_hex) != std::string::npos,
+            "valid binding rejected");
+    // Splicing another input under this sign-off must fail even with identical structure.
+    // Same grid, materials, flags and sources; only the film coefficient differs.
+    auto other = column(surface_only);
+    other.replace(other.find("298.15 1000"), 11, "298.15 999");
+    write(dir / "other.native", other);
+    rejected(bound(good, dir / "other.native"), "binding: input sha256 mismatch");
+    auto m = good;
+    m.direction = "2";
+    rejected(bound(m, input), "binding: direction_count mismatch");
+    m = good;
+    m.materials = "2";
+    rejected(bound(m, input), "binding: materials mismatch");
+    m = good;
+    m.grid = "1 1 15";
+    rejected(bound(m, input), "binding: grid mismatch");
+    m = good;
+    m.sources = "source S D surface zmin 31\n";
+    rejected(bound(m, input), "binding: source mismatch");
+    m = good;
+    m.sources = "source S D volume - 30\n";
+    rejected(bound(m, input), "binding: source mismatch");
+    m = good;
+    m.sources = "";
+    rejected(bound(m, input), "binding: source set mismatch");
+    m = good;
+    m.extra = "file via ../escape.txt " + good.authority_hex + "\n";
+    rejected(bound(m, input), "binding: file path must stay beside the manifest");
+    m = good;
+    m.end = false;
+    rejected(bound(m, input), "binding: missing end");
+    m = good;
+    m.authority_hex = std::string(64, '0');
+    rejected(bound(m, input), "binding: file sha256 mismatch");
+    write(manifest, "chipcae.solve-binding/1\ninput " + good.input_hex +
+                        "\nfile conversion conversion.json " + good.conversion_hex +
+                        "\ngrid 1 1 16\nmaterials 1\ndirection_count 3\nsource S D surface zmin "
+                        "30\nend\n");
+    rejected(solve_cli(input, field, manifest.c_str()),
+             "binding: authority and conversion files required");
+    fs::remove_all(dir);
+    return 0;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 1;
+}
