@@ -1,0 +1,177 @@
+// IPC-2581 stackups list layers from one outer side to the other. The assembly import must map the
+// side declared TOP to the +z end of the numeric stack (AttachSide::top) and BOTTOM to z = 0.
+// Synthetic boards only; every file is written inside the build tree.
+#include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <regex>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace fs = std::filesystem;
+
+namespace {
+struct Layer {
+    std::string name, side, function, material;
+    double thickness_mm;
+};
+struct Numeric {
+    std::string name;
+    double z0, z1;
+};
+
+int failures = 0;
+void require(bool ok, const std::string& what) {
+    if (!ok) {
+        std::cerr << "FAIL: " << what << '\n';
+        ++failures;
+    }
+}
+// Fault injection: exchange the declared TOP/BOTTOM labels while every physical expectation
+// below stays unchanged. The test must then fail.
+bool swap_sides() {
+    const char* v = std::getenv("CHIPCAE_ORIENTATION_SWAP_SIDES");
+    return v && std::string(v) == "1";
+}
+std::string side_label(const std::string& side) {
+    if (!swap_sides())
+        return side;
+    return side == "TOP" ? "BOTTOM" : side == "BOTTOM" ? "TOP" : side;
+}
+std::string board_xml(const std::vector<Layer>& layers) {
+    std::ostringstream o;
+    o << "<?xml version=\"1.0\"?>\n<IPC-2581 revision=\"C\"><Ecad><CadData>\n";
+    for (const auto& l : layers)
+        o << "<Layer name=\"" << l.name << "\" layerFunction=\"" << l.function << "\" side=\""
+          << side_label(l.side) << "\" polarity=\"POSITIVE\"/>\n";
+    o << "<Stackup><StackupGroup name=\"S\">\n";
+    for (std::size_t i = 0; i < layers.size(); ++i) {
+        o << "<StackupLayer layerOrGroupRef=\"" << layers[i].name << "\" thickness=\""
+          << layers[i].thickness_mm << "\" tolPlus=\"0\" tolMinus=\"0\" sequence=\"" << i << '"';
+        if (!layers[i].material.empty())
+            o << " matDes=\"" << layers[i].material << '"';
+        o << "/>\n";
+    }
+    o << "</StackupGroup></Stackup>\n<Step name=\"board\"><Profile><Polygon><PolyBegin x=\"0\" "
+         "y=\"0\"/><PolyStepSegment x=\"10\" y=\"0\"/><PolyStepSegment x=\"10\" y=\"5\"/>"
+         "<PolyStepSegment x=\"0\" y=\"5\"/></Polygon></Profile>\n";
+    int k = 0;
+    for (const auto& l : layers) {
+        if (l.function != "SIGNAL")
+            continue;
+        const int x0 = 1 + 4 * k++;
+        o << "<LayerFeature layerRef=\"" << l.name << "\"><Set><Polygon><PolyBegin x=\"" << x0
+          << "\" y=\"1\"/><PolyStepSegment x=\"" << x0 + 3 << "\" y=\"1\"/><PolyStepSegment x=\""
+          << x0 + 3 << "\" y=\"3\"/><PolyStepSegment x=\"" << x0 << "\" y=\"3\"/></Polygon></Set>"
+          << "</LayerFeature>\n";
+    }
+    o << "</Step></CadData></Ecad></IPC-2581>\n";
+    return o.str();
+}
+void write(const fs::path& p, const std::string& text) {
+    std::ofstream(p) << text;
+}
+// Runs the production CLI; returns its exit status and the numeric layers bottom-up.
+int import_board(const std::string& label, const std::vector<Layer>& layers,
+                 std::vector<Numeric>& numeric) {
+    const char* build = std::getenv("CHIPCAE_BINARY_DIR");
+    if (!build) {
+        std::cerr << "CHIPCAE_BINARY_DIR is not set\n";
+        std::exit(2);
+    }
+    const fs::path dir = fs::path(build) / "test-tmp" / "assembly_top_orientation" / label;
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    write(dir / "board.xml", board_xml(layers));
+    write(dir / "map.json", R"({"FR4":"fr4_eq","copper":"copper","LPI":"soldermask_lpi_eq"})");
+    write(dir / "assembly.json",
+          R"({"schema":"chipcae.assembly/0.1","board":{"path":"board.xml","format":"ipc2581",)"
+          R"("material_map":"map.json"},"parts":[]})");
+    std::string accept = R"({"accept":[)";
+    bool first = true;
+    for (const auto& l : layers)
+        if (l.function == "SOLDERMASK") {
+            accept += std::string(first ? "" : ",") + R"({"defect_id":"board/SolderMask%3A)" +
+                      l.name + R"(/0","note":"synthetic mask is not modeled in assembly"})";
+            first = false;
+        }
+    write(dir / "accept.json", accept + "]}");
+    const auto cmd = (fs::path(build) / "kernel/chipcae-import").string() + " --assembly " +
+                     (dir / "assembly.json").string() + " -o " + (dir / "out.stack.json").string() +
+                     " --report " + (dir / "defects.json").string() + " --accept " +
+                     (dir / "accept.json").string() + " > " + (dir / "run.log").string() + " 2>&1";
+    const int status = std::system(cmd.c_str());
+    numeric.clear();
+    std::ifstream in(dir / "out.stack.json");
+    const std::string json((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    static const std::regex entry("\"name\":\"([^\"]+)\",\"thickness\":([-+0-9.eE]+)");
+    double z = 0;
+    for (std::sregex_iterator it(json.begin(), json.end(), entry), end; it != end; ++it) {
+        const double t = std::stod((*it)[2]);
+        numeric.push_back({(*it)[1], z, z + t});
+        z += t;
+    }
+    std::cerr << label << ": exit " << status << ", layers bottom-up:";
+    for (const auto& n : numeric)
+        std::cerr << ' ' << n.name << '[' << n.z0 << ',' << n.z1 << ']';
+    std::cerr << '\n';
+    return status;
+}
+bool close(double a, double b) {
+    return std::abs(a - b) <= 1e-12 * std::max(1.0, std::max(std::abs(a), std::abs(b)));
+}
+void expect_order(const std::string& label, const std::vector<Numeric>& got,
+                  const std::vector<Numeric>& want) {
+    require(got.size() == want.size(), label + ": layer count");
+    for (std::size_t i = 0; i < std::min(got.size(), want.size()); ++i)
+        require(got[i].name == want[i].name && close(got[i].z0, want[i].z0) &&
+                    close(got[i].z1, want[i].z1),
+                label + ": layer " + std::to_string(i) + " expected " + want[i].name + " [" +
+                    std::to_string(want[i].z0) + ',' + std::to_string(want[i].z1) + "] got " +
+                    (i < got.size() ? got[i].name + " [" + std::to_string(got[i].z0) + ',' +
+                                          std::to_string(got[i].z1) + ']'
+                                    : std::string("<none>")));
+}
+} // namespace
+
+int main() {
+    std::vector<Numeric> got;
+    // 1. Asymmetric, listed TOP -> BOTTOM: TOP copper 6 um, core 40 um, BOTTOM copper 4 um.
+    //    The 12 um / 8 um masks carry explicit sides but main does not restore masks in
+    //    the assembly path, so they are accepted B-tier omissions and not numeric layers.
+    const std::vector<Layer> asym = {{"F.Mask", "TOP", "SOLDERMASK", "LPI", .012},
+                                     {"F.Cu", "TOP", "SIGNAL", "", .006},
+                                     {"Core", "INTERNAL", "DIELECTRIC", "FR4", .040},
+                                     {"B.Cu", "BOTTOM", "SIGNAL", "", .004},
+                                     {"B.Mask", "BOTTOM", "SOLDERMASK", "LPI", .008}};
+    require(import_board("asym_top_first", asym, got) == 0, "asym_top_first: import exit 0");
+    expect_order("asym_top_first", got,
+                 {{"B.Cu", 0, 4e-6}, {"Core", 4e-6, 44e-6}, {"F.Cu", 44e-6, 50e-6}});
+    if (!got.empty())
+        require(got.back().name == "F.Cu", "asym_top_first: TOP copper is the +z outer layer");
+
+    // 2. Same board listed BOTTOM -> TOP keeps its source order.
+    const std::vector<Layer> asym_rev = {asym[4], asym[3], asym[2], asym[1], asym[0]};
+    require(import_board("asym_bottom_first", asym_rev, got) == 0,
+            "asym_bottom_first: import exit 0");
+    expect_order("asym_bottom_first", got,
+                 {{"B.Cu", 0, 4e-6}, {"Core", 4e-6, 44e-6}, {"F.Cu", 44e-6, 50e-6}});
+
+    // 3. Symmetric thicknesses: only the layer names can reveal the orientation.
+    const std::vector<Layer> sym = {{"F.Cu", "TOP", "SIGNAL", "", .005},
+                                    {"Core", "INTERNAL", "DIELECTRIC", "FR4", .040},
+                                    {"B.Cu", "BOTTOM", "SIGNAL", "", .005}};
+    require(import_board("sym_top_first", sym, got) == 0, "sym_top_first: import exit 0");
+    expect_order("sym_top_first", got,
+                 {{"B.Cu", 0, 5e-6}, {"Core", 5e-6, 45e-6}, {"F.Cu", 45e-6, 50e-6}});
+
+    if (failures) {
+        std::cerr << failures << " orientation check(s) failed\n";
+        return 1;
+    }
+    std::cerr << "assembly_top_orientation: OK\n";
+    return 0;
+}
