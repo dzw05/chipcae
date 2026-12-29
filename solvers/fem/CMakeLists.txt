@@ -144,14 +144,42 @@ if(CHIPCAE_ENABLE_MFEM AND MFEM_USE_PETSC AND CHIPCAE_BUILD_TESTS)
         LABELS "solve;numerical;module;owner:M3" TIMEOUT 600
         ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1")
 
-    add_executable(chipcae_test_vem_thin_amg tests/vem_thin_amg.cpp)
+    # The hook copy emits only the test entry and TU-local implementation. Normal
+    # external entries remain in chipcae_fem, so both static and shared links are safe.
+    add_executable(chipcae_test_vem_thin_amg
+        tests/vem_thin_amg.cpp src/product_thermoelastic.cpp)
+    target_compile_definitions(chipcae_test_vem_thin_amg PRIVATE CHIPCAE_FEM_TEST_HOOKS=1)
+    if(OpenMP_CXX_FOUND)
+        target_link_libraries(chipcae_test_vem_thin_amg PRIVATE OpenMP::OpenMP_CXX)
+    endif()
     target_include_directories(chipcae_test_vem_thin_amg PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/schema/include
+        ${PROJECT_SOURCE_DIR}/apps/chipcae-solve/include ${PROJECT_SOURCE_DIR}/apps/chipcae-solve/src
+        ${PROJECT_SOURCE_DIR}/io/include ${PROJECT_SOURCE_DIR}/material/include
         ${PROJECT_SOURCE_DIR}/solvers/fvm/tests ${PROJECT_SOURCE_DIR}/solvers/fvm/src)
     target_link_libraries(chipcae_test_vem_thin_amg PRIVATE
         chipcae::fem chipcae::fvm chipcae::adapt)
     chipcae_set_warnings(chipcae_test_vem_thin_amg)
-    foreach(_mode diag options sym_spd lu_ref amg_record)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME vem_restart_premise_probe
+        COMMAND chipcae_test_vem_thin_amg restart_premise_probe)
+    set_tests_properties(vem_restart_premise_probe PROPERTIES
+        LABELS "solve;numerical;module;owner:M3" TIMEOUT 600
+        ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1")
+    foreach(_boundary between_gates_rejected restart_budget_exhausted zero_rhs_named gate_boundary_synthetic)
+        if(_boundary STREQUAL "zero_rhs_named")
+            set(_boundary_name vem_zero_rhs_named_thermal_synthetic)
+        else()
+            set(_boundary_name vem_true_residual_${_boundary}_thermal_synthetic)
+        endif()
+        add_test(NAME ${_boundary_name} COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/vem_boundary_gate.py
+            $<TARGET_FILE:chipcae_test_vem_thin_amg> ${_boundary})
+        set_tests_properties(${_boundary_name} PROPERTIES
+            LABELS "solve;numerical;module;owner:M3" TIMEOUT 600
+            ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1")
+    endforeach()
+    foreach(_mode diag options sym_spd lu_ref amg_record vem_rtol)
         add_test(NAME solve_vem_thin_amg_${_mode} COMMAND chipcae_test_vem_thin_amg ${_mode})
         set_tests_properties(solve_vem_thin_amg_${_mode} PROPERTIES
             LABELS "solve;numerical;module;owner:M3" TIMEOUT 600
@@ -224,6 +252,25 @@ if(CHIPCAE_ENABLE_MFEM AND MFEM_USE_PETSC AND CHIPCAE_BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_link_libraries(chipcae_test_product_vem_copper PRIVATE chipcae::fem chipcae::fvm)
     chipcae_set_warnings(chipcae_test_product_vem_copper)
+    # Reuse the complete product fixtures with private restart diagnostics only in tests.
+    foreach(_fixture vem_copper vem_k1_cut_bimetal_warpage_rate)
+        set(_proof chipcae_test_restart_proof_${_fixture})
+        add_executable(${_proof}
+            ${PROJECT_SOURCE_DIR}/tests/solve/product/test_${_fixture}.cpp
+            src/product_thermoelastic.cpp)
+        target_compile_definitions(${_proof} PRIVATE CHIPCAE_FEM_TEST_HOOKS=1)
+        get_target_property(_includes chipcae_test_product_vem_copper INCLUDE_DIRECTORIES)
+        target_include_directories(${_proof} PRIVATE ${_includes})
+        target_link_libraries(${_proof} PRIVATE chipcae::fem chipcae::fvm chipcae::adapt)
+        if(OpenMP_CXX_FOUND)
+            target_link_libraries(${_proof} PRIVATE OpenMP::OpenMP_CXX)
+        endif()
+        chipcae_set_warnings(${_proof})
+        add_test(NAME solve_restart_proof_${_fixture} COMMAND ${_proof})
+        set_tests_properties(solve_restart_proof_${_fixture} PROPERTIES
+            TIMEOUT 600 LABELS "solve;vem;numerical;module;owner:M3"
+            ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1")
+    endforeach()
     add_test(NAME solve_product_vem_copper COMMAND chipcae_test_product_vem_copper)
     set_tests_properties(solve_product_vem_copper PROPERTIES TIMEOUT 120 LABELS "solve;vem;numerical;tierA;module;owner:M3" ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1")
 endif()

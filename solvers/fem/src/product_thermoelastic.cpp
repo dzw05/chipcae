@@ -25,6 +25,22 @@
 
 namespace chipcae::solvers::fem::product {
 namespace internal {
+#if defined(CHIPCAE_FEM_TEST_HOOKS)
+// Use the production formatter; the hook copy must not define it again.
+std::string format_solver_diag(int reason,
+                               int iterations,
+                               double ksp_residual,
+                               double true_residual,
+                               const std::string& pc,
+                               int levels,
+                               double operator_complexity,
+                               double setup_s,
+                               double solve_s,
+                               double rss_assembly,
+                               double rss_setup,
+                               double rss_solve,
+                               double rhs_norm);
+#else
 std::string format_solver_diag(int reason,
                                int iterations,
                                double ksp_residual,
@@ -54,6 +70,7 @@ std::string format_solver_diag(int reason,
         << " rss_after_setup_mib=" << rss_setup << " rss_after_solve_mib=" << rss_solve;
     return out.str();
 }
+#endif
 } // namespace internal
 namespace {
 namespace vk = chipcae::fem::detail;
@@ -61,6 +78,7 @@ using mesh::Error;
 constexpr double kTraceTolerance = 1e-14;
 constexpr double kGeometryTolerance = 2e-11;
 constexpr double kRtol = 1e-11, kResidualDoor = 1e-7;
+constexpr int kTrueResidualRestarts = 3; // #583 bounded true-residual continuation
 constexpr int kMaxIterations = 1000;
 using Ring = std::vector<Point>;
 using Key = std::vector<double>;
@@ -622,7 +640,9 @@ struct ReturnPetscErrors {
 mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
                                   const fvm::ThermalResult& thermal,
                                   const Problem& p,
-                                  const Observer& observe) {
+                                  const Observer& observe,
+                                  int restart_budget = kTrueResidualRestarts,
+                                  std::ostream* test_restart_diag = nullptr) {
     try {
         if (!p.preconditioner)
             return Error{"vem/solver",
@@ -1073,6 +1093,7 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
             double setup_s{}, solve_s{}, rss_setup{}, rss_solve{};
             PetscErrorCode setup_error{}, solve_error{};
             KSPConvergedReason reason{};
+            PetscInt continued_iterations = -1; // #583: total over bounded restarts, if any
             PetscReal ksp_residual{}, true_residual{};
             std::optional<vk::ColgmgHighArRecord> colagg;
             std::string column_diag;
@@ -1239,6 +1260,80 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
                         }
                         start = Clock::now();
                         solve_error = KSPSolve(petsc.ksp, petsc.rhs, petsc.solution);
+                        // #583: the first solve is unchanged (norm type, zero guess, PC side,
+                        // rtol, max_it). Only if it converged but the true residual
+                        // ||b-Ax||/||b|| misses the same rtol, continue with the existing
+                        // bounded restart pattern (colgmg_highar.cpp:474-489): nonzero guess,
+                        // at most kTrueResidualRestarts, total iterations <= max_it. The KSP
+                        // configuration is restored afterwards. Not kResidualDoor/R5.
+                        if (!solve_error && result.rhs_norm > 0) {
+                            KSPConvergedReason segment{};
+                            PetscInt used{};
+                            check(KSPGetConvergedReason(petsc.ksp, &segment));
+                            check(KSPGetIterationNumber(petsc.ksp, &used));
+                            PetscInt total = used;
+                            Vec r{};
+                            check(VecDuplicate(petsc.rhs, &r));
+                            auto true_ratio = [&] {
+                                PetscReal n{};
+                                check(MatMult(petsc.matrix, petsc.solution, r));
+                                check(VecAYPX(r, -1, petsc.rhs));
+                                check(VecNorm(r, NORM_2, &n));
+                                return static_cast<double>(n) / result.rhs_norm;
+                            };
+                            KSPNormType original_norm{};
+                            PetscReal original_rtol{}, original_atol{}, original_dtol{};
+                            PetscInt original_max_it{};
+                            PetscBool original_guess{};
+                            auto record_segment = [&](int index) {
+                                if (test_restart_diag)
+                                    *test_restart_diag
+                                        << std::setprecision(17) << "RESTART_DIAG segment=" << index
+                                        << " used=" << used << " true_ratio=" << true_ratio()
+                                        << "\n";
+                            };
+                            record_segment(0);
+                            int restarts = 0;
+                            while (segment > 0 && restarts < restart_budget &&
+                                   total < max_iter_eff && true_ratio() > rtol_eff) {
+                                if (!restarts) {
+                                    check(KSPGetNormType(petsc.ksp, &original_norm));
+                                    check(KSPGetTolerances(petsc.ksp,
+                                                           &original_rtol,
+                                                           &original_atol,
+                                                           &original_dtol,
+                                                           &original_max_it));
+                                    check(KSPGetInitialGuessNonzero(petsc.ksp, &original_guess));
+                                }
+                                ++restarts;
+                                check(KSPSetNormType(petsc.ksp, KSP_NORM_UNPRECONDITIONED));
+                                check(KSPSetTolerances(
+                                    petsc.ksp, rtol_eff, 0, PETSC_DEFAULT, max_iter_eff - total));
+                                check(KSPSetInitialGuessNonzero(petsc.ksp, PETSC_TRUE));
+                                solve_error = KSPSolve(petsc.ksp, petsc.rhs, petsc.solution);
+                                if (solve_error)
+                                    break;
+                                check(KSPGetConvergedReason(petsc.ksp, &segment));
+                                check(KSPGetIterationNumber(petsc.ksp, &used));
+                                total += used;
+                                record_segment(restarts);
+                            }
+                            if (test_restart_diag)
+                                *test_restart_diag << "RESTART_DIAG budget=" << restart_budget
+                                                   << " restarts=" << restarts
+                                                   << " iterations=" << total << "\n";
+                            check(VecDestroy(&r));
+                            if (restarts) {
+                                check(KSPSetTolerances(petsc.ksp,
+                                                       original_rtol,
+                                                       original_atol,
+                                                       original_dtol,
+                                                       original_max_it));
+                                check(KSPSetNormType(petsc.ksp, original_norm));
+                                check(KSPSetInitialGuessNonzero(petsc.ksp, original_guess));
+                                continued_iterations = total;
+                            }
+                        }
                         solve_s = elapsed(start);
                         if (columns && columns->failure) {
                             if (!solve_error)
@@ -1258,7 +1353,8 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
                 result.reason = static_cast<int>(reason);
                 PetscInt iterations{};
                 check(KSPGetIterationNumber(petsc.ksp, &iterations));
-                result.iterations = static_cast<int>(iterations);
+                result.iterations =
+                    static_cast<int>(continued_iterations >= 0 ? continued_iterations : iterations);
                 const char* actual{};
                 check(PCGetType(pc, &actual));
                 result.pc_used = actual ? actual : "";
@@ -1330,17 +1426,31 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
     }
 }
 } // namespace
+#if !defined(CHIPCAE_FEM_TEST_HOOKS)
 mesh::Expected<Result>
 solve(const fvm::FvGrid& grid, const fvm::ThermalResult& thermal, const Problem& p) {
     return solve_impl(grid, thermal, p, {});
 }
+#endif
 namespace internal {
+#if !defined(CHIPCAE_FEM_TEST_HOOKS)
 mesh::Expected<Result> solve_observed(const fvm::FvGrid& grid,
                                       const fvm::ThermalResult& thermal,
                                       const Problem& p,
                                       const Observer& observe) {
     return solve_impl(grid, thermal, p, observe);
 }
+#endif
+#if defined(CHIPCAE_FEM_TEST_HOOKS)
+// Test-only entry: the public solve and solve_observed retain the default budget.
+mesh::Expected<Result> solve_with_restart_budget(const fvm::FvGrid& grid,
+                                                 const fvm::ThermalResult& thermal,
+                                                 const Problem& p,
+                                                 int budget,
+                                                 std::ostream* diagnostics) {
+    return solve_impl(grid, thermal, p, {}, budget, diagnostics);
+}
+#else
 mesh::Expected<std::vector<K2ProjectedGradient>> k2_projected_gradients(const Problem& p,
                                                                         const Result& r) {
     try {
@@ -1426,5 +1536,6 @@ mesh::Expected<std::vector<K2ProjectedGradient>> k2_projected_gradients(const Pr
         return Error{"vem/k2/accessor", error.what()};
     }
 }
+#endif
 } // namespace internal
 } // namespace chipcae::solvers::fem::product

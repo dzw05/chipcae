@@ -1,5 +1,6 @@
 #include "chipcae/solvers/fem/product_thermoelastic.hpp"
 #include "fvm_test_util.hpp"
+#include "product_pipeline.hpp"
 #include "vem_prism.hpp"
 
 #include <algorithm>
@@ -42,6 +43,8 @@ solve_observed(const fvm::FvGrid&,
                const fvm::ThermalResult&,
                const Problem&,
                const std::function<void(bool assembled, Mat, Vec rhs, Vec solution, KSP)>&);
+mesh::Expected<Result> solve_with_restart_budget(
+    const fvm::FvGrid&, const fvm::ThermalResult&, const Problem&, int, std::ostream*);
 } // namespace chipcae::solvers::fem::product::internal
 
 namespace {
@@ -851,6 +854,154 @@ void numerical(const std::string& mode) {
     if (mode == "sym_spd")
         unpinned_counterexample();
 }
+// Exploratory only: record outcomes without asserting a numerical premise.
+void restart_premise_probe() {
+    Fixture f(2, 10, 4, 3, 2);
+    auto run = [&](int budget) {
+        std::ostringstream diagnostics;
+        auto solved = pf::internal::solve_with_restart_budget(
+            f.grid, f.heat, f.problem, budget, &diagnostics);
+        std::cout << diagnostics.str();
+        if (!solved) {
+            std::cout << "PROBE solve error\n";
+            return 0;
+        }
+        const auto& r = solved.value();
+        // Copy the real production diagnostic field; never infer restarts from iterations.
+        const auto diag = diagnostics.str();
+        const auto start = diag.find(" restarts=");
+        const auto end = start == std::string::npos ? start : diag.find(' ', start + 1);
+        const auto restarts =
+            start == std::string::npos ? "unavailable" : diag.substr(start + 10, end - start - 10);
+        std::cout << std::setprecision(17) << "PROBE rtol=" << f.problem.rtol.value_or(1e-11)
+                  << " budget=" << budget << " max_iter=" << f.problem.max_iter.value_or(1000)
+                  << " reason=" << r.reason << " iterations=" << r.iterations
+                  << " restarts=" << restarts << " ratio=" << r.residual_norm / r.rhs_norm
+                  << " rhs_norm=" << r.rhs_norm << " residual_norm=" << r.residual_norm << '\n';
+        return r.iterations;
+    };
+    // No restart means the returned iteration count is exactly that of the first segment.
+    const int first_segment_iterations = run(0);
+    for (double rtol : {1e-11, 1e-12, 3e-13, 1e-13, 3e-14}) {
+        f.problem.rtol = rtol;
+        for (int budget : {1, 3})
+            run(budget);
+    }
+    f.problem.rtol.reset();
+    f.problem.max_iter = first_segment_iterations + 2;
+    run(3);
+    f.problem.max_iter.reset();
+    run(3);
+}
+void boundary(const std::string& mode) {
+    Fixture f(2, 10, 4, 3, 2);
+    if (mode == "zero_rhs_named") {
+        std::fill(f.heat.T_cell.begin(), f.heat.T_cell.end(), 0.);
+        std::fill(f.heat.T_face.begin(), f.heat.T_face.end(), 0.);
+    }
+    // Same default tolerances, PC, norm and initial guess as the product.
+    auto solved =
+        mode == "restart_budget_exhausted"
+            ? pf::internal::solve_with_restart_budget(f.grid, f.heat, f.problem, 1, &std::cout)
+            : pf::solve(f.grid, f.heat, f.problem);
+    auto r = take(std::move(solved), "boundary real solve");
+    std::cout << std::setprecision(17) << "BOUNDARY {\"reason\":" << r.reason
+              << ",\"rhs_norm\":" << r.rhs_norm << ",\"iterations\":" << r.iterations
+              << ",\"residual_norm\":" << r.residual_norm
+              << ",\"pc_requested\":\"gamg\",\"pc_used\":\"" << r.pc_used << "\"}\n";
+    if (mode == "zero_rhs_named") {
+        require(r.zero_rhs && r.reason == 0 && r.iterations == 0, "explicit zero RHS bypass");
+        require(r.rhs_norm == 0 && r.residual_norm == 0, "zero norms");
+    } else {
+        const double ratio = r.residual_norm / r.rhs_norm;
+        require(r.reason > 0, "positive KSP reason");
+        require(ratio > 1e-12 && ratio <= 1e-7, "actual between-gates residual required");
+        if (mode == "restart_budget_exhausted")
+            require(ratio > f.problem.rtol.value_or(1e-11),
+                    "positive restart budget exhausted while true tolerance unmet");
+    }
+}
+void vem_rtol() {
+    // Real path: RunInputs -> product::problem -> solve_observed. For each case rtol the
+    // returned field's true residual/rhs must meet that rtol (the realcase gate measures the
+    // true residual); the KSP must retain the preconditioned norm.
+    Fixture f(2, 10, 4, 3, 2);
+    const auto arrays =
+        fvm_test::boxes({fvm_test::uniform(4), fvm_test::uniform(3), fvm_test::uniform(2)}, true);
+    auto grid = take(fv::build_grid(arrays), "case parameter grid");
+    chipcae::solve::RunInputs inputs;
+    inputs.linear.preconditioner = "gamg";
+    inputs.linear.rtol_present = true;
+    for (const auto& entry : arrays.attr_table.entries) {
+        chipcae::mesh::Layer layer;
+        layer.name = entry.layer;
+        layer.material = "synthetic";
+        inputs.stack.layers.push_back(layer);
+    }
+    chipcae::solve::Material material;
+    material.E = 2e6;
+    material.nu = .3;
+    material.alpha = 1e-5;
+    inputs.materials.emplace("synthetic", material);
+    int failures = 0, norm_failures = 0;
+    for (const double case_rtol : {1e-12, 1e-11, 1e-10, 1e-9, 1e-8}) {
+        inputs.linear.rtol = case_rtol;
+        const auto configured = chipcae::solve::product::problem(inputs, arrays, nullptr, grid);
+        f.problem.rtol = configured.rtol;
+        bool observed = false;
+        PetscReal ksp_rtol{};
+        KSPNormType norm{};
+        auto result =
+            take(pf::internal::solve_observed(f.grid,
+                                              f.heat,
+                                              f.problem,
+                                              [&](bool assembled, Mat, Vec, Vec, KSP ksp) {
+                                                  if (assembled)
+                                                      return;
+                                                  check(KSPGetTolerances(
+                                                      ksp, &ksp_rtol, nullptr, nullptr, nullptr));
+                                                  check(KSPGetNormType(ksp, &norm));
+                                                  observed = true;
+                                              }),
+                 "configured VEM solve");
+        require(observed, "observed actual KSP");
+        near(ksp_rtol, case_rtol, 0, case_rtol * 1e-2, "configured rtol reaches KSP");
+        const double ratio = result.residual_norm / result.rhs_norm;
+        const bool ok = ratio <= case_rtol;
+        std::cout << std::setprecision(17) << "case_rtol=" << case_rtol << " KSP rtol=" << ksp_rtol
+                  << " norm_type=" << static_cast<int>(norm) << " reason=" << result.reason
+                  << " iterations=" << result.iterations << " true residual/rhs=" << ratio
+                  << (ok ? " OK" : " FAIL") << '\n';
+        failures += ok ? 0 : 1;
+        norm_failures += norm == KSP_NORM_PRECONDITIONED ? 0 : 1;
+    }
+    require(norm_failures == 0, "VEM must retain preconditioned residual");
+    require(failures == 0, "returned field true residual/rhs <= configured case rtol");
+    // Zero right-hand side (uniform T at reference): must be an explicit zero solution, never NaN.
+    std::fill(f.heat.T_cell.begin(), f.heat.T_cell.end(), 0.);
+    std::fill(f.heat.T_face.begin(), f.heat.T_face.end(), 0.);
+    f.problem.rtol = 1e-12;
+    auto zero = take(
+        pf::internal::solve_observed(f.grid, f.heat, f.problem, [](bool, Mat, Vec, Vec, KSP) {}),
+        "zero-rhs VEM solve");
+    double max_abs = 0;
+    bool finite = std::isfinite(zero.residual_norm) && std::isfinite(zero.rhs_norm);
+    for (const double u : zero.displacement) {
+        finite = finite && std::isfinite(u);
+        max_abs = std::max(max_abs, std::abs(u));
+    }
+    std::cout << std::setprecision(17) << "zero rhs: reason=" << zero.reason
+              << " iterations=" << zero.iterations << " residual_norm=" << zero.residual_norm
+              << " rhs_norm=" << zero.rhs_norm << " max|u|=" << max_abs << '\n';
+    require(finite, "zero rhs: every reported value finite (no NaN)");
+    require(zero.rhs_norm == 0 && zero.residual_norm == 0,
+            "zero rhs: residual and rhs exactly zero");
+    // Product contract (product_thermoelastic.cpp:988 `if (!result.zero_rhs)`, test at :383):
+    // an entry-wise zero RHS bypasses KSP entirely, so reason stays 0 (never set by PETSc).
+    require(zero.zero_rhs && zero.pc_used == "none" && zero.iterations == 0 && zero.reason == 0,
+            "zero rhs: explicit zero-solution branch, KSP bypassed");
+    require(!zero.displacement.empty() && max_abs == 0, "zero rhs: explicit zero solution");
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -860,7 +1011,14 @@ int main(int argc, char** argv) {
     fvm_test::Suite suite;
     const std::string mode = argc == 2 ? argv[1] : "";
     suite.run("vem_thin_amg_" + mode, [&] {
-        if (mode == "diag")
+        if (mode == "restart_premise_probe")
+            restart_premise_probe();
+        else if (mode == "between_gates_rejected" || mode == "restart_budget_exhausted" ||
+                 mode == "zero_rhs_named")
+            boundary(mode);
+        else if (mode == "vem_rtol")
+            vem_rtol();
+        else if (mode == "diag")
             diag();
         else if (mode == "options")
             options();
