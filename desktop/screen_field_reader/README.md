@@ -123,3 +123,16 @@ VTK 适配器在入口复制并冻结 caller context；内部校验对象只持�
 Apple 时间戳分支使用 `st_mtimespec` / `st_ctimespec`，Linux 分支使用
 `st_mtim` / `st_ctim`，均比较秒与纳秒。Mac/AppleClang 当前无实测环境，
 编译与测试结论为 UNVERIFIED；Linux 通过不替代该项。
+
+HDF5 1.10 variant (tests/hdf5_110)
+----------------------------------
+A standalone test project, not part of the parent build, that compiles the unchanged
+Reader.cpp, SelectionModel.cpp and ReaderWidget.cpp with an acceptance driver derived at
+configure time from tests/reader_tests.cpp (only the legacy ResultSession/VTK load is
+removed and reported as not covered), and runs the original run_acceptance.py harness.
+It never finds VTK. HDF5_ROOT is mandatory and configure fails unless it resolves to
+HDF5 1.10.x outside the desktop SDK. version_guard.cpp static_asserts the 1.10 headers and,
+at startup and exit, requires runtime 1.10 and exactly one mapped HDF5
+(libhdf5_serial.so.103) and no VTK; check_linkgraph.py requires the same of the link graph.
+Evidence for the promised 1.10 support comes only from running this project against the
+real system HDF5 1.10.10 on BF1; the original screen_desktop_reader is unchanged.
