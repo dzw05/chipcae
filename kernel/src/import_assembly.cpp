@@ -828,10 +828,10 @@ int run_assembly(const ImportOptions& options) {
                                                 &orientation_unverified);
                 !reason.empty())
                 return fail("INPUT_INVALID", reason);
-            if (!orientation_unverified.empty()) {
+            // The stderr warning is emitted only once the import succeeds (below): a rejected
+            // import keeps its single-line error contract and publishes no stack to qualify.
+            if (!orientation_unverified.empty())
                 base.warnings.push_back(orientation_unverified);
-                std::cerr << "Warning: " << orientation_unverified << '\n';
-            }
         }
         auto outline = inline_assembly_outline_references(base, temp);
         if (!outline)
@@ -1153,6 +1153,8 @@ int run_assembly(const ImportOptions& options) {
         if (!validated)
             return fail("INPUT_INVALID", validated.error().reason);
         reports("OK", orientation_unverified);
+        if (!orientation_unverified.empty())
+            std::cerr << "Warning: " << orientation_unverified << '\n';
         std::filesystem::rename(staged, options.output);
         output_cleanup.p.clear();
         return 0;
