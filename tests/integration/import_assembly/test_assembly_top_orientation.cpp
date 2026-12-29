@@ -161,12 +161,12 @@ int main() {
                  {{"B.Cu", 0, 4e-6}, {"Core", 4e-6, 44e-6}, {"F.Cu", 44e-6, 50e-6}});
 
     // 3. Symmetric thicknesses: only the layer names can reveal the orientation.
-    const std::vector<Layer> sym = {{"F.Cu", "TOP", "SIGNAL", "", .005},
+    const std::vector<Layer> sym = {{"F.Cu", "TOP", "SIGNAL", "", .006},
                                     {"Core", "INTERNAL", "DIELECTRIC", "FR4", .040},
-                                    {"B.Cu", "BOTTOM", "SIGNAL", "", .005}};
+                                    {"B.Cu", "BOTTOM", "SIGNAL", "", .006}};
     require(import_board("sym_top_first", sym, got) == 0, "sym_top_first: import exit 0");
     expect_order("sym_top_first", got,
-                 {{"B.Cu", 0, 5e-6}, {"Core", 5e-6, 45e-6}, {"F.Cu", 45e-6, 50e-6}});
+                 {{"B.Cu", 0, 6e-6}, {"Core", 6e-6, 46e-6}, {"F.Cu", 46e-6, 52e-6}});
 
     if (failures) {
         std::cerr << failures << " orientation check(s) failed\n";
