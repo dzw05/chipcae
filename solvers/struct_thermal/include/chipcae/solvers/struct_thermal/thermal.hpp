@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <iosfwd>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -24,6 +25,15 @@ struct Source {
     Triple lo, hi; // m, axis aligned, wholly inside the domain
     double watts;
 };
+enum class BoundaryKind { undeclared, adiabatic, fixed, convective };
+struct Boundary {
+    BoundaryKind kind = BoundaryKind::undeclared;
+    double temperature_K = 0, h = 0;
+};
+struct SurfaceSource {
+    Triple lo, hi; // lo.z == hi.z, grid face; rectangle in xy, meters
+    double watts;
+};
 struct Problem {
     Field x, y, z; // strictly increasing face coordinates in m
     std::vector<Material> materials;
@@ -32,6 +42,10 @@ struct Problem {
     std::vector<Source> sources; // input order, overlaps add
     double bottom_K = 300, ambient_K = 300, h = 20;
     std::vector<std::uint8_t> direction; // optional mapping flags, same order as material
+    // Empty selects the legacy bottom-fixed/top-convective adapter. Otherwise exactly
+    // six declarations in -x,+x,-y,+y,-z,+z order are mandatory.
+    std::vector<Boundary> boundaries{};
+    std::vector<SurfaceSource> surface_sources{};
 };
 
 // Read trace::Mapping fields without depending on ECAD. No reordering or
@@ -45,6 +59,13 @@ mesh::Expected<Problem> mapped_problem(Tensor kind,
                                        std::span<const std::uint8_t> direction,
                                        std::size_t direction_count,
                                        std::size_t max_cells = default_max_cells);
+
+// JSON array of {name,lo:[x,y,z],hi:[x,y,z],material_id}. Cell-center
+// coverage, half-open boxes; later boxes win. Unique names; transactional errors.
+mesh::Expected<Problem> assembly_problem(const Problem&, std::string_view json);
+// CSV includes axis order, cv_id, physical centers, absolute Kelvin and side receipts.
+void write_audit_json(std::ostream&, const Problem&, const struct Result&);
+void write_field(std::ostream&, const Problem&, const struct Result&);
 
 struct Load {
     double volume = 0, watts = 0;
@@ -90,7 +111,10 @@ struct Result {
     Stencil op;
     Field rise, rhs, source_W;
     double reference_K = 0;
-    std::vector<Load> loads; // one per source, in input order
+    // One per source: Problem::sources in input order, then one per surface source in
+    // input order (index sources.size() + m). Overlapping, non-identical surface
+    // rectangles add like overlapping volume sources; identical ones are rejected.
+    std::vector<Load> loads;
     Balance balance;
     int iterations = 0;
     std::size_t levels = 0;
