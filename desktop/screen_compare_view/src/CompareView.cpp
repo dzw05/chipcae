@@ -1,4 +1,5 @@
 #include "CompareView.hpp"
+
 #include "NeighborDie.hpp"
 
 #include <QHBoxLayout>
@@ -156,7 +157,8 @@ ValidationResult CompareView::setModel(const QJsonObject& m) {
                 if (t.toString().toUtf8() <= chosen)
                     return reject("neighbor_basis.ties", "byte-order tie break violated");
             }
-            neighborText = QString::fromUtf8("几何最近（间距 %1 m）").arg(gap.toDouble(), 0, 'g', 17);
+            neighborText =
+                QString::fromUtf8("几何最近（间距 %1 m）").arg(gap.toDouble(), 0, 'g', 17);
             if (!ties.isEmpty()) {
                 QStringList others;
                 for (auto t : ties)
@@ -224,8 +226,8 @@ ValidationResult CompareView::setModel(const QJsonObject& m) {
     table->setColumnCount(2);
     table->setHorizontalHeaderLabels({"die_id", "role"});
     // With neighbor_basis present, an empty neighbor adds no row (status != ok).
-    const bool neighborRow =
-        m.contains("neighbor") && (!m.contains("neighbor_basis") || !m["neighbor"].toString().isEmpty());
+    const bool neighborRow = m.contains("neighbor") &&
+                             (!m.contains("neighbor_basis") || !m["neighbor"].toString().isEmpty());
     table->setRowCount(static_cast<int>(dies.size()) + (neighborRow ? 1 : 0));
     int row = 0;
     for (auto d : dies) {

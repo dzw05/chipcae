@@ -24,7 +24,8 @@ void check(bool ok, const std::string& message) {
         std::cerr << "FAIL " << message << '\n';
     }
 }
-AssemblyBody box(std::string id, std::string type, std::array<double, 3> lo, std::array<double, 3> hi) {
+AssemblyBody
+box(std::string id, std::string type, std::array<double, 3> lo, std::array<double, 3> hi) {
     return {std::move(id), std::move(type), lo, hi};
 }
 // Counterexample 1: centroid distance would pick the wrong die.
@@ -37,7 +38,8 @@ void centroid() {
         box("S", "die", {-2e-3, 0, 0}, {-1e-3, 1e-3, 1e-4}),
     };
     auto r = selectNeighborDie(b, "H");
-    check(r.status == "ok" && r.neighbor == "L" && r.gapM == 0.0, "CE1 edge-touching die beats nearer centroid");
+    check(r.status == "ok" && r.neighbor == "L" && r.gapM == 0.0,
+          "CE1 edge-touching die beats nearer centroid");
 }
 // Counterexample 2: no mesh adjacency; underfill between dies still counts as a gap.
 void meshAdjacency() {
@@ -59,7 +61,8 @@ void self() {
     auto r = selectNeighborDie(b, "H");
     check(r.status == "ok" && r.neighbor == "F" && r.neighbor != "H", "CE3 home die excluded");
     auto one = selectNeighborDie({b[0]}, "H");
-    check(one.status == "single-die" && one.neighbor.empty(), "CE3 lone die yields single-die, not itself");
+    check(one.status == "single-die" && one.neighbor.empty(),
+          "CE3 lone die yields single-die, not itself");
 }
 // Counterexample 4: TIM, lid, substrate and passives are not dies.
 void nonDie() {
@@ -74,7 +77,8 @@ void nonDie() {
     check(r.status == "single-die" && r.neighbor.empty(), "CE4 touching non-die bodies ignored");
     b.push_back(box("D2", "die", {9e-3, 0, 0}, {10e-3, 1e-3, 1e-4}));
     r = selectNeighborDie(b, "H");
-    check(r.status == "ok" && r.neighbor == "D2", "CE4 far die chosen over touching non-die bodies");
+    check(r.status == "ok" && r.neighbor == "D2",
+          "CE4 far die chosen over touching non-die bodies");
 }
 // Counterexample 5: only B geometry; the API takes one assembly, and the view rejects other rules.
 void bOnly() {
@@ -140,16 +144,19 @@ void states() {
     };
     check(selectNeighborDie(b, "SUB").status == "not-in-die", "peak in substrate -> not-in-die");
     auto u = selectNeighborDie(b, std::nullopt);
-    check(u.status == "unavailable" && u.reason && !u.reason->empty(), "unreadable ownership -> unavailable");
+    check(u.status == "unavailable" && u.reason && !u.reason->empty(),
+          "unreadable ownership -> unavailable");
     check(selectNeighborDie(b, "GHOST").status == "unavailable", "unknown body -> unavailable");
     auto unl = b;
     unl[2].type.clear();
-    check(selectNeighborDie(unl, "H").status == "unavailable", "missing die type label -> unavailable");
+    check(selectNeighborDie(unl, "H").status == "unavailable",
+          "missing die type label -> unavailable");
     auto nog = b;
     nog[2].lo.reset();
     check(selectNeighborDie(nog, "H").status == "unavailable", "missing geometry -> unavailable");
     auto host = std::vector<AssemblyBody>{box("host_si", "die", {0, 0, 0}, {1e-2, 1e-2, 7.75e-4})};
-    check(selectNeighborDie(host, "host_si").status == "single-die", "RB1-like host_si only -> single-die");
+    check(selectNeighborDie(host, "host_si").status == "single-die",
+          "RB1-like host_si only -> single-die");
 }
 QJsonObject load(const QString& stem) {
     QFile file(QStringLiteral(FIXTURE_DIR) + "/compare-" + stem + ".json");
@@ -161,9 +168,16 @@ struct Port : CompareViewPort {
     void locate(const QJsonObject&) override {}
 };
 QJsonObject basis(QString status, QJsonValue gap, QJsonArray ties, QJsonValue reason) {
-    return {{"rule", kNeighborRule}, {"gap_m", gap}, {"ties", ties}, {"status", status}, {"reason", reason}};
+    return {{"rule", kNeighborRule},
+            {"gap_m", gap},
+            {"ties", ties},
+            {"status", status},
+            {"reason", reason}};
 }
-bool accepts(QJsonObject m, QString* labelText = nullptr, int* rows = nullptr, bool* oldShown = nullptr) {
+bool accepts(QJsonObject m,
+             QString* labelText = nullptr,
+             int* rows = nullptr,
+             bool* oldShown = nullptr) {
     Port l, r;
     CompareView view(l, r);
     auto res = view.setModel(m);
@@ -189,7 +203,8 @@ void view() {
     int rows = 0;
     bool oldShown = false;
     check(accepts(ok, &text, &rows, &oldShown), "ok basis accepted");
-    check(text == QString::fromUtf8("几何最近（间距 0.00025000000000000001 m）；并列：DieC"), "ok label text: " + text.toStdString());
+    check(text == QString::fromUtf8("几何最近（间距 0.00025000000000000001 m）；并列：DieC"),
+          "ok label text: " + text.toStdString());
     check(!text.contains("°C") && !text.contains(" K"), "CE8 no temperature in neighbor label");
     check(oldShown, "oldPoint row independent of neighbor status");
     auto extra = ok;
@@ -235,7 +250,8 @@ void view() {
     auto un = base;
     un.remove("neighbor");
     un["neighbor_basis"] = basis("unavailable", QJsonValue::Null, {}, "die type label missing");
-    check(accepts(un, &text) && text == QString::fromUtf8("相邻 die 不可用：die type label missing"),
+    check(accepts(un, &text) &&
+              text == QString::fromUtf8("相邻 die 不可用：die type label missing"),
           "unavailable shows reason");
     un["neighbor_basis"] = basis("unavailable", QJsonValue::Null, {}, QJsonValue::Null);
     check(!accepts(un), "unavailable without reason rejected");
