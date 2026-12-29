@@ -42,10 +42,16 @@ IpcOrientation decide_ipc_orientation(const std::vector<std::string>& layer_name
         directed = directed || side == "TOP" || side == "BOTTOM";
     }
     if (!directed) {
-        result.unverified = "ORIENTATION_UNVERIFIED: " +
-                            context("no TOP/BOTTOM Layer/@side mark; source order kept, not valid "
-                                    "for formal (RB1) acceptance")
-                                .substr(std::string("board orientation: ").size());
+        // Machine-readable marker: fixed code plus board and layer identifiers only (no file
+        // path), so the text does not depend on the run directory.
+        std::string layers;
+        for (std::size_t i = 0; i < layer_names.size(); ++i)
+            layers += (i ? "," : "") + layer_names[i] + ":" +
+                      (sides[i].empty() ? std::string("MISSING") : sides[i]);
+        result.unverified = "ORIENTATION_UNVERIFIED: code=NO_SIDE_MARKS board=" +
+                            (board_id.empty() ? std::string("<unnamed>") : board_id) +
+                            " layers=" + layers +
+                            "; source order kept, not valid for formal (RB1) acceptance";
         return result;
     }
     // Outer marks must form one run of the first side followed by one run of the other.

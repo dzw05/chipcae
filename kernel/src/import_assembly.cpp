@@ -579,6 +579,7 @@ int assembly_error_exit(const std::string& message) {
 #ifdef CHIPCAE_ENABLE_ECAD
 #include "chipcae/geometry/ecad/ipc2581.hpp"
 #include "import_ecad_defects.hpp"
+#include "ipc_orientation.hpp"
 #ifdef CHIPCAE_ASSEMBLY_ODBPP_AVAILABLE
 #include "chipcae/geometry/ecad/odbpp.hpp"
 #endif
@@ -593,69 +594,15 @@ std::string orient_ipc_layers(mesh::StackModel& base,
                               const geometry::ecad::EcadModel& model,
                               const std::filesystem::path& board_path,
                               std::string* unverified) {
-    std::vector<std::string> sides;
-    sides.reserve(base.layers.size());
-    for (const auto& layer : base.layers) {
-        std::string side;
-        bool found = false, ambiguous = false;
-        for (const auto& source : model.layers)
-            if (source.name == layer.name) {
-                ambiguous = ambiguous || (found && source.side != side);
-                side = source.side;
-                found = true;
-            }
-        sides.push_back(ambiguous ? std::string("AMBIGUOUS") : side);
-    }
-    auto context = [&](const std::string& reason) {
-        std::string text = "board orientation: " + reason + " (board " +
-                           (base.id.empty() ? std::string("<unnamed>") : base.id) + ", file " +
-                           board_path.string() + ", layers";
-        if (base.layers.empty())
-            text += " <none>";
-        for (std::size_t i = 0; i < base.layers.size(); ++i)
-            text += " " + base.layers[i].name + "=" + (sides[i].empty() ? "<missing>" : sides[i]);
-        return text + ")";
-    };
-    bool directed = false;
-    for (const auto& side : sides) {
-        if (side == "AMBIGUOUS")
-            return context("layer name maps to conflicting Layer/@side definitions");
-        if (!side.empty() && side != "TOP" && side != "BOTTOM" && side != "INTERNAL")
-            return context("unsupported Layer/@side value '" + side + "'");
-        directed = directed || side == "TOP" || side == "BOTTOM";
-    }
-    if (!directed) {
-        // Machine-readable marker: fixed code plus board and layer identifiers only (no file
-        // path), so the text does not depend on the run directory.
-        std::string layers;
-        for (std::size_t i = 0; i < base.layers.size(); ++i)
-            layers += (i ? "," : "") + base.layers[i].name + ":" +
-                      (sides[i].empty() ? std::string("MISSING") : sides[i]);
-        *unverified = "ORIENTATION_UNVERIFIED: code=NO_SIDE_MARKS board=" +
-                      (base.id.empty() ? std::string("<unnamed>") : base.id) +
-                      " layers=" + layers +
-                      "; source order kept, not valid for formal (RB1) acceptance";
-        return {};
-    }
-    // Outer marks must form one run of the first side followed by one run of the other.
-    std::string previous;
-    int changes = 0;
-    for (const auto& side : sides)
-        if (side == "TOP" || side == "BOTTOM") {
-            changes += !previous.empty() && side != previous;
-            previous = side;
-        }
-    if (changes > 1)
-        return context("outer-side marks switch back after reaching the opposite side");
-    if (base.layers.size() < 2)
-        return context("a single stack layer cannot identify two outer sides");
-    const auto& first = sides.front();
-    const auto& last = sides.back();
-    if (first == last && (first == "TOP" || first == "BOTTOM"))
-        return context("both end layers are marked " + first);
-    if ((first != "TOP" && first != "BOTTOM") || (last != "TOP" && last != "BOTTOM"))
-        return context("end layers must be marked TOP and BOTTOM");
-    if (first == "TOP")
+    std::vector<std::string> names;
+    names.reserve(base.layers.size());
+    for (const auto& layer : base.layers)
+        names.push_back(layer.name);
+    auto orientation = decide_ipc_orientation(names, model, base.id, board_path);
+    if (!orientation.reject.empty())
+        return orientation.reject;
+    *unverified = std::move(orientation.unverified);
+    if (orientation.reverse)
         std::reverse(base.layers.begin(), base.layers.end());
     return {};
 }
