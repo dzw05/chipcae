@@ -139,6 +139,10 @@ one mapped HDF5 (libhdf5_serial.so.103) and no VTK; check_linkgraph.py requires 
 the link graph. The variant links with --allow-shlib-undefined (SDK libcurl/pcre2 symbol
 versions), so the tests run with LD_BIND_NOW=1 and check_linkgraph.py fails on any
 `ldd -r` undefined symbol; screen_desktop_reader_hdf5_110_undefined_negative proves a
-library with a missing symbol is rejected by both.
+library with a missing symbol is rejected by both. version_guard.cpp and the linkgraph
+test also fail unless LD_BIND_NOW=1 is set. The SDK-path check only runs when
+CHIPCAE_SDK_PREFIX is set; without it the 1.10 version check is the remaining guard. When
+HDF5_110_BUILD_RPATH is ON (default) the resolved HDF5 library directory is added to this
+test target's build RUNPATH only, so a private HDF5 prefix needs no LD_LIBRARY_PATH.
 Evidence for the promised 1.10 support comes only from running this project against the
 real system HDF5 1.10.10 on BF1; the original screen_desktop_reader is unchanged.

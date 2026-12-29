@@ -68,6 +68,21 @@ target_compile_features(screen_reader_hdf5_110 PRIVATE cxx_std_20)
 target_include_directories(screen_reader_hdf5_110 BEFORE PRIVATE ${HDF5_INCLUDE_DIRS})
 target_include_directories(screen_reader_hdf5_110 PRIVATE "${reader_dir}/include")
 target_link_libraries(screen_reader_hdf5_110 PRIVATE Qt6::Widgets HDF5::HDF5)
+# A selected HDF5 may live in a private prefix outside the loader's default paths. When
+# enabled, put the directory of each resolved (symlink-free) HDF5 library on this test
+# target's build RUNPATH only: no install RPATH, no LD_LIBRARY_PATH, no hard-coded path.
+option(HDF5_110_BUILD_RPATH "Add the resolved HDF5 library directory to the test build RUNPATH" ON)
+if(HDF5_110_BUILD_RPATH)
+    set(hdf5_rpath "")
+    foreach(lib IN LISTS HDF5_C_LIBRARIES)
+        get_filename_component(lib_real "${lib}" REALPATH)
+        get_filename_component(lib_dir "${lib_real}" DIRECTORY)
+        list(APPEND hdf5_rpath "${lib_dir}")
+    endforeach()
+    list(REMOVE_DUPLICATES hdf5_rpath)
+    set_property(TARGET screen_reader_hdf5_110 APPEND PROPERTY BUILD_RPATH ${hdf5_rpath})
+    message(STATUS "HDF5 1.10 variant: test build RUNPATH += ${hdf5_rpath}")
+endif()
 # The SDK library directory (first in the Qt rpath) carries its own libcurl/pcre2 with
 # different symbol versions, so the static linker cannot check the system HDF5's and
 # the SDK Qt's transitive dependencies together. Leave those to the dynamic loader,
@@ -80,7 +95,7 @@ target_link_options(screen_reader_hdf5_110 PRIVATE "LINKER:--allow-shlib-undefin
 target_compile_options(screen_reader_hdf5_110 PRIVATE
     $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic;-Werror>)
 add_test(NAME screen_desktop_reader_hdf5_110_linkgraph COMMAND "${Python3_EXECUTABLE}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/check_linkgraph.py" "$<TARGET_FILE:screen_reader_hdf5_110>")
+    "${CMAKE_CURRENT_SOURCE_DIR}/check_linkgraph.py" --require-bind-now "$<TARGET_FILE:screen_reader_hdf5_110>")
 set_tests_properties(screen_desktop_reader_hdf5_110_linkgraph PROPERTIES TIMEOUT 30 LABELS "screen;M7;hdf5-110"
     ENVIRONMENT "LD_BIND_NOW=1")
 add_test(NAME screen_desktop_reader_hdf5_110 COMMAND "${Python3_EXECUTABLE}"

@@ -1,8 +1,13 @@
 """HDF5 1.10 variant: every library's symbols resolve (ldd -r), and the full link graph holds
 exactly one HDF5 (1.10 serial) and no VTK."""
-import re, subprocess, sys
+import os, re, subprocess, sys
 
-exe = sys.argv[1]
+args = sys.argv[1:]
+if args and args[0] == '--require-bind-now':
+    args = args[1:]
+    if os.environ.get('LD_BIND_NOW') != '1':
+        sys.exit('LINKGRAPH requires LD_BIND_NOW=1 in the test environment')
+exe = args[0]
 run = subprocess.run(['ldd', '-r', exe], capture_output=True, text=True)
 out = run.stdout + run.stderr
 bad = [l.strip() for l in out.splitlines() if 'undefined symbol' in l or 'not found' in l]

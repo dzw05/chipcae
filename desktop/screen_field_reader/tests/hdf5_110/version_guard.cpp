@@ -42,6 +42,11 @@ void scanMaps(const char* phase) {
 }
 struct Guard {
     Guard() {
+        // The variant links with --allow-shlib-undefined; only eager binding proves every
+        // symbol (including later dlopen'd plugins) resolves, so require it.
+        const char* bindNow = std::getenv("LD_BIND_NOW");
+        if (bindNow == nullptr || std::string(bindNow) != "1")
+            fail("LD_BIND_NOW=1 is required in the test environment");
         unsigned maj = 0, min = 0, rel = 0;
         if (H5get_libversion(&maj, &min, &rel) < 0 || maj != 1 || min != 10)
             fail("runtime HDF5 is " + std::to_string(maj) + "." + std::to_string(min) + "." +
