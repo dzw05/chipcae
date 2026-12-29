@@ -191,7 +191,7 @@ def nan_spot():
 run("FR2 NaN spot rejected by JSON parser", nan_spot)
 
 # Insert numeric tokens verbatim so Python never converts overflow to Infinity.
-def numeric_payload(target, token):
+def numeric_payload(target, token, clear=False):
     c = case()
     edit = {"op": "validate"}
     if target == "die":
@@ -200,12 +200,12 @@ def numeric_payload(target, token):
         c["dies"][0]["spots"][0]["power_W"] = "RAW_NUMBER"
     else:
         edit = {"op": "set", "die_id": "D1", "power_W": "RAW_NUMBER",
-                "distribution": "clear" if token in ("0", "0.0") else "scale"}
+                "distribution": "clear" if clear or token in ("0", "0.0") else "scale"}
     return json.dumps({"schema": "screen-power/1", "checker_lock_sha256": lock,
                        "case": c, "edit": edit}).replace('"RAW_NUMBER"', token)
 
-def overflow_number(target, token):
-    out = rejected(raw=numeric_payload(target, token))
+def overflow_number(target, token, clear=False):
+    out = rejected(raw=numeric_payload(target, token, clear))
     expected_field = {"die": "/case/dies/D1/power_W",
                       "spot": "/case/dies/D1/spots/power_W",
                       "set": "/edit/power_W"}[target]
@@ -222,11 +222,18 @@ for target in ("die", "spot", "set"):
         run("F1 overflow " + target + " " + token,
             lambda target=target, token=token: overflow_number(target, token))
 
+# Exact integer tokens: no decimal point or exponent; set+clear reproduces B2.
+for target in ("die", "spot", "set"):
+    for sign in ("", "-"):
+        token = sign + "1" + "0" * 400
+        run("B2 bigint " + target + " " + ("negative" if sign else "positive"),
+            lambda target=target, token=token: overflow_number(target, token, clear=True))
+
 def compatible_number(target, token):
     out = request(raw=numeric_payload(target, token))
     assert out["ok"] is True and out["errors"] == [], out
 
-for target, tokens in (("die", ("0", "1", "0.08", "8E-2")),
+for target, tokens in (("die", ("0", "0.0", "1", "0.08", "8E-2", "1000000")),
                        ("spot", ("0.03", "3e-2")),
                        ("set", ("0", "0.0", "1", "0.08", "8E-2"))):
     for token in tokens:
