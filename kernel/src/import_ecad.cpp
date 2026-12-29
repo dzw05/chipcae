@@ -8,6 +8,7 @@
 #include "chipcae/geometry/ecad/odbpp.hpp"
 #include "chipcae/geometry/import_accept.hpp"
 #include "import_ecad_defects.hpp"
+#include "ipc_orientation.hpp"
 #endif
 
 #include <algorithm>
@@ -412,6 +413,28 @@ int run_ecad(const ImportOptions& options) {
             std::cerr << "IMPORT_CONFIRMATION_REQUIRED: tier B defects require confirmation\n";
             return 6;
         }
+        // Same orientation semantics as the assembly import: the numeric stack grows from z = 0
+        // upward, so a board listed TOP first is reversed; contradictory marks are rejected and
+        // unmarked boards keep source order with a visible ORIENTATION_UNVERIFIED marker.
+        std::string orientation_unverified;
+        if (!odb) {
+            std::vector<std::string> names;
+            names.reserve(model.layers.size());
+            for (const auto& layer : model.layers)
+                names.push_back(layer.name);
+            const auto orientation = decide_ipc_orientation(names, model, "", options.input);
+            if (!orientation.reject.empty())
+                return reject("IMPORT_REJECTED: " + orientation.reject);
+            if (orientation.reverse) {
+                std::reverse(model.layers.begin(), model.layers.end());
+                std::reverse(rows.begin(), rows.end());
+            }
+            if (!orientation.unverified.empty()) {
+                orientation_unverified = orientation.unverified;
+                warnings.push_back(orientation_unverified);
+                std::cerr << "Warning: " << orientation_unverified << '\n';
+            }
+        }
         StagedOutputs outputs;
         const auto polyset = outputs.add(options.polyset);
         const auto stack = outputs.add(options.output);
@@ -424,7 +447,8 @@ int run_ecad(const ImportOptions& options) {
                 layers, model, rows, skipped, odb ? &records : nullptr, overrides.source, warnings))
             return reject("IMPORT_REJECTED: cannot write layer report");
         outputs.publish();
-        write_defects(report, "OK", "");
+        const auto ok_message = json_string(orientation_unverified);
+        write_defects(report, "OK", ok_message.substr(1, ok_message.size() - 2));
         return CliExit::success;
     } catch (const std::exception& error) {
         return reject("IMPORT_REJECTED: " + std::string(error.what()));
