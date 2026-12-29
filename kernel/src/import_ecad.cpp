@@ -432,7 +432,6 @@ int run_ecad(const ImportOptions& options) {
             if (!orientation.unverified.empty()) {
                 orientation_unverified = orientation.unverified;
                 warnings.push_back(orientation_unverified);
-                std::cerr << "Warning: " << orientation_unverified << '\n';
             }
         }
         StagedOutputs outputs;
@@ -447,6 +446,9 @@ int run_ecad(const ImportOptions& options) {
                 layers, model, rows, skipped, odb ? &records : nullptr, overrides.source, warnings))
             return reject("IMPORT_REJECTED: cannot write layer report");
         outputs.publish();
+        // Success path only: error paths keep the frozen stderr protocol bytes.
+        if (!orientation_unverified.empty())
+            std::cerr << "Warning: " << orientation_unverified << '\n';
         const auto ok_message = json_string(orientation_unverified);
         write_defects(report, "OK", ok_message.substr(1, ok_message.size() - 2));
         return CliExit::success;
