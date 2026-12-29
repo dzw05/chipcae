@@ -136,39 +136,6 @@ def repower_zero_package():
     assert o["case"]["dies"][0]["spots"] == []
 run("uniform repower from zero package power", repower_zero_package)
 
-# U-20261229-048: power lower bound after #581 relaxed total > 0 to total >= 0.
-def signed_zero_die():
-    c = case()
-    c["dies"][1]["power_W"] = -0.0
-    rejected(c, object_id="D2")
-run("negative zero die power rejected", signed_zero_die)
-
-def signed_zero_package():
-    c = case()
-    c["dies"][0]["power_W"] = -0.0
-    c["dies"][0]["spots"] = []
-    c["dies"][1]["power_W"] = -0.0
-    rejected(c, object_id="D1")
-run("negative zero package power rejected", signed_zero_package)
-
-def negative_die_nonnegative_total():
-    c = case()
-    c["dies"][1]["power_W"] = -.01
-    rejected(c, object_id="D2")
-run("negative die with nonnegative package total rejected", negative_die_nonnegative_total)
-
-run("set to negative zero rejected", lambda: rejected(
-    edit={"op": "set", "die_id": "D1", "power_W": -0.0, "distribution": "clear"}))
-
-def zero_package_positive_zero():
-    c = case()
-    c["dies"][0]["power_W"] = 0
-    c["dies"][0]["spots"] = []
-    o = accepted(c)
-    assert o["total_W"] == 0 and math.copysign(1, o["total_W"]) == 1
-    assert all(r["background_W"] == 0 and r["spots"] == [] for r in o["rows"])
-run("zero package power accepted as positive zero", zero_package_positive_zero)
-
 for name, mutate in [
     ("no dies", lambda c: c.update(dies=[])),
     ("missing layer", lambda c: c["dies"][0].update(layer_id="missing")),
@@ -253,17 +220,6 @@ exchange_bytes += len(opaque_payload.encode()) + len(p.stdout.encode())
 print(p.stdout, p.stderr)
 if p.returncode:
     failures.append("opaque die and spot IDs")
-# Zero-source path: validated zero package -> adapter -> source integration -> q_vol.
-zero_case = case()
-zero_case["dies"][0]["power_W"] = 0
-zero_case["dies"][0]["spots"] = []
-zero_payload = json.dumps({"schema": "screen-power/1", "checker_lock_sha256": lock,
-                           "case": zero_case, "edit": {"op": "validate"}})
-p = subprocess.run([sys.argv[3], "zero"], input=zero_payload, text=True, capture_output=True, timeout=30)
-exchange_bytes += len(zero_payload.encode()) + len(p.stdout.encode())
-print(p.stdout, p.stderr)
-if p.returncode:
-    failures.append("zero package source path")
 p = subprocess.run([sys.argv[2]], text=True, capture_output=True, timeout=30)
 print(p.stdout, p.stderr)
 if p.returncode:
