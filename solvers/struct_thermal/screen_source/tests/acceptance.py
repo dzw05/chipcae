@@ -136,6 +136,31 @@ def repower_zero_package():
     assert o["case"]["dies"][0]["spots"] == []
 run("uniform repower from zero package power", repower_zero_package)
 
+def lower_bound(name, powers, edit=None):
+    c = case()
+    for d, power in zip(c["dies"], powers):
+        d.update(power_W=power, spots=[])
+    rejected(c, edit, object_id="D1")
+
+run("FR2 negative die with positive package", lambda: lower_bound("negative", [-.01, .08]))
+run("FR2 negative die with zero package", lambda: lower_bound("cancel", [-.08, .08]))
+run("FR2 signed zero die with positive package", lambda: lower_bound("signed", [-0.0, .08]))
+run("FR2 all signed zero package", lambda: lower_bound("all signed", [-0.0, -0.0]))
+run("FR2 set signed zero", lambda: rejected(edit={"op": "set", "die_id": "D1",
+    "power_W": -0.0, "distribution": "clear"}, object_id="D1"))
+
+def zero_source_path():
+    o = accepted(edit={"op": "set", "die_id": "D1", "power_W": 0.0,
+                       "distribution": "clear"})
+    assert o["total_W"] == 0.0 and math.copysign(1., o["total_W"]) == 1.
+    payload = json.dumps({"schema": "screen-power/1", "checker_lock_sha256": lock,
+                          "case": o["case"], "edit": {"op": "validate"}})
+    p = subprocess.run([sys.argv[3], "--zero"], input=payload, text=True,
+                       capture_output=True, timeout=30)
+    print(p.stdout, p.stderr)
+    assert p.returncode == 0, "zero source integration failed"
+run("FR2 zero package through q_vol and norms", zero_source_path)
+
 for name, mutate in [
     ("no dies", lambda c: c.update(dies=[])),
     ("missing layer", lambda c: c["dies"][0].update(layer_id="missing")),

@@ -165,7 +165,7 @@ J validate(const J& c, double& total) {
             }
         }
         double power = number(d["power_W"], id, p + "/power_W");
-        require(power >= 0, id, p + "/power_W", "negative power");
+        require(!std::signbit(power), id, p + "/power_W", "negative power");
         total += power;
         require(d["spots"].is_array(), id, p + "/spots", "array required");
         J spots = J::array();
@@ -224,7 +224,7 @@ J& die(J& c, const J& id) {
 void set(J& d, double w, const J& distribution) {
     auto id = d["die_id"].as<std::string>();
     double old = d["power_W"].as<double>();
-    require(std::isfinite(w) && w >= 0, id, "/edit/power_W", "invalid power");
+    require(std::isfinite(w) && !std::signbit(w), id, "/edit/power_W", "invalid power");
     if (w == 0) {
         require(distribution == J("clear"), id, "/edit/distribution", "clear required");
         d["spots"] = J::array();
