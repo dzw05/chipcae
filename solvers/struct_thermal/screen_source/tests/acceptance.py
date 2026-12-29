@@ -172,6 +172,18 @@ def signed_zero_spot():
     assert error["reason"] == "positive spot power required", error
 run("FR2 signed zero spot rejected at S1", signed_zero_spot)
 
+def positive_zero_spot():
+    c = case()
+    c["dies"][0]["spots"][0]["power_W"] = +0.0
+    out = rejected(c, object_id="S1")
+    assert len(out["errors"]) == 1, out
+    error = out["errors"][0]
+    assert error["code"] == "INPUT_INVALID", error
+    assert error["affected_object"] == {"type": "input", "id": "S1"}, error
+    assert error["field"] == "/case/dies/D1/spots/power_W", error
+    assert error["reason"] == "positive spot power required", error
+run("FR2 positive zero spot rejected at S1", positive_zero_spot)
+
 def nan_spot():
     c = case()
     c["dies"][0]["spots"][0]["power_W"] = math.nan
