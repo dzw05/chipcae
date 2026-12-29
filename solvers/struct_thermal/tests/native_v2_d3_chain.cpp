@@ -117,21 +117,96 @@ int main() try {
         close(solved.temperature[i], 298.15 + 30.0 / 1000 + 30.0 / 2 * (1 - z));
     }
 
-    // (3) Double counting: the same heat as a volume source and a surface source fails.
+    // (3) Double counting is decided by source identity, not by power or footprint.
+    // Internal double count: one id as both a volume and a surface source.
     write(dir / "double.native",
-          column("1 V D 0 0 0 1 1 0.0625 30 1 S D zmin 0 0 0 1 1 0 30"));
-    rejected(solve_cli(dir / "double.native", field, nullptr),
-             "heat source counted as both volume and surface");
+          column("1 S D 0 0 0 1 1 0.0625 30 1 S D zmin 0 0 0 1 1 0 30"));
+    rejected(solve_cli(dir / "double.native", field, nullptr), "duplicate source id");
+    // Real duplicate: the same surface source declared twice.
     write(dir / "double_same.native",
-          column("1 V D 0 0 0.5 1 1 1 30 1 S D zmin 0 0 0 1 1 0 30"));
-    rejected(solve_cli(dir / "double_same.native", field, nullptr),
-             "heat source counted as both volume and surface");
-    // A distinct interior volume source beside a surface source stays legal and is
-    // carried by the six-face outflow.
-    write(dir / "both.native", column("1 V D 0 0 0.5 0.5 1 1 10 1 S D zmin 0 0 0 1 1 0 30"));
+          column("0 2 S D zmin 0 0 0 1 1 0 30 S D zmin 0 0 0 1 1 0 30"));
+    rejected(solve_cli(dir / "double_same.native", field, nullptr), "duplicate source id");
+    // Independent sources with equal power, same die and overlapping footprint stay legal
+    // and are both carried by the six-face outflow.
+    write(dir / "both.native", column("1 V D 0 0 0 1 1 0.0625 30 1 S D zmin 0 0 0 1 1 0 30"));
     c = solve_cli(dir / "both.native", field, nullptr);
-    require(c.ok, "distinct volume plus surface rejected");
-    close(value_after(c.err, "six_face_out_W="), 40);
+    require(c.ok, "independent equal-power sources rejected");
+    close(value_after(c.err, "six_face_out_W="), 60);
+
+    // (4) Two independent dies, 7 W and 23 W, through the real entry, solve, snapshot and
+    // readback; swapping the declaration order must give the same result.
+    auto two_die = [](bool swapped) {
+        std::ostringstream t;
+        t << "chipcae.native-input/2 2 1 8 0 0.5 1 0 1 ";
+        for (int i = 0; i <= 8; ++i)
+            t << std::setprecision(17) << double(i) / 8 << ' ';
+        t << "scalar 1 2 2 2 ";
+        for (int i = 0; i < 16; ++i)
+            t << "0 ";
+        t << "0 ";
+        for (int i = 0; i < 16; ++i)
+            t << "0 ";
+        t << "explicit6 xmin adiabatic xmax adiabatic ymin adiabatic ymax adiabatic "
+             "zmin adiabatic zmax convective 298.15 1000 ";
+        const std::string a = "SA A zmin 0 0 0 0.5 1 0 7 ", b = "SB B zmin 0.5 0 0 1 1 0 23 ";
+        const std::string da = "A 0 0 0 1 1 8 0 ", db = "B 1 0 0 2 1 8 8 ";
+        t << "0 2 " << (swapped ? b + a : a + b) << "2 " << (swapped ? db + da : da + db);
+        return t.str();
+    };
+    std::vector<Frame> snapshots;
+    for (bool swapped : {false, true}) {
+        const auto path = dir / (swapped ? "two_swapped.native" : "two.native");
+        const auto out = dir / (swapped ? "two_swapped.field" : "two.field");
+        write(path, two_die(swapped));
+        c = solve_cli(path, out, nullptr);
+        if (!c.ok)
+            std::cerr << c.what << '\n' << c.err;
+        require(c.ok, "two-die solve failed");
+        for (const char* line :
+             {"readback source_id=SA target_die_id=A face=zmin declared_W=7",
+              "readback source_id=SB target_die_id=B face=zmin declared_W=23",
+              "source_id=SA target_die_id=A kind=surface face=zmin input_W=7 injected_W=7",
+              "source_id=SB target_die_id=B kind=surface face=zmin input_W=23 injected_W=23",
+              "die_id=A input_W=7", "die_id=B input_W=23"})
+            require(c.err.find(line) != std::string::npos, "missing two-die readback");
+        close(value_after(c.err, "die_id=A received_W="), 7);
+        close(value_after(c.err, "die_id=B received_W="), 23);
+        close(value_after(c.err, "surface_declared_W="), 30);
+        close(value_after(c.err, "six_face_out_W="), 30);
+        auto snap = load(out.c_str(), default_max_cells);
+        std::map<std::string, std::tuple<std::string, int, double>> got;
+        for (const auto& s : snap.native.surfaces)
+            got.emplace(s.id, std::make_tuple(s.target_die_id, s.face, s.region.watts));
+        require(snap.native.volumes.empty() && got.size() == 2 &&
+                    got.at("SA") == std::make_tuple(std::string("A"), 4, 7.0) &&
+                    got.at("SB") == std::make_tuple(std::string("B"), 4, 23.0),
+                "snapshot source identity or attribution changed");
+        close(snap.power_W, 30);
+        snapshots.push_back(std::move(snap));
+        // A snapshot that repeats a source id must be rejected on read-back.
+        std::ifstream in(out, std::ios::binary);
+        std::string text((std::istreambuf_iterator<char>(in)), {});
+        text.replace(text.find("sources 2"), 9, "sources 3");
+        const auto line = swapped ? std::string("SB B surface zmin 23\n")
+                                  : std::string("SA A surface zmin 7\n");
+        text.insert(text.find("end"), line);
+        write(dir / "dup.field", text);
+        bool refused = false;
+        try {
+            (void)load((dir / "dup.field").c_str(), default_max_cells);
+        } catch (const std::invalid_argument& e) {
+            refused = std::string(e.what()).find("duplicate source id") != std::string::npos;
+        }
+        require(refused, "snapshot duplicate source id accepted");
+    }
+    const auto& x = snapshots[0];
+    const auto& y = snapshots[1];
+    require(x.temperature.size() == y.temperature.size() && x.dies.size() == y.dies.size(),
+            "order changed the field shape");
+    for (std::size_t i = 0; i < x.temperature.size(); ++i)
+        close(x.temperature[i], y.temperature[i]);
+    for (const auto& [name, die] : x.dies)
+        require(x.peak(die) == y.peak(y.dies.at(name)), "order changed a die hotspot");
 
     // (1) Authority binding: one manifest binds input, sign-off, conversion and content.
     write(dir / "authority.txt", "synthetic sign-off\n");
