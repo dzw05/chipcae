@@ -130,9 +130,15 @@ A standalone test project, not part of the parent build, that compiles the uncha
 Reader.cpp, SelectionModel.cpp and ReaderWidget.cpp with an acceptance driver derived at
 configure time from tests/reader_tests.cpp (only the legacy ResultSession/VTK load is
 removed and reported as not covered), and runs the original run_acceptance.py harness.
-It never finds VTK. HDF5_ROOT is mandatory and configure fails unless it resolves to
-HDF5 1.10.x outside the desktop SDK. version_guard.cpp static_asserts the 1.10 headers and,
-at startup and exit, requires runtime 1.10 and exactly one mapped HDF5
-(libhdf5_serial.so.103) and no VTK; check_linkgraph.py requires the same of the link graph.
+Configure fails only if one of the three removed pieces (the two includes and the VTK load
+block) no longer matches; every other change to reader_tests.cpp flows into the derived
+driver automatically. It never finds VTK. HDF5_ROOT is mandatory and configure fails if
+HDF5 resolves (by real path) inside the desktop SDK, or is not 1.10.x. version_guard.cpp
+static_asserts the 1.10 headers and, at startup and exit, requires runtime 1.10 and exactly
+one mapped HDF5 (libhdf5_serial.so.103) and no VTK; check_linkgraph.py requires the same of
+the link graph. The variant links with --allow-shlib-undefined (SDK libcurl/pcre2 symbol
+versions), so the tests run with LD_BIND_NOW=1 and check_linkgraph.py fails on any
+`ldd -r` undefined symbol; screen_desktop_reader_hdf5_110_undefined_negative proves a
+library with a missing symbol is rejected by both.
 Evidence for the promised 1.10 support comes only from running this project against the
 real system HDF5 1.10.10 on BF1; the original screen_desktop_reader is unchanged.

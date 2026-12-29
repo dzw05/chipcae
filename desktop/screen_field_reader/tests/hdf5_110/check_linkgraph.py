@@ -1,10 +1,16 @@
-"""HDF5 1.10 variant: the executable's full link graph holds exactly one HDF5 (1.10 serial) and no VTK."""
+"""HDF5 1.10 variant: every library's symbols resolve (ldd -r), and the full link graph holds
+exactly one HDF5 (1.10 serial) and no VTK."""
 import re, subprocess, sys
 
 exe = sys.argv[1]
-out = subprocess.run(['ldd', exe], capture_output=True, text=True, check=True).stdout
+run = subprocess.run(['ldd', '-r', exe], capture_output=True, text=True)
+out = run.stdout + run.stderr
+bad = [l.strip() for l in out.splitlines() if 'undefined symbol' in l or 'not found' in l]
+if run.returncode != 0 or bad:
+    print(out)
+    sys.exit('LINKGRAPH unresolved (rc=%d): %s' % (run.returncode, bad))
 libs = {}
-for line in out.splitlines():
+for line in run.stdout.splitlines():
     m = re.match(r'\s*(\S+)\s*(?:=>\s*(\S+))?', line)
     if m:
         libs[m[1]] = m[2] or m[1]
@@ -15,6 +21,4 @@ if vtk:
     sys.exit('VTK present in link graph')
 if list(hdf5) != ['libhdf5_serial.so.103']:
     sys.exit('link graph must contain exactly libhdf5_serial.so.103, got %r' % sorted(hdf5))
-if 'not found' in hdf5['libhdf5_serial.so.103']:
-    sys.exit('HDF5 1.10 library not resolvable')
-print('LINKGRAPH OK')
+print('LINKGRAPH OK (ldd -r: no undefined symbols)')
