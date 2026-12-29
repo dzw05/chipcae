@@ -1334,7 +1334,9 @@ struct Parser {
         return end && *end == '\0' && std::isfinite(v) ? v : fallback;
     }
     std::uint64_t line_number() const {
-#if XML_MAJOR_VERSION > 2 || (XML_MAJOR_VERSION == 2 && XML_MINOR_VERSION >= 10)
+        // Expat 2.9.0 added XML_GetCurrentLineNumber64 and deprecated the XML_Size
+        // variant (upstream R_2_9_0 expat.h), so the 64-bit call starts at 2.9.
+#if XML_MAJOR_VERSION > 2 || (XML_MAJOR_VERSION == 2 && XML_MINOR_VERSION >= 9)
         return XML_GetCurrentLineNumber64(parser);
 #else
         return static_cast<std::uint64_t>(XML_GetCurrentLineNumber(parser));
