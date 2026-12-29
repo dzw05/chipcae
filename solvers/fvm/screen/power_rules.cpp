@@ -29,6 +29,9 @@ void keys(const J& j, std::initializer_list<const char*> names, const std::strin
 }
 double number(const J& v, const std::string& id, const std::string& p) {
     require(v.is_number() && !v.is_bool(), id, p, "number required");
+    // jsoncons stores overflowing decimal tokens as strings tagged bigdec;
+    // as<double>() can silently turn those representations into zero.
+    require(v.tag() != jsoncons::semantic_tag::bigdec, id, p, "finite number required");
     double n = v.as<double>();
     require(std::isfinite(n), id, p, "finite number required");
     return n;
