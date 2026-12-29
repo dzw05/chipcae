@@ -43,6 +43,19 @@ and failure logs reside in the build directory; leaf RSS is not the complete-pro
 resource gate. There is no separate performance workload in this leaf; acceptance
 wall time and RSS are observations, not a performance certification.
 
+Neighbor-die basis (S4b, architect-signed definition)
+-----------------------------------------------------
+selectNeighborDie (NeighborDie.hpp) picks, from the B (candidate) assembly only, the die
+whose closed box has the smallest 3D Euclidean distance to the die owning the c_B cell,
+using the raw box bounds from the assembly file (never mesh cells, centroids, temperatures
+or the A' assembly). Distances are compared without tolerance (squared distance evaluated
+in long double); exact ties break by die_id byte order and the others are listed as ties.
+Status is ok, not-in-die (peak outside a die), single-die (no other die), or unavailable
+(missing ownership, type label or geometry, with a reason). setModel accepts the optional
+frozen neighbor_basis object {rule, gap_m, ties, status, reason} and rejects any other key,
+any other rule, a neighbor identity when status is not ok, or ties that violate byte order.
+The neighbor row stays identity only; existing fixtures are unchanged.
+
 Plan deviations and remaining evidence
 -------------------------------------
 The established RED driver's QJsonObject entry is retained rather than replacing it
