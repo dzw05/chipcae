@@ -44,6 +44,9 @@ streaming. A failed prerequisite is a failing assertion, never a skipped case. V
 initial selection is required before every transaction test. Release builds retain assertions
 through explicit checks, independent of NDEBUG. Werror defaults ON.
 
+其中 `old_session` 与 `stale_field` 两例的拒绝原因来自测试内的 `LivePort` 替身，
+不是读取器自身产生的，因此这两例只覆盖控件接线（widget wiring），不算读取器的独立拒绝验证。
+
 `fixtures/reader-non-square.json` freezes all 24 index/value/region rows and every axis bit.
 Axes originate from the frozen non-square input example; values are synthetic 300+c/4 K.
 The million-cell input freezes 16 half-open ranges, a 24-value bit period and formatting text.
