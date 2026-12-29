@@ -59,6 +59,17 @@ def rejected(c=None, edit=None, raw=None, object_id=None):
     if object_id:
         assert object_id in json.dumps(out["errors"]), "wrong object diagnostic"
     assert "/" in json.dumps(out["errors"]), "missing field pointer"
+    return out
+
+def nan_parse_rejected(c):
+    # json.dumps emits bare NaN; jsoncons rejects it before number() is reached.
+    out = rejected(c)
+    assert len(out["errors"]) == 1, out
+    error = out["errors"][0]
+    assert error["code"] == "INPUT_INVALID", error
+    assert error["affected_object"] == {"type": "input", "id": None}, error
+    assert error["field"] == "/", error
+    assert error["reason"].startswith("Expected value at line "), error
 
 def positive():
     o = accepted()
@@ -149,6 +160,24 @@ run("FR2 all signed zero package", lambda: lower_bound("all signed", [-0.0, -0.0
 run("FR2 set signed zero", lambda: rejected(edit={"op": "set", "die_id": "D1",
     "power_W": -0.0, "distribution": "clear"}, object_id="D1"))
 
+def signed_zero_spot():
+    c = case()
+    c["dies"][0]["spots"][0]["power_W"] = -0.0
+    out = rejected(c, object_id="S1")
+    assert len(out["errors"]) == 1, out
+    error = out["errors"][0]
+    assert error["code"] == "INPUT_INVALID", error
+    assert error["affected_object"] == {"type": "input", "id": "S1"}, error
+    assert error["field"] == "/case/dies/D1/spots/power_W", error
+    assert error["reason"] == "positive spot power required", error
+run("FR2 signed zero spot rejected at S1", signed_zero_spot)
+
+def nan_spot():
+    c = case()
+    c["dies"][0]["spots"][0]["power_W"] = math.nan
+    nan_parse_rejected(c)
+run("FR2 NaN spot rejected by JSON parser", nan_spot)
+
 def zero_source_path():
     o = accepted(edit={"op": "set", "die_id": "D1", "power_W": 0.0,
                        "distribution": "clear"})
@@ -173,10 +202,13 @@ for name, mutate in [
     ("zero volume", lambda c: c["dies"][0].update(rect_um=[0, 0, 0, 160])),
     ("overflow coordinate", lambda c: c["dies"][0].update(rect_um=[0, 0, 10**100, 160])),
     ("excess spot", lambda c: c["dies"][0]["spots"][0].update(power_W=.09))]:
-    def invalid(mutate=mutate):
+    def invalid(name=name, mutate=mutate):
         c = case()
         mutate(c)
-        rejected(c)
+        if name == "NaN":
+            nan_parse_rejected(c)
+        else:
+            rejected(c)
     run(name, invalid)
 def nested_duplicate():
     payload = json.dumps({"schema": "screen-power/1", "checker_lock_sha256": lock,
