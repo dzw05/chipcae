@@ -1,7 +1,8 @@
 // S4b neighbor-die: the 8 counterexamples of the architect-signed definition (§3),
 // the applicability states (§2) and the frozen neighbor_basis interface (§4).
-#include "CompareView.hpp"
 #include "NeighborDie.hpp"
+#ifndef NEIGHBOR_SELECTION_ONLY
+#include "CompareView.hpp"
 
 #include <QApplication>
 #include <QFile>
@@ -11,6 +12,10 @@
 #include <QSurfaceFormat>
 #include <QTableWidget>
 #include <QVTKOpenGLNativeWidget.h>
+#else
+// Selection-only build with -mlong-double-64: proves results do not depend on long double.
+static_assert(sizeof(long double) == sizeof(double), "long double must equal double here");
+#endif
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -158,6 +163,55 @@ void states() {
     check(selectNeighborDie(host, "host_si").status == "single-die",
           "RB1-like host_si only -> single-die");
 }
+// Architect clarification r2-exact (SUMS 53b90f19): exact binary64 comparison.
+void exactCompare() {
+    const double t26 = std::ldexp(1.0, -26), t32 = std::ldexp(1.0, -32);
+    const auto home = box("H", "die", {-1, -1, -1}, {0, 0, 0});
+    // E1: true squared gaps 1 and 1 + 2^-106 differ by less than long double precision.
+    const auto p = box("P", "die", {1, -1, -1}, {2, 0, 0});
+    const auto q = box("Q", "die", {std::nextafter(1.0, 0.0), t26, -1}, {2, 1, 0});
+    for (const auto& order :
+         {std::vector<AssemblyBody>{home, p, q}, std::vector<AssemblyBody>{home, q, p}}) {
+        auto r = selectNeighborDie(order, "H");
+        check(r.status == "ok" && r.neighbor == "P" && r.ties.empty(),
+              "E1 sub-long-double difference is not a tie (unique P)");
+    }
+    // E2: exactly equal squared gaps 1 + 2^-63 whose left-to-right float sums differ.
+    const auto a = box("P", "die", {1, t32, t32}, {2, 1, 1});
+    const auto b = box("Q", "die", {t32, t32, 1}, {1, 1, 2});
+    for (const auto& order :
+         {std::vector<AssemblyBody>{home, a, b}, std::vector<AssemblyBody>{home, b, a}}) {
+        auto r = selectNeighborDie(order, "H");
+        check(r.status == "ok" && r.neighbor == "P" && r.ties == std::vector<std::string>{"Q"},
+              "E2 exact tie detected despite rounding, byte-order pick P, ties Q");
+    }
+    // E3: touching faces give exactly 0; +0 and -0 give the same result.
+    for (double hz : {0.0, -0.0})
+        for (double lz : {0.0, -0.0}) {
+            auto r = selectNeighborDie({box("H", "die", {-1, -1, -1}, {hz, 0, 0}),
+                                        box("N", "die", {lz, -1, -1}, {1, 0, 0}),
+                                        box("F", "die", {3, -1, -1}, {4, 0, 0})},
+                                       "H");
+            check(r.status == "ok" && r.neighbor == "N" && r.gapM && *r.gapM == 0.0 &&
+                      !std::signbit(*r.gapM) && r.ties.empty(),
+                  "E3 touching with signed zeros gives gap +0");
+        }
+    // Negative coordinates and mixed signs stay exact.
+    auto m = selectNeighborDie({box("H", "die", {-3, -3, -3}, {-2, -2, -2}),
+                                box("L", "die", {-8, -3, -3}, {-5, -2, -2}),
+                                box("R", "die", {0, -3, -3}, {1, -2, -2})},
+                               "H");
+    check(m.neighbor == "L" && m.ties == std::vector<std::string>{"R"} && m.gapM == 2.0,
+          "negative and mixed-sign coordinates tie exactly at gap 2");
+    // Wide exponent span is still exact.
+    const double tiny = std::ldexp(1.0, -1000);
+    auto w = selectNeighborDie({box("H", "die", {-1, -1, -1}, {0, 0, 0}),
+                                box("A", "die", {tiny, -1, -1}, {1, 0, 0}),
+                                box("B", "die", {std::ldexp(1.0, -999), -1, -1}, {1, 0, 0})},
+                               "H");
+    check(w.neighbor == "A" && w.ties.empty() && w.gapM == tiny, "2^-1000 gap handled exactly");
+}
+#ifndef NEIGHBOR_SELECTION_ONLY
 QJsonObject load(const QString& stem) {
     QFile file(QStringLiteral(FIXTURE_DIR) + "/compare-" + stem + ".json");
     if (!file.open(QIODevice::ReadOnly))
@@ -265,10 +319,16 @@ void view() {
     st["neighbor_basis"] = basis("nearest", 0.0, {}, QJsonValue::Null);
     check(!accepts(st), "unknown status rejected");
 }
+#endif
 } // namespace
 int main(int argc, char** argv) {
+#ifndef NEIGHBOR_SELECTION_ONLY
     QSurfaceFormat::setDefaultFormat(QVTKOpenGLNativeWidget::defaultFormat());
     QApplication app(argc, argv);
+#else
+    (void)argc;
+    (void)argv;
+#endif
     try {
         centroid();
         meshAdjacency();
@@ -278,7 +338,10 @@ int main(int argc, char** argv) {
         thermal();
         tolerance();
         states();
+        exactCompare();
+#ifndef NEIGHBOR_SELECTION_ONLY
         view();
+#endif
     } catch (const std::exception& e) {
         check(false, std::string("exception: ") + e.what());
     }
