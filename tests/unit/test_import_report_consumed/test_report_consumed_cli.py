@@ -24,10 +24,13 @@ FIXTURES = {
     "kicad10": DATA / "kicad_like/board_kicad10/board.xml",
 }
 # Captured at adcbe340aa73b06daccc271809e8d3cf26c33eef, identical output names.
+# U-20261230-D3-SB candidate: kicad10 marks F.Cu side=TOP / B.Cu side=BOTTOM, so the numeric stack is
+# now bottom-up (B.Cu at z=0); every layer record and polyset layer is byte-identical, only reversed.
+# Previous values: stack fe3eb9d9..., polyset f3c6ebf3..., import_layers fdef57a3....
 KICAD10_HASHES = {
-    "stack.json": "fe3eb9d9afc86e4c82aa3fe65644dce102d7315289e3509f7f2ddf1693ccf6a9",
-    "board.polyset": "f3c6ebf37498b9005a71716686b6ce8a4a7021025a63a4c309db80e59892b04f",
-    "import_layers.json": "fdef57a3f12c521a1f460a1584426a85bcba0bd6524409c55f0eaddf5c0a023c",
+    "stack.json": "47a952343006546a0b6a3a996b8f4099afbfd6540770a4fae4ad711b4004e4fa",
+    "board.polyset": "9601b520e0e3ee587d2e0f54feca3bebef8ebd0280db6d41bc72ad9137e752ff",
+    "import_layers.json": "7eabc87ed448c2c9899ee1b24253a9ad619ad37a08726624180c909c5efff564",
 }
 
 
