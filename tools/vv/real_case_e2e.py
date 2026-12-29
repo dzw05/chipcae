@@ -555,6 +555,33 @@ def _check_a1(import_report_path: Path, stack_path: Path, import_rc: int,
         return False
 
 
+ORIENTATION_UNVERIFIED = "ORIENTATION_UNVERIFIED"
+
+
+def _check_orientation(defects_path: Path) -> tuple[bool | None, str | None]:
+    """Formal acceptance needs a verified board orientation.
+
+    chipcae-import keeps the source layer order of an IPC-2581 board without any TOP/BOTTOM
+    Layer/@side mark, exits 0 with code OK, and writes ORIENTATION_UNVERIFIED into its defects
+    report. Such a board is not valid for formal (RB1) acceptance. A missing report gives no
+    verdict here; other checks own that case.
+    """
+    try:
+        text = defects_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None, None
+    if ORIENTATION_UNVERIFIED not in text:
+        return True, None
+    try:
+        message = str(json.loads(text).get("message") or "")
+    except (ValueError, AttributeError):
+        message = ""
+    detail = next((line for line in message.splitlines() if ORIENTATION_UNVERIFIED in line),
+                  ORIENTATION_UNVERIFIED + " present in " + defects_path.name)
+    return False, ("A1: board orientation unverified, not valid for formal acceptance: "
+                   + detail)
+
+
 class _UsageError(ValueError):
     pass
 
@@ -1667,6 +1694,10 @@ def _pipeline(record, folder, kind, params, resolved, nps, repeat, source_root, 
                                            imported["exit_code"], [p["id"] for p in parts], params.get("accept_b_tier", False)))
         if record["checks"]["A1"] is False:
             record["notes"].append("A1: required bodies, weld count or accepted defects absent/invalid; report upstream M1")
+        oriented, orientation_note = _check_orientation(inputs / "defects.json")
+        _merge_check(record, "A1", oriented)
+        if orientation_note:
+            record["notes"].append(orientation_note)
         report = _json(inputs / "import_report.json") if (inputs / "import_report.json").is_file() else {}
         record["assembly"] = dict(welded_interfaces=report.get("welded_interfaces"),
                                    bodies=_bodies(_json(inputs / "stack.json")) if (inputs / "stack.json").is_file() else None,

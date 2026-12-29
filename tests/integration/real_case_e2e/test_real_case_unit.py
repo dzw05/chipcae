@@ -765,6 +765,21 @@ class AssemblyChecks(ContractTest):
         self.assertIs(check(report, stack, accept=True), True)
 
 
+class OrientationGate(ContractTest):
+    def test_defects_report_marker_decides_formal_acceptance(self):
+        path = self.root / "defects.json"
+        write_json(path, {"schema_version": "import-report/1.0", "code": "OK",
+                          "message": "ORIENTATION_UNVERIFIED: no TOP/BOTTOM Layer/@side mark",
+                          "defects": []})
+        ok, reason = driver._check_orientation(path)
+        self.assertIs(ok, False)
+        self.assertIn("ORIENTATION_UNVERIFIED", reason)
+        write_json(path, {"schema_version": "import-report/1.0", "code": "OK", "message": "",
+                          "defects": []})
+        self.assertEqual(driver._check_orientation(path), (True, None))
+        self.assertEqual(driver._check_orientation(self.root / "absent.json"), (None, None))
+
+
 class ReadinessAndLeaks(ContractTest):
     def ready(self, kind, source):
         result = driver.readiness(kind, source)
@@ -1691,6 +1706,11 @@ elif name == 'fake-import':
     write(arg('-o').parent / 'import_report.json', report)
     if '--report' in args:
         write(arg('--report'), report)
+    if mode == 'orientation_unverified':
+        write(arg('--report'), {'schema_version': 'import-report/1.0', 'code': 'OK',
+                                'message': 'ORIENTATION_UNVERIFIED: no TOP/BOTTOM Layer/@side mark; '
+                                           'source order kept, not valid for formal (RB1) acceptance',
+                                'defects': []})
     if '--polyset' in args:
         shutil.copyfile(root / 'board.polyset', arg('--polyset'))
 elif name == 'fake-preview':
@@ -2867,6 +2887,24 @@ raise SystemExit(driver.main(sys.argv[2:]))
                 self.assertEqual(record["exit_code"], 2)
                 self.assertEqual(self.calls(), [])
                 self.persisted(record)
+
+    def test_orientation_unverified_board_fails_formal_acceptance(self):
+        # A board imported without TOP/BOTTOM marks exits 0 with code OK; the formal
+        # acceptance gate must still reject it, with the reason recorded.
+        self.prepare_thermal_only()
+        os.environ["REALCASE_TEST_MODE"] = "orientation_unverified"
+        record = self.invoke("assembly", params=self.assembly_params())
+        self.assertEqual(record["exit_code"], 1)
+        self.assertIs(record["checks"]["A1"], False)
+        self.assertTrue(any("ORIENTATION_UNVERIFIED" in note for note in record["notes"]),
+                        record["notes"])
+        self.persisted(record)
+        # The same assembly with a directed board keeps A1.
+        os.environ["REALCASE_TEST_MODE"] = "ok"
+        record = self.invoke("assembly", params=self.assembly_params())
+        self.assertIs(record["checks"]["A1"], True)
+        self.assertFalse(any("ORIENTATION_UNVERIFIED" in note for note in record["notes"]))
+        self.persisted(record)
 
     def test_missing_weld_count_is_failure_even_if_assembly_w_is_unready(self):
         self.prepare_thermal_only()
