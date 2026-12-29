@@ -625,10 +625,16 @@ std::string orient_ipc_layers(mesh::StackModel& base,
         directed = directed || side == "TOP" || side == "BOTTOM";
     }
     if (!directed) {
-        *unverified = "ORIENTATION_UNVERIFIED: " +
-                      context("no TOP/BOTTOM Layer/@side mark; source order kept, not valid for "
-                              "formal (RB1) acceptance")
-                          .substr(std::string("board orientation: ").size());
+        // Machine-readable marker: fixed code plus board and layer identifiers only (no file
+        // path), so the text does not depend on the run directory.
+        std::string layers;
+        for (std::size_t i = 0; i < base.layers.size(); ++i)
+            layers += (i ? "," : "") + base.layers[i].name + ":" +
+                      (sides[i].empty() ? std::string("MISSING") : sides[i]);
+        *unverified = "ORIENTATION_UNVERIFIED: code=NO_SIDE_MARKS board=" +
+                      (base.id.empty() ? std::string("<unnamed>") : base.id) +
+                      " layers=" + layers +
+                      "; source order kept, not valid for formal (RB1) acceptance";
         return {};
     }
     // Outer marks must form one run of the first side followed by one run of the other.

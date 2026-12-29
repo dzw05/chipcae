@@ -294,6 +294,17 @@ int main() {
             "legacy_no_side: import exit 0");
     require(report_text("legacy_no_side").find(mark) != std::string::npos,
             "legacy_no_side: defects report carries " + mark);
+    // The marker is a fixed code plus board/layer identifiers, never an input path.
+    {
+        const std::string exact = "ORIENTATION_UNVERIFIED: code=NO_SIDE_MARKS board=board "
+                                  "layers=F.Cu:MISSING,Core:MISSING,B.Cu:MISSING; source order "
+                                  "kept, not valid for formal (RB1) acceptance";
+        const auto text = report_text("legacy_no_side");
+        require(text.find("\"message\":\"" + exact + "\"") != std::string::npos,
+                "legacy_no_side: exact marker text in defects report");
+        require(text.find("board.xml") == std::string::npos && text.find("test-tmp") == std::string::npos,
+                "legacy_no_side: marker carries no input path");
+    }
     import_board("asym_top_first", asym, got);
     require(last_messages.find(mark) == std::string::npos,
             "asym_top_first: directed board carries no " + mark);
