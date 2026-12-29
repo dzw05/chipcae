@@ -75,20 +75,26 @@ struct Manifest {
     std::string grid = "1 1 16", materials = "1", direction = "3";
     std::string sources = "source S D surface zmin 30\n";
     std::string extra;
+    std::string conditions = "file conditions conditions.json ";
+    std::string area = "source_area S 1\n";
+    std::string boundaries =
+        "boundary xmin adiabatic\nboundary xmax adiabatic\nboundary ymin adiabatic\nboundary ymax "
+        "adiabatic\nboundary zmin adiabatic\nboundary zmax convective 298.15 1000\n";
     bool end = true;
     std::string text() const {
         std::ostringstream m;
         m << "chipcae.solve-binding/1\ninput " << input_hex << "\nfile authority authority.txt "
-          << authority_hex << "\nfile conversion conversion.json " << conversion_hex
-          << "\ngrid " << grid << "\nmaterials " << materials << "\ndirection_count "
-          << direction << '\n'
-          << sources << extra << (end ? "end\n" : "");
+          << authority_hex << "\nfile conversion conversion.json " << conversion_hex << "\ngrid "
+          << grid << "\nmaterials " << materials << "\ndirection_count " << direction << '\n'
+          << sources << area << boundaries
+          << (conditions.empty() ? "" : conditions + authority_hex + "\n") << extra
+          << (end ? "end\n" : "");
         return m.str();
     }
 };
 } // namespace
 
-int main() try {
+int main(int argc, char** argv) try {
     Kokkos::ScopeGuard guard;
     const auto dir = fs::temp_directory_path() / ("d3_chain_" + std::to_string(::getpid()));
     fs::remove_all(dir);
@@ -119,8 +125,7 @@ int main() try {
 
     // (3) Double counting is decided by source identity, not by power or footprint.
     // Internal double count: one id as both a volume and a surface source.
-    write(dir / "double.native",
-          column("1 S D 0 0 0 1 1 0.0625 30 1 S D zmin 0 0 0 1 1 0 30"));
+    write(dir / "double.native", column("1 S D 0 0 0 1 1 0.0625 30 1 S D zmin 0 0 0 1 1 0 30"));
     rejected(solve_cli(dir / "double.native", field, nullptr), "duplicate source id");
     // Real duplicate: the same surface source declared twice.
     write(dir / "double_same.native",
@@ -167,7 +172,8 @@ int main() try {
               "readback source_id=SB target_die_id=B face=zmin declared_W=23",
               "source_id=SA target_die_id=A kind=surface face=zmin input_W=7 injected_W=7",
               "source_id=SB target_die_id=B kind=surface face=zmin input_W=23 injected_W=23",
-              "die_id=A input_W=7", "die_id=B input_W=23"})
+              "die_id=A input_W=7",
+              "die_id=B input_W=23"})
             require(c.err.find(line) != std::string::npos, "missing two-die readback");
         close(value_after(c.err, "die_id=A received_W="), 7);
         close(value_after(c.err, "die_id=B received_W="), 23);
@@ -187,8 +193,8 @@ int main() try {
         std::ifstream in(out, std::ios::binary);
         std::string text((std::istreambuf_iterator<char>(in)), {});
         text.replace(text.find("sources 2"), 9, "sources 3");
-        const auto line = swapped ? std::string("SB B surface zmin 23\n")
-                                  : std::string("SA A surface zmin 7\n");
+        const auto line =
+            swapped ? std::string("SB B surface zmin 23\n") : std::string("SA A surface zmin 7\n");
         text.insert(text.find("end"), line);
         write(dir / "dup.field", text);
         bool refused = false;
@@ -210,6 +216,7 @@ int main() try {
 
     // (1) Authority binding: one manifest binds input, sign-off, conversion and content.
     write(dir / "authority.txt", "synthetic sign-off\n");
+    write(dir / "conditions.json", "synthetic sign-off\n");
     write(dir / "conversion.json", "{\"synthetic\":true}\n");
     Manifest good;
     good.input_hex = hex(input);
@@ -220,6 +227,58 @@ int main() try {
         write(manifest, m.text());
         return solve_cli(in, field, manifest.c_str());
     };
+    if (argc > 1) {
+        const std::string test = argv[1];
+        auto m = good;
+        std::string expected;
+        if (test == "id") {
+            m.sources = "source X D surface zmin 30\n";
+            expected = "source set mismatch";
+        }
+        if (test == "face") {
+            m.sources = "source S D surface zmax 30\n";
+            expected = "source mismatch";
+        }
+        if (test == "power") {
+            m.sources = "source S D surface zmin 31\n";
+            expected = "source mismatch";
+        }
+        if (test == "area") {
+            m.area = "source_area S 2\n";
+            expected = "source area mismatch";
+        }
+        if (test == "kind") {
+            m.boundaries.replace(0, 23, "boundary xmin convective 300 2");
+            expected = "boundary kind mismatch";
+        }
+        if (test == "h") {
+            m.boundaries.replace(m.boundaries.find("1000"), 4, "999");
+            expected = "boundary h mismatch";
+        }
+        if (test == "temperature") {
+            m.boundaries.replace(m.boundaries.find("298.15"), 6, "299.15");
+            expected = "boundary temperature mismatch";
+        }
+        if (test == "missing_face") {
+            m.boundaries.erase(0, m.boundaries.find('\n') + 1);
+            expected = "six boundary faces required";
+        }
+        if (test == "missing_conditions") {
+            m.conditions.clear();
+            expected = "conditions file required";
+        }
+        if (test == "conditions_sha") {
+            write(dir / "conditions.json", "changed\n");
+            expected = "file sha256 mismatch";
+        }
+        c = bound(m, input);
+        if (test == "match")
+            require(c.ok, "matching G5 manifest rejected");
+        else
+            rejected(c, expected.c_str());
+        fs::remove_all(dir);
+        return 0;
+    }
     c = bound(good, input);
     require(c.ok && c.err.find("binding=OK input_sha256=" + good.input_hex) != std::string::npos,
             "valid binding rejected");
@@ -228,7 +287,7 @@ int main() try {
     auto other = column(surface_only);
     other.replace(other.find("298.15 1000"), 11, "298.15 999");
     write(dir / "other.native", other);
-    rejected(bound(good, dir / "other.native"), "binding: input sha256 mismatch");
+    rejected(bound(good, dir / "other.native"), "binding: boundary h mismatch");
     auto m = good;
     m.direction = "2";
     rejected(bound(m, input), "binding: direction_count mismatch");
@@ -256,10 +315,11 @@ int main() try {
     m = good;
     m.authority_hex = std::string(64, '0');
     rejected(bound(m, input), "binding: file sha256 mismatch");
-    write(manifest, "chipcae.solve-binding/1\ninput " + good.input_hex +
-                        "\nfile conversion conversion.json " + good.conversion_hex +
-                        "\ngrid 1 1 16\nmaterials 1\ndirection_count 3\nsource S D surface zmin "
-                        "30\nend\n");
+    write(manifest,
+          "chipcae.solve-binding/1\ninput " + good.input_hex +
+              "\nfile conversion conversion.json " + good.conversion_hex +
+              "\ngrid 1 1 16\nmaterials 1\ndirection_count 3\nsource S D surface zmin "
+              "30\nend\n");
     rejected(solve_cli(input, field, manifest.c_str()),
              "binding: authority and conversion files required");
     fs::remove_all(dir);

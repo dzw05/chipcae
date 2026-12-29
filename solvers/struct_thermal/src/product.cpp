@@ -2,12 +2,11 @@
 #include "mode.hpp"
 #include "native_boundary.hpp"
 
-#include <chipcae/io/file_sha256.hpp>
-
 #include <Kokkos_Core.hpp>
 #include <algorithm>
 #include <cctype>
 #include <charconv>
+#include <chipcae/io/file_sha256.hpp>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -586,7 +585,7 @@ void verify_binding(const std::filesystem::path& manifest,
     for (const auto* list : {&f.native.volumes, &f.native.surfaces})
         for (const auto& s : *list)
             declared.emplace(s.id, &s);
-    std::set<std::string> matched;
+    std::set<std::string> matched, areas, boundaries;
     while (file >> word && word != "end") {
         if (word == "input") {
             once(word);
@@ -598,7 +597,8 @@ void verify_binding(const std::filesystem::path& manifest,
             require(!path.is_absolute() && rel.find("..") == std::string::npos,
                     "binding: file path must stay beside the manifest");
             require(files.emplace(role, hex).second, "binding: repeated file role");
-            require(file_hex(manifest.parent_path() / path) == hex, "binding: file sha256 mismatch");
+            require(file_hex(manifest.parent_path() / path) == hex,
+                    ("binding: file sha256 mismatch: " + role).c_str());
         } else if (word == "grid") {
             once(word);
             Index n{};
@@ -606,24 +606,67 @@ void verify_binding(const std::filesystem::path& manifest,
         } else if (word == "materials") {
             once(word);
             std::size_t count = 0;
-            require(bool(file >> count) && count == p.materials.size(), "binding: materials mismatch");
+            require(bool(file >> count) && count == p.materials.size(),
+                    "binding: materials mismatch");
         } else if (word == "direction_count") {
             once(word);
             std::size_t count = 0;
             require(bool(file >> count) && count == f.direction_count,
                     "binding: direction_count mismatch");
+        } else if (word == "source_area") {
+            std::string id;
+            double expected = 0;
+            require(bool(file >> id >> expected), "binding: source_area");
+            auto it = declared.find(id);
+            require(it != declared.end() && it->second->face >= 0 && areas.insert(id).second,
+                    ("binding: source area id mismatch: " + id).c_str());
+            const auto& source = *it->second;
+            double actual = 1;
+            for (int axis = 0; axis < 3; ++axis)
+                if (axis != source.face / 2)
+                    actual *= source.region.hi[axis] - source.region.lo[axis];
+            // Exact binary64 comparison of the two tangential extents' product (m^2).
+            require(std::isfinite(expected) && expected > 0 && expected == actual,
+                    ("binding: source area mismatch: " + id).c_str());
+        } else if (word == "boundary") {
+            std::string face, kind;
+            require(bool(file >> face >> kind), "binding: boundary");
+            std::size_t side = 0;
+            while (side < 6 && face != native_faces[side])
+                ++side;
+            require(side < 6 && boundaries.insert(face).second,
+                    ("binding: boundary face invalid or repeated: " + face).c_str());
+            require(f.native.explicit6, "binding: explicit six-face boundaries required");
+            const auto& actual = f.native.boundaries[side];
+            require(kind == actual.kind, ("binding: boundary kind mismatch: " + face).c_str());
+            require(kind == "adiabatic" || kind == "convective" || kind == "fixed",
+                    ("binding: boundary kind invalid: " + face).c_str());
+            if (kind != "adiabatic") {
+                double temperature = 0;
+                require(bool(file >> temperature) && temperature == actual.temperature_K,
+                        ("binding: boundary temperature mismatch: " + face).c_str());
+                if (kind == "convective") {
+                    double h = 0;
+                    require(bool(file >> h) && h == actual.h,
+                            ("binding: boundary h mismatch: " + face).c_str());
+                }
+            }
         } else if (word == "source") {
             std::string id, die, kind, face;
             double watts = 0;
             require(bool(file >> id >> die >> kind >> face >> watts), "binding: source");
             auto it = declared.find(id);
-            require(it != declared.end() && matched.insert(id).second, "binding: source set mismatch");
+            require(it != declared.end() && matched.insert(id).second,
+                    "binding: source set mismatch");
             const auto& s = *it->second;
             const bool volume = s.face < 0;
-            require(s.target_die_id == die && kind == (volume ? "volume" : "surface") &&
-                        face == (volume ? "-" : std::string(native_faces[std::size_t(s.face)])) &&
-                        watts == s.region.watts,
-                    "binding: source mismatch");
+            require(s.target_die_id == die,
+                    ("binding: source mismatch target_die_id: " + id).c_str());
+            require(kind == (volume ? "volume" : "surface"),
+                    ("binding: source mismatch kind: " + id).c_str());
+            require(face == (volume ? "-" : std::string(native_faces[std::size_t(s.face)])),
+                    ("binding: source mismatch face: " + id).c_str());
+            require(watts == s.region.watts, ("binding: source mismatch watts: " + id).c_str());
             ++sources;
         } else
             require(false, "binding: unknown field");
@@ -634,12 +677,15 @@ void verify_binding(const std::filesystem::path& manifest,
     require(files.contains("authority") && files.contains("conversion"),
             "binding: authority and conversion files required");
     require(sources == declared.size(), "binding: source set mismatch");
+    require(files.contains("conditions"), "binding: conditions file required");
+    require(boundaries.size() == 6, "binding: six boundary faces required");
+    require(areas.size() == f.native.surfaces.size(), "binding: all surface source areas required");
     const auto actual = file_hex(input);
     require(actual == input_hex, "binding: input sha256 mismatch");
     std::cerr << "binding=OK input_sha256=" << actual << " authority_sha256=" << files["authority"]
-              << " conversion_sha256=" << files["conversion"] << " direction_count="
-              << f.direction_count << " materials=" << p.materials.size() << " files="
-              << files.size() << '\n';
+              << " conversion_sha256=" << files["conversion"]
+              << " direction_count=" << f.direction_count << " materials=" << p.materials.size()
+              << " files=" << files.size() << '\n';
 }
 
 void run(const char* input, const char* output, const Options& o, const char* binding = nullptr) {
