@@ -32,6 +32,14 @@ class V2Tests(unittest.TestCase):
         self.assertEqual((r/'input.native').read_text(), 'chipcae.native-input/2 1 1 1 0 1 0 1 0 1 scalar 1 1 1 1 0 0 0 explicit6 xmin fixed 290 xmax adiabatic ymin adiabatic ymax adiabatic zmin adiabatic zmax convective 301 7 1 volume-explicit die-explicit 0 0 0 1 1 1 18 1 surface-explicit die-explicit zmin 0 0 0 1 1 0 30 1 die-explicit 0 0 0 1 1 1 0')
         self.assertTrue(json.loads((r/'mapping-report.json').read_text())['consumable_native'])
 
+    def test_non_object_conditions(self):
+        for data in ([], None, 42, 'x'):
+            with self.subTest(data=data):
+                p,r = self.convert(data)
+                self.assertEqual(p.returncode,2,p.stderr)
+                self.assertFalse((r/'input.native').exists())
+                self.assertFalse((r/'mapping-report.json').exists())
+
     def test_required_fields_unknown_and_missing(self):
         for group, keys in [('bodies',['id','lo_m','hi_m']), ('dies',['id','body_id','lo','hi','report_cell']), ('sources',['source_id','target_die_id','lo_m','hi_m','watts']), ('surface_sources',['source_id','target_die_id','face','lo_m','hi_m','watts']), ('boundaries',['temperature_K'])]:
             for key in keys:

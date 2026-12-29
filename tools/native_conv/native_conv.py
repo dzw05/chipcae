@@ -368,6 +368,7 @@ def main():
         if args.version == '2':
             from v2_conversion import convert_v2
             j = json.loads(read_file(args.conditions), object_pairs_hook=reject_duplicate_keys)
+            require(isinstance(j, dict), 'conditions must be object')
             require(j.get('schema') == 'chipcae.thermal-conditions/1', 'conditions.schema')
             if j.get('profile') == 'rb1_first_run':
                 from real_conversion import convert_rb1, verified
