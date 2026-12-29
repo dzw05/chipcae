@@ -584,6 +584,71 @@ int assembly_error_exit(const std::string& message) {
 #endif
 #endif
 namespace chipcae::importer {
+#ifdef CHIPCAE_ENABLE_ECAD
+namespace {
+// Returns an empty string on success (layers possibly reversed to bottom-up) or the reason the
+// source orientation cannot be used. Boards without any TOP/BOTTOM mark keep the legacy order;
+// their orientation is UNVERIFIED.
+std::string orient_ipc_layers(mesh::StackModel& base,
+                              const geometry::ecad::EcadModel& model,
+                              const std::filesystem::path& board_path) {
+    std::vector<std::string> sides;
+    sides.reserve(base.layers.size());
+    for (const auto& layer : base.layers) {
+        std::string side;
+        bool found = false, ambiguous = false;
+        for (const auto& source : model.layers)
+            if (source.name == layer.name) {
+                ambiguous = ambiguous || (found && source.side != side);
+                side = source.side;
+                found = true;
+            }
+        sides.push_back(ambiguous ? std::string("AMBIGUOUS") : side);
+    }
+    auto context = [&](const std::string& reason) {
+        std::string text = "board orientation: " + reason + " (board " +
+                           (base.id.empty() ? std::string("<unnamed>") : base.id) + ", file " +
+                           board_path.string() + ", layers";
+        if (base.layers.empty())
+            text += " <none>";
+        for (std::size_t i = 0; i < base.layers.size(); ++i)
+            text += " " + base.layers[i].name + "=" + (sides[i].empty() ? "<missing>" : sides[i]);
+        return text + ")";
+    };
+    bool directed = false;
+    for (const auto& side : sides) {
+        if (side == "AMBIGUOUS")
+            return context("layer name maps to conflicting Layer/@side definitions");
+        if (!side.empty() && side != "TOP" && side != "BOTTOM" && side != "INTERNAL")
+            return context("unsupported Layer/@side value '" + side + "'");
+        directed = directed || side == "TOP" || side == "BOTTOM";
+    }
+    if (!directed)
+        return {};
+    // Outer marks must form one run of the first side followed by one run of the other.
+    std::string previous;
+    int changes = 0;
+    for (const auto& side : sides)
+        if (side == "TOP" || side == "BOTTOM") {
+            changes += !previous.empty() && side != previous;
+            previous = side;
+        }
+    if (changes > 1)
+        return context("outer-side marks switch back after reaching the opposite side");
+    if (base.layers.size() < 2)
+        return context("a single stack layer cannot identify two outer sides");
+    const auto& first = sides.front();
+    const auto& last = sides.back();
+    if (first == last && (first == "TOP" || first == "BOTTOM"))
+        return context("both end layers are marked " + first);
+    if ((first != "TOP" && first != "BOTTOM") || (last != "TOP" && last != "BOTTOM"))
+        return context("end layers must be marked TOP and BOTTOM");
+    if (first == "TOP")
+        std::reverse(base.layers.begin(), base.layers.end());
+    return {};
+}
+} // namespace
+#endif
 int run_assembly(const ImportOptions& options) {
     using namespace geometry;
     using J = jsoncons::json;
@@ -747,6 +812,15 @@ int run_assembly(const ImportOptions& options) {
         if (!loaded)
             return fail("INPUT_INVALID", loaded.error().reason);
         auto base = loaded.value();
+        // IPC-2581 lists the stackup from one outer side to the other, while the numeric stack
+        // grows from z = 0 upward and AttachSide::top means the +z face. Orient the board from
+        // the source Layer/@side of the layers that actually entered the numeric stack.
+        if (b["format"].as<std::string>() == "ipc2581") {
+            if (auto reason = orient_ipc_layers(base, board.model,
+                                                root / b["path"].as<std::string>());
+                !reason.empty())
+                return fail("INPUT_INVALID", reason);
+        }
         auto outline = inline_assembly_outline_references(base, temp);
         if (!outline)
             return fail(outline.error().reason.starts_with("CUT_UNSUPPORTED:") ? "CUT_UNSUPPORTED"

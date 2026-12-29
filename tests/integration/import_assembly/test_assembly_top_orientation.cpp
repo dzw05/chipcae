@@ -21,6 +21,7 @@ struct Layer {
 struct Numeric {
     std::string name;
     double z0, z1;
+    std::string material{}, metal{};
 };
 
 int failures = 0;
@@ -45,8 +46,13 @@ std::string board_xml(const std::vector<Layer>& layers) {
     std::ostringstream o;
     o << "<?xml version=\"1.0\"?>\n<IPC-2581 revision=\"C\"><Ecad><CadData>\n";
     for (const auto& l : layers)
-        o << "<Layer name=\"" << l.name << "\" layerFunction=\"" << l.function << "\" side=\""
-          << side_label(l.side) << "\" polarity=\"POSITIVE\"/>\n";
+    {
+        // An empty side omits the attribute entirely (missing mark).
+        o << "<Layer name=\"" << l.name << "\" layerFunction=\"" << l.function << '"';
+        if (!l.side.empty())
+            o << " side=\"" << side_label(l.side) << '"';
+        o << " polarity=\"POSITIVE\"/>\n";
+    }
     o << "<Stackup><StackupGroup name=\"S\">\n";
     for (std::size_t i = 0; i < layers.size(); ++i) {
         o << "<StackupLayer layerOrGroupRef=\"" << layers[i].name << "\" thickness=\""
@@ -74,6 +80,7 @@ std::string board_xml(const std::vector<Layer>& layers) {
 void write(const fs::path& p, const std::string& text) {
     std::ofstream(p) << text;
 }
+std::string last_messages;
 // Runs the production CLI; returns its exit status and the numeric layers bottom-up.
 int import_board(const std::string& label, const std::vector<Layer>& layers,
                  std::vector<Numeric>& numeric) {
@@ -109,16 +116,45 @@ int import_board(const std::string& label, const std::vector<Layer>& layers,
     const std::string json((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     static const std::regex entry("\"name\":\"([^\"]+)\",\"thickness\":([-+0-9.eE]+)");
     double z = 0;
+    std::size_t from = 0;
+    // Each layer object ends with "name","thickness"; its material and copper metal precede it.
+    auto last_value = [&](const std::string& key, std::size_t lo, std::size_t hi) {
+        const std::string tag = "\"" + key + "\":\"";
+        const auto at = json.rfind(tag, hi);
+        if (at == std::string::npos || at < lo)
+            return std::string();
+        const auto begin = at + tag.size();
+        return json.substr(begin, json.find('"', begin) - begin);
+    };
     for (std::sregex_iterator it(json.begin(), json.end(), entry), end; it != end; ++it) {
         const double t = std::stod((*it)[2]);
-        numeric.push_back({(*it)[1], z, z + t});
+        const auto at = static_cast<std::size_t>(it->position());
+        numeric.push_back({(*it)[1], z, z + t, last_value("material", from, at),
+                           last_value("metal", from, at)});
+        from = at + static_cast<std::size_t>(it->length());
         z += t;
+    }
+    last_messages.clear();
+    for (const auto* f : {"run.log", "defects.json"}) {
+        std::ifstream m(dir / f);
+        last_messages.append(std::istreambuf_iterator<char>(m), std::istreambuf_iterator<char>());
     }
     std::cerr << label << ": exit " << status << ", layers bottom-up:";
     for (const auto& n : numeric)
         std::cerr << ' ' << n.name << '[' << n.z0 << ',' << n.z1 << ']';
     std::cerr << '\n';
     return status;
+}
+// A rejected board must exit non-zero with INPUT_INVALID and the specific orientation reason.
+void expect_rejected(const std::string& label, const std::vector<Layer>& layers,
+                     const std::string& reason) {
+    std::vector<Numeric> got;
+    const int status = import_board(label, layers, got);
+    require(status != 0, label + ": import must be rejected");
+    require(last_messages.find("INPUT_INVALID") != std::string::npos,
+            label + ": INPUT_INVALID reported");
+    require(last_messages.find(reason) != std::string::npos,
+            label + ": reason '" + reason + "' reported");
 }
 bool close(double a, double b) {
     return std::abs(a - b) <= 1e-12 * std::max(1.0, std::max(std::abs(a), std::abs(b)));
@@ -167,6 +203,66 @@ int main() {
     require(import_board("sym_top_first", sym, got) == 0, "sym_top_first: import exit 0");
     expect_order("sym_top_first", got,
                  {{"B.Cu", 0, 6e-6}, {"Core", 6e-6, 46e-6}, {"F.Cu", 46e-6, 52e-6}});
+
+    // 4. Conservation across listing order: same layers, thicknesses, materials and metals.
+    std::vector<Numeric> top_first, bottom_first;
+    import_board("asym_top_first", asym, top_first);
+    import_board("asym_bottom_first", asym_rev, bottom_first);
+    require(top_first.size() == 3 && bottom_first.size() == 3, "conservation: three layers");
+    if (!top_first.empty())
+        require(close(top_first.back().z1, 50e-6), "conservation: total thickness 50 um");
+    for (std::size_t i = 0; i < std::min(top_first.size(), bottom_first.size()); ++i)
+        require(top_first[i].name == bottom_first[i].name &&
+                    close(top_first[i].z1 - top_first[i].z0,
+                          bottom_first[i].z1 - bottom_first[i].z0) &&
+                    top_first[i].material == bottom_first[i].material &&
+                    top_first[i].metal == bottom_first[i].metal && !top_first[i].material.empty(),
+                "conservation: layer " + std::to_string(i) + " identical in both listings");
+    for (const auto& n : top_first)
+        require((n.name == "Core") == n.metal.empty(),
+                "conservation: copper metal only on copper layers (" + n.name + ")");
+
+    // 5. Contradictory or incomplete outer-side marks on directed input are rejected.
+    auto with_sides = [](std::vector<Layer> layers, const std::vector<std::string>& sides) {
+        for (std::size_t i = 0; i < layers.size(); ++i)
+            layers[i].side = sides[i];
+        return layers;
+    };
+    expect_rejected("both_ends_top", with_sides(sym, {"TOP", "INTERNAL", "TOP"}),
+                    "both end layers are marked");
+    expect_rejected("internal_end", with_sides(sym, {"TOP", "INTERNAL", "INTERNAL"}),
+                    "end layers must be marked TOP and BOTTOM");
+    expect_rejected("missing_end", with_sides(sym, {"TOP", "INTERNAL", ""}),
+                    "end layers must be marked TOP and BOTTOM");
+    expect_rejected("unknown_side", with_sides(sym, {"TOP", "INTERNAL", "BACK"}),
+                    "unsupported Layer/@side value 'BACK'");
+    const std::vector<Layer> switch_back = {{"L1", "TOP", "SIGNAL", "", .006},
+                                            {"D1", "INTERNAL", "DIELECTRIC", "FR4", .020},
+                                            {"L2", "BOTTOM", "SIGNAL", "", .006},
+                                            {"D2", "INTERNAL", "DIELECTRIC", "FR4", .020},
+                                            {"L3", "TOP", "SIGNAL", "", .006},
+                                            {"D3", "INTERNAL", "DIELECTRIC", "FR4", .020},
+                                            {"L4", "BOTTOM", "SIGNAL", "", .006}};
+    expect_rejected("switch_back", switch_back, "switch back");
+    // A lone copper layer has no base dielectric and fails material mapping first.
+    expect_rejected("single_layer", {{"Core", "TOP", "DIELECTRIC", "FR4", .040}},
+                    "a single stack layer cannot identify two outer sides");
+    {
+        std::vector<Numeric> none;
+        const std::vector<Layer> masks_only = {asym[0], asym[4]};
+        require(import_board("zero_layers", masks_only, none) != 0,
+                "zero_layers: a board with no numeric layer is rejected");
+    }
+
+    // 6. Legacy compatibility: no TOP/BOTTOM mark anywhere keeps the source order. Orientation
+    //    of such boards is UNVERIFIED and never counts as formal acceptance.
+    require(import_board("legacy_all_internal",
+                         with_sides(asym, {"INTERNAL", "INTERNAL", "INTERNAL", "INTERNAL",
+                                           "INTERNAL"}),
+                         got) == 0,
+            "legacy_all_internal: import exit 0");
+    expect_order("legacy_all_internal", got,
+                 {{"F.Cu", 0, 6e-6}, {"Core", 6e-6, 46e-6}, {"B.Cu", 46e-6, 50e-6}});
 
     if (failures) {
         std::cerr << failures << " orientation check(s) failed\n";
