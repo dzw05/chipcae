@@ -135,9 +135,8 @@ mesh::Expected<Result> audit(const Problem& p, const Options& o, Result&& r, Tim
                     const double delta = u - (bc.temperature_K - p.bottom_K);
                     const double q = conductance * delta;
                     if (bc.kind == BoundaryKind::convective)
-                        local.max_robin_error_W =
-                            std::max(local.max_robin_error_W,
-                                     std::abs(q - area * bc.h * (delta - q / g)));
+                        local.max_robin_error_W = std::max(
+                            local.max_robin_error_W, std::abs(q - area * bc.h * (delta - q / g)));
                     exterior[2 * d][d == 0   ? c % (ny * nz)
                                     : d == 1 ? pos[0] * nz + pos[2]
                                              : c / nz] = q;
@@ -164,9 +163,8 @@ mesh::Expected<Result> audit(const Problem& p, const Options& o, Result&& r, Tim
                     const double delta = u - (bc.temperature_K - p.bottom_K);
                     const double q = conductance * delta;
                     if (bc.kind == BoundaryKind::convective)
-                        local.max_robin_error_W =
-                            std::max(local.max_robin_error_W,
-                                     std::abs(q - area * bc.h * (delta - q / g)));
+                        local.max_robin_error_W = std::max(
+                            local.max_robin_error_W, std::abs(q - area * bc.h * (delta - q / g)));
                     exterior[2 * d + 1][d == 0   ? c % (ny * nz)
                                         : d == 1 ? pos[0] * nz + pos[2]
                                                  : c / nz] = q;
