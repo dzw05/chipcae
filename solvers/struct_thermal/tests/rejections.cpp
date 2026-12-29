@@ -155,9 +155,11 @@ void audit_rejections() {
         auto good_metric = baseline.value();
         check(bool(audit(p, {}, std::move(good_metric), nullptr)), "audit_metric_positive");
     }
+    auto global_input = p;
+    global_input.sources = {{{0, 0, 0}, {1, 1, 1}, 5e-9}};
     auto bad = baseline.value();
     bad.source_W[0] = 5e-9;
-    error(audit(p, {}, std::move(bad), nullptr),
+    error(audit(global_input, {}, std::move(bad), nullptr),
           "audit",
           "heat balance failed",
           "audit_global_balance");
