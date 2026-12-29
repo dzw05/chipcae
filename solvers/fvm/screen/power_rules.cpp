@@ -165,7 +165,7 @@ J validate(const J& c, double& total) {
             }
         }
         double power = number(d["power_W"], id, p + "/power_W");
-        require(power >= 0, id, p + "/power_W", "negative power");
+        require(power >= 0 && !std::signbit(power), id, p + "/power_W", "negative power");
         total += power;
         require(d["spots"].is_array(), id, p + "/spots", "array required");
         J spots = J::array();
