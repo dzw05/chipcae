@@ -1,7 +1,6 @@
 // HDF5 1.10 variant only: prove at compile time and at run time that exactly one
 // HDF5, version 1.10.x, is compiled against and mapped into this process, and no VTK.
 #include <H5public.h>
-
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -47,8 +46,13 @@ struct Guard {
         if (H5get_libversion(&maj, &min, &rel) < 0 || maj != 1 || min != 10)
             fail("runtime HDF5 is " + std::to_string(maj) + "." + std::to_string(min) + "." +
                  std::to_string(rel));
-        std::printf("HDF5_110_GUARD runtime=%u.%u.%u headers=%d.%d.%d\n", maj, min, rel,
-                    H5_VERS_MAJOR, H5_VERS_MINOR, H5_VERS_RELEASE);
+        std::printf("HDF5_110_GUARD runtime=%u.%u.%u headers=%d.%d.%d\n",
+                    maj,
+                    min,
+                    rel,
+                    H5_VERS_MAJOR,
+                    H5_VERS_MINOR,
+                    H5_VERS_RELEASE);
         scanMaps("startup");
         std::atexit([] { scanMaps("exit"); });
     }
