@@ -1094,6 +1094,7 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
             PetscErrorCode setup_error{}, solve_error{};
             KSPConvergedReason reason{};
             PetscInt continued_iterations = -1; // #583: total over bounded restarts, if any
+            int true_restarts = 0; // D3-RED: diagnostic copy of the restart count
             PetscReal ksp_residual{}, true_residual{};
             std::optional<vk::ColgmgHighArRecord> colagg;
             std::string column_diag;
@@ -1333,6 +1334,7 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
                                 check(KSPSetInitialGuessNonzero(petsc.ksp, original_guess));
                                 continued_iterations = total;
                             }
+                            true_restarts = restarts;
                         }
                         solve_s = elapsed(start);
                         if (columns && columns->failure) {
@@ -1383,6 +1385,10 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
                                                        rss_solve,
                                                        result.rhs_norm);
             solver_diag += column_diag;
+            // D3-RED diagnostic only: true-residual restarts taken after the first solve
+            // (0 = first solve already met rtol). Does not alter any solver decision.
+            if (!colagg)
+                solver_diag += " true_restarts=" + std::to_string(true_restarts);
             if (colagg) {
                 std::ostringstream extra;
                 extra.imbue(std::locale::classic());

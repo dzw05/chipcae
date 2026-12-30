@@ -543,6 +543,32 @@ Spectrum spectrum(Mat a) {
     return out;
 }
 
+// D3-RED: the success diagnostic must carry the true-residual restart count, and a
+// successful solve at the case rtol must meet that rtol in the true residual.
+void true_restarts() {
+    resource_gate();
+    Fixture f(3.3, 1);
+    f.problem.preconditioner = "gamg";
+    for (const double rtol : {1e-12, 1e-10}) {
+        resource_gate();
+        f.problem.rtol = rtol;
+        Capture log;
+        const auto result = pf::solve(f.grid, f.heat, f.problem);
+        const auto& got = take(result, "true_restarts solve");
+        const auto text = diagnostic(result, log);
+        std::cout << "TRUE_RESTARTS rtol=" << rtol << ' ' << text << '\n';
+        const auto values = fields(text);
+        require(values.contains("true_restarts"), "missing true_restarts field: " + text);
+        const auto& raw = values.at("true_restarts");
+        require(!raw.empty() && raw.find_first_not_of("0123456789") == std::string::npos,
+                "true_restarts must be a non-negative integer: " + raw);
+        require(got.reason > 0, "successful solve has positive reason");
+        const double true_ratio = std::stod(values.at("true_residual"));
+        require(std::isfinite(true_ratio) && true_ratio <= rtol,
+                "true residual ratio must meet case rtol: " + text);
+    }
+}
+
 void symmetry(Mat a) {
     const auto start = Clock::now();
     PetscReal norm{}, defect{};
@@ -864,6 +890,8 @@ int main(int argc, char** argv) {
             diag();
         else if (mode == "options")
             options();
+        else if (mode == "true_restarts")
+            true_restarts();
         else {
             require(mode == "sym_spd" || mode == "lu_ref" || mode == "amg_record",
                     "known test mode");
