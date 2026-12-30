@@ -416,7 +416,6 @@ int run_ecad(const ImportOptions& options) {
         // Same orientation semantics as the assembly import: the numeric stack grows from z = 0
         // upward, so a board listed TOP first is reversed; contradictory marks are rejected and
         // unmarked boards keep source order with a visible ORIENTATION_UNVERIFIED marker.
-        std::string orientation_unverified;
         if (!odb) {
             std::vector<std::string> names;
             names.reserve(model.layers.size());
@@ -429,10 +428,8 @@ int run_ecad(const ImportOptions& options) {
                 std::reverse(model.layers.begin(), model.layers.end());
                 std::reverse(rows.begin(), rows.end());
             }
-            if (!orientation.unverified.empty()) {
-                orientation_unverified = orientation.unverified;
-                warnings.push_back(orientation_unverified);
-            }
+            if (!orientation.unverified.empty())
+                warnings.push_back(orientation.unverified);
         }
         StagedOutputs outputs;
         const auto polyset = outputs.add(options.polyset);
@@ -446,11 +443,11 @@ int run_ecad(const ImportOptions& options) {
                 layers, model, rows, skipped, odb ? &records : nullptr, overrides.source, warnings))
             return reject("IMPORT_REJECTED: cannot write layer report");
         outputs.publish();
-        // Success path only: error paths keep the frozen stderr protocol bytes.
-        if (!orientation_unverified.empty())
-            std::cerr << "Warning: " << orientation_unverified << '\n';
-        const auto ok_message = json_string(orientation_unverified);
-        write_defects(report, "OK", ok_message.substr(1, ok_message.size() - 2));
+        // Compatibility (#164 ruling): the --report defects file and stderr keep their frozen
+        // legacy bytes for an unmarked single board; the machine-readable ORIENTATION_UNVERIFIED
+        // marker is carried in import_layers.json "warnings" (written above), which the formal
+        // single-board runner reads.
+        write_defects(report, "OK", "");
         return CliExit::success;
     } catch (const std::exception& error) {
         return reject("IMPORT_REJECTED: " + std::string(error.what()));

@@ -23,12 +23,6 @@ ARTIFACTS = ("stack.json", "board.polyset", "import_layers.json", "import_report
              "defects.json", "import_report.csv")
 NOTICE = "solder mask modeled as patterned layer with openings: "
 FULL = "solder mask modeled as full-coverage homogenized layer: "
-# The generated boards carry no Layer/@side TOP/BOTTOM mark, so single-board IPC import keeps the
-# source order and, after a successful import only, appends the shared ORIENTATION_UNVERIFIED
-# warning line to stderr. The soldermask notices before it are unchanged.
-ORIENTATION_WARNING = ("Warning: ORIENTATION_UNVERIFIED: code=NO_SIDE_MARKS board=<unnamed> "
-                       "layers=F.Mask:MISSING,F.Cu:MISSING,Core:MISSING,B.Cu:MISSING,B.Mask:MISSING; "
-                       "source order kept, not valid for formal (RB1) acceptance\n")
 
 
 def executable():
@@ -491,7 +485,7 @@ class SoldermaskOpeningCLI(unittest.TestCase):
         self.assertAlmostEqual(mask["thickness"], 1e-5, delta=1e-15)
         self.assertEqual(mask["copper"], {"metal": "air_opening_reg", "role": "opening",
                                        "polygons": {"file": "board.polyset", "layer": "F.Mask#opening"}})
-        self.assertEqual((out / "stderr.txt").read_text(), NOTICE + "F.Mask\n" + FULL + "B.Mask\n" + ORIENTATION_WARNING)
+        self.assertEqual((out / "stderr.txt").read_text(), NOTICE + "F.Mask\n" + FULL + "B.Mask\n")
         metadata = document(out, "import_layers.json")["layers"]
         for row in metadata:
             if row["name"].endswith(".Mask"):
@@ -566,7 +560,7 @@ class SoldermaskOpeningCLI(unittest.TestCase):
         indexed = {d["defect_id"]: d for d in report["defects"]}
         for identifier in self.cases["single"]["removed_ids"]:
             self.assertEqual(indexed[identifier]["tier"], "B")
-        self.assertEqual((out / "stderr.txt").read_text(), FULL + "F.Mask\n" + FULL + "B.Mask\n" + ORIENTATION_WARNING)
+        self.assertEqual((out / "stderr.txt").read_text(), FULL + "F.Mask\n" + FULL + "B.Mask\n")
 
     def test_only_restored_faces_get_patterned_layers_and_sidecar_entries(self):
         for name, faces in (("two-faces", ("F.Mask", "B.Mask")), ("one-face", ("F.Mask",))):

@@ -3,9 +3,10 @@
 Independent of the frozen import_cli goldens and the I3 import-report/1.0 samples: those stay
 byte-for-byte as recorded. This test reads tests/integration/ecad/data/board_2layer.xml and only
 writes edited copies to a temporary directory:
-  unmarked  all layers side="INTERNAL" (the fixture as committed): source order kept, the
-            machine-readable ORIENTATION_UNVERIFIED marker is the defects.json message and the only
-            import_layers.json warning, and stderr ends with one "Warning: <marker>" line.
+  unmarked  all layers side="INTERNAL" (the fixture as committed): source order kept; the
+            machine-readable ORIENTATION_UNVERIFIED marker is the only import_layers.json warning,
+            while stdout, stderr and defects.json keep their legacy bytes (empty stderr, message "")
+            so the frozen import_cli goldens of these boards still hold.
   no_side   side attributes removed: same, with side MISSING.
   oriented  F.Cu TOP, B.Cu BOTTOM: stack written bottom-up (B.Cu first), no marker anywhere.
   reversed  F.Cu BOTTOM, B.Cu TOP: source order kept, no marker.
@@ -73,17 +74,20 @@ class OrientationMarkerCLI(unittest.TestCase):
     def order(self, work):
         return [layer["name"] for layer in self.doc(work, "stack.json")["layers"]]
 
-    def test_unoriented_boards_carry_exact_marker_on_success_only(self):
+    def test_unoriented_boards_carry_exact_marker_in_layer_report_only(self):
         for name, marker in MARKER.items():
             process, work = self.runs[name]
             with self.subTest(case=name):
                 self.assertEqual(process.returncode, 0, process.stderr)
                 self.assertEqual(process.stdout, b"")
-                self.assertEqual(process.stderr, f"Warning: {marker}\n".encode())
-                self.assertEqual(self.doc(work, "defects.json"),
-                                 {"schema_version": "import-report/1.0", "code": "OK",
-                                  "message": marker, "defects": []})
+                self.assertEqual(process.stderr, b"")
+                self.assertEqual((work / "defects.json").read_bytes(),
+                                 b'{"schema_version":"import-report/1.0","code":"OK","message":"",'
+                                 b'"defects":[]}\n')
                 self.assertEqual(self.doc(work, "import_layers.json")["warnings"], [marker])
+                for file in work.iterdir():
+                    if file.name != "import_layers.json":
+                        self.assertNotIn(b"ORIENTATION_UNVERIFIED", file.read_bytes(), file.name)
                 self.assertEqual(self.order(work), ["F.Cu", "Core", "B.Cu"])
                 self.assertNotIn(str(work), marker)
 

@@ -766,6 +766,23 @@ class AssemblyChecks(ContractTest):
 
 
 class OrientationGate(ContractTest):
+    def test_single_board_layer_report_marker_is_noted(self):
+        path = self.root / "import_layers.json"
+        marker = ("ORIENTATION_UNVERIFIED: code=NO_SIDE_MARKS board=<unnamed> layers=F.Cu:INTERNAL; "
+                  "source order kept, not valid for formal (RB1) acceptance")
+        write_json(path, {"warnings": [marker], "layers": []})
+        self.assertEqual(driver._board_orientation_note(path), "board orientation unverified: " + marker)
+        write_json(path, {"warnings": [], "layers": []})
+        self.assertIsNone(driver._board_orientation_note(path))
+        for name, content in (("absent.json", None), ("corrupt.json", '{"warnings": ['),
+                              ("no_list.json", json.dumps({"warnings": "x"})), ("array.json", "[]")):
+            with self.subTest(name=name):
+                target = self.root / name
+                if content is not None:
+                    target.write_text(content)
+                self.assertTrue(driver._board_orientation_note(target).startswith(
+                    "board orientation unverifiable"))
+
     def test_defects_report_marker_decides_formal_acceptance(self):
         path = self.root / "defects.json"
         write_json(path, {"schema_version": "import-report/1.0", "code": "OK",

@@ -1977,17 +1977,12 @@ FROZEN = json.loads(r'''{
 PROMOTIONS = {'kicad4l': {'board/StepRef/72': 'bom', 'board/Property/86': 'spec-text', 'board/Property/87': 'spec-text', 'board/Property/92': 'spec-text', 'board/Property/98': 'spec-text', 'board/Property/99': 'spec-text', 'board/Property/116': 'spec-text', 'board/Property/136': 'spec-text', 'board/Property/156': 'spec-text', 'board/Property/176': 'spec-text', 'board/Property/177': 'spec-text', 'board/Property/185': 'spec-text', 'board/Property/191': 'spec-text', 'board/Property/192': 'spec-text'}, 'unsupported': {}, 'side_placed': {'board/DictionaryLineDesc/2': 'def-instanced', 'board/EntryLineDesc/2': 'def-instanced'}}
 
 # Single-board IPC import now reports boards without any Layer/@side TOP/BOTTOM mark with the
-# shared machine-readable ORIENTATION_UNVERIFIED marker. Of these cases only the generated
-# side_placed board has no mark; its FROZEN record is kept, and the only new expectations are the
-# success-path stderr Warning line and the one import_layers.json "warnings" entry, which is
+# shared machine-readable ORIENTATION_UNVERIFIED marker in import_layers.json "warnings" only
+# (stdout, stderr and the --report file keep their legacy bytes). Of these cases only the generated
+# side_placed board has no mark; its FROZEN record is kept, and the one new warnings entry is
 # removed before the frozen digest is checked.
 ORIENTATION_MARKER = {'side_placed': 'ORIENTATION_UNVERIFIED: code=NO_SIDE_MARKS board=<unnamed> '
                       'layers=Cu:MISSING; source order kept, not valid for formal (RB1) acceptance'}
-
-
-def expected_stderr(name):
-    marker = ORIENTATION_MARKER.get(name)
-    return FROZEN[name]['stderr'] + (f'Warning: {marker}\n' if marker else '')
 
 
 def artifact_bytes(name, path):
@@ -2097,7 +2092,7 @@ class ResidualMetadataCLI(unittest.TestCase):
             with self.subTest(case=name):
                 self.assertEqual(process.returncode, original['exit_code'])
                 self.assertEqual(process.stdout, original['stdout'].encode())
-                self.assertEqual(process.stderr, expected_stderr(name).encode())
+                self.assertEqual(process.stderr, original['stderr'].encode())
             for file in ('stack.json', 'board.polyset', 'import_layers.json'):
                 with self.subTest(case=name, artifact=file):
                     if name == 'kicad4l':

@@ -597,6 +597,26 @@ def _check_orientation(defects_path: Path) -> tuple[bool, str | None]:
     return True, None
 
 
+def _board_orientation_note(layers_path: Path) -> str | None:
+    """Single-board formal runs: report an unverified board orientation.
+
+    chipcae-import keeps the defects report and stderr of a single IPC-2581 board in their legacy
+    bytes and records ORIENTATION_UNVERIFIED only in the "warnings" of import_layers.json (next to
+    -o). The single-board check set has no import-orientation check, so this only returns the note
+    for the record; an absent or unreadable layer report is noted as unverifiable as well.
+    """
+    try:
+        warnings = json.loads(layers_path.read_text(encoding="utf-8")).get("warnings")
+    except (OSError, UnicodeDecodeError, ValueError, AttributeError) as exc:
+        return (f"board orientation unverifiable: {layers_path.name} unreadable "
+                f"({exc.__class__.__name__}); not valid for formal (RB1) acceptance")
+    if not isinstance(warnings, list):
+        return (f"board orientation unverifiable: {layers_path.name} has no warnings list; "
+                "not valid for formal (RB1) acceptance")
+    marked = [w for w in warnings if isinstance(w, str) and ORIENTATION_UNVERIFIED in w]
+    return "board orientation unverified: " + marked[0] if marked else None
+
+
 class _UsageError(ValueError):
     pass
 
@@ -1722,6 +1742,10 @@ def _pipeline(record, folder, kind, params, resolved, nps, repeat, source_root, 
     if imported["exit_code"]:
         _stage_error(record, imported, folder)
         return
+    if kind != "assembly":
+        orientation_note = _board_orientation_note(inputs / "import_layers.json")
+        if orientation_note:
+            record["notes"].append(orientation_note)
     case = _case(params)
     _write_json(inputs / "case.json", case)
     for ranks in (1, 2):
