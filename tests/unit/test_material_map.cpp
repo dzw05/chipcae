@@ -307,12 +307,13 @@ static bool copper_base_acceptance() {
         outer_top.name = "Top.Cu";
         EcadLayer outer_bot = copper;
         outer_bot.name = "Bot.Cu";
-        reject("inner copper between differing dielectrics is missing",
-               {outer_top, upper, inner, lower, outer_bot},
-               R"({"copper":"cu","FR4_A":"upper_eq","FR4_B":"lower_eq"})",
-               "MATERIAL_MAPPING_MISSING: 1 layer(s) unmapped: In1.Cu (tried: \"copper_base@In1.Cu\", "
-               "\"layer:Upper\", \"layer:Lower\"; equidistant-base-conflict: "
-               "\"upper_eq\", \"lower_eq\")");
+        reject(
+            "inner copper between differing dielectrics is missing",
+            {outer_top, upper, inner, lower, outer_bot},
+            R"({"copper":"cu","FR4_A":"upper_eq","FR4_B":"lower_eq"})",
+            "MATERIAL_MAPPING_MISSING: 1 layer(s) unmapped: In1.Cu (tried: \"copper_base@In1.Cu\", "
+            "\"layer:Upper\", \"layer:Lower\"; equidistant-base-conflict: "
+            "\"upper_eq\", \"lower_eq\")");
     }
     reject("global reserved key is case sensitive",
            {copper},
