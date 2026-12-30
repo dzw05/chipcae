@@ -603,7 +603,8 @@ def _check_board_orientation(layers_path: Path) -> tuple[bool, str | None]:
     chipcae-import keeps the defects report and stderr of a single IPC-2581 board in their
     legacy (frozen) bytes and records ORIENTATION_UNVERIFIED in the "warnings" of
     import_layers.json next to -o. A board whose orientation is unverified, or whose layer
-    report is missing, unreadable or lacks a warnings list, is not valid for formal (RB1)
+    report is missing, unreadable, lacks a warnings list or has a non-string warnings entry, is
+    not valid for formal (RB1)
     acceptance; the returned reason is written to the record notes and vv_result notes.
     """
     def invalid(reason: str) -> tuple[bool, str]:
@@ -620,7 +621,9 @@ def _check_board_orientation(layers_path: Path) -> tuple[bool, str | None]:
         return invalid("is not valid JSON")
     if not isinstance(report, dict) or not isinstance(report.get("warnings"), list):
         return invalid("lacks a warnings list")
-    marked = [w for w in report["warnings"] if isinstance(w, str) and ORIENTATION_UNVERIFIED in w]
+    if not all(isinstance(w, str) for w in report["warnings"]):
+        return invalid("has a non-string warnings entry")
+    marked = [w for w in report["warnings"] if ORIENTATION_UNVERIFIED in w]
     if marked:
         return False, ("B1: board orientation unverified, not valid for formal (RB1) acceptance: "
                        + marked[0])

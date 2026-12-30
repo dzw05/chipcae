@@ -779,7 +779,10 @@ class OrientationGate(ContractTest):
         self.assertEqual(driver._check_board_orientation(path), (True, None))
         for name, content in (("absent.json", None), ("corrupt.json", '{"warnings": ['),
                               ("no_list.json", json.dumps({"warnings": "x"})),
-                              ("no_key.json", json.dumps({"layers": []})), ("array.json", "[]")):
+                              ("no_key.json", json.dumps({"layers": []})), ("array.json", "[]"),
+                              # vv N1: a non-string entry makes the warnings list invalid.
+                              ("non_string.json", json.dumps({"warnings": [{"code": "x"}], "layers": []})),
+                              ("mixed.json", json.dumps({"warnings": ["ok", 7], "layers": []}))):
             with self.subTest(name=name):
                 target = self.root / name
                 if content is not None:
