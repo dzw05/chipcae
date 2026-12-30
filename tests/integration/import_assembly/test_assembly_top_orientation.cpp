@@ -187,6 +187,11 @@ void expect_order(const std::string& label,
 } // namespace
 
 int main() {
+#if !(defined(CHIPCAE_ENABLE_JSONCONS) && defined(CHIPCAE_ENABLE_ECAD))
+    // chipcae-import --assembly rejects IPC-2581 boards without ECAD+JSONCONS (exit 7).
+    std::cout << "SKIP: needs CHIPCAE_ENABLE_ECAD and CHIPCAE_ENABLE_JSONCONS\n";
+    return 77;
+#endif
     std::vector<Numeric> got;
     // 1. Asymmetric, listed TOP -> BOTTOM: TOP copper 6 um, core 40 um, BOTTOM copper 4 um.
     //    The 12 um / 8 um masks carry explicit sides but main does not restore masks in
