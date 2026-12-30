@@ -1434,12 +1434,31 @@ def _parallel_check(record, serial, parallel, mechanical):
     return False if not passed else None if undefined else True
 
 
+# D3-RED diagnostic echo only: solver diagnostic lines of a solve child are copied verbatim to this
+# process's stderr (so they reach the ctest log) before temporary run folders are removed. Nothing
+# here feeds a check, a threshold, the record or vv_result; any failure to read is ignored.
+_SOLVE_DIAG_MARKERS = ("vem/solver", "true_restarts=", "true_residual=", "true_ratio=", "RESTART_DIAG",
+                       "rtol=")
+
+
+def _echo_solve_diagnostics(folder, stage):
+    try:
+        text = (folder / "logs" / f"{stage}.stderr.log").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return
+    for line in text.splitlines():
+        if any(marker in line for marker in _SOLVE_DIAG_MARKERS):
+            sys.stderr.write(f"[realcase-diag {stage}] {line}\n")
+    sys.stderr.flush()
+
+
 def _solve_run(record, folder, inputs, output, stage, ranks, exes, mpi, timeout_s, source_root):
     command = [exes["solve"], "--case", inputs / "case.json", "--profile", inputs / f"profile_r{ranks}.json",
                "--out", output]
     if ranks == 2:
         command = [mpi, "-n", "2", *command]
     entry = _measured(command, "solve_" + stage, folder, record, timeout_s)
+    _echo_solve_diagnostics(folder, "solve_" + stage)
     if entry["exit_code"]:
         if record["kind"] == "assembly" and entry["exit_code"] == 13:
             _add_dependency(record, "A", "切割路径未合入（fvm-thermal-cutcell 阶段 B / fvm-thermoelastic-cutcell 切割段）")
