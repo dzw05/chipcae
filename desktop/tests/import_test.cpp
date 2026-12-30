@@ -962,6 +962,7 @@ int main(int argc, char** argv) {
                                  "success",
                                  "layers-corrupt",
                                  "layers-nolist",
+                                 "layers-nonstring",
                                  "reject"}) {
             CaseDocument document;
             require(document.load(FIXTURE_DIR "/fcbga_demo.case.json"), "orientation baseline");

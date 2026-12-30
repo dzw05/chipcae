@@ -41,8 +41,9 @@ QString orientationNoticeFor(const QString& path) {
         return unverifiable.arg(tr("import_layers.json 没有 warnings 列表"));
     QStringList markers;
     for (const auto& warning : layers.at("warnings").array_range()) {
+        // A malformed entry could hide the marker; never treat it as verified.
         if (!warning.is_string())
-            continue;
+            return unverifiable.arg(tr("import_layers.json 的 warnings 含非字符串元素"));
         const auto text = QString::fromStdString(warning.as<std::string>());
         if (text.contains("ORIENTATION_UNVERIFIED"))
             markers << text;

@@ -104,6 +104,8 @@ def main():
         layers_path.write_text(json.dumps({"warnings": []}))
     elif mode == "layers-corrupt":
         layers_path.write_text("{")
+    elif mode == "layers-nonstring":
+        layers_path.write_text(json.dumps({"warnings": [1, {"code": "x"}]}))
     elif mode == "layers-nolist":
         layers_path.write_text(json.dumps({"layers": []}))
     if mode == "hang":
