@@ -3,6 +3,10 @@
 #include "runtime.hpp"
 #include "support.hpp"
 
+#ifdef CHIPCAE_ENABLE_KOKKOS
+#include <Kokkos_Core.hpp>
+#endif
+
 #include <algorithm>
 #include <cstdlib>
 #include <iostream>
@@ -43,6 +47,9 @@ int main(int argc, char** argv) {
     (void)argv;
 #endif
     {
+#ifdef CHIPCAE_ENABLE_KOKKOS
+        Kokkos::ScopeGuard guard(argc, argv);
+#endif
         mfem::Device device(device_name.c_str());
         auto comm = chipcae::Communicator::world();
         auto s = k1::stack();

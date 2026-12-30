@@ -59,6 +59,17 @@ def rejected(c=None, edit=None, raw=None, object_id=None):
     if object_id:
         assert object_id in json.dumps(out["errors"]), "wrong object diagnostic"
     assert "/" in json.dumps(out["errors"]), "missing field pointer"
+    return out
+
+def nan_parse_rejected(c):
+    # json.dumps emits bare NaN; jsoncons rejects it before number() is reached.
+    out = rejected(c)
+    assert len(out["errors"]) == 1, out
+    error = out["errors"][0]
+    assert error["code"] == "INPUT_INVALID", error
+    assert error["affected_object"] == {"type": "input", "id": None}, error
+    assert error["field"] == "/", error
+    assert error["reason"].startswith("Expected value at line "), error
 
 def positive():
     o = accepted()
@@ -136,6 +147,111 @@ def repower_zero_package():
     assert o["case"]["dies"][0]["spots"] == []
 run("uniform repower from zero package power", repower_zero_package)
 
+def lower_bound(name, powers, edit=None):
+    c = case()
+    for d, power in zip(c["dies"], powers):
+        d.update(power_W=power, spots=[])
+    rejected(c, edit, object_id="D1")
+
+run("FR2 negative die with positive package", lambda: lower_bound("negative", [-.01, .08]))
+run("FR2 negative die with zero package", lambda: lower_bound("cancel", [-.08, .08]))
+run("FR2 signed zero die with positive package", lambda: lower_bound("signed", [-0.0, .08]))
+run("FR2 all signed zero package", lambda: lower_bound("all signed", [-0.0, -0.0]))
+run("FR2 set signed zero", lambda: rejected(edit={"op": "set", "die_id": "D1",
+    "power_W": -0.0, "distribution": "clear"}, object_id="D1"))
+
+def signed_zero_spot():
+    c = case()
+    c["dies"][0]["spots"][0]["power_W"] = -0.0
+    out = rejected(c, object_id="S1")
+    assert len(out["errors"]) == 1, out
+    error = out["errors"][0]
+    assert error["code"] == "INPUT_INVALID", error
+    assert error["affected_object"] == {"type": "input", "id": "S1"}, error
+    assert error["field"] == "/case/dies/D1/spots/power_W", error
+    assert error["reason"] == "positive spot power required", error
+run("FR2 signed zero spot rejected at S1", signed_zero_spot)
+
+def positive_zero_spot():
+    c = case()
+    c["dies"][0]["spots"][0]["power_W"] = +0.0
+    out = rejected(c, object_id="S1")
+    assert len(out["errors"]) == 1, out
+    error = out["errors"][0]
+    assert error["code"] == "INPUT_INVALID", error
+    assert error["affected_object"] == {"type": "input", "id": "S1"}, error
+    assert error["field"] == "/case/dies/D1/spots/power_W", error
+    assert error["reason"] == "positive spot power required", error
+run("FR2 positive zero spot rejected at S1", positive_zero_spot)
+
+def nan_spot():
+    c = case()
+    c["dies"][0]["spots"][0]["power_W"] = math.nan
+    nan_parse_rejected(c)
+run("FR2 NaN spot rejected by JSON parser", nan_spot)
+
+# Insert numeric tokens verbatim so Python never converts overflow to Infinity.
+def numeric_payload(target, token, clear=False):
+    c = case()
+    edit = {"op": "validate"}
+    if target == "die":
+        c["dies"][0].update(power_W="RAW_NUMBER", spots=[])
+    elif target == "spot":
+        c["dies"][0]["spots"][0]["power_W"] = "RAW_NUMBER"
+    else:
+        edit = {"op": "set", "die_id": "D1", "power_W": "RAW_NUMBER",
+                "distribution": "clear" if clear or token in ("0", "0.0") else "scale"}
+    return json.dumps({"schema": "screen-power/1", "checker_lock_sha256": lock,
+                       "case": c, "edit": edit}).replace('"RAW_NUMBER"', token)
+
+def overflow_number(target, token, clear=False):
+    out = rejected(raw=numeric_payload(target, token, clear))
+    expected_field = {"die": "/case/dies/D1/power_W",
+                      "spot": "/case/dies/D1/spots/power_W",
+                      "set": "/edit/power_W"}[target]
+    expected_id = {"die": "D1", "spot": "S1", "set": "edit"}[target]
+    assert len(out["errors"]) == 1, out
+    error = out["errors"][0]
+    assert error["code"] == "INPUT_INVALID", error
+    assert error["affected_object"] == {"type": "input", "id": expected_id}, error
+    assert error["field"] == expected_field, error
+    assert error["reason"] == "finite number required", error
+
+for target in ("die", "spot", "set"):
+    for token in ("1e999", "-1e999", "1e400"):
+        run("F1 overflow " + target + " " + token,
+            lambda target=target, token=token: overflow_number(target, token))
+
+# Exact integer tokens: no decimal point or exponent; set+clear reproduces B2.
+for target in ("die", "spot", "set"):
+    for sign in ("", "-"):
+        token = sign + "1" + "0" * 400
+        run("B2 bigint " + target + " " + ("negative" if sign else "positive"),
+            lambda target=target, token=token: overflow_number(target, token, clear=True))
+
+def compatible_number(target, token):
+    out = request(raw=numeric_payload(target, token))
+    assert out["ok"] is True and out["errors"] == [], out
+
+for target, tokens in (("die", ("0", "0.0", "1", "0.08", "8E-2", "1000000")),
+                       ("spot", ("0.03", "3e-2")),
+                       ("set", ("0", "0.0", "1", "0.08", "8E-2"))):
+    for token in tokens:
+        run("F1 compatible " + target + " " + token,
+            lambda target=target, token=token: compatible_number(target, token))
+
+def zero_source_path():
+    o = accepted(edit={"op": "set", "die_id": "D1", "power_W": 0.0,
+                       "distribution": "clear"})
+    assert o["total_W"] == 0.0 and math.copysign(1., o["total_W"]) == 1.
+    payload = json.dumps({"schema": "screen-power/1", "checker_lock_sha256": lock,
+                          "case": o["case"], "edit": {"op": "validate"}})
+    p = subprocess.run([sys.argv[3], "--zero"], input=payload, text=True,
+                       capture_output=True, timeout=30)
+    print(p.stdout, p.stderr)
+    assert p.returncode == 0, "zero source integration failed"
+run("FR2 zero package through q_vol and norms", zero_source_path)
+
 for name, mutate in [
     ("no dies", lambda c: c.update(dies=[])),
     ("missing layer", lambda c: c["dies"][0].update(layer_id="missing")),
@@ -148,10 +264,13 @@ for name, mutate in [
     ("zero volume", lambda c: c["dies"][0].update(rect_um=[0, 0, 0, 160])),
     ("overflow coordinate", lambda c: c["dies"][0].update(rect_um=[0, 0, 10**100, 160])),
     ("excess spot", lambda c: c["dies"][0]["spots"][0].update(power_W=.09))]:
-    def invalid(mutate=mutate):
+    def invalid(name=name, mutate=mutate):
         c = case()
         mutate(c)
-        rejected(c)
+        if name == "NaN":
+            nan_parse_rejected(c)
+        else:
+            rejected(c)
     run(name, invalid)
 def nested_duplicate():
     payload = json.dumps({"schema": "screen-power/1", "checker_lock_sha256": lock,
