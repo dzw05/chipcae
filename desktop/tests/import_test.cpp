@@ -955,6 +955,55 @@ int main(int argc, char** argv) {
         reportAcceptance();
         const auto map = dir.filePath("material map.JSON");
         write(map, "not parsed by desktop");
+        // D3 single-board orientation: import_layers.json warnings must surface as a
+        // user-visible notice without changing the import outcome or frozen report bytes.
+        for (const char* mode : {"orient-unverified",
+                                 "orient-verified",
+                                 "success",
+                                 "layers-corrupt",
+                                 "layers-nolist",
+                                 "layers-nonstring",
+                                 "reject"}) {
+            CaseDocument document;
+            require(document.load(FIXTURE_DIR "/fcbga_demo.case.json"), "orientation baseline");
+            ImportController controller(document);
+            ImportRequest request;
+            request.input = dir.filePath(QString("orientation ") + mode + ".xml");
+            request.output = request.input + ".stack.json";
+            request.materialMap = map;
+            request.program = PYTHON_EXECUTABLE;
+            request.prefix = {MOCK_SCRIPT};
+            write(request.input, mode);
+            waitFor(controller,
+                    [&] { check(controller.start(request), QString("start %1").arg(mode)); });
+            const QString m = mode;
+            const auto notice = controller.orientationNotice();
+            if (m == "reject") {
+                check(controller.outcome() == ImportOutcome::Rejected && notice.isEmpty(),
+                      "orientation notice only follows an accepted import");
+                continue;
+            }
+            check(controller.outcome() == ImportOutcome::Accepted && controller.error().isEmpty() &&
+                      controller.reportCode() == "OK" && controller.exitCode() == 0,
+                  "orientation notice leaves outcome, exit code and error unchanged: " + m);
+            const auto summary = QJsonDocument::fromJson(controller.reportBytes()).object();
+            check(summary.value("code") == "OK" &&
+                      summary.value("message") == "Mock import: " + m &&
+                      summary.value("defects").toArray().isEmpty(),
+                  "defects report still parsed unchanged: " + m);
+            if (m == "orient-unverified") {
+                check(notice.contains("板方向未核实") && notice.contains("TOP/BOTTOM") &&
+                          notice.contains("不能用于正式验收") &&
+                          notice.contains("ORIENTATION_UNVERIFIED: code=NO_SIDE_MARKS board=mock"),
+                      "unverified marker yields Chinese blocking notice with raw marker line");
+            } else if (m == "orient-verified") {
+                check(notice.isEmpty(), "verified orientation yields no notice");
+            } else {
+                check(notice.contains("无法核实板方向") && notice.contains("不能用于正式验收") &&
+                          !notice.contains("ORIENTATION_UNVERIFIED"),
+                      "missing, corrupt or list-less import_layers.json is unverifiable: " + m);
+            }
+        }
         const auto script = dir.filePath("record contract.py");
         // Recording fixture covers argv and deliberately malformed protocol responses.
         write(script, R"PY(import json,pathlib,runpy,sys,time
