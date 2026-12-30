@@ -1,11 +1,14 @@
+#include "boundary.hpp"
 #include "limits.hpp"
 #include "source.hpp"
+#include "surface.hpp"
 
 #include <cmath>
 #include <exception>
 #include <limits>
 #include <optional>
 #include <sstream>
+#include <stdexcept>
 
 namespace chipcae::solvers::struct_thermal {
 namespace detail {
@@ -14,54 +17,12 @@ bool positive(double x) {
     return x > 0 && std::isfinite(x);
 }
 
+// Source checks share one intersection budget across user and surface-converted sources.
 std::optional<mesh::Error>
-validate(const Problem& p, const Options& o, const BoundarySet* boundary) {
-    if (!Kokkos::is_initialized() || Kokkos::is_finalized())
-        return mesh::Error{"runtime", "Kokkos must be active"};
+validate_sources(const Problem& p, std::size_t first, std::size_t& remaining) {
     const Field* axes[] = {&p.x, &p.y, &p.z};
-    if (o.blocks[0] <= 0 || o.blocks[1] <= 0 || o.blocks[2] != 1 ||
-        !dimensions(
-            p.x.size() - 1, p.y.size() - 1, p.z.size() - 1, o.max_cells, o.blocks[0], o.blocks[1]))
-        return mesh::Error{"grid", "invalid dimensions or block layout, or storage limit exceeded"};
-    if (p.materials.empty() || p.materials.size() > o.max_cells || p.sources.size() > max_sources ||
-        o.max_iterations > 10000 ||
-        (o.op != Operator::stencil && o.op != Operator::sparse && o.op != Operator::matrix_free))
-        return mesh::Error{"solve", "invalid operator or count limit exceeded"};
-    for (auto axis : axes)
-        if (!valid_axis(*axis))
-            return mesh::Error{"grid", "non-increasing or invalid axis"};
-    if ((!boundary && (!positive(p.bottom_K) || !positive(p.ambient_K) || !positive(p.h))) ||
-        o.max_iterations <= 0)
-        return mesh::Error{"solve", "expected positive Kelvin, Robin h and iteration budget"};
-    if (boundary) {
-        bool anchored = false;
-        if (!positive(boundary->reference))
-            return mesh::Error{"solve", "invalid reference temperature"};
-        for (const auto& b : boundary->face) {
-            if (b.kind < 0 || b.kind > 2 || (b.kind && !positive(b.temperature)) ||
-                (b.kind == 2 && !positive(b.h)))
-                return mesh::Error{"solve", "invalid explicit boundary"};
-            anchored = anchored || b.kind != 0;
-        }
-        if (!anchored)
-            return mesh::Error{"solve", "all adiabatic boundaries"};
-    }
-    if (p.material.size() != (p.x.size() - 1) * (p.y.size() - 1) * (p.z.size() - 1))
-        return mesh::Error{"material", "one material index per cell required"};
-    for (const auto& m : p.materials) {
-        if (m.tensor != Tensor::scalar && m.tensor != Tensor::diag3)
-            return mesh::Error{"materials", "UNSUPPORTED tensor for cc_struct_tpfa/1"};
-        if (!positive(m.k[0]) ||
-            (m.tensor == Tensor::diag3 && (!positive(m.k[1]) || !positive(m.k[2]))))
-            return mesh::Error{"materials", "invalid conductivity"};
-    }
-    for (auto id : p.material)
-        if (id >= p.materials.size())
-            return mesh::Error{"material", "unknown index"};
-    if (!fits_levels(p, o))
-        return mesh::Error{"grid", "multigrid storage limit exceeded"};
-    std::size_t remaining = 25000000;
-    for (const auto& s : p.sources) {
+    for (std::size_t n = first; n < p.sources.size(); ++n) {
+        const auto& s = p.sources[n];
         for (int d = 0; d < 3; ++d)
             if (!(s.lo[d] >= axes[d]->front() && s.hi[d] <= axes[d]->back() && s.lo[d] < s.hi[d]))
                 return mesh::Error{"sources", "source must have positive volume inside the domain"};
@@ -78,6 +39,45 @@ validate(const Problem& p, const Options& o, const BoundarySet* boundary) {
     }
     return {};
 }
+
+// Everything except the sources; validate_sources() checks those.
+std::optional<mesh::Error> validate_problem(const Problem& p, const Options& o) {
+    if (!Kokkos::is_initialized() || Kokkos::is_finalized())
+        return mesh::Error{"runtime", "Kokkos must be active"};
+    const Field* axes[] = {&p.x, &p.y, &p.z};
+    if (o.blocks[0] <= 0 || o.blocks[1] <= 0 || o.blocks[2] != 1 ||
+        !dimensions(
+            p.x.size() - 1, p.y.size() - 1, p.z.size() - 1, o.max_cells, o.blocks[0], o.blocks[1]))
+        return mesh::Error{"grid", "invalid dimensions or block layout, or storage limit exceeded"};
+    if (p.materials.empty() || p.materials.size() > o.max_cells || p.sources.size() > max_sources ||
+        o.max_iterations > 10000 ||
+        (o.op != Operator::stencil && o.op != Operator::sparse && o.op != Operator::matrix_free))
+        return mesh::Error{"solve", "invalid operator or count limit exceeded"};
+    for (auto axis : axes)
+        if (!valid_axis(*axis))
+            return mesh::Error{"grid", "non-increasing or invalid axis"};
+    if (!positive(p.bottom_K) || !positive(p.ambient_K) || !positive(p.h) || o.max_iterations <= 0)
+        return mesh::Error{"solve", "expected positive Kelvin, Robin h and iteration budget"};
+    if (p.material.size() != (p.x.size() - 1) * (p.y.size() - 1) * (p.z.size() - 1))
+        return mesh::Error{"material", "one material index per cell required"};
+    for (const auto& m : p.materials) {
+        if (m.tensor != Tensor::scalar && m.tensor != Tensor::diag3)
+            return mesh::Error{"materials", "UNSUPPORTED tensor for cc_struct_tpfa/1"};
+        if (!positive(m.k[0]) ||
+            (m.tensor == Tensor::diag3 && (!positive(m.k[1]) || !positive(m.k[2]))))
+            return mesh::Error{"materials", "invalid conductivity"};
+    }
+    for (auto id : p.material)
+        if (id >= p.materials.size())
+            return mesh::Error{"material", "unknown index"};
+    if (auto e = validate_boundaries(p))
+        return e;
+    if (!fits_levels(p, o))
+        return mesh::Error{"grid", "multigrid storage limit exceeded"};
+    return {};
+}
+
+constexpr std::size_t max_source_intersections = 25000000;
 
 void collect(const Level& a, V source, V rhs, V x, GlobalReduction& red, Result& r) {
     const auto& grid = a.grid;
@@ -115,8 +115,25 @@ void collect(const Level& a, V source, V rhs, V x, GlobalReduction& red, Result&
 }
 } // namespace
 
-void assemble(
-    const Problem& p, Level& a, V source, V rhs, Operator op, const BoundarySet* boundary) {
+std::optional<mesh::Error> normalize_boundaries(Problem& p) {
+    if (p.boundaries.empty() && !p.surface_sources.empty())
+        return mesh::Error{"boundary", "surface sources require six explicit declarations"};
+    if (p.boundaries.empty())
+        p.boundaries = legacy_faces(p);
+    return validate_boundaries(p);
+}
+
+void assemble(const Problem& p, Level& a, V source, V rhs, Operator op) {
+    // Legacy direct callers use the same six-face defaults as solve_impl.
+    if (p.boundaries.empty()) {
+        Problem normalized = p;
+        if (auto e = normalize_boundaries(normalized))
+            throw std::invalid_argument(e->path + ": " + e->reason);
+        assemble(normalized, a, source, rhs, op);
+        return;
+    }
+    if (auto e = validate_boundaries(p))
+        throw std::invalid_argument(e->path + ": " + e->reason);
     const auto& g = a.grid;
     Timer stage(detailed(g.timing), "axes");
     auto x = upload(p.x), y = upload(p.y), z = upload(p.z);
@@ -164,27 +181,15 @@ void assemble(
                 });
         }
     }
-    if (boundary && boundary->surface_load) {
-        auto loads = upload(*boundary->surface_load);
-        int ny = g.ny, nz = g.nz;
-        for (auto b : g.blocks)
-            Kokkos::parallel_for(
-                "inject face loads", b.columns(), KOKKOS_LAMBDA(int c) {
-                    auto global = (b.x(c) * ny + b.y(c)) * nz;
-                    for (int k = 0; k < b.nz; ++k)
-                        source(b.base(c) + k) += loads(global + k);
-                });
-    }
     Timer tpfa(detailed(g.timing), "tpfa");
     auto gx = a.gx, gy = a.gy, gz = a.gz;
-    Flux flux{{x, y, z}, ids, materials, p.h};
-    if (boundary) {
-        flux.explicit6 = true;
-        flux.boundary = *boundary;
-    }
+    Flux flux{{x, y, z}, ids, materials, p.h, {}};
+    for (int side = 0; side < 6; ++side)
+        flux.boundary[side] = p.boundaries[side];
     if (op == Operator::matrix_free)
         a.flux = flux;
-    double ambient = p.ambient_K - p.bottom_K;
+    double reference = p.bottom_K;
+    int nx = g.nx, ny = g.ny, nz = g.nz;
     for (auto b : g.blocks)
         Kokkos::parallel_for(
             "assemble TPFA", b.columns(), KOKKOS_LAMBDA(int c) {
@@ -196,37 +201,33 @@ void assemble(
                     double dz = z(k + 1) - z(k);
                     gx(t) = flux.g(0, i, t, b.stride(), dy * dz, true);
                     gy(t) = flux.g(1, j, t, b.nz + 2, dx * dz, true);
-                    if (i == 0)
-                        gx(t - b.stride()) = flux.g(0, i, t, b.stride(), dy * dz, false);
-                    if (j == 0)
-                        gy(t - (b.nz + 2)) = flux.g(1, j, t, b.nz + 2, dx * dz, false);
                     if (k == 0)
                         gz(t - 1) = flux.g(2, k, t, 1, dx * dy, false);
                     gz(t) = flux.g(2, k, t, 1, dx * dy, true);
                     rhs(t) = source(t);
-                    if (!flux.explicit6) {
-                        if (k + 1 == b.nz)
-                            rhs(t) += ambient * gz(t);
-                    } else {
-                        int pos[3] = {i, j, k};
-                        int n[3] = {x.extent_int(0) - 1, y.extent_int(0) - 1, b.nz};
-                        int stride[3] = {b.stride(), b.nz + 2, 1};
-                        double area[3] = {dy * dz, dx * dz, dx * dy};
-                        for (int d = 0; d < 3; ++d)
-                            for (int side = 0; side < 2; ++side)
-                                if (pos[d] == (side ? n[d] - 1 : 0)) {
-                                    auto bc = flux.boundary.face[2 * d + side];
-                                    rhs(t) += flux.g(d, pos[d], t, stride[d], area[d], side != 0) *
-                                              (bc.temperature - flux.boundary.reference);
-                                }
-                    }
+                    int pos[3] = {i, j, k};
+                    int count[3] = {nx, ny, nz};
+                    double areas[3] = {dy * dz, dx * dz, dx * dy};
+                    int strides[3] = {b.stride(), b.nz + 2, 1};
+                    if (i == 0)
+                        gx(t - b.stride()) = flux.g(0, i, t, b.stride(), dy * dz, false);
+                    if (j == 0)
+                        gy(t - b.nz - 2) = flux.g(1, j, t, b.nz + 2, dx * dz, false);
+                    for (int d = 0; d < 3; ++d)
+                        for (int plus = 0; plus < 2; ++plus)
+                            if (pos[d] == (plus ? count[d] - 1 : 0)) {
+                                auto bc = flux.boundary[2 * d + plus];
+                                if (bc.kind != BoundaryKind::adiabatic)
+                                    rhs(t) += flux.g(d, pos[d], t, strides[d], areas[d], plus) *
+                                              (bc.temperature_K - reference);
+                            }
                 }
             });
 }
 
 // Finite user inputs can still produce unrepresentable areas or powers.
 // Check before forming the hierarchy, including on the zero-RHS path.
-bool representable(const Level& a, V rhs, GlobalReduction& red, bool explicit6) {
+bool representable(const Level& a, V rhs, GlobalReduction& red) {
     auto x = a.gx, y = a.gy, z = a.gz;
     int nx = a.grid.nx, ny = a.grid.ny;
     int invalid = 0;
@@ -237,16 +238,11 @@ bool representable(const Level& a, V rhs, GlobalReduction& red, bool explicit6) 
             b.columns(),
             KOKKOS_LAMBDA(int c, int& bad) {
                 auto q = b.base(c);
-                bool ok = (explicit6 ? z(q - 1) >= 0 : z(q - 1) > 0) && Kokkos::isfinite(z(q - 1));
+                bool ok = z(q - 1) >= 0 && Kokkos::isfinite(z(q - 1));
                 for (int k = 0; k < b.nz; ++k) {
                     auto t = q + k;
-                    if (explicit6) {
-                        double xm = x(t - b.stride()), ym = y(t - (b.nz + 2));
-                        ok = ok && xm >= 0 && ym >= 0 && x(t) >= 0 && y(t) >= 0 &&
-                             Kokkos::isfinite(xm + ym);
-                    }
                     ok = ok && (b.x(c) + 1 == nx || x(t) > 0) && (b.y(c) + 1 == ny || y(t) > 0) &&
-                         (explicit6 && k + 1 == b.nz ? z(t) >= 0 : z(t) > 0) &&
+                         (k + 1 == b.nz ? z(t) >= 0 : z(t) > 0) &&
                          Kokkos::isfinite(x(t) + y(t) + z(t)) && Kokkos::isfinite(rhs(t));
                 }
                 if (!ok)
@@ -306,20 +302,47 @@ mesh::Expected<Problem> mapped_problem(Tensor kind,
     return p;
 }
 
-mesh::Expected<Result> solve(const Problem& p, const Options& o) {
-    return detail::solve_impl(p, o, nullptr);
+mesh::Expected<Result> solve(const Problem& input, const Options& o) {
+    return detail::solve_impl(input, o, nullptr);
 }
 
-mesh::Expected<Result>
-detail::solve_native(const Problem& p, const Options& o, const BoundarySet& b) {
-    return solve_impl(p, o, nullptr, &b);
-}
-mesh::Expected<Result> detail::solve_impl(const Problem& p,
-                                          const Options& o,
-                                          Timing* timing,
-                                          const BoundarySet* boundary) {
+mesh::Expected<Result> detail::solve_impl(const Problem& input, const Options& o, Timing* timing) {
+    Problem p = input;
+    // Preserve legacy solve errors before validating derived faces in validate_problem.
+    if (p.boundaries.empty() && p.surface_sources.empty())
+        p.boundaries = detail::legacy_faces(p);
+    else if (auto e = detail::normalize_boundaries(p))
+        return *e;
+    // One validation pass: the problem and user sources first (original error
+    // precedence), then only the surface-converted sources appended below.
     Timer stage(timing, "validate");
-    if (auto e = validate(p, o, boundary))
+    if (auto e = validate_problem(p, o))
+        return *e;
+    std::size_t remaining = max_source_intersections;
+    if (auto e = validate_sources(p, 0, remaining))
+        return *e;
+    const std::size_t user_sources = p.sources.size();
+    bool anchored = std::any_of(p.boundaries.begin(), p.boundaries.end(), [](auto bc) {
+        return bc.kind != BoundaryKind::adiabatic;
+    });
+    if (!anchored)
+        return mesh::Error{"boundary",
+                           p.sources.empty() && p.surface_sources.empty()
+                               ? "singular all-adiabatic problem"
+                               : "all-adiabatic problem with source rejected"};
+    for (std::size_t n = 0; n < p.surface_sources.size(); ++n) {
+        const auto& s = p.surface_sources[n];
+        for (std::size_t m = 0; m < n; ++m)
+            if (s.lo == p.surface_sources[m].lo && s.hi == p.surface_sources[m].hi)
+                return mesh::Error{"surface_source", "duplicate rectangle"};
+        auto volume = detail::surface_volume(p, s);
+        if (!volume)
+            return volume.error();
+        p.sources.push_back(volume.value()); // inject exactly once
+    }
+    if (p.sources.size() > max_sources)
+        return mesh::Error{"solve", "invalid operator or count limit exceeded"};
+    if (auto e = validate_sources(p, user_sources, remaining))
         return *e;
     stage.stop();
     LocalHalo local(detailed(timing));
@@ -327,7 +350,7 @@ mesh::Expected<Result> detail::solve_impl(const Problem& p,
     HaloExchange& halo = o.halo ? *o.halo : local;
     GlobalReduction& red = o.reduction ? *o.reduction : ordered;
     Result r;
-    r.reference_K = boundary ? boundary->reference : p.bottom_K;
+    r.reference_K = p.bottom_K;
     Timer phase(timing, "fine_setup");
     {
         Grid finest(int(p.x.size() - 1),
@@ -345,9 +368,9 @@ mesh::Expected<Result> detail::solve_impl(const Problem& p,
           x = zero_field("temperature rise", grid.size);
         views.stop();
         phase.next("assemble");
-        assemble(p, a, source, rhs, o.op, boundary);
+        assemble(p, a, source, rhs, o.op);
         phase.next("representable");
-        if (!representable(a, rhs, red, boundary != nullptr))
+        if (!representable(a, rhs, red))
             return mesh::Error{"assembly", "unrepresentable conductance or load"};
         phase.next("pcg");
         if (!pcg(p, o, a, rhs, x, r, halo, red)) {
@@ -363,6 +386,6 @@ mesh::Expected<Result> detail::solve_impl(const Problem& p,
         phase.next("release");
     }
     phase.next("audit");
-    return audit(p, o, std::move(r), timing, boundary);
+    return audit(p, o, std::move(r), timing);
 }
 } // namespace chipcae::solvers::struct_thermal

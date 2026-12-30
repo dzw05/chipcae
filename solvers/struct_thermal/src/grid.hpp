@@ -226,8 +226,7 @@ struct Level {
     void sweep(int color, bool from_zero = false) const;
 };
 
-mesh::Expected<Result>
-audit(const Problem&, const Options&, Result&&, Timing*, const BoundarySet* = nullptr);
+mesh::Expected<Result> audit(const Problem&, const Options&, Result&&, Timing*);
 bool pcg(const Problem&,
          const Options&,
          Level&,
