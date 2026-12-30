@@ -49,8 +49,7 @@ std::vector<Layer> extra_stackup;
 std::string board_xml(const std::vector<Layer>& layers) {
     std::ostringstream o;
     o << "<?xml version=\"1.0\"?>\n<IPC-2581 revision=\"C\"><Ecad><CadData>\n";
-    for (const auto& l : layers)
-    {
+    for (const auto& l : layers) {
         // An empty side omits the attribute entirely (missing mark).
         o << "<Layer name=\"" << l.name << "\" layerFunction=\"" << l.function << '"';
         if (!l.side.empty())
@@ -93,7 +92,8 @@ void write(const fs::path& p, const std::string& text) {
 }
 std::string last_messages;
 // Runs the production CLI; returns its exit status and the numeric layers bottom-up.
-int import_board(const std::string& label, const std::vector<Layer>& layers,
+int import_board(const std::string& label,
+                 const std::vector<Layer>& layers,
                  std::vector<Numeric>& numeric) {
     const char* build = std::getenv("CHIPCAE_BINARY_DIR");
     if (!build) {
@@ -140,8 +140,8 @@ int import_board(const std::string& label, const std::vector<Layer>& layers,
     for (std::sregex_iterator it(json.begin(), json.end(), entry), end; it != end; ++it) {
         const double t = std::stod((*it)[2]);
         const auto at = static_cast<std::size_t>(it->position());
-        numeric.push_back({(*it)[1], z, z + t, last_value("material", from, at),
-                           last_value("metal", from, at)});
+        numeric.push_back(
+            {(*it)[1], z, z + t, last_value("material", from, at), last_value("metal", from, at)});
         from = at + static_cast<std::size_t>(it->length());
         z += t;
     }
@@ -157,7 +157,8 @@ int import_board(const std::string& label, const std::vector<Layer>& layers,
     return status;
 }
 // A rejected board must exit non-zero with INPUT_INVALID and the specific orientation reason.
-void expect_rejected(const std::string& label, const std::vector<Layer>& layers,
+void expect_rejected(const std::string& label,
+                     const std::vector<Layer>& layers,
                      const std::string& reason) {
     std::vector<Numeric> got;
     const int status = import_board(label, layers, got);
@@ -170,7 +171,8 @@ void expect_rejected(const std::string& label, const std::vector<Layer>& layers,
 bool close(double a, double b) {
     return std::abs(a - b) <= 1e-12 * std::max(1.0, std::max(std::abs(a), std::abs(b)));
 }
-void expect_order(const std::string& label, const std::vector<Numeric>& got,
+void expect_order(const std::string& label,
+                  const std::vector<Numeric>& got,
                   const std::vector<Numeric>& want) {
     require(got.size() == want.size(), label + ": layer count");
     for (std::size_t i = 0; i < std::min(got.size(), want.size()); ++i)
@@ -195,8 +197,8 @@ int main() {
                                      {"B.Cu", "BOTTOM", "SIGNAL", "", .004},
                                      {"B.Mask", "BOTTOM", "SOLDERMASK", "LPI", .008}};
     require(import_board("asym_top_first", asym, got) == 0, "asym_top_first: import exit 0");
-    expect_order("asym_top_first", got,
-                 {{"B.Cu", 0, 4e-6}, {"Core", 4e-6, 44e-6}, {"F.Cu", 44e-6, 50e-6}});
+    expect_order(
+        "asym_top_first", got, {{"B.Cu", 0, 4e-6}, {"Core", 4e-6, 44e-6}, {"F.Cu", 44e-6, 50e-6}});
     if (!got.empty())
         require(got.back().name == "F.Cu", "asym_top_first: TOP copper is the +z outer layer");
 
@@ -204,7 +206,8 @@ int main() {
     const std::vector<Layer> asym_rev = {asym[4], asym[3], asym[2], asym[1], asym[0]};
     require(import_board("asym_bottom_first", asym_rev, got) == 0,
             "asym_bottom_first: import exit 0");
-    expect_order("asym_bottom_first", got,
+    expect_order("asym_bottom_first",
+                 got,
                  {{"B.Cu", 0, 4e-6}, {"Core", 4e-6, 44e-6}, {"F.Cu", 44e-6, 50e-6}});
 
     // 3. Symmetric thicknesses: only the layer names can reveal the orientation.
@@ -212,8 +215,8 @@ int main() {
                                     {"Core", "INTERNAL", "DIELECTRIC", "FR4", .040},
                                     {"B.Cu", "BOTTOM", "SIGNAL", "", .006}};
     require(import_board("sym_top_first", sym, got) == 0, "sym_top_first: import exit 0");
-    expect_order("sym_top_first", got,
-                 {{"B.Cu", 0, 6e-6}, {"Core", 6e-6, 46e-6}, {"F.Cu", 46e-6, 52e-6}});
+    expect_order(
+        "sym_top_first", got, {{"B.Cu", 0, 6e-6}, {"Core", 6e-6, 46e-6}, {"F.Cu", 46e-6, 52e-6}});
 
     // 4. Conservation across listing order: same layers, thicknesses, materials and metals.
     std::vector<Numeric> top_first, bottom_first;
@@ -223,12 +226,12 @@ int main() {
     if (!top_first.empty())
         require(close(top_first.back().z1, 50e-6), "conservation: total thickness 50 um");
     for (std::size_t i = 0; i < std::min(top_first.size(), bottom_first.size()); ++i)
-        require(top_first[i].name == bottom_first[i].name &&
-                    close(top_first[i].z1 - top_first[i].z0,
-                          bottom_first[i].z1 - bottom_first[i].z0) &&
-                    top_first[i].material == bottom_first[i].material &&
-                    top_first[i].metal == bottom_first[i].metal && !top_first[i].material.empty(),
-                "conservation: layer " + std::to_string(i) + " identical in both listings");
+        require(
+            top_first[i].name == bottom_first[i].name &&
+                close(top_first[i].z1 - top_first[i].z0, bottom_first[i].z1 - bottom_first[i].z0) &&
+                top_first[i].material == bottom_first[i].material &&
+                top_first[i].metal == bottom_first[i].metal && !top_first[i].material.empty(),
+            "conservation: layer " + std::to_string(i) + " identical in both listings");
     for (const auto& n : top_first)
         require((n.name == "Core") == n.metal.empty(),
                 "conservation: copper metal only on copper layers (" + n.name + ")");
@@ -239,13 +242,16 @@ int main() {
             layers[i].side = sides[i];
         return layers;
     };
-    expect_rejected("both_ends_top", with_sides(sym, {"TOP", "INTERNAL", "TOP"}),
-                    "both end layers are marked");
-    expect_rejected("internal_end", with_sides(sym, {"TOP", "INTERNAL", "INTERNAL"}),
+    expect_rejected(
+        "both_ends_top", with_sides(sym, {"TOP", "INTERNAL", "TOP"}), "both end layers are marked");
+    expect_rejected("internal_end",
+                    with_sides(sym, {"TOP", "INTERNAL", "INTERNAL"}),
                     "end layers must be marked TOP and BOTTOM");
-    expect_rejected("missing_end", with_sides(sym, {"TOP", "INTERNAL", ""}),
+    expect_rejected("missing_end",
+                    with_sides(sym, {"TOP", "INTERNAL", ""}),
                     "end layers must be marked TOP and BOTTOM");
-    expect_rejected("unknown_side", with_sides(sym, {"TOP", "INTERNAL", "BACK"}),
+    expect_rejected("unknown_side",
+                    with_sides(sym, {"TOP", "INTERNAL", "BACK"}),
                     "unsupported Layer/@side value 'BACK'");
     const std::vector<Layer> switch_back = {{"L1", "TOP", "SIGNAL", "", .006},
                                             {"D1", "INTERNAL", "DIELECTRIC", "FR4", .020},
@@ -256,7 +262,8 @@ int main() {
                                             {"L4", "BOTTOM", "SIGNAL", "", .006}};
     expect_rejected("switch_back", switch_back, "switch back");
     // A lone copper layer has no base dielectric and fails material mapping first.
-    expect_rejected("single_layer", {{"Core", "TOP", "DIELECTRIC", "FR4", .040}},
+    expect_rejected("single_layer",
+                    {{"Core", "TOP", "DIELECTRIC", "FR4", .040}},
                     "a single stack layer cannot identify two outer sides");
     {
         std::vector<Numeric> none;
@@ -267,12 +274,13 @@ int main() {
 
     // 6. Legacy compatibility: no TOP/BOTTOM mark anywhere keeps the source order. Orientation
     //    of such boards is UNVERIFIED and never counts as formal acceptance.
-    require(import_board("legacy_all_internal",
-                         with_sides(asym, {"INTERNAL", "INTERNAL", "INTERNAL", "INTERNAL",
-                                           "INTERNAL"}),
-                         got) == 0,
-            "legacy_all_internal: import exit 0");
-    expect_order("legacy_all_internal", got,
+    require(
+        import_board("legacy_all_internal",
+                     with_sides(asym, {"INTERNAL", "INTERNAL", "INTERNAL", "INTERNAL", "INTERNAL"}),
+                     got) == 0,
+        "legacy_all_internal: import exit 0");
+    expect_order("legacy_all_internal",
+                 got,
                  {{"F.Cu", 0, 6e-6}, {"Core", 6e-6, 46e-6}, {"B.Cu", 46e-6, 50e-6}});
 
     // 7. The compatibility path is visibly marked; directed boards carry no mark.
@@ -302,7 +310,8 @@ int main() {
         const auto text = report_text("legacy_no_side");
         require(text.find("\"message\":\"" + exact + "\"") != std::string::npos,
                 "legacy_no_side: exact marker text in defects report");
-        require(text.find("board.xml") == std::string::npos && text.find("test-tmp") == std::string::npos,
+        require(text.find("board.xml") == std::string::npos &&
+                    text.find("test-tmp") == std::string::npos,
                 "legacy_no_side: marker carries no input path");
     }
     import_board("asym_top_first", asym, got);
@@ -312,12 +321,13 @@ int main() {
     // 8. Ambiguous side association is rejected, never guessed.
     //    a) one layer name defined twice with different sides;
     extra_definitions = {{"B.Cu", "TOP", "SIGNAL", "", 0}};
-    expect_rejected("ambiguous_redefinition", sym,
-                    "layer name maps to conflicting Layer/@side definitions");
+    expect_rejected(
+        "ambiguous_redefinition", sym, "layer name maps to conflicting Layer/@side definitions");
     //    b) the same definition repeated with an identical side stays unambiguous.
     extra_definitions = {{"B.Cu", "BOTTOM", "SIGNAL", "", 0}};
     require(import_board("repeated_same_side", sym, got) == 0, "repeated_same_side: exit 0");
-    expect_order("repeated_same_side", got,
+    expect_order("repeated_same_side",
+                 got,
                  {{"B.Cu", 0, 6e-6}, {"Core", 6e-6, 46e-6}, {"F.Cu", 46e-6, 52e-6}});
     extra_definitions.clear();
     //    c) a stackup listing one layer name twice (the import-side multi-match branch) is
