@@ -2,6 +2,7 @@
 
 #include "ImportSourceDialog.hpp"
 
+#include <QCoreApplication>
 #include <QDebug>
 #include <QDir>
 #include <QElapsedTimer>
@@ -18,6 +19,42 @@ QByteArray readFile(const QString& path) {
     if (!file.open(QIODevice::ReadOnly))
         return {};
     return file.readAll();
+}
+// Single-board orientation (D3): the importer carries the machine-readable
+// ORIENTATION_UNVERIFIED marker only in import_layers.json "warnings"; defects.json and
+// stderr stay frozen. Anything unreadable is reported as unverifiable, never as verified.
+QString orientationNoticeFor(const QString& path) {
+    auto tr = [](const char* text) {
+        return QCoreApplication::translate("ImportController", text);
+    };
+    const auto unverifiable = tr("无法核实板方向，不能用于正式验收（%1）");
+    QFile file(path);
+    if (!QFileInfo(path).isFile() || !file.open(QIODevice::ReadOnly))
+        return unverifiable.arg(tr("import_layers.json 缺失或不可读"));
+    Json layers;
+    try {
+        layers = Json::parse(file.readAll().toStdString());
+    } catch (const std::exception&) {
+        return unverifiable.arg(tr("import_layers.json 损坏"));
+    }
+    if (!layers.is_object() || !layers.contains("warnings") || !layers.at("warnings").is_array())
+        return unverifiable.arg(tr("import_layers.json 没有 warnings 列表"));
+    QStringList markers;
+    for (const auto& warning : layers.at("warnings").array_range()) {
+        if (!warning.is_string())
+            continue;
+        const auto text = QString::fromStdString(warning.as<std::string>());
+        if (text.contains("ORIENTATION_UNVERIFIED"))
+            markers << text;
+    }
+    if (markers.isEmpty())
+        return {};
+    const auto raw = markers.join('\n');
+    return (raw.contains("code=NO_SIDE_MARKS")
+                ? tr("板方向未核实：输入没有 TOP/BOTTOM "
+                     "层侧标记，已按源顺序导入；该模型不能用于正式验收")
+                : tr("板方向未核实：已按源顺序导入；该模型不能用于正式验收")) +
+           '\n' + raw;
 }
 // Field checks follow the frozen I3 report contract; additive keys are retained.
 void field(bool valid, const std::string& name) {
@@ -155,6 +192,7 @@ bool ImportController::start(const ImportRequest& request) {
     grade_.clear();
     stderr_.clear();
     error_.clear();
+    orientationNotice_.clear();
     exitCode_ = -1;
     exitStatus_ = QProcess::NormalExit;
     outcome_ = ImportOutcome::Failed;
@@ -282,6 +320,7 @@ void ImportController::complete(int code, QProcess::ExitStatus status) {
     exitStatus_ = status;
     reportCode_.clear();
     grade_.clear();
+    orientationNotice_.clear();
     QStringList diagnostics;
     bool retainStaging = false;
     // Read each protocol file once, while its original path still exists.
@@ -413,6 +452,10 @@ void ImportController::complete(int code, QProcess::ExitStatus status) {
             outcome_ = ImportOutcome::Failed;
         }
     }
+    // Read before staging cleanup; does not change outcome, exit code or report parsing.
+    if (outcome_ == ImportOutcome::Accepted && request_.kind == ImportKind::Ecad)
+        orientationNotice_ =
+            orientationNoticeFor(QFileInfo(staged_[0]).dir().filePath("import_layers.json"));
     if (!diagnostics.isEmpty()) {
         if (!error_.isEmpty())
             error_ += '\n';

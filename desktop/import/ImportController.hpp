@@ -48,6 +48,9 @@ public:
     jsoncons::json importReport() const;
     QString error() const { return error_; }
     QString grade() const { return grade_; }
+    // User-visible single-board orientation blocking notice (Chinese) after an
+    // accepted ECAD import; empty when orientation is verified or not applicable.
+    QString orientationNotice() const { return orientationNotice_; }
 public slots:
     void confirmDefects();
 signals:
@@ -66,7 +69,7 @@ private:
     QStringList staged_, destinations_;
     QByteArray stderr_, report_, importReportBytes_;
     jsoncons::json importReport_ = jsoncons::json::object();
-    QString error_, grade_, reportCode_;
+    QString error_, grade_, reportCode_, orientationNotice_;
     ImportRequest request_;
     ImportOutcome outcome_ = ImportOutcome::None;
     bool busy_ = false, cancelled_ = false;

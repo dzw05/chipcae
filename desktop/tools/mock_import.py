@@ -75,6 +75,10 @@ STACK = json.loads(r'''
 }
 ''')
 
+ORIENTATION_MARK = ("ORIENTATION_UNVERIFIED: code=NO_SIDE_MARKS board=mock "
+                    "layers=TOP_CU:MISSING,BOT_CU:MISSING; source order kept, "
+                    "not valid for formal (RB1) acceptance")
+
 
 def main():
     parser = argparse.ArgumentParser()
@@ -91,6 +95,17 @@ def main():
     pathlib.Path(args.o).write_text(json.dumps({} if mode == "invalid" else STACK))
     if args.polyset:
         pathlib.Path(args.polyset).write_text("mock polyset fixture\n")
+    # Single-board orientation sidecar (import_layers.json next to -o); the default
+    # success mode writes none, which the desktop reports as unverifiable.
+    layers_path = pathlib.Path(args.o).parent / "import_layers.json"
+    if mode == "orient-unverified":
+        layers_path.write_text(json.dumps({"warnings": [ORIENTATION_MARK]}))
+    elif mode == "orient-verified":
+        layers_path.write_text(json.dumps({"warnings": []}))
+    elif mode == "layers-corrupt":
+        layers_path.write_text("{")
+    elif mode == "layers-nolist":
+        layers_path.write_text(json.dumps({"layers": []}))
     if mode == "hang":
         while True:
             time.sleep(1)

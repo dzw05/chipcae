@@ -228,13 +228,18 @@ MainWindow::MainWindow(const QStringList& args,
                 appendLog();
                 if (!importer_->error().isEmpty())
                     importLog->appendPlainText(importer_->error());
+                const auto orientation = importer_->orientationNotice();
+                if (!orientation.isEmpty())
+                    importLog->appendPlainText(orientation);
                 logTimer->stop();
                 cancel->hide();
                 for (auto* action : importBlockedActions_)
                     action->setEnabled(true);
                 if (auto* stack = findChild<chipcae::desktop::StackEditor*>())
                     stack->setEnabled(true);
-                statusBar()->showMessage(replaced ? tr("Import complete") : tr("Import ended"));
+                statusBar()->showMessage(
+                    (replaced ? tr("Import complete") : tr("Import ended")) +
+                    (orientation.isEmpty() ? QString{} : " — " + orientation.section('\n', 0, 0)));
             });
     connect(importer_, &chipcae::desktop::ImportController::userConfirmed, this, [this] {
         statusBar()->showMessage(tr("Defects acknowledged"));
