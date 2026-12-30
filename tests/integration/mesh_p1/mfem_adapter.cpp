@@ -1,5 +1,9 @@
 #include "chipcae/mesh/background/mfem_adapter.hpp"
 
+#ifdef CHIPCAE_ENABLE_KOKKOS
+#include <Kokkos_Core.hpp>
+#endif
+
 #include "chipcae/mesh/cut/plane_cut.hpp"
 #include "runtime.hpp"
 #include "support.hpp"
@@ -17,6 +21,9 @@ int main(int argc, char** argv) {
     (void)argv;
 #endif
     {
+#ifdef CHIPCAE_ENABLE_KOKKOS
+        Kokkos::ScopeGuard guard(argc, argv);
+#endif
         const auto comm = chipcae::Communicator::world();
         auto s = k1::stack();
         auto o = k1::options();

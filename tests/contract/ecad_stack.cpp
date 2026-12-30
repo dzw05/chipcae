@@ -1,11 +1,18 @@
 #include "chipcae/geometry/ecad/ipc2581.hpp"
 #include "chipcae/mesh/background/tensor_grid.hpp"
 
+#ifdef CHIPCAE_ENABLE_KOKKOS
+#include <Kokkos_Core.hpp>
+#endif
+
 #include <algorithm>
 #include <filesystem>
 #include <iostream>
 
 int main(int argc, char** argv) {
+#ifdef CHIPCAE_ENABLE_KOKKOS
+    Kokkos::ScopeGuard guard(argc, argv);
+#endif
     if (argc != 4)
         return 1;
     namespace ecad = chipcae::geometry::ecad;
