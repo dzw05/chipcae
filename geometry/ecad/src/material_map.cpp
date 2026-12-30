@@ -661,7 +661,8 @@ bool apply_material_map_impl(EcadModel& model,
     // (ruling 12-30 20:45): equidistant neighbours with the same mapped ID agree;
     // otherwise the neighbour on the board-interior side (the only side holding
     // other copper) wins, so mirrored or reversed stacks keep the same physical
-    // base. An undecidable tie between different IDs needs an explicit base.
+    // base. An undecidable tie between different IDs needs copper_base@<layer>;
+    // the global copper_base never masks it (ruling 12-30, option B).
     for (std::size_t i = 0; i < model.layers.size(); ++i) {
         auto& layer = model.layers[i];
         if (!layer.copper)
@@ -709,6 +710,12 @@ bool apply_material_map_impl(EcadModel& model,
             layer.material = model.layers[nearest].material;
             continue;
         }
+        if (!conflict.empty()) {
+            if (layer_errors[i].empty())
+                layer_errors[i] = layer.name + " (tried: " + quoted(tried) +
+                                  "; equidistant-base-conflict: " + quoted(conflict) + ")";
+            continue;
+        }
         // A failed neighbour never supplies its source name. Global fallback can
         // supply the base, but that neighbour still makes the entire map fail.
         tried.push_back("copper_base");
@@ -716,10 +723,7 @@ bool apply_material_map_impl(EcadModel& model,
         if (base != bases.end())
             layer.material = base->second;
         else if (layer_errors[i].empty())
-            layer_errors[i] = layer.name + " (tried: " + quoted(tried) +
-                              (conflict.empty() ? std::string{}
-                                                : "; equidistant-base-conflict: " + quoted(conflict)) +
-                              ")";
+            layer_errors[i] = layer.name + " (tried: " + quoted(tried) + ")";
     }
     std::vector<std::string> missing;
     for (auto& entry : layer_errors)

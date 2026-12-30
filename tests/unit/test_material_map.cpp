@@ -170,13 +170,6 @@ static bool copper_base_acceptance() {
         "local_eq");
     run("later neighbour uses mapped id (two passes)", {copper, lower}, neighbours, 0, "lower_eq");
     run("earlier neighbour beats global", {upper, copper}, neighbours, 1, "upper_eq");
-    // Ruling 12-30 20:45: source order never breaks an equidistant tie. Differing
-    // equidistant bases with no interior side fall back to the explicit global base.
-    run("equidistant differing neighbours use explicit global base",
-        {upper, copper, lower},
-        neighbours,
-        1,
-        "global_eq");
     EcadLayer other = copper;
     other.name = "Inner.Cu";
     run("nearer upper neighbour beats farther lower",
@@ -293,11 +286,19 @@ static bool copper_base_acceptance() {
            R"({"copper_base":"base_eq"})",
            "MATERIAL_MAPPING_MISSING: 1 layer(s) unmapped: F.Cu (tried: \"Copper\", "
            "\"layer:F.Cu\", \"copper\")");
+    // Ruling 12-30 (option B): source order never breaks an equidistant tie, and a
+    // global copper_base must not mask an undecidable tie between different bases.
+    reject("equidistant differing neighbours stay missing despite global base",
+           {upper, copper, lower},
+           R"({"copper":"cu","FR4_A":"upper_eq","FR4_B":"lower_eq","copper_base":"global_eq"})",
+           "MATERIAL_MAPPING_MISSING: 1 layer(s) unmapped: F.Cu (tried: \"copper_base@F.Cu\", "
+           "\"layer:Upper\", \"layer:Lower\"; equidistant-base-conflict: "
+           "\"upper_eq\", \"lower_eq\")");
     reject("equidistant differing neighbours without global base are missing",
            {upper, copper, lower},
            R"({"copper":"cu","FR4_A":"upper_eq","FR4_B":"lower_eq"})",
            "MATERIAL_MAPPING_MISSING: 1 layer(s) unmapped: F.Cu (tried: \"copper_base@F.Cu\", "
-           "\"layer:Upper\", \"layer:Lower\", \"copper_base\"; equidistant-base-conflict: "
+           "\"layer:Upper\", \"layer:Lower\"; equidistant-base-conflict: "
            "\"upper_eq\", \"lower_eq\")");
     {
         EcadLayer inner = copper;
@@ -310,7 +311,7 @@ static bool copper_base_acceptance() {
                {outer_top, upper, inner, lower, outer_bot},
                R"({"copper":"cu","FR4_A":"upper_eq","FR4_B":"lower_eq"})",
                "MATERIAL_MAPPING_MISSING: 1 layer(s) unmapped: In1.Cu (tried: \"copper_base@In1.Cu\", "
-               "\"layer:Upper\", \"layer:Lower\", \"copper_base\"; equidistant-base-conflict: "
+               "\"layer:Upper\", \"layer:Lower\"; equidistant-base-conflict: "
                "\"upper_eq\", \"lower_eq\")");
     }
     reject("global reserved key is case sensitive",
