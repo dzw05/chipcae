@@ -776,9 +776,8 @@ int run_assembly(const ImportOptions& options) {
         // the source Layer/@side of the layers that actually entered the numeric stack.
         std::string orientation_unverified;
         if (b["format"].as<std::string>() == "ipc2581") {
-            if (auto reason = orient_ipc_layers(base, board.model,
-                                                root / b["path"].as<std::string>(),
-                                                &orientation_unverified);
+            if (auto reason = orient_ipc_layers(
+                    base, board.model, root / b["path"].as<std::string>(), &orientation_unverified);
                 !reason.empty())
                 return fail("INPUT_INVALID", reason);
             // The stderr warning is emitted only once the import succeeds (below): a rejected
