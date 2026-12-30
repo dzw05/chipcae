@@ -13,6 +13,6 @@ state that same orientation explicitly (B.Cu is the top outer layer, F.Cu the
 bottom one), so the importer still keeps source order and the stack, polyset and
 import report are byte-identical to the frozen board's; only the
 ORIENTATION_UNVERIFIED warning, which the formal A1 gate rejects, disappears.
-The test re-derives the file from the frozen board and compares the import
+The test derives board.xml from the frozen board, checks it equals this file and compares the import
 outputs on every run. Layer names are labels of a synthetic fixture and carry
 no front/back meaning here.

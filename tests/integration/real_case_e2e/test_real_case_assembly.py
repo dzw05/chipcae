@@ -17,16 +17,22 @@ ORIENTATION_EDITS = (('<Layer name="F.Cu" layerFunction="SIGNAL" side="INTERNAL"
                       '<Layer name="B.Cu" layerFunction="SIGNAL" side="TOP"'))
 
 
+def oriented_board_text(source):
+    """The committed data/board_2layer_oriented.xml, derived from the frozen board (two side marks)."""
+    text = (source / LEGACY_BOARD).read_text(encoding="utf-8")
+    for before, after in ORIENTATION_EDITS:
+        assert text.count(before) == 1, before
+        text = text.replace(before, after)
+    return text
+
+
 def assert_oriented_board_equivalent(root, source, importer):
     """The oriented fixture differs from the frozen board only in the two outer Layer/@side marks and
     imports to byte-identical stack and polyset outputs (same layer order, thickness, materials,
     copper geometry and therefore the same top attachment face); only the orientation warning goes."""
-    legacy = (source / LEGACY_BOARD).read_text(encoding="utf-8")
-    expected = legacy
-    for before, after in ORIENTATION_EDITS:
-        assert legacy.count(before) == 1, before
-        expected = expected.replace(before, after)
+    expected = oriented_board_text(source)
     assert (source / ORIENTED_BOARD).read_text(encoding="utf-8") == expected, "oriented fixture drifted"
+    assert (root / "board.xml").read_text(encoding="utf-8") == expected, "board.xml is not the oriented fixture"
     reference = root / "legacy-board"
     reference.mkdir()
     shutil.copyfile(source / LEGACY_BOARD, reference / "board.xml")
@@ -51,7 +57,7 @@ def assembly_params(root, source):
     subprocess.run([generator, str(root), "normal"], check=True, timeout=60)
     # Oriented copy of the frozen board_2layer.xml (see data/README.md): the frozen fixture has only
     # INTERNAL sides, which the formal A1 orientation gate rejects; it is kept unchanged.
-    shutil.copyfile(source / ORIENTED_BOARD, root / "board.xml")
+    (root / "board.xml").write_text(oriented_board_text(source), encoding="utf-8")
     write_json(root / "map.json", {"FR4": "fr4_eq", "copper": "copper"})
     library = read_json(source / "schema/examples/fcbga_demo.materials.json")
     for material in library["materials"]:
@@ -68,9 +74,7 @@ def assembly_params(root, source):
     subprocess.run([importer, str(root / "board.xml"), "-o", str(root / "board.stack.json"),
                     "--polyset", str(root / "board.polyset"), "--material-map", str(root / "map.json")],
                    check=True, timeout=60)
-    assert_oriented_board_equivalent(root, source, importer)
     top = read_json(root / "board.stack.json")["layers"][-1]["name"]
-    assert top == "B.Cu", top
     document = {"schema": "chipcae.assembly/0.1",
                 "board": {"path": "board.xml", "format": "ipc2581", "material_map": "map.json"},
                 "materials": "materials.json", "parts": [
@@ -82,6 +86,17 @@ def assembly_params(root, source):
             "input": str(root / "assembly.json"), "material_map": None, "materials": None,
             "linear": {"preconditioner": "gamg", "rtol": 1e-12},
             "mesh": {"nx": 4, "ny": 4, "levels": 0, "max_ratio": 100, "min_elems_per_layer": 1}}
+
+
+def oriented_assembly_params(root, source):
+    """E2E entry: assembly_params plus the oriented-fixture equivalence checks against the frozen board."""
+    params = assembly_params(root, source)
+    if params is None:
+        return None
+    assert_oriented_board_equivalent(root, source, os.environ["CHIPCAE_IMPORT_EXE"])
+    top = read_json(root / "board.stack.json")["layers"][-1]["name"]
+    assert top == "B.Cu", top
+    return params
 
 
 def assert_parts_are_boxes(parts):
@@ -122,4 +137,4 @@ def inspect_assembly(record, folder):
 
 
 if __name__ == "__main__":
-    raise SystemExit(run_synthetic("assembly", source_root(), assembly_params, inspect_assembly))
+    raise SystemExit(run_synthetic("assembly", source_root(), oriented_assembly_params, inspect_assembly))
