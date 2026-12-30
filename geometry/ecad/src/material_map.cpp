@@ -657,7 +657,11 @@ bool apply_material_map_impl(EcadModel& model,
         layer_errors[i] = entry + ")";
     }
     // Resolve bases only after every dielectric has its mapped ID. Scan original
-    // indices, including failed dielectrics; ties select the larger (lower) index.
+    // indices, including failed dielectrics. Source order never breaks a tie
+    // (ruling 12-30 20:45): equidistant neighbours with the same mapped ID agree;
+    // otherwise the neighbour on the board-interior side (the only side holding
+    // other copper) wins, so mirrored or reversed stacks keep the same physical
+    // base. An undecidable tie between different IDs needs an explicit base.
     for (std::size_t i = 0; i < model.layers.size(); ++i) {
         auto& layer = model.layers[i];
         if (!layer.copper)
@@ -669,22 +673,41 @@ bool apply_material_map_impl(EcadModel& model,
             layer.material = base->second;
             continue;
         }
-        std::size_t nearest = model.layers.size(), distance = model.layers.size();
-        for (std::size_t j = 0; j < model.layers.size(); ++j) {
-            if (model.layers[j].copper)
-                continue;
-            const auto d = i > j ? i - j : j - i;
-            if (d <= distance) {
-                nearest = j;
-                distance = d;
-            }
+        const std::size_t none = model.layers.size();
+        std::size_t above = none, below = none;
+        for (std::size_t d = 1; d < model.layers.size() && above == none && below == none; ++d) {
+            if (i >= d && !model.layers[i - d].copper)
+                above = i - d;
+            if (i + d < model.layers.size() && !model.layers[i + d].copper)
+                below = i + d;
         }
-        if (nearest != model.layers.size()) {
-            tried.push_back("layer:" + model.layers[nearest].name);
-            if (mapped[nearest]) {
-                layer.material = model.layers[nearest].material;
+        std::size_t nearest = above != none ? above : below;
+        std::vector<std::string> conflict;
+        if (above != none && below != none) {
+            tried.push_back("layer:" + model.layers[above].name);
+            tried.push_back("layer:" + model.layers[below].name);
+            const bool both = mapped[above] && mapped[below];
+            if (both && model.layers[above].material == model.layers[below].material) {
+                layer.material = model.layers[above].material;
                 continue;
             }
+            bool copper_above = false, copper_below = false;
+            for (std::size_t j = 0; j < model.layers.size(); ++j)
+                if (j != i && model.layers[j].copper)
+                    (j < i ? copper_above : copper_below) = true;
+            if (copper_above != copper_below) {
+                nearest = copper_above ? above : below;
+            } else {
+                nearest = none;
+                if (both)
+                    conflict = {model.layers[above].material, model.layers[below].material};
+            }
+        } else if (nearest != none) {
+            tried.push_back("layer:" + model.layers[nearest].name);
+        }
+        if (nearest != none && mapped[nearest]) {
+            layer.material = model.layers[nearest].material;
+            continue;
         }
         // A failed neighbour never supplies its source name. Global fallback can
         // supply the base, but that neighbour still makes the entire map fail.
@@ -693,7 +716,10 @@ bool apply_material_map_impl(EcadModel& model,
         if (base != bases.end())
             layer.material = base->second;
         else if (layer_errors[i].empty())
-            layer_errors[i] = layer.name + " (tried: " + quoted(tried) + ")";
+            layer_errors[i] = layer.name + " (tried: " + quoted(tried) +
+                              (conflict.empty() ? std::string{}
+                                                : "; equidistant-base-conflict: " + quoted(conflict)) +
+                              ")";
     }
     std::vector<std::string> missing;
     for (auto& entry : layer_errors)

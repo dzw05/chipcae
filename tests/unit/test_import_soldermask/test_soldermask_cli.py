@@ -96,13 +96,12 @@ class SoldermaskCLI(unittest.TestCase):
             self.assertEqual(mask["material"], "mask_eq")
             self.assertLessEqual(abs(mask["thickness"] / 1e-5 - 1), 1e-12)
         self.assertEqual(layers[1]["material"], "core_eq")
-        self.assertEqual(layers[-2]["material"], "mask_eq")
+        self.assertEqual(layers[-2]["material"], "core_eq")
         for restored, prior in zip(layers[1:-1], original):
             self.assertEqual(restored["name"], prior["name"])
             self.assertEqual(restored["kind"], prior["kind"])
             self.assertAlmostEqual(restored["thickness"], prior["thickness"], delta=1e-15)
-            if prior["name"] != "B.Cu":
-                self.assertEqual(restored["material"], prior["material"])
+            self.assertEqual(restored["material"], prior["material"])
 
     def assert_defect_delta(self, products, baseline):
         report = document(products, "import_report.json")
@@ -247,7 +246,7 @@ class SoldermaskCLI(unittest.TestCase):
         self.assertEqual([layer["name"] for layer in layers],
                          ["F.Mask", "F.Cu", "Core", "B.Cu", "B.Mask"])
         self.assertEqual(layers[1]["material"], "core_eq")
-        self.assertEqual(layers[-2]["material"], "mask_eq")
+        self.assertEqual(layers[-2]["material"], "core_eq")
         self.assert_no_masks(products)
 
     def test_raw_fixture_preserves_b_confirmation_and_removes_mask_defects(self):
