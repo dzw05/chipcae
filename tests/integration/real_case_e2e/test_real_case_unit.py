@@ -766,22 +766,27 @@ class AssemblyChecks(ContractTest):
 
 
 class OrientationGate(ContractTest):
-    def test_single_board_layer_report_marker_is_noted(self):
+    def test_single_board_layer_report_decides_b1(self):
         path = self.root / "import_layers.json"
         marker = ("ORIENTATION_UNVERIFIED: code=NO_SIDE_MARKS board=<unnamed> layers=F.Cu:INTERNAL; "
                   "source order kept, not valid for formal (RB1) acceptance")
         write_json(path, {"warnings": [marker], "layers": []})
-        self.assertEqual(driver._board_orientation_note(path), "board orientation unverified: " + marker)
+        ok, reason = driver._check_board_orientation(path)
+        self.assertIs(ok, False)
+        self.assertTrue(reason.startswith("B1: board orientation unverified"), reason)
+        self.assertTrue(reason.endswith(marker), reason)
         write_json(path, {"warnings": [], "layers": []})
-        self.assertIsNone(driver._board_orientation_note(path))
+        self.assertEqual(driver._check_board_orientation(path), (True, None))
         for name, content in (("absent.json", None), ("corrupt.json", '{"warnings": ['),
-                              ("no_list.json", json.dumps({"warnings": "x"})), ("array.json", "[]")):
+                              ("no_list.json", json.dumps({"warnings": "x"})),
+                              ("no_key.json", json.dumps({"layers": []})), ("array.json", "[]")):
             with self.subTest(name=name):
                 target = self.root / name
                 if content is not None:
                     target.write_text(content)
-                self.assertTrue(driver._board_orientation_note(target).startswith(
-                    "board orientation unverifiable"))
+                ok, reason = driver._check_board_orientation(target)
+                self.assertIs(ok, False)
+                self.assertTrue(reason.startswith("B1: board orientation unverifiable"), reason)
 
     def test_defects_report_marker_decides_formal_acceptance(self):
         path = self.root / "defects.json"
@@ -1760,6 +1765,15 @@ elif name == 'fake-import':
                                 'message': 'ORIENTATION_UNVERIFIED: no TOP/BOTTOM Layer/@side mark; '
                                            'source order kept, not valid for formal (RB1) acceptance',
                                 'defects': []})
+    if '--assembly' not in args and mode != 'no_layer_report':
+        # Same place and key as chipcae-import's single-board layer report (import_layers.json).
+        warnings = ([] if mode != 'board_orientation_unverified' else
+                    ['ORIENTATION_UNVERIFIED: code=NO_SIDE_MARKS board=<unnamed> '
+                     'layers=F.Cu:INTERNAL,Core:INTERNAL,B.Cu:INTERNAL; source order kept, not '
+                     'valid for formal (RB1) acceptance'])
+        write(arg('-o').parent / 'import_layers.json', {'warnings': warnings, 'layers': []})
+        if mode == 'bad_layer_report':
+            (arg('-o').parent / 'import_layers.json').write_text('{"warnings": [')
     if '--polyset' in args:
         shutil.copyfile(root / 'board.polyset', arg('--polyset'))
 elif name == 'fake-preview':
@@ -2288,7 +2302,7 @@ class DriverControlFlow(ContractTest):
         with self.subTest(part="readiness and applicability"):
             self.assertTrue(record["readiness"]["ready"], record["notes"])
             self.assertEqual(set(record["checks"]),
-                             {"C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10",
+                             {"C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10", "B1",
                               "W1", "W2", "W3", "W4", "W5"})
         with self.subTest(part="primary runs then W3 W4 W5 each once at np1"):
             outputs = [Path(c["args"][c["args"].index("--out") + 1]) for c in self.calls("solve")]
@@ -2430,7 +2444,7 @@ class DriverControlFlow(ContractTest):
         self.assertTrue(any("SOLVE_EXE" in d["reason"] for d in record["needs_attention"]),
                         record["needs_attention"])
         self.assertEqual(set(record["checks"]),
-                         {"C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10",
+                         {"C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10", "B1",
                           "W1", "W2", "W3", "W4", "W5"})
         self.assert_femvem_pending_checks(record)
         self.assertEqual(record["verdict"], "fail")
@@ -2969,6 +2983,27 @@ raise SystemExit(driver.main(sys.argv[2:]))
                 self.assertTrue(any(note.startswith("A1: defects report") for note in record["notes"]),
                                 record["notes"])
                 self.persisted(record)
+
+    def test_formal_single_board_requires_verified_orientation_b1(self):
+        # B1: only a verified board orientation passes; unverified, missing or corrupt fail,
+        # with a readable reason in the record and vv_result notes.
+        self.prepare_thermal_only()
+        for mode, start in (("board_orientation_unverified", "B1: board orientation unverified"),
+                            ("no_layer_report", "B1: board orientation unverifiable"),
+                            ("bad_layer_report", "B1: board orientation unverifiable")):
+            with self.subTest(mode=mode):
+                os.environ["REALCASE_TEST_MODE"] = mode
+                record = self.invoke("thermal")
+                self.assertIs(record["checks"]["B1"], False, record["notes"])
+                self.assertEqual(record["verdict"], "fail")
+                self.assertEqual(record["exit_code"], 1)
+                self.assertTrue(any(note.startswith(start) for note in record["notes"]), record["notes"])
+                self.persisted(record)
+        os.environ["REALCASE_TEST_MODE"] = "ok"
+        record = self.invoke("thermal")
+        self.assertIs(record["checks"]["B1"], True, record["notes"])
+        self.assertFalse(any(note.startswith("B1:") for note in record["notes"]), record["notes"])
+        self.persisted(record)
 
     def test_missing_weld_count_is_failure_even_if_assembly_w_is_unready(self):
         self.prepare_thermal_only()
@@ -5059,9 +5094,9 @@ class FemVemContracts(ContractTest):
 
     def test_femvem_check_applicability_preserves_assembly_rule(self):
         common = ["C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10"]
-        for kind, ready, extra in (("thermal", False, []),
-                                   ("warpage", False, ["W1", "W2", "W3", "W4", "W5"]),
-                                   ("warpage", True, ["W1", "W2", "W3", "W4", "W5"]),
+        for kind, ready, extra in (("thermal", False, ["B1"]),
+                                   ("warpage", False, ["B1", "W1", "W2", "W3", "W4", "W5"]),
+                                   ("warpage", True, ["B1", "W1", "W2", "W3", "W4", "W5"]),
                                    ("assembly", False, ["A1", "A2", "A3"]),
                                    ("assembly", True, ["A1", "A2", "A3", "W1", "W2", "W4"])):
             with self.subTest(kind=kind, ready=ready):

@@ -597,24 +597,34 @@ def _check_orientation(defects_path: Path) -> tuple[bool, str | None]:
     return True, None
 
 
-def _board_orientation_note(layers_path: Path) -> str | None:
-    """Single-board formal runs: report an unverified board orientation.
+def _check_board_orientation(layers_path: Path) -> tuple[bool, str | None]:
+    """B1: a formal single-board run needs a verified board orientation.
 
-    chipcae-import keeps the defects report and stderr of a single IPC-2581 board in their legacy
-    bytes and records ORIENTATION_UNVERIFIED only in the "warnings" of import_layers.json (next to
-    -o). The single-board check set has no import-orientation check, so this only returns the note
-    for the record; an absent or unreadable layer report is noted as unverifiable as well.
+    chipcae-import keeps the defects report and stderr of a single IPC-2581 board in their
+    legacy (frozen) bytes and records ORIENTATION_UNVERIFIED in the "warnings" of
+    import_layers.json next to -o. A board whose orientation is unverified, or whose layer
+    report is missing, unreadable or lacks a warnings list, is not valid for formal (RB1)
+    acceptance; the returned reason is written to the record notes and vv_result notes.
     """
+    def invalid(reason: str) -> tuple[bool, str]:
+        return False, (f"B1: board orientation unverifiable, layer report {layers_path.name} {reason}; "
+                       "not valid for formal (RB1) acceptance")
+
     try:
-        warnings = json.loads(layers_path.read_text(encoding="utf-8")).get("warnings")
-    except (OSError, UnicodeDecodeError, ValueError, AttributeError) as exc:
-        return (f"board orientation unverifiable: {layers_path.name} unreadable "
-                f"({exc.__class__.__name__}); not valid for formal (RB1) acceptance")
-    if not isinstance(warnings, list):
-        return (f"board orientation unverifiable: {layers_path.name} has no warnings list; "
-                "not valid for formal (RB1) acceptance")
-    marked = [w for w in warnings if isinstance(w, str) and ORIENTATION_UNVERIFIED in w]
-    return "board orientation unverified: " + marked[0] if marked else None
+        report = json.loads(layers_path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return invalid("is missing")
+    except (OSError, UnicodeDecodeError) as exc:
+        return invalid(f"is unreadable ({exc.__class__.__name__})")
+    except ValueError:
+        return invalid("is not valid JSON")
+    if not isinstance(report, dict) or not isinstance(report.get("warnings"), list):
+        return invalid("lacks a warnings list")
+    marked = [w for w in report["warnings"] if isinstance(w, str) and ORIENTATION_UNVERIFIED in w]
+    if marked:
+        return False, ("B1: board orientation unverified, not valid for formal (RB1) acceptance: "
+                       + marked[0])
+    return True, None
 
 
 class _UsageError(ValueError):
@@ -939,6 +949,8 @@ _SECTION_KEYS = {
 
 def _check_names(kind, w_ready, mechanics="fvm.solid"):
     names = [f"C{i}" for i in range(1, 11)]
+    if kind != "assembly":
+        names.append("B1")
     if kind == "warpage":
         names.extend(f"W{i}" for i in range(1, 6))
     if kind == "assembly":
@@ -1743,7 +1755,8 @@ def _pipeline(record, folder, kind, params, resolved, nps, repeat, source_root, 
         _stage_error(record, imported, folder)
         return
     if kind != "assembly":
-        orientation_note = _board_orientation_note(inputs / "import_layers.json")
+        oriented, orientation_note = _check_board_orientation(inputs / "import_layers.json")
+        _merge_check(record, "B1", oriented)
         if orientation_note:
             record["notes"].append(orientation_note)
     case = _case(params)

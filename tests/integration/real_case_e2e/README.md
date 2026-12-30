@@ -72,6 +72,7 @@ F-1130 thermal loads, Rigid321, Jacobi with rtol=1e-12, T_ref=298.15 and a
 | W4 | Separate synthetic warpage/assembly run; valid FVM thermal/solid checks, uniform T_ref fields/summary and exactly zero U/warpage |
 | W5 | Synthetic noncut warpage FEM comparison, relative difference <= 0.05 |
 | A1/A2/A3 | Assembly bodies/weld count/defects, material membership and applicable check results |
+| B1 | Thermal and warpage (single board): board orientation verified; `import_layers.json` `warnings` without `ORIENTATION_UNVERIFIED`; an unverified orientation or a missing, unreadable or malformed layer report fails |
 
 A3 aggregates the finalized common, assembly and applicable mechanical checks.
 An evaluated failure, including C9 or C10, makes A3 false. Required checks
