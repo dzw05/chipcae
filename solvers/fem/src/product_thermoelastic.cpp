@@ -1095,6 +1095,10 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
             KSPConvergedReason reason{};
             PetscInt continued_iterations = -1; // #583: total over bounded restarts, if any
             int true_restarts = 0; // D3-RED: diagnostic copy of the restart count
+            // D3-RED diagnostics only: effective rtol and the true residual ratio of the
+            // first solve, before any true-residual restart.
+            double rtol_diag = std::numeric_limits<double>::quiet_NaN();
+            double true_first_diag = std::numeric_limits<double>::quiet_NaN();
             PetscReal ksp_residual{}, true_residual{};
             std::optional<vk::ColgmgHighArRecord> colagg;
             std::string column_diag;
@@ -1209,6 +1213,7 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
                 }
                 const double rtol_eff = p.rtol.value_or(kRtol);
                 const int max_iter_eff = p.max_iter.value_or(kMaxIterations);
+                rtol_diag = rtol_eff;
                 if (!std::isfinite(rtol_eff) || rtol_eff <= 0)
                     return Error{"vem/input", "rtol must be finite and positive"};
                 if (max_iter_eff < 1)
@@ -1294,6 +1299,7 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
                                         << "\n";
                             };
                             record_segment(0);
+                            true_first_diag = true_ratio();
                             int restarts = 0;
                             while (segment > 0 && restarts < restart_budget &&
                                    total < max_iter_eff && true_ratio() > rtol_eff) {
@@ -1387,8 +1393,14 @@ mesh::Expected<Result> solve_impl(const fvm::FvGrid& grid,
             solver_diag += column_diag;
             // D3-RED diagnostic only: true-residual restarts taken after the first solve
             // (0 = first solve already met rtol). Does not alter any solver decision.
-            if (!colagg)
-                solver_diag += " true_restarts=" + std::to_string(true_restarts);
+            if (!colagg) {
+                std::ostringstream extra;
+                extra.imbue(std::locale::classic());
+                extra << std::setprecision(std::numeric_limits<double>::max_digits10)
+                      << " true_restarts=" << true_restarts << " rtol_eff=" << rtol_diag
+                      << " true_residual_first=" << true_first_diag;
+                solver_diag += extra.str();
+            }
             if (colagg) {
                 std::ostringstream extra;
                 extra.imbue(std::locale::classic());

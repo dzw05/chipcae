@@ -563,6 +563,15 @@ void true_restarts() {
         require(!raw.empty() && raw.find_first_not_of("0123456789") == std::string::npos,
                 "true_restarts must be a non-negative integer: " + raw);
         require(got.reason > 0, "successful solve has positive reason");
+        require(values.contains("rtol_eff") && std::stod(values.at("rtol_eff")) == rtol,
+                "rtol_eff must echo the case rtol: " + text);
+        require(values.contains("true_residual_first"), "missing true_residual_first: " + text);
+        const double first = std::stod(values.at("true_residual_first"));
+        require(std::isfinite(first) && first >= 0, "true_residual_first must be finite: " + text);
+        if (raw == "0")
+            require(first <= rtol, "no restart implies the first solve met rtol: " + text);
+        else
+            require(first > rtol, "a restart implies the first solve missed rtol: " + text);
         const double true_ratio = std::stod(values.at("true_residual"));
         require(std::isfinite(true_ratio) && true_ratio <= rtol,
                 "true residual ratio must meet case rtol: " + text);
