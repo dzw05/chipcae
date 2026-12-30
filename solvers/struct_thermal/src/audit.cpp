@@ -2,6 +2,7 @@
 #include "source.hpp"
 
 #include <cmath>
+#include <limits>
 #include <numeric>
 
 namespace chipcae::solvers::struct_thermal::detail {
@@ -124,26 +125,49 @@ mesh::Expected<Result> audit(const Problem& p, const Options& o, Result&& r, Tim
                 auto i = pos[d];
                 const Field& axis = *axes[d];
                 const double area = width[(d + 1) % 3] * width[(d + 2) % 3];
-                const double g = area / (.5 * width[d] / conductivity(c, d));
-                if (i == 0) {
-                    auto bc = faces[2 * d];
-                    double conductance =
-                        bc.kind == BoundaryKind::adiabatic
-                            ? 0
-                            : area / (.5 * width[d] / conductivity(c, d) +
-                                      (bc.kind == BoundaryKind::convective ? 1 / bc.h : 0));
-                    const double delta = u - (bc.temperature_K - p.bottom_K);
+                const double half = .5 * width[d] / conductivity(c, d);
+                const double g = area / half;
+                auto boundary = [&](std::size_t side) {
+                    const auto& bc = faces[side];
+                    const bool robin = bc.kind == BoundaryKind::convective;
+                    const double conductance = bc.kind == BoundaryKind::adiabatic
+                                                   ? 0
+                                                   : area / (half + (robin ? 1 / bc.h : 0));
+                    const double ambient = bc.temperature_K - p.bottom_K;
+                    const double delta = u - ambient;
                     const double q = conductance * delta;
-                    if (bc.kind == BoundaryKind::convective)
-                        local.max_robin_error_W = std::max(
-                            local.max_robin_error_W, std::abs(q - area * bc.h * (delta - q / g)));
-                    exterior[2 * d][d == 0   ? c % (ny * nz)
-                                    : d == 1 ? pos[0] * nz + pos[2]
-                                             : c / nz] = q;
+                    double rise = u;
+                    if (robin) {
+                        // Split the drop by resistance, independently of q. Form the smaller
+                        // drop by scaling, never by subtracting nearly equal temperatures.
+                        const long double film = 1.L / bc.h;
+                        const bool strong = film < half;
+                        const long double ratio = strong ? film / half : half / film;
+                        const long double jump = static_cast<long double>(u) - ambient;
+                        const long double large = jump / (1 + ratio);
+                        const long double small = large * ratio;
+                        const long double solid_drop = strong ? large : small;
+                        const long double film_drop = strong ? small : large;
+                        const auto solid_err = std::abs(q - area * (solid_drop / half));
+                        const auto film_err = std::abs(q - area * (film_drop * bc.h));
+                        const double error = std::isfinite(solid_err) && std::isfinite(film_err)
+                                                 ? double(std::max(solid_err, film_err))
+                                                 : std::numeric_limits<double>::infinity();
+                        local.max_robin_error_W = std::max(local.max_robin_error_W, error);
+                        rise = double(strong ? ambient + film_drop : u - solid_drop);
+                    } else if (o.face) {
+                        rise = u - q / g;
+                    }
+                    const auto index = d == 0   ? c % (ny * nz)
+                                       : d == 1 ? pos[0] * nz + pos[2]
+                                                : c / nz;
+                    exterior[side][index] = q;
                     a.cell_W[c] += q;
                     if (o.face)
-                        o.face({c, d, int(2 * d + 1), u - q / g, q, 0});
-                }
+                        o.face({c, d, int(side + 1), rise, q, 0});
+                };
+                if (i == 0)
+                    boundary(2 * d);
                 if (i + 2 < axis.size()) {
                     const auto t = c + step[d];
                     auto [v, q, back] = interior(c, d, i, area, g);
@@ -154,23 +178,7 @@ mesh::Expected<Result> audit(const Problem& p, const Options& o, Result&& r, Tim
                     if (o.face)
                         o.face({c, d, 0, v, q, back});
                 } else {
-                    auto bc = faces[2 * d + 1];
-                    double conductance =
-                        bc.kind == BoundaryKind::adiabatic
-                            ? 0
-                            : area / (.5 * width[d] / conductivity(c, d) +
-                                      (bc.kind == BoundaryKind::convective ? 1 / bc.h : 0));
-                    const double delta = u - (bc.temperature_K - p.bottom_K);
-                    const double q = conductance * delta;
-                    if (bc.kind == BoundaryKind::convective)
-                        local.max_robin_error_W = std::max(
-                            local.max_robin_error_W, std::abs(q - area * bc.h * (delta - q / g)));
-                    exterior[2 * d + 1][d == 0   ? c % (ny * nz)
-                                        : d == 1 ? pos[0] * nz + pos[2]
-                                                 : c / nz] = q;
-                    a.cell_W[c] += q;
-                    if (o.face)
-                        o.face({c, d, int(2 * d + 2), u - q / g, q, 0});
+                    boundary(2 * d + 1);
                 }
             }
             double defect = std::abs(a.cell_W[c]);

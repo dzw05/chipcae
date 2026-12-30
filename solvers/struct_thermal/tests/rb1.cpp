@@ -52,6 +52,53 @@ struct BoundaryHalo : HaloExchange {
         return std::make_unique<Plan>(*this, b, local.bind(b, nx, ny));
     }
 };
+// One 10 mm slab with its opposite face fixed at 300 K. For the original
+// empty-boundary API the convective face is always +z.
+static bool robin_slab(int side, double h, Operator op) {
+    Problem p;
+    const int wall = side < 0 ? 5 : side;
+    Triple size{.5, .5, .5};
+    size[wall / 2] = .01;
+    p.x = {0, size[0]};
+    p.y = {0, size[1]};
+    p.z = {0, size[2]};
+    p.materials = {{Tensor::scalar, {.1, .1, .1}}};
+    p.material = {0};
+    p.sources = {{{0, 0, 0}, size, 1000}};
+    p.h = h;
+    if (side >= 0) {
+        p.boundaries.assign(6, {BoundaryKind::adiabatic, 0, 0});
+        p.boundaries[wall ^ 1] = {BoundaryKind::fixed, 300, 0};
+        p.boundaries[wall] = {BoundaryKind::convective, 300, h};
+    }
+    Options options;
+    options.op = op;
+    int hits = 0;
+    double rise = 0, power = 0;
+    options.face = [&](const Face& f) {
+        if (f.side == wall + 1) {
+            ++hits;
+            rise = f.rise;
+            power = f.out_W;
+        }
+    };
+    auto result = solve(p, options);
+    // Parallel paths to the two sinks. Derive the film drop from the heat split.
+    const double expected = 1000 / (2 + 20 / h);
+    std::cout << "slab side=" << side << " h=" << h << " op=" << int(op) << " ";
+    if (!result) {
+        std::cout << result.error().path << ": " << result.error().reason << std::endl;
+        return false;
+    }
+    const auto& r = result.value();
+    std::cout << "robin_W=" << r.balance.max_robin_error_W << " global_W=" << r.balance.global_W
+              << std::endl;
+    return hits == 1 && std::abs(power - expected) < 1e-9 &&
+           std::abs(.25 * h * rise - expected) < 1e-8 &&
+           std::abs(5 * r.rise.at(0) + expected - 1000) < 1e-9 &&
+           r.balance.max_robin_error_W < 1e-8 && std::abs(r.balance.global_W) < 1e-9;
+}
+
 int main(int argc, char** argv) {
     Kokkos::ScopeGuard guard(argc, argv);
     Problem p;
@@ -71,6 +118,10 @@ int main(int argc, char** argv) {
         std::cout << "R3 " << name << (ok ? " PASS" : " FAIL") << std::endl;
         failures += !ok;
     };
+    for (auto op : {Operator::stencil, Operator::sparse, Operator::matrix_free})
+        for (double h : {1000., 1e7, 1e8})
+            for (int side = -1; side < 6; ++side)
+                expect(robin_slab(side, h, op), "Robin slab");
     // Compare counts without constructing axes or allocating the 2^64 cells.
     expect(!detail::matches_cell_count(1u << 22, 1u << 21, 1u << 21, 0),
            "reject wrapped cell count");
