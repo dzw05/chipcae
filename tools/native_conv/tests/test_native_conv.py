@@ -1,4 +1,5 @@
 """CLI tests: catch reordered tokens, fabricated physics and lost provenance."""
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -55,10 +56,11 @@ class ConverterTests(unittest.TestCase):
         self.assertTrue(all(x['status']=='PENDING-§6' for x in r['pending']))
 
     def test_fixture_prefix_bytes(self):
-        fixture = subprocess.run(['git','-C','/workspace/chipcae','show',
-            '18561c706d591f5323010f28ab6bc9838532d805:jobmgr/screen_ledger/fixtures/native-three-cell.input.native'],
-            capture_output=True, check=True).stdout
+        fixture = (Path(__file__).resolve().parents[3] / 'solvers' / 'struct_thermal' /
+                   'tests' / 'fixtures' / 'native-three-cell.input.native').read_bytes()
         self.assertEqual(len(fixture), 111)
+        self.assertEqual(hashlib.sha256(fixture).hexdigest(),
+                         'b4d1cbc0fded0f471d89b45de61d6de202108b916871b1e69056c343d4108613')
         mapped = 'chipcae.mapped-problem/1 scalar 3 1 1 0 1 2 3 0 1 0 1 1 1 1 1 0 0 0 0 0 0 0'
         p, root = self.run_conv(mapped)
         self.assertEqual(p.returncode, 0, p.stderr)
