@@ -323,7 +323,7 @@ for boundary in BOUNDARIES:
 
 
 def _decision(reply):
-    return (reply.get("status"), reply.get("attempt_id"), reply.get("code"))
+    return (reply.get("status"), reply.get("attempt_id"), reply.get("code"), reply.get("call_state"))
 
 
 # Failures after the reservation is durable but before handoff is authorised: the attempt
@@ -360,6 +360,7 @@ for boundary in ("input-snapshot", "intent", "execution-request"):
         first = s.cmd(fixtures.command())
         if first.get("status") == "rejected" or not first.get("attempt_id"):
             raise AssertionError("durable reservation answered as rejected: %r" % (first,))
+        subset(first, {"call_state": "CALL_UNKNOWN"}, "frozen reply")
         frozen = dict(reserved=1, busy=True, call_state="CALL_UNKNOWN", dispatches=0,
                       real_entries=0, spent_total=0, debit_transactions=0)
         s.observe(**frozen)
@@ -383,16 +384,11 @@ for boundary in ("handoff", "process-identity"):
             first = s.cmd(fixtures.command())
             if first.get("status") == "rejected" or not first.get("attempt_id"):
                 raise AssertionError("uncertain execution answered as rejected: %r" % (first,))
+            # Check ordinary reopen before the reply assertion so S1 red is observable.
             s.observe(reserved=1, busy=True, call_state="CALL_UNKNOWN")
             equal(_decision(s.cmd(fixtures.command())), _decision(first), "same request replay")
-            before = s.rpc("observe")
-            # A handoff record that linked before its directory sync failed is durable, so a
-            # restart may see it; it must never add a launch or release the reservation.
-            s.rpc("close")
-            s.rpc("open", root=str(s.root / "ledger"), recover_only=True)
-            after = s.rpc("observe")
-            if after["dispatches"] > 1 or after["real_entries"] != before["real_entries"]:
-                raise AssertionError("restart added execution: %r -> %r" % (before, after))
+            after = s.reopen()
+            subset(first, {"call_state": "CALL_UNKNOWN"}, "frozen reply")
             subset(after, {"reserved": 1, "busy": True, "call_state": "CALL_UNKNOWN"},
                    "frozen after restart")
             equal(_decision(s.cmd(fixtures.command())), _decision(first),
