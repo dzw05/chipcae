@@ -322,6 +322,8 @@ Json Ledger::attempt_reply(const Json& c, const Json& a) const {
     auto r = envelope(c, text(a, "status"));
     for (const auto* k : {"attempt_id", "attempt_no", "generation", "run_id"})
         r[k] = a.at(k);
+    if (a.contains("call_state"))
+        r["call_state"] = a.at("call_state");
     if (a.contains("result_id"))
         r["result_id"] = a.at("result_id");
     return r;
@@ -654,6 +656,7 @@ Json Ledger::accept(const Json& c) {
     a["run_id"] = jobmgr::make_run_id();
     a["process_instance"] = jobmgr::make_run_id();
     a["status"] = "accepted";
+    a["call_state"] = "CALL_UNKNOWN";
     Json cmd = canonical_command(c);
     cmd.erase("case");
     a["command_hash"] = digest("command", cmd);
@@ -683,7 +686,7 @@ Json Ledger::accept(const Json& c) {
     auto reply = envelope(c, "accepted");
     // The reservation reply is durable and replayed verbatim. No verified start
     // exists yet, even when launch succeeds; never imply that execution is known.
-    reply["call_state"] = "CALL_UNKNOWN";
+    reply["call_state"] = a.at("call_state");
     for (const auto* k : {"attempt_id", "attempt_no", "generation", "run_id"})
         reply[k] = a[k];
     Json record = Json::object();
@@ -701,6 +704,7 @@ Json Ledger::accept(const Json& c) {
         next["reserved_cells"] = 0;
         next["spent_cells"] = 0;
         next["call_state"] = "NOT_CALLED";
+        next["attempt"]["call_state"] = "NOT_CALLED";
         next["attempt"]["status"] = "cancelled";
         next["attempt"]["dispatch_closed"] = true;
         next["busy"] = false;
@@ -726,6 +730,7 @@ Json Ledger::accept(const Json& c) {
         back["reserved_cells"] = 0;
         back["spent_cells"] = 0;
         back["call_state"] = "NOT_CALLED";
+        back["attempt"]["call_state"] = "NOT_CALLED";
         back["attempt"]["status"] = "rejected";
         back["attempt"]["dispatch_closed"] = true;
         back["busy"] = false;
@@ -844,6 +849,7 @@ void Ledger::settle(const Json& e) {
     next["reserved"] = 0;
     next["spent"] = 1;
     next["call_state"] = "CALLED";
+    next["attempt"]["call_state"] = "CALLED";
     next["spent_total"] = next["spent_total"].as<std::uint64_t>() + 1;
     next["debit_transactions"] = next["debit_transactions"].as<std::uint64_t>() + 1;
     commit(next, "consumption");
