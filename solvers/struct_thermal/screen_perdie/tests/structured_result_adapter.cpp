@@ -1,6 +1,5 @@
-#include <chipcae/solvers/struct_thermal/screen_perdie/structured_result_adapter.hpp>
-
 #include <Kokkos_Core.hpp>
+#include <chipcae/solvers/struct_thermal/screen_perdie/structured_result_adapter.hpp>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -29,7 +28,8 @@ int main() try {
         {8, "D2", "L2", "silicon", "Si-B", {x[1], y[0], z[0]}, {x[2], y[3], z[1]}},
         {7, "D1", "L1", "silicon", "Si-A", {x[0], y[0], z[0]}, {x[1], y[3], z[1]}}};
     const std::vector<Source> sources{{"D1", 6, {}}, {"D2", 0, {}}};
-    const StructuredResultViewV1 input{x, y, z, rise, watts, reference, ambient, cell, region, sources};
+    const StructuredResultViewV1 input{
+        x, y, z, rise, watts, reference, ambient, cell, region, sources};
     auto a = normalize_structured_result(input);
     check(a.field.has_value(), "failed original analytic input");
     const auto& f = *a.field;
@@ -47,9 +47,9 @@ int main() try {
     auto b = normalize_structured_result(moved);
     check(b.field.has_value(), "changed field");
     const auto d = diagnose_supplied_snapshots(f.view(), b.field->view(), "D1");
-    check(d.diagnostic && near(d.diagnostic->peak_delta_K, 15) &&
-              d.diagnostic->old_point_delta_K && near(*d.diagnostic->old_point_delta_K, -5) &&
-              d.diagnostic->additional_solves == 0 && d.diagnostic->status == "UNVERIFIED",
+    check(d.diagnostic && near(d.diagnostic->peak_delta_K, 15) && d.diagnostic->old_point_delta_K &&
+              near(*d.diagnostic->old_point_delta_K, -5) && d.diagnostic->additional_solves == 0 &&
+              d.diagnostic->status == "UNVERIFIED",
           "old point and peak deltas");
 
     // Every rejection uses an unchanged valid input except for the named defect.

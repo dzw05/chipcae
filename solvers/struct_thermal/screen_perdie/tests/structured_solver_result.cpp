@@ -1,8 +1,7 @@
-#include <chipcae/solvers/struct_thermal/screen_perdie/structured_result_adapter.hpp>
-#include <chipcae/solvers/struct_thermal/thermal.hpp>
-
 #include <Kokkos_Core.hpp>
 #include <algorithm>
+#include <chipcae/solvers/struct_thermal/screen_perdie/structured_result_adapter.hpp>
+#include <chipcae/solvers/struct_thermal/thermal.hpp>
 #include <cmath>
 #include <iostream>
 #include <sstream>
@@ -49,9 +48,8 @@ int main() try {
     if (!f.field)
         throw std::runtime_error(f.error.code + " " + f.error.reason);
     const auto& normalized = *f.field;
-    if (!std::ranges::all_of(normalized.temperature, [&](double t) {
-            return std::abs(t - expected) <= 1e-8;
-        }))
+    if (!std::ranges::all_of(normalized.temperature,
+                             [&](double t) { return std::abs(t - expected) <= 1e-8; }))
         throw std::runtime_error("adapter changed real solve temperature");
     double power = 0;
     for (const double w : normalized.source_W)

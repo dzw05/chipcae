@@ -84,21 +84,21 @@ Normalized normalize_structured_result(StructuredResultViewV1 input) {
             parts.push_back(std::move(part));
         }
         const FieldViewV1 view{"cc_struct_tpfa/1",
-                              "rise",
-                              input.ambient_K - 273.15,
-                              shape,
-                              input.x_m,
-                              input.y_m,
-                              input.z_m,
-                              input.rise,
-                              volume,
-                              centroid,
-                              cv_region,
-                              part_off,
-                              cv_part,
-                              parts,
-                              regions,
-                              {input.source_W, input.sources}};
+                               "rise",
+                               input.ambient_K - 273.15,
+                               shape,
+                               input.x_m,
+                               input.y_m,
+                               input.z_m,
+                               input.rise,
+                               volume,
+                               centroid,
+                               cv_region,
+                               part_off,
+                               cv_part,
+                               parts,
+                               regions,
+                               {input.source_W, input.sources}};
         result = normalize({"ijk", view, input.reference_K});
     });
     if (failure)
