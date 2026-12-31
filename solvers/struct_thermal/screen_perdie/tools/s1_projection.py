@@ -52,7 +52,7 @@ def _support(parts, path):
     _require(bool(parts), path, "support rows required")
     rows = [_u64(row, path) for row in parts]
     _require(all(a < b for a, b in zip(rows, rows[1:])), path, "strictly ordered part rows required")
-    _require(rows[0] < SUPPORT_LIMIT, path, "first support row exceeds S1 width")
+    _require(rows[-1] < SUPPORT_LIMIT, path, "support row exceeds S1 width")
     return f"part:{rows[0]:016d}"
 
 

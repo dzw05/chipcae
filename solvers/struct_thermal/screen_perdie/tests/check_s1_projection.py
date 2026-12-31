@@ -65,6 +65,12 @@ for invalid in (-1, 1.0, True, 2**64, "1"):
 for invalid in (-1, 1.0, True, 2**64, "1"):
     reject(report, lambda r: r["dies"][0]["candidates"][0].update(parts=[invalid]), "unsigned integer")
 reject(report, lambda r: r["dies"][0]["candidates"][0].update(parts=[10**16]), "S1 width")
+for tail in (10**16, 2**64 - 1):
+    reject(report, lambda r: r["dies"][0]["candidates"][0].update(parts=[5, tail]), "S1 width")
+    reject(report, lambda r: r["probes"][0]["point"].update(parts=[5, tail]), "S1 width")
+fixture["dies"][0]["candidates"][0]["parts"] = [5, 10**16 - 1]
+fixture["probes"][0]["point"]["parts"] = [5, 10**16 - 1]
+assert project(fixture)["dies"][0]["candidates"][0]["support_key"] == "part:0000000000000005"
 reject(report, lambda r: r["dies"][0]["candidates"][0].update(parts=[]), "support rows")
 reject(report, lambda r: r["dies"][0]["candidates"][0].update(parts=[2,1]), "ordered")
 reject(report, lambda r: r["dies"][0]["candidates"][0].update(parts=r["dies"][0]["candidates"][1]["parts"]), "duplicate support")
