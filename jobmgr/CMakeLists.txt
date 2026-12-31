@@ -12,7 +12,7 @@ target_include_directories(chipcae_jobmgr
 target_link_libraries(chipcae_jobmgr PUBLIC chipcae::core)
 chipcae_set_warnings(chipcae_jobmgr)
 
-add_executable(chipcae-jobmgr src/main.cpp)
+add_executable(chipcae-jobmgr src/main.cpp src/screen_adapters.cpp)
 target_link_libraries(chipcae-jobmgr PRIVATE chipcae::jobmgr)
 chipcae_set_warnings(chipcae-jobmgr)
 
@@ -51,4 +51,18 @@ endif()
 if(TARGET chipcae::jobmgr_local)
     target_link_libraries(chipcae-jobmgr PRIVATE chipcae::jobmgr_local)
     target_compile_definitions(chipcae-jobmgr PRIVATE CHIPCAE_JOBMGR_LOCAL=1)
+endif()
+
+add_subdirectory(screen_ledger)
+
+if(CHIPCAE_BUILD_TESTS)
+    add_executable(screen_adapters_negative src/screen_adapters_negative.cpp)
+    target_link_libraries(screen_adapters_negative PRIVATE screen_ledger
+        chipcae::screen_receipt chipcae_screen_native)
+    foreach(scenario digest authorization abnormal tree)
+        add_test(NAME screen_adapters_negative_${scenario}
+            COMMAND screen_adapters_negative ${scenario})
+        set_tests_properties(screen_adapters_negative_${scenario} PROPERTIES
+            LABELS "screen;tierA" TIMEOUT 15)
+    endforeach()
 endif()

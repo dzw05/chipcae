@@ -1,0 +1,19 @@
+{
+  "source": "d962902d4b04ecd1b182a165d296cddc836e88a73c8681355de5fdebea016b28",
+  "input": "6fc9816d3f0f12e393dadac3295f09d575149585f2e522d78309bcd67993aa23",
+  "physics": "49949033fe3f5167d094e7fa8a8a20d39bff2f297eeda2cc6cb563a4bd729453",
+  "selection-mesh": "9a5f944d624c6be73620178650ae9c4bf949c5bcbf50a4b6e7b3d01ff031a319",
+  "preview-A": "4176eb1f5d4f2eb1e181c05f333b90fe2336da7d0a1ddeee617689f73eb4dcc1",
+  "preview-B": "b58c106e8848501fd0454b80fcab0feef04cf76495956530f8d42afda4ab5336",
+  "command-A": "007837882536ba8a352f77db277bcd1699672db5c4633d3325cf357f289424fd",
+  "command-B": "71f6df5131e0e19efab32a5e60688c6cb5ad3c83949e8e769b8de58bf7d7ab49",
+  "background_W": 0.05,
+  "spot_W": 0.03,
+  "D2_W": 0,
+  "package_W": 0.08,
+  "geometry_moment_Wm": [
+    5.23e-06,
+    5.59e-06,
+    4.8e-06
+  ]
+}

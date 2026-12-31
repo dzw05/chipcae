@@ -1,0 +1,32 @@
+set(leaf "@CMAKE_CURRENT_BINARY_DIR@/export-leaf")
+file(MAKE_DIRECTORY "${leaf}")
+file(WRITE "${leaf}/CMakeLists.txt" [=[
+cmake_minimum_required(VERSION 3.28)
+project(verified_submission_leaf LANGUAGES CXX)
+set(CHIPCAE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+add_subdirectory("@CMAKE_CURRENT_SOURCE_DIR@" ledger)
+if(NOT TARGET screen_verified_submission_v1)
+    message(FATAL_ERROR "missing narrow submission target")
+endif()
+add_executable(consumer main.cpp)
+target_link_libraries(consumer PRIVATE screen_verified_submission_v1)
+]=])
+file(WRITE "${leaf}/main.cpp" [=[
+#include "verified_submission_v1.hpp"
+int main(int argc, char**) {
+    if (argc == 42) {
+        auto submission = chipcae::screen::verified_submission_v1::receive(-1, -1);
+        chipcae::screen::verified_submission_v1::authorize_start(submission, -1);
+        chipcae::screen::verified_submission_v1::authorize_start(submission, -1, -1);
+    }
+}
+]=])
+execute_process(COMMAND cmake -S "${leaf}" -B "${leaf}/build" -G Ninja
+    -DCMAKE_BUILD_TYPE=Release RESULT_VARIABLE rc)
+if(NOT rc EQUAL 0)
+    message(FATAL_ERROR "external leaf configure failed: ${rc}")
+endif()
+execute_process(COMMAND cmake --build "${leaf}/build" --target consumer -j2 RESULT_VARIABLE rc)
+if(NOT rc EQUAL 0)
+    message(FATAL_ERROR "external leaf build failed: ${rc}")
+endif()
