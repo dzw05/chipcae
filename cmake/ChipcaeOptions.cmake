@@ -22,6 +22,7 @@ option(CHIPCAE_ENABLE_MUMPS "Enable MUMPS direct solver (optional; dynamic linki
 option(CHIPCAE_ENABLE_ECAD "Enable ECAD import (Clipper2 + Expat)" OFF)
 option(CHIPCAE_ENABLE_PRECICE "Build the v2 preCICE adapter placeholder" OFF)
 option(CHIPCAE_ENABLE_PARTICLES "Link the reserved particle backend into the kernel" OFF)
+option(CHIPCAE_BUILD_SCREEN_TOOLS "Build the screen-case native converter tool (tools/screen_native_process); not installed, not a product entry" OFF)
 
 if(CHIPCAE_BUILD_GUI)
     set(CHIPCAE_ENABLE_QT ON CACHE BOOL "Enable Qt6 (implied by CHIPCAE_BUILD_GUI)" FORCE)
