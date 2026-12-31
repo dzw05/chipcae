@@ -67,6 +67,11 @@ if(CHIPCAE_ENABLE_PYTHON)
 endif()
 
 if(CHIPCAE_BUILD_TESTS)
+    # FVM registers the structured solver only when Kokkos is available.
+    # Register its readout tests alongside that existing numerical target.
+    if(TARGET chipcae::struct_thermal)
+        add_subdirectory(solvers/struct_thermal/screen_perdie)
+    endif()
     add_subdirectory(tests)
 endif()
 
