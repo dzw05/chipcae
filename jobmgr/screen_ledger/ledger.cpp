@@ -191,6 +191,20 @@ void Ledger::commit(Json next, std::string_view boundary) {
         state_ = std::move(next);
     } catch (...) {
         blocked_ = true;
+        // A handoff transaction may have linked before its directory sync failed.
+        // It authorizes a dispatch (not proof that launch ran). While the writer
+        // remains blocked, reflect only the exact, chain-verified visible record
+        // so reopening cannot make an already recorded authorization look new.
+        // Never retry the handoff or release the reservation on this path.
+        if (boundary == "handoff") {
+            try {
+                auto visible = store_.reopen();
+                if (visible == next)
+                    state_ = std::move(visible);
+            } catch (...) {
+                // Unreadable/invalid chain stays blocked; preserve the original failure.
+            }
+        }
         throw;
     }
 }
@@ -667,6 +681,9 @@ Json Ledger::accept(const Json& c) {
     next["queryable"] = false;
     // The accepted request, reservation and attempt allocation have one visibility boundary.
     auto reply = envelope(c, "accepted");
+    // The reservation reply is durable and replayed verbatim. No verified start
+    // exists yet, even when launch succeeds; never imply that execution is known.
+    reply["call_state"] = "CALL_UNKNOWN";
     for (const auto* k : {"attempt_id", "attempt_no", "generation", "run_id"})
         reply[k] = a[k];
     Json record = Json::object();
