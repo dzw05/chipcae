@@ -503,7 +503,7 @@ public:
                 exits.at(text(attempt, "run_id")).at("code").as<int>() == 0;
             // This executor is a single child with no fork/exec API. This fixture
             // proof must never be used as production process-tree containment.
-            verified["tree_clean"] = verified.at("normal_exit");
+            verified["tree_clean"] = verified.at("normal_exit").as<bool>();
             verified["lock_released"] = false;
             const int fd = open((eroot / "resource.lock").c_str(), O_RDWR | O_CLOEXEC);
             if (fd >= 0) {
