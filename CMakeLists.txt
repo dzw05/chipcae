@@ -67,6 +67,8 @@ if(CHIPCAE_ENABLE_PYTHON)
 endif()
 
 if(CHIPCAE_BUILD_TESTS)
+    # The synthetic connections seam is independent of Kokkos material targets.
+    add_subdirectory(material/screen_connections)
     add_subdirectory(tests)
 endif()
 
