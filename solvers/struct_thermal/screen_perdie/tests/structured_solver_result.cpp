@@ -9,7 +9,7 @@
 #include <stdexcept>
 
 namespace solver = chipcae::solvers::struct_thermal;
-namespace read = solver::screen_perdie::v1;
+namespace perdie_read = solver::screen_perdie::v1;
 
 int main() try {
     Kokkos::ScopeGuard guard;
@@ -39,12 +39,12 @@ int main() try {
 
     // Explicit fixture mesh association. Production obtains these IDs from
     // original engineering mapping; this test does not claim such a mapping.
-    const std::vector<read::StructuredCellBindingV1> cells{
+    const std::vector<perdie_read::StructuredCellBindingV1> cells{
         {7, 81}, {7, 22}, {7, 93}, {7, 44}, {7, 15}, {7, 66}};
-    const std::vector<read::StructuredRegionDescriptorV1> regions{
+    const std::vector<perdie_read::StructuredRegionDescriptorV1> regions{
         {7, "D", "L", "test-k", "test-side", {0, 0, 0}, {3, 4, 1}}};
-    const std::vector<read::Source> sources{{"D", 12, {}}};
-    const auto f = read::normalize_structured_result(
+    const std::vector<perdie_read::Source> sources{{"D", 12, {}}};
+    const auto f = perdie_read::normalize_structured_result(
         {p.x, p.y, p.z, r.rise, r.source_W, r.reference_K, p.ambient_K, cells, regions, sources});
     if (!f.field)
         throw std::runtime_error(f.error.code + " " + f.error.reason);
@@ -59,7 +59,7 @@ int main() try {
     if (std::abs(power - 12) > 1e-10)
         throw std::runtime_error("adapter changed real assembled W");
     std::ostringstream report;
-    if (auto error = read::summarize_dies(normalized.view(), {}, report))
+    if (auto error = perdie_read::summarize_dies(normalized.view(), {}, report))
         throw std::runtime_error(error->code + " " + error->reason);
     std::cout << report.str() << '\n';
     if (report.str().find("UNVERIFIED") == std::string::npos)
