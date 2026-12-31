@@ -1,5 +1,7 @@
 #include "CompareView.hpp"
 
+#include "NeighborDie.hpp"
+
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QLabel>
@@ -117,6 +119,70 @@ ValidationResult CompareView::setModel(const QJsonObject& m) {
                 return reject(QString("probe.") + side, "wrong result association");
         }
     }
+    QString neighborText;
+    if (m.contains("neighbor_basis")) {
+        // S4b: optional, architect-signed, field names frozen.
+        if (!m["neighbor_basis"].isObject())
+            return reject("neighbor_basis", "object required");
+        const auto nb = m["neighbor_basis"].toObject();
+        const QStringList keys{"rule", "gap_m", "ties", "status", "reason"};
+        if (nb.size() != keys.size())
+            return reject("neighbor_basis", "exactly rule, gap_m, ties, status, reason");
+        for (const auto& k : keys)
+            if (!nb.contains(k))
+                return reject("neighbor_basis", "exactly rule, gap_m, ties, status, reason");
+        if (nb["rule"] != QString::fromLatin1(kNeighborRule))
+            return reject("neighbor_basis.rule", "unsigned rule");
+        const auto status = nb["status"].toString();
+        if (!nb["ties"].isArray())
+            return reject("neighbor_basis.ties", "array required");
+        const auto ties = nb["ties"].toArray();
+        const bool hasNeighbor = m["neighbor"].isString() && !m["neighbor"].toString().isEmpty();
+        if (m.contains("neighbor") && !m["neighbor"].isString())
+            return reject("neighbor", "identity string required");
+        if (status == "ok") {
+            const auto gap = nb["gap_m"];
+            if (!gap.isDouble() || !std::isfinite(gap.toDouble()) || gap.toDouble() < 0)
+                return reject("neighbor_basis.gap_m", "finite nonnegative metres required");
+            if (!nb["reason"].isNull())
+                return reject("neighbor_basis.reason", "null when ok");
+            if (!hasNeighbor)
+                return reject("neighbor", "identity required when ok");
+            const QByteArray chosen = m["neighbor"].toString().toUtf8();
+            QSet<QString> tieIds;
+            for (auto t : ties) {
+                if (!t.isString() || t.toString().isEmpty() || tieIds.contains(t.toString()))
+                    return reject("neighbor_basis.ties", "distinct identity strings required");
+                tieIds.insert(t.toString());
+                if (t.toString().toUtf8() <= chosen)
+                    return reject("neighbor_basis.ties", "byte-order tie break violated");
+            }
+            neighborText =
+                QString::fromUtf8("几何最近（间距 %1 m）").arg(gap.toDouble(), 0, 'g', 17);
+            if (!ties.isEmpty()) {
+                QStringList others;
+                for (auto t : ties)
+                    others << t.toString();
+                neighborText += QString::fromUtf8("；并列：") + others.join(", ");
+            }
+        } else if (status == "not-in-die" || status == "single-die" || status == "unavailable") {
+            if (!nb["gap_m"].isNull() || !ties.isEmpty() || hasNeighbor)
+                return reject("neighbor_basis", "no neighbor, gap or ties unless ok");
+            const auto reason = nb["reason"];
+            if (status == "unavailable" && (!reason.isString() || reason.toString().isEmpty()))
+                return reject("neighbor_basis.reason", "reason required when unavailable");
+            if (!reason.isNull() && !reason.isString())
+                return reject("neighbor_basis.reason", "string or null");
+            if (status == "not-in-die")
+                neighborText = QString::fromUtf8("不适用：新峰不在 die 内");
+            else if (status == "single-die")
+                neighborText = QString::fromUtf8("无相邻 die");
+            else
+                neighborText = QString::fromUtf8("相邻 die 不可用：") + reason.toString();
+        } else {
+            return reject("neighbor_basis.status", "unknown status");
+        }
+    }
     auto scale = m["scale"].toObject();
     if (m.contains("scale") &&
         (!scale["minimum"].isDouble() || !scale["maximum"].isDouble() ||
@@ -144,6 +210,7 @@ ValidationResult CompareView::setModel(const QJsonObject& m) {
             label(QString(side) + "." + key, m[side].toObject()[key].toString());
     for (auto key : {"oldPoint", "newPeak", "neighbor", "readings"})
         label(key, m[key].toString(), m.contains(key));
+    label("neighborBasis", neighborText, m.contains("neighbor_basis"));
     label("improvement", {}, false);
     label("qualified", {}, false);
     label("temperatureLimitMissing",
@@ -158,13 +225,16 @@ ValidationResult CompareView::setModel(const QJsonObject& m) {
     table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     table->setColumnCount(2);
     table->setHorizontalHeaderLabels({"die_id", "role"});
-    table->setRowCount(static_cast<int>(dies.size()) + (m.contains("neighbor") ? 1 : 0));
+    // With neighbor_basis present, an empty neighbor adds no row (status != ok).
+    const bool neighborRow = m.contains("neighbor") &&
+                             (!m.contains("neighbor_basis") || !m["neighbor"].toString().isEmpty());
+    table->setRowCount(static_cast<int>(dies.size()) + (neighborRow ? 1 : 0));
     int row = 0;
     for (auto d : dies) {
         table->setItem(row, 0, new QTableWidgetItem(d.toObject()["die_id"].toString()));
         table->setItem(row++, 1, new QTableWidgetItem("provided geometry"));
     }
-    if (m.contains("neighbor")) {
+    if (neighborRow) {
         table->setItem(row, 0, new QTableWidgetItem(m["neighbor"].toString()));
         table->setItem(row, 1, new QTableWidgetItem("neighbor identity only"));
     }
