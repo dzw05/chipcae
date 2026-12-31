@@ -4,9 +4,15 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <optional>
 #include <set>
 #include <string>
+#if defined(__APPLE__)
+#include <sys/time.h>
+#endif
+#if defined(__APPLE__) || defined(__linux__)
 #include <sys/resource.h>
+#endif
 using namespace chipcae::material::screen_connections;
 namespace {
 int failures = 0;
@@ -16,6 +22,24 @@ void check(bool value, const std::string& name) {
         ++failures;
         std::cerr << "FAIL " << name << '\n';
     }
+}
+// Darwin reports bytes; Linux reports KiB. Keep the existing whole-KiB field.
+constexpr long rss_kib(long raw, bool bytes) {
+    return bytes ? raw / 1024 : raw;
+}
+std::optional<long> peak_rss_kib() {
+#if defined(__APPLE__) || defined(__linux__)
+    rusage usage{};
+    if (getrusage(RUSAGE_SELF, &usage) != 0 || usage.ru_maxrss < 0)
+        return std::nullopt;
+#if defined(__APPLE__)
+    return rss_kib(usage.ru_maxrss, true);
+#else
+    return rss_kib(usage.ru_maxrss, false);
+#endif
+#else
+    return std::nullopt;
+#endif
 }
 // Independent exact rectangular partition integration. No production geometry calls.
 double area(const std::vector<RectV1>& rects, RectV1 cell) {
@@ -153,7 +177,20 @@ void reject(const std::string& name, InputV1 in, const std::string& reason = {})
         check(r.error == reason, name + " rejection reason");
 }
 } // namespace
-int main() {
+int main(int argc, char** argv) {
+    if (argc == 2 && std::string(argv[1]) == "--rss-units") {
+        check(rss_kib(2048, true) == 2, "darwin-bytes-to-kib");
+        check(rss_kib(2048, false) == 2048, "linux-kib-unchanged");
+        check(rss_kib(1023, true) == 0, "darwin-whole-kib");
+        check(rss_kib(0, false) == 0 && rss_kib(0, true) == 0, "zero");
+        check(rss_kib(std::numeric_limits<long>::max(), true) ==
+                  std::numeric_limits<long>::max() / 1024,
+              "darwin-no-overflow");
+        std::cout << "rss_unit_fixtures failures=" << failures << '\n';
+        return failures == 0 ? 0 : 1;
+    }
+    if (argc != 1)
+        return 1;
     const auto start = std::chrono::steady_clock::now();
     run("continuous", base(), {"V1"}, 2, 0, 2, 4);
     auto in = base();
@@ -399,11 +436,14 @@ int main() {
     in.model.layers[0].thickness_m = std::numeric_limits<double>::max();
     reject("cell-volume-overflow", in);
     check(executed.size() == 79, "coverage manifest: all 79 vectors executed");
-    rusage usage{};
-    getrusage(RUSAGE_SELF, &usage);
+    const auto rss = peak_rss_kib();
     std::cout << "vectors=" << executed.size() << " failures=" << failures << " wall_s="
               << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()
-              << " peak_rss_kib=" << usage.ru_maxrss
-              << " exchange_bytes=0 synthetic_only eligible=false\n";
+              << " peak_rss_kib=";
+    if (rss)
+        std::cout << *rss;
+    else
+        std::cout << "unavailable";
+    std::cout << " exchange_bytes=0 synthetic_only eligible=false\n";
     return failures == 0 ? 0 : 1;
 }
