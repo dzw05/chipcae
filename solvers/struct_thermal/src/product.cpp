@@ -134,12 +134,17 @@ struct NativeSource {
     int face = -1; // -1: volume; otherwise -x,+x,-y,+y,-z,+z.
 };
 struct NativeInput {
-    bool v2 = false, explicit6 = false;
+    bool v2 = false, explicit6 = false, source_geometry = false, compat_srcgeom = false;
     std::array<NativeBoundary, 6> boundaries;
     std::vector<NativeSource> volumes, surfaces;
 };
+struct ReportPoint {
+    Triple physical;
+    std::string provenance;
+};
 struct Frame {
     NativeInput native;
+    std::map<std::string, ReportPoint> report_points;
     Index size;
     Triple boundary{}; // bottom_K, ambient_K, h
     double power_W = 0;
@@ -158,17 +163,22 @@ struct Frame {
             t[d] = std::midpoint(axis[d][q[d]], axis[d][q[d] + 1]);
         return t;
     }
-    std::optional<double> sample(const Die& die, Triple t) const {
+    std::optional<std::size_t> cell_at(const Die& die, Triple t, bool strict = false) const {
         Index q{};
         for (int d = 0; d < 3; ++d) {
             auto& v = axis[d];
-            if (t[d] < v.front() || t[d] >= v.back())
+            if (!std::isfinite(t[d]) || t[d] < v.front() || t[d] >= v.back() ||
+                (strict && std::binary_search(v.begin(), v.end(), t[d])))
                 return {};
             q[d] = std::size_t(std::upper_bound(v.begin(), v.end(), t[d]) - v.begin() - 1);
         }
         if (!die.contains(q))
             return {};
-        return temperature[id(q)];
+        return id(q);
+    }
+    std::optional<double> sample(const Die& die, Triple t, bool strict = false) const {
+        auto c = cell_at(die, t, strict);
+        return c ? std::optional<double>{temperature[*c]} : std::nullopt;
     }
     std::size_t peak(const Die& die) const {
         auto best = id(die.lo);
@@ -285,7 +295,7 @@ Problem problem(Reader& in, Frame& f, std::size_t max_cells) {
     return f.native.v2 ? problem_v2(in, f, max_cells) : problem_v1(in, f, max_cells);
 }
 
-void save(const Frame& f, const char* path) {
+void save_bc6_1(const Frame& f, const char* path) {
     std::ofstream out;
     out.exceptions(std::ios::badbit | std::ios::failbit);
     out.open(path);
@@ -335,6 +345,38 @@ void save(const Frame& f, const char* path) {
         sources(f.native.surfaces);
         out << "end\n";
     }
+    require(out.tellp() >= 0 && std::uintmax_t(out.tellp()) <= max_field_bytes,
+            "saved field exceeds reader size limit");
+    out.close();
+}
+
+void save(const Frame& f, const char* path) {
+    save_bc6_1(f, path);
+    if (!f.native.source_geometry)
+        return;
+    std::ofstream out(path, std::ios::app);
+    out.exceptions(std::ios::badbit | std::ios::failbit);
+    out << std::setprecision(17) << "srcgeom/1\n";
+    auto write = [&](const auto& sources) {
+        for (const auto& source : sources) {
+            out << source.id;
+            for (double x : source.region.lo)
+                out << ' ' << x;
+            for (double x : source.region.hi)
+                out << ' ' << x;
+            out << '\n';
+        }
+    };
+    write(f.native.volumes);
+    write(f.native.surfaces);
+    out << "report_points " << f.report_points.size() << '\n';
+    for (const auto& [id, point] : f.report_points) {
+        out << id;
+        for (double x : point.physical)
+            out << ' ' << x;
+        out << ' ' << point.provenance << '\n';
+    }
+    out << "end\n";
     require(out.tellp() >= 0 && std::uintmax_t(out.tellp()) <= max_field_bytes,
             "saved field exceeds reader size limit");
     out.close();
@@ -408,6 +450,22 @@ Frame load(const char* path, std::size_t max_cells) {
         require(in.token() == "end", "missing segment end");
     } else
         require(!zero_boundary, "zero boundary requires bc6/1");
+    if (!in.eof()) {
+        require(f.native.explicit6 && in.token() == "srcgeom/1", "unknown field segment");
+        auto read = [&](auto& sources) {
+            for (auto& source : sources) {
+                require(in.token() == source.id, "source geometry identity/order mismatch");
+                source.region.lo = in.triple();
+                source.region.hi = in.triple();
+            }
+        };
+        read(f.native.volumes);
+        read(f.native.surfaces);
+        validate_native_sources(f);
+        read_report_points(in, f);
+        require(in.token() == "end", "missing segment end");
+        f.native.source_geometry = true;
+    }
     in.finish();
     return f;
 }
@@ -536,9 +594,12 @@ void run(Frame& f, const Problem& p, const char* output, const Options& o) {
     }
 }
 
-void run(const char* input, const char* output, const Options& o) {
+void run(const char* input, const char* output, const Options& o, bool compat = false) {
     Reader in(input);
     auto f = grid(in, o.max_cells);
+    f.native.compat_srcgeom = compat;
+    require(!compat || f.native.v2, "native compatibility requires v2 explicit6");
+    std::cerr << "native_compat=" << (compat ? "srcgeom/1" : "off") << '\n';
     auto p = problem(in, f, o.max_cells);
     if (std::filesystem::exists(output)) {
         require(std::filesystem::is_regular_file(output) &&
@@ -549,7 +610,7 @@ void run(const char* input, const char* output, const Options& o) {
 }
 
 // Exact comparisons are intentional: these are losslessly serialized input settings.
-const char* revision(const Frame& a, const Frame& b) {
+const char* revision_bc6_1(const Frame& a, const Frame& b) {
     if (!a.native.explicit6 || !b.native.explicit6)
         return "LEGACY_INSUFFICIENT";
     for (std::size_t side = 0; side < 6; ++side) {
@@ -581,6 +642,48 @@ const char* revision(const Frame& a, const Frame& b) {
         power |= it->second.second != source.second;
     }
     return power ? "POWER_REVISION" : "UNCHANGED";
+}
+
+const char* revision(const Frame& a, const Frame& b) {
+    const auto original = revision_bc6_1(a, b);
+    if (std::string_view(original) != "POWER_REVISION" && std::string_view(original) != "UNCHANGED")
+        return original;
+    if (!a.native.source_geometry && !b.native.source_geometry)
+        return original;
+    if (!a.native.explicit6 || !b.native.explicit6)
+        return "LEGACY_INSUFFICIENT";
+    for (std::size_t side = 0; side < 6; ++side) {
+        const auto& x = a.native.boundaries[side];
+        const auto& y = b.native.boundaries[side];
+        if (x.kind != y.kind || x.temperature_K != y.temperature_K || x.h != y.h)
+            return "BOUNDARY_CHANGED";
+    }
+    if (!a.native.source_geometry || !b.native.source_geometry)
+        return "SOURCE_GEOMETRY_INSUFFICIENT";
+    using Identity = std::tuple<std::string, int>;
+    auto inventory = [](const Frame& f) {
+        std::map<std::string, std::pair<Identity, Source>> result;
+        auto add = [&](const auto& sources) {
+            for (const auto& s : sources)
+                result.emplace(s.id, std::make_pair(Identity{s.target_die_id, s.face}, s.region));
+        };
+        add(f.native.volumes);
+        add(f.native.surfaces);
+        return result;
+    };
+    auto x = inventory(a), y = inventory(b);
+    if (x.size() != y.size())
+        return "SOURCE_SET_CHANGED";
+    bool power = false, moved = false;
+    for (const auto& [id, source] : x) {
+        auto it = y.find(id);
+        if (it == y.end() || it->second.first != source.first)
+            return "SOURCE_SET_CHANGED";
+        moved |=
+            it->second.second.lo != source.second.lo || it->second.second.hi != source.second.hi;
+        power |= it->second.second.watts != source.second.watts;
+    }
+    return moved ? "SOURCE_MOVED" : power ? "POWER_REVISION" : "UNCHANGED";
 }
 
 void compare(const Frame& a,
@@ -647,13 +750,45 @@ void compare(const Frame& a,
         point(c);
         std::cout << ',' << next;
         coordinates(b.center(d));
-        std::cout << ',' << next - peak << ',' << report;
-        point(old.report);
+        std::cout << ',' << next - peak << ',';
+        if (a.native.source_geometry) {
+            auto point = a.report_points.find(name);
+            auto t = point == a.report_points.end() ? std::optional<double>{}
+                                                    : a.sample(old, point->second.physical, true);
+            if (t)
+                std::cout << *t;
+            else
+                std::cout << "POINT_MISSING";
+        } else
+            std::cout << report;
+        if (a.native.source_geometry) {
+            // A owns the prior signoff. Never substitute B's signoff or a cell midpoint.
+            auto signed_point = a.report_points.find(name);
+            std::optional<double> before, after;
+            if (signed_point != a.report_points.end()) {
+                before = a.sample(old, signed_point->second.physical, true);
+                after = b.sample(current, signed_point->second.physical, true);
+            }
+            if (before && after) {
+                const double delta = *after - *before;
+                std::cout << ',' << *after << ',' << delta;
+                changed |= std::abs(delta) > threshold;
+            } else {
+                missing = true;
+                std::cout << ",POINT_MISSING,POINT_MISSING";
+            }
+        } else
+            point(old.report);
         const char* affected = name == focus ? "0" : missing ? "UNKNOWN" : changed ? "1" : "0";
         std::cout << ',' << affected << ',' << threshold << ',' << a.power_W << ',' << b.power_W
                   << ',' << old.direction_count << ',' << current.direction_count << ','
                   << revision(a, b) << '\n';
     }
+    const std::string_view classification = revision(a, b);
+    if (!a.native.source_geometry && !b.native.source_geometry &&
+        (classification == "POWER_REVISION" || classification == "UNCHANGED"))
+        std::cerr << "HINT GEOMETRY_UNVERIFIED: both fields lack srcgeom/1; source movement cannot "
+                     "be excluded\n";
 }
 } // namespace
 
@@ -661,15 +796,18 @@ int main(int argc, char** argv) try {
     std::cout << std::setprecision(17);
     Options o;
     if (argc >= 4 && std::string_view(argv[1]) == "solve") {
+        bool compat = false;
         for (int i = 4; i < argc; ++i) {
-            if (std::string_view(argv[i]) == "--max-cells")
+            if (std::string_view(argv[i]) == "--native-compat=srcgeom/1")
+                compat = true;
+            else if (std::string_view(argv[i]) == "--max-cells")
                 o.max_cells = argument<std::size_t>(i, argc, argv);
             else if (i == 4)
                 o.op = parse_operator(argv[i]);
             else
                 throw std::invalid_argument("unknown solve option");
         }
-        run(argv[2], argv[3], o);
+        run(argv[2], argv[3], o, compat);
     } else if (argc >= 5 && std::string_view(argv[1]) == "compare") {
         bool allow = false;
         double threshold = 1e-6;
@@ -688,7 +826,8 @@ int main(int argc, char** argv) try {
         compare(load(argv[2], o.max_cells), load(argv[3], o.max_cells), argv[4], threshold, allow);
     } else
         throw std::invalid_argument(
-            "usage: struct_thermal solve input field [stencil|sparse|matrix-free] [--max-cells N]\n"
+            "usage: struct_thermal solve input field [stencil|sparse|matrix-free] [--max-cells N] "
+            "[--native-compat=srcgeom/1]\n"
             "       struct_thermal compare old_field new_field focus_die [--threshold-K K] "
             "[--allow-boundary-mismatch] [--max-cells N]");
     std::cout.flush();

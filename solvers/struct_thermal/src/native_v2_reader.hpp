@@ -114,6 +114,29 @@ void validate_native_sources(const Frame& f) {
     }
 }
 
+// Optional explicit6 signoff inventory, keyed by existing die ID. Physical metres,
+// strict interior mapping, and an external receipt identifier; never infer a midpoint.
+void read_report_points(Reader& in,
+                        Frame& f,
+                        const char* missing = "missing report point inventory") {
+    require(in.token() == "report_points", missing);
+    auto count = in.index();
+    require(count <= f.dies.size(), "too many report points");
+    in.available(5 * count);
+    std::string previous;
+    while (count--) {
+        auto id = native_id(in);
+        require(previous.empty() || previous < id, "report points must be ordered and unique");
+        previous = id;
+        require(f.dies.contains(id), "unknown report point die");
+        ReportPoint point{in.triple(), std::string(in.token())};
+        require(!point.provenance.empty(), "empty receipt id");
+        auto cell = f.cell_at(f.dies.at(id), point.physical, true);
+        require(cell && *cell == f.dies.at(id).report, "report point/cell mismatch or grid face");
+        require(f.report_points.emplace(id, std::move(point)).second, "duplicate report point");
+    }
+}
+
 Problem problem_v2(Reader& in, Frame& f, std::size_t max_cells) {
     // Keep v1's parser separate and unchanged; validate the same mapping contract.
     const std::string kind(in.token());
@@ -140,6 +163,8 @@ Problem problem_v2(Reader& in, Frame& f, std::size_t max_cells) {
         std::cerr << "方向性未表达、需局部精算或升级 direction_count=" << warning << '\n';
     auto p = std::move(mapped.value());
     native_boundaries(in, f, p);
+    require(!f.native.compat_srcgeom || f.native.explicit6,
+            "native compatibility requires v2 explicit6");
     std::set<std::string> source_ids;
     auto read_sources = [&](bool surface) {
         auto count = in.index();
@@ -164,7 +189,14 @@ Problem problem_v2(Reader& in, Frame& f, std::size_t max_cells) {
     read_sources(true);
     f.direction_count = warning;
     read_dies(in, f, p.direction);
+    if (!in.eof()) {
+        require(f.native.explicit6 && f.native.compat_srcgeom, "trailing data");
+        require(in.token() == "srcgeom/1", "unknown input compatibility segment");
+        read_report_points(in, f, "trailing data");
+        require(in.token() == "end", "missing report point end");
+    }
     in.finish();
+    f.native.source_geometry = f.native.explicit6 && f.native.compat_srcgeom;
     validate_native_sources(f);
     return p;
 }

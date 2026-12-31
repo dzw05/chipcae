@@ -1,0 +1,2 @@
+die_id,old_peak_K,old_x_m,old_y_m,old_z_m,old_hot_now_K,old_hot_delta_K,new_peak_K,new_x_m,new_y_m,new_z_m,peak_delta_K,old_report_K,report_now_K,report_delta_K,affected_neighbor,threshold_K,old_power_W,new_power_W,old_direction_count,new_direction_count,revision_class
+D,310,0.5,0.5,0.5,310.33333333333331,0.33333333333331439,310.33333333333331,0.5,0.5,0.5,0.33333333333331439,310,310.33333333333331,0.33333333333331439,0,9.9999999999999995e-07,30,31,0,0,POWER_REVISION
