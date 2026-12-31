@@ -342,6 +342,11 @@ int main(int argc, char** argv) {
     check(cases >= 41 && assertions > cases, "coverage/nonempty aggregate");
     struct rusage usage{};
     getrusage(RUSAGE_SELF, &usage);
+#if defined(__APPLE__)
+    const double peak_rss_bytes = static_cast<double>(usage.ru_maxrss);
+#else
+    const double peak_rss_bytes = static_cast<double>(usage.ru_maxrss) * 1024.0;
+#endif
     const auto elapsed =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     QJsonObject report{
@@ -349,7 +354,7 @@ int main(int argc, char** argv) {
         {"assertions", assertions},
         {"failures", failures},
         {"wall_seconds", elapsed},
-        {"peak_rss_bytes", static_cast<double>(usage.ru_maxrss) * 1024},
+        {"peak_rss_bytes", peak_rss_bytes},
         {"exchange_bytes", QJsonValue::Null},
         {"exchange_measurement", "UNVERIFIED: no product transport linked"},
         {"subcases", evidence},
