@@ -32,7 +32,7 @@ endfunction()
 
 add_library(chipcae_screen_perdie_v1
     src/field_adapter.cpp src/perdie.cpp src/outside_spot.cpp
-    src/probes.cpp src/risk.cpp src/ordered_output.cpp)
+    src/probes.cpp src/risk.cpp src/ordered_output.cpp src/structured_result_adapter.cpp)
 add_library(chipcae::screen_perdie_v1 ALIAS chipcae_screen_perdie_v1)
 target_compile_features(chipcae_screen_perdie_v1 PUBLIC cxx_std_20)
 target_include_directories(chipcae_screen_perdie_v1 PUBLIC include)
@@ -53,6 +53,29 @@ if(CHIPCAE_BUILD_TESTS)
     target_include_directories(screen_perdie_aggregate PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
     target_link_libraries(screen_perdie_aggregate PRIVATE chipcae::screen_perdie_v1)
     perdie_warnings(screen_perdie_aggregate)
+
+    add_executable(screen_perdie_structured_adapter tests/structured_result_adapter.cpp)
+    target_link_libraries(screen_perdie_structured_adapter PRIVATE chipcae::screen_perdie_v1)
+    perdie_warnings(screen_perdie_structured_adapter)
+    add_test(NAME screen_perdie_structured_adapter
+        COMMAND Python3::Interpreter -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_structured_result_adapter.py"
+            "$<TARGET_FILE:screen_perdie_structured_adapter>")
+    set_tests_properties(screen_perdie_structured_adapter PROPERTIES
+        ENVIRONMENT "OMP_NUM_THREADS=2;OMP_PROC_BIND=false"
+        TIMEOUT 60 LABELS "screen;M3;tierA;numerical")
+
+    if(TARGET chipcae::struct_thermal)
+        add_executable(screen_perdie_structured_solver tests/structured_solver_result.cpp)
+        target_link_libraries(screen_perdie_structured_solver PRIVATE
+            chipcae::struct_thermal chipcae::screen_perdie_v1)
+        perdie_warnings(screen_perdie_structured_solver)
+        add_test(NAME screen_perdie_structured_solver
+            COMMAND screen_perdie_structured_solver)
+        set_tests_properties(screen_perdie_structured_solver PROPERTIES
+            ENVIRONMENT "OMP_NUM_THREADS=2;OMP_PROC_BIND=false"
+            TIMEOUT 60 LABELS "screen;M3;tierA;numerical")
+    endif()
 
     add_test(NAME screen_solve_perdie
         COMMAND Python3::Interpreter -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_output.py"
