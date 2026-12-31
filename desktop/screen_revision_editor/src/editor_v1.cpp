@@ -188,7 +188,11 @@ void RevisionEditorWidget::dispatch(const QJsonObject& incoming) {
         if (valid_ && !preview_request_.isEmpty() &&
             preview_request_ == event["request_id"].toString() &&
             event["generation"].toInt() == generation_ && ports_.canonical_preview) {
-            const auto bytes = ports_.canonical_preview(event["snapshot"].toObject());
+            const auto snapshot = event["snapshot"].toObject();
+            // An accepted receipt must match this exact, nonblank design identity.
+            if (snapshot.value("design_id").toString().trimmed().isEmpty())
+                return;
+            const auto bytes = ports_.canonical_preview(snapshot);
             const auto digest = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex();
             if (!bytes.isEmpty() &&
                 QString::fromLatin1(digest) == event["preview_sha256"].toString()) {
@@ -202,30 +206,54 @@ void RevisionEditorWidget::dispatch(const QJsonObject& incoming) {
     } else if (action == "submit") {
         if (!state_["confirmed"].toBool() || preview_.isEmpty() || !ports_.submit)
             return;
-        submit_request_ =
-            event["request_id"].toString(QUuid::createUuid().toString(QUuid::WithoutBraces));
-        if (submit_request_.isEmpty())
+        const auto id = event.contains("request_id")
+                            ? event["request_id"].toString()
+                            : QUuid::createUuid().toString(QUuid::WithoutBraces);
+        if (id.trimmed().isEmpty())
             return;
-        QJsonObject command{{"request_id", submit_request_},
+        QJsonObject command{{"request_id", id},
                             {"snapshot", preview_["snapshot"]},
                             {"preview_sha256", preview_["preview_sha256"]},
                             {"case", candidate_}};
-        if (submissions_.contains(submit_request_)) {
-            if (submissions_[submit_request_] != command)
+        if (submissions_.contains(id)) {
+            if (submissions_[id] != command)
                 state_["submission_error"] = "REQUEST_CONFLICT";
             return;
         }
-        submissions_.insert(submit_request_, command);
-        submission_generations_.insert(submit_request_, generation_);
-        ports_.submit(command);
+        // PortsV1 has no cross-request ordering token. Await one admission decision.
+        if (!submit_request_.isEmpty()) {
+            state_["submission_error"] = "BUSY";
+            return;
+        }
+        state_.remove("submission_error");
+        submissions_.insert(id, command);
+        submission_generations_.insert(id, generation_);
+        // Bind only a new command, before the port can acknowledge it synchronously.
+        submit_request_ = id;
         state_["submit_calls"] = state_["submit_calls"].toInt() + 1;
         state_["confirmed"] = false;
-    } else if (action == "accepted") {
-        if (submit_request_.isEmpty() || event["request_id"] != submit_request_ ||
-            event["generation"].toInt() != submission_generations_.value(submit_request_) ||
-            event["design_id"] !=
-                submissions_.value(submit_request_)["snapshot"].toObject()["design_id"])
+        ports_.submit(command);
+    } else if (action == "accepted" || action == "submit_reply") {
+        if (submit_request_.isEmpty() || event["request_id"] != submit_request_)
             return;
+        const auto generation = submission_generations_.value(submit_request_);
+        const auto design =
+            submissions_.value(submit_request_).value("snapshot").toObject().value("design_id");
+        if ((event.contains("generation") && event["generation"] != generation) ||
+            (event.contains("design_id") && event["design_id"] != design))
+            return;
+        if (action == "submit_reply") {
+            // Only explicit pre-acceptance refusals close the pending association.
+            if (event["status"] == "BUSY" || event["status"] == "REQUEST_CONFLICT") {
+                submit_request_.clear();
+                state_["submission_error"] = event["status"];
+            }
+            return;
+        }
+        if (!event.contains("generation") || !event.contains("design_id") ||
+            design.toString().isEmpty())
+            return;
+        submit_request_.clear();
         state_["current_version"] = event["design_id"];
         state_["old_field_current"] = false;
         state_["active_field"] = QJsonValue::Null;
