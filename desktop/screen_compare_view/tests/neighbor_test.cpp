@@ -242,8 +242,11 @@ void finiteGapBoundary() {
         check(r.status == "ok" && r.neighbor == "A" && r.gapM == m,
               "M and M minus the smallest subnormal are within range");
     }
-    for (double x : {tiny, std::ldexp(1.0, 969), std::ldexp(1.0, 970),
-                     std::nextafter(std::ldexp(1.0, 970), m), std::ldexp(1.25, 970)})
+    for (double x : {tiny,
+                     std::ldexp(1.0, 969),
+                     std::ldexp(1.0, 970),
+                     std::nextafter(std::ldexp(1.0, 970), m),
+                     std::ldexp(1.25, 970)})
         check(rejected(selectNeighborDie({point("H", -x), a}, "H")),
               "exact M + x exceeds the limit even if display rounds to M");
     check(rejected(selectNeighborDie({origin, point("A", m, 1)}, "H")),
