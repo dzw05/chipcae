@@ -10,6 +10,6 @@ if(CHIPCAE_BUILD_TESTS)
         add_test(NAME native_conv_${suite}
             COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_${suite}.py")
         set_tests_properties(native_conv_${suite} PROPERTIES
-            LABELS "native_conv;tierA;owner:import" TIMEOUT 120)
+            LABELS "native_conv;tierA;module;owner:M1" TIMEOUT 120)
     endforeach()
 endif()

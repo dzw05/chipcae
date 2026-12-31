@@ -6,6 +6,7 @@ include_guard(GLOBAL)
 # file-stem prefixes such as test_import. Keep module codes here, not team names.
 set(_CHIPCAE_TEST_OWNER_PREFIXES
     "M1|geometry/" "M1|kernel/src/import_"
+    "M1|tools/native_conv/"
     "M1|tests/unit/test_ipc2581" "M1|tests/unit/test_odbpp"
     "M1|tests/unit/test_step" "M1|tests/unit/test_assembly"
     "M1|tests/unit/test_repair_policy" "M1|tests/unit/test_import"
