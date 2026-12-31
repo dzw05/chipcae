@@ -79,7 +79,8 @@ int main() try {
     bad.regions = no_side;
     check(!normalize_structured_result(bad).field, "missing explicit material side");
 
-    const Request probe{{"analytic-before", "D1", "design", {0.5, 7, 0.5}, "Si-A"}, "analytic"};
+    const Key probe_key{"analytic-before", "D1", "design", {0.5, 7, 0.5}, "Si-A", "cv-cell/1"};
+    const Request probe{probe_key, "analytic"};
     const auto failure = summarize_dies(f.view(), std::span(&probe, 1), std::cout);
     if (failure)
         throw std::runtime_error(failure->code + " " + failure->reason);
