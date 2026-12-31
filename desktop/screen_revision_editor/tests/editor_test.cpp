@@ -206,6 +206,136 @@ int main(int argc, char** argv) {
         check(widget.observe()["active_field"].isNull() &&
                   !widget.observe()["old_field_current"].toBool(),
               "sealed-preview/old field revoked");
+        // A refused submission must not replace the pending Q3 association.
+        for (const QString mode : {"control", "conflict", "duplicate", "empty", "null"}) {
+            const auto label = "pending-submit/" + mode;
+            int sends = 0;
+            RevisionEditorWidget* target = nullptr;
+            auto test_ports = ports;
+            test_ports.submit = [&](const QJsonObject& command) {
+                ++sends;
+                if (command["request_id"] == "Q2")
+                    target->dispatch({{"action", "accepted"},
+                                      {"request_id", "Q2"},
+                                      {"generation", request["generation"]},
+                                      {"design_id", "V2"}});
+            };
+            RevisionEditorWidget pending(bound, test_ports);
+            target = &pending;
+            auto prepare = [&](const QString& version) {
+                pending.dispatch({{"action", "change_candidate"}});
+                pending.dispatch({{"action", "preview"}, {"request_id", "sealed-preview"}});
+                pending.dispatch(reply(version));
+                pending.dispatch({{"action", "confirm"}});
+                check(pending.observe()["confirmed"].toBool(), label + "/confirmed");
+            };
+            prepare("V2");
+            pending.dispatch({{"action", "submit"}, {"request_id", "Q2"}});
+            check(pending.observe()["current_version"] == "V2", label + "/sync");
+            prepare("V3");
+            pending.dispatch({{"action", "submit"}, {"request_id", "Q3"}});
+            const auto generation = request.value("generation");
+            prepare(mode == "duplicate" ? "V2" : "V4");
+            if (mode != "control") {
+                QJsonValue id("Q2");
+                if (mode == "empty")
+                    id = "";
+                if (mode == "null")
+                    id = QJsonValue::Null;
+                pending.dispatch({{"action", "submit"}, {"request_id", id}});
+            }
+            check(sends == 2, label + "/no-resend");
+            check((pending.observe()["submission_error"] == "REQUEST_CONFLICT") ==
+                      (mode == "conflict"),
+                  label + "/conflict");
+            pending.dispatch({{"action", "accepted"},
+                              {"request_id", "Q3"},
+                              {"generation", generation},
+                              {"design_id", "V3"}});
+            check(pending.observe()["current_version"] == "V3", label + "/async");
+        }
+        // Exercise the first request while the original field is still current.
+        for (const QString mode : {"empty", "conflict", "busy", "sync", "reject"}) {
+            const auto label = "first-submit/" + mode;
+            int sends = 0;
+            RevisionEditorWidget* target = nullptr;
+            auto test_ports = ports;
+            const auto ack = [](QString id, int gen, QString version) {
+                return QJsonObject{{"action", "accepted"},
+                                   {"request_id", id},
+                                   {"generation", gen},
+                                   {"design_id", version}};
+            };
+            const auto first = ack("A", 1, "V2");
+            test_ports.submit = [&](const QJsonObject&) {
+                if (++sends == 1 && mode == "sync") {
+                    check(!target->observe()["confirmed"].toBool() &&
+                              target->observe()["submit_calls"].toInt() == 1,
+                          label + "/registered");
+                    target->dispatch(first);
+                    target->dispatch({{"action", "submit"}, {"request_id", "nested"}});
+                }
+            };
+            RevisionEditorWidget w(bound, test_ports);
+            target = &w;
+            auto prepare = [&](const QString& version) {
+                w.dispatch({{"action", "preview"}, {"request_id", "sealed-preview"}});
+                w.dispatch(reply(version));
+                w.dispatch({{"action", "confirm"}});
+                check(w.observe()["confirmed"].toBool(), label + "/confirmed");
+            };
+            prepare("V2");
+            w.dispatch({{"action", "submit"}, {"request_id", "A"}});
+            if (mode != "sync") {
+                w.dispatch(ack("A", 2, "V2"));
+                w.dispatch({{"action", "change_candidate"}});
+                prepare("V3");
+                if (mode == "busy") {
+                    w.dispatch({{"action", "submit_reply"},
+                                {"request_id", "A"},
+                                {"generation", 2},
+                                {"status", "BUSY"}});
+                    w.dispatch(
+                        {{"action", "submit_reply"}, {"request_id", "A"}, {"status", "duplicate"}});
+                    w.dispatch({{"action", "submit"}, {"request_id", "B"}});
+                    check(w.observe()["submission_error"] == "BUSY", label + "/blocked");
+                } else if (mode == "reject") {
+                    w.dispatch(
+                        {{"action", "submit_reply"}, {"request_id", "A"}, {"status", "BUSY"}});
+                    w.dispatch(first);
+                } else {
+                    w.dispatch({{"action", "submit"}, {"request_id", mode == "empty" ? "" : "A"}});
+                    if (mode == "conflict")
+                        check(w.observe()["submission_error"] == "REQUEST_CONFLICT",
+                              label + "/precedence");
+                }
+                check(w.observe()["active_field"] == "F1" &&
+                          w.observe()["old_field_current"].toBool(),
+                      label + "/before-acceptance");
+                if (mode != "reject")
+                    w.dispatch(first);
+            }
+            check(sends == 1, label + "/one-send");
+            if (mode != "reject") {
+                w.dispatch(first);
+                w.dispatch({{"action", "failed"},
+                            {"request_id", "A"},
+                            {"generation", 1},
+                            {"design_id", "V2"}});
+                check(w.observe()["current_version"] == "V2" &&
+                          w.observe()["active_field"].isNull() &&
+                          !w.observe()["old_field_current"].toBool(),
+                      label + "/retired");
+            }
+            if (mode == "busy" || mode == "reject") {
+                w.dispatch({{"action", "submit"}, {"request_id", "B"}});
+                w.dispatch(ack("B", 2, "V3"));
+                w.dispatch(first);
+                check(sends == 2 && w.observe()["current_version"] == "V3" &&
+                          w.observe()["active_field"].isNull(),
+                      label + "/next-no-rollback");
+            }
+        }
         evidence.append(QJsonObject{{"name", "sealed-preview"},
                                     {"category", "tierA"},
                                     {"executed", true},
@@ -215,6 +345,11 @@ int main(int argc, char** argv) {
     check(cases >= 41 && assertions > cases, "coverage/nonempty aggregate");
     struct rusage usage{};
     getrusage(RUSAGE_SELF, &usage);
+#if defined(__APPLE__)
+    const double peak_rss_bytes = static_cast<double>(usage.ru_maxrss);
+#else
+    const double peak_rss_bytes = static_cast<double>(usage.ru_maxrss) * 1024.0;
+#endif
     const auto elapsed =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     QJsonObject report{
@@ -222,7 +357,7 @@ int main(int argc, char** argv) {
         {"assertions", assertions},
         {"failures", failures},
         {"wall_seconds", elapsed},
-        {"peak_rss_bytes", static_cast<double>(usage.ru_maxrss) * 1024},
+        {"peak_rss_bytes", peak_rss_bytes},
         {"exchange_bytes", QJsonValue::Null},
         {"exchange_measurement", "UNVERIFIED: no product transport linked"},
         {"subcases", evidence},
