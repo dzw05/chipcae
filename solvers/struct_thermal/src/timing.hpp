@@ -1,6 +1,5 @@
 #pragma once
 #include "chipcae/solvers/struct_thermal/thermal.hpp"
-#include "native_boundary.hpp"
 
 #include <chrono>
 #include <limits>
@@ -74,6 +73,5 @@ public:
     }
 };
 
-mesh::Expected<Result>
-solve_impl(const Problem&, const Options&, Timing*, const BoundarySet* = nullptr);
+mesh::Expected<Result> solve_impl(const Problem&, const Options&, Timing*);
 } // namespace chipcae::solvers::struct_thermal::detail

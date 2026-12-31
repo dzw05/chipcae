@@ -9,11 +9,12 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     endif()
 endif()
 
-add_library(chipcae_struct_thermal src/thermal.cpp src/multigrid.cpp src/audit.cpp)
+add_library(chipcae_struct_thermal src/thermal.cpp src/multigrid.cpp src/audit.cpp src/assembly.cpp src/native_adapter.cpp)
 add_library(chipcae::struct_thermal ALIAS chipcae_struct_thermal)
 target_compile_features(chipcae_struct_thermal PUBLIC cxx_std_20)
 target_link_libraries(chipcae_struct_thermal PUBLIC Kokkos::kokkos)
 target_include_directories(chipcae_struct_thermal PUBLIC include ../../schema/include ../../core/include)
+target_include_directories(chipcae_struct_thermal PRIVATE ../../desktop/third_party/jsoncons/include)
 chipcae_set_warnings(chipcae_struct_thermal)
 
 add_executable(struct_thermal_bench src/bench.cpp)
@@ -31,11 +32,15 @@ if(CHIPCAE_BUILD_TESTS)
             LABELS "struct_thermal;numerical;module;owner:M3" TIMEOUT 120
             ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1;OMP_PROC_BIND=false")
     endfunction()
-    foreach(name operators limits mapping)
+    foreach(name operators limits mapping robin_once rejections rb1 assemble_defaults review_0d112d81)
         add_executable(test_struct_${name} tests/${name}.cpp)
         target_link_libraries(test_struct_${name} PRIVATE chipcae::struct_thermal)
         chipcae_set_warnings(test_struct_${name})
-        struct_test(${name} test_struct_${name})
+        if(name STREQUAL "rejections")
+            struct_test(${name} test_struct_${name} $<TARGET_FILE:struct_thermal>)
+        else()
+            struct_test(${name} test_struct_${name})
+        endif()
     endforeach()
     set(CHIPCAE_TRACE_MAPPING_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." CACHE PATH
         "Source tree containing mesh/background/include/chipcae/mesh/background/trace_mapping.hpp")
@@ -97,17 +102,24 @@ if(CHIPCAE_BUILD_TESTS)
     struct_test(native_v2_explicit6 struct_thermal_native_v2_explicit6)
     struct_test(native_v2_explicit6_entry struct_thermal_native_v2_explicit6 entry)
     set(CHIPCAE_RB1_STABLE_IDS_FILE "" CACHE FILEPATH "Signed RB1 stable ID inventory")
+    set(CHIPCAE_RB1_NATIVE_FILE "" CACHE FILEPATH "External RB1 native input (Reader only)")
+    set(CHIPCAE_RB1_NATIVE_SHA256 "" CACHE STRING "External RB1 native input SHA256")
+    if(CHIPCAE_RB1_STABLE_IDS_FILE OR CHIPCAE_RB1_NATIVE_FILE OR CHIPCAE_RB1_NATIVE_SHA256)
+        if(NOT CHIPCAE_RB1_STABLE_IDS_FILE OR NOT CHIPCAE_RB1_NATIVE_FILE OR
+           NOT CHIPCAE_RB1_NATIVE_SHA256)
+            message(FATAL_ERROR "RB1 signed configuration requires inventory, native input and SHA256")
+        endif()
+    endif()
     if(CHIPCAE_RB1_STABLE_IDS_FILE)
         file(SHA256 "${CHIPCAE_RB1_STABLE_IDS_FILE}" rb1_ids_sha)
         if(NOT rb1_ids_sha STREQUAL "b8b360e3a06f15ce86fa48cdc8a0811b0321e2c0eaf4c81b5abcf583f920c6b1")
             message(FATAL_ERROR "RB1 stable ID inventory SHA256 mismatch")
         endif()
-        configure_file("${CHIPCAE_RB1_STABLE_IDS_FILE}" "rb1-stable-ids.md" COPYONLY)
+        set(rb1_inventory "${CHIPCAE_RB1_STABLE_IDS_FILE}")
     else()
-        file(REMOVE "${CMAKE_CURRENT_BINARY_DIR}/rb1-stable-ids.md")
+        set(rb1_inventory "${CMAKE_CURRENT_BINARY_DIR}/rb1-stable-ids.md")
+        file(WRITE "${rb1_inventory}" "")
     endif()
-    set(CHIPCAE_RB1_NATIVE_FILE "" CACHE FILEPATH "External RB1 native input (Reader only)")
-    set(CHIPCAE_RB1_NATIVE_SHA256 "" CACHE STRING "External RB1 native input SHA256")
     if(CHIPCAE_RB1_NATIVE_FILE)
         if(NOT CHIPCAE_RB1_NATIVE_SHA256 STREQUAL "c8fc0a59dc6aa52892cfe901ef378963685530b0c1e6c5edd41b9797b92a4f65")
             message(FATAL_ERROR "RB1 native SHA256 missing or incorrect")
@@ -118,17 +130,44 @@ if(CHIPCAE_BUILD_TESTS)
         endif()
     endif()
     target_compile_definitions(struct_thermal_native_v2_explicit6 PRIVATE
-        RB1_STABLE_IDS_FILE="${CMAKE_CURRENT_BINARY_DIR}/rb1-stable-ids.md"
+        RB1_STABLE_IDS_FILE="${rb1_inventory}"
         RB1_NATIVE_FILE="${CHIPCAE_RB1_NATIVE_FILE}")
     if(CHIPCAE_RB1_STABLE_IDS_FILE)
         struct_test(native_v2_RB1_source_ID_PENDING struct_thermal_native_v2_explicit6 PENDING)
     else()
-        struct_test(native_v2_RB1_inventory_missing cmake
+        struct_test(native_v2_RB1_source_ID_PENDING_unsigned_rejected ${CMAKE_COMMAND}
+            -DEXE=$<TARGET_FILE:struct_thermal_native_v2_explicit6> -DMODE=PENDING
+            -DEXPECT_EXACT=ON
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/rb1_expect_fail.cmake)
+        # #598 native_v2_RB1_inventory_missing kept under #608 PENDING semantics (merge candidate).
+        struct_test(native_v2_RB1_inventory_missing ${CMAKE_COMMAND}
             -Dprogram=$<TARGET_FILE:struct_thermal_native_v2_explicit6>
             -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/rb1_inventory_missing.cmake")
         set_tests_properties(struct_thermal_native_v2_RB1_inventory_missing PROPERTIES
             PASS_REGULAR_EXPRESSION "^-- signed RB1 inventory missing\n$")
     endif()
+    struct_test(native_v2_RB1_PENDING_empty_arg_rejected ${CMAKE_COMMAND}
+        -DEXE=$<TARGET_FILE:struct_thermal_native_v2_explicit6> -DMODE=PENDING -DINV=
+        "-DEXPECT=PENDING: extra arguments rejected"
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/rb1_expect_fail.cmake)
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/rb1-stable-ids-empty.md" "")
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/rb1-stable-ids-forged.md"
+        "| 稳定 die ID | host_si |\n| 显式源 ID | host_si.src.-z.1 |\n")
+    # Each case must exit exactly 1 and print the expected reason (tests/rb1_expect_fail.cmake).
+    foreach(case
+            "missing_inventory_reason|PENDING_REASON|rb1-stable-ids-empty.md|inventory missing .empty. set CHIPCAE_RB1_STABLE_IDS_FILE"
+            "forged_inventory_reason_rejected|PENDING_REASON|rb1-stable-ids-forged.md|only a 0-byte inventory is accepted"
+            "forged_inventory_pending_rejected|PENDING|rb1-stable-ids-forged.md|PENDING: extra arguments rejected")
+        string(REPLACE "|" ";" parts "${case}")
+        list(GET parts 0 case_name)
+        list(GET parts 1 case_mode)
+        list(GET parts 2 case_file)
+        list(GET parts 3 case_expect)
+        struct_test(native_v2_RB1_${case_name} ${CMAKE_COMMAND}
+            -DEXE=$<TARGET_FILE:struct_thermal_native_v2_explicit6> -DMODE=${case_mode}
+            -DINV=${CMAKE_CURRENT_BINARY_DIR}/${case_file} -DEXPECT=${case_expect}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/rb1_expect_fail.cmake)
+    endforeach()
     add_executable(struct_thermal_native_v2_parse tests/native_v2_parse.cpp)
     target_link_libraries(struct_thermal_native_v2_parse PRIVATE chipcae::struct_thermal)
     chipcae_set_warnings(struct_thermal_native_v2_parse)
