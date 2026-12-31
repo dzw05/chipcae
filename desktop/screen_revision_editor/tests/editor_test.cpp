@@ -291,19 +291,20 @@ int main(int argc, char** argv) {
                 w.dispatch({{"action", "change_candidate"}});
                 prepare("V3");
                 if (mode == "busy") {
-                    w.dispatch({{"action", "submit_reply"}, {"request_id", "A"},
-                                {"generation", 2}, {"status", "BUSY"}});
-                    w.dispatch({{"action", "submit_reply"}, {"request_id", "A"},
-                                {"status", "duplicate"}});
+                    w.dispatch({{"action", "submit_reply"},
+                                {"request_id", "A"},
+                                {"generation", 2},
+                                {"status", "BUSY"}});
+                    w.dispatch(
+                        {{"action", "submit_reply"}, {"request_id", "A"}, {"status", "duplicate"}});
                     w.dispatch({{"action", "submit"}, {"request_id", "B"}});
                     check(w.observe()["submission_error"] == "BUSY", label + "/blocked");
                 } else if (mode == "reject") {
-                    w.dispatch({{"action", "submit_reply"}, {"request_id", "A"},
-                                {"status", "BUSY"}});
+                    w.dispatch(
+                        {{"action", "submit_reply"}, {"request_id", "A"}, {"status", "BUSY"}});
                     w.dispatch(first);
                 } else {
-                    w.dispatch({{"action", "submit"},
-                                {"request_id", mode == "empty" ? "" : "A"}});
+                    w.dispatch({{"action", "submit"}, {"request_id", mode == "empty" ? "" : "A"}});
                     if (mode == "conflict")
                         check(w.observe()["submission_error"] == "REQUEST_CONFLICT",
                               label + "/precedence");
@@ -317,8 +318,10 @@ int main(int argc, char** argv) {
             check(sends == 1, label + "/one-send");
             if (mode != "reject") {
                 w.dispatch(first);
-                w.dispatch({{"action", "failed"}, {"request_id", "A"},
-                            {"generation", 1}, {"design_id", "V2"}});
+                w.dispatch({{"action", "failed"},
+                            {"request_id", "A"},
+                            {"generation", 1},
+                            {"design_id", "V2"}});
                 check(w.observe()["current_version"] == "V2" &&
                           w.observe()["active_field"].isNull() &&
                           !w.observe()["old_field_current"].toBool(),
