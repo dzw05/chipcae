@@ -4,6 +4,7 @@
 #include <climits>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <set>
 namespace chipcae::desktop::screen_compare_v1 {
 namespace {
@@ -137,8 +138,8 @@ Big axisGap(double loA, double hiA, double loB, double hiB, int base) {
         return add(bh, bl);
     return sub(bl, bh);
 }
-// Display only: sqrt(b * 2^(2*base)) rounded near double, without under/overflow
-// for wide exponent spans. Never used for ordering or ties.
+// Display only: scaling avoids intermediate overflow. The final result can
+// exceed the finite double range. Never used for ordering or ties.
 double displayGap(const Big& b, int base) {
     if (b.d.empty())
         return 0.0;
@@ -194,8 +195,11 @@ NeighborBasis selectNeighborDie(const std::vector<AssemblyBody>& bAssembly,
     for (auto* d : dies)
         if (!validBox(*d))
             return unavailable("geometry missing or invalid: " + d->bodyId);
-    // Common scale: the smallest binary exponent among all coordinates involved.
-    int base = INT_MAX;
+    // Include the finite binary64 limit (2^53 - 1) * 2^971 in the common scale.
+    std::uint64_t maxMant;
+    int maxExp;
+    split(std::numeric_limits<double>::max(), maxMant, maxExp);
+    int base = maxExp;
     auto note = [&](double x) {
         std::uint64_t m;
         int e;
@@ -213,8 +217,6 @@ NeighborBasis selectNeighborDie(const std::vector<AssemblyBody>& bAssembly,
             note((*b->lo)[k]);
             note((*b->hi)[k]);
         }
-    if (base == INT_MAX)
-        base = 0; // every coordinate is zero
     std::vector<Big> sq;
     for (auto* d : dies) {
         Big s;
@@ -228,12 +230,18 @@ NeighborBasis selectNeighborDie(const std::vector<AssemblyBody>& bAssembly,
     for (std::size_t i = 1; i < dies.size(); ++i)
         if (cmp(sq[i], sq[best]) < 0)
             best = i;
+    // A gap above the limit can still round to a finite display value.
+    const Big limit = shl(maxMant, maxExp - base);
+    if (cmp(sq[best], mul(limit, limit)) > 0)
+        return unavailable("selected die gap exceeds the finite double range");
     std::vector<std::string> at;
     for (std::size_t i = 0; i < dies.size(); ++i)
         if (cmp(sq[i], sq[best]) == 0)
             at.push_back(dies[i]->bodyId);
     std::sort(at.begin(), at.end()); // std::string compares by unsigned byte value
     const double gap = displayGap(sq[best], base);
+    if (!std::isfinite(gap))
+        return unavailable("selected die gap exceeds the finite double range");
     NeighborBasis r{"ok", at.front(), gap, {}, std::nullopt};
     r.ties.assign(at.begin() + 1, at.end());
     return r;

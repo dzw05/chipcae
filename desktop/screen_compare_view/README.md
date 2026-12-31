@@ -48,11 +48,19 @@ Neighbor-die basis (S4b, architect-signed definition)
 selectNeighborDie (NeighborDie.hpp) picks, from the B (candidate) assembly only, the die
 whose closed box has the smallest 3D Euclidean distance to the die owning the c_B cell,
 using the raw box bounds from the assembly file (never mesh cells, centroids, temperatures
-or the A' assembly). Distances are compared without tolerance (squared distance evaluated
-in long double); exact ties break by die_id byte order and the others are listed as ties.
-Status is ok, not-in-die (peak outside a die), single-die (no other die), or unavailable
-(missing ownership, type label or geometry, with a reason). setModel accepts the optional
-frozen neighbor_basis object {rule, gap_m, ties, status, reason} and rejects any other key,
+or the A' assembly). The selector aligns binary64 coordinates to a common power
+of two and compares squared gaps exactly using integers, without a tolerance.
+For exact ties it picks the first die_id in byte order and lists the others in ties.
+Before display conversion, the selector compares the exact minimum squared gap
+with the square of the largest finite binary64 value M, in the same units.
+The limit is inclusive. A minimum above M gives unavailable even if rounding
+would display M. More distant candidates outside the range do not affect this check.
+A representable minimum gives ok. A peak outside a die gives not-in-die, and a
+die with no other die gives single-die. Missing ownership, labels or geometry,
+invalid boxes and nonfinite display results also give unavailable. In that state
+a reason is required, with no neighbor, null gap_m and empty ties.
+setModel accepts the optional frozen neighbor_basis object
+{rule, gap_m, ties, status, reason} and rejects any other key,
 any other rule, a neighbor identity when status is not ok, or ties that violate byte order.
 The neighbor row stays identity only; existing fixtures are unchanged.
 

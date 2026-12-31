@@ -18,6 +18,7 @@ static_assert(sizeof(long double) == sizeof(double), "long double must equal dou
 #endif
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 using namespace chipcae::desktop::screen_compare_v1;
 namespace {
@@ -210,6 +211,55 @@ void exactCompare() {
                                 box("B", "die", {std::ldexp(1.0, -999), -1, -1}, {1, 0, 0})},
                                "H");
     check(w.neighbor == "A" && w.ties.empty() && w.gapM == tiny, "2^-1000 gap handled exactly");
+    // Finite endpoints can have a gap outside the finite binary64 range.
+    const double limit = std::numeric_limits<double>::max();
+    const auto left = box("H", "die", {-limit, 0, 0}, {-limit, 1, 1});
+    const auto far = box("F", "die", {limit, 0, 0}, {limit, 1, 1});
+    const auto overflow = selectNeighborDie({left, far}, "H");
+    check(overflow.status == "unavailable" && overflow.neighbor.empty() && !overflow.gapM &&
+              overflow.ties.empty() && overflow.reason && !overflow.reason->empty(),
+          "unrepresentable selected gap has no neighbor data");
+    const auto mid = box("M", "die", {0, 0, 0}, {0, 1, 1});
+    const auto finite = selectNeighborDie({left, far, mid}, "H");
+    check(finite.status == "ok" && finite.neighbor == "M" && finite.gapM == limit &&
+              finite.ties.empty() && !finite.reason,
+          "a farther overflowing gap does not invalidate the largest finite gap");
+}
+void finiteGapBoundary() {
+    const double m = std::numeric_limits<double>::max();
+    const double tiny = std::numeric_limits<double>::denorm_min();
+    const auto point = [](std::string id, double x, double y = 0, double z = 0) {
+        return box(std::move(id), "die", {x, y, z}, {x, y, z});
+    };
+    const auto a = point("A", m);
+    const auto origin = point("H", 0);
+    const auto rejected = [](const NeighborBasis& r) {
+        return r.status == "unavailable" && r.neighbor.empty() && !r.gapM && r.ties.empty() &&
+               r.reason && !r.reason->empty();
+    };
+    for (double x : {0.0, tiny}) {
+        auto r = selectNeighborDie({point("H", x), a}, "H");
+        check(r.status == "ok" && r.neighbor == "A" && r.gapM == m,
+              "M and M minus the smallest subnormal are within range");
+    }
+    for (double x : {tiny, std::ldexp(1.0, 969), std::ldexp(1.0, 970),
+                     std::nextafter(std::ldexp(1.0, 970), m), std::ldexp(1.25, 970)})
+        check(rejected(selectNeighborDie({point("H", -x), a}, "H")),
+              "exact M + x exceeds the limit even if display rounds to M");
+    check(rejected(selectNeighborDie({origin, point("A", m, 1)}, "H")),
+          "diagonal squared gap M^2 + 1 exceeds the limit");
+    check(rejected(selectNeighborDie({origin, point("A", m, m), point("B", m, 0, m)}, "H")),
+          "out-of-range ties carry no neighbor data");
+    const auto offset = std::ldexp(1.25, 970);
+    auto near = selectNeighborDie({point("H", -offset), a, point("B", 0)}, "H");
+    check(near.status == "ok" && near.neighbor == "B" && near.gapM == offset,
+          "the five-eighths overflow candidate does not hide a finite neighbor");
+    auto sub = selectNeighborDie({origin, point("B", m, m), point("A", tiny)}, "H");
+    check(sub.status == "ok" && sub.neighbor == "A" && sub.gapM == tiny,
+          "a subnormal minimum survives the full exponent span");
+    const double high = std::ldexp(1.0, 1023);
+    check(rejected(selectNeighborDie({point("H", -high), point("A", high)}, "H")),
+          "coordinate exponents above 971 still use nonnegative shifts");
 }
 #ifndef NEIGHBOR_SELECTION_ONLY
 QJsonObject load(const QString& stem) {
@@ -339,6 +389,7 @@ int main(int argc, char** argv) {
         tolerance();
         states();
         exactCompare();
+        finiteGapBoundary();
 #ifndef NEIGHBOR_SELECTION_ONLY
         view();
 #endif
