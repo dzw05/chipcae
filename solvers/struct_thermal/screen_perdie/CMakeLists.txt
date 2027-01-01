@@ -75,6 +75,14 @@ if(CHIPCAE_BUILD_TESTS)
         set_tests_properties(screen_perdie_structured_solver PROPERTIES
             ENVIRONMENT "OMP_NUM_THREADS=2;OMP_PROC_BIND=false"
             TIMEOUT 60 LABELS "screen;M3;tierA;numerical")
+        add_test(NAME screen_perdie_s1_projection
+            COMMAND Python3::Interpreter -B
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_s1_projection.py"
+                "$<TARGET_FILE:screen_perdie_structured_adapter>"
+                "$<TARGET_FILE:screen_perdie_structured_solver>")
+        set_tests_properties(screen_perdie_s1_projection PROPERTIES
+            ENVIRONMENT "OMP_NUM_THREADS=2;OMP_PROC_BIND=false"
+            TIMEOUT 60 LABELS "screen;M3;tierA;numerical")
     endif()
 
     add_test(NAME screen_solve_perdie

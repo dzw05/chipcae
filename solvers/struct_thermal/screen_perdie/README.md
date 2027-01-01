@@ -162,3 +162,26 @@ readback values/hash. If a parent already provides the merged
 a miniature analytic steady conductor and passes its actual result arrays
 through the adapter. These are local numerical/functional tests only and
 do not change engineering acceptance.
+
+### S1 artifact fragment projection
+
+`tools/s1_projection.py::project_report(raw)` projects the numeric output of
+`summarize_dies` into only the `dies` and `probes` fields of the #600
+comparison reader. The result-local native region is an exact unsigned
+integer rendered as ordinary decimal text. Each candidate uses result-local
+`part:` plus 16 decimal digits of its first sorted support row, not its CV
+index. IDs are parsed as integers, never via binary64; oversized support IDs
+and duplicates within one die are rejected. Independent dies and probes may
+refer to the same support row. A complete design-frame probe must carry its
+original key, resolved matching position/side, temperature and origins.
+Unavailable probes and material-correspondence probes are rejected rather
+than inventing a reading or losing resolved-side evidence.
+
+The original numeric report (including its risk and field evidence) must
+remain intact. This projection creates no result metadata, file attachments,
+hashes, acceptance evidence or publication envelope. It is not registered as
+a production source and cannot establish a real engineering comparison.
+Actual project geometry, region/side mapping and immutable result-source
+evidence remain prerequisites. The registered S1 test reads real numeric
+output from the existing analytical adapter and structured steady-solver
+executables; integer boundary and malformed-input cases are schema fixtures.
