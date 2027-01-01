@@ -1,0 +1,149 @@
+{
+  "schema": "pm-score-report/1",
+  "answers": [
+    {
+      "qid": "v1/case1/old_hotspot",
+      "stage": "first",
+      "verdict": "better",
+      "location": "X"
+    },
+    {
+      "qid": "v1/case1/old_hotspot",
+      "stage": "review",
+      "verdict": "worse",
+      "location": "L"
+    },
+    {
+      "qid": "v1/case1/neighbor",
+      "stage": "first",
+      "verdict": "drop",
+      "location": null
+    },
+    {
+      "qid": "v1/case1/neighbor",
+      "stage": "review",
+      "verdict": "keep",
+      "location": null
+    },
+    {
+      "qid": "v1/case1/new_peak",
+      "stage": "review",
+      "verdict": "worse",
+      "location": null
+    },
+    {
+      "qid": "v1/case2/old_hotspot",
+      "stage": "first",
+      "verdict": "better",
+      "location": null
+    },
+    {
+      "qid": "v1/case2/neighbor",
+      "stage": "first",
+      "verdict": "drop",
+      "location": null
+    },
+    {
+      "qid": "v1/case2/new_peak",
+      "stage": "first",
+      "verdict": "unknown",
+      "location": null
+    },
+    {
+      "qid": "v2/case1/old_hotspot",
+      "stage": "first",
+      "verdict": "better",
+      "location": "X"
+    },
+    {
+      "qid": "v2/case1/old_hotspot",
+      "stage": "review",
+      "verdict": "worse",
+      "location": "L"
+    },
+    {
+      "qid": "v2/case1/neighbor",
+      "stage": "first",
+      "verdict": "drop",
+      "location": null
+    },
+    {
+      "qid": "v2/case1/neighbor",
+      "stage": "review",
+      "verdict": "keep",
+      "location": null
+    },
+    {
+      "qid": "v2/case1/new_peak",
+      "stage": "review",
+      "verdict": "worse",
+      "location": null
+    },
+    {
+      "qid": "v2/case2/old_hotspot",
+      "stage": "first",
+      "verdict": "better",
+      "location": null
+    },
+    {
+      "qid": "v2/case2/neighbor",
+      "stage": "first",
+      "verdict": "drop",
+      "location": null
+    },
+    {
+      "qid": "v2/case2/new_peak",
+      "stage": "first",
+      "verdict": "unknown",
+      "location": null
+    },
+    {
+      "qid": "v3/case1/old_hotspot",
+      "stage": "first",
+      "verdict": "better",
+      "location": "X"
+    },
+    {
+      "qid": "v3/case1/old_hotspot",
+      "stage": "review",
+      "verdict": "worse",
+      "location": "L"
+    },
+    {
+      "qid": "v3/case1/neighbor",
+      "stage": "first",
+      "verdict": "drop",
+      "location": null
+    },
+    {
+      "qid": "v3/case1/neighbor",
+      "stage": "review",
+      "verdict": "keep",
+      "location": null
+    },
+    {
+      "qid": "v3/case1/new_peak",
+      "stage": "review",
+      "verdict": "worse",
+      "location": null
+    },
+    {
+      "qid": "v3/case2/old_hotspot",
+      "stage": "first",
+      "verdict": "better",
+      "location": null
+    },
+    {
+      "qid": "v3/case2/neighbor",
+      "stage": "first",
+      "verdict": "drop",
+      "location": null
+    },
+    {
+      "qid": "v3/case2/new_peak",
+      "stage": "first",
+      "verdict": "unknown",
+      "location": null
+    }
+  ]
+}

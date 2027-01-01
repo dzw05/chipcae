@@ -1,0 +1,70 @@
+{
+  "n_questions": 18,
+  "thresholds": "UNVERIFIED",
+  "stages": {
+    "first": {
+      "mislocation": {
+        "num": 3,
+        "den": 18,
+        "ratio": "3/18"
+      },
+      "false_drop": {
+        "num": 3,
+        "den": 18,
+        "ratio": "3/18"
+      },
+      "missed_peak": {
+        "num": 3,
+        "den": 18,
+        "ratio": "3/18"
+      },
+      "reversal": {
+        "num": 3,
+        "den": 18,
+        "ratio": "3/18"
+      },
+      "unconfirmed": {
+        "num": 9,
+        "den": 18,
+        "ratio": "9/18"
+      },
+      "coverage": {
+        "num": 12,
+        "den": 18,
+        "ratio": "12/18"
+      }
+    },
+    "review": {
+      "mislocation": {
+        "num": 0,
+        "den": 18,
+        "ratio": "0/18"
+      },
+      "false_drop": {
+        "num": 0,
+        "den": 18,
+        "ratio": "0/18"
+      },
+      "missed_peak": {
+        "num": 3,
+        "den": 18,
+        "ratio": "3/18"
+      },
+      "reversal": {
+        "num": 0,
+        "den": 18,
+        "ratio": "0/18"
+      },
+      "unconfirmed": {
+        "num": 6,
+        "den": 18,
+        "ratio": "6/18"
+      },
+      "coverage": {
+        "num": 9,
+        "den": 18,
+        "ratio": "9/18"
+      }
+    }
+  }
+}

@@ -1,0 +1,113 @@
+{
+  "schema": "pm-score-questions/1",
+  "questions": [
+    {
+      "qid": "v1/case1/old_hotspot",
+      "version": "v1",
+      "case": "case1",
+      "kind": "old_hotspot"
+    },
+    {
+      "qid": "v1/case1/neighbor",
+      "version": "v1",
+      "case": "case1",
+      "kind": "neighbor"
+    },
+    {
+      "qid": "v1/case1/new_peak",
+      "version": "v1",
+      "case": "case1",
+      "kind": "new_peak"
+    },
+    {
+      "qid": "v1/case2/old_hotspot",
+      "version": "v1",
+      "case": "case2",
+      "kind": "old_hotspot"
+    },
+    {
+      "qid": "v1/case2/neighbor",
+      "version": "v1",
+      "case": "case2",
+      "kind": "neighbor"
+    },
+    {
+      "qid": "v1/case2/new_peak",
+      "version": "v1",
+      "case": "case2",
+      "kind": "new_peak"
+    },
+    {
+      "qid": "v2/case1/old_hotspot",
+      "version": "v2",
+      "case": "case1",
+      "kind": "old_hotspot"
+    },
+    {
+      "qid": "v2/case1/neighbor",
+      "version": "v2",
+      "case": "case1",
+      "kind": "neighbor"
+    },
+    {
+      "qid": "v2/case1/new_peak",
+      "version": "v2",
+      "case": "case1",
+      "kind": "new_peak"
+    },
+    {
+      "qid": "v2/case2/old_hotspot",
+      "version": "v2",
+      "case": "case2",
+      "kind": "old_hotspot"
+    },
+    {
+      "qid": "v2/case2/neighbor",
+      "version": "v2",
+      "case": "case2",
+      "kind": "neighbor"
+    },
+    {
+      "qid": "v2/case2/new_peak",
+      "version": "v2",
+      "case": "case2",
+      "kind": "new_peak"
+    },
+    {
+      "qid": "v3/case1/old_hotspot",
+      "version": "v3",
+      "case": "case1",
+      "kind": "old_hotspot"
+    },
+    {
+      "qid": "v3/case1/neighbor",
+      "version": "v3",
+      "case": "case1",
+      "kind": "neighbor"
+    },
+    {
+      "qid": "v3/case1/new_peak",
+      "version": "v3",
+      "case": "case1",
+      "kind": "new_peak"
+    },
+    {
+      "qid": "v3/case2/old_hotspot",
+      "version": "v3",
+      "case": "case2",
+      "kind": "old_hotspot"
+    },
+    {
+      "qid": "v3/case2/neighbor",
+      "version": "v3",
+      "case": "case2",
+      "kind": "neighbor"
+    },
+    {
+      "qid": "v3/case2/new_peak",
+      "version": "v3",
+      "case": "case2",
+      "kind": "new_peak"
+    }
+  ]
+}
