@@ -1350,6 +1350,8 @@ mesh::Expected<std::vector<K2ProjectedGradient>> k2_projected_gradients(const Pr
         // temperatures alone cannot reconstruct the same thermal load.
         if (r.temperature_delta.size() != r.temperature.size())
             return Error{"vem/k2/accessor", "temperature rise size mismatch"};
+        if (r.temperature_points.size() != r.temperature.size())
+            return Error{"vem/k2/accessor", "temperature point count mismatch"};
         std::vector<K2ProjectedGradient> out;
         std::size_t offset = 0;
         for (std::size_t c = 0; c < p.cells.size(); ++c) {
@@ -1371,6 +1373,13 @@ mesh::Expected<std::vector<K2ProjectedGradient>> k2_projected_gradients(const Pr
                                 : std::array<double, 6>{};
             for (std::size_t q = 0; q < nq; ++q) {
                 const auto& qp = l.quadrature[q];
+                // solve() records these exact points from the same geometry. A row
+                // permutation preserves the counts but changes the recovered load.
+                const auto& point = r.temperature_points[offset + q];
+                if (point.cv != cell.source_cv || point.position != qp.point)
+                    return Error{"vem/k2/accessor",
+                                 "temperature quadrature order mismatch at cell=" +
+                                     std::to_string(c) + " point=" + std::to_string(q)};
                 std::array<double, 4> monomial{1, 0, 0, 0};
                 for (std::size_t a = 0; a < 3; ++a)
                     monomial[a + 1] = (qp.point[a] - e.center[a]) / e.scale;
