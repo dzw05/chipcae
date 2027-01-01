@@ -38,3 +38,7 @@ target_sources(chipcae_io PRIVATE src/control_file.cpp)
 if(CHIPCAE_RESULTS_FAULT_INJECTION AND CHIPCAE_BUILD_TESTS)
     target_compile_definitions(chipcae_io PRIVATE CHIPCAE_RESULTS_FAULT_INJECTION=1)
 endif()
+
+if(CHIPCAE_BUILD_TESTS)
+    add_subdirectory(screen_receipt)
+endif()
