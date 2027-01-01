@@ -15,96 +15,92 @@ function(screen_target target)
         "$<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall;-Wextra;-Wpedantic;-Werror>")
 endfunction()
 
-# Prefer explicit packages/targets. Standalone layouts can provide sibling
-# deps and a checkout, or a staged source archive beside a toolchain tree.
-set(SCREEN_N1_ROOT "$ENV{SCREEN_N1_ROOT}" CACHE PATH "Root of the pinned N1 repository")
-set(n1_revision 92e746865b3e2c20deb7103811c7f833940211ad)
+# Dependencies and core must come from this repository.
 get_filename_component(repo "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABSOLUTE)
 set(prefixes "${repo}/../deps")
-set(roots "${repo}" "${repo}/../chipcae-struct-thermal")
-if(PROJECT_IS_TOP_LEVEL)
-    cmake_path(CONVERT "$ENV{CMAKE_PREFIX_PATH}" TO_CMAKE_PATH_LIST environment_prefixes)
-    string(REGEX MATCH "^[0-9]+" major "${CMAKE_CXX_COMPILER_VERSION}")
-    foreach(prefix IN LISTS environment_prefixes)
-        # Shared toolchain layout: <pool>/<family>/<build>/prefix.
-        # Only search for the version-tagged archive and this compiler.
-        if(prefix MATCHES "/prefix/?$")
-            get_filename_component(pool "${prefix}/../../.." ABSOLUTE)
-            if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-                file(GLOB toolchains "${pool}/*-gcc${major}/prefix")
-                list(APPEND prefixes ${toolchains})
-            endif()
-            file(GLOB staged "${pool}/../stage-92e74686-*/src")
-            list(APPEND roots ${staged})
-        endif()
-    endforeach()
-endif()
 if(NOT TARGET Kokkos::kokkos)
     find_package(Kokkos 4.3 CONFIG REQUIRED HINTS ${prefixes} PATH_SUFFIXES kokkos)
 endif()
-if(DEFINED Kokkos_DEVICES AND NOT OPENMP IN_LIST Kokkos_DEVICES)
+if((DEFINED Kokkos_DEVICES AND NOT OPENMP IN_LIST Kokkos_DEVICES) OR
+   (DEFINED Kokkos_VERSION AND Kokkos_VERSION VERSION_LESS 4.3))
     message(FATAL_ERROR "Two-thread comparison requires Kokkos OpenMP")
 endif()
 if(NOT TARGET jsoncons::jsoncons)
     find_package(jsoncons CONFIG REQUIRED HINTS ${prefixes} PATH_SUFFIXES jsoncons)
 endif()
 
-# Use the same-repository target directly when provided by the parent.
+# Resolve the checked-out revision also in worktrees and detached BF1 builds.
+function(screen_git output)
+    execute_process(COMMAND git -C "${repo}" ${ARGN}
+        OUTPUT_VARIABLE value OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+    set(${output} "${value}" PARENT_SCOPE)
+endfunction()
+screen_git(core_revision rev-parse --verify HEAD)
+screen_git(head_file rev-parse --path-format=absolute --git-path HEAD)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${head_file}")
+screen_git(ref rev-parse --symbolic-full-name HEAD)
+if(ref MATCHES "^refs/")
+    screen_git(ref_file rev-parse --path-format=absolute --git-path "${ref}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ref_file}")
+endif()
+set(core_path solvers/struct_thermal)
+set(core_dir "${repo}/${core_path}")
+set(private_dir "${core_dir}/src")
+set(core_units src/thermal.cpp src/multigrid.cpp src/audit.cpp)
+set(manifest "")
+foreach(input IN ITEMS ${core_units} src/grid.hpp src/limits.hpp src/operator.hpp
+        src/source.hpp src/timing.hpp include/chipcae/solvers/struct_thermal/thermal.hpp
+        include/chipcae/solvers/struct_thermal/communication.hpp)
+    set(path "${core_dir}/${input}")
+    file(REAL_PATH "${path}" resolved)
+    screen_git(expected rev-parse --verify "${core_revision}:${core_path}/${input}")
+    screen_git(actual hash-object --no-filters "${path}")
+    if(NOT resolved STREQUAL path OR NOT actual STREQUAL expected)
+        message(FATAL_ERROR "Structured thermal source differs from HEAD: ${input}")
+    endif()
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
+    string(APPEND manifest "\n${input} git-blob=${actual}")
+endforeach()
+
 if(TARGET chipcae::struct_thermal)
     set(provider chipcae::struct_thermal)
-    get_target_property(private_dir ${provider} CHIPCAE_N1_PRIVATE_DIR)
     get_target_property(imported ${provider} IMPORTED)
-    if(imported)
-        get_target_property(revision ${provider} CHIPCAE_N1_REVISION)
-        if(NOT revision STREQUAL n1_revision OR NOT private_dir)
-            message(FATAL_ERROR "Need N1 ${n1_revision} with private timing headers")
-        endif()
-    else()
-        get_target_property(n1 ${provider} SOURCE_DIR)
-        set(private_dir "${n1}/src")
+    get_target_property(source_dir ${provider} SOURCE_DIR)
+    get_target_property(units ${provider} SOURCES)
+    get_target_property(includes ${provider} INTERFACE_INCLUDE_DIRECTORIES)
+    get_target_property(links ${provider} LINK_LIBRARIES)
+    if(imported OR NOT source_dir STREQUAL core_dir OR
+       NOT "${core_dir}/include" IN_LIST includes OR NOT Kokkos::kokkos IN_LIST links)
+        message(FATAL_ERROR "Unverifiable structured thermal provider")
+    endif()
+    if(NOT units STREQUAL core_units)
+        message(FATAL_ERROR "Unexpected structured thermal sources: ${units}")
     endif()
 else()
-    if(NOT SCREEN_N1_ROOT)
-        find_path(n1_root solvers/struct_thermal/src/timing.hpp HINTS ${roots}
-            REQUIRED DOC "Structured thermal repository (or set SCREEN_N1_ROOT)")
-        set(SCREEN_N1_ROOT "${n1_root}")
-    endif()
-    set(n1 "${SCREEN_N1_ROOT}/solvers/struct_thermal")
-    set(private_dir "${n1}/src")
-    # Link just the three original translation units in place. No upstream
-    # registration, options, CLI, tests or source copies.
-    add_library(screen_n1 STATIC "${private_dir}/thermal.cpp"
-        "${private_dir}/multigrid.cpp" "${private_dir}/audit.cpp")
-    target_include_directories(screen_n1 PUBLIC "${n1}/include"
-        "${SCREEN_N1_ROOT}/schema/include" "${SCREEN_N1_ROOT}/core/include")
-    target_link_libraries(screen_n1 PUBLIC Kokkos::kokkos)
-    screen_target(screen_n1)
-    set(provider screen_n1)
+    set(units ${core_units})
+    list(TRANSFORM units PREPEND "${core_dir}/")
+    add_library(screen_core STATIC ${units})
+    target_include_directories(screen_core PUBLIC "${core_dir}/include"
+        "${repo}/schema/include" "${repo}/core/include")
+    target_link_libraries(screen_core PUBLIC Kokkos::kokkos)
+    screen_target(screen_core)
+    set(provider screen_core)
 endif()
-function(screen_pin path sha)
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
-    file(SHA256 "${path}" observed)
-    if(NOT observed STREQUAL sha)
-        message(FATAL_ERROR "Incompatible N1 bridge input ${path}, expected ${n1_revision}")
-    endif()
-endfunction()
-screen_pin("${private_dir}/grid.hpp" f94ad29c84c7f9255ab87c406117632ce39d25deaa11778a286bb34fdecbab20)
-screen_pin("${private_dir}/timing.hpp" 78a22d9014f4bc568513c57ebd1be4b092ccc35880684b3ced81a4ee2ba77dc6)
-screen_pin("${private_dir}/operator.hpp" 6dfa58174cc801b4a8163003f770561768f5a0bd57d36a8294efbcc044d3885a)
-screen_pin("${private_dir}/limits.hpp" 85b37ce0f6d74ad9fc929c8c396d4e0e69776256f170c5144eb29d14b23c831f)
-screen_pin("${private_dir}/source.hpp" 72e6ef42e6bf95050d57a91f0437be3e039cad4ca96bf88573501d8c398fd234)
-if(NOT imported)
-    screen_pin("${n1}/src/thermal.cpp" 1470df3d19b985fa3feb76c1b6c26f7725ea5f347c517cac5c23d27be55e6aac)
-    screen_pin("${n1}/src/multigrid.cpp" 403fbc8b4bae464837d161c5c72fbe0f2b8da62a350350f4626423b1d181559a)
-    screen_pin("${n1}/src/audit.cpp" bd304258871d8c9d84948b348b45f02abff5edfc6ecb495e4fc87635cfa555b2)
-    screen_pin("${n1}/include/chipcae/solvers/struct_thermal/communication.hpp" dc5351c948482eb86b7a266f26644b48b3ed66c7b5f0509dda2cdc7839dbb35c)
-    screen_pin("${n1}/include/chipcae/solvers/struct_thermal/thermal.hpp" c06b17e732aad71a913290488db87ae55059520bd5c5de3e74702fa42bbb6c47)
-endif()
-message(STATUS "Synthetic N1 bridge ${n1_revision} from ${private_dir}")
+message(STATUS "Same-repository core ${core_revision} from ${private_dir} via ${provider}${manifest}")
+string(TOUPPER "${CMAKE_BUILD_TYPE}" build_type)
+set(build_info "${CMAKE_CURRENT_BINARY_DIR}/identity/$<CONFIG>")
+file(GENERATE OUTPUT "${build_info}/core_build.hpp" CONTENT
+"#pragma once
+namespace chipcae::screen_compare::v1 {
+inline constexpr char core_revision[] = \"${core_revision}\";
+inline constexpr char core_build[] = R\"build(${core_path} ${provider} ${core_revision}
+${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION} $<CONFIG> C++20 ${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_${build_type}} $<JOIN:$<TARGET_PROPERTY:${provider},COMPILE_OPTIONS>, >${manifest})build\";
+}
+")
 add_library(screen_operator_compare STATIC src/compare.cpp src/prototype_adapter_v1.cpp
     src/worker.cpp src/replay.cpp src/evidence.cpp src/case.cpp src/io.cpp)
 target_include_directories(screen_operator_compare PUBLIC include PRIVATE "${private_dir}")
-target_compile_definitions(screen_operator_compare PRIVATE SCREEN_N1_REVISION="${n1_revision}")
+target_include_directories(screen_operator_compare PRIVATE "${build_info}")
 target_link_libraries(screen_operator_compare PRIVATE ${provider} Kokkos::kokkos
     jsoncons::jsoncons)
 screen_target(screen_operator_compare)
@@ -137,6 +133,33 @@ if(CHIPCAE_BUILD_TESTS)
     target_link_libraries(screen_compare_ax_failure PRIVATE screen_operator_compare)
     screen_target(screen_compare_ax_failure)
     add_dependencies(screen_ls_operator_tests screen_compare screen_compare_ax_failure)
+    add_executable(screen_core_acceptance tests/core_acceptance.cpp tests/oracle.cpp
+        tests/validation.cpp "${CMAKE_CURRENT_BINARY_DIR}/cases.hpp")
+    target_include_directories(screen_core_acceptance PRIVATE
+        "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+    target_link_libraries(screen_core_acceptance PRIVATE screen_operator_compare)
+    screen_target(screen_core_acceptance)
+    target_include_directories(screen_core_acceptance PRIVATE src "${build_info}")
+    add_executable(screen_linear_bench tests/linear.cpp)
+    target_include_directories(screen_linear_bench PRIVATE src "${build_info}")
+    target_link_libraries(screen_linear_bench PRIVATE screen_operator_compare)
+    screen_target(screen_linear_bench)
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/reject")
+    add_test(NAME screen_ls_operators_core_linear COMMAND screen_linear_bench scales)
+    add_test(NAME screen_ls_operators_core_ax COMMAND screen_core_acceptance ax)
+    foreach(group binding reject)
+        add_test(NAME screen_ls_operators_core_${group} COMMAND Python3::Interpreter -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/binding.py" "$<TARGET_FILE:screen_core_acceptance>"
+            ${group} "${Kokkos_DIR}" "${jsoncons_DIR}")
+    endforeach()
+    set_tests_properties(screen_ls_operators_core_binding PROPERTIES RUN_SERIAL TRUE)
+    set_tests_properties(screen_ls_operators_core_reject PROPERTIES
+        WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/reject")
+    foreach(group binding ax reject linear)
+        set_tests_properties(screen_ls_operators_core_${group} PROPERTIES
+            TIMEOUT 600 LABELS "screen;owner:M3;numerical;tierA"
+            ENVIRONMENT "OMP_NUM_THREADS=2;OMP_PROC_BIND=false;KOKKOS_NUM_THREADS=2")
+    endforeach()
     add_test(NAME screen_ls_operators COMMAND Python3::Interpreter -B
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/driver.py"
         "$<TARGET_FILE:screen_ls_operator_tests>" "$<TARGET_FILE:screen_compare>"

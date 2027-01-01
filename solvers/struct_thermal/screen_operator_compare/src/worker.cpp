@@ -2,6 +2,7 @@
 
 #include <cerrno>
 #include <cstdio>
+#include <exception>
 #include <memory>
 #include <stdexcept>
 #include <sys/resource.h>
@@ -60,8 +61,8 @@ class Exchange {
     }
 
 public:
-    explicit Exchange(FILE* f) : file(f), writing(true), remaining(SIZE_MAX) {}
-    Exchange(FILE* f, std::size_t bytes) : file(f), writing(false), remaining(bytes) {}
+    Exchange(FILE* f, bool send) : file(f), writing(send), remaining(SIZE_MAX) {}
+    std::size_t bytes() const { return SIZE_MAX - remaining; }
 
     void operator()(Row& row) {
         auto& g = row.actual;
@@ -98,7 +99,6 @@ public:
                m.apply_s,
                m.solve_s,
                m.audit_s,
-               m.peak_rss_bytes,
                m.sparse_builds,
                m.sparse_build_s,
                m.operator_bytes,
@@ -131,24 +131,22 @@ public:
                 io(*s.native_relative);
             }
         });
-        if (!writing && remaining)
-            throw std::runtime_error("trailing worker bytes");
+        // Sample after all large writes, including worker teardown and IPC.
+        if (writing)
+            m.peak_rss_bytes = peak_rss();
+        io(m.peak_rss_bytes);
     }
 };
 
 struct CloseFile {
     void operator()(FILE* f) const { std::fclose(f); }
 };
-std::unique_ptr<FILE, CloseFile> scratch_file(const std::filesystem::path& dir) {
-    auto path = (dir / "screen-XXXXXX").string();
-    int fd = mkstemp(path.data());
-    if (fd < 0)
-        throw std::runtime_error("cannot create worker file");
-    if (unlink(path.c_str()) == 0)
-        if (auto f = fdopen(fd, "w+b"))
-            return {f, CloseFile{}};
+using Stream = std::unique_ptr<FILE, CloseFile>;
+Stream stream(int fd, const char* mode) {
+    if (auto* f = fdopen(fd, mode))
+        return Stream(f);
     close(fd);
-    throw std::runtime_error("cannot open private worker stream");
+    throw std::runtime_error("cannot open worker pipe");
 }
 } // namespace
 
@@ -165,22 +163,47 @@ std::size_t peak_rss() {
 
 Row isolated(const RunPlanV1& plan, std::string_view mode, const std::filesystem::path& scratch) {
     auto start = Clock::now();
-    auto stream = scratch_file(scratch);
+    if (!std::filesystem::is_directory(scratch))
+        throw std::runtime_error("invalid working directory");
+    int fd[2];
+    if (pipe(fd) != 0)
+        throw std::runtime_error("worker pipe failed");
     // The single-threaded benchmark parent never initializes OpenMP or
     // Kokkos. Initialization, hierarchy lifetime and teardown are per row.
     pid_t pid = fork();
-    if (pid < 0)
+    if (pid < 0) {
+        close(fd[0]);
+        close(fd[1]);
         throw std::runtime_error("fork failed");
+    }
     if (!pid) {
+        close(fd[0]);
         try {
+            auto output = stream(fd[1], "wb");
             auto row = execute(plan, mode);
-            Exchange send(stream.get());
+            Exchange send(output.get(), true);
             send(row);
-            _exit(std::fflush(stream.get()) == 0 ? 0 : 1);
+            _exit(std::fflush(output.get()) == 0 ? 0 : 1);
         } catch (const std::exception& e) {
-            std::fprintf(stderr, "N1 worker failed after %.9g s: %s\n", elapsed(start), e.what());
+            std::fprintf(stderr,
+                         "structured thermal worker failed after %.9g s: %s\n",
+                         elapsed(start),
+                         e.what());
             _exit(1);
         }
+    }
+    close(fd[1]);
+    Row row{};
+    std::exception_ptr failure;
+    try {
+        auto input = stream(fd[0], "rb");
+        Exchange receive(input.get(), false);
+        receive(row);
+        if (std::fgetc(input.get()) != EOF || std::ferror(input.get()))
+            throw std::runtime_error("trailing worker bytes or pipe error");
+        row.measured.exchange_bytes = receive.bytes();
+    } catch (...) {
+        failure = std::current_exception();
     }
     int status = 0;
     pid_t done;
@@ -188,18 +211,11 @@ Row isolated(const RunPlanV1& plan, std::string_view mode, const std::filesystem
         done = waitpid(pid, &status, 0);
     } while (done < 0 && errno == EINTR);
     if (done != pid || !WIFEXITED(status) || WEXITSTATUS(status) != 0)
-        throw std::runtime_error("N1 worker failed");
-    if (std::fseek(stream.get(), 0, SEEK_END))
-        throw std::runtime_error("worker seek failed");
-    const auto bytes = std::ftell(stream.get());
-    if (bytes <= 0 || std::fseek(stream.get(), 0, SEEK_SET))
-        throw std::runtime_error("empty worker stream");
-    Row row{};
-    Exchange receive(stream.get(), bytes);
-    receive(row);
+        throw std::runtime_error("structured thermal worker failed");
+    if (failure)
+        std::rethrow_exception(failure);
     if (row.measured.process != std::size_t(pid))
         throw std::runtime_error("worker identity mismatch");
-    row.measured.exchange_bytes = bytes;
     row.measured.wall_s = elapsed(start);
     return row;
 }
