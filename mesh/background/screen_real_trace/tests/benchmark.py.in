@@ -1,0 +1,16 @@
+#!@Python3_EXECUTABLE@ -B
+"""Run the same measured million-cell projection as the aggregate."""
+
+from pathlib import Path
+import sys
+import tempfile
+
+sys.path.insert(0, r"@CMAKE_CURRENT_SOURCE_DIR@/tests")
+from run_aggregate import Run, positive
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Python assertions must be enabled")
+    with tempfile.TemporaryDirectory(dir=Path.cwd()) as folder:
+        positive(Run(Path.cwd() / "screen-trace-real", Path(folder), "million", "million"))
