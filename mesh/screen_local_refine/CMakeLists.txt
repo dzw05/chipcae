@@ -1,0 +1,31 @@
+cmake_minimum_required(VERSION 3.20)
+project(screen_local_refine LANGUAGES CXX)
+option(CHIPCAE_BUILD_TESTS "Build acceptance tests" ON)
+option(CHIPCAE_WARNINGS_AS_ERRORS "Treat warnings as errors" ON)
+if(NOT TARGET Kokkos::kokkos)
+  find_package(Kokkos CONFIG REQUIRED)
+endif()
+set(CHIPCAE_REPOSITORY_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." CACHE PATH "Repository providing core headers")
+find_path(CHIPCAE_CORE_INCLUDE chipcae/core/error_code.hpp
+  HINTS "${CHIPCAE_REPOSITORY_ROOT}/core/include" REQUIRED)
+add_library(screen_local_refine_v1 src/partition.cpp src/transitions.cpp src/projection.cpp src/evidence.cpp)
+target_link_libraries(screen_local_refine_v1 PUBLIC Kokkos::kokkos)
+target_include_directories(screen_local_refine_v1 PUBLIC include "${CHIPCAE_CORE_INCLUDE}")
+target_compile_features(screen_local_refine_v1 PUBLIC cxx_std_20)
+# The shipping library always gets the documented flags, with or without tests.
+set(screen_local_refine_flagged screen_local_refine_v1)
+if(CHIPCAE_BUILD_TESTS)
+  enable_testing()
+  add_executable(screen_mesh_patch_tests tests/patch_tests.cpp)
+  target_link_libraries(screen_mesh_patch_tests PRIVATE screen_local_refine_v1)
+  target_compile_definitions(screen_mesh_patch_tests PRIVATE
+    SCREEN_LOCAL_REFINE_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+  list(APPEND screen_local_refine_flagged screen_mesh_patch_tests)
+  add_test(NAME screen_mesh_patch COMMAND screen_mesh_patch_tests)
+  set_tests_properties(screen_mesh_patch PROPERTIES TIMEOUT 180 LABELS "screen;mesh;tierA;numerical")
+endif()
+foreach(target IN LISTS screen_local_refine_flagged)
+  target_compile_options(${target} PRIVATE
+    $<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic;-ffp-contract=off>
+    $<$<AND:$<BOOL:${CHIPCAE_WARNINGS_AS_ERRORS}>,$<CXX_COMPILER_ID:GNU,Clang>>:-Werror>)
+endforeach()
