@@ -61,6 +61,20 @@ Keep the header, adapters and linked library at the same version.
   reference_K. Missing reference yields `REFERENCE_MISSING`. Each rise
   receives its reference once. All CV columns and both support directions
   follow the permutation. Part keys remain unchanged.
+* For callers with actual structured-solver arrays, include
+  `structured_result_adapter.hpp` and call `normalize_structured_result`.
+  Supply `Problem.x/y/z, ambient_K` and
+  `Result.rise, reference_K, source_W` in the original solver order, plus
+  the original per-CV native region and element identifiers, region
+  descriptors (including material side and bounds), and nominal die inputs.
+  The adapter derives support boxes, centers and volumes from the actual
+  structured axes; orders support rows by explicit native element ID;
+  and delegates the permutation, checks and temperature conversion to
+  `normalize`. It rejects omitted/duplicate/unknown identities and does not
+  infer ownership, source power, signatures or a published result. It makes
+  a temporary geometry view before normalization: full product memory and
+  performance remain unverified. This is only an in-process readout adapter;
+  it never launches a solve, stores an engineering receipt or marks it valid.
 * `validate` checks sizes, geometry, ownership, finite inputs and aggregate
   arithmetic. For consistency with rounded geometric quantities it encloses
   the volume and centroid calculations using adjacent binary64 bounds.
@@ -140,3 +154,11 @@ requires the reviewed merged upstream SHA and signatures. The current
 component imports no in-flight headers and registers no executable
 capability. Per-method double signatures on the same checker digest are
 still required for dispatch and screen_sources acceptance.
+
+The separate structured adapter test checks analytical non-square fields,
+explicit nonmonotonic element IDs, old-point and peak changes, and serialized
+readback values/hash. If a parent already provides the merged
+`chipcae::struct_thermal` target, an additional test runs the real solver on
+a miniature analytic steady conductor and passes its actual result arrays
+through the adapter. These are local numerical/functional tests only and
+do not change engineering acceptance.

@@ -17,6 +17,7 @@ set(_CHIPCAE_TEST_OWNER_PREFIXES
     "M2|mesh/" "M2|preview/" "M2|tests/integration/mesh_p1/"
     "M2|tests/unit/region_ls/" "M2|tests/fixtures/mesh/"
     "M3|apps/chipcae-solve/" "M3|solvers/fem/" "M3|solvers/fvm/" "M3|tests/solve/"
+    "M3|solvers/struct_thermal/screen_perdie/"
     "M4|material/" "M4|tests/unit/test_material" "M4|tests/unit/test_cte"
     "M4|tests/unit/cte_contract/" "M4|tests/unit/copper_fraction/"
     "M5|io/" "M5|tests/io/" "M5|tests/unit/result_summary/" "M5|tests/unit/report_fields/"
