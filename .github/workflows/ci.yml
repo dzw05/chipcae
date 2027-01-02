@@ -310,6 +310,23 @@ jobs:
           cmake --build build --parallel "$jobs"
           ccache --show-stats
 
+      - name: Test import sources standalone leaf
+        env:
+          OMP_NUM_THREADS: 2
+          OMP_PROC_BIND: "false"
+        run: |
+          set -euo pipefail
+          jsoncons_include="$HOME/deps/jsoncons/include"
+          cmake -S geometry/ecad/screen_sources -B build-import-sources -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCHIPCAE_BUILD_TESTS=ON \
+            -DSCREEN_SOURCES_ADAPTER_SELFTEST=OFF \
+            -DFETCHCONTENT_FULLY_DISCONNECTED=ON \
+            -DSCREEN_SOURCES_JSON_INCLUDE="$jsoncons_include" \
+            -DCMAKE_CXX_FLAGS="-isystem $jsoncons_include"
+          cmake --build build-import-sources -j2
+          ctest --test-dir build-import-sources --no-tests=error --output-on-failure \
+            -R '^(screen_import_sources|screen_sources_power_envelope)$'
+
       - name: Test unit+module
         env:
           OMP_NUM_THREADS: 2
