@@ -15,6 +15,8 @@
 #include <queue>
 #include <set>
 #include <tuple>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace chipcae::mesh::cut::detail {
@@ -746,5 +748,483 @@ Expected<PrismMergeResult> merge_and_extrude_prisms(std::span<const PrismFragmen
                std::tie(b.layer_id, b.aggregate_id, b.z0);
     });
     return result;
+}
+namespace {
+Real positive_zero(Real x) {
+    return x == 0 ? Real{0} : x;
+}
+bool same_bits(Real a, Real b) {
+    return std::bit_cast<std::uint64_t>(positive_zero(a)) ==
+           std::bit_cast<std::uint64_t>(positive_zero(b));
+}
+// Exact raw cycles, before any tolerance-based cleanup. A cap may change
+// winding/start, but may not gain, lose, or move an XY endpoint.
+Ring2 cap_cycle(Ring2 ring) {
+    for (auto& p : ring)
+        for (auto& x : p)
+            x = positive_zero(x);
+    const auto canonical = [](Ring2 r) {
+        std::rotate(r.begin(), std::min_element(r.begin(), r.end()), r.end());
+        return r;
+    };
+    auto forward = canonical(ring);
+    std::reverse(ring.begin(), ring.end());
+    return std::min(forward, canonical(std::move(ring)));
+}
+struct CapEdgeHash {
+    std::size_t operator()(const std::pair<Index, Index>& edge) const {
+        const auto a = std::hash<Index>{}(edge.first), b = std::hash<Index>{}(edge.second);
+        return a ^ (b + (a << 6) + (a >> 2));
+    }
+};
+// Cancel only reverse edges with identical exported vertex IDs. Coordinates
+// never decide cap incidence, and no collinear vertex is removed here.
+Expected<Ring2> join_cap(const CutPolyhedra& poly, const std::vector<std::size_t>& faces) {
+    std::unordered_set<std::pair<Index, Index>, CapEdgeHash> edges;
+    for (const auto face : faces) {
+        const auto begin = static_cast<std::size_t>(poly.face_off[face]);
+        const auto end = static_cast<std::size_t>(poly.face_off[face + 1]);
+        std::unordered_set<Index> vertices;
+        for (auto v = begin; v < end; ++v) {
+            const auto a = poly.face_conn[v];
+            const auto b = poly.face_conn[v + 1 == end ? begin : v + 1];
+            if (!vertices.insert(a).second || !edges.emplace(a, b).second)
+                return input("repeated cap vertex or directed edge");
+        }
+    }
+    std::unordered_map<Index, Index> next;
+    std::unordered_set<Index> incoming;
+    Index start = std::numeric_limits<Index>::max();
+    for (const auto& [a, b] : edges) {
+        if (edges.contains({b, a}))
+            continue;
+        if (!next.emplace(a, b).second || !incoming.insert(b).second)
+            return input("cap boundary has a pinch or unbalanced incidence");
+        start = std::min(start, a);
+    }
+    if (next.size() < 3)
+        return input("cap has no boundary loop");
+    Ring2 ring;
+    auto current = start;
+    do {
+        const auto found = next.find(current);
+        if (found == next.end() || ring.size() == next.size())
+            return input("cap boundary is not closed");
+        const auto id = static_cast<std::size_t>(current);
+        ring.push_back(
+            {positive_zero(poly.points[3 * id]), positive_zero(poly.points[3 * id + 1])});
+        current = found->second;
+    } while (current != start);
+    if (ring.size() != next.size() || check_simple(ring))
+        return input("cap boundary must be exactly one simple loop without holes");
+    return cap_cycle(std::move(ring));
+}
+template <class T>
+bool valid_csr(const std::vector<T>& offsets, std::size_t rows, std::size_t entries) {
+    if (rows == std::numeric_limits<std::size_t>::max() || offsets.size() != rows + 1 ||
+        offsets.front() != 0 || !std::in_range<T>(entries))
+        return false;
+    for (std::size_t i = 1; i < offsets.size(); ++i)
+        if (offsets[i] < offsets[i - 1])
+            return false;
+    return offsets.back() == static_cast<T>(entries);
+}
+struct CutPrismRecord {
+    std::size_t k, occurrence, ring;
+    Local body, material;
+};
+using ColumnKey = std::pair<Local, std::size_t>;
+using ComponentKey = std::tuple<Local, Local, std::vector<std::uint64_t>>;
+ComponentKey component_key(const CutPrismRecord& record, const Ring2& ring) {
+    std::vector<std::uint64_t> bits;
+    bits.reserve(2 * ring.size());
+    for (const auto& p : ring)
+        for (const auto x : p)
+            bits.push_back(std::bit_cast<std::uint64_t>(positive_zero(x)));
+    return {record.body, record.material, std::move(bits)};
+}
+} // namespace
+
+Expected<PrismFragmentBatch> prism_fragments_from_cut(const HexMeshArrays& mesh,
+                                                      const CutLayerArrays& cut) {
+    if (!cut.polyhedra)
+        return input("cut polyhedra are required");
+    const auto& poly = *cut.polyhedra;
+    for (const auto& axis : mesh.axes) {
+        if (axis.size() < 2)
+            return input("three nonempty grid axes are required");
+        for (std::size_t i = 0; i < axis.size(); ++i)
+            if (!std::isfinite(axis[i]) || (i && axis[i] <= axis[i - 1]))
+                return input("grid coordinates must be finite and increasing");
+    }
+    const auto nx = mesh.axes[0].size() - 1, ny = mesh.axes[1].size() - 1,
+               nz = mesh.axes[2].size() - 1;
+    const auto limit = std::numeric_limits<std::size_t>::max();
+    if (nx > limit / ny || nx * ny > limit / nz || !std::in_range<Index>(nx * ny * nz) ||
+        !std::in_range<std::uint32_t>(nx) || !std::in_range<std::uint32_t>(ny) ||
+        nx >= (std::uint64_t{1} << 31) || ny >= (std::uint64_t{1} << 31) ||
+        mesh.grid_report.levels < 1 || mesh.grid_report.levels > 31)
+        return input("unrepresentable grid dimensions or hierarchy");
+    const auto columns = nx * ny, cells = columns * nz;
+    const auto level = static_cast<std::uint32_t>(mesh.grid_report.levels - 1);
+    const auto scale = std::size_t{1} << level;
+    if (nx % scale || ny % scale)
+        return input("axes do not match the background hierarchy");
+    std::vector<std::array<std::size_t, 2>> xy(columns);
+    std::vector<std::size_t> dense_xy(columns);
+    for (std::size_t j = 0; j < ny; ++j)
+        for (std::size_t i = 0; i < nx; ++i) {
+            const auto dense = dense_index(static_cast<std::uint32_t>(nx / scale),
+                                           static_cast<std::uint32_t>(ny / scale),
+                                           level,
+                                           static_cast<std::uint32_t>(i),
+                                           static_cast<std::uint32_t>(j));
+            if (dense >= columns)
+                return input("invalid dense Morton index");
+            xy[static_cast<std::size_t>(dense)] = {i, j};
+            dense_xy[j * nx + i] = static_cast<std::size_t>(dense);
+        }
+    const auto ne = mesh.elem_gid.size(), np = poly.parent_elem_gid.size();
+    if (ne > limit / 8 || mesh.hex.size() != 8 * ne || mesh.attribute.size() != ne ||
+        mesh.vertices.size() % 3 || !std::in_range<Local>(ne) || !std::in_range<Index>(np) ||
+        poly.points.size() % 3 || poly.point_xi.size() != poly.points.size() ||
+        poly.point_parent_elem.size() != poly.points.size() / 3 || poly.body.size() != np ||
+        poly.layer_id.size() != np || poly.material_id.size() != np ||
+        poly.cell_kind.size() != np || poly.volume.size() != np || poly.volfrac_ref.size() != np ||
+        !valid_csr(poly.face_off,
+                   poly.face_off.empty() ? 0 : poly.face_off.size() - 1,
+                   poly.face_conn.size()) ||
+        !valid_csr(poly.poly_off, np, poly.poly_faces.size()) ||
+        cut.cut_elem.size() != cut.cut_elem_gid.size())
+        return input("inconsistent mesh or polyhedron array lengths");
+    const auto nv = mesh.vertices.size() / 3, pv = poly.points.size() / 3;
+    for (const auto x : mesh.vertices)
+        if (!std::isfinite(x))
+            return input("nonfinite background vertex");
+    for (const auto v : mesh.hex)
+        if (v < 0 || static_cast<std::size_t>(v) >= nv)
+            return input("invalid background connectivity");
+    for (const auto x : poly.points)
+        if (!std::isfinite(x))
+            return input("nonfinite polyhedron point");
+    for (const auto x : poly.point_xi)
+        if (!std::isfinite(x))
+            return input("nonfinite polyhedron reference point");
+    for (const auto e : poly.point_parent_elem)
+        if (e < 0 || static_cast<std::size_t>(e) >= ne)
+            return input("invalid polyhedron point parent");
+    for (const auto v : poly.face_conn)
+        if (v < 0 || !std::in_range<std::size_t>(v) || static_cast<std::size_t>(v) >= pv)
+            return input("invalid polyhedron face vertex");
+    for (const auto f : poly.poly_faces)
+        if (f < 0 || !std::in_range<std::size_t>(f) ||
+            static_cast<std::size_t>(f) >= poly.face_off.size() - 1)
+            return input("invalid polyhedron face reference");
+    auto layers = mesh.attr_table.layers;
+    for (const auto& attr : mesh.attr_table.entries)
+        if (!layers.contains(attr.layer)) {
+            if (layers.size() >= static_cast<std::size_t>(std::numeric_limits<Local>::max()))
+                return input("too many layer names");
+            layers[attr.layer] = static_cast<Local>(layers.size() + 1);
+        }
+    std::set<Local> layer_ids;
+    for (const auto& [name, id] : layers) {
+        (void)name;
+        if (id <= 0 || !layer_ids.insert(id).second)
+            return input("layer IDs must be positive and unique");
+    }
+    for (const auto& attr : mesh.attr_table.entries)
+        if (attr.body < 0 || attr.material < 0)
+            return input("negative body or material ID");
+    std::unordered_map<Index, std::size_t> retained;
+    std::vector<bool> is_void(ne, false);
+    for (const auto e : cut.void_elem) {
+        if (e < 0 || static_cast<std::size_t>(e) >= ne)
+            return input("invalid void element reference");
+        is_void[static_cast<std::size_t>(e)] = true;
+    }
+    // Layer coverage comes from retained attributes, never compacted local IDs.
+    std::map<Local, std::set<std::size_t>> coverage;
+    std::vector<Local> layer_at_k(nz, -1);
+    for (std::size_t e = 0; e < ne; ++e) {
+        const auto gid = mesh.elem_gid[e];
+        const auto attr = mesh.attribute[e];
+        if (gid < 0 || !std::in_range<std::size_t>(gid) || static_cast<std::size_t>(gid) >= cells ||
+            !retained.emplace(gid, e).second || attr <= 0 ||
+            static_cast<std::size_t>(attr) > mesh.attr_table.entries.size())
+            return input("invalid retained GID or one-based attribute");
+        is_void[e] = is_void[e] || attr == cut.void_attribute;
+        if (is_void[e])
+            continue;
+        const auto layer =
+            layers.at(mesh.attr_table.entries[static_cast<std::size_t>(attr - 1)].layer);
+        const auto k = static_cast<std::size_t>(gid) % nz;
+        if (layer_at_k[k] != -1 && layer_at_k[k] != layer)
+            return input("inconsistent layer assignment across columns");
+        layer_at_k[k] = layer;
+        coverage[layer].insert(k);
+    }
+    for (const auto& [layer, ks] : coverage) {
+        (void)layer;
+        if (*ks.rbegin() - *ks.begin() + 1 != ks.size())
+            return input("layer thickness coverage must be contiguous");
+    }
+    std::unordered_set<Index> cut_gids;
+    for (std::size_t r = 0; r < cut.cut_elem.size(); ++r) {
+        const auto e = cut.cut_elem[r];
+        if (e < 0 || static_cast<std::size_t>(e) >= ne ||
+            mesh.elem_gid[static_cast<std::size_t>(e)] != cut.cut_elem_gid[r] ||
+            !cut_gids.insert(cut.cut_elem_gid[r]).second)
+            return input("invalid cut element reference or GID");
+    }
+    std::map<ColumnKey, std::vector<CutPrismRecord>> records;
+    std::vector<Aggregate> rings;
+    const auto add_ring = [&](Ring2 ring) {
+        Aggregate a{};
+        a.ring = std::move(ring);
+        rings.push_back(std::move(a));
+        return rings.size() - 1;
+    };
+    for (std::size_t p = 0; p < np; ++p) {
+        const auto gid = poly.parent_elem_gid[p];
+        const auto found = retained.find(gid);
+        if (found == retained.end() || !cut_gids.contains(gid) || is_void[found->second] ||
+            !std::isfinite(poly.volume[p]) || poly.volume[p] <= 0 ||
+            !std::isfinite(poly.volfrac_ref[p]) || poly.volfrac_ref[p] <= 0 ||
+            poly.cell_kind[p] != 1)
+            return input("invalid polyhedron parent or attributes");
+        const auto& attr =
+            mesh.attr_table.entries[static_cast<std::size_t>(mesh.attribute[found->second] - 1)];
+        if (poly.body[p] != attr.body || poly.material_id[p] != attr.material ||
+            poly.layer_id[p] != layers.at(attr.layer))
+            return input("polyhedron attributes differ from retained cell");
+        const auto k = static_cast<std::size_t>(gid) % nz;
+        const auto begin = static_cast<std::size_t>(poly.poly_off[p]);
+        const auto end = static_cast<std::size_t>(poly.poly_off[p + 1]);
+        if (end - begin < 4)
+            return input("polyhedron requires closed faces");
+        Real zlo = std::numeric_limits<Real>::infinity(), zhi = -zlo;
+        for (auto q = begin; q < end; ++q) {
+            const auto face = static_cast<std::size_t>(poly.poly_faces[q]);
+            const auto fb = static_cast<std::size_t>(poly.face_off[face]);
+            const auto fe = static_cast<std::size_t>(poly.face_off[face + 1]);
+            if (fe - fb < 3)
+                return input("polyhedron face requires three vertices");
+            for (auto v = fb; v < fe; ++v) {
+                const auto z = poly.points[3 * static_cast<std::size_t>(poly.face_conn[v]) + 2];
+                zlo = std::min(zlo, z);
+                zhi = std::max(zhi, z);
+            }
+        }
+        if (!same_bits(zlo, mesh.axes[2][k]) || !same_bits(zhi, mesh.axes[2][k + 1]))
+            return input("polyhedron does not cover the background thickness interval");
+        std::vector<std::size_t> bottom_faces, top_faces;
+        std::set<Point2> vertices, bottom_vertices, top_vertices;
+        for (auto q = begin; q < end; ++q) {
+            const auto face = static_cast<std::size_t>(poly.poly_faces[q]);
+            Ring2 ring;
+            bool low = true, high = true;
+            for (auto v = static_cast<std::size_t>(poly.face_off[face]);
+                 v < static_cast<std::size_t>(poly.face_off[face + 1]);
+                 ++v) {
+                const auto id = static_cast<std::size_t>(poly.face_conn[v]);
+                const auto z = poly.points[3 * id + 2];
+                low = low && same_bits(z, zlo);
+                high = high && same_bits(z, zhi);
+                if (!same_bits(z, zlo) && !same_bits(z, zhi))
+                    return input("intermediate-height polyhedron vertex");
+                Point2 point{positive_zero(poly.points[3 * id]),
+                             positive_zero(poly.points[3 * id + 1])};
+                vertices.insert(point);
+                ring.push_back(point);
+            }
+            if (low) {
+                bottom_faces.push_back(face);
+                bottom_vertices.insert(ring.begin(), ring.end());
+            }
+            if (high) {
+                top_faces.push_back(face);
+                top_vertices.insert(ring.begin(), ring.end());
+            }
+        }
+        auto bottom = join_cap(poly, bottom_faces);
+        if (!bottom)
+            return bottom.error();
+        auto top = join_cap(poly, top_faces);
+        if (!top)
+            return top.error();
+        if (bottom.value() != top.value() || vertices != bottom_vertices ||
+            vertices != top_vertices)
+            return input("caps must have exactly the same raw XY cycle and corresponding vertices");
+        const auto ring = add_ring(std::move(bottom.value()));
+        records[{poly.layer_id[p], static_cast<std::size_t>(gid) / nz}].push_back(
+            {k, p, ring, poly.body[p], poly.material_id[p]});
+    }
+    // Snapshot only the original cut columns. Added neighbors never seed expansion.
+    std::set<ColumnKey> neighbors;
+    for (const auto& [key, rs] : records) {
+        (void)rs;
+        const auto [i, j] = xy[key.second];
+        const auto candidate = [&](std::size_t x, std::size_t y) {
+            const ColumnKey other{key.first, dense_xy[y * nx + x]};
+            if (!records.contains(other))
+                neighbors.insert(other);
+        };
+        if (i > 0)
+            candidate(i - 1, j);
+        if (i + 1 < nx)
+            candidate(i + 1, j);
+        if (j > 0)
+            candidate(i, j - 1);
+        if (j + 1 < ny)
+            candidate(i, j + 1);
+    }
+    std::set<ColumnKey> added;
+    for (const auto& key : neighbors) {
+        const auto& ks = coverage.at(key.first);
+        bool eligible = true;
+        Local body = -1, material = -1;
+        for (const auto k : ks) {
+            const auto gid = static_cast<Index>(key.second * nz + k);
+            const auto found = retained.find(gid);
+            if (found == retained.end() || cut_gids.contains(gid) || is_void[found->second]) {
+                eligible = false;
+                break;
+            }
+            const auto& attr =
+                mesh.attr_table
+                    .entries[static_cast<std::size_t>(mesh.attribute[found->second] - 1)];
+            if (layers.at(attr.layer) != key.first) {
+                eligible = false;
+                break;
+            }
+            if (body != -1 && (body != attr.body || material != attr.material))
+                return input("neighbor attributes vary through layer thickness");
+            body = attr.body;
+            material = attr.material;
+        }
+        if (!eligible)
+            continue;
+        const auto [i, j] = xy[key.second];
+        const auto x0 = mesh.axes[0][i], x1 = mesh.axes[0][i + 1];
+        const auto y0 = mesh.axes[1][j], y1 = mesh.axes[1][j + 1];
+        const auto ring = add_ring({{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}});
+        for (const auto k : ks)
+            records[key].push_back({k, np, ring, body, material});
+        added.insert(key);
+    }
+    std::size_t minimum_dense = columns;
+    for (const auto& [key, rs] : records) {
+        (void)rs;
+        minimum_dense = std::min(minimum_dense, key.second);
+    }
+    if (minimum_dense == columns)
+        minimum_dense = 0;
+    const auto first_i = xy[minimum_dense][0];
+    PrismFragmentBatch batch{{}, mesh.axes[0][first_i + 1] - mesh.axes[0][first_i], 0, 0};
+    if (!std::isfinite(batch.h_f) || batch.h_f <= 0)
+        return input("invalid nominal spacing");
+    std::array<long double, 2> spacing_tolerance{};
+    for (std::size_t d = 0; d < 2; ++d) {
+        const auto magnitude =
+            std::max(std::abs(mesh.axes[d].front()), std::abs(mesh.axes[d].back()));
+        spacing_tolerance[d] = 4.L * (static_cast<long double>(std::nextafter(
+                                          magnitude, std::numeric_limits<Real>::infinity())) -
+                                      magnitude);
+        if (!std::isfinite(spacing_tolerance[d]))
+            return input("unrepresentable axis ULP");
+    }
+    const auto square = [&](std::size_t dense) {
+        for (std::size_t d = 0; d < 2; ++d) {
+            const auto i = xy[dense][d];
+            const auto width = mesh.axes[d][i + 1] - mesh.axes[d][i];
+            if (!std::isfinite(width) ||
+                std::abs(static_cast<long double>(width) - batch.h_f) > spacing_tolerance[d])
+                return false;
+        }
+        return true;
+    };
+    if (records.empty() && !square(0))
+        return input("nonuniform fine grid");
+    for (const auto& [key, rs] : records) {
+        (void)rs;
+        if (!square(key.second))
+            return input("nonuniform fine grid");
+    }
+    reconcile(rings, GridOptions{}.snap_tol);
+    for (auto& a : rings) {
+        if (zero_area_nonsimple(a.ring))
+            return input("self-intersecting footprint");
+        auto normalized = normalize_ring(a.ring);
+        if (!normalized || check_simple(normalized.value()))
+            return input("invalid reconciled footprint");
+        a.ring = std::move(normalized.value());
+        for (auto& p : a.ring)
+            for (auto& x : p)
+                x = positive_zero(x);
+    }
+    for (const auto& [key, rs] : records) {
+        const auto& ks = coverage.at(key.first);
+        // Match multisets by canonical footprint bits and attributes. Occurrence
+        // only decides the final order, so interval export reordering is harmless.
+        using Components = std::map<ComponentKey, std::vector<const CutPrismRecord*>>;
+        std::map<std::size_t, Components> intervals;
+        for (const auto& r : rs)
+            intervals[r.k][component_key(r, rings[r.ring].ring)].push_back(&r);
+        if (intervals.size() != ks.size())
+            return input("incomplete cut layer coverage");
+        const auto& first = intervals.begin()->second;
+        for (const auto k : ks) {
+            const auto interval = intervals.find(k);
+            if (interval == intervals.end() || interval->second.size() != first.size())
+                return input("thickness-varying components");
+            for (const auto& [identity, components] : first) {
+                const auto match = interval->second.find(identity);
+                if (match == interval->second.end() || match->second.size() != components.size())
+                    return input("thickness-varying footprint or attributes");
+            }
+        }
+        std::vector<std::pair<std::size_t, const CutPrismRecord*>> ordered;
+        for (const auto& [identity, components] : first)
+            for (std::size_t c = 0; c < components.size(); ++c) {
+                auto occurrence = components[c]->occurrence;
+                for (const auto& [k, interval] : intervals) {
+                    (void)k;
+                    occurrence = std::min(occurrence, interval.at(identity)[c]->occurrence);
+                }
+                ordered.emplace_back(occurrence, components[c]);
+            }
+        std::sort(ordered.begin(), ordered.end(), [](const auto& a, const auto& b) {
+            return a.first < b.first;
+        });
+        const auto bottom = *ks.begin(), top = *ks.rbegin() + 1;
+        std::vector<Real> z(mesh.axes[2].begin() + static_cast<std::ptrdiff_t>(bottom),
+                            mesh.axes[2].begin() + static_cast<std::ptrdiff_t>(top + 1));
+        for (auto& value : z)
+            value = positive_zero(value);
+        for (const auto& [occurrence, r] : ordered) {
+            (void)occurrence;
+            if (!std::in_range<Index>(batch.fragments.size()))
+                return input("too many collapsed fragments");
+            batch.fragments.push_back({static_cast<Index>(batch.fragments.size()),
+                                       static_cast<Index>(key.second * nz + bottom),
+                                       r->body,
+                                       r->material,
+                                       key.first,
+                                       rings[r->ring].ring,
+                                       z});
+            if (added.contains(key))
+                ++batch.neighbor_fragments;
+            else
+                ++batch.cut_fragments;
+        }
+    }
+    return batch;
+}
+Expected<PrismMergeResult> merge_cut_prisms(const HexMeshArrays& mesh, const CutLayerArrays& cut) {
+    auto batch = prism_fragments_from_cut(mesh, cut);
+    if (!batch)
+        return batch.error();
+    return merge_and_extrude_prisms(batch.value().fragments, batch.value().h_f);
 }
 } // namespace chipcae::mesh::cut::detail
