@@ -18,7 +18,8 @@ struct EcadLayer {
     double thickness_m = 0;
     bool copper = false;
     std::vector<Polygon> polygons;
-    std::string metal{}; // Mapped copper metal ID; material stores the base dielectric ID.
+    std::string metal{};       // Mapped copper metal ID; material stores the base dielectric ID.
+    std::string source_side{}; // Optional IPC Layer.side provenance; does not define world z.
 };
 // First occurrence of a mask name, in source stack order. Position counts retained layers.
 struct OmittedMask {

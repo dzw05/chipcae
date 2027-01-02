@@ -125,3 +125,22 @@ and runtime packages are pinned at observed version 7.6.3+dfsg1-7.1build1 in
 deps.lock, already hashed by dependency and compiler caches. The nightly change
 filter covers geometry and these tests; `mesh|occt` explicitly selects both
 suites. PR CI keeps OCCT disabled and runs the standalone header in build-test.
+
+## Diagnostic body measurement CLI
+
+An OCCT-enabled `chipcae-import input.step -o measurements.json
+--step-scales L,t_min,h_min,dbu_m` calls the production `import_step` reader.
+The four comma-separated SI scales are explicit caller inputs; thresholds still
+come from `compute_tolerances` and are never overridden by this mode. The output
+is `step-boxes/0`, a diagnostic document rather than a stack. Each XCAF leaf path
+appears once in production traversal order; duplicate names, missing bodies,
+non-finite bounds, and zero volume reject the measurement. Locations include
+nested assembly transforms. Bounds use `BRepBndLib::AddOptimal` without
+triangulation or topology tolerance expansion. Volumes use `BRepGProp` on the
+original transferred topology, in cubic metres.
+
+Measurements and all located inspection diagnostics are retained on B/C failure.
+Unconfirmed B defects return 6, C defects return 7, and this mode accepts neither
+accept-all nor a material map. It performs no healing or thermal-stack creation.
+Without `--step-scales`, standalone STEP stack conversion remains unavailable;
+assembly imports continue to use their existing production entry and contracts.

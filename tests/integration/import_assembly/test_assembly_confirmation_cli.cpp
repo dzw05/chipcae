@@ -44,6 +44,10 @@ int run_ecad(const ImportOptions&) {
 int run_step(const ImportOptions&) {
     return 99;
 }
+// This assembly-only harness replaces each standalone import entry point.
+int run_step_boxes(const ImportOptions&, const std::string&) {
+    return 99;
+}
 std::string ecad_help() {
     return {};
 }

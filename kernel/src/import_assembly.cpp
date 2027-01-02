@@ -577,6 +577,8 @@ int assembly_error_exit(const std::string& message) {
 #include <jsoncons/json.hpp>
 #include <jsoncons_ext/jsonschema/jsonschema.hpp>
 #ifdef CHIPCAE_ENABLE_ECAD
+#include "../../geometry/ecad/src/soldermask_opening_internal.hpp"
+#include "../../geometry/ecad/src/via_rings.hpp"
 #include "chipcae/geometry/ecad/ipc2581.hpp"
 #include "import_ecad_defects.hpp"
 #ifdef CHIPCAE_ASSEMBLY_ODBPP_AVAILABLE
@@ -707,6 +709,8 @@ int run_assembly(const ImportOptions& options) {
         return fail("IMPORT_REJECTED", "ECAD support disabled");
 #else
         const auto& b = doc["board"];
+        ecad::detail::SoldermaskOpeningContext openings;
+        const bool ipc_board = b["format"].as<std::string>() == "ipc2581";
         auto read_board = [&]() -> ecad::ImportResult {
             if (b["format"].as<std::string>() == "odbpp") {
 #ifdef CHIPCAE_ASSEMBLY_ODBPP_AVAILABLE
@@ -717,18 +721,25 @@ int run_assembly(const ImportOptions& options) {
                 return unavailable;
 #endif
             }
-            return ecad::read_ipc2581(root / b["path"].as<std::string>());
+            return ecad::detail::read_ipc2581_openings(root / b["path"].as<std::string>(),
+                                                       openings);
         };
         auto board = read_board();
         if (!board)
             return fail("IMPORT_REJECTED", board.error);
         std::string error;
-        if (!ecad::apply_material_map(
-                board.model, root / b["material_map"].as<std::string>(), &error))
+        const auto map_file = root / b["material_map"].as<std::string>();
+        if (ipc_board &&
+            !ecad::detail::restore_solder_masks_openings(board.model, map_file, openings, &error))
+            return fail("MATERIAL_MAPPING_MISSING", error);
+        if (!(ipc_board ? ecad::detail::apply_material_map_ipc_export(board.model, map_file, &error)
+                        : ecad::apply_material_map(board.model, map_file, &error)))
             return fail("MATERIAL_MAPPING_MISSING", error);
         {
             auto bd = ecad_defects::board_defects(board.model.report,
                                                   b["format"].as<std::string>() == "odbpp");
+            if (ipc_board)
+                ecad::detail::restore_soldermask_opening_defect_ids(bd, openings);
             defects.insert(defects.end(), bd.begin(), bd.end());
         }
         // Intermediate board JSON is removed before confirmation; the sidecar is retained.
@@ -741,7 +752,9 @@ int run_assembly(const ImportOptions& options) {
                 std::filesystem::remove(p, ec);
             }
         } cleanup{temp};
-        if (!ecad::to_stack(board.model, temp, options.polyset, &error))
+        if (!(ipc_board ? ecad::detail::to_stack_openings(
+                              board.model, openings, temp, options.polyset, &error)
+                        : ecad::to_stack(board.model, temp, options.polyset, &error)))
             return fail("IMPORT_REJECTED", error);
         auto loaded = mesh::load_stack(temp, assembly_root() / "schema/stack-0.2.schema.json");
         if (!loaded)

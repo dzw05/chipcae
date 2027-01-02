@@ -157,6 +157,7 @@ Expected<StackModel> load_stack(const std::filesystem::path& file,
                     return Error{path + "/regions", "copper layer cannot have regions"};
                 v.copper = std::move(copper);
             }
+            v.source_side = l.get_value_or<std::string>("source_side", "");
             v.body = l.get_value_or<std::string>("body", v.name);
             if (v.body == "void")
                 return Error{path + "/body", "void is a reserved name"};

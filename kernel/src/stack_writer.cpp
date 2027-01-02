@@ -29,6 +29,8 @@ mesh::Expected<bool> write_stack(const mesh::StackModel& model, const std::files
         for (const auto& l : model.layers) {
             J v;
             v["name"] = l.name;
+            if (!l.source_side.empty())
+                v["source_side"] = l.source_side;
             v["kind"] = l.kind;
             if (!l.body.empty())
                 v["body"] = l.body;
