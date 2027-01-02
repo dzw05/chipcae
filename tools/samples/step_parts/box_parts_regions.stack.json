@@ -14,11 +14,11 @@
   "layers": [
     {
       "name": "base",
-      "kind": "Explicit",
+      "kind": "Homogenized",
       "thickness": 0.0005,
       "n_elem_min": 1,
       "grading": 1,
-      "material": "silicon"
+      "material": "silicon_eq"
     },
     {
       "name": "stiffener",
@@ -28,54 +28,54 @@
       "grading": 1,
       "regions": [
         {
-          "name": "stiffener_bottom",
+          "name": "stiffener#0#0",
           "body": "stiffener",
           "material": "underfill",
           "footprint": {
             "box": [
               0.006,
               0.006,
-              0.05,
-              0.01
-            ]
-          }
-        },
-        {
-          "name": "stiffener_top",
-          "body": "stiffener",
-          "material": "underfill",
-          "footprint": {
-            "box": [
-              0.006,
-              0.034,
-              0.05,
+              0.01,
               0.038
             ]
           }
         },
         {
-          "name": "stiffener_left",
+          "name": "stiffener#0#1",
           "body": "stiffener",
           "material": "underfill",
           "footprint": {
             "box": [
+              0.01,
               0.006,
-              0.01,
-              0.01,
-              0.034
+              0.046,
+              0.01
             ]
           }
         },
         {
-          "name": "stiffener_right",
+          "name": "stiffener#0#2",
+          "body": "stiffener",
+          "material": "underfill",
+          "footprint": {
+            "box": [
+              0.01,
+              0.034,
+              0.046,
+              0.038
+            ]
+          }
+        },
+        {
+          "name": "stiffener#0#3",
           "body": "stiffener",
           "material": "underfill",
           "footprint": {
             "box": [
               0.046,
-              0.01,
+              0.006,
               0.05,
-              0.034
+              0.038
             ]
           }
         }
@@ -89,7 +89,7 @@
       "grading": 1,
       "regions": [
         {
-          "name": "lid",
+          "name": "lid#0#0",
           "body": "lid",
           "material": "silicon",
           "footprint": {
