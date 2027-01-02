@@ -1,0 +1,10802 @@
+[
+  {
+    "case_id": "source.total",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      }
+    },
+    "expected": 8,
+    "reject": false,
+    "item": "source.total"
+  },
+  {
+    "case_id": "source.load_moment",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      }
+    },
+    "expected": [
+      10,
+      4,
+      4
+    ],
+    "reject": false,
+    "item": "source.load_moment"
+  },
+  {
+    "case_id": "source.background",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      }
+    },
+    "expected": [
+      2,
+      6
+    ],
+    "reject": false,
+    "item": "source.background"
+  },
+  {
+    "case_id": "constant.flux",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "field": {
+        "kind": "constant",
+        "T": 300,
+        "Q": 0
+      }
+    },
+    "expected": [
+      0,
+      0,
+      0
+    ],
+    "reject": false,
+    "item": "constant.flux"
+  },
+  {
+    "case_id": "constant.cell_balance",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "field": {
+        "kind": "constant",
+        "T": 300,
+        "Q": 0
+      }
+    },
+    "expected": [
+      0,
+      0
+    ],
+    "reject": false,
+    "item": "constant.cell_balance"
+  },
+  {
+    "case_id": "constant.original_residual",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "field": {
+        "kind": "constant",
+        "T": 300,
+        "Q": 0
+      }
+    },
+    "expected": [
+      0,
+      0
+    ],
+    "reject": false,
+    "item": "constant.original_residual"
+  },
+  {
+    "case_id": "affine.fourier",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "field": {
+        "kind": "affine",
+        "axis": "x",
+        "offset": 300,
+        "gradient": 2
+      }
+    },
+    "expected": -4,
+    "reject": false,
+    "item": "affine.fourier"
+  },
+  {
+    "case_id": "affine.side_power",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "field": {
+        "kind": "affine",
+        "axis": "x",
+        "offset": 300,
+        "gradient": 2
+      }
+    },
+    "expected": [
+      4,
+      -4,
+      0,
+      0,
+      0,
+      0
+    ],
+    "reject": false,
+    "item": "affine.side_power"
+  },
+  {
+    "case_id": "robin.series",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "field": {
+        "kind": "affine",
+        "axis": "z",
+        "offset": 300,
+        "gradient": 2
+      },
+      "boundary": {
+        "bottom_T": 300,
+        "top_h": 4,
+        "ambient_T": 303,
+        "cell_T": 301
+      }
+    },
+    "expected": {
+      "B": 2,
+      "face_T": 302,
+      "outward": -4
+    },
+    "reject": false,
+    "item": "robin.series"
+  },
+  {
+    "case_id": "eccentric.moments",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "spot": {
+        "bounds": [
+          0,
+          0.5,
+          0,
+          1,
+          0,
+          1
+        ],
+        "power": 1
+      }
+    },
+    "expected": {
+      "geometry": [
+        0.25,
+        0.5,
+        0.5
+      ],
+      "load": [
+        0.5,
+        0.5,
+        0.5
+      ]
+    },
+    "reject": false,
+    "item": "eccentric.moments"
+  },
+  {
+    "case_id": "overlap.outside",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "spots": [
+        [
+          0,
+          0.5
+        ],
+        [
+          0.25,
+          0.75
+        ]
+      ],
+      "domain": [
+        0,
+        1
+      ]
+    },
+    "expected": 0.25,
+    "reject": false,
+    "item": "overlap.outside"
+  },
+  {
+    "case_id": "overlap.power",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "spots": [
+        [
+          0,
+          0.5
+        ],
+        [
+          0.25,
+          0.75
+        ]
+      ],
+      "spot_power": [
+        1,
+        1
+      ]
+    },
+    "expected": 2,
+    "reject": false,
+    "item": "overlap.power"
+  },
+  {
+    "case_id": "readout.mean",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 0,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "A",
+          "volume": 3,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 0,
+          "T": 304
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "probe": {
+        "coordinates": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "material_side": "A",
+        "read_method": "cv-cell/1"
+      }
+    },
+    "expected": 303,
+    "reject": false,
+    "item": "readout.mean"
+  },
+  {
+    "case_id": "readout.peak",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 0,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "A",
+          "volume": 3,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 0,
+          "T": 304
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "probe": {
+        "coordinates": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "material_side": "A",
+        "read_method": "cv-cell/1"
+      }
+    },
+    "expected": 304,
+    "reject": false,
+    "item": "readout.peak"
+  },
+  {
+    "case_id": "readout.original_hotspot",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 0,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "A",
+          "volume": 3,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 0,
+          "T": 304
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "probe": {
+        "coordinates": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "material_side": "A",
+        "read_method": "cv-cell/1"
+      }
+    },
+    "expected": 300,
+    "reject": false,
+    "item": "readout.original_hotspot"
+  },
+  {
+    "case_id": "readout.new_peak",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 0,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "A",
+          "volume": 3,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 0,
+          "T": 304
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "probe": {
+        "coordinates": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "material_side": "A",
+        "read_method": "cv-cell/1"
+      }
+    },
+    "expected": 1,
+    "reject": false,
+    "item": "readout.new_peak"
+  },
+  {
+    "case_id": "readout.outside_spot_peak",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 0,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "A",
+          "volume": 3,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 0,
+          "T": 304
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "probe": {
+        "coordinates": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "material_side": "A",
+        "read_method": "cv-cell/1"
+      }
+    },
+    "expected": 304,
+    "reject": false,
+    "item": "readout.outside_spot_peak"
+  },
+  {
+    "case_id": "zero_source.readout",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "selected_die": "A",
+      "source_override": 0
+    },
+    "expected": {
+      "mean": 300,
+      "peak": 300,
+      "candidates": [
+        0
+      ],
+      "volume": 1
+    },
+    "reject": false,
+    "item": "zero_source.readout"
+  },
+  {
+    "case_id": "neighbors.ids",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "selected_die": "A"
+    },
+    "expected": [
+      "B"
+    ],
+    "reject": false,
+    "item": "neighbors.ids"
+  },
+  {
+    "case_id": "identifiers.case_sensitive",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "die_ids": [
+        "A",
+        "a"
+      ]
+    },
+    "expected": [
+      "A",
+      "a"
+    ],
+    "reject": false,
+    "item": "identifiers.case_sensitive"
+  },
+  {
+    "case_id": "empty.spots",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "spots": []
+    },
+    "expected": 2,
+    "reject": false,
+    "item": "empty.spots"
+  },
+  {
+    "case_id": "empty.refinements",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "refinements": []
+    },
+    "expected": 2,
+    "reject": false,
+    "item": "empty.refinements"
+  },
+  {
+    "case_id": "peak.tie_order",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "selected_cells": [
+        0,
+        1
+      ],
+      "temperatures": [
+        304,
+        304
+      ]
+    },
+    "expected": [
+      0,
+      1
+    ],
+    "reject": false,
+    "item": "peak.tie_order"
+  },
+  {
+    "case_id": "index.non_square",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "z": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "index_queries": [
+        [
+          1,
+          0,
+          0
+        ],
+        [
+          0,
+          1,
+          0
+        ]
+      ]
+    },
+    "expected": [
+      4,
+      8
+    ],
+    "reject": false,
+    "item": "index.non_square"
+  },
+  {
+    "case_id": "reject.missing_source",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "mutation": {
+        "field": "sources",
+        "value": [
+          {
+            "die_id": "A",
+            "kind": "background",
+            "power": 2
+          }
+        ]
+      }
+    },
+    "expected": "REJECT",
+    "reject": true,
+    "item": "source.total"
+  },
+  {
+    "case_id": "reject.duplicate_die",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "mutation": {
+        "field": "die_ids",
+        "value": [
+          "A",
+          "A"
+        ]
+      }
+    },
+    "expected": "REJECT",
+    "reject": true,
+    "item": "identity"
+  },
+  {
+    "case_id": "reject.wrong_unit",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "mutation": {
+        "field": "units",
+        "value": {
+          "length": "m",
+          "power": "kW",
+          "temperature": "K",
+          "conductivity": "W/(m*K)"
+        }
+      }
+    },
+    "expected": "REJECT",
+    "reject": true,
+    "item": "UNIT_MISMATCH"
+  },
+  {
+    "case_id": "reject.sign_flip",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "mutation": {
+        "field": "face_outward",
+        "value": [
+          4,
+          4
+        ]
+      }
+    },
+    "expected": "REJECT",
+    "reject": true,
+    "item": "face.direction"
+  },
+  {
+    "case_id": "reject.scaled_power",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "mutation": {
+        "field": "Q",
+        "value": [
+          2000,
+          6000
+        ]
+      }
+    },
+    "expected": "REJECT",
+    "reject": true,
+    "item": "source.total"
+  },
+  {
+    "case_id": "reject.wrong_die",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "mutation": {
+        "field": "source_die_ids",
+        "value": [
+          "B",
+          "A"
+        ]
+      }
+    },
+    "expected": "REJECT",
+    "reject": true,
+    "item": "source.per_die"
+  },
+  {
+    "case_id": "reject.geometry_as_load",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "mutation": {
+        "field": "load_moment",
+        "value": [
+          0.25,
+          0.5,
+          0.5
+        ]
+      }
+    },
+    "expected": "REJECT",
+    "reject": true,
+    "item": "source.load_moment"
+  },
+  {
+    "case_id": "reject.rhs_tamper",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "mutation": {
+        "field": "rhs",
+        "value": [
+          3,
+          6
+        ]
+      }
+    },
+    "expected": "REJECT",
+    "reject": true,
+    "item": "operator.rhs"
+  },
+  {
+    "case_id": "reject.conductance_tamper",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "mutation": {
+        "field": "gx_W_K",
+        "value": [
+          4,
+          0
+        ]
+      }
+    },
+    "expected": "REJECT",
+    "reject": true,
+    "item": "operator.conductance"
+  },
+  {
+    "case_id": "reject.mirrored_flux",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "mutation": {
+        "field": "internal_outward",
+        "value": [
+          4,
+          4
+        ]
+      }
+    },
+    "expected": "REJECT",
+    "reject": true,
+    "item": "face.jump"
+  },
+  {
+    "case_id": "reject.cancelled_local",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "mutation": {
+        "field": "cell_balance",
+        "value": [
+          1,
+          -1
+        ]
+      }
+    },
+    "expected": "REJECT",
+    "reject": true,
+    "item": "balance.local"
+  },
+  {
+    "case_id": "reject.wrong_peak",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "mutation": {
+        "field": "reported_peak",
+        "value": 301
+      }
+    },
+    "expected": "REJECT",
+    "reject": true,
+    "item": "readout.peak"
+  },
+  {
+    "case_id": "reject.duplicate_cell",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "mutation": {
+        "field": "cell_ids",
+        "value": [
+          0,
+          0
+        ]
+      }
+    },
+    "expected": "REJECT",
+    "reject": true,
+    "item": "identity"
+  },
+  {
+    "case_id": "reject.missing_layer",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "mutation": {
+        "field": "layers",
+        "value": []
+      }
+    },
+    "expected": "REJECT",
+    "reject": true,
+    "item": "validation.layer"
+  },
+  {
+    "case_id": "reject.missing_material",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "mutation": {
+        "field": "tensor",
+        "value": []
+      }
+    },
+    "expected": "REJECT",
+    "reject": true,
+    "item": "validation.material"
+  },
+  {
+    "case_id": "reject.missing_reference",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "mutation": {
+        "field": "reference",
+        "value": null
+      }
+    },
+    "expected": "REJECT",
+    "reject": true,
+    "item": "validation.reference"
+  },
+  {
+    "case_id": "reject.empty_cv",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "mutation": {
+        "field": "cells",
+        "value": []
+      }
+    },
+    "expected": "REJECT",
+    "reject": true,
+    "item": "validation.cells"
+  },
+  {
+    "case_id": "reject.nan",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "mutation": {
+        "field": "T_bits",
+        "value": "7ff8000000000000"
+      }
+    },
+    "expected": "REJECT",
+    "reject": true,
+    "item": "validation.finite"
+  },
+  {
+    "case_id": "reject.inf",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "mutation": {
+        "field": "T_bits",
+        "value": "7ff0000000000000"
+      }
+    },
+    "expected": "REJECT",
+    "reject": true,
+    "item": "validation.finite"
+  },
+  {
+    "case_id": "reject.negative_volume",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "mutation": {
+        "field": "volume",
+        "value": -1
+      }
+    },
+    "expected": "REJECT",
+    "reject": true,
+    "item": "validation.volume"
+  },
+  {
+    "case_id": "reject.zero_volume",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "mutation": {
+        "field": "volume",
+        "value": 0
+      }
+    },
+    "expected": "REJECT",
+    "reject": true,
+    "item": "validation.volume"
+  },
+  {
+    "case_id": "reject.overflow",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "mutation": {
+        "field": "dimensions",
+        "value": [
+          4611686018427387904,
+          4,
+          4
+        ]
+      }
+    },
+    "expected": "REJECT",
+    "reject": true,
+    "item": "validation.overflow"
+  },
+  {
+    "case_id": "reject.illegal_reference",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "mutation": {
+        "field": "dof_cv",
+        "value": [
+          0,
+          99
+        ]
+      }
+    },
+    "expected": "REJECT",
+    "reject": true,
+    "item": "validation.reference"
+  },
+  {
+    "case_id": "reject.old_index",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "mutation": {
+        "field": "index_values",
+        "value": [
+          1,
+          2
+        ]
+      }
+    },
+    "expected": "REJECT",
+    "reject": true,
+    "item": "topology.index"
+  },
+  {
+    "case_id": "gate.relative.1.0",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "gate": {
+        "name": "relative",
+        "value": 2.9999999999999995e-10,
+        "threshold": 3e-10,
+        "inclusive": true
+      }
+    },
+    "expected": "PASS",
+    "reject": false,
+    "item": "gate.relative.1.0"
+  },
+  {
+    "case_id": "gate.relative.1.1",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "gate": {
+        "name": "relative",
+        "value": 3e-10,
+        "threshold": 3e-10,
+        "inclusive": true
+      }
+    },
+    "expected": "PASS",
+    "reject": false,
+    "item": "gate.relative.1.1"
+  },
+  {
+    "case_id": "gate.relative.1.2",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "gate": {
+        "name": "relative",
+        "value": 3.0000000000000005e-10,
+        "threshold": 3e-10,
+        "inclusive": true
+      }
+    },
+    "expected": "FAIL",
+    "reject": false,
+    "item": "gate.relative.1.2"
+  },
+  {
+    "case_id": "gate.relative.-1.0",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "gate": {
+        "name": "relative",
+        "value": -2.9999999999999995e-10,
+        "threshold": 3e-10,
+        "inclusive": true
+      }
+    },
+    "expected": "PASS",
+    "reject": false,
+    "item": "gate.relative.-1.0"
+  },
+  {
+    "case_id": "gate.relative.-1.1",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "gate": {
+        "name": "relative",
+        "value": -3e-10,
+        "threshold": 3e-10,
+        "inclusive": true
+      }
+    },
+    "expected": "PASS",
+    "reject": false,
+    "item": "gate.relative.-1.1"
+  },
+  {
+    "case_id": "gate.relative.-1.2",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "gate": {
+        "name": "relative",
+        "value": -3.0000000000000005e-10,
+        "threshold": 3e-10,
+        "inclusive": true
+      }
+    },
+    "expected": "FAIL",
+    "reject": false,
+    "item": "gate.relative.-1.2"
+  },
+  {
+    "case_id": "gate.global_W.1.0",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "gate": {
+        "name": "global_W",
+        "value": 9.999999999999999e-10,
+        "threshold": 1e-09,
+        "inclusive": false
+      }
+    },
+    "expected": "PASS",
+    "reject": false,
+    "item": "gate.global_W.1.0"
+  },
+  {
+    "case_id": "gate.global_W.1.1",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "gate": {
+        "name": "global_W",
+        "value": 1e-09,
+        "threshold": 1e-09,
+        "inclusive": false
+      }
+    },
+    "expected": "FAIL",
+    "reject": false,
+    "item": "gate.global_W.1.1"
+  },
+  {
+    "case_id": "gate.global_W.1.2",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "gate": {
+        "name": "global_W",
+        "value": 1.0000000000000003e-09,
+        "threshold": 1e-09,
+        "inclusive": false
+      }
+    },
+    "expected": "FAIL",
+    "reject": false,
+    "item": "gate.global_W.1.2"
+  },
+  {
+    "case_id": "gate.global_W.-1.0",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "gate": {
+        "name": "global_W",
+        "value": -9.999999999999999e-10,
+        "threshold": 1e-09,
+        "inclusive": false
+      }
+    },
+    "expected": "PASS",
+    "reject": false,
+    "item": "gate.global_W.-1.0"
+  },
+  {
+    "case_id": "gate.global_W.-1.1",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "gate": {
+        "name": "global_W",
+        "value": -1e-09,
+        "threshold": 1e-09,
+        "inclusive": false
+      }
+    },
+    "expected": "FAIL",
+    "reject": false,
+    "item": "gate.global_W.-1.1"
+  },
+  {
+    "case_id": "gate.global_W.-1.2",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "gate": {
+        "name": "global_W",
+        "value": -1.0000000000000003e-09,
+        "threshold": 1e-09,
+        "inclusive": false
+      }
+    },
+    "expected": "FAIL",
+    "reject": false,
+    "item": "gate.global_W.-1.2"
+  },
+  {
+    "case_id": "gate.cell_W.1.0",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "gate": {
+        "name": "cell_W",
+        "value": 9.999999999999999e-09,
+        "threshold": 1e-08,
+        "inclusive": false
+      }
+    },
+    "expected": "PASS",
+    "reject": false,
+    "item": "gate.cell_W.1.0"
+  },
+  {
+    "case_id": "gate.cell_W.1.1",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "gate": {
+        "name": "cell_W",
+        "value": 1e-08,
+        "threshold": 1e-08,
+        "inclusive": false
+      }
+    },
+    "expected": "FAIL",
+    "reject": false,
+    "item": "gate.cell_W.1.1"
+  },
+  {
+    "case_id": "gate.cell_W.1.2",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "gate": {
+        "name": "cell_W",
+        "value": 1.0000000000000002e-08,
+        "threshold": 1e-08,
+        "inclusive": false
+      }
+    },
+    "expected": "FAIL",
+    "reject": false,
+    "item": "gate.cell_W.1.2"
+  },
+  {
+    "case_id": "gate.cell_W.-1.0",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "gate": {
+        "name": "cell_W",
+        "value": -9.999999999999999e-09,
+        "threshold": 1e-08,
+        "inclusive": false
+      }
+    },
+    "expected": "PASS",
+    "reject": false,
+    "item": "gate.cell_W.-1.0"
+  },
+  {
+    "case_id": "gate.cell_W.-1.1",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "gate": {
+        "name": "cell_W",
+        "value": -1e-08,
+        "threshold": 1e-08,
+        "inclusive": false
+      }
+    },
+    "expected": "FAIL",
+    "reject": false,
+    "item": "gate.cell_W.-1.1"
+  },
+  {
+    "case_id": "gate.cell_W.-1.2",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "gate": {
+        "name": "cell_W",
+        "value": -1.0000000000000002e-08,
+        "threshold": 1e-08,
+        "inclusive": false
+      }
+    },
+    "expected": "FAIL",
+    "reject": false,
+    "item": "gate.cell_W.-1.2"
+  },
+  {
+    "case_id": "gate.brief_residual.1.0",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "gate": {
+        "name": "brief_residual",
+        "value": 9.999999999999998e-13,
+        "threshold": 1e-12,
+        "inclusive": true
+      }
+    },
+    "expected": "PASS",
+    "reject": false,
+    "item": "gate.brief_residual.1.0"
+  },
+  {
+    "case_id": "gate.brief_residual.1.1",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "gate": {
+        "name": "brief_residual",
+        "value": 1e-12,
+        "threshold": 1e-12,
+        "inclusive": true
+      }
+    },
+    "expected": "PASS",
+    "reject": false,
+    "item": "gate.brief_residual.1.1"
+  },
+  {
+    "case_id": "gate.brief_residual.1.2",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "gate": {
+        "name": "brief_residual",
+        "value": 1.0000000000000002e-12,
+        "threshold": 1e-12,
+        "inclusive": true
+      }
+    },
+    "expected": "FAIL",
+    "reject": false,
+    "item": "gate.brief_residual.1.2"
+  },
+  {
+    "case_id": "gate.brief_residual.-1.0",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "gate": {
+        "name": "brief_residual",
+        "value": -9.999999999999998e-13,
+        "threshold": 1e-12,
+        "inclusive": true
+      }
+    },
+    "expected": "PASS",
+    "reject": false,
+    "item": "gate.brief_residual.-1.0"
+  },
+  {
+    "case_id": "gate.brief_residual.-1.1",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "gate": {
+        "name": "brief_residual",
+        "value": -1e-12,
+        "threshold": 1e-12,
+        "inclusive": true
+      }
+    },
+    "expected": "PASS",
+    "reject": false,
+    "item": "gate.brief_residual.-1.1"
+  },
+  {
+    "case_id": "gate.brief_residual.-1.2",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "gate": {
+        "name": "brief_residual",
+        "value": -1.0000000000000002e-12,
+        "threshold": 1e-12,
+        "inclusive": true
+      }
+    },
+    "expected": "FAIL",
+    "reject": false,
+    "item": "gate.brief_residual.-1.2"
+  },
+  {
+    "case_id": "evidence.lock",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "missing_evidence": "lock"
+    },
+    "expected": "UNVERIFIED",
+    "reject": false,
+    "item": "evidence.lock"
+  },
+  {
+    "case_id": "evidence.signature",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "missing_evidence": "signature"
+    },
+    "expected": "UNVERIFIED",
+    "reject": false,
+    "item": "evidence.signature"
+  },
+  {
+    "case_id": "evidence.method",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "missing_evidence": "method"
+    },
+    "expected": "UNVERIFIED",
+    "reject": false,
+    "item": "evidence.method"
+  },
+  {
+    "case_id": "evidence.check_item",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "missing_evidence": "check_item"
+    },
+    "expected": "UNVERIFIED",
+    "reject": false,
+    "item": "evidence.check_item"
+  },
+  {
+    "case_id": "evidence.limit",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "missing_evidence": "limit"
+    },
+    "expected": "UNVERIFIED",
+    "reject": false,
+    "item": "evidence.limit"
+  },
+  {
+    "case_id": "evidence.order",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "missing_evidence": "order"
+    },
+    "expected": "UNVERIFIED",
+    "reject": false,
+    "item": "evidence.order"
+  },
+  {
+    "case_id": "evidence.precision",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "missing_evidence": "precision"
+    },
+    "expected": "UNVERIFIED",
+    "reject": false,
+    "item": "evidence.precision"
+  },
+  {
+    "case_id": "evidence.production_stages",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "missing_evidence": "production_stages"
+    },
+    "expected": "UNVERIFIED",
+    "reject": false,
+    "item": "evidence.production_stages"
+  },
+  {
+    "case_id": "evidence.tree_RSS_PSS",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "missing_evidence": "tree_RSS_PSS"
+    },
+    "expected": "UNVERIFIED",
+    "reject": false,
+    "item": "evidence.tree_RSS_PSS"
+  },
+  {
+    "case_id": "evidence.integration",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      },
+      "missing_evidence": "integration"
+    },
+    "expected": "UNVERIFIED",
+    "reject": false,
+    "item": "evidence.integration"
+  },
+  {
+    "case_id": "cost.solver_calls",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      }
+    },
+    "expected": 0,
+    "reject": false,
+    "item": "cost.solver_calls"
+  },
+  {
+    "case_id": "cost.retain_baseline",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      }
+    },
+    "expected": true,
+    "reject": false,
+    "item": "cost.retain_baseline"
+  },
+  {
+    "case_id": "eligibility",
+    "fixture": {
+      "schema": "screen-account-fixture/1",
+      "units": {
+        "length": "m",
+        "power": "W",
+        "temperature": "K",
+        "conductivity": "W/(m*K)"
+      },
+      "axes": {
+        "x": [
+          0,
+          1,
+          2
+        ],
+        "y": [
+          0,
+          1
+        ],
+        "z": [
+          0,
+          1
+        ]
+      },
+      "cells": [
+        {
+          "cell_id": 0,
+          "block_id": 0,
+          "die_id": "A",
+          "volume": 1,
+          "center": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "Q": 2,
+          "T": 300
+        },
+        {
+          "cell_id": 1,
+          "block_id": 1,
+          "die_id": "B",
+          "volume": 1,
+          "center": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "Q": 6,
+          "T": 300
+        }
+      ],
+      "blocks": [
+        {
+          "block_id": 0,
+          "source_id": -1,
+          "region": 0,
+          "tensor": 0
+        },
+        {
+          "block_id": 1,
+          "source_id": -1,
+          "region": 1,
+          "tensor": 1
+        }
+      ],
+      "tensor": [
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          2,
+          2
+        ]
+      ],
+      "sources": [
+        {
+          "die_id": "A",
+          "kind": "background",
+          "power": 2
+        },
+        {
+          "die_id": "B",
+          "kind": "background",
+          "power": 6
+        }
+      ],
+      "equation": {
+        "rhs": [
+          2,
+          6
+        ],
+        "x": [
+          0,
+          0
+        ],
+        "reference": 300,
+        "precision": "f8",
+        "order": [
+          "x-",
+          "x+",
+          "y-",
+          "y+",
+          "z-",
+          "z+"
+        ]
+      },
+      "evidence": {
+        "lock": null,
+        "signatures": [],
+        "engineering_limits": null
+      }
+    },
+    "expected": false,
+    "reject": false,
+    "item": "eligibility"
+  }
+]
