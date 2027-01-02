@@ -22,6 +22,9 @@ struct ColgmgHighArInput {
 struct ColgmgHighArOptions {
     int chebyshev_degree = 2;
     int max_restarts = 3; // standard CG restarts after reason>0 (total its <= 1000)
+    // Callers can tighten the component limits, including across restarts.
+    double rtol = 1e-12;
+    PetscInt max_iter = 1000;
 };
 
 struct ColgmgHighArHierarchy { // owns P, A_c; move-only
