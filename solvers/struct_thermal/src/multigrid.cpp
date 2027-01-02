@@ -142,9 +142,12 @@ void Level::sweep(int color, bool from_zero) const {
 namespace {
 // From aggregate centre to aggregate centre: one crossing plus half
 // each adjacent internal resistance. Singleton end cells have no internal leg.
+// This coarse rule (and the parallel sum of boundary conductances below) only shapes
+// the preconditioner; accuracy is set by the fine operator and the true-residual gate.
+// Covered with graded axes and non-uniform boundary data by tests/review_0d112d81.cpp.
 KOKKOS_INLINE_FUNCTION double series(V g, std::size_t p, int i, int n, int step, int scale) {
     if (i + 1 == n)
-        return 0;
+        return g(p);
     if (scale == 1)
         return g(p);
     if (i % 2 == 0)
@@ -186,6 +189,10 @@ void aggregate(Level& f, Level& a, int sx, int sy) {
                         auto t = b.base(i + di, j + dj);
                         z(q - 1) += gz(t - 1);
                         for (int k = 0; k < b.nz; ++k) {
+                            if (i + di == 0)
+                                x(q + k - c.stride()) += gx(t + k - b.stride());
+                            if (j + dj == 0)
+                                y(q + k - c.nz - 2) += gy(t + k - b.nz - 2);
                             x(q + k) += rx(t + k);
                             y(q + k) += ry(t + k);
                             z(q + k) += gz(t + k);

@@ -1,6 +1,8 @@
+#include "boundary.hpp"
 #include "source.hpp"
 
 #include <cmath>
+#include <limits>
 #include <numeric>
 
 namespace chipcae::solvers::struct_thermal::detail {
@@ -49,6 +51,12 @@ Load load(const Problem& p, const Options& o, std::size_t id) {
 } // namespace
 
 mesh::Expected<Result> audit(const Problem& p, const Options& o, Result&& r, Timing* timing) {
+    // Only legacy volume-source callers may omit the six faces.
+    const bool legacy = p.boundaries.empty() && p.surface_sources.empty();
+    const auto defaults = legacy ? legacy_faces(p) : std::vector<Boundary>{};
+    const auto& faces = legacy ? defaults : p.boundaries;
+    if (auto e = validate_faces(faces))
+        return *e;
     Timer stage(detailed(timing), "intersections");
     auto& a = r.balance;
     long double input = 0;
@@ -80,12 +88,17 @@ mesh::Expected<Result> audit(const Problem& p, const Options& o, Result&& r, Tim
         return Triple{double(v), double(g * (u - v)), double(other * (r.rise[t] - v))};
     };
 
-    const double ambient = p.ambient_K - p.bottom_K;
     const std::size_t nx = p.x.size() - 1;
     const std::size_t slabs =
         o.face ? 1 : std::min<std::size_t>(nx, Kokkos::DefaultHostExecutionSpace().concurrency());
     std::vector<Balance> partial(slabs);
-    Field lower(nx * ny), upper(nx * ny);
+
+    std::array<Field, 6> exterior;
+    for (int d = 0; d < 3; ++d) {
+        const auto count = d == 0 ? ny * nz : d == 1 ? nx * nz : nx * ny;
+        exterior[2 * d].resize(count);
+        exterior[2 * d + 1].resize(count);
+    }
     auto sweep = [&](std::size_t slab) {
         Balance local;
         const auto first = slab * nx / slabs;
@@ -112,15 +125,49 @@ mesh::Expected<Result> audit(const Problem& p, const Options& o, Result&& r, Tim
                 auto i = pos[d];
                 const Field& axis = *axes[d];
                 const double area = width[(d + 1) % 3] * width[(d + 2) % 3];
-                const double g = area / (.5 * width[d] / conductivity(c, d));
-                if (i == 0) {
-                    double q = d == 2 ? g * u : 0;
-                    if (d == 2)
-                        lower[c / nz] = q;
+                const double half = .5 * width[d] / conductivity(c, d);
+                const double g = area / half;
+                auto boundary = [&](std::size_t side) {
+                    const auto& bc = faces[side];
+                    const bool robin = bc.kind == BoundaryKind::convective;
+                    const double conductance = bc.kind == BoundaryKind::adiabatic
+                                                   ? 0
+                                                   : area / (half + (robin ? 1 / bc.h : 0));
+                    const double ambient = bc.temperature_K - p.bottom_K;
+                    const double delta = u - ambient;
+                    const double q = conductance * delta;
+                    double rise = u;
+                    if (robin) {
+                        // Split the drop by resistance, independently of q. Form the smaller
+                        // drop by scaling, never by subtracting nearly equal temperatures.
+                        const long double film = 1.L / bc.h;
+                        const bool strong = film < half;
+                        const long double ratio = strong ? film / half : half / film;
+                        const long double jump = static_cast<long double>(u) - ambient;
+                        const long double large = jump / (1 + ratio);
+                        const long double small = large * ratio;
+                        const long double solid_drop = strong ? large : small;
+                        const long double film_drop = strong ? small : large;
+                        const auto solid_err = std::abs(q - area * (solid_drop / half));
+                        const auto film_err = std::abs(q - area * (film_drop * bc.h));
+                        const double error = std::isfinite(solid_err) && std::isfinite(film_err)
+                                                 ? double(std::max(solid_err, film_err))
+                                                 : std::numeric_limits<double>::infinity();
+                        local.max_robin_error_W = std::max(local.max_robin_error_W, error);
+                        rise = double(strong ? ambient + film_drop : u - solid_drop);
+                    } else if (o.face) {
+                        rise = u - q / g;
+                    }
+                    const auto index = d == 0   ? c % (ny * nz)
+                                       : d == 1 ? pos[0] * nz + pos[2]
+                                                : c / nz;
+                    exterior[side][index] = q;
                     a.cell_W[c] += q;
                     if (o.face)
-                        o.face({c, d, int(2 * d + 1), d == 2 ? 0 : u, q, 0});
-                }
+                        o.face({c, d, int(side + 1), rise, q, 0});
+                };
+                if (i == 0)
+                    boundary(2 * d);
                 if (i + 2 < axis.size()) {
                     const auto t = c + step[d];
                     auto [v, q, back] = interior(c, d, i, area, g);
@@ -131,19 +178,7 @@ mesh::Expected<Result> audit(const Problem& p, const Options& o, Result&& r, Tim
                     if (o.face)
                         o.face({c, d, 0, v, q, back});
                 } else {
-                    const long double convection = static_cast<long double>(p.h) * area;
-                    const long double delta =
-                        d == 2 ? (static_cast<long double>(u) - ambient) * g / (g + convection) : 0;
-                    const long double v = d == 2 ? static_cast<long double>(ambient) + delta : u;
-                    double q = d == 2 ? double(convection * delta) : 0;
-                    a.cell_W[c] += q;
-                    if (d == 2) {
-                        upper[c / nz] = q;
-                        local.max_robin_error_W =
-                            std::max(local.max_robin_error_W, std::abs(q - double(g * (u - v))));
-                    }
-                    if (o.face)
-                        o.face({c, d, int(2 * d + 2), double(v), q, 0});
+                    boundary(2 * d + 1);
                 }
             }
             double defect = std::abs(a.cell_W[c]);
@@ -164,9 +199,9 @@ mesh::Expected<Result> audit(const Problem& p, const Options& o, Result&& r, Tim
         Kokkos::parallel_for("audit x slabs", HostRange(0, slabs), sweep);
 
     // Preserve the original long double addition order and first maximum.
-    const auto bottom = std::accumulate(lower.begin(), lower.end(), 0.L);
-    const auto top = std::accumulate(upper.begin(), upper.end(), 0.L);
+
     for (const auto& local : partial) {
+
         if (!std::isfinite(local.max_cell_W))
             return mesh::Error{"audit", "nonfinite flux"};
         if (local.max_cell_W > a.max_cell_W) {
@@ -177,10 +212,14 @@ mesh::Expected<Result> audit(const Problem& p, const Options& o, Result&& r, Tim
         a.max_robin_error_W = std::max(a.max_robin_error_W, local.max_robin_error_W);
     }
     stage.next("audit_gate");
-    a.side_W[4] = double(bottom);
-    a.side_W[5] = double(top);
-    a.external_W = double(bottom + top);
-    a.global_W = double(bottom + top - a.injected_W);
+    long double external = 0;
+    for (int side = 0; side < 6; ++side) {
+        const auto sum = std::accumulate(exterior[side].begin(), exterior[side].end(), 0.L);
+        a.side_W[side] = double(sum);
+        external += sum;
+    }
+    a.external_W = double(external);
+    a.global_W = a.external_W - a.injected_W;
     if (!(a.max_robin_error_W < 1e-8 && a.max_cell_W < 1e-8 && std::abs(a.global_W) < 1e-9 &&
           std::abs(a.injected_W - a.input_W) < 1e-9))
         return mesh::Error{"audit", "heat balance failed"};

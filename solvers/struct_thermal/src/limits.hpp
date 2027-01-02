@@ -26,6 +26,11 @@ inline bool dimensions(std::size_t nx,
     return nx + 2 * bx <= slots(max_cells, 8) / (ny + 2 * by) / (nz + 2);
 }
 
+inline bool matches_cell_count(std::size_t nx, std::size_t ny, std::size_t nz, std::size_t count) {
+    // No caller-specific cell budget here. Guard the product with the solver's index ceiling.
+    return dimensions(nx, ny, nz, index_limit) && nx * ny * nz == count;
+}
+
 inline bool valid_axis(const Field& v) {
     if (v.size() < 2 || !std::isfinite(v.back() - v.front()))
         return false;
