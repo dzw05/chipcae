@@ -1,0 +1,10776 @@
+[
+  {
+    "case_id": "series.1",
+    "expected": {
+      "balance_W": [
+        0,
+        0
+      ],
+      "flow_W": 4.0,
+      "global_balance_W": 0,
+      "interface_K": 302,
+      "layer_drop_K": [
+        2,
+        2
+      ],
+      "outward_W": [
+        [
+          -4,
+          4
+        ],
+        [
+          -4,
+          4
+        ]
+      ],
+      "resistance_K_W": 1.0
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area": 1,
+        "cell_id": [
+          10,
+          20
+        ],
+        "k": [
+          2,
+          4
+        ],
+        "material": [
+          "a",
+          "b"
+        ],
+        "reference_K": 300,
+        "temperatures": [
+          304,
+          302,
+          300
+        ],
+        "z": [
+          0,
+          1,
+          3
+        ]
+      },
+      "operation": "series",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "series.-1",
+    "expected": {
+      "balance_W": [
+        0,
+        0
+      ],
+      "flow_W": -4.0,
+      "global_balance_W": 0,
+      "interface_K": 302,
+      "layer_drop_K": [
+        -2,
+        -2
+      ],
+      "outward_W": [
+        [
+          4,
+          -4
+        ],
+        [
+          4,
+          -4
+        ]
+      ],
+      "resistance_K_W": 1.0
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area": 1,
+        "cell_id": [
+          10,
+          20
+        ],
+        "k": [
+          2,
+          4
+        ],
+        "material": [
+          "a",
+          "b"
+        ],
+        "reference_K": 300,
+        "temperatures": [
+          300,
+          302,
+          304
+        ],
+        "z": [
+          0,
+          1,
+          3
+        ]
+      },
+      "operation": "series",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "affine",
+    "expected": {
+      "global_balance_W": 0,
+      "outward_W": [
+        2,
+        -2,
+        8,
+        -8,
+        32,
+        -32
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ]
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "bounds": [
+          0,
+          1,
+          0,
+          1,
+          0,
+          1
+        ],
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "reference_K": 300,
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ]
+      },
+      "operation": "affine",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "subfaces",
+    "expected": {
+      "area_m2": [
+        0.25,
+        0.25,
+        0.25,
+        0.25
+      ],
+      "coverage": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "global_balance_W": 0,
+      "left_W": [
+        -8,
+        -8,
+        -8,
+        -8
+      ],
+      "right_W": [
+        8,
+        8,
+        8,
+        8
+      ],
+      "total_area_m2": 1
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "cell_id": [
+          10,
+          11,
+          12,
+          13
+        ],
+        "k_left": 4,
+        "k_right": 4,
+        "left": [
+          [
+            0,
+            0.5,
+            0,
+            0.5
+          ],
+          [
+            0,
+            0.5,
+            0.5,
+            1.0
+          ],
+          [
+            0.5,
+            1.0,
+            0,
+            0.5
+          ],
+          [
+            0.5,
+            1.0,
+            0.5,
+            1.0
+          ]
+        ],
+        "left_K": 304,
+        "left_layer": 0,
+        "parent": [
+          0,
+          1,
+          0,
+          1
+        ],
+        "reference_K": 300,
+        "right": [
+          [
+            0,
+            1,
+            0,
+            1
+          ]
+        ],
+        "right_K": 312,
+        "right_cell_id": [
+          20
+        ],
+        "right_layer": 1,
+        "z": [
+          0,
+          1,
+          2
+        ]
+      },
+      "operation": "interfaces",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "wrong_layer",
+    "expected": {
+      "error_object": "right_layer"
+    },
+    "reject": true,
+    "request": {
+      "data": {
+        "cell_id": [
+          10,
+          11,
+          12,
+          13
+        ],
+        "k_left": 4,
+        "k_right": 4,
+        "left": [
+          [
+            0,
+            0.5,
+            0,
+            0.5
+          ],
+          [
+            0,
+            0.5,
+            0.5,
+            1.0
+          ],
+          [
+            0.5,
+            1.0,
+            0,
+            0.5
+          ],
+          [
+            0.5,
+            1.0,
+            0.5,
+            1.0
+          ]
+        ],
+        "left_K": 304,
+        "left_layer": 0,
+        "parent": [
+          0,
+          1,
+          0,
+          1
+        ],
+        "reference_K": 300,
+        "right": [
+          [
+            0,
+            1,
+            0,
+            1
+          ]
+        ],
+        "right_K": 312,
+        "right_cell_id": [
+          20
+        ],
+        "right_layer": 0,
+        "z": [
+          0,
+          1,
+          2
+        ]
+      },
+      "operation": "interfaces",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "missing_subface",
+    "expected": {
+      "error_object": "left"
+    },
+    "reject": true,
+    "request": {
+      "data": {
+        "cell_id": [
+          10,
+          11,
+          12,
+          13
+        ],
+        "k_left": 4,
+        "k_right": 4,
+        "left": [
+          [
+            0,
+            0.5,
+            0,
+            0.5
+          ],
+          [
+            0,
+            0.5,
+            0.5,
+            1.0
+          ],
+          [
+            0.5,
+            1.0,
+            0,
+            0.5
+          ]
+        ],
+        "left_K": 304,
+        "left_layer": 0,
+        "parent": [
+          0,
+          1,
+          0,
+          1
+        ],
+        "reference_K": 300,
+        "right": [
+          [
+            0,
+            1,
+            0,
+            1
+          ]
+        ],
+        "right_K": 312,
+        "right_cell_id": [
+          20
+        ],
+        "right_layer": 1,
+        "z": [
+          0,
+          1,
+          2
+        ]
+      },
+      "operation": "interfaces",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "duplicate_subface",
+    "expected": {
+      "error_object": "left"
+    },
+    "reject": true,
+    "request": {
+      "data": {
+        "cell_id": [
+          10,
+          11,
+          12,
+          13
+        ],
+        "k_left": 4,
+        "k_right": 4,
+        "left": [
+          [
+            0,
+            0.5,
+            0,
+            0.5
+          ],
+          [
+            0,
+            0.5,
+            0.5,
+            1.0
+          ],
+          [
+            0.5,
+            1.0,
+            0,
+            0.5
+          ],
+          [
+            0.5,
+            1.0,
+            0.5,
+            1.0
+          ],
+          [
+            0,
+            0.5,
+            0,
+            0.5
+          ]
+        ],
+        "left_K": 304,
+        "left_layer": 0,
+        "parent": [
+          0,
+          1,
+          0,
+          1
+        ],
+        "reference_K": 300,
+        "right": [
+          [
+            0,
+            1,
+            0,
+            1
+          ]
+        ],
+        "right_K": 312,
+        "right_cell_id": [
+          20
+        ],
+        "right_layer": 1,
+        "z": [
+          0,
+          1,
+          2
+        ]
+      },
+      "operation": "interfaces",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "equal_area_overlap_gap",
+    "expected": {
+      "error_object": "left"
+    },
+    "reject": true,
+    "request": {
+      "data": {
+        "cell_id": [
+          10,
+          11,
+          12,
+          13
+        ],
+        "k_left": 4,
+        "k_right": 4,
+        "left": [
+          [
+            0,
+            0.5,
+            0,
+            0.5
+          ],
+          [
+            0,
+            0.5,
+            0.5,
+            1.0
+          ],
+          [
+            0.5,
+            1.0,
+            0,
+            0.5
+          ],
+          [
+            0,
+            0.5,
+            0,
+            0.5
+          ]
+        ],
+        "left_K": 304,
+        "left_layer": 0,
+        "parent": [
+          0,
+          1,
+          0,
+          1
+        ],
+        "reference_K": 300,
+        "right": [
+          [
+            0,
+            1,
+            0,
+            1
+          ]
+        ],
+        "right_K": 312,
+        "right_cell_id": [
+          20
+        ],
+        "right_layer": 1,
+        "z": [
+          0,
+          1,
+          2
+        ]
+      },
+      "operation": "interfaces",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "hotspot.alignment",
+    "expected": {
+      "delta_K": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ]
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "baseline_K": [
+          300,
+          308,
+          304,
+          312,
+          302,
+          310,
+          306,
+          314
+        ],
+        "baseline_cell_id": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "candidate_K": [
+          300,
+          308,
+          304,
+          312,
+          302,
+          310,
+          306,
+          314
+        ],
+        "candidate_cell_id": [
+          7,
+          6,
+          5,
+          4,
+          3,
+          2,
+          1,
+          0
+        ],
+        "material_side": [
+          "a",
+          "a",
+          "a",
+          "a",
+          "a",
+          "a",
+          "a",
+          "a"
+        ],
+        "points": [
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            1
+          ],
+          [
+            0,
+            1,
+            0
+          ],
+          [
+            0,
+            1,
+            1
+          ],
+          [
+            1,
+            0,
+            0
+          ],
+          [
+            1,
+            0,
+            1
+          ],
+          [
+            1,
+            1,
+            0
+          ],
+          [
+            1,
+            1,
+            1
+          ]
+        ],
+        "read_method": [
+          "analytic/1",
+          "analytic/1",
+          "analytic/1",
+          "analytic/1",
+          "analytic/1",
+          "analytic/1",
+          "analytic/1",
+          "analytic/1"
+        ]
+      },
+      "operation": "compare",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "hotspot.ties",
+    "expected": {
+      "delta_K": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "peak_K": 300,
+      "peak_xyz": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1
+        ],
+        [
+          0,
+          1,
+          0
+        ],
+        [
+          0,
+          1,
+          1
+        ],
+        [
+          1,
+          0,
+          0
+        ],
+        [
+          1,
+          0,
+          1
+        ],
+        [
+          1,
+          1,
+          0
+        ],
+        [
+          1,
+          1,
+          1
+        ]
+      ]
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "baseline_K": [
+          300,
+          300,
+          300,
+          300,
+          300,
+          300,
+          300,
+          300
+        ],
+        "baseline_cell_id": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "candidate_K": [
+          300,
+          300,
+          300,
+          300,
+          300,
+          300,
+          300,
+          300
+        ],
+        "candidate_cell_id": [
+          7,
+          6,
+          5,
+          4,
+          3,
+          2,
+          1,
+          0
+        ],
+        "material_side": [
+          "a",
+          "a",
+          "a",
+          "a",
+          "a",
+          "a",
+          "a",
+          "a"
+        ],
+        "points": [
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            1
+          ],
+          [
+            0,
+            1,
+            0
+          ],
+          [
+            0,
+            1,
+            1
+          ],
+          [
+            1,
+            0,
+            0
+          ],
+          [
+            1,
+            0,
+            1
+          ],
+          [
+            1,
+            1,
+            0
+          ],
+          [
+            1,
+            1,
+            1
+          ]
+        ],
+        "read_method": [
+          "analytic/1",
+          "analytic/1",
+          "analytic/1",
+          "analytic/1",
+          "analytic/1",
+          "analytic/1",
+          "analytic/1",
+          "analytic/1"
+        ]
+      },
+      "operation": "compare",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "index.2x3x4",
+    "expected": {
+      "cells": [
+        {
+          "cv": 0,
+          "dof": 0,
+          "ijk": [
+            0,
+            0,
+            0
+          ],
+          "material": "m0",
+          "source_W": 0,
+          "temperature_K": 300
+        },
+        {
+          "cv": 1,
+          "dof": 1,
+          "ijk": [
+            0,
+            0,
+            1
+          ],
+          "material": "m1",
+          "source_W": 1,
+          "temperature_K": 301
+        },
+        {
+          "cv": 2,
+          "dof": 2,
+          "ijk": [
+            0,
+            0,
+            2
+          ],
+          "material": "m2",
+          "source_W": 2,
+          "temperature_K": 302
+        },
+        {
+          "cv": 3,
+          "dof": 3,
+          "ijk": [
+            0,
+            0,
+            3
+          ],
+          "material": "m3",
+          "source_W": 3,
+          "temperature_K": 303
+        },
+        {
+          "cv": 4,
+          "dof": 4,
+          "ijk": [
+            1,
+            0,
+            0
+          ],
+          "material": "m4",
+          "source_W": 4,
+          "temperature_K": 304
+        },
+        {
+          "cv": 5,
+          "dof": 5,
+          "ijk": [
+            1,
+            0,
+            1
+          ],
+          "material": "m5",
+          "source_W": 5,
+          "temperature_K": 305
+        },
+        {
+          "cv": 6,
+          "dof": 6,
+          "ijk": [
+            1,
+            0,
+            2
+          ],
+          "material": "m6",
+          "source_W": 6,
+          "temperature_K": 306
+        },
+        {
+          "cv": 7,
+          "dof": 7,
+          "ijk": [
+            1,
+            0,
+            3
+          ],
+          "material": "m7",
+          "source_W": 7,
+          "temperature_K": 307
+        },
+        {
+          "cv": 8,
+          "dof": 8,
+          "ijk": [
+            0,
+            1,
+            0
+          ],
+          "material": "m8",
+          "source_W": 8,
+          "temperature_K": 308
+        },
+        {
+          "cv": 9,
+          "dof": 9,
+          "ijk": [
+            0,
+            1,
+            1
+          ],
+          "material": "m9",
+          "source_W": 9,
+          "temperature_K": 309
+        },
+        {
+          "cv": 10,
+          "dof": 10,
+          "ijk": [
+            0,
+            1,
+            2
+          ],
+          "material": "m10",
+          "source_W": 10,
+          "temperature_K": 310
+        },
+        {
+          "cv": 11,
+          "dof": 11,
+          "ijk": [
+            0,
+            1,
+            3
+          ],
+          "material": "m11",
+          "source_W": 11,
+          "temperature_K": 311
+        },
+        {
+          "cv": 12,
+          "dof": 12,
+          "ijk": [
+            1,
+            1,
+            0
+          ],
+          "material": "m12",
+          "source_W": 12,
+          "temperature_K": 312
+        },
+        {
+          "cv": 13,
+          "dof": 13,
+          "ijk": [
+            1,
+            1,
+            1
+          ],
+          "material": "m13",
+          "source_W": 13,
+          "temperature_K": 313
+        },
+        {
+          "cv": 14,
+          "dof": 14,
+          "ijk": [
+            1,
+            1,
+            2
+          ],
+          "material": "m14",
+          "source_W": 14,
+          "temperature_K": 314
+        },
+        {
+          "cv": 15,
+          "dof": 15,
+          "ijk": [
+            1,
+            1,
+            3
+          ],
+          "material": "m15",
+          "source_W": 15,
+          "temperature_K": 315
+        },
+        {
+          "cv": 16,
+          "dof": 16,
+          "ijk": [
+            0,
+            2,
+            0
+          ],
+          "material": "m16",
+          "source_W": 16,
+          "temperature_K": 316
+        },
+        {
+          "cv": 17,
+          "dof": 17,
+          "ijk": [
+            0,
+            2,
+            1
+          ],
+          "material": "m17",
+          "source_W": 17,
+          "temperature_K": 317
+        },
+        {
+          "cv": 18,
+          "dof": 18,
+          "ijk": [
+            0,
+            2,
+            2
+          ],
+          "material": "m18",
+          "source_W": 18,
+          "temperature_K": 318
+        },
+        {
+          "cv": 19,
+          "dof": 19,
+          "ijk": [
+            0,
+            2,
+            3
+          ],
+          "material": "m19",
+          "source_W": 19,
+          "temperature_K": 319
+        },
+        {
+          "cv": 20,
+          "dof": 20,
+          "ijk": [
+            1,
+            2,
+            0
+          ],
+          "material": "m20",
+          "source_W": 20,
+          "temperature_K": 320
+        },
+        {
+          "cv": 21,
+          "dof": 21,
+          "ijk": [
+            1,
+            2,
+            1
+          ],
+          "material": "m21",
+          "source_W": 21,
+          "temperature_K": 321
+        },
+        {
+          "cv": 22,
+          "dof": 22,
+          "ijk": [
+            1,
+            2,
+            2
+          ],
+          "material": "m22",
+          "source_W": 22,
+          "temperature_K": 322
+        },
+        {
+          "cv": 23,
+          "dof": 23,
+          "ijk": [
+            1,
+            2,
+            3
+          ],
+          "material": "m23",
+          "source_W": 23,
+          "temperature_K": 323
+        }
+      ],
+      "cv_010": 8,
+      "cv_100": 4
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "cells": [
+          {
+            "cv": 23,
+            "dof": 23,
+            "ijk": [
+              1,
+              2,
+              3
+            ],
+            "material": "m23",
+            "source_W": 23,
+            "temperature_K": 323
+          },
+          {
+            "cv": 22,
+            "dof": 22,
+            "ijk": [
+              1,
+              2,
+              2
+            ],
+            "material": "m22",
+            "source_W": 22,
+            "temperature_K": 322
+          },
+          {
+            "cv": 21,
+            "dof": 21,
+            "ijk": [
+              1,
+              2,
+              1
+            ],
+            "material": "m21",
+            "source_W": 21,
+            "temperature_K": 321
+          },
+          {
+            "cv": 20,
+            "dof": 20,
+            "ijk": [
+              1,
+              2,
+              0
+            ],
+            "material": "m20",
+            "source_W": 20,
+            "temperature_K": 320
+          },
+          {
+            "cv": 19,
+            "dof": 19,
+            "ijk": [
+              0,
+              2,
+              3
+            ],
+            "material": "m19",
+            "source_W": 19,
+            "temperature_K": 319
+          },
+          {
+            "cv": 18,
+            "dof": 18,
+            "ijk": [
+              0,
+              2,
+              2
+            ],
+            "material": "m18",
+            "source_W": 18,
+            "temperature_K": 318
+          },
+          {
+            "cv": 17,
+            "dof": 17,
+            "ijk": [
+              0,
+              2,
+              1
+            ],
+            "material": "m17",
+            "source_W": 17,
+            "temperature_K": 317
+          },
+          {
+            "cv": 16,
+            "dof": 16,
+            "ijk": [
+              0,
+              2,
+              0
+            ],
+            "material": "m16",
+            "source_W": 16,
+            "temperature_K": 316
+          },
+          {
+            "cv": 15,
+            "dof": 15,
+            "ijk": [
+              1,
+              1,
+              3
+            ],
+            "material": "m15",
+            "source_W": 15,
+            "temperature_K": 315
+          },
+          {
+            "cv": 14,
+            "dof": 14,
+            "ijk": [
+              1,
+              1,
+              2
+            ],
+            "material": "m14",
+            "source_W": 14,
+            "temperature_K": 314
+          },
+          {
+            "cv": 13,
+            "dof": 13,
+            "ijk": [
+              1,
+              1,
+              1
+            ],
+            "material": "m13",
+            "source_W": 13,
+            "temperature_K": 313
+          },
+          {
+            "cv": 12,
+            "dof": 12,
+            "ijk": [
+              1,
+              1,
+              0
+            ],
+            "material": "m12",
+            "source_W": 12,
+            "temperature_K": 312
+          },
+          {
+            "cv": 11,
+            "dof": 11,
+            "ijk": [
+              0,
+              1,
+              3
+            ],
+            "material": "m11",
+            "source_W": 11,
+            "temperature_K": 311
+          },
+          {
+            "cv": 10,
+            "dof": 10,
+            "ijk": [
+              0,
+              1,
+              2
+            ],
+            "material": "m10",
+            "source_W": 10,
+            "temperature_K": 310
+          },
+          {
+            "cv": 9,
+            "dof": 9,
+            "ijk": [
+              0,
+              1,
+              1
+            ],
+            "material": "m9",
+            "source_W": 9,
+            "temperature_K": 309
+          },
+          {
+            "cv": 8,
+            "dof": 8,
+            "ijk": [
+              0,
+              1,
+              0
+            ],
+            "material": "m8",
+            "source_W": 8,
+            "temperature_K": 308
+          },
+          {
+            "cv": 7,
+            "dof": 7,
+            "ijk": [
+              1,
+              0,
+              3
+            ],
+            "material": "m7",
+            "source_W": 7,
+            "temperature_K": 307
+          },
+          {
+            "cv": 6,
+            "dof": 6,
+            "ijk": [
+              1,
+              0,
+              2
+            ],
+            "material": "m6",
+            "source_W": 6,
+            "temperature_K": 306
+          },
+          {
+            "cv": 5,
+            "dof": 5,
+            "ijk": [
+              1,
+              0,
+              1
+            ],
+            "material": "m5",
+            "source_W": 5,
+            "temperature_K": 305
+          },
+          {
+            "cv": 4,
+            "dof": 4,
+            "ijk": [
+              1,
+              0,
+              0
+            ],
+            "material": "m4",
+            "source_W": 4,
+            "temperature_K": 304
+          },
+          {
+            "cv": 3,
+            "dof": 3,
+            "ijk": [
+              0,
+              0,
+              3
+            ],
+            "material": "m3",
+            "source_W": 3,
+            "temperature_K": 303
+          },
+          {
+            "cv": 2,
+            "dof": 2,
+            "ijk": [
+              0,
+              0,
+              2
+            ],
+            "material": "m2",
+            "source_W": 2,
+            "temperature_K": 302
+          },
+          {
+            "cv": 1,
+            "dof": 1,
+            "ijk": [
+              0,
+              0,
+              1
+            ],
+            "material": "m1",
+            "source_W": 1,
+            "temperature_K": 301
+          },
+          {
+            "cv": 0,
+            "dof": 0,
+            "ijk": [
+              0,
+              0,
+              0
+            ],
+            "material": "m0",
+            "source_W": 0,
+            "temperature_K": 300
+          }
+        ],
+        "shape": [
+          2,
+          3,
+          4
+        ]
+      },
+      "operation": "structured",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.2.2.1/2.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 1.0
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 4.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          2,
+          2,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.2.2.1/2.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.75
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 3.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          2,
+          2,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.2.2.1/2.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.625
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          2,
+          2,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.2.2.1/4.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.5
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          2,
+          2,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.2.2.1/4.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.375
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          2,
+          2,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.2.2.1/4.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.3125
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.25,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          2,
+          2,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.2.4.1/2.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 1.0
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 4.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          2,
+          2,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.2.4.1/2.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.75
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 3.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          2,
+          2,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.2.4.1/2.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.625
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          2,
+          2,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.2.4.1/4.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.5
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          2,
+          2,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.2.4.1/4.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.375
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          2,
+          2,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.2.4.1/4.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.3125
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.25,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          2,
+          2,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.2.8.1/2.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 1.0
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 4.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          2,
+          2,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.2.8.1/2.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.75
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 3.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          2,
+          2,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.2.8.1/2.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.625
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          2,
+          2,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.2.8.1/4.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.5
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          2,
+          2,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.2.8.1/4.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.375
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          2,
+          2,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.2.8.1/4.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.3125
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.25,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          2,
+          2,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.4.2.1/2.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 1.0
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 4.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          2,
+          4,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.4.2.1/2.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.75
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 3.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          2,
+          4,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.4.2.1/2.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.625
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          2,
+          4,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.4.2.1/4.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.5
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          2,
+          4,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.4.2.1/4.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.375
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          2,
+          4,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.4.2.1/4.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.3125
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.25,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          2,
+          4,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.4.4.1/2.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 1.0
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 4.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          2,
+          4,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.4.4.1/2.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.75
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 3.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          2,
+          4,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.4.4.1/2.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.625
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          2,
+          4,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.4.4.1/4.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.5
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          2,
+          4,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.4.4.1/4.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.375
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          2,
+          4,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.4.4.1/4.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.3125
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.25,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          2,
+          4,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.4.8.1/2.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 1.0
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 4.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          2,
+          4,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.4.8.1/2.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.75
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 3.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          2,
+          4,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.4.8.1/2.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.625
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          2,
+          4,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.4.8.1/4.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.5
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          2,
+          4,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.4.8.1/4.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.375
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          2,
+          4,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.4.8.1/4.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.3125
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.25,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          2,
+          4,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.8.2.1/2.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 1.0
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 4.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          2,
+          8,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.8.2.1/2.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.75
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 3.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          2,
+          8,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.8.2.1/2.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.625
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          2,
+          8,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.8.2.1/4.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.5
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          2,
+          8,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.8.2.1/4.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.375
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          2,
+          8,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.8.2.1/4.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.3125
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.25,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          2,
+          8,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.8.4.1/2.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 1.0
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 4.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          2,
+          8,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.8.4.1/2.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.75
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 3.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          2,
+          8,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.8.4.1/2.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.625
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          2,
+          8,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.8.4.1/4.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.5
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          2,
+          8,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.8.4.1/4.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.375
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          2,
+          8,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.8.4.1/4.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.3125
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.25,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          2,
+          8,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.8.8.1/2.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 1.0
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 4.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          2,
+          8,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.8.8.1/2.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.75
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 3.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          2,
+          8,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.8.8.1/2.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.625
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          2,
+          8,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.8.8.1/4.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.5
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          2,
+          8,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.8.8.1/4.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.375
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          2,
+          8,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.2.8.8.1/4.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.3125
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.25,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          2,
+          8,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.2.2.1/2.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 1.0
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 4.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          4,
+          2,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.2.2.1/2.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.75
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 3.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          4,
+          2,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.2.2.1/2.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.625
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          4,
+          2,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.2.2.1/4.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.5
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          4,
+          2,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.2.2.1/4.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.375
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          4,
+          2,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.2.2.1/4.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.3125
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.25,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          4,
+          2,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.2.4.1/2.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 1.0
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 4.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          4,
+          2,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.2.4.1/2.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.75
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 3.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          4,
+          2,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.2.4.1/2.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.625
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          4,
+          2,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.2.4.1/4.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.5
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          4,
+          2,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.2.4.1/4.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.375
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          4,
+          2,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.2.4.1/4.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.3125
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.25,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          4,
+          2,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.2.8.1/2.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 1.0
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 4.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          4,
+          2,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.2.8.1/2.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.75
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 3.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          4,
+          2,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.2.8.1/2.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.625
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          4,
+          2,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.2.8.1/4.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.5
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          4,
+          2,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.2.8.1/4.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.375
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          4,
+          2,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.2.8.1/4.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.3125
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.25,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          4,
+          2,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.4.2.1/2.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 1.0
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 4.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          4,
+          4,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.4.2.1/2.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.75
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 3.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          4,
+          4,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.4.2.1/2.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.625
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          4,
+          4,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.4.2.1/4.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.5
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          4,
+          4,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.4.2.1/4.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.375
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          4,
+          4,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.4.2.1/4.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.3125
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.25,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          4,
+          4,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.4.4.1/2.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 1.0
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 4.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          4,
+          4,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.4.4.1/2.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.75
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 3.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          4,
+          4,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.4.4.1/2.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.625
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          4,
+          4,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.4.4.1/4.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.5
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          4,
+          4,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.4.4.1/4.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.375
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          4,
+          4,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.4.4.1/4.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.3125
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.25,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          4,
+          4,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.4.8.1/2.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 1.0
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 4.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          4,
+          4,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.4.8.1/2.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.75
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 3.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          4,
+          4,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.4.8.1/2.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.625
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          4,
+          4,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.4.8.1/4.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.5
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          4,
+          4,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.4.8.1/4.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.375
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          4,
+          4,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.4.8.1/4.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.3125
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.25,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          4,
+          4,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.8.2.1/2.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 1.0
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 4.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          4,
+          8,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.8.2.1/2.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.75
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 3.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          4,
+          8,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.8.2.1/2.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.625
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          4,
+          8,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.8.2.1/4.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.5
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          4,
+          8,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.8.2.1/4.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.375
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          4,
+          8,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.8.2.1/4.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.3125
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.25,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          4,
+          8,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.8.4.1/2.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 1.0
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 4.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          4,
+          8,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.8.4.1/2.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.75
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 3.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          4,
+          8,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.8.4.1/2.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.625
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          4,
+          8,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.8.4.1/4.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.5
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          4,
+          8,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.8.4.1/4.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.375
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          4,
+          8,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.8.4.1/4.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.3125
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.25,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          4,
+          8,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.8.8.1/2.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 1.0
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 4.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          4,
+          8,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.8.8.1/2.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.75
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 3.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          4,
+          8,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.8.8.1/2.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.625
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          4,
+          8,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.8.8.1/4.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.5
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          4,
+          8,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.8.8.1/4.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.375
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          4,
+          8,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.4.8.8.1/4.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.3125
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.25,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          4,
+          8,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.2.2.1/2.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 1.0
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 4.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          8,
+          2,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.2.2.1/2.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.75
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 3.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          8,
+          2,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.2.2.1/2.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.625
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          8,
+          2,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.2.2.1/4.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.5
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          8,
+          2,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.2.2.1/4.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.375
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          8,
+          2,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.2.2.1/4.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.3125
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.25,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          8,
+          2,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.2.4.1/2.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 1.0
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 4.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          8,
+          2,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.2.4.1/2.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.75
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 3.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          8,
+          2,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.2.4.1/2.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.625
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          8,
+          2,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.2.4.1/4.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.5
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          8,
+          2,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.2.4.1/4.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.375
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          8,
+          2,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.2.4.1/4.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.3125
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.25,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          8,
+          2,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.2.8.1/2.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 1.0
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 4.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          8,
+          2,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.2.8.1/2.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.75
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 3.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          8,
+          2,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.2.8.1/2.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.625
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          8,
+          2,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.2.8.1/4.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.5
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          8,
+          2,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.2.8.1/4.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.375
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          8,
+          2,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.2.8.1/4.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.3125
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.25,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          8,
+          2,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.4.2.1/2.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 1.0
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 4.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          8,
+          4,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.4.2.1/2.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.75
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 3.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          8,
+          4,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.4.2.1/2.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.625
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          8,
+          4,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.4.2.1/4.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.5
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          8,
+          4,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.4.2.1/4.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.375
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          8,
+          4,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.4.2.1/4.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.3125
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.25,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          8,
+          4,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.4.4.1/2.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 1.0
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 4.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          8,
+          4,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.4.4.1/2.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.75
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 3.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          8,
+          4,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.4.4.1/2.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.625
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          8,
+          4,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.4.4.1/4.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.5
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          8,
+          4,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.4.4.1/4.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.375
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          8,
+          4,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.4.4.1/4.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.3125
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.25,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          8,
+          4,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.4.8.1/2.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 1.0
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 4.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          8,
+          4,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.4.8.1/2.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.75
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 3.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          8,
+          4,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.4.8.1/2.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.625
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          8,
+          4,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.4.8.1/4.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.5
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          8,
+          4,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.4.8.1/4.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.375
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          8,
+          4,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.4.8.1/4.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.3125
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.25,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          8,
+          4,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.8.2.1/2.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 1.0
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 4.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          8,
+          8,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.8.2.1/2.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.75
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 3.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          8,
+          8,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.8.2.1/2.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.625
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          8,
+          8,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.8.2.1/4.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.5
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          8,
+          8,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.8.2.1/4.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.375
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          8,
+          8,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.8.2.1/4.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.3125
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.25,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          8,
+          8,
+          2
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.8.4.1/2.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 1.0
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 4.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          8,
+          8,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.8.4.1/2.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.75
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 3.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          8,
+          8,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.8.4.1/2.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.625
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          8,
+          8,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.8.4.1/4.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.5
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          8,
+          8,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.8.4.1/4.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.375
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          8,
+          8,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.8.4.1/4.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.3125
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.25,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          8,
+          8,
+          4
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.8.8.1/2.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 1.0
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 4.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          8,
+          8,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.8.8.1/2.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.75
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 3.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          8,
+          8,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.8.8.1/2.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.625
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          8,
+          8,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.5
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.8.8.1/4.1",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.5
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 2.0,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          1
+        ],
+        "shape": [
+          8,
+          8,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.8.8.1/4.2",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.375
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.5,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          2
+        ],
+        "shape": [
+          8,
+          8,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "sweep.8.8.8.1/4.4",
+    "expected": {
+      "delta_K": 0,
+      "flow_W": 4,
+      "peak_K": 314,
+      "peak_xyz": [
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "q_W_m2": [
+        -2,
+        -8,
+        -32
+      ],
+      "resistance_K_W": 0.3125
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area_m2": 1,
+        "delta_K": 1.25,
+        "gradient": [
+          2,
+          4,
+          8
+        ],
+        "k": [
+          1,
+          4
+        ],
+        "shape": [
+          8,
+          8,
+          8
+        ],
+        "tensor_diag": [
+          1,
+          2,
+          4
+        ],
+        "thickness_m": 0.25
+      },
+      "operation": "sweep",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "invalid.empty",
+    "expected": {
+      "error_object": "layers"
+    },
+    "reject": true,
+    "request": {
+      "data": {},
+      "operation": "validate",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "invalid.missing_layer",
+    "expected": {
+      "error_object": "z"
+    },
+    "reject": true,
+    "request": {
+      "data": {
+        "area": 1,
+        "cell_id": [
+          10,
+          20
+        ],
+        "k": [
+          2,
+          4
+        ],
+        "material": [
+          "a",
+          "b"
+        ],
+        "reference_K": 300,
+        "temperatures": [
+          304,
+          302,
+          300
+        ],
+        "z": []
+      },
+      "operation": "validate",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "invalid.missing_material",
+    "expected": {
+      "error_object": "material"
+    },
+    "reject": true,
+    "request": {
+      "data": {
+        "area": 1,
+        "cell_id": [
+          10,
+          20
+        ],
+        "k": [
+          2,
+          4
+        ],
+        "material": [],
+        "reference_K": 300,
+        "temperatures": [
+          304,
+          302,
+          300
+        ],
+        "z": [
+          0,
+          1,
+          3
+        ]
+      },
+      "operation": "validate",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "invalid.missing_reference",
+    "expected": {
+      "error_object": "reference_K"
+    },
+    "reject": true,
+    "request": {
+      "data": {
+        "area": 1,
+        "cell_id": [
+          10,
+          20
+        ],
+        "k": [
+          2,
+          4
+        ],
+        "material": [
+          "a",
+          "b"
+        ],
+        "temperatures": [
+          304,
+          302,
+          300
+        ],
+        "z": [
+          0,
+          1,
+          3
+        ]
+      },
+      "operation": "validate",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "invalid.negative_volume",
+    "expected": {
+      "error_object": "area"
+    },
+    "reject": true,
+    "request": {
+      "data": {
+        "area": -1,
+        "cell_id": [
+          10,
+          20
+        ],
+        "k": [
+          2,
+          4
+        ],
+        "material": [
+          "a",
+          "b"
+        ],
+        "reference_K": 300,
+        "temperatures": [
+          304,
+          302,
+          300
+        ],
+        "z": [
+          0,
+          1,
+          3
+        ]
+      },
+      "operation": "validate",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "invalid.overflow",
+    "expected": {
+      "error_object": "shape"
+    },
+    "reject": true,
+    "request": {
+      "data": {
+        "shape": [
+          4611686018427387904,
+          4,
+          4
+        ]
+      },
+      "operation": "validate",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "invalid.duplicate_key",
+    "expected": {
+      "error_object": "reference_K"
+    },
+    "reject": true,
+    "request": {
+      "data": {
+        "raw_json": "{\"reference_K\":300,\"reference_K\":301}"
+      },
+      "operation": "validate",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "invalid.bad_enum",
+    "expected": {
+      "error_object": "tensor_kind"
+    },
+    "reject": true,
+    "request": {
+      "data": {
+        "tensor_kind": 2
+      },
+      "operation": "validate",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "invalid.case_enum",
+    "expected": {
+      "error_object": "read_method"
+    },
+    "reject": true,
+    "request": {
+      "data": {
+        "read_method": "Analytic/1"
+      },
+      "operation": "validate",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "invalid.illegal_reference",
+    "expected": {
+      "error_object": "cell_id"
+    },
+    "reject": true,
+    "request": {
+      "data": {
+        "area": 1,
+        "cell_id": [
+          10,
+          10
+        ],
+        "k": [
+          2,
+          4
+        ],
+        "material": [
+          "a",
+          "b"
+        ],
+        "reference_K": 300,
+        "temperatures": [
+          304,
+          302,
+          300
+        ],
+        "z": [
+          0,
+          1,
+          3
+        ]
+      },
+      "operation": "validate",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "invalid.nan",
+    "expected": {
+      "error_object": "area"
+    },
+    "reject": true,
+    "request": {
+      "data": {
+        "area": "NaN",
+        "cell_id": [
+          10,
+          20
+        ],
+        "k": [
+          2,
+          4
+        ],
+        "material": [
+          "a",
+          "b"
+        ],
+        "reference_K": 300,
+        "temperatures": [
+          304,
+          302,
+          300
+        ],
+        "z": [
+          0,
+          1,
+          3
+        ]
+      },
+      "operation": "validate",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "invalid.inf",
+    "expected": {
+      "error_object": "area"
+    },
+    "reject": true,
+    "request": {
+      "data": {
+        "area": "Infinity",
+        "cell_id": [
+          10,
+          20
+        ],
+        "k": [
+          2,
+          4
+        ],
+        "material": [
+          "a",
+          "b"
+        ],
+        "reference_K": 300,
+        "temperatures": [
+          304,
+          302,
+          300
+        ],
+        "z": [
+          0,
+          1,
+          3
+        ]
+      },
+      "operation": "validate",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "invalid.non_bijective",
+    "expected": {
+      "error_object": "cv_dof"
+    },
+    "reject": true,
+    "request": {
+      "data": {
+        "cv_dof": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "shape": [
+          2,
+          3,
+          4
+        ]
+      },
+      "operation": "validate",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "invalid.block_source",
+    "expected": {
+      "error_object": "block_source_id"
+    },
+    "reject": true,
+    "request": {
+      "data": {
+        "block_id": [
+          0
+        ],
+        "block_source_id": [
+          0
+        ],
+        "input_block_id": [
+          7
+        ]
+      },
+      "operation": "validate",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "zero_power",
+    "expected": {
+      "cell_id": [
+        10,
+        20
+      ],
+      "geometry_retained": true
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area": 1,
+        "cell_id": [
+          10,
+          20
+        ],
+        "k": [
+          2,
+          4
+        ],
+        "material": [
+          "a",
+          "b"
+        ],
+        "reference_K": 300,
+        "refinements": [],
+        "source_W": [
+          0,
+          0
+        ],
+        "source_spots": [],
+        "temperatures": [
+          304,
+          302,
+          300
+        ],
+        "z": [
+          0,
+          1,
+          3
+        ]
+      },
+      "operation": "validate",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "empty_source_spot",
+    "expected": {
+      "cell_id": [
+        10,
+        20
+      ],
+      "geometry_retained": true
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area": 1,
+        "cell_id": [
+          10,
+          20
+        ],
+        "k": [
+          2,
+          4
+        ],
+        "material": [
+          "a",
+          "b"
+        ],
+        "reference_K": 300,
+        "refinements": [],
+        "source_W": [
+          0,
+          0
+        ],
+        "source_spots": [],
+        "temperatures": [
+          304,
+          302,
+          300
+        ],
+        "z": [
+          0,
+          1,
+          3
+        ]
+      },
+      "operation": "validate",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "empty_refinement",
+    "expected": {
+      "cell_id": [
+        10,
+        20
+      ],
+      "geometry_retained": true
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "area": 1,
+        "cell_id": [
+          10,
+          20
+        ],
+        "k": [
+          2,
+          4
+        ],
+        "material": [
+          "a",
+          "b"
+        ],
+        "reference_K": 300,
+        "refinements": [],
+        "source_W": [
+          0,
+          0
+        ],
+        "source_spots": [],
+        "temperatures": [
+          304,
+          302,
+          300
+        ],
+        "z": [
+          0,
+          1,
+          3
+        ]
+      },
+      "operation": "validate",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "gate.<.1.0.low",
+    "expected": {
+      "status": "PASS"
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "operator": "<",
+        "threshold": 1.0,
+        "unit": "synthetic-only",
+        "value": 0.9999999999999999
+      },
+      "operation": "gate",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "gate.<.1.0.equal",
+    "expected": {
+      "status": "FAIL"
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "operator": "<",
+        "threshold": 1.0,
+        "unit": "synthetic-only",
+        "value": 1.0
+      },
+      "operation": "gate",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "gate.<.1.0.high",
+    "expected": {
+      "status": "FAIL"
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "operator": "<",
+        "threshold": 1.0,
+        "unit": "synthetic-only",
+        "value": 1.0000000000000002
+      },
+      "operation": "gate",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "gate.<.1.0.negative",
+    "expected": {
+      "status": "PASS"
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "operator": "<",
+        "threshold": 1.0,
+        "unit": "synthetic-only",
+        "value": -1.0
+      },
+      "operation": "gate",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "gate.<.1e-12.low",
+    "expected": {
+      "status": "PASS"
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "operator": "<",
+        "threshold": 1e-12,
+        "unit": "synthetic-only",
+        "value": 9.999999999999998e-13
+      },
+      "operation": "gate",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "gate.<.1e-12.equal",
+    "expected": {
+      "status": "FAIL"
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "operator": "<",
+        "threshold": 1e-12,
+        "unit": "synthetic-only",
+        "value": 1e-12
+      },
+      "operation": "gate",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "gate.<.1e-12.high",
+    "expected": {
+      "status": "FAIL"
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "operator": "<",
+        "threshold": 1e-12,
+        "unit": "synthetic-only",
+        "value": 1.0000000000000002e-12
+      },
+      "operation": "gate",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "gate.<.1e-12.negative",
+    "expected": {
+      "status": "PASS"
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "operator": "<",
+        "threshold": 1e-12,
+        "unit": "synthetic-only",
+        "value": -1e-12
+      },
+      "operation": "gate",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "gate.<=.1.0.low",
+    "expected": {
+      "status": "PASS"
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "operator": "<=",
+        "threshold": 1.0,
+        "unit": "synthetic-only",
+        "value": 0.9999999999999999
+      },
+      "operation": "gate",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "gate.<=.1.0.equal",
+    "expected": {
+      "status": "PASS"
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "operator": "<=",
+        "threshold": 1.0,
+        "unit": "synthetic-only",
+        "value": 1.0
+      },
+      "operation": "gate",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "gate.<=.1.0.high",
+    "expected": {
+      "status": "FAIL"
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "operator": "<=",
+        "threshold": 1.0,
+        "unit": "synthetic-only",
+        "value": 1.0000000000000002
+      },
+      "operation": "gate",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "gate.<=.1.0.negative",
+    "expected": {
+      "status": "PASS"
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "operator": "<=",
+        "threshold": 1.0,
+        "unit": "synthetic-only",
+        "value": -1.0
+      },
+      "operation": "gate",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "gate.<=.1e-12.low",
+    "expected": {
+      "status": "PASS"
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "operator": "<=",
+        "threshold": 1e-12,
+        "unit": "synthetic-only",
+        "value": 9.999999999999998e-13
+      },
+      "operation": "gate",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "gate.<=.1e-12.equal",
+    "expected": {
+      "status": "PASS"
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "operator": "<=",
+        "threshold": 1e-12,
+        "unit": "synthetic-only",
+        "value": 1e-12
+      },
+      "operation": "gate",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "gate.<=.1e-12.high",
+    "expected": {
+      "status": "FAIL"
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "operator": "<=",
+        "threshold": 1e-12,
+        "unit": "synthetic-only",
+        "value": 1.0000000000000002e-12
+      },
+      "operation": "gate",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "gate.<=.1e-12.negative",
+    "expected": {
+      "status": "PASS"
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "operator": "<=",
+        "threshold": 1e-12,
+        "unit": "synthetic-only",
+        "value": -1e-12
+      },
+      "operation": "gate",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "engineering.missing_lock",
+    "expected": {
+      "error_object": "lock"
+    },
+    "reject": true,
+    "request": {
+      "data": {
+        "lock": null
+      },
+      "operation": "dispatch",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "engineering.missing_integration",
+    "expected": {
+      "conflict_both_required": false,
+      "eligible": false,
+      "owner": "Zhiwei",
+      "provenance_required": true,
+      "retain_baseline": true,
+      "status": "UNVERIFIED"
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "evidence": "missing_integration"
+      },
+      "operation": "engineering",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "engineering.missing_signatures",
+    "expected": {
+      "conflict_both_required": false,
+      "eligible": false,
+      "owner": "Zhiwei",
+      "provenance_required": true,
+      "retain_baseline": true,
+      "status": "UNVERIFIED"
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "evidence": "missing_signatures"
+      },
+      "operation": "engineering",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "engineering.missing_limits",
+    "expected": {
+      "conflict_both_required": false,
+      "eligible": false,
+      "owner": "Zhiwei",
+      "provenance_required": true,
+      "retain_baseline": true,
+      "status": "UNVERIFIED"
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "evidence": "missing_limits"
+      },
+      "operation": "engineering",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "engineering.conflict",
+    "expected": {
+      "conflict_both_required": true,
+      "eligible": false,
+      "owner": "Zhiwei",
+      "provenance_required": true,
+      "retain_baseline": true,
+      "status": "UNVERIFIED"
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "evidence": "conflict"
+      },
+      "operation": "engineering",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "engineering.known_violation",
+    "expected": {
+      "conflict_both_required": false,
+      "eligible": false,
+      "owner": "Zhiwei",
+      "provenance_required": true,
+      "retain_baseline": true,
+      "status": "FAIL"
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "evidence": "known_violation"
+      },
+      "operation": "engineering",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "cost.matched",
+    "expected": {
+      "cost_status": "PASS",
+      "delta": {
+        "calls": 0,
+        "exchange_B": -128,
+        "failed_wall_s": -1,
+        "pss_B": -256,
+        "rss_B": -512,
+        "stages": {
+          "assembly": -1,
+          "exit": -1,
+          "import": -1,
+          "mapping": -1,
+          "solve": -1,
+          "write": -1
+        },
+        "total_wall_s": -6
+      },
+      "eligible": false,
+      "retain_baseline": false
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "baseline": {
+          "calls": 1,
+          "exchange_B": 256,
+          "failed_wall_s": 2,
+          "pss_B": 512,
+          "rss_B": 1024,
+          "stages": {
+            "assembly": 2,
+            "exit": 2,
+            "import": 2,
+            "mapping": 2,
+            "solve": 2,
+            "write": 2
+          },
+          "total_wall_s": 12
+        },
+        "binding": {
+          "boundary": "b",
+          "hardware": "synthetic",
+          "input": "input",
+          "material": "m",
+          "output": "o",
+          "power": "p",
+          "sha": "test-sha",
+          "threads": 1
+        },
+        "candidate": {
+          "calls": 1,
+          "exchange_B": 128,
+          "failed_wall_s": 1,
+          "pss_B": 256,
+          "rss_B": 512,
+          "stages": {
+            "assembly": 1,
+            "exit": 1,
+            "import": 1,
+            "mapping": 1,
+            "solve": 1,
+            "write": 1
+          },
+          "total_wall_s": 6
+        },
+        "candidate_binding": {
+          "boundary": "b",
+          "hardware": "synthetic",
+          "input": "input",
+          "material": "m",
+          "output": "o",
+          "power": "p",
+          "sha": "test-sha",
+          "threads": 1
+        }
+      },
+      "operation": "cost",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "cost.missing_exit",
+    "expected": {
+      "cost_status": "UNVERIFIED",
+      "eligible": false,
+      "retain_baseline": true
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "baseline": {
+          "calls": 1,
+          "exchange_B": 256,
+          "failed_wall_s": 2,
+          "pss_B": 512,
+          "rss_B": 1024,
+          "stages": {
+            "assembly": 2,
+            "exit": 2,
+            "import": 2,
+            "mapping": 2,
+            "solve": 2,
+            "write": 2
+          },
+          "total_wall_s": 12
+        },
+        "binding": {
+          "boundary": "b",
+          "hardware": "synthetic",
+          "input": "input",
+          "material": "m",
+          "output": "o",
+          "power": "p",
+          "sha": "test-sha",
+          "threads": 1
+        },
+        "candidate": {
+          "calls": 1,
+          "exchange_B": 128,
+          "failed_wall_s": 1,
+          "pss_B": 256,
+          "rss_B": 512,
+          "stages": {
+            "assembly": 1,
+            "import": 1,
+            "mapping": 1,
+            "solve": 1,
+            "write": 1
+          },
+          "total_wall_s": 6
+        },
+        "candidate_binding": {
+          "boundary": "b",
+          "hardware": "synthetic",
+          "input": "input",
+          "material": "m",
+          "output": "o",
+          "power": "p",
+          "sha": "test-sha",
+          "threads": 1
+        }
+      },
+      "operation": "cost",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "cost.mismatch",
+    "expected": {
+      "cost_status": "UNVERIFIED",
+      "eligible": false,
+      "retain_baseline": true
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "baseline": {
+          "calls": 1,
+          "exchange_B": 256,
+          "failed_wall_s": 2,
+          "pss_B": 512,
+          "rss_B": 1024,
+          "stages": {
+            "assembly": 2,
+            "exit": 2,
+            "import": 2,
+            "mapping": 2,
+            "solve": 2,
+            "write": 2
+          },
+          "total_wall_s": 12
+        },
+        "binding": {
+          "boundary": "b",
+          "hardware": "synthetic",
+          "input": "input",
+          "material": "m",
+          "output": "o",
+          "power": "p",
+          "sha": "test-sha",
+          "threads": 1
+        },
+        "candidate": {
+          "calls": 1,
+          "exchange_B": 128,
+          "failed_wall_s": 1,
+          "pss_B": 256,
+          "rss_B": 512,
+          "stages": {
+            "assembly": 1,
+            "exit": 1,
+            "import": 1,
+            "mapping": 1,
+            "solve": 1,
+            "write": 1
+          },
+          "total_wall_s": 6
+        },
+        "candidate_binding": {
+          "boundary": "b",
+          "hardware": "synthetic",
+          "input": "input",
+          "material": "m",
+          "output": "o",
+          "power": "p",
+          "sha": "test-sha",
+          "threads": 2
+        }
+      },
+      "operation": "cost",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "cost.no_benefit",
+    "expected": {
+      "cost_status": "UNVERIFIED",
+      "eligible": false,
+      "retain_baseline": true
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "baseline": {
+          "calls": 1,
+          "exchange_B": 256,
+          "failed_wall_s": 2,
+          "pss_B": 512,
+          "rss_B": 1024,
+          "stages": {
+            "assembly": 2,
+            "exit": 2,
+            "import": 2,
+            "mapping": 2,
+            "solve": 2,
+            "write": 2
+          },
+          "total_wall_s": 12
+        },
+        "binding": {
+          "boundary": "b",
+          "hardware": "synthetic",
+          "input": "input",
+          "material": "m",
+          "output": "o",
+          "power": "p",
+          "sha": "test-sha",
+          "threads": 1
+        },
+        "candidate": {
+          "calls": 1,
+          "exchange_B": 256,
+          "failed_wall_s": 2,
+          "pss_B": 512,
+          "rss_B": 1024,
+          "stages": {
+            "assembly": 2,
+            "exit": 2,
+            "import": 2,
+            "mapping": 2,
+            "solve": 2,
+            "write": 2
+          },
+          "total_wall_s": 12
+        },
+        "candidate_binding": {
+          "boundary": "b",
+          "hardware": "synthetic",
+          "input": "input",
+          "material": "m",
+          "output": "o",
+          "power": "p",
+          "sha": "test-sha",
+          "threads": 1
+        }
+      },
+      "operation": "cost",
+      "schema": "layer-check-test/1"
+    }
+  },
+  {
+    "case_id": "serialization.f8",
+    "expected": {
+      "bits": [
+        "0000000000000000",
+        "8000000000000000",
+        "3fe0000000000000",
+        "4073a00000000000",
+        "0010000000000000"
+      ]
+    },
+    "reject": false,
+    "request": {
+      "data": {
+        "values": [
+          0.0,
+          -0.0,
+          0.5,
+          314.0,
+          2.2250738585072014e-308
+        ]
+      },
+      "operation": "roundtrip",
+      "schema": "layer-check-test/1"
+    }
+  }
+]
