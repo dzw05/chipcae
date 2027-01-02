@@ -15,9 +15,9 @@ using Json = jsoncons::ojson;
 [[noreturn]] void fail(const std::string& field, const std::string& reason) {
     throw std::runtime_error("trace evidence/" + field + ": " + reason);
 }
-std::size_t count(const Json& value) {
+std::size_t count(const Json& value, const std::string& field) {
     if (!value.is_uint64() || value.as<std::uint64_t>() > std::numeric_limits<std::size_t>::max())
-        fail("shape", "nonnegative integer required");
+        fail(field, "nonnegative integer required");
     return value.as<std::size_t>();
 }
 template <class T>
@@ -36,13 +36,13 @@ std::vector<T> read(const std::filesystem::path& root,
         fail(name, "shape rank mismatch");
     std::size_t size = sizeof(T);
     for (std::size_t d = 0; d < shape.size(); ++d) {
-        if (count(dims.at(d)) != shape[d])
+        if (count(dims.at(d), name) != shape[d])
             fail(name, "shape mismatch with grid/metadata");
         if (!shape[d] || shape[d] > std::numeric_limits<std::size_t>::max() / size)
             fail(name, "empty or overflowing shape");
         size *= shape[d];
     }
-    if (count(ref.at("length")) != size)
+    if (count(ref.at("length"), name) != size)
         fail(name, "declared byte length mismatch");
     auto path = std::filesystem::path(ref.at("path").as<std::string>());
     if (path != std::filesystem::path("arrays") / (name + ".bin"))
@@ -111,7 +111,7 @@ TraceArrays read_trace_evidence(const std::filesystem::path& evidence,
     const auto& ks = refs.at("k_W_mK").at("shape");
     if (!ks.is_array() || ks.size() != 2)
         fail("k_W_mK", "shape rank mismatch");
-    const auto materials = count(ks.at(0));
+    const auto materials = count(ks.at(0), "k_W_mK");
     if (!materials)
         fail("k_W_mK", "empty tensor table");
     out.conductivity = read<double>(root, refs, "k_W_mK", "<f8", {materials, 3});

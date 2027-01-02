@@ -149,6 +149,14 @@ int main() try {
         check(rejected, label);
         f.meta = original;
     };
+    // Preserve the valid prefix so read() reaches count() for the fractional dimension.
+    f.meta["arrays"]["material"]["shape"] = original["arrays"]["material"]["shape"];
+    f.meta["arrays"]["material"]["shape"][1] = 7.5;
+    reject("material noninteger shape", "trace evidence/material: nonnegative integer required");
+    f.meta["arrays"]["material"]["length"] = 336.5;
+    reject("material noninteger length", "trace evidence/material");
+    f.meta["arrays"]["k_W_mK"]["shape"] = Json::parse("[2.5,3]");
+    reject("k_W_mK noninteger materials", "trace evidence/k_W_mK");
     f.meta["arrays"]["material"]["shape"] = Json::parse("[7,4,3]");
     reject("shape");
     f.meta["arrays"]["material"]["dtype"] = "<f8";
