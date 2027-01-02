@@ -33,3 +33,5 @@ if(CHIPCAE_BUILD_TESTS)
     set_tests_properties(screen_desktop_compare PROPERTIES TIMEOUT 120 LABELS "screen;M7;tierA"
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
+
+include(excerpt.cmake)
