@@ -579,11 +579,35 @@ int assembly_error_exit(const std::string& message) {
 #ifdef CHIPCAE_ENABLE_ECAD
 #include "chipcae/geometry/ecad/ipc2581.hpp"
 #include "import_ecad_defects.hpp"
+#include "ipc_orientation.hpp"
 #ifdef CHIPCAE_ASSEMBLY_ODBPP_AVAILABLE
 #include "chipcae/geometry/ecad/odbpp.hpp"
 #endif
 #endif
 namespace chipcae::importer {
+#ifdef CHIPCAE_ENABLE_ECAD
+namespace {
+// Returns an empty string on success (layers possibly reversed to bottom-up) or the reason the
+// source orientation cannot be used. Boards without any TOP/BOTTOM mark keep the legacy order;
+// their orientation is UNVERIFIED and *unverified receives the visible marker text.
+std::string orient_ipc_layers(mesh::StackModel& base,
+                              const geometry::ecad::EcadModel& model,
+                              const std::filesystem::path& board_path,
+                              std::string* unverified) {
+    std::vector<std::string> names;
+    names.reserve(base.layers.size());
+    for (const auto& layer : base.layers)
+        names.push_back(layer.name);
+    auto orientation = decide_ipc_orientation(names, model, base.id, board_path);
+    if (!orientation.reject.empty())
+        return orientation.reject;
+    *unverified = std::move(orientation.unverified);
+    if (orientation.reverse)
+        std::reverse(base.layers.begin(), base.layers.end());
+    return {};
+}
+} // namespace
+#endif
 int run_assembly(const ImportOptions& options) {
     using namespace geometry;
     using J = jsoncons::json;
@@ -747,6 +771,20 @@ int run_assembly(const ImportOptions& options) {
         if (!loaded)
             return fail("INPUT_INVALID", loaded.error().reason);
         auto base = loaded.value();
+        // IPC-2581 lists the stackup from one outer side to the other, while the numeric stack
+        // grows from z = 0 upward and AttachSide::top means the +z face. Orient the board from
+        // the source Layer/@side of the layers that actually entered the numeric stack.
+        std::string orientation_unverified;
+        if (b["format"].as<std::string>() == "ipc2581") {
+            if (auto reason = orient_ipc_layers(
+                    base, board.model, root / b["path"].as<std::string>(), &orientation_unverified);
+                !reason.empty())
+                return fail("INPUT_INVALID", reason);
+            // The stderr warning is emitted only once the import succeeds (below): a rejected
+            // import keeps its single-line error contract and publishes no stack to qualify.
+            if (!orientation_unverified.empty())
+                base.warnings.push_back(orientation_unverified);
+        }
         auto outline = inline_assembly_outline_references(base, temp);
         if (!outline)
             return fail(outline.error().reason.starts_with("CUT_UNSUPPORTED:") ? "CUT_UNSUPPORTED"
@@ -1066,7 +1104,9 @@ int run_assembly(const ImportOptions& options) {
         auto validated = mesh::load_stack(staged, assembly_root() / "schema/stack-0.2.schema.json");
         if (!validated)
             return fail("INPUT_INVALID", validated.error().reason);
-        reports("OK", "");
+        reports("OK", orientation_unverified);
+        if (!orientation_unverified.empty())
+            std::cerr << "Warning: " << orientation_unverified << '\n';
         std::filesystem::rename(staged, options.output);
         output_cleanup.p.clear();
         return 0;

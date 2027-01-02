@@ -52,6 +52,8 @@ add_executable(chipcae-import
     src/import_common.hpp
     src/import_common.cpp
     src/import_ecad.cpp
+    src/ipc_orientation.hpp
+    src/ipc_orientation.cpp
     src/import_assembly.cpp
     src/stack_writer.cpp
     src/import_step.cpp

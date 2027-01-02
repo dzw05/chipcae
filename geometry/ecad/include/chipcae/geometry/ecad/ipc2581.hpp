@@ -19,6 +19,9 @@ struct EcadLayer {
     bool copper = false;
     std::vector<Polygon> polygons;
     std::string metal{}; // Mapped copper metal ID; material stores the base dielectric ID.
+    // IPC-2581 Layer/@side as written in the source (empty when absent). Provenance only: the
+    // assembly import uses it to orient the numeric stack; it is not a z coordinate.
+    std::string side{};
 };
 // First occurrence of a mask name, in source stack order. Position counts retained layers.
 struct OmittedMask {

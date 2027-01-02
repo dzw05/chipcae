@@ -37,6 +37,23 @@ ARTIFACT_SHA256 = {
     "board.polyset": "e22082e4d3775aac3e97c01a16552f5948bcd20b154f6a67189e01b0814696aa",
     "import_layers.json": "ac0de18e34ce03a1582683541b251cf31f510618b7ce6adee34a3f27d97e460f",
 }
+# Single-board IPC import now reports boards without any Layer/@side TOP/BOTTOM mark (this inline
+# fixture has none) with the shared machine-readable ORIENTATION_UNVERIFIED marker in
+# import_layers.json "warnings". Only that warning field is new: the baseline digest above is kept
+# and checked on the bytes with exactly this one marker entry removed.
+ORIENTATION_MARKER = ("ORIENTATION_UNVERIFIED: code=NO_SIDE_MARKS board=<unnamed> layers=Cu:MISSING; "
+                      "source order kept, not valid for formal (RB1) acceptance")
+
+
+def artifact_bytes(directory, name):
+    data = (directory / name).read_bytes()
+    if name != "import_layers.json":
+        return data
+    if json.loads(data)["warnings"] != [ORIENTATION_MARKER]:
+        raise AssertionError(f"{name}: warnings must be exactly the orientation marker")
+    return data.replace(json.dumps(ORIENTATION_MARKER).encode(), b"", 1)
+
+
 FIXTURE_PROMOTIONS = {'DictionaryUser': 1, 'EntryUser': 2, 'PadstackPadDef': 8, 'StandardPrimitiveRef': 2, 'Avl': 1, 'AvlHeader': 1, 'AvlItem': 1, 'AvlRef': 1, 'BomHeader': 1, 'BomItem': 1, 'BomRef': 1, 'Certification': 1, 'Characteristics': 1, 'Conductor': 4, 'Datum': 1, 'DictionaryColor': 1, 'DictionaryFillDesc': 1, 'Dielectric': 8, 'Enterprise': 1, 'EntryLineDesc': 1, 'Features': 1, 'FileRevision': 1, 'FunctionMode': 1, 'LayerRef': 13, 'NonstandardAttribute': 1, 'Person': 1, 'PickupPoint': 1, 'PinRef': 12, 'Property': 25, 'RefDes': 1, 'Role': 1, 'SoftwarePackage': 1, 'StepRef': 2, 'Textual': 1}
 DEFINITIONS_XML = '''<IPC-2581>
 <DictionaryStandard><EntryStandard id="disk"><Circle diameter="1"/></EntryStandard></DictionaryStandard><DictionaryUser><EntryUser id="user"><UserSpecial><Circle diameter="1"/></UserSpecial></EntryUser></DictionaryUser><DictionaryLineDesc><EntryLineDesc id="line"><LineDesc lineWidth="0"/></EntryLineDesc></DictionaryLineDesc>
@@ -209,7 +226,7 @@ class MetadataTierCLI(unittest.TestCase):
         directory = self.directory / "definitions-True"
         for name, digest in ARTIFACT_SHA256.items():
             with self.subTest(artifact=name):
-                self.assertEqual(hashlib.sha256((directory / name).read_bytes()).hexdigest(), digest)
+                self.assertEqual(hashlib.sha256(artifact_bytes(directory, name)).hexdigest(), digest)
 
     def test_whitelisted_metadata_no_longer_requires_b_confirmation(self):
         process, report, _ = self.runs["definitions", False]
@@ -218,7 +235,7 @@ class MetadataTierCLI(unittest.TestCase):
         self.assertEqual(report["tier_counts"], {"Weld": 0, "A": 10, "B": 0, "C": 0})
         directory = self.directory / "definitions-False"
         for name, digest in ARTIFACT_SHA256.items():
-            self.assertEqual(hashlib.sha256((directory / name).read_bytes()).hexdigest(), digest)
+            self.assertEqual(hashlib.sha256(artifact_bytes(directory, name)).hexdigest(), digest)
 
     def test_unknown_elements_keep_exact_unsupported_goldens_and_exit_six(self):
         process, report, public = self.unsupported

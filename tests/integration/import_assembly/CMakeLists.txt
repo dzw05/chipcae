@@ -70,8 +70,19 @@ if(CHIPCAE_ENABLE_JSONCONS AND CHIPCAE_ENABLE_ECAD)
     target_compile_definitions(${confirmation_test} PRIVATE
         CHIPCAE_ASSEMBLY_CLI=1 CHIPCAE_ENABLE_JSONCONS=1 CHIPCAE_ENABLE_ECAD=1)
     target_link_libraries(${confirmation_test} PRIVATE chipcae::geometry_ecad chipcae_stack jsoncons)
+    # import_assembly.cpp is compiled into this test and calls the shared orientation decision.
+    target_sources(${confirmation_test} PRIVATE ${PROJECT_SOURCE_DIR}/kernel/src/ipc_orientation.cpp)
 else()
     # Temporary skip: needs CHIPCAE_ENABLE_ECAD+CHIPCAE_ENABLE_JSONCONS.
     # Follow-up infra-ci-ecad-jsoncons must land before SP7b.
     set_tests_properties(assembly_confirmation_cli PROPERTIES SKIP_RETURN_CODE 77)
 endif()
+
+# assembly_top_orientation drives kernel/chipcae-import --assembly on IPC-2581 boards; that
+# CLI path rejects (exit 7) unless ECAD and JSONCONS are both on. Skip (77) otherwise.
+set(orientation_test chipcae_autotest_tests_integration_import_assembly_assembly_top_orientation)
+if(CHIPCAE_ENABLE_JSONCONS AND CHIPCAE_ENABLE_ECAD)
+    target_compile_definitions(${orientation_test} PRIVATE
+        CHIPCAE_ENABLE_JSONCONS=1 CHIPCAE_ENABLE_ECAD=1)
+endif()
+set_tests_properties(assembly_top_orientation PROPERTIES SKIP_RETURN_CODE 77)

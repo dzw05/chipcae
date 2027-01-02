@@ -89,14 +89,18 @@ class SoldermaskCLI(unittest.TestCase):
 
     def assert_masks(self, products, original):
         layers = document(products, "stack.json")["layers"]
+        # The numeric stack is bottom-up (z = 0 first). kicad4l marks B.Mask side=BOTTOM and
+        # F.Mask side=TOP, so each mask lies outside the copper of its own side.
         self.assertEqual([layer["name"] for layer in layers],
-                         ["F.Mask"] + [layer["name"] for layer in original] + ["B.Mask"])
+                         ["B.Mask"] + [layer["name"] for layer in original] + ["F.Mask"])
         for mask in (layers[0], layers[-1]):
             self.assertEqual(mask["kind"], "Homogenized")
             self.assertEqual(mask["material"], "mask_eq")
             self.assertLessEqual(abs(mask["thickness"] / 1e-5 - 1), 1e-12)
-        self.assertEqual(layers[1]["material"], "core_eq")
-        self.assertEqual(layers[-2]["material"], "mask_eq")
+        # Per-layer material assignment is unchanged by orientation; check it by name, not position.
+        by_name = {layer["name"]: layer for layer in layers}
+        self.assertEqual(by_name["F.Cu"]["material"], "core_eq")
+        self.assertEqual(by_name["B.Cu"]["material"], "mask_eq")
         for restored, prior in zip(layers[1:-1], original):
             self.assertEqual(restored["name"], prior["name"])
             self.assertEqual(restored["kind"], prior["kind"])

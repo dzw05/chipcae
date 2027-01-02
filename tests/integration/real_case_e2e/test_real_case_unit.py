@@ -765,6 +765,66 @@ class AssemblyChecks(ContractTest):
         self.assertIs(check(report, stack, accept=True), True)
 
 
+class OrientationGate(ContractTest):
+    def test_single_board_layer_report_decides_b1(self):
+        path = self.root / "import_layers.json"
+        marker = ("ORIENTATION_UNVERIFIED: code=NO_SIDE_MARKS board=<unnamed> layers=F.Cu:INTERNAL; "
+                  "source order kept, not valid for formal (RB1) acceptance")
+        write_json(path, {"warnings": [marker], "layers": []})
+        ok, reason = driver._check_board_orientation(path)
+        self.assertIs(ok, False)
+        self.assertTrue(reason.startswith("B1: board orientation unverified"), reason)
+        self.assertTrue(reason.endswith(marker), reason)
+        write_json(path, {"warnings": [], "layers": []})
+        self.assertEqual(driver._check_board_orientation(path), (True, None))
+        for name, content in (("absent.json", None), ("corrupt.json", '{"warnings": ['),
+                              ("no_list.json", json.dumps({"warnings": "x"})),
+                              ("no_key.json", json.dumps({"layers": []})), ("array.json", "[]"),
+                              # vv N1: a non-string entry makes the warnings list invalid.
+                              ("non_string.json", json.dumps({"warnings": [{"code": "x"}], "layers": []})),
+                              ("mixed.json", json.dumps({"warnings": ["ok", 7], "layers": []}))):
+            with self.subTest(name=name):
+                target = self.root / name
+                if content is not None:
+                    target.write_text(content)
+                ok, reason = driver._check_board_orientation(target)
+                self.assertIs(ok, False)
+                self.assertTrue(reason.startswith("B1: board orientation unverifiable"), reason)
+
+    def test_defects_report_marker_decides_formal_acceptance(self):
+        path = self.root / "defects.json"
+        write_json(path, {"schema_version": "import-report/1.0", "code": "OK",
+                          "message": "ORIENTATION_UNVERIFIED: no TOP/BOTTOM Layer/@side mark",
+                          "defects": []})
+        ok, reason = driver._check_orientation(path)
+        self.assertIs(ok, False)
+        self.assertIn("ORIENTATION_UNVERIFIED", reason)
+        write_json(path, {"schema_version": "import-report/1.0", "code": "OK", "message": "",
+                          "defects": []})
+        self.assertEqual(driver._check_orientation(path), (True, None))
+        for name, content in (("absent.json", None),
+                              ("corrupt.json", '{"schema_version": "import-report/1.0"'),
+                              ("not_object.json", "[]"),
+                              ("schema.json", json.dumps({"schema_version": "import-report/0.9",
+                                                          "code": "OK", "message": "",
+                                                          "defects": []})),
+                              ("code.json", json.dumps({"schema_version": "import-report/1.0",
+                                                        "code": "IMPORT_REJECTED", "message": "",
+                                                        "defects": []})),
+                              ("message.json", json.dumps({"schema_version": "import-report/1.0",
+                                                           "code": "OK", "defects": []})),
+                              ("defects.json2", json.dumps({"schema_version": "import-report/1.0",
+                                                            "code": "OK", "message": "",
+                                                            "defects": {}}))):
+            with self.subTest(name=name):
+                target = self.root / name
+                if content is not None:
+                    target.write_text(content)
+                ok, reason = driver._check_orientation(target)
+                self.assertIs(ok, False)
+                self.assertTrue(reason.startswith("A1: defects report"), reason)
+
+
 class ReadinessAndLeaks(ContractTest):
     def ready(self, kind, source):
         result = driver.readiness(kind, source)
@@ -1690,7 +1750,33 @@ elif name == 'fake-import':
         del report['welded_interfaces']
     write(arg('-o').parent / 'import_report.json', report)
     if '--report' in args:
-        write(arg('--report'), report)
+        # Same shape as chipcae-import's defects report (write_defects_json).
+        write(arg('--report'), {'schema_version': 'import-report/1.0', 'code': 'OK',
+                                'message': '', 'defects': report['defects']})
+    if mode == 'no_defects_report' and '--report' in args:
+        arg('--report').unlink()
+    if mode == 'bad_defects_json':
+        arg('--report').write_text('{"schema_version": "import-report/1.0", "code": "OK"')
+    if mode == 'wrong_defects_schema':
+        write(arg('--report'), {'schema_version': 'import-report/0.9', 'code': 'OK',
+                                'message': '', 'defects': []})
+    if mode == 'wrong_defects_code':
+        write(arg('--report'), {'schema_version': 'import-report/1.0', 'code': 'INPUT_INVALID',
+                                'message': '', 'defects': []})
+    if mode == 'orientation_unverified':
+        write(arg('--report'), {'schema_version': 'import-report/1.0', 'code': 'OK',
+                                'message': 'ORIENTATION_UNVERIFIED: no TOP/BOTTOM Layer/@side mark; '
+                                           'source order kept, not valid for formal (RB1) acceptance',
+                                'defects': []})
+    if '--assembly' not in args and mode != 'no_layer_report':
+        # Same place and key as chipcae-import's single-board layer report (import_layers.json).
+        warnings = ([] if mode != 'board_orientation_unverified' else
+                    ['ORIENTATION_UNVERIFIED: code=NO_SIDE_MARKS board=<unnamed> '
+                     'layers=F.Cu:INTERNAL,Core:INTERNAL,B.Cu:INTERNAL; source order kept, not '
+                     'valid for formal (RB1) acceptance'])
+        write(arg('-o').parent / 'import_layers.json', {'warnings': warnings, 'layers': []})
+        if mode == 'bad_layer_report':
+            (arg('-o').parent / 'import_layers.json').write_text('{"warnings": [')
     if '--polyset' in args:
         shutil.copyfile(root / 'board.polyset', arg('--polyset'))
 elif name == 'fake-preview':
@@ -2219,7 +2305,7 @@ class DriverControlFlow(ContractTest):
         with self.subTest(part="readiness and applicability"):
             self.assertTrue(record["readiness"]["ready"], record["notes"])
             self.assertEqual(set(record["checks"]),
-                             {"C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10",
+                             {"C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10", "B1",
                               "W1", "W2", "W3", "W4", "W5"})
         with self.subTest(part="primary runs then W3 W4 W5 each once at np1"):
             outputs = [Path(c["args"][c["args"].index("--out") + 1]) for c in self.calls("solve")]
@@ -2361,7 +2447,7 @@ class DriverControlFlow(ContractTest):
         self.assertTrue(any("SOLVE_EXE" in d["reason"] for d in record["needs_attention"]),
                         record["needs_attention"])
         self.assertEqual(set(record["checks"]),
-                         {"C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10",
+                         {"C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10", "B1",
                           "W1", "W2", "W3", "W4", "W5"})
         self.assert_femvem_pending_checks(record)
         self.assertEqual(record["verdict"], "fail")
@@ -2867,6 +2953,60 @@ raise SystemExit(driver.main(sys.argv[2:]))
                 self.assertEqual(record["exit_code"], 2)
                 self.assertEqual(self.calls(), [])
                 self.persisted(record)
+
+    def test_orientation_unverified_board_fails_formal_acceptance(self):
+        # A board imported without TOP/BOTTOM marks exits 0 with code OK; the formal
+        # acceptance gate must still reject it, with the reason recorded.
+        self.prepare_thermal_only()
+        os.environ["REALCASE_TEST_MODE"] = "orientation_unverified"
+        record = self.invoke("assembly", params=self.assembly_params())
+        self.assertEqual(record["exit_code"], 1)
+        self.assertIs(record["checks"]["A1"], False)
+        self.assertTrue(any("ORIENTATION_UNVERIFIED" in note for note in record["notes"]),
+                        record["notes"])
+        self.persisted(record)
+        # The same assembly with a directed board keeps A1.
+        os.environ["REALCASE_TEST_MODE"] = "ok"
+        record = self.invoke("assembly", params=self.assembly_params())
+        self.assertIs(record["checks"]["A1"], True)
+        self.assertFalse(any("ORIENTATION_UNVERIFIED" in note for note in record["notes"]))
+        self.persisted(record)
+
+    def test_formal_assembly_requires_a_valid_ok_defects_report(self):
+        # The run passes --report explicitly; a missing, corrupt, wrong-schema or
+        # non-OK defects report must not let A1 pass.
+        self.prepare_thermal_only()
+        for mode in ("no_defects_report", "bad_defects_json", "wrong_defects_schema",
+                     "wrong_defects_code"):
+            with self.subTest(mode=mode):
+                os.environ["REALCASE_TEST_MODE"] = mode
+                record = self.invoke("assembly", params=self.assembly_params())
+                self.assertIs(record["checks"]["A1"], False, record["notes"])
+                self.assertEqual(record["exit_code"], 1)
+                self.assertTrue(any(note.startswith("A1: defects report") for note in record["notes"]),
+                                record["notes"])
+                self.persisted(record)
+
+    def test_formal_single_board_requires_verified_orientation_b1(self):
+        # B1: only a verified board orientation passes; unverified, missing or corrupt fail,
+        # with a readable reason in the record and vv_result notes.
+        self.prepare_thermal_only()
+        for mode, start in (("board_orientation_unverified", "B1: board orientation unverified"),
+                            ("no_layer_report", "B1: board orientation unverifiable"),
+                            ("bad_layer_report", "B1: board orientation unverifiable")):
+            with self.subTest(mode=mode):
+                os.environ["REALCASE_TEST_MODE"] = mode
+                record = self.invoke("thermal")
+                self.assertIs(record["checks"]["B1"], False, record["notes"])
+                self.assertEqual(record["verdict"], "fail")
+                self.assertEqual(record["exit_code"], 1)
+                self.assertTrue(any(note.startswith(start) for note in record["notes"]), record["notes"])
+                self.persisted(record)
+        os.environ["REALCASE_TEST_MODE"] = "ok"
+        record = self.invoke("thermal")
+        self.assertIs(record["checks"]["B1"], True, record["notes"])
+        self.assertFalse(any(note.startswith("B1:") for note in record["notes"]), record["notes"])
+        self.persisted(record)
 
     def test_missing_weld_count_is_failure_even_if_assembly_w_is_unready(self):
         self.prepare_thermal_only()
@@ -4957,9 +5097,9 @@ class FemVemContracts(ContractTest):
 
     def test_femvem_check_applicability_preserves_assembly_rule(self):
         common = ["C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10"]
-        for kind, ready, extra in (("thermal", False, []),
-                                   ("warpage", False, ["W1", "W2", "W3", "W4", "W5"]),
-                                   ("warpage", True, ["W1", "W2", "W3", "W4", "W5"]),
+        for kind, ready, extra in (("thermal", False, ["B1"]),
+                                   ("warpage", False, ["B1", "W1", "W2", "W3", "W4", "W5"]),
+                                   ("warpage", True, ["B1", "W1", "W2", "W3", "W4", "W5"]),
                                    ("assembly", False, ["A1", "A2", "A3"]),
                                    ("assembly", True, ["A1", "A2", "A3", "W1", "W2", "W4"])):
             with self.subTest(kind=kind, ready=ready):

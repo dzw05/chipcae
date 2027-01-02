@@ -211,6 +211,8 @@ struct Parser {
         layer_index.clear();
         for (std::size_t i = 0; i < model.layers.size(); ++i) {
             auto& layer = model.layers[i];
+            if (auto side = layer_sides.find(layer.name); side != layer_sides.end())
+                layer.side = side->second;
             auto d = layer_defs.find(layer.name);
             if (d != layer_defs.end()) {
                 if (layer.function.empty())
@@ -496,6 +498,8 @@ struct Parser {
     std::vector<std::string> path;
     std::map<std::string, std::size_t> layer_index;
     std::map<std::string, std::pair<std::string, bool>> layer_defs;
+    // Layer/@side by layer name; a name defined twice with different sides maps to "AMBIGUOUS".
+    std::map<std::string, std::string> layer_sides;
     double units_to_m = 1e-3;
     std::string current_layer;
     struct Trace {
@@ -1485,6 +1489,11 @@ struct Parser {
             current_layer.clear();
         } else if (name == "Layer") {
             definition_layer = value(a, "name");
+            if (const char* side = attr(a, "side"); side && *side) {
+                const auto [it, inserted] = layer_sides.emplace(definition_layer, side);
+                if (!inserted && it->second != side)
+                    it->second = "AMBIGUOUS";
+            }
             const char* n = attr(a, "name");
             const char* f = attr(a, "layerFunction");
             if (n && f)
