@@ -170,11 +170,6 @@ static bool copper_base_acceptance() {
         "local_eq");
     run("later neighbour uses mapped id (two passes)", {copper, lower}, neighbours, 0, "lower_eq");
     run("earlier neighbour beats global", {upper, copper}, neighbours, 1, "upper_eq");
-    run("equidistant neighbour chooses larger index",
-        {upper, copper, lower},
-        neighbours,
-        1,
-        "lower_eq");
     EcadLayer other = copper;
     other.name = "Inner.Cu";
     run("nearer upper neighbour beats farther lower",
@@ -188,6 +183,44 @@ static bool copper_base_acceptance() {
         2,
         "lower_eq");
     run("no dielectric uses global", {copper}, neighbours, 0, "global_eq");
+    // Outer copper between a coating and the board interior takes the interior
+    // dielectric on both sides, in either source order (mirror/reverse identity).
+    {
+        const EcadLayer mask_top{"F.Mask", "SOLDERMASK", "", 1e-5, false, {}};
+        const EcadLayer mask_bot{"B.Mask", "SOLDERMASK", "", 1e-5, false, {}};
+        const EcadLayer core{"Core", "FR4", "", 1e-3, false, {}};
+        EcadLayer top = copper;
+        EcadLayer bottom = copper;
+        bottom.name = "B.Cu";
+        const char* masks = R"({"copper":"cu","SOLDERMASK":"mask_eq","FR4":"core_eq"})";
+        const std::vector<EcadLayer> forward{mask_top, top, core, bottom, mask_bot};
+        const std::vector<EcadLayer> reverse(forward.rbegin(), forward.rend());
+        run("mirror: top outer copper takes interior dielectric", forward, masks, 1, "core_eq");
+        run("mirror: bottom outer copper takes interior dielectric", forward, masks, 3, "core_eq");
+        run("reverse: top outer copper takes interior dielectric", reverse, masks, 3, "core_eq");
+        run("reverse: bottom outer copper takes interior dielectric", reverse, masks, 1, "core_eq");
+        // Explicit real asymmetry: each outer copper keeps its own nearer dielectric.
+        EcadLayer inner = copper;
+        inner.name = "In1.Cu";
+        const EcadLayer pre_a{"PrepregA", "FR4_A", "", 2e-4, false, {}};
+        const EcadLayer pre_b{"PrepregB", "FR4_B", "", 2e-4, false, {}};
+        const char* asym =
+            R"({"copper":"cu","SOLDERMASK":"mask_eq","FR4_A":"upper_eq","FR4_B":"lower_eq","copper_base@In1.Cu":"inner_eq"})";
+        const std::vector<EcadLayer> af{mask_top, top, pre_a, inner, pre_b, bottom, mask_bot};
+        const std::vector<EcadLayer> ar(af.rbegin(), af.rend());
+        run("asymmetric forward: top keeps its dielectric", af, asym, 1, "upper_eq");
+        run("asymmetric forward: bottom keeps its dielectric", af, asym, 5, "lower_eq");
+        run("asymmetric forward: explicit layer base wins the inner tie", af, asym, 3, "inner_eq");
+        run("asymmetric reverse: top keeps its dielectric", ar, asym, 5, "upper_eq");
+        run("asymmetric reverse: bottom keeps its dielectric", ar, asym, 1, "lower_eq");
+        run("asymmetric reverse: explicit layer base wins the inner tie", ar, asym, 3, "inner_eq");
+        const EcadLayer same_a{"Other", "FR4_A", "", 1e-3, false, {}};
+        run("equidistant same material needs no global",
+            {upper, copper, same_a},
+            R"({"copper":"cu","FR4_A":"upper_eq"})",
+            1,
+            "upper_eq");
+    }
     run("duplicate reserved global key uses last value",
         {copper},
         R"({"copper":"cu","copper_base":"old","copper_base":"global_eq"})",
@@ -253,6 +286,35 @@ static bool copper_base_acceptance() {
            R"({"copper_base":"base_eq"})",
            "MATERIAL_MAPPING_MISSING: 1 layer(s) unmapped: F.Cu (tried: \"Copper\", "
            "\"layer:F.Cu\", \"copper\")");
+    // Ruling 12-30 (option B): source order never breaks an equidistant tie, and a
+    // global copper_base must not mask an undecidable tie between different bases.
+    reject("equidistant differing neighbours stay missing despite global base",
+           {upper, copper, lower},
+           R"({"copper":"cu","FR4_A":"upper_eq","FR4_B":"lower_eq","copper_base":"global_eq"})",
+           "MATERIAL_MAPPING_MISSING: 1 layer(s) unmapped: F.Cu (tried: \"copper_base@F.Cu\", "
+           "\"layer:Upper\", \"layer:Lower\"; equidistant-base-conflict: "
+           "\"upper_eq\", \"lower_eq\")");
+    reject("equidistant differing neighbours without global base are missing",
+           {upper, copper, lower},
+           R"({"copper":"cu","FR4_A":"upper_eq","FR4_B":"lower_eq"})",
+           "MATERIAL_MAPPING_MISSING: 1 layer(s) unmapped: F.Cu (tried: \"copper_base@F.Cu\", "
+           "\"layer:Upper\", \"layer:Lower\"; equidistant-base-conflict: "
+           "\"upper_eq\", \"lower_eq\")");
+    {
+        EcadLayer inner = copper;
+        inner.name = "In1.Cu";
+        EcadLayer outer_top = copper;
+        outer_top.name = "Top.Cu";
+        EcadLayer outer_bot = copper;
+        outer_bot.name = "Bot.Cu";
+        reject(
+            "inner copper between differing dielectrics is missing",
+            {outer_top, upper, inner, lower, outer_bot},
+            R"({"copper":"cu","FR4_A":"upper_eq","FR4_B":"lower_eq"})",
+            "MATERIAL_MAPPING_MISSING: 1 layer(s) unmapped: In1.Cu (tried: \"copper_base@In1.Cu\", "
+            "\"layer:Upper\", \"layer:Lower\"; equidistant-base-conflict: "
+            "\"upper_eq\", \"lower_eq\")");
+    }
     reject("global reserved key is case sensitive",
            {copper},
            R"({"copper":"cu","Copper_Base":"wrong"})",

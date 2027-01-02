@@ -214,7 +214,9 @@ int main() {
             check_mask(layer(model, name), "mask_eq");
         require(layer(model, "F.Cu").material == layer(model, "DIELECTRIC_1").material,
                 "F.Cu base must choose mapped DIELECTRIC_1 on equal distance");
-        require(layer(model, "B.Cu").material == "mask_eq", "B.Cu base must choose B.Mask");
+        // Ruling 12-30 20:45: the interior dielectric wins the tie on both sides.
+        require(layer(model, "B.Cu").material == layer(model, "DIELECTRIC_3").material,
+                "B.Cu base must choose mapped DIELECTRIC_3 on equal distance");
         std::string error;
         const auto stack = tmp.path / "stack.json";
         require(to_stack(model, stack, tmp.path / "board.polyset", &error), "to_stack: " + error);
@@ -244,7 +246,7 @@ int main() {
         require(records(model) == records(before, {"SolderMask:F.Mask"}),
                 "B.Mask record and every other record must remain");
     });
-    test("synthetic Core wins F.Cu base tie; B.Mask wins B.Cu tie", [] {
+    test("synthetic Core wins both outer copper base ties", [] {
         const Temporary tmp;
         auto model = read(tmp.write("board.xml", board()));
         const auto map = tmp.write("map.json", mapping(R"("SOLDERMASK":"mask_eq")"));
@@ -254,7 +256,7 @@ int main() {
                 "five-layer synthetic order");
         map_layers(model, map);
         require(layer(model, "F.Cu").material == "core_eq", "F.Cu must choose Core");
-        require(layer(model, "B.Cu").material == "mask_eq", "B.Cu must choose B.Mask");
+        require(layer(model, "B.Cu").material == "core_eq", "B.Cu must choose Core");
     });
 
     struct Lookup {
