@@ -1,0 +1,100 @@
+{
+  "schema": "comparison/1",
+  "comparison_id": "CMP01",
+  "left": {
+    "result_id": "R01",
+    "design_id": "V01",
+    "method": "cc_struct_tpfa/1",
+    "native_mesh_sig": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "read_method": "cv-cell/1",
+    "result_hash": "7243eb96d2e0c7c4d618877d30c1409d7f2a1bc65af7d41b60af06623175585d"
+  },
+  "right": {
+    "result_id": "R02",
+    "design_id": "V02",
+    "method": "cc_struct_tpfa/1",
+    "native_mesh_sig": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "read_method": "cv-cell/1",
+    "result_hash": "68d8216d40e5719eb8b286b4335c013bc323f99e00b6f982ce6a06742c02bd7f"
+  },
+  "relations": {
+    "design_parent_id": "V00",
+    "comparison_baseline_result_id": "R01",
+    "reuse_sources": [
+      "reuse:actual-branch"
+    ]
+  },
+  "purpose": "hypothesis",
+  "comparability": {
+    "status": "unverified",
+    "reasons": [
+      "synthetic unsigned evidence"
+    ],
+    "method_effect": null
+  },
+  "dies": [
+    {
+      "die_id": "D1",
+      "material_side": "silicon",
+      "read_method": "cv-cell/1",
+      "left_peak_C": 60,
+      "right_peak_C": 62,
+      "peak_delta_K": 2,
+      "left_peak_xyz_um": [
+        10,
+        20,
+        30
+      ],
+      "right_peak_xyz_um": [
+        13,
+        18,
+        35
+      ],
+      "old_point": {
+        "key": {
+          "source_result_id": "R01",
+          "die_id": "D1",
+          "frame": "design",
+          "xyz_um": [
+            10,
+            20,
+            30
+          ],
+          "material_side": "silicon",
+          "read_method": "cv-cell/1"
+        },
+        "left_C": 60,
+        "right_C": 58,
+        "delta_K": -2,
+        "missing": []
+      },
+      "peak_shift_um": [
+        3,
+        -2,
+        5
+      ],
+      "left_power_W": 1,
+      "right_power_W": 1,
+      "left_margin_K": 0,
+      "right_margin_K": -2,
+      "risks": [
+        "synthetic"
+      ],
+      "missing": []
+    }
+  ],
+  "evidence": {
+    "rule_version": "rules/1",
+    "validation_refs": [
+      "validation:unsigned"
+    ],
+    "tolerance_lock_sha256": null
+  },
+  "cost_refs": [
+    "cost:R01",
+    "cost:R02"
+  ],
+  "additional_heat_solves": 0,
+  "eligible": false,
+  "assessment_hash": "ecf7402697c1a90651729fbcd731e01594aad9b0723e2ac5c27a25a187676123"
+}

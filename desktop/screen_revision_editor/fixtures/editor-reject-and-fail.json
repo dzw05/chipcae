@@ -1,0 +1,778 @@
+{
+  "initial": {
+    "case": {
+      "schema": "chipcae.screen-case/1",
+      "footprint_um": [
+        320,
+        240
+      ],
+      "materials": [
+        {
+          "material_id": "M1",
+          "k_W_mK": 12
+        },
+        {
+          "material_id": "M2",
+          "k_W_mK": 8
+        },
+        {
+          "material_id": "M3",
+          "k_W_mK": 45
+        }
+      ],
+      "layers": [
+        {
+          "layer_id": "L1",
+          "thickness_um": 40,
+          "material_id": "M1"
+        },
+        {
+          "layer_id": "L2",
+          "thickness_um": 40,
+          "material_id": "M2"
+        }
+      ],
+      "dies": [
+        {
+          "die_id": "D1",
+          "display_name": "synthetic front",
+          "layer_id": "L2",
+          "material_id": "M3",
+          "rect_um": [
+            0,
+            0,
+            160,
+            160
+          ],
+          "power_W": 0.08,
+          "spots": [
+            {
+              "spot_id": "S1",
+              "rect_um": [
+                21,
+                33,
+                61,
+                73
+              ],
+              "power_W": 0.03
+            }
+          ]
+        },
+        {
+          "die_id": "D2",
+          "display_name": "synthetic bypass",
+          "layer_id": "L2",
+          "material_id": "M3",
+          "rect_um": [
+            160,
+            0,
+            320,
+            160
+          ],
+          "power_W": 0,
+          "spots": []
+        }
+      ],
+      "boundary": {
+        "ambient_C": 35,
+        "bottom_C": 35,
+        "top_W_m2K": 5000,
+        "stress_free_C": 25,
+        "sides": "adiabatic",
+        "contact": "none"
+      },
+      "metrics": [
+        "die_peak",
+        "hotspot"
+      ]
+    },
+    "original_case": {
+      "schema": "chipcae.screen-case/1",
+      "footprint_um": [
+        320,
+        240
+      ],
+      "materials": [
+        {
+          "material_id": "M1",
+          "k_W_mK": 12
+        },
+        {
+          "material_id": "M2",
+          "k_W_mK": 8
+        },
+        {
+          "material_id": "M3",
+          "k_W_mK": 45
+        }
+      ],
+      "layers": [
+        {
+          "layer_id": "L1",
+          "thickness_um": 40,
+          "material_id": "M1"
+        },
+        {
+          "layer_id": "L2",
+          "thickness_um": 40,
+          "material_id": "M2"
+        }
+      ],
+      "dies": [
+        {
+          "die_id": "D1",
+          "display_name": "synthetic front",
+          "layer_id": "L2",
+          "material_id": "M3",
+          "rect_um": [
+            0,
+            0,
+            160,
+            160
+          ],
+          "power_W": 0.08,
+          "spots": [
+            {
+              "spot_id": "S1",
+              "rect_um": [
+                21,
+                33,
+                61,
+                73
+              ],
+              "power_W": 0.03
+            }
+          ]
+        },
+        {
+          "die_id": "D2",
+          "display_name": "synthetic bypass",
+          "layer_id": "L2",
+          "material_id": "M3",
+          "rect_um": [
+            160,
+            0,
+            320,
+            160
+          ],
+          "power_W": 0,
+          "spots": []
+        }
+      ],
+      "boundary": {
+        "ambient_C": 35,
+        "bottom_C": 35,
+        "top_W_m2K": 5000,
+        "stress_free_C": 25,
+        "sides": "adiabatic",
+        "contact": "none"
+      },
+      "metrics": [
+        "die_peak",
+        "hotspot"
+      ]
+    },
+    "current_version": "V1",
+    "published_index": [
+      "R1"
+    ],
+    "active_field": "F1",
+    "old_field_current": true,
+    "selection": [
+      "D1",
+      "S1"
+    ],
+    "result_id": "R1",
+    "physics_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+    "numerical_summary": {
+      "peak_C": 60.63768216846236
+    },
+    "native_calls": 1,
+    "submit_calls": 0,
+    "eligible": false,
+    "confirmed": false
+  },
+  "scenarios": [
+    {
+      "name": "move_outside",
+      "events": [
+        {
+          "action": "edit",
+          "op": "move",
+          "die_id": "D1",
+          "spot_id": "S1",
+          "delta_um": [
+            200,
+            0
+          ]
+        },
+        {
+          "action": "preview"
+        }
+      ]
+    },
+    {
+      "name": "accepted_failed",
+      "events": [
+        {
+          "action": "edit",
+          "op": "set",
+          "die_id": "D1",
+          "power_W": 0.16,
+          "distribution": "scale"
+        },
+        {
+          "action": "preview",
+          "request_id": "P2"
+        },
+        {
+          "action": "preview_reply",
+          "request_id": "P2",
+          "generation": 2,
+          "preview_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+          "snapshot": {
+            "design_id": "V2"
+          }
+        },
+        {
+          "action": "confirm"
+        },
+        {
+          "action": "submit",
+          "request_id": "Q2"
+        },
+        {
+          "action": "accepted",
+          "request_id": "Q2",
+          "design_id": "V2",
+          "generation": 2
+        },
+        {
+          "action": "failed",
+          "request_id": "Q2",
+          "design_id": "V2",
+          "generation": 2
+        },
+        {
+          "action": "read_history",
+          "result_id": "R1"
+        }
+      ]
+    },
+    {
+      "name": "accepted_cancelled",
+      "events": [
+        {
+          "action": "edit",
+          "op": "set",
+          "die_id": "D1",
+          "power_W": 0.16,
+          "distribution": "scale"
+        },
+        {
+          "action": "preview",
+          "request_id": "P2"
+        },
+        {
+          "action": "preview_reply",
+          "request_id": "P2",
+          "generation": 2,
+          "preview_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+          "snapshot": {
+            "design_id": "V2"
+          }
+        },
+        {
+          "action": "confirm"
+        },
+        {
+          "action": "submit",
+          "request_id": "Q2"
+        },
+        {
+          "action": "accepted",
+          "request_id": "Q2",
+          "design_id": "V2",
+          "generation": 2
+        },
+        {
+          "action": "cancelled",
+          "request_id": "Q2",
+          "design_id": "V2",
+          "generation": 2
+        },
+        {
+          "action": "read_history",
+          "result_id": "R1"
+        }
+      ]
+    },
+    {
+      "name": "accepted_timeout",
+      "events": [
+        {
+          "action": "edit",
+          "op": "set",
+          "die_id": "D1",
+          "power_W": 0.16,
+          "distribution": "scale"
+        },
+        {
+          "action": "preview",
+          "request_id": "P2"
+        },
+        {
+          "action": "preview_reply",
+          "request_id": "P2",
+          "generation": 2,
+          "preview_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+          "snapshot": {
+            "design_id": "V2"
+          }
+        },
+        {
+          "action": "confirm"
+        },
+        {
+          "action": "submit",
+          "request_id": "Q2"
+        },
+        {
+          "action": "accepted",
+          "request_id": "Q2",
+          "design_id": "V2",
+          "generation": 2
+        },
+        {
+          "action": "timeout",
+          "request_id": "Q2",
+          "design_id": "V2",
+          "generation": 2
+        },
+        {
+          "action": "read_history",
+          "result_id": "R1"
+        }
+      ]
+    },
+    {
+      "name": "fractional_move",
+      "events": [
+        {
+          "action": "edit",
+          "die_id": "D1",
+          "spot_id": "S1",
+          "op": "move",
+          "delta_um": [
+            0.5,
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "overflow_move",
+      "events": [
+        {
+          "action": "edit",
+          "die_id": "D1",
+          "spot_id": "S1",
+          "op": "move",
+          "delta_um": [
+            9223372036854775807,
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "wrong_enum",
+      "events": [
+        {
+          "action": "edit",
+          "die_id": "D1",
+          "spot_id": "S1",
+          "op": "set",
+          "distribution": "Uniform",
+          "power_W": 0.1
+        }
+      ]
+    },
+    {
+      "name": "missing_reference",
+      "events": [
+        {
+          "action": "edit",
+          "die_id": "D1",
+          "spot_id": "missing",
+          "op": "move",
+          "delta_um": [
+            1,
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "name": "unconfirmed_submit",
+      "events": [
+        {
+          "action": "submit"
+        }
+      ]
+    },
+    {
+      "name": "missing_lock",
+      "events": [
+        {
+          "action": "preview",
+          "checker_lock_sha256": null
+        }
+      ]
+    },
+    {
+      "name": "late_preview",
+      "events": [
+        {
+          "action": "preview",
+          "request_id": "P2"
+        },
+        {
+          "action": "edit",
+          "op": "move",
+          "die_id": "D1",
+          "spot_id": "S1",
+          "delta_um": [
+            1,
+            0
+          ]
+        },
+        {
+          "action": "preview_reply",
+          "request_id": "P2",
+          "generation": 1,
+          "preview_sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+        }
+      ]
+    },
+    {
+      "name": "confirm_then_edit",
+      "events": [
+        {
+          "action": "preview"
+        },
+        {
+          "action": "confirm"
+        },
+        {
+          "action": "edit",
+          "op": "move",
+          "die_id": "D1",
+          "spot_id": "S1",
+          "delta_um": [
+            1,
+            0
+          ]
+        },
+        {
+          "action": "submit"
+        }
+      ]
+    },
+    {
+      "name": "duplicate_key",
+      "events": [
+        {
+          "action": "load_candidate_utf8",
+          "raw": "{\"schema\": \"chipcae.screen-case/1\", \"footprint_um\": [320, 240], \"materials\": [{\"material_id\": \"M1\", \"k_W_mK\": 12}, {\"material_id\": \"M2\", \"k_W_mK\": 8}, {\"material_id\": \"M3\", \"k_W_mK\": 45}], \"layers\": [{\"layer_id\": \"L1\", \"thickness_um\": 40, \"material_id\": \"M1\"}, {\"layer_id\": \"L2\", \"thickness_um\": 40, \"material_id\": \"M2\"}], \"dies\": [{\"die_id\": \"D1\", \"display_name\": \"synthetic front\", \"layer_id\": \"L2\", \"material_id\": \"M3\", \"rect_um\": [0, 0, 160, 160], \"power_W\": 0.08, \"power_W\": 0.16, \"spots\": [{\"spot_id\": \"S1\", \"rect_um\": [21, 33, 61, 73], \"power_W\": 0.03}]}, {\"die_id\": \"D2\", \"display_name\": \"synthetic bypass\", \"layer_id\": \"L2\", \"material_id\": \"M3\", \"rect_um\": [160, 0, 320, 160], \"power_W\": 0, \"spots\": []}], \"boundary\": {\"ambient_C\": 35, \"bottom_C\": 35, \"top_W_m2K\": 5000, \"stress_free_C\": 25, \"sides\": \"adiabatic\", \"contact\": \"none\"}, \"metrics\": [\"die_peak\", \"hotspot\"]}"
+        },
+        {
+          "action": "preview"
+        }
+      ]
+    },
+    {
+      "name": "duplicate_die",
+      "events": [
+        {
+          "action": "load_candidate_utf8",
+          "raw": "{\"schema\": \"chipcae.screen-case/1\", \"footprint_um\": [320, 240], \"materials\": [{\"material_id\": \"M1\", \"k_W_mK\": 12}, {\"material_id\": \"M2\", \"k_W_mK\": 8}, {\"material_id\": \"M3\", \"k_W_mK\": 45}], \"layers\": [{\"layer_id\": \"L1\", \"thickness_um\": 40, \"material_id\": \"M1\"}, {\"layer_id\": \"L2\", \"thickness_um\": 40, \"material_id\": \"M2\"}], \"dies\": [{\"die_id\": \"D1\", \"display_name\": \"synthetic front\", \"layer_id\": \"L2\", \"material_id\": \"M3\", \"rect_um\": [0, 0, 160, 160], \"power_W\": 0.08, \"spots\": [{\"spot_id\": \"S1\", \"rect_um\": [21, 33, 61, 73], \"power_W\": 0.03}]}, {\"die_id\": \"D2\", \"display_name\": \"synthetic bypass\", \"layer_id\": \"L2\", \"material_id\": \"M3\", \"rect_um\": [160, 0, 320, 160], \"power_W\": 0, \"spots\": []}, {\"die_id\": \"D1\", \"display_name\": \"synthetic front\", \"layer_id\": \"L2\", \"material_id\": \"M3\", \"rect_um\": [0, 0, 160, 160], \"power_W\": 0.08, \"spots\": [{\"spot_id\": \"S1\", \"rect_um\": [21, 33, 61, 73], \"power_W\": 0.03}]}], \"boundary\": {\"ambient_C\": 35, \"bottom_C\": 35, \"top_W_m2K\": 5000, \"stress_free_C\": 25, \"sides\": \"adiabatic\", \"contact\": \"none\"}, \"metrics\": [\"die_peak\", \"hotspot\"]}"
+        },
+        {
+          "action": "preview"
+        }
+      ]
+    },
+    {
+      "name": "duplicate_spot",
+      "events": [
+        {
+          "action": "load_candidate_utf8",
+          "raw": "{\"schema\": \"chipcae.screen-case/1\", \"footprint_um\": [320, 240], \"materials\": [{\"material_id\": \"M1\", \"k_W_mK\": 12}, {\"material_id\": \"M2\", \"k_W_mK\": 8}, {\"material_id\": \"M3\", \"k_W_mK\": 45}], \"layers\": [{\"layer_id\": \"L1\", \"thickness_um\": 40, \"material_id\": \"M1\"}, {\"layer_id\": \"L2\", \"thickness_um\": 40, \"material_id\": \"M2\"}], \"dies\": [{\"die_id\": \"D1\", \"display_name\": \"synthetic front\", \"layer_id\": \"L2\", \"material_id\": \"M3\", \"rect_um\": [0, 0, 160, 160], \"power_W\": 0.08, \"spots\": [{\"spot_id\": \"S1\", \"rect_um\": [21, 33, 61, 73], \"power_W\": 0.03}, {\"spot_id\": \"S1\", \"rect_um\": [21, 33, 61, 73], \"power_W\": 0.03}]}, {\"die_id\": \"D2\", \"display_name\": \"synthetic bypass\", \"layer_id\": \"L2\", \"material_id\": \"M3\", \"rect_um\": [160, 0, 320, 160], \"power_W\": 0, \"spots\": []}], \"boundary\": {\"ambient_C\": 35, \"bottom_C\": 35, \"top_W_m2K\": 5000, \"stress_free_C\": 25, \"sides\": \"adiabatic\", \"contact\": \"none\"}, \"metrics\": [\"die_peak\", \"hotspot\"]}"
+        },
+        {
+          "action": "preview"
+        }
+      ]
+    },
+    {
+      "name": "no_dies",
+      "events": [
+        {
+          "action": "load_candidate_utf8",
+          "raw": "{\"schema\": \"chipcae.screen-case/1\", \"footprint_um\": [320, 240], \"materials\": [{\"material_id\": \"M1\", \"k_W_mK\": 12}, {\"material_id\": \"M2\", \"k_W_mK\": 8}, {\"material_id\": \"M3\", \"k_W_mK\": 45}], \"layers\": [{\"layer_id\": \"L1\", \"thickness_um\": 40, \"material_id\": \"M1\"}, {\"layer_id\": \"L2\", \"thickness_um\": 40, \"material_id\": \"M2\"}], \"dies\": [], \"boundary\": {\"ambient_C\": 35, \"bottom_C\": 35, \"top_W_m2K\": 5000, \"stress_free_C\": 25, \"sides\": \"adiabatic\", \"contact\": \"none\"}, \"metrics\": [\"die_peak\", \"hotspot\"]}"
+        },
+        {
+          "action": "preview"
+        }
+      ]
+    },
+    {
+      "name": "missing_layer",
+      "events": [
+        {
+          "action": "load_candidate_utf8",
+          "raw": "{\"schema\": \"chipcae.screen-case/1\", \"footprint_um\": [320, 240], \"materials\": [{\"material_id\": \"M1\", \"k_W_mK\": 12}, {\"material_id\": \"M2\", \"k_W_mK\": 8}, {\"material_id\": \"M3\", \"k_W_mK\": 45}], \"layers\": [{\"layer_id\": \"L1\", \"thickness_um\": 40, \"material_id\": \"M1\"}, {\"layer_id\": \"L2\", \"thickness_um\": 40, \"material_id\": \"M2\"}], \"dies\": [{\"die_id\": \"D1\", \"display_name\": \"synthetic front\", \"layer_id\": \"missing\", \"material_id\": \"M3\", \"rect_um\": [0, 0, 160, 160], \"power_W\": 0.08, \"spots\": [{\"spot_id\": \"S1\", \"rect_um\": [21, 33, 61, 73], \"power_W\": 0.03}]}, {\"die_id\": \"D2\", \"display_name\": \"synthetic bypass\", \"layer_id\": \"L2\", \"material_id\": \"M3\", \"rect_um\": [160, 0, 320, 160], \"power_W\": 0, \"spots\": []}], \"boundary\": {\"ambient_C\": 35, \"bottom_C\": 35, \"top_W_m2K\": 5000, \"stress_free_C\": 25, \"sides\": \"adiabatic\", \"contact\": \"none\"}, \"metrics\": [\"die_peak\", \"hotspot\"]}"
+        },
+        {
+          "action": "preview"
+        }
+      ]
+    },
+    {
+      "name": "missing_material",
+      "events": [
+        {
+          "action": "load_candidate_utf8",
+          "raw": "{\"schema\": \"chipcae.screen-case/1\", \"footprint_um\": [320, 240], \"materials\": [{\"material_id\": \"M1\", \"k_W_mK\": 12}, {\"material_id\": \"M2\", \"k_W_mK\": 8}, {\"material_id\": \"M3\", \"k_W_mK\": 45}], \"layers\": [{\"layer_id\": \"L1\", \"thickness_um\": 40, \"material_id\": \"M1\"}, {\"layer_id\": \"L2\", \"thickness_um\": 40, \"material_id\": \"M2\"}], \"dies\": [{\"die_id\": \"D1\", \"display_name\": \"synthetic front\", \"layer_id\": \"L2\", \"material_id\": \"missing\", \"rect_um\": [0, 0, 160, 160], \"power_W\": 0.08, \"spots\": [{\"spot_id\": \"S1\", \"rect_um\": [21, 33, 61, 73], \"power_W\": 0.03}]}, {\"die_id\": \"D2\", \"display_name\": \"synthetic bypass\", \"layer_id\": \"L2\", \"material_id\": \"M3\", \"rect_um\": [160, 0, 320, 160], \"power_W\": 0, \"spots\": []}], \"boundary\": {\"ambient_C\": 35, \"bottom_C\": 35, \"top_W_m2K\": 5000, \"stress_free_C\": 25, \"sides\": \"adiabatic\", \"contact\": \"none\"}, \"metrics\": [\"die_peak\", \"hotspot\"]}"
+        },
+        {
+          "action": "preview"
+        }
+      ]
+    },
+    {
+      "name": "nan",
+      "events": [
+        {
+          "action": "load_candidate_utf8",
+          "raw": "{\"schema\": \"chipcae.screen-case/1\", \"footprint_um\": [320, 240], \"materials\": [{\"material_id\": \"M1\", \"k_W_mK\": 12}, {\"material_id\": \"M2\", \"k_W_mK\": 8}, {\"material_id\": \"M3\", \"k_W_mK\": 45}], \"layers\": [{\"layer_id\": \"L1\", \"thickness_um\": 40, \"material_id\": \"M1\"}, {\"layer_id\": \"L2\", \"thickness_um\": 40, \"material_id\": \"M2\"}], \"dies\": [{\"die_id\": \"D1\", \"display_name\": \"synthetic front\", \"layer_id\": \"L2\", \"material_id\": \"M3\", \"rect_um\": [0, 0, 160, 160], \"power_W\": NaN, \"spots\": [{\"spot_id\": \"S1\", \"rect_um\": [21, 33, 61, 73], \"power_W\": 0.03}]}, {\"die_id\": \"D2\", \"display_name\": \"synthetic bypass\", \"layer_id\": \"L2\", \"material_id\": \"M3\", \"rect_um\": [160, 0, 320, 160], \"power_W\": 0, \"spots\": []}], \"boundary\": {\"ambient_C\": 35, \"bottom_C\": 35, \"top_W_m2K\": 5000, \"stress_free_C\": 25, \"sides\": \"adiabatic\", \"contact\": \"none\"}, \"metrics\": [\"die_peak\", \"hotspot\"]}"
+        },
+        {
+          "action": "preview"
+        }
+      ]
+    },
+    {
+      "name": "infinity",
+      "events": [
+        {
+          "action": "load_candidate_utf8",
+          "raw": "{\"schema\": \"chipcae.screen-case/1\", \"footprint_um\": [320, 240], \"materials\": [{\"material_id\": \"M1\", \"k_W_mK\": 12}, {\"material_id\": \"M2\", \"k_W_mK\": 8}, {\"material_id\": \"M3\", \"k_W_mK\": 45}], \"layers\": [{\"layer_id\": \"L1\", \"thickness_um\": 40, \"material_id\": \"M1\"}, {\"layer_id\": \"L2\", \"thickness_um\": 40, \"material_id\": \"M2\"}], \"dies\": [{\"die_id\": \"D1\", \"display_name\": \"synthetic front\", \"layer_id\": \"L2\", \"material_id\": \"M3\", \"rect_um\": [0, 0, 160, 160], \"power_W\": Infinity, \"spots\": [{\"spot_id\": \"S1\", \"rect_um\": [21, 33, 61, 73], \"power_W\": 0.03}]}, {\"die_id\": \"D2\", \"display_name\": \"synthetic bypass\", \"layer_id\": \"L2\", \"material_id\": \"M3\", \"rect_um\": [160, 0, 320, 160], \"power_W\": 0, \"spots\": []}], \"boundary\": {\"ambient_C\": 35, \"bottom_C\": 35, \"top_W_m2K\": 5000, \"stress_free_C\": 25, \"sides\": \"adiabatic\", \"contact\": \"none\"}, \"metrics\": [\"die_peak\", \"hotspot\"]}"
+        },
+        {
+          "action": "preview"
+        }
+      ]
+    },
+    {
+      "name": "negative_volume",
+      "events": [
+        {
+          "action": "load_candidate_utf8",
+          "raw": "{\"schema\": \"chipcae.screen-case/1\", \"footprint_um\": [320, 240], \"materials\": [{\"material_id\": \"M1\", \"k_W_mK\": 12}, {\"material_id\": \"M2\", \"k_W_mK\": 8}, {\"material_id\": \"M3\", \"k_W_mK\": 45}], \"layers\": [{\"layer_id\": \"L1\", \"thickness_um\": 40, \"material_id\": \"M1\"}, {\"layer_id\": \"L2\", \"thickness_um\": 40, \"material_id\": \"M2\"}], \"dies\": [{\"die_id\": \"D1\", \"display_name\": \"synthetic front\", \"layer_id\": \"L2\", \"material_id\": \"M3\", \"rect_um\": [160, 0, 0, 160], \"power_W\": 0.08, \"spots\": [{\"spot_id\": \"S1\", \"rect_um\": [21, 33, 61, 73], \"power_W\": 0.03}]}, {\"die_id\": \"D2\", \"display_name\": \"synthetic bypass\", \"layer_id\": \"L2\", \"material_id\": \"M3\", \"rect_um\": [160, 0, 320, 160], \"power_W\": 0, \"spots\": []}], \"boundary\": {\"ambient_C\": 35, \"bottom_C\": 35, \"top_W_m2K\": 5000, \"stress_free_C\": 25, \"sides\": \"adiabatic\", \"contact\": \"none\"}, \"metrics\": [\"die_peak\", \"hotspot\"]}"
+        },
+        {
+          "action": "preview"
+        }
+      ]
+    },
+    {
+      "name": "block_order",
+      "events": [
+        {
+          "action": "load_candidate_utf8",
+          "raw": "{\"schema\": \"chipcae.screen-case/1\", \"footprint_um\": [320, 240], \"materials\": [{\"material_id\": \"M1\", \"k_W_mK\": 12}, {\"material_id\": \"M2\", \"k_W_mK\": 8}, {\"material_id\": \"M3\", \"k_W_mK\": 45}], \"layers\": [{\"layer_id\": \"L1\", \"thickness_um\": 40, \"material_id\": \"M1\"}, {\"layer_id\": \"L2\", \"thickness_um\": 40, \"material_id\": \"M2\"}], \"dies\": [{\"die_id\": \"D1\", \"display_name\": \"synthetic front\", \"layer_id\": \"L2\", \"material_id\": \"M3\", \"rect_um\": [0, 0, 160, 160], \"power_W\": 0.08, \"spots\": [{\"spot_id\": \"S1\", \"rect_um\": [21, 33, 61, 73], \"power_W\": 0.03}]}, {\"die_id\": \"D2\", \"display_name\": \"synthetic bypass\", \"layer_id\": \"L2\", \"material_id\": \"M3\", \"rect_um\": [160, 0, 320, 160], \"power_W\": 0, \"spots\": []}], \"boundary\": {\"ambient_C\": 35, \"bottom_C\": 35, \"top_W_m2K\": 5000, \"stress_free_C\": 25, \"sides\": \"adiabatic\", \"contact\": \"none\"}, \"metrics\": [\"die_peak\", \"hotspot\"], \"material_blocks\": [{\"block_id\": 10, \"layer_id\": \"L1\", \"rect_um\": [0, 0, 80, 80], \"material_id\": \"M1\"}, {\"block_id\": 2, \"layer_id\": \"L1\", \"rect_um\": [80, 0, 160, 80], \"material_id\": \"M1\"}]}"
+        },
+        {
+          "action": "preview"
+        }
+      ]
+    },
+    {
+      "name": "duplicate_block",
+      "events": [
+        {
+          "action": "load_candidate_utf8",
+          "raw": "{\"schema\": \"chipcae.screen-case/1\", \"footprint_um\": [320, 240], \"materials\": [{\"material_id\": \"M1\", \"k_W_mK\": 12}, {\"material_id\": \"M2\", \"k_W_mK\": 8}, {\"material_id\": \"M3\", \"k_W_mK\": 45}], \"layers\": [{\"layer_id\": \"L1\", \"thickness_um\": 40, \"material_id\": \"M1\"}, {\"layer_id\": \"L2\", \"thickness_um\": 40, \"material_id\": \"M2\"}], \"dies\": [{\"die_id\": \"D1\", \"display_name\": \"synthetic front\", \"layer_id\": \"L2\", \"material_id\": \"M3\", \"rect_um\": [0, 0, 160, 160], \"power_W\": 0.08, \"spots\": [{\"spot_id\": \"S1\", \"rect_um\": [21, 33, 61, 73], \"power_W\": 0.03}]}, {\"die_id\": \"D2\", \"display_name\": \"synthetic bypass\", \"layer_id\": \"L2\", \"material_id\": \"M3\", \"rect_um\": [160, 0, 320, 160], \"power_W\": 0, \"spots\": []}], \"boundary\": {\"ambient_C\": 35, \"bottom_C\": 35, \"top_W_m2K\": 5000, \"stress_free_C\": 25, \"sides\": \"adiabatic\", \"contact\": \"none\"}, \"metrics\": [\"die_peak\", \"hotspot\"], \"material_blocks\": [{\"block_id\": 10, \"layer_id\": \"L1\", \"rect_um\": [0, 0, 80, 80], \"material_id\": \"M1\"}, {\"block_id\": 10, \"layer_id\": \"L1\", \"rect_um\": [80, 0, 160, 80], \"material_id\": \"M1\"}]}"
+        },
+        {
+          "action": "preview"
+        }
+      ]
+    },
+    {
+      "name": "invalidate_method",
+      "events": [
+        {
+          "action": "preview"
+        },
+        {
+          "action": "confirm"
+        },
+        {
+          "action": "change_method",
+          "value": "changed"
+        },
+        {
+          "action": "submit"
+        }
+      ]
+    },
+    {
+      "name": "invalidate_budget",
+      "events": [
+        {
+          "action": "preview"
+        },
+        {
+          "action": "confirm"
+        },
+        {
+          "action": "change_budget",
+          "value": "changed"
+        },
+        {
+          "action": "submit"
+        }
+      ]
+    },
+    {
+      "name": "invalidate_checker_lock",
+      "events": [
+        {
+          "action": "preview"
+        },
+        {
+          "action": "confirm"
+        },
+        {
+          "action": "change_checker_lock",
+          "value": "changed"
+        },
+        {
+          "action": "submit"
+        }
+      ]
+    },
+    {
+      "name": "invalidate_plan",
+      "events": [
+        {
+          "action": "preview"
+        },
+        {
+          "action": "confirm"
+        },
+        {
+          "action": "change_plan",
+          "value": "changed"
+        },
+        {
+          "action": "submit"
+        }
+      ]
+    },
+    {
+      "name": "invalidate_candidate",
+      "events": [
+        {
+          "action": "preview"
+        },
+        {
+          "action": "confirm"
+        },
+        {
+          "action": "change_candidate",
+          "value": "changed"
+        },
+        {
+          "action": "submit"
+        }
+      ]
+    },
+    {
+      "name": "preaccept_BUSY",
+      "events": [
+        {
+          "action": "preview"
+        },
+        {
+          "action": "confirm"
+        },
+        {
+          "action": "submit",
+          "request_id": "Q1"
+        },
+        {
+          "action": "submit_reply",
+          "request_id": "Q1",
+          "status": "BUSY"
+        }
+      ]
+    },
+    {
+      "name": "preaccept_REQUEST_CONFLICT",
+      "events": [
+        {
+          "action": "preview"
+        },
+        {
+          "action": "confirm"
+        },
+        {
+          "action": "submit",
+          "request_id": "Q1"
+        },
+        {
+          "action": "submit_reply",
+          "request_id": "Q1",
+          "status": "REQUEST_CONFLICT"
+        }
+      ]
+    },
+    {
+      "name": "preaccept_duplicate",
+      "events": [
+        {
+          "action": "preview"
+        },
+        {
+          "action": "confirm"
+        },
+        {
+          "action": "submit",
+          "request_id": "Q1"
+        },
+        {
+          "action": "submit_reply",
+          "request_id": "Q1",
+          "status": "duplicate"
+        }
+      ]
+    },
+    {
+      "name": "utf8_case_sensitive_order",
+      "events": [
+        {
+          "action": "load_candidate_utf8",
+          "raw": "{\"schema\": \"chipcae.screen-case/1\", \"footprint_um\": [320, 240], \"materials\": [{\"material_id\": \"a\", \"k_W_mK\": 12}, {\"material_id\": \"M2\", \"k_W_mK\": 8}, {\"material_id\": \"M3\", \"k_W_mK\": 45}], \"layers\": [{\"layer_id\": \"L1\", \"thickness_um\": 40, \"material_id\": \"a\"}, {\"layer_id\": \"L2\", \"thickness_um\": 40, \"material_id\": \"M2\"}], \"dies\": [{\"die_id\": \"\\u00e9\", \"display_name\": \"synthetic front\", \"layer_id\": \"L2\", \"material_id\": \"M3\", \"rect_um\": [0, 0, 160, 160], \"power_W\": 0.08, \"spots\": [{\"spot_id\": \"S1\", \"rect_um\": [21, 33, 61, 73], \"power_W\": 0.03}]}, {\"die_id\": \"A\", \"display_name\": \"synthetic bypass\", \"layer_id\": \"L2\", \"material_id\": \"M3\", \"rect_um\": [160, 0, 320, 160], \"power_W\": 0, \"spots\": []}], \"boundary\": {\"ambient_C\": 35, \"bottom_C\": 35, \"top_W_m2K\": 5000, \"stress_free_C\": 25, \"sides\": \"adiabatic\", \"contact\": \"none\"}, \"metrics\": [\"die_peak\", \"hotspot\"]}"
+        },
+        {
+          "action": "edit",
+          "op": "validate"
+        }
+      ]
+    }
+  ]
+}
