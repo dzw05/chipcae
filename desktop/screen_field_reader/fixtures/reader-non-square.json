@@ -1,0 +1,304 @@
+{
+  "provenance": "Synthetic N3 port vector; audit-data sections 1,2,5.2; not numerical acceptance",
+  "dimensions": [
+    2,
+    3,
+    4
+  ],
+  "axes_m": [
+    [
+      0,
+      8e-05,
+      0.00016
+    ],
+    [
+      0,
+      4e-05,
+      0.00012,
+      0.0002
+    ],
+    [
+      0,
+      1e-05,
+      2e-05,
+      4e-05,
+      8e-05
+    ]
+  ],
+  "value_rule": "300 + cv_id / 4",
+  "binding": {
+    "result_id": "result-Synthetic-001",
+    "attempt_id": "attempt-001",
+    "generation": "generation-1",
+    "native_version": "native-test/1",
+    "selection_mesh_sig": "795c4958038cb33887e7ddd691b3f6c67def3bafd5141741fcf593d92de77df8",
+    "native_mesh_sig": "f26ba1384e9f8a8d04d525e4885e733d664c4cb4e77b42df16cfd56b2b961327",
+    "method": "cc_struct_tpfa/1",
+    "capability_version": "UNVERIFIED",
+    "die_id": "Die-A",
+    "material_side": "silicon-A",
+    "read_method": "cv-cell/1"
+  },
+  "dies": [
+    {
+      "die_id": "Die-A",
+      "native_region_id": 7,
+      "material_side": "silicon-A",
+      "read_method": "cv-cell/1",
+      "power_W": 1
+    },
+    {
+      "die_id": "die-a",
+      "native_region_id": 9,
+      "material_side": "silicon-a",
+      "read_method": "cv-cell/1",
+      "power_W": 0
+    }
+  ],
+  "summary": {
+    "peak_C": 32.5,
+    "mean_C": 30.25,
+    "peak_rise_ambient_K": 7.5,
+    "ambient_C": 25,
+    "temperature_kind": "stored_C"
+  },
+  "expected": {
+    "axis_bits": [
+      [
+        "0000000000000000",
+        "3f14f8b588e368f1",
+        "3f24f8b588e368f1"
+      ],
+      [
+        "0000000000000000",
+        "3f04f8b588e368f1",
+        "3f1f75104d551d69",
+        "3f2a36e2eb1c432d"
+      ],
+      [
+        "0000000000000000",
+        "3ee4f8b588e368f1",
+        "3ef4f8b588e368f1",
+        "3f04f8b588e368f1",
+        "3f14f8b588e368f1"
+      ]
+    ],
+    "cells": [
+      [
+        0,
+        0,
+        0,
+        0,
+        "4072c00000000000",
+        7
+      ],
+      [
+        0,
+        0,
+        1,
+        1,
+        "4072c40000000000",
+        7
+      ],
+      [
+        0,
+        0,
+        2,
+        2,
+        "4072c80000000000",
+        7
+      ],
+      [
+        0,
+        0,
+        3,
+        3,
+        "4072cc0000000000",
+        7
+      ],
+      [
+        1,
+        0,
+        0,
+        4,
+        "4072d00000000000",
+        9
+      ],
+      [
+        1,
+        0,
+        1,
+        5,
+        "4072d40000000000",
+        9
+      ],
+      [
+        1,
+        0,
+        2,
+        6,
+        "4072d80000000000",
+        9
+      ],
+      [
+        1,
+        0,
+        3,
+        7,
+        "4072dc0000000000",
+        9
+      ],
+      [
+        0,
+        1,
+        0,
+        8,
+        "4072e00000000000",
+        7
+      ],
+      [
+        0,
+        1,
+        1,
+        9,
+        "4072e40000000000",
+        7
+      ],
+      [
+        0,
+        1,
+        2,
+        10,
+        "4072e80000000000",
+        7
+      ],
+      [
+        0,
+        1,
+        3,
+        11,
+        "4072ec0000000000",
+        7
+      ],
+      [
+        1,
+        1,
+        0,
+        12,
+        "4072f00000000000",
+        9
+      ],
+      [
+        1,
+        1,
+        1,
+        13,
+        "4072f40000000000",
+        9
+      ],
+      [
+        1,
+        1,
+        2,
+        14,
+        "4072f80000000000",
+        9
+      ],
+      [
+        1,
+        1,
+        3,
+        15,
+        "4072fc0000000000",
+        9
+      ],
+      [
+        0,
+        2,
+        0,
+        16,
+        "4073000000000000",
+        7
+      ],
+      [
+        0,
+        2,
+        1,
+        17,
+        "4073040000000000",
+        7
+      ],
+      [
+        0,
+        2,
+        2,
+        18,
+        "4073080000000000",
+        7
+      ],
+      [
+        0,
+        2,
+        3,
+        19,
+        "40730c0000000000",
+        7
+      ],
+      [
+        1,
+        2,
+        0,
+        20,
+        "4073100000000000",
+        9
+      ],
+      [
+        1,
+        2,
+        1,
+        21,
+        "4073140000000000",
+        9
+      ],
+      [
+        1,
+        2,
+        2,
+        22,
+        "4073180000000000",
+        9
+      ],
+      [
+        1,
+        2,
+        3,
+        23,
+        "40731c0000000000",
+        9
+      ]
+    ],
+    "binding": {
+      "result_id": "result-Synthetic-001",
+      "attempt_id": "attempt-001",
+      "generation": "generation-1",
+      "native_version": "native-test/1",
+      "selection_mesh_sig": "795c4958038cb33887e7ddd691b3f6c67def3bafd5141741fcf593d92de77df8",
+      "native_mesh_sig": "f26ba1384e9f8a8d04d525e4885e733d664c4cb4e77b42df16cfd56b2b961327",
+      "method": "cc_struct_tpfa/1",
+      "capability_version": "UNVERIFIED",
+      "die_id": "Die-A",
+      "material_side": "silicon-A",
+      "read_method": "cv-cell/1"
+    },
+    "die_ids": [
+      "Die-A",
+      "die-a"
+    ],
+    "display": [
+      "32.50",
+      "30.25",
+      "7.50"
+    ]
+  },
+  "confirmed_preview_sha256": "9df1ad16fc1953c5e10cfa24bf9986b0220ffb74dc424087a97a04ab24466fc5"
+}
