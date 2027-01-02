@@ -177,7 +177,7 @@ Json canonical_command(Json value) {
         // conflict with an already bound request rather than bypass identity.
         try {
             value["case"] = canonical_case(value.at("case"));
-        } catch (const Rejection&) {
+        } catch (const std::exception&) {
         }
     }
     if (value.contains("probes") && value.at("probes").is_array()) {

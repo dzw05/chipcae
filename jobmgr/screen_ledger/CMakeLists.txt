@@ -75,3 +75,14 @@ if(CHIPCAE_BUILD_TESTS)
         LABELS "screen;M6;tierA" TIMEOUT "${screen_timeout}"
         ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1;OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1;PYTHONOPTIMIZE=")
 endif()
+if(CHIPCAE_BUILD_TESTS)
+    foreach(regression stage seal-first seal-all conflict-blocks conflict-metrics)
+        add_test(NAME screen_ledger_must_${regression} COMMAND Python3::Interpreter -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/rework566.py"
+            --subject $<TARGET_FILE:screen_ledger_test_subject>
+            --output "${CMAKE_CURRENT_BINARY_DIR}/must-evidence/${regression}"
+            --case "${regression}")
+        set_tests_properties(screen_ledger_must_${regression} PROPERTIES
+            LABELS "screen;M6;tierA" TIMEOUT 120)
+    endforeach()
+endif()

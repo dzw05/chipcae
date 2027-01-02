@@ -58,6 +58,13 @@ SealedFile seal_file(Store& store,
         close(fd);
         throw std::runtime_error("source not an exclusive regular file");
     }
+    // Reuse only an immutable object matching the independently verified receipt.
+    const auto expected_bytes = static_cast<std::uintmax_t>(before.st_size);
+    if (store.verify(destination, expected_bytes, expected)) {
+        if (close(fd) != 0)
+            throw std::runtime_error("sealed source close failed");
+        return {std::string(destination), std::string(expected), expected_bytes};
+    }
     jobmgr::detail::Sha256 hash;
     std::uintmax_t bytes = 0;
     try {

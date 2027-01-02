@@ -57,6 +57,18 @@ Store::Store(std::filesystem::path root, FaultHook fault)
         sync_directory(root_);
         durable_directory(root_ / "transactions");
         durable_directory(root_ / "objects");
+        // A dead writer can leave the temporary hard link after installing an object.
+        // Recover only our staging entries, under the exclusive writer lock.
+        for (const auto* directory : {"transactions", "objects"}) {
+            for (const auto& entry :
+                 std::filesystem::recursive_directory_iterator(root_ / directory)) {
+                if (entry.path().filename().string().starts_with(".stage-") &&
+                    entry.symlink_status().type() == std::filesystem::file_type::regular) {
+                    check(unlink(entry.path().c_str()) == 0, "recover staging link");
+                    sync_directory(entry.path().parent_path());
+                }
+            }
+        }
     } catch (...) {
         close(lock_);
         lock_ = -1;

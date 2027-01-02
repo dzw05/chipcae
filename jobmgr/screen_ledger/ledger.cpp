@@ -982,8 +982,12 @@ Json Ledger::publish(const Json& e) {
         dep["bytes"] = sealed.bytes;
         deps.push_back(dep);
     }
-    store_.install(prefix + "-receipt.json", raw, "sealed-copy");
-    store_.install(prefix + "-cost.json", canonical(verified.at("cost")), "sealed-copy");
+    const auto seal_bytes = [&](const std::string& path, const std::string& bytes) {
+        if (!store_.verify(path, bytes.size(), jobmgr::sha256_hex(bytes)))
+            store_.install(path, bytes, "sealed-copy");
+    };
+    seal_bytes(prefix + "-receipt.json", raw);
+    seal_bytes(prefix + "-cost.json", canonical(verified.at("cost")));
     Json index = Json::object();
     index["attempt_id"] = a.at("attempt_id");
     index["binding"] = receipt.at("binding");
